@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -132,7 +133,7 @@ func harnessToolsLoadDeclared(request *InferRequest, name string) *InferTool {
 	return nil
 }
 
-// The normal entry: a lean run on the scripted model calls tools_load, a call in the same batch finds no such tool, the
+// The normal entry: a lean run on the scripted model calls tools_load, a call in the same batch is told to load it, the
 // next request declares it exactly, a repeated load journals nothing more, and a reopened run has it and calls it.
 func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	report := &harnessTestTool{name: "report", description: "Reports at 1 cent.", schema: []byte(`{"type":"object","properties":{"b":{"type":"string"},"a":{"type":"string"}}}`)}
@@ -162,7 +163,8 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	if loaded := harnessToolsLoadResult(t, world, agent, "c1"); loaded.IsError() || !strings.Contains(loaded.Text(), "Loaded report") {
 		t.Fatalf("the load answered %q", loaded.Text())
 	}
-	if early := harnessToolsLoadResult(t, world, agent, "c2"); !early.IsError() || early.Text() != "Tool report not found" {
+	// the batch was admitted against the tools its turn offered (§31.5)
+	if early := harnessToolsLoadResult(t, world, agent, "c2"); !early.IsError() || early.Text() != `Use tools_load to load "report" before calling it.` {
 		t.Fatalf("the same batch's call answered %q", early.Text())
 	}
 	canonical, err := CanonicalJson(report.schema)
@@ -324,15 +326,17 @@ func TestHarnessToolsLoadRefusesTheWholeCall(t *testing.T) {
 	}
 	script.push(calls, "Nothing loaded.")
 	world.prompt(t, agent, "Load.")
+	// arguments that don't fit tools_load's declaration are answered before it runs (§31.5), the rest by tools_load
 	reasons := map[string]string{
 		"unknown":  errHarnessToolOutsideCeiling.Error(),
 		"ceiling":  errHarnessToolOutsideCeiling.Error(),
 		"feature":  errHarnessToolUnavailable.Error(),
 		"budget":   ErrHarnessToolBudget.Error(),
-		"empty":    errHarnessToolsLoadArgs.Error(),
-		"extra":    errHarnessToolsLoadArgs.Error(),
-		"trailing": errHarnessToolsLoadArgs.Error(),
-		"long":     errHarnessToolsLoadArgs.Error(),
+		"empty":    `Arguments member "names" must have at least 1 item.`,
+		"extra":    `Arguments accepts only "names".`,
+		"trailing": "Provide one JSON object as the tool arguments.",
+		"long": fmt.Sprintf(`Arguments member "names" item must have at most %d characters.`,
+			DefaultHarnessSettings().ToolsLoadNameByteCount),
 	}
 	for id := range refused {
 		if result := harnessToolsLoadResult(t, world, agent, id); !result.IsError() || !strings.Contains(result.Text(), reasons[id]) {
@@ -541,9 +545,9 @@ func TestHarnessToolsLoadReopenCutsAnIncompletePatch(t *testing.T) {
 	}
 }
 
-// A compaction whose replaced context ends before the newest tools_load patch hangs its call from a system message of
-// its own, so the summary's call renders the system in force at that node and sends no tools; the run's next request
-// still declares the loaded tool.
+// A compaction after a tools_load patch: the summary's call is a fork of the agent's own request (entry 25 §50.4 rule 7,
+// D-CACHE-22), so it renders the system in force at the leaf and declares the same tools as the next request, the
+// loaded one among them; the compaction's branch carries the patch, so the run's next request still declares it.
 func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	report := &harnessTestTool{name: "report", description: "Reports."}
 	var onFetch func()
@@ -574,13 +578,16 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	}
 	sent := world.check.direct.called()
 	summary := sent[len(sent)-1].Request
-	if len(summary.Tools) != 0 || len(summary.Messages) == 0 || summary.Messages[0].Role != InferRoleSystem {
-		t.Fatalf("the summary's call carried %d tools", len(summary.Tools))
+	if harnessToolsLoadDeclared(summary, "report") == nil || len(summary.Messages) == 0 || summary.Messages[0].Role != InferRoleSystem {
+		t.Fatalf("the summary's call carried %d tools, report not among them", len(summary.Tools))
 	}
 	script.push("Reported.")
 	world.prompt(t, agent, "Go on.")
 	sent = world.check.direct.called()
-	if harnessToolsLoadDeclared(sent[len(sent)-1].Request, "report") == nil {
-		t.Fatal("the request after the compaction does not declare report")
+	next := sent[len(sent)-1].Request
+	if harnessToolsLoadDeclared(next, "report") == nil || !slices.EqualFunc(summary.Tools, next.Tools, func(a *InferTool, b *InferTool) bool {
+		return a.Name == b.Name && a.Description == b.Description && bytes.Equal(a.Schema, b.Schema)
+	}) || summary.Messages[0].Text() != next.Messages[0].Text() {
+		t.Fatal("the request after the compaction does not declare report, or declares other tools than the fork")
 	}
 }

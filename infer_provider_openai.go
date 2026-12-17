@@ -395,9 +395,13 @@ type InferOpenAiUsage struct {
 	CompletionTokensDetails *InferOpenAiCompletionDetails `json:"completion_tokens_details,omitempty"`
 }
 
-// The prompt's tokens read from a cache.
+// The prompt's tokens read from a cache, and where the provider reports them, written to one (entry 25 §50.5), both
+// within prompt_tokens. OpenAI's models before GPT-5.6 and Chutes' SGLang models report reads in 128-token steps,
+// which the miss labeler allows for (InferSettings.CacheReportStepTokenCount); an engine that caches by itself reports
+// no write.
 type InferOpenAiPromptDetails struct {
-	CachedTokens uint64 `json:"cached_tokens"`
+	CachedTokens     uint64 `json:"cached_tokens"`
+	CacheWriteTokens uint64 `json:"cache_write_tokens,omitempty"`
 }
 
 // The completion's tokens spent reasoning, which completion_tokens counts.
@@ -405,11 +409,14 @@ type InferOpenAiCompletionDetails struct {
 	ReasoningTokens uint64 `json:"reasoning_tokens"`
 }
 
-// The counts as the router carries them: tokens in, out with reasoning included, cached and spent reasoning.
+// The counts as the router carries them: all input, prompt_tokens, with what it read from a cache and wrote to one at
+// the provider's one lifetime, since Chat Completions names no other; output with reasoning included, and the
+// reasoning.
 func (self *InferOpenAiUsage) Counts() *InferUsage {
 	usage := &InferUsage{InputTokens: self.PromptTokens, OutputTokens: self.CompletionTokens}
 	if self.PromptTokensDetails != nil {
 		usage.CachedTokens = self.PromptTokensDetails.CachedTokens
+		usage.CacheWriteTokens = self.PromptTokensDetails.CacheWriteTokens
 	}
 	if self.CompletionTokensDetails != nil {
 		usage.ReasoningTokens = self.CompletionTokensDetails.ReasoningTokens

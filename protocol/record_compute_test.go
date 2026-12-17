@@ -132,9 +132,10 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 80, 89, []string{"80 support SupportFields"})
 	// Programs use field 90 for kinds 28 and 29 and reserve 91 to 119 (QD-1675).
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 90, 119, []string{"90 device_action DeviceActionFields"})
-	// A publish's version-6 sign-in fields (QD-1510).
-	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32"})
-	if action.Fields().Len() != 41-4+17+1+1+2 {
+	// A publish's version-6 sign-in fields (QD-1510), and a version-7 re-file's predecessor and publication (QD-1867).
+	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32",
+		"122 predecessor_grant_id bytes", "123 publish_generation bytes"})
+	if action.Fields().Len() != 41-4+17+1+1+2+2 {
 		t.Errorf("CanonicalAction holds %d fields", action.Fields().Len())
 	}
 	for number := protoreflect.FieldNumber(1); number <= 41; number++ {
@@ -217,13 +218,14 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		27: "SIDECAR_ACTION_KIND_SUPPORT_SEND",
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
+		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 30 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 31 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }

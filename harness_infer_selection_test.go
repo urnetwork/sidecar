@@ -151,7 +151,7 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	freshInputNodeId := journalInput(freshPrompt)
 	fresh := prepare()
 	callContext := journal.callContext(runId, "")
-	if callContext == nil || !callContext.GetExact() || callContext.GetRenderer() != SessionRendererHarness2 {
+	if callContext == nil || !callContext.GetExact() || callContext.GetRenderer() != SessionRendererHarness3 {
 		t.Fatal("the plain-text render has no exact call context")
 	}
 	// the replacement measures no mode, so the lean context took the guided prompt in a system message after the input

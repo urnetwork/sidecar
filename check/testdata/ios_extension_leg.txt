@@ -12,6 +12,7 @@ acl_approver.go
 acl_audit.go
 acl_compile.go
 acl_compile_atoms.go
+acl_compile_implicit_tags.go
 acl_compile_targets.go
 acl_compute_block.go
 acl_compute_block_compile.go
@@ -27,6 +28,7 @@ acl_grant.go
 acl_grant_route.go
 acl_hujson.go
 acl_implicit.go
+acl_implicit_tag_preview_projection.go
 acl_kind.go
 acl_limits.go
 acl_member_check.go
@@ -42,6 +44,8 @@ acl_statement_repo.go
 acl_statement_subject.go
 acl_subject.go
 acl_tls_block.go
+acl_tls_publish_class.go
+acl_tls_publish_refile.go
 api_client.go
 api_dpop.go
 api_limits.go
@@ -256,6 +260,7 @@ identity_pending.go
 identity_readonly.go
 identity_recover.go
 identity_remove_api.go
+identity_revoke_cloud.go
 identity_revoke_device.go
 identity_revoke_plan.go
 identity_revoke_self.go
@@ -330,7 +335,10 @@ record_log_note.go
 record_log_tree.go
 record_log_witness.go
 record_open_stream.go
+record_pages.go
+record_pin_session.go
 record_pins.go
+record_pins_other.go
 record_presence.go
 record_reader.go
 record_receipt.go
@@ -375,6 +383,7 @@ rpc_pins.go
 rpc_restricted.go
 rpc_search_leg.go
 rpc_send.go
+rpc_session_proof.go
 rpc_subprotocol.go
 service_tls.go
 service_tls_connect.go
@@ -386,6 +395,7 @@ settings_mcp.go
 settings_storage.go
 settings_validate.go
 sidecar.go
+sidecar_cloud_leg.go
 sidecar_component.go
 sidecar_compute_leg.go
 sidecar_core.go
@@ -414,6 +424,8 @@ state_seal.go
 state_store.go
 storage_component_none.go
 storage_engines_none.go
+storage_http_delivery_extension.go
+storage_http_framing.go
 storage_limits.go
 storage_migrate_boundary.go
 storage_state.go
@@ -421,6 +433,7 @@ storage_status.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go
+stream_delivery.go
 stream_edge.go
 stream_ids_extension.go
 stream_keepalive.go

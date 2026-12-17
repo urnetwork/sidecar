@@ -134,7 +134,10 @@ func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, k
 		return nil, nil
 	}
 	retention := self.record.Retention()
-	policies := retention.governing(repo)
+	policies, err := retention.observer().readGoverning(ctx, repo)
+	if err != nil {
+		return nil, nil
+	}
 	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
 	valid := func() bool {
 		reader.stateLock.Lock()

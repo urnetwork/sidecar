@@ -363,11 +363,13 @@ func (self testSessionRenderer) Render(context *SessionRenderContext) (*InferReq
 	return &InferRequest{}, nil
 }
 
-// The registry: the current Harness renderer and harness-1, which replays calls recorded before the meter, are held;
+// The registry: the current Harness renderer, harness-2, which replays calls recorded before the meter's cached share,
+// and harness-1, which replays calls recorded before the meter, are held;
 // a gateway renderer registers once, a second of its id and an id that is no renderer's panic; an id it does not hold
 // answers unknown.
 func TestSessionRendererRegistry(t *testing.T) {
-	if ids := SessionRendererIds(); !slices.Contains(ids, SessionRendererHarness2) || !slices.Contains(ids, SessionRendererHarness1) {
+	if ids := SessionRendererIds(); !slices.Contains(ids, SessionRendererHarness3) || !slices.Contains(ids, SessionRendererHarness2) ||
+		!slices.Contains(ids, SessionRendererHarness1) {
 		t.Fatalf("renderers %v", ids)
 	}
 	const gatewayId = "gateway-test_api-1"
@@ -378,7 +380,7 @@ func TestSessionRendererRegistry(t *testing.T) {
 	if _, err := SessionRendererOf(gatewayId); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{gatewayId, SessionRendererHarness2, SessionRendererHarness1, "harness-0", "gateway-Responses-1", "renderer-1", ""} {
+	for _, id := range []string{gatewayId, SessionRendererHarness3, SessionRendererHarness2, SessionRendererHarness1, "harness-0", "gateway-Responses-1", "renderer-1", ""} {
 		panicked := func() (panicked bool) {
 			defer func() { panicked = recover() != nil }()
 			RegisterSessionRenderer(testSessionRenderer{id: id})

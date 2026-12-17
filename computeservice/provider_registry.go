@@ -86,14 +86,15 @@ type computeProviderRegistration struct {
 // Every adapter's registration, in the order the files' init functions made them.
 var computeProviderRegistrations = []*computeProviderRegistration{}
 
-// Registers id's adapter, from an init function in its own file. A slug this build does not know, a search provider,
-// which no adapter reaches, a nil constructor and a second registration of one slug are build errors, which panic.
+// Registers id's adapter, from an init function in its own file. A slug this build does not know, a search provider or
+// the person's own cloud, which no adapter reaches, a nil constructor and a second registration of one slug are build
+// errors, which panic.
 func registerComputeProvider(id ComputeProviderId, construct ComputeProviderConstructor) {
 	kind, known := ComputeProviderKindOf(id)
 	registered := slices.ContainsFunc(computeProviderRegistrations, func(registration *computeProviderRegistration) bool {
 		return registration.id == id
 	})
-	if !known || kind == ComputeProviderKindSearch || construct == nil || registered {
+	if !known || computeProviderKindAdapterless(kind) || construct == nil || registered {
 		panic(fmt.Errorf("compute provider %q registered twice, without a constructor, or as no provider an adapter reaches", id))
 	}
 	computeProviderRegistrations = append(computeProviderRegistrations, &computeProviderRegistration{id: id, construct: construct})

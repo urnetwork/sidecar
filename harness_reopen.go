@@ -50,6 +50,9 @@ type harnessOpenRun struct {
 	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
 	Parent         *Id            `json:"parent,omitempty"`
 	Depth          int            `json:"depth,omitempty"`
+	// The root run the run's calls share a prefix with where it is another run's, a launched child's root or a
+	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
+	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
 	// version a reopened run's next prompt writes where none stands yet (program_session.go).
 	Program       *Id  `json:"program,omitempty"`
@@ -267,6 +270,9 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		parentId := agent.parent.id
 		run.Parent = &parentId
 	}
+	if affinityRunId := agent.run.AffinityRunId(); affinityRunId != agent.run.Id() {
+		run.AffinityRunId = &affinityRunId
+	}
 	if err := self.openRuns.Put(run); err != nil {
 		self.log.Warningf("[harness]an open run was not registered: %v", err)
 	}
@@ -405,6 +411,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		key, _ = node.Entry.ParentId()
 	}
 	slices.Reverse(path)
+	// a context_edit branch whose last entry did not journal is not taken (harness_context_edit.go)
+	path = harnessCompleteContextEditPath(path, keyNodes)
 	path = harnessCompleteModePath(path)
 	path = harnessCompleteToolsLoadPath(path)
 	if 0 < len(path) {
@@ -432,9 +440,14 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if leafKey == "" || systemKey == "" {
 		return nil, fmt.Errorf("%w: no system message on the run's path", ErrHarnessReopenUnread)
 	}
+	// a record naming no profile predates the enclave profile, so it is local; an agent of the profile this Harness
+	// does not serve stays closed (harness_container.go)
 	profile := open.Profile
 	if profile == "" {
 		profile = HarnessProfileLocal
+	}
+	if _, err := self.agentProfile(profile); err != nil {
+		return nil, err
 	}
 	skillText, err := self.skill.Text(profile)
 	if err != nil {
@@ -453,20 +466,33 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	modePatchAt, modeSections := harnessModePatches(path, keyNodes)
+	// the tools the run's system messages declared, and of them the ones its ceiling names: a launched child's head may
+	// list its parent's tools past its own (harness_cache_affinity.go), which its set never takes up
+	allDeclared := harnessDeclaredToolSet(self.tools, profile, path)
+	declared := allDeclared
+	if 0 < len(toolCeiling) {
+		declared = allDeclared.within(toolCeiling)
+	}
 	if 0 <= modePatchAt {
-		// a run that changed mode keeps declaring every tool it declared
-		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
+		// a run that changed mode keeps declaring every tool it declared within its ceiling
+		toolSet = toolSet.union(declared)
 	}
 	// the tools tools_load declared, rebuilt from the registry under the ceiling, never taken from the record's names
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
-	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
-		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
+	runArgs := &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
+	if open.AffinityRunId != nil {
+		runArgs.AffinityRunId = *open.AffinityRunId
+	}
+	run, err := NewHarnessRun(ctx, runArgs)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
+	// a context_edit branch's copies report no work, usage or turn of their own
+	originals := harnessWithoutContextEditCopies(nodes)
+	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -514,10 +540,16 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
-		meter:        harnessRestoreMeter(nodes),
+		meter:        harnessRestoreMeter(originals),
 
 		modePatchSections: modeSections,
 		toolsLoad:         toolsLoad,
+	}
+	// the head's tools past the set, which a mode change never declares again
+	for _, name := range allDeclared.names {
+		if _, _, held := toolSet.tool(name); !held {
+			agent.headExtra = append(agent.headExtra, name)
+		}
 	}
 	if trustedSalt {
 		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)

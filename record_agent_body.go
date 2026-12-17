@@ -21,9 +21,12 @@
 //	servers   only the identity key signs what servers store: the header's Signed. The subkey's signature, its key id
 //	          and its certificate ride inside the sealed body, so no server sees an agent id, a subkey or that an
 //	          entry has one (§6.9, I-4)
-//	read      the certificate verifies under the identity key of the sidecar that signed the header and names that
-//	          sidecar and the header's agent, the header's time falls inside its life, and the subkey's signature
-//	          verifies as the entry's version says: verified. No certificate: agent_asserted, never verified. Anything
+//	cert      the AgentCert carries no signature of its own (owner decision 821): the header's double signature covers
+//	          it through body_commitment, so a reader takes it only from a header it verified, and a certificate in the
+//	          withdrawn Signed form is refused
+//	read      the certificate names the sidecar that signed the header and the header's agent, the header's time falls
+//	          inside its life, and the subkey's signature verifies as the entry's version says: verified, in that
+//	          order (RECORD.md section 5.3's agent cert row). No certificate: agent_asserted, never verified. Anything
 //	          else, a body naming another agent than its header or a signature read at the other version among it:
 //	          invalid, never attributed, and the reader alarms bad_entry; the body still stands on the writer's own
 //	          signature over its commitment
@@ -151,15 +154,15 @@ type RecordAgentBody struct {
 
 // Opens committed, the bytes an agent-signed entry's body_commitment covers, under header, its subkey's signature
 // checked as version says: over log_id || entry_id || body under record-agent at 2, over log_id || entry_id ||
-// SHA-256(body) under record-agent-hash at 3 (D-RECORD-17). The caller verified the header's signature and the
-// commitment already, and identityPublicKey is the header's writer's key as the caller's state admits it. For a reader
-// of an Opening, a packet or an export line that knows its entry's version, as the record's own reader does for a
-// stream entry. ErrRecordOpeningVersion for a version that seals no AgentSignedBody, and ErrRecordBodyInvalid for
+// SHA-256(body) under record-agent-hash at 3 (D-RECORD-17). The caller verified the header's signature under its
+// writer's identity key and the commitment already, which is what vouches for the AgentCert inside (owner decision
+// 821): this takes no key. For a reader of an Opening, a packet or an export line that knows its entry's version, once
+// it has verified the header, as the record's own reader does for a stream entry. ErrRecordOpeningVersion for a version that seals no AgentSignedBody, and ErrRecordBodyInvalid for
 // bytes that are no AgentSignedBody; a signature that does not verify, a version-3 one read as 2 or a version-2 one
 // read as 3 among them, is no error but RecordAgentProvenanceInvalid, which the caller alarms on and never attributes.
 // RecordAgentBodyOpenSource over the bytes whole, so the two read alike.
-func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version uint32, identityPublicKey []byte, settings *SidecarAgentSubkeySettings) (*RecordAgentBody, error) {
-	opened, err := RecordAgentBodyOpenSource(header, BlobOf(committed), version, identityPublicKey, settings, nil)
+func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version uint32, settings *SidecarAgentSubkeySettings) (*RecordAgentBody, error) {
+	opened, err := RecordAgentBodyOpenSource(header, BlobOf(committed), version, settings, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +180,7 @@ func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version u
 // committed body past read's ReadAgentVersion2ByteCount does not read, ErrRecordBodyInvalid: a named exception, since
 // no version-2 entry is deployed. A nil read is the defaults. Errors as RecordAgentBodyOpen's, and a read that fails,
 // as itself.
-func RecordAgentBodyOpenSource(header *StoredRecordHeader, committed BlobSource, version uint32, identityPublicKey []byte, settings *SidecarAgentSubkeySettings, read *SidecarRecordSettings) (*RecordAgentBodySource, error) {
+func RecordAgentBodyOpenSource(header *StoredRecordHeader, committed BlobSource, version uint32, settings *SidecarAgentSubkeySettings, read *SidecarRecordSettings) (*RecordAgentBodySource, error) {
 	if header == nil || header.Header == nil {
 		return nil, fmt.Errorf("%w: no header", ErrRecordBodyInvalid)
 	}
@@ -233,17 +236,17 @@ func RecordAgentBodyOpenSource(header *StoredRecordHeader, committed BlobSource,
 		}
 		message = RecordAgentBodyHashMessage(logId, entryId, bodySha256)
 	}
+	// the header's writer signed it, as the caller verified, and its signature covers the certificate
 	provenance, err := VerifyAgentProvenance(&AgentProvenanceCheck{
-		SidecarId:         recordIdOf(header.Header.GetWriterSidecarId()),
-		IdentityPublicKey: identityPublicKey,
-		EntryTime:         time.UnixMilli(header.Header.GetTimeMillis()),
-		AgentId:           recordIdOf(headerAgentId),
-		Cert:              parsed.agentCert,
-		KeyId:             parsed.keyId,
-		Signature:         parsed.signature,
-		Purpose:           purpose,
-		Message:           message,
-		Settings:          settings,
+		SidecarId: recordIdOf(header.Header.GetWriterSidecarId()),
+		EntryTime: time.UnixMilli(header.Header.GetTimeMillis()),
+		AgentId:   recordIdOf(headerAgentId),
+		Cert:      parsed.agentCert,
+		KeyId:     parsed.keyId,
+		Signature: parsed.signature,
+		Purpose:   purpose,
+		Message:   message,
+		Settings:  settings,
 	})
 	switch {
 	case err != nil:
@@ -311,12 +314,12 @@ func recordAgentBodyParse(source BlobSource, fieldByteCount int) (*recordAgentPa
 
 // The reader's streamed hook: RecordAgentBodyOpenSource over what it holds.
 func recordAgentBodyOpenStream(args *recordAgentBodyOpenArgs) (*RecordAgentBodySource, error) {
-	return RecordAgentBodyOpenSource(args.header, args.committed, args.version, args.identityPublicKey, args.settings, args.read)
+	return RecordAgentBodyOpenSource(args.header, args.committed, args.version, args.settings, args.read)
 }
 
 // The reader's hook: RecordAgentBodyOpen over what it holds.
 func recordAgentBodyOpen(args *recordAgentBodyOpenArgs) ([]byte, RecordAgentProvenance, error) {
-	opened, err := RecordAgentBodyOpen(args.header, args.sealed, args.version, args.identityPublicKey, args.settings)
+	opened, err := RecordAgentBodyOpen(args.header, args.sealed, args.version, args.settings)
 	if err != nil {
 		return nil, "", err
 	}

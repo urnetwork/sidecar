@@ -1,17 +1,25 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // The Sidecar's storage component (§5.4's Storage paragraph, Start and Stop; D-CORE-21's device half; owner decision
-// 816): added wherever the host set SidecarConnectSettings.StorageEngines, it holds the store this device holds and
-// serves it through the storage service (storage_service.go).
+// 816): added on every host (QD-1887), it learns the network's limits and so the device's storage mode, and where the
+// host set SidecarConnectSettings.StorageEngines it holds the store this device holds and serves it through the storage
+// service (storage_service.go).
 //
-//	Opened   at each Open transition, before the first generation (SidecarStoreComponent): reads storage.state, and
-//	         opens store/<network_id>/ through OpenStorageService where this device holds the current store: its
+// Its limits half runs on every host, engines or none: the limits refresh, D-PROTO-25's restricted sessions and the
+// downgrade grace's source, so the tier drives history (T56's store selection, session_cap.go), restricted sessions
+// and the grace notices the same way on an app as on a daemon. Its store half needs the engines: a host with none
+// (the sdk's local backend, which does not link them yet) holds no store, opens nothing and refuses an open
+// (errStorageNoEngines), lists no island for pairing and proposes no move of an island it never held.
+//
+//	Opened   at each Open transition, before the first generation (SidecarStoreComponent): reads storage.state, and,
+//	         on a host with engines, opens store/<network_id>/ through OpenStorageService where this device holds the
+//	         current store: its
 //	         island on Community with no store indexer, or the network store where this device is the store indexer,
 //	         which only a daemon host holds; an app's or a browser's role holds only its island, and refuses a network
 //	         store. Pro and Team, and a Community network whose store another device holds, open nothing. The person's
 //	         cap in storage.state is the service's cap. A storage.state that reads Failed opens nothing
-//	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, and
-//	         opens or closes the store when the mode they give moves
+//	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
+//	         every host, and opens or closes the store when the mode they give moves
 //	Locked   drains, fsyncs and closes the store (StorageService.Close)
 //	Close    the same, for good
 //
@@ -20,8 +28,12 @@
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
 // The island it holds carries the pairing route, POST /evs/v1/store/pair, mounted with StorageRoutePairing and answered
-// by the Sidecar (storage_pair_route.go). The island registers evs/store marked island (syncPairingListen) while
-// its person's pairing is open, a peer is paired or a hand-off is pending.
+// by the Sidecar (storage_pair_route.go), and remote mail, /mail/v1/remote/, mounted with StorageRoutePairedMail and
+// answered by the Sidecar's mail client (mail_remote_server.go). Every store it holds carries the migration driver's
+// route, POST /evs/v1/store/migrate, mounted with StorageRouteDriver and answered by the Sidecar's engine for an
+// Owner's device (storage_migrate_remote.go), whose jobs end before the store closes. At each limits answer it records
+// the designating island's whole move (storage_migrate_designate.go). The island registers evs/store marked island
+// (syncPairingListen) while its person's pairing is open, a peer is paired or a hand-off is pending.
 //
 // A downgrade's grace reaches it through the source "grace" (storage_grace_status.go; §20.7; FS-136's device notices),
 // which the component starts at each Opened, before the store opens, checks again at each limits answer, since the
@@ -53,9 +65,13 @@ var errStorageAppHostNetworkStore = errors.New("storage: an app or browser holds
 // No disk for the store: a host with no StorageFs whose instance keeps no directory.
 var errStorageNoDisk = errors.New("storage: no disk for the store")
 
+// No engines for the store: a host that set no StorageEngines holds no store (QD-1887).
+var errStorageNoEngines = errors.New("storage: this host has no storage engines, so it holds no store")
+
 // The component.
 type storageComponent struct {
 	sidecar *Sidecar
+	// nil on a host that set none: the limits half alone runs
 	engines SidecarStorageEngines
 	fs      StorageFs
 	// an app host's or a browser's role
@@ -72,6 +88,8 @@ type storageComponent struct {
 	network      bool
 	releaseHold  func()
 	removeSource func()
+	// ends the migration driver's route's jobs before the store closes (storage_migrate_remote.go)
+	closeDriver func()
 	// the island's evs/store registration while pairing wants it (storage_pair_route.go)
 	pairingListener *StorageListener
 	closed          bool
@@ -86,9 +104,10 @@ type storageRestrictedSessionsSwitch interface {
 	SetRestrictedSessions(on bool)
 }
 
-// The storage component for settings, nil where the host set no engines.
+// The storage component for settings, on every host (QD-1887): with the host's engines where it set them, and its
+// limits half alone where it set none. Nil only for settings with no connect half.
 func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) SidecarComponent {
-	if settings == nil || settings.Connect == nil || settings.Connect.StorageEngines == nil {
+	if settings == nil || settings.Connect == nil {
 		return nil
 	}
 	component := &storageComponent{
@@ -137,7 +156,7 @@ func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
-	self.sidecar.closeIslandPairings()
+	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()
 }
@@ -148,20 +167,42 @@ func (self *storageComponent) Close() {
 	self.closed = true
 	self.networkId = nil
 	self.stateLock.Unlock()
-	self.sidecar.closeIslandPairings()
+	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()
 }
 
+// Whether this host can hold a store: it set StorageEngines.
+func (self *storageComponent) holdsStores() bool {
+	return self.engines != nil
+}
+
+// Ends island pairing's engine with the island it pairs to. A host with no engines held no island, and leaves the
+// pairing engine as it was before this component ran there.
+func (self *storageComponent) closeIslandPairings() {
+	if self.holdsStores() {
+		self.sidecar.closeIslandPairings()
+	}
+}
+
 // At each limits answer: opens or closes the store as the mode moved, then checks the grace's warnings again, since the
-// verified config that says whether this device is an Owner's may stand only after the grace was first checked.
+// verified config that says whether this device is an Owner's may stand only after the grace was first checked, and
+// records the designating island's whole move once its log designates another device (storage_migrate_designate.go),
+// which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
 	self.stateLock.Lock()
 	grace := self.grace
+	open := !self.closed && self.networkId != nil
 	self.stateLock.Unlock()
 	if grace != nil {
 		grace.Check()
+	}
+	if open && self.holdsStores() {
+		// the proposal reads only this device's verified state and its sealed records
+		if _, err := self.sidecar.ProposeStorageMoves(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
+		}
 	}
 }
 
@@ -204,7 +245,7 @@ func (self *storageComponent) Service() *StorageService {
 }
 
 // Opens the store the mode says this device holds, or closes the one it no longer does, and sets restricted sessions
-// by the mode.
+// by the mode. A host with no engines sets restricted sessions alone: it holds no store to open or close.
 func (self *storageComponent) reconcile() {
 	self.stateLock.Lock()
 	networkId := self.networkId
@@ -214,6 +255,9 @@ func (self *storageComponent) reconcile() {
 		return
 	}
 	self.applyRestrictedSessions()
+	if !self.holdsStores() {
+		return
+	}
 	hold, network, err := self.holds()
 	if err != nil {
 		self.sidecar.log.Warningf("[storage]no store opened: %s", err)
@@ -273,8 +317,12 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 }
 
-// Opens store/<network_id>/ with the person's cap, holding the instance for the network store.
+// Opens store/<network_id>/ with the person's cap, holding the instance for the network store. A host with no engines
+// refuses.
 func (self *storageComponent) openStore(networkId Id, network bool) error {
+	if !self.holdsStores() {
+		return errStorageNoEngines
+	}
 	if network && self.appHost {
 		return errStorageAppHostNetworkStore
 	}
@@ -322,6 +370,17 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		service.Close()
 		return err
 	}
+	// remote mail for paired devices, answered by the Sidecar's mail client (mail_remote_server.go)
+	if err := self.sidecar.mountMailRemote(service, network); err != nil {
+		service.Close()
+		return err
+	}
+	// the migration driver's route, answered by the Sidecar's engine for an Owner's device (storage_migrate_remote.go)
+	closeDriver, err := self.sidecar.mountStoreMigrateDriver(service)
+	if err != nil {
+		service.Close()
+		return err
+	}
 	var releaseHold func()
 	if network && self.sidecar.instance != nil {
 		releaseHold = self.sidecar.instance.Hold()
@@ -344,6 +403,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if self.closed || self.networkId == nil || *self.networkId != networkId {
 		self.stateLock.Unlock()
 		removeSource()
+		closeDriver()
 		if releaseHold != nil {
 			releaseHold()
 		}
@@ -354,6 +414,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.network = network
 	self.releaseHold = releaseHold
 	self.removeSource = removeSource
+	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
 	self.sidecar.StorageChanged()
 	return nil
@@ -366,12 +427,14 @@ func (self *storageComponent) closeStore() {
 	wake := self.wake
 	releaseHold := self.releaseHold
 	removeSource := self.removeSource
+	closeDriver := self.closeDriver
 	pairingListener := self.pairingListener
 	self.service = nil
 	self.wake = nil
 	self.network = false
 	self.releaseHold = nil
 	self.removeSource = nil
+	self.closeDriver = nil
 	self.pairingListener = nil
 	self.stateLock.Unlock()
 	if pairingListener != nil {
@@ -383,6 +446,10 @@ func (self *storageComponent) closeStore() {
 	}
 	if removeSource != nil {
 		removeSource()
+	}
+	if closeDriver != nil {
+		// the route's jobs stop as a kill would, before the store they run on closes
+		closeDriver()
 	}
 	if err := service.Close(); err != nil {
 		self.sidecar.log.Warningf("[storage]the store closed with an error: %s", err)

@@ -11,9 +11,9 @@
 //	         asked changes: the request is the one export and replay send (I-18)
 //	open     the sealed metadata under manifest_g of the push's generation; one that does not open is tampering,
 //	         alarmed, and fails the read
-//	check    EvsCheckPushProvenance under the signer's identity key at the statement's own pin (evs_provenance.go): a
-//	         subkey signature that does not hold is alarmed and reads unattributed with Refused set, its tainted bit
-//	         and import label still said
+//	check    EvsCheckPushProvenance over the statement the read verified at its own pin, whose double signature
+//	         covers the sealed metadata and the AgentCert in it (evs_provenance.go): a subkey signature that does not
+//	         hold is alarmed and reads unattributed with Refused set, its tainted bit and import label still said
 //	unknown  nil, where evs serves no record of the push any more (ErrEvsObjectMissing), or the sealed metadata
 //	         holds no provenance at all, a push from before the field: a caller reads nil as unknown, never as an
 //	         untainted run's word, so §16's tools read such a version untrusted

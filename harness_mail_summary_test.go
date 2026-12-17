@@ -21,11 +21,16 @@ import (
 // A Harness whose Sidecar's mail tools are mail's, with the two mail tools registered.
 func newTestHarnessMailSummaryWorld(t *testing.T, mail *testHarnessMail) *harnessTestWorld {
 	t.Helper()
-	host := &Sidecar{log: NewNoopLogger()}
+	host := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	// the local profile reads mail only on a host whose verified admission is a member device's (MAILCAL-M14-01)
+	net := newTestConfigNet(t)
+	installTestMailCalendarAuthority(host, net, net.owner)
 	registration := newSidecarComputeRegistration(harnessMailComponentName, func(_ *Sidecar) (*HarnessMailTools, error) {
 		return mail.tools, nil
 	}, nil)
-	host.compute.Store(newSidecarComputeComponents(host, []*sidecarComputeRegistration{registration}))
+	// the Harness reads the person's standing instructions through the models component as each run starts
+	models := testHarnessModelsRegistration(t, net.owner.sidecarId, net.ownerMemberId)
+	host.compute.Store(newSidecarComputeComponents(host, []*sidecarComputeRegistration{registration, models}))
 	t.Cleanup(host.closeComputeComponents)
 	tools := map[string]*HarnessToolSpec{
 		HarnessToolMailList: harnessToolSpecs[HarnessToolMailList],

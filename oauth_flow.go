@@ -1249,8 +1249,10 @@ type connectComponent struct {
 // The component over sidecar.
 func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 	var settings *OauthSettings
+	var supportLog SupportLogWriter
 	if sidecar.settings != nil {
 		settings = sidecar.settings.Oauth
+		supportLog = sidecar.settings.SupportLog
 	}
 	authorizer := &connectAuthorizerHolder{}
 	connector, err := newConnector(&connectorArgs{
@@ -1278,6 +1280,7 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 		Notes: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
 		},
+		SupportLog: supportLog,
 		Watch: func(repoId Id, notify func()) func() {
 			client := sidecar.EvsClient()
 			if client == nil {

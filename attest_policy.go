@@ -85,6 +85,13 @@ const (
 	// Methods a direct provider may be called with (§6.6).
 	computePolicyMethodGet  = "GET"
 	computePolicyMethodPost = "POST"
+	// A launch endorsement a profile may take its firmware measurement from (QD-1538): Google's signed endorsement of
+	// its Confidential VM firmware (§11.3's Evidence row).
+	ComputePolicyEndorsementGce = "gce"
+	// The provider roots the cloud verifiers look up by name (§11.3, STORAGE-814 T70): the root Google's launch
+	// endorsements chain to, and the root its Shielded VM vTPM attestation keys' certificates chain to.
+	ComputePolicyRootGceEndorsement = "gce-endorsement"
+	ComputePolicyRootGceVtpmAk      = "gce-vtpm-ak"
 )
 
 // The words each place takes.
@@ -98,6 +105,7 @@ var (
 	computePolicyChipKinds      = []string{ComputePolicyChipIntelPpid, ComputePolicyChipAmdChipId}
 	computePolicyMethods        = []string{computePolicyMethodGet, computePolicyMethodPost}
 	computePolicyProviderLabels = []ComputeLabel{ComputeLabelA1, ComputeLabelAp}
+	computePolicyEndorsements   = []string{ComputePolicyEndorsementGce}
 )
 
 // The patterns of §5.4's identifiers: a disclosure id, family:slug (§2.8's families, which CTRUST's registry holds to
@@ -242,8 +250,9 @@ type ComputePolicyProvider struct {
 	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
 	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
 	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
-	// policy carrying it whole (the strict rule in the file header), so a policy carries it only once the builds that
-	// read it have shipped: readers first.
+	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only once a sitting sets
+	// ComputePolicyBuildSettings.TeeTransportSignable, when the release that reads it is the oldest in use (QD-1794):
+	// readers first.
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
@@ -273,7 +282,8 @@ type ComputePolicyProfile struct {
 	GuestVersion string `json:"guest_version"`
 	// tdx or snp, one of its provider's.
 	Cpu string `json:"cpu"`
-	// TDX: MRTD and RTMR0-3, 48 bytes each in hex; RTMR3 may be empty where Replayed names it.
+	// TDX: MRTD and RTMR0-3, 48 bytes each in hex; RTMR3 may be empty where Replayed names it, and MRTD where
+	// Endorsement is set.
 	Mrtd  string `json:"mrtd"`
 	Rtmr0 string `json:"rtmr0"`
 	Rtmr1 string `json:"rtmr1"`
@@ -281,8 +291,15 @@ type ComputePolicyProfile struct {
 	Rtmr3 string `json:"rtmr3"`
 	// TDX: the XFAM the profile expects, 8 bytes in hex, or empty for any (§5.3).
 	Xfam string `json:"xfam"`
-	// SNP: MEASUREMENT, 48 bytes in hex.
+	// SNP: MEASUREMENT, 48 bytes in hex; empty where Endorsement is set.
 	Measurement string `json:"measurement"`
+	// The launch endorsement whose firmware measurements stand in for MRTD (tdx) or MEASUREMENT (snp), which the profile
+	// then leaves empty: gce, Google's signed launch endorsement under the provider's gce-endorsement root, any MRTD or
+	// SNP measurement it lists passing (QD-1538). Empty for none, the profile pinning its own. A plain TDX or SEV-SNP
+	// verifier matches no such profile; only the cloud verifiers (attest_gce.go) read it. Omitted when empty, so a
+	// policy without one keeps its bytes; a release before the one that reads it refuses a policy carrying it, so the
+	// pipeline signs one only once ComputePolicyBuildSettings.CloudEndorsementSignable is set.
+	Endorsement string `json:"endorsement,omitempty"`
 	// SNP: whether SINGLE_SOCKET must be set.
 	SingleSocket bool `json:"single_socket"`
 	// The GPU model and count every instance has, or empty and 0 for a CPU profile.
@@ -501,6 +518,16 @@ func (self *ComputePolicy) ChipRevoked(kind string, id string) bool {
 // Whether a revocation names the GPU serial.
 func (self *ComputePolicy) GpuSerialRevoked(serial string) bool {
 	return slices.Contains(self.Revoked.GpuSerials, serial)
+}
+
+// The provider's own root of name, or nil.
+func (self *ComputePolicyProvider) Root(name string) *ComputePolicyProviderRoot {
+	for _, root := range self.Roots {
+		if root.Name == name {
+			return root
+		}
+	}
+	return nil
 }
 
 // The profile of id under this provider, or nil.
@@ -1014,12 +1041,31 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 	if computePolicyDuplicate(replayed) {
 		return computePolicyFormatError("profile %s replays a register twice", profile.Id)
 	}
+	if profile.Endorsement != "" {
+		// QD-1538: the endorsement's firmware measurement stands in for the profile's own, under the root it chains to
+		if !slices.Contains(computePolicyEndorsements, profile.Endorsement) {
+			return computePolicyFormatError("profile %s names an endorsement this format does not know", profile.Id)
+		}
+		if provider.Root(ComputePolicyRootGceEndorsement) == nil {
+			return computePolicyFormatError("profile %s takes Google's endorsement, and provider %s pins no %s root", profile.Id, provider.Id, ComputePolicyRootGceEndorsement)
+		}
+		if profile.Mrtd != "" || profile.Measurement != "" {
+			return computePolicyFormatError("profile %s takes its firmware measurement from an endorsement and pins one too", profile.Id)
+		}
+		if profile.Cpu == ComputePolicyCpuSnp && 0 < len(replayed) && provider.Root(ComputePolicyRootGceVtpmAk) == nil {
+			// Google's SEV-SNP VMs measure the boot chain in a vTPM outside the TEE, whose AK chains to this root
+			return computePolicyFormatError("profile %s replays vTPM registers, and provider %s pins no %s root", profile.Id, provider.Id, ComputePolicyRootGceVtpmAk)
+		}
+	}
 	switch profile.Cpu {
 	case ComputePolicyCpuTdx:
-		for _, register := range []string{profile.Mrtd, profile.Rtmr0, profile.Rtmr1, profile.Rtmr2} {
+		for _, register := range []string{profile.Rtmr0, profile.Rtmr1, profile.Rtmr2} {
 			if !computePolicyHex(register, 48) {
 				return computePolicyFormatError("profile %s lacks MRTD or RTMR0-2 as 48 bytes in lowercase hex", profile.Id)
 			}
+		}
+		if !computePolicyHex(profile.Mrtd, 48) && profile.Endorsement == "" {
+			return computePolicyFormatError("profile %s lacks MRTD or RTMR0-2 as 48 bytes in lowercase hex", profile.Id)
 		}
 		if !computePolicyHex(profile.Rtmr3, 48) && !(profile.Rtmr3 == "" && slices.Contains(replayed, "rtmr3")) {
 			return computePolicyFormatError("profile %s lacks RTMR3, neither given nor replayed", profile.Id)
@@ -1036,7 +1082,7 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 			}
 		}
 	case ComputePolicyCpuSnp:
-		if !computePolicyHex(profile.Measurement, 48) {
+		if !computePolicyHex(profile.Measurement, 48) && profile.Endorsement == "" {
 			return computePolicyFormatError("profile %s lacks MEASUREMENT as 48 bytes in lowercase hex", profile.Id)
 		}
 		if profile.Mrtd != "" || profile.Rtmr0 != "" || profile.Rtmr1 != "" || profile.Rtmr2 != "" || profile.Rtmr3 != "" || profile.Xfam != "" {

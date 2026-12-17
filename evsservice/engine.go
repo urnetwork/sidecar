@@ -137,6 +137,9 @@ type EvsEngineDeps struct {
 	// config log's (acl_consent.go, which cacl-m14-01 holds), so a holder supplies this once they land; nil refuses
 	// both routes 403 SCOPE, failing closed (store_objects.go).
 	StoreReader func(principal *sidecar.Principal) EvsAuthAnswer
+	// Told each request's transfer counts by part once it ends (transfer_meter.go): a test harness's recorder of evs's
+	// transfer counts (TIER-21). nil records nothing.
+	TransferRecorder TransferMeterRecorder
 	// Routes a test serves beside the engine's own, to hold the guard to a route shape no task has built yet.
 	testRoutes []*EvsRoute
 }
@@ -285,12 +288,12 @@ func NewEvsEngine(ctx context.Context, host *sidecar.ServiceHost, settings *EvsS
 	}
 	// every other path and method, the least specific pattern, so a route's own always wins
 	mux.HandleFunc("/", self.serveUnrouted)
-	// every request's and reply's body bytes count as the caller's transfer (transfer_meter.go)
+	// every request's and reply's heads and bodies count as the caller's transfer (transfer_meter.go)
 	var usage *UsageBatcher
 	if deps.Uploads != nil {
 		usage = deps.Uploads.Usage
 	}
-	self.handler = MeterTransfer(mux, usage, nil, log)
+	self.handler = MeterTransferRecorded(mux, usage, nil, deps.TransferRecorder, log)
 	go self.run()
 	return self, nil
 }
@@ -860,7 +863,7 @@ func (self *EvsRequest) ReadBody(maxByteCount int64) ([]byte, bool) {
 		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, false
 	}
-	body, err := io.ReadAll(io.LimitReader(self.Http.Body, maxByteCount+1))
+	body, err, beforeReply := sidecar.StorageBodyReadBounded(self.Http, maxByteCount)
 	self.requestByteCount += int64(len(body))
 	if err != nil {
 		self.Unavailable(nil)
@@ -869,6 +872,9 @@ func (self *EvsRequest) ReadBody(maxByteCount int64) ([]byte, bool) {
 	if maxByteCount < int64(len(body)) {
 		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, false
+	}
+	if beforeReply != nil && !self.answered {
+		beforeReply()
 	}
 	return body, true
 }

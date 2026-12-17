@@ -299,6 +299,9 @@ type SidecarMigration struct {
 	Detected bool `json:"detected,omitempty"`
 	// An export's date where the source is one (an import's), which keep both's name gives: "(export 20 Nov)".
 	SourceExportMillis int64 `json:"source_export_millis,omitempty"`
+	// A whole move (storage_migrate_whole.go): the store with its log and config into a destination with no log of
+	// its own, which continues the source's Genesis. Its run fails closed until the log's handover is wired.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
@@ -501,6 +504,8 @@ type StorageMigrationEngine struct {
 	mergeSettings *StorageMergeSettings
 	// Ordinary endpoint clients can share a config follower. A listeners run requires its own two store views.
 	openListenerStores func(context.Context, StorageStoreRef, StorageStoreRef) (*storageMigrationListenerStores, error)
+	// what the parts moving with a repo registered (storage_migrate_hook.go)
+	hooks storageMigrationHooks
 
 	stateLock sync.Mutex
 	loaded    bool
@@ -825,6 +830,11 @@ type StorageMigrationProposal struct {
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
 // answers the held migration, unchanged.
 func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *StorageMigrationProposal) (*SidecarMigration, error) {
+	return self.propose(ctx, proposal, false)
+}
+
+// Records a pending migration, a whole move where whole says so (ProposeWhole).
+func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *StorageMigrationProposal, whole bool) (*SidecarMigration, error) {
 	if proposal == nil || proposal.MigrationId == (Id{}) || !proposal.Reason.Valid() || len(proposal.Destinations) == 0 {
 		return nil, fmt.Errorf("%w: a migration needs an id, a reason and a destination", errInvalidSettings)
 	}
@@ -851,10 +861,13 @@ func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *Stora
 			return nil, err
 		}
 	}
+	if whole {
+		repos = storageMigrateWholeOrder(proposal.Reason, repos)
+	}
 	migration := &SidecarMigration{
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
-		SourceExportMillis: proposal.SourceExportMillis,
+		SourceExportMillis: proposal.SourceExportMillis, Whole: whole,
 	}
 	for _, repo := range repos {
 		copied := repo.clone()
@@ -889,6 +902,10 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 	migration, err := self.Get(migrationId)
 	if err != nil {
 		return nil, err
+	}
+	if migration.Whole {
+		// refused before its destination or state is recorded, so the bar keeps it pending
+		return migration, errStorageMigrateWholeIncomplete
 	}
 	if migration.State == SidecarMigrationClashed && migration.Destination != nil {
 		if storageMigrateHolder(*migration.Destination) != destinationId {
@@ -1241,6 +1258,9 @@ type storageMigrationRun struct {
 
 // Opens the clients for the stores named by a saved migration.
 func (self *StorageMigrationEngine) newRun(ctx context.Context, migration *SidecarMigration) (*storageMigrationRun, error) {
+	if migration.Whole {
+		return nil, errStorageMigrateWholeIncomplete
+	}
 	if migration.Destination == nil {
 		return nil, fmt.Errorf("%w: no destination chosen", ErrStorageMigrationState)
 	}
@@ -1601,6 +1621,10 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
 	for !repo.Finished() {
+		if repo.Step == SidecarMigrationStepPlaced {
+			// the copy rounds are next (storage_migrate_hook.go)
+			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
+		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
 		if errors.Is(err, errStorageMigrateReviewWait) {
@@ -1622,6 +1646,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		}
 		if err := self.save(); err != nil {
 			return err
+		}
+		if point := storageMigrationHookPointAfter(next); point != "" {
+			self.engine.runHooks(ctx, self.migration, repo, point)
 		}
 		if barrier := storageMigrateBarrierAfter(next); barrier != "" {
 			if err := self.barrier(ctx, barrier, repo.RepoId); err != nil {

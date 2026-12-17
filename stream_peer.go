@@ -8,10 +8,12 @@
 // (stream bytes cannot be dropped and skipped, connect/CODESTYLE.md:123), where streamState holds them in
 // a buffer its window bounds. A frame that breaks §6.7's rules resets its stream with PROTOCOL; one for a
 // stream this side does not hold, a late frame after a reset among them, is dropped and counted. A frame
-// of a stream already open passes no Hello gate: it must carry the C15 key the stream opened under, and a
-// frame under another key resets every stream with that peer with IDENTITY (§6.4), so a stream outlives
-// HelloCacheTimeout while its session's key holds. An edge stream takes frames only from a Service-mode
-// source, and a sidecar's only from a Network one.
+// of a sidecar stream already open must carry the C15 key the stream opened under, and a frame under another
+// key resets every stream with that peer with IDENTITY (§6.4); it must also ride the session the stream's open
+// went on, at an epoch a Hello proved, and one at an epoch no Hello has proved yet waits for one
+// (stream_session.go; QD-1864, D-PROTO-28), so a stream outlives HelloCacheTimeout while its session's epoch
+// holds, and a rekey of that session only while a fresh Hello runs. An edge stream takes frames only from a
+// Service-mode source, and a sidecar's only from a Network one.
 //
 // The inline handler never sends (R-PROTO-7). What it and connect's ack callbacks must send, a reset, and
 // what a reader asks for, a StreamWindow, goes to the stream sender: one goroutine that hands connect each
@@ -70,6 +72,9 @@ type subprotocolStreams struct {
 	outboundWake chan struct{}
 	// moves when a peer's streams or liveness change, which the keepalive waits on
 	change *MonitorValue[uint64]
+	// set when connect says an established session may have moved to a new epoch, which the keepalive's next wake
+	// reads for this side's own sessions under streams (stream_session.go)
+	sessionsMoved atomic.Bool
 
 	stats streamStats
 }
@@ -111,6 +116,12 @@ type streamStats struct {
 	pingCount             atomic.Uint64
 	// frames the sender put back for another try
 	sendRetryCount atomic.Uint64
+	// frames of a sidecar stream held for a Hello to prove their session's epoch, and frames dropped for riding
+	// another of the pair's sessions than their stream's, or none (stream_session.go)
+	sessionHeldFrameCount    atomic.Uint64
+	sessionDroppedFrameCount atomic.Uint64
+	// fresh Hellos this side started to prove its own session afresh under its streams
+	sessionHelloCount atomic.Uint64
 	// D-PROTO-4's measure: how long each StreamData took from its send to connect's ack
 	stall streamStallHistogram
 }
@@ -174,21 +185,30 @@ type SubprotocolStreamStats struct {
 	PeerTimeoutResetCount uint64
 	PingCount             uint64
 	SendRetryCount        uint64
+	// frames held for a Hello to prove their session's new epoch, and frames dropped for riding another session than
+	// their stream's (stream_session.go)
+	SessionHeldFrameCount    uint64
+	SessionDroppedFrameCount uint64
+	// fresh Hellos this side started for its streams' session (stream_session.go)
+	SessionHelloCount uint64
 }
 
 // The stream layer's counters, each a running total since NewSubprotocol.
 func (self *Subprotocol) StreamStats() SubprotocolStreamStats {
 	stats := &self.streams.stats
 	return SubprotocolStreamStats{
-		OpenedCount:           stats.openedCount.Load(),
-		AcceptedCount:         stats.acceptedCount.Load(),
-		RejectedCount:         stats.rejectedCount.Load(),
-		LocalResetCount:       stats.localResetCount.Load(),
-		DroppedFrameCount:     stats.droppedFrameCount.Load(),
-		IdentityResetCount:    stats.identityResetCount.Load(),
-		PeerTimeoutResetCount: stats.peerTimeoutResetCount.Load(),
-		PingCount:             stats.pingCount.Load(),
-		SendRetryCount:        stats.sendRetryCount.Load(),
+		OpenedCount:              stats.openedCount.Load(),
+		AcceptedCount:            stats.acceptedCount.Load(),
+		RejectedCount:            stats.rejectedCount.Load(),
+		LocalResetCount:          stats.localResetCount.Load(),
+		DroppedFrameCount:        stats.droppedFrameCount.Load(),
+		IdentityResetCount:       stats.identityResetCount.Load(),
+		PeerTimeoutResetCount:    stats.peerTimeoutResetCount.Load(),
+		PingCount:                stats.pingCount.Load(),
+		SendRetryCount:           stats.sendRetryCount.Load(),
+		SessionHeldFrameCount:    stats.sessionHeldFrameCount.Load(),
+		SessionDroppedFrameCount: stats.sessionDroppedFrameCount.Load(),
+		SessionHelloCount:        stats.sessionHelloCount.Load(),
 	}
 }
 
@@ -345,15 +365,17 @@ func (self *Subprotocol) streamPressure() bool {
 }
 
 // One stream frame, as the inline handler routes it, after the file header of rpc_subprotocol.go's seven
-// checks: a StreamOpen to Listen's function (stream_listen.go), anything else to its stream. Never blocks
-// and never sends; what a frame asks to be sent goes to the stream sender, and a StreamOpen's refusal to
-// the reply queue.
+// checks: a StreamOpen to Listen's function (stream_listen.go), anything else to its stream, a sidecar
+// stream's through the session it is held to (stream_session.go). session is the one that opened the frame.
+// Never blocks and never sends; what a frame asks to be sent goes to the stream sender, and a StreamOpen's
+// refusal to the reply queue.
 func (self *Subprotocol) receiveStreamFrame(
 	source connect.TransferPath,
 	envelope *protocol.Envelope,
 	peer connect.Peer,
 	clientPublicKey [ed25519.PublicKeySize]byte,
 	hasClientPublicKey bool,
+	session subprotocolSession,
 ) {
 	sourceId := source.SourceId
 	edge := peer.ProvideMode == connectprotocol.ProvideMode_Service || self.role == SubprotocolRoleEdge
@@ -363,7 +385,7 @@ func (self *Subprotocol) receiveStreamFrame(
 		return
 	}
 	if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN {
-		self.receiveStreamOpen(sourceId, envelope, peer, edge, clientPublicKey, hasClientPublicKey)
+		self.receiveStreamOpen(sourceId, envelope, peer, edge, clientPublicKey, hasClientPublicKey, session)
 		return
 	}
 	stream := self.streamOf(sourceId, envelope.StreamId)
@@ -383,6 +405,12 @@ func (self *Subprotocol) receiveStreamFrame(
 		})
 		return
 	}
+	if !edge && (!session.ok || session.slot != stream.session.slot) {
+		// another of the pair's sessions, or none, shows nothing about the stream, and never reaches it
+		self.streams.stats.droppedFrameCount.Add(1)
+		self.streams.stats.sessionDroppedFrameCount.Add(1)
+		return
+	}
 	var message proto.Message
 	switch protocol.MessageType(envelope.Type) {
 	case protocol.MessageType_STREAM_ACCEPT:
@@ -399,10 +427,18 @@ func (self *Subprotocol) receiveStreamFrame(
 		message = &protocol.StreamReset{}
 	}
 	if err := proto.Unmarshal(envelope.Body, message); err != nil {
-		stream.resetLocal(protocol.StreamResetCode_RST_PROTOCOL)
+		if edge {
+			stream.resetLocal(protocol.StreamResetCode_RST_PROTOCOL)
+			return
+		}
+		// a sidecar stream resets for it only once its session's epoch is proved, as for any of its frames
+		message = nil
+	}
+	if edge {
+		stream.receive(message, peer.ReceiveCarrier())
 		return
 	}
-	stream.receive(message)
+	stream.receiveOnSession(message, peer.ReceiveCarrier(), session.epoch)
 }
 
 // Resets with code every stream with peerId that match keeps, sending each reset through the stream

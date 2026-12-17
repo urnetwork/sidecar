@@ -47,6 +47,7 @@ func TestNativeHarnessStatusStaysWithItsSidecar(t *testing.T) {
 				}
 				return writer, err
 			}, (*AgentStatusWriter).Close),
+			testHarnessModelsRegistration(t, world.laptop, world.member),
 		}))
 		t.Cleanup(core.closeComputeComponents)
 		writer, err := core.AgentStatus()

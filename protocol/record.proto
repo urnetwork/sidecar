@@ -77,7 +77,11 @@
 // version 6, which a publish setting either takes, so an approver that cannot render either refuses it whole
 // (D-MCP-17), as the owner's answer to tls-signin-plan-wire-numbers gives them (QD-1510). A publish setting neither
 // keeps its version. design_unfenced_test.go writes both fields until a design-records fold fences them in §16.8; a
-// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7).
+// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7). A re-file of one live
+// publication (BR5; the owner's answer to tls-signin-br5-atomic-refile-action, QD-1867) takes version 7 with
+// predecessor_grant_id = 122, the exact requested grant it replaces, and publish_generation = 123, 16 random bytes
+// naming the publication on its device, which carry no target or visitor: the GrantActivate that activates it retires
+// the predecessor in the same fold, and api sees both ids where it sees the publish (api-7, api-10).
 //
 // The verifiable log's second key (RECORD.md sections 10.1 and 10.2; owner decision 821; sig-record-note):
 // LogSettingsBody's note_mldsa_public_key = 7, the log key's ML-DSA-44 half, whose cosignature each note carries beside
@@ -145,7 +149,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // 10, 11, 28, 29 and 38, a share's also 40; 5 for DESIGN-COMPUTE.md's
                                             // kinds 19 to 29, and for kind
                                             // 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
-                                            // (QD-1510); approvers that do not know a version refuse it
+                                            // (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
+                                            // (QD-1867); approvers that do not know a version refuse it
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
                                                         // evs_delete; mail_alias_delete's mailcfg record (16.6)
@@ -217,9 +222,13 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   DeviceActionFields device_action = 90;    // 28 and 29 (QD-1675): rendered whole as untrusted text
   reserved 91 to 119;
   // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
-  // setting either takes: unset reads as false and as off.
+  // setting either takes, or at a version-7 re-file: unset reads as false and as off.
   bool open_routes = 120;                   // tls_publish: some route of the endpoint's table is optional or public
   uint32 visitor_pays = 121;                // tls_publish: AclVisitorPays' off, ask or required
+  // A version-7 re-file of one live publication (QD-1867): the GrantActivate that activates it retires the
+  // predecessor in the same fold, and the approval binds both.
+  bytes predecessor_grant_id = 122;         // tls_publish at version 7: the exact 32 B requested grant it replaces
+  bytes publish_generation = 123;           // tls_publish at version 7: 16 random B naming the one live publication
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {
@@ -461,6 +470,7 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_SUPPORT_SEND = 27;    // DESIGN-COMPUTE.md §28.8's
   SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
   SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
+  SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // a person's confirmed one-click unsubscribe (QD-1753)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -631,8 +641,9 @@ message InventoryAgent {
 }
 message AgentSignedBody {                   // the sealed plaintext of RecordEntry.versions 2 and 3 (M6; section 5.3)
   bytes body = 1; bytes agent_id = 2; bytes key_id = 3; bytes signature = 4;
-  bytes agent_cert = 5;                     // QD-159: the Signed AgentCert the subkey's signature checks under, by
-                                            // the writing sidecar's identity key; absent, the agent reads agent_asserted
+  bytes agent_cert = 5;                     // QD-159: the AgentCert the subkey's signature checks under, with no
+                                            // signature of its own, covered by the header's double signature (owner
+                                            // decision 821); absent, the agent reads agent_asserted
 }
 message Opening {                           // an entry with what opens it
   bytes header = 1;                         // RecordEntry.header, the whole Signed, as stored

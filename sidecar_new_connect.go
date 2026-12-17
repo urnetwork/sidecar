@@ -333,7 +333,8 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		tls:      newTlsDeviceState(settings.Tls),
 	}
 	if storage := sidecarStorageComponentFor(self, settings); storage != nil {
-		// the store this device holds, where the host set StorageEngines (storage_component.go)
+		// the device's limits and storage mode on every host, and the store it holds where the host set StorageEngines
+		// (storage_component.go; QD-1887)
 		components = append(slices.Clone(components), storage)
 	}
 	for _, component := range components {
@@ -465,7 +466,9 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Inbound:   SubprotocolInboundWithoutPolicy,
 		NetworkId: generation.networkId,
 		Binding:   generation.binding,
-		Event:     self.sidecar.emitEvent,
+		// the identity key's proof of each session a Hello rides (§6.4, D-PROTO-28)
+		SignSessionProof: self.sidecar.signSessionProof,
+		Event:            self.sidecar.emitEvent,
 		// M2's admission check: a peer's identity key is its SidecarAdmit's, and until the installed
 		// state admits this sidecar it gets no peer (§5.6, §6.4)
 		Admissions: sidecarSubprotocolAdmissions{sidecar: self.sidecar},

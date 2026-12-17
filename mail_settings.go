@@ -35,12 +35,20 @@ type MailSettings struct {
 	// The member's vault (mail_vault.go) and what OneTimeCodes reads (mail_codes.go).
 	Vault *MailVaultSettings
 	Codes *MailCodeSettings
+	// The bounds of the password generator's draws for the vault's entries (mail_password.go); nil takes
+	// DefaultMailPasswordSettings.
+	Password *MailPasswordSettings
 	// Burners' labels, limits and sites (mail_burner.go, mail_burner_labels.go).
 	Burner *MailBurnerSettings
 	// Mail's search join (mail_search.go); nil takes DefaultMailSearchSettings.
 	Search *MailSearchSettings
 	// The apps' inbox calls (mail_inbox.go): their scans and flag changes; nil takes DefaultMailInboxSettings.
 	Inbox *MailInboxSettings
+	// Remote mail on a Community device paired with the receiver, and the receiver's route (mail_remote.go); nil takes
+	// DefaultMailRemoteSettings.
+	Remote *MailRemoteSettings
+	// Community's one receiver and its readers' re-list (mail_receiver_community.go).
+	Community *MailCommunitySettings
 	// The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go); nil takes
 	// DefaultMailRemoteWakeSettings.
 	RemoteWake *MailRemoteWakeSettings
@@ -88,9 +96,12 @@ func DefaultMailSettings() *MailSettings {
 		Forward:                     DefaultMailForwardSettings(),
 		Vault:                       DefaultMailVaultSettings(),
 		Codes:                       DefaultMailCodeSettings(),
+		Password:                    DefaultMailPasswordSettings(),
 		Burner:                      DefaultMailBurnerSettings(),
 		Search:                      DefaultMailSearchSettings(),
 		Inbox:                       DefaultMailInboxSettings(),
+		Remote:                      DefaultMailRemoteSettings(),
+		Community:                   DefaultMailCommunitySettings(),
 		RemoteWake:                  DefaultMailRemoteWakeSettings(),
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
@@ -115,7 +126,8 @@ func DefaultMailSettings() *MailSettings {
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Codes.valid() && self.Burner.valid() &&
-		(self.Inbox == nil || self.Inbox.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
+		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
+		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout
@@ -132,6 +144,34 @@ func ApplyMobileMailSettings(settings *MailSettings, profile MailHostProfile) {
 	}
 	settings.Profile = profile
 	applyMobileMailSettings(settings)
+}
+
+// What Community's one receiver and its readers are held to (§15.4's one receiver, D-MAIL-17; owner decision 816's
+// answer 23; STORAGE-814 T58). Every value must be positive.
+type MailCommunitySettings struct {
+	// How often a serving receiver lists smtp/25/mx again, raising mail_receiver_alarm{listed} while another device of
+	// the network is listed there, and the shortest time between two of a reader's lists: §15.4's hourly re-list.
+	RelistInterval time.Duration
+	// While a registered receiver does not serve yet, its key not live, how often it lists smtp/25/mx again, so it
+	// withdraws from a racing registration that §15.4's order puts first: a minute, well inside the 2 TTLs (600 s) a
+	// key waits before it serves, which a last list right before serving closes.
+	SettleInterval time.Duration
+	// The longest a reader's list of smtp/25/mx waits as mail arrives, so a slow list holds up no ingest for longer.
+	ListTimeout time.Duration
+}
+
+// The one default.
+func DefaultMailCommunitySettings() *MailCommunitySettings {
+	return &MailCommunitySettings{
+		RelistInterval: time.Hour,
+		SettleInterval: time.Minute,
+		ListTimeout:    30 * time.Second,
+	}
+}
+
+// Whether every value is in range.
+func (self *MailCommunitySettings) valid() bool {
+	return self != nil && 0 < self.RelistInterval && 0 < self.SettleInterval && 0 < self.ListTimeout
 }
 
 // The u32be length that leads an o/ file (plan-SMTP-wire-gaps#4): a format value.

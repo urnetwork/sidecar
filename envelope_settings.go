@@ -41,6 +41,10 @@ type SidecarProtocolSettings struct {
 	// How long a peer with no verified Hello may hold a partial Hello or HelloResult, one of each at a time: 10 s from
 	// its first chunk, whatever its later chunks do, then it is dropped (§6.5). A fresh first chunk replaces it.
 	HelloPartialTimeout time.Duration
+	// How many times a Hello runs again when it failed because this side's own session moved to another epoch under
+	// it, a rekey connect starts at a new send sequence landing between the session proof and its check: 1
+	// (D-PROTO-28; rpc_hello.go). The retry rides the new epoch, which the first try's sequence leaves established.
+	HelloSessionMovedRetryCount int
 	// How long a call waits before it sends again a request connect refused before the call's deadline,
 	// keeping its request_id (§6.6's failure rule): 250 ms, so a refusal that clears quickly costs little
 	// and one that does not costs a few sends a call.
@@ -92,6 +96,13 @@ type SidecarProtocolSettings struct {
 	// How long they go before the peer's streams reset with PEER_TIMEOUT: 45 s, before connect's 60 s
 	// exit.
 	PeerSilenceTimeout time.Duration
+	// How long a sidecar stream holds frames that came at an epoch of its session no Hello has proved yet, before it
+	// resets with IDENTITY: 30 s, twice DefaultCallTimeout, so a fresh Hello that runs its whole time still proves the
+	// epoch in time (QD-1864, D-PROTO-28; stream_session.go).
+	StreamSessionHoldTimeout time.Duration
+	// The most frames other than StreamData with bytes a sidecar stream holds for such a Hello: 64; its held
+	// StreamData is bounded by the credit the stream committed for its window, which an honest peer never passes.
+	StreamSessionHoldControlFrameCount int
 	// How often a round of HeadCheck runs: 1 h per peer; overdue after 1 h without a consistent result
 	// (§6.4).
 	HeadCheckInterval time.Duration
@@ -151,6 +162,7 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		HelloResultPeerWaitCount:         1,
 		HelloMaxBodyByteCount:            10240,
 		HelloPartialTimeout:              10 * time.Second,
+		HelloSessionMovedRetryCount:      1,
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,
@@ -186,6 +198,10 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		StreamOpenMaxByteCount:           3800,
 		EnablePeerP2p:                    false,
 		Search:                           *DefaultSearchWireSettings(),
+
+		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet (stream_session.go)
+		StreamSessionHoldTimeout:           30 * time.Second,
+		StreamSessionHoldControlFrameCount: 64,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid, sidecarLegWorker:

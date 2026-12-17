@@ -58,6 +58,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"sync"
@@ -357,6 +358,21 @@ type ConfigClient struct {
 	confirmedAclWriter *ConfigWriter
 	// the hold upgrade_required was raised for, so each hold raises it once
 	upgradeRaised *ConfigForkError
+	// The confirmed log and state the newest follow's terminal page covered, empty while none does: what a read that
+	// must have seen the whole log publishes at (MemberDeviceScope). Under stateLock. Minted only by followConfirmed
+	// (cover), never by a rows-only pass, a joining device's start or a restore; ended by a read that fails, a page
+	// that says More or names a tip past it, an apply that fails, a follow the page budget ends, withholding and a
+	// fork. Kept in memory only: a restart has none until its first complete follow.
+	coverage configClientCoverage
+	// The newest position any page read named, verified or not: its tip, and past a page that says More, the position
+	// after its last entry. Under stateLock. Only ever withholds the coverage, never a floor or a restart's pin.
+	advertised uint64
+}
+
+// The confirmed log and its exact state at a follow's terminal page.
+type configClientCoverage struct {
+	log   *ConfigLog
+	state *ConfigState
 }
 
 // This device's config writer for the network, nil while none runs: what an act saving a config head goes through.
@@ -717,6 +733,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	defer self.followLock.Unlock()
 	defer self.noteStopped()
 	if fork := self.stop(); fork != nil {
+		self.uncover()
 		return fork
 	}
 	var saveErr error
@@ -752,6 +769,8 @@ func (self *ConfigClient) followPages(ctx context.Context) error {
 }
 
 // Pages of entries after the confirmed log's pin until api has no more, the first starting that log, under followLock.
+// The one place the coverage is minted: a follow whose last page says no More (cover). A read that fails ends it as the
+// read returns (noteCoverageRead), an apply that fails and the page budget here.
 func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 	for range max(self.settings.MaxPagesPerFollow, 1) {
 		log := self.configLog.Load()
@@ -765,14 +784,94 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		}
 		more, last, err := self.applyProjection(ctx, log, projection)
 		if err = projection.finish(err); err != nil {
+			self.uncover()
 			return err
 		}
 		if !more {
 			self.checkWithheld(last)
+			self.cover(last)
 			return nil
 		}
 	}
+	// the page budget ended the follow with more to read: the published prefix is verified, not complete
+	self.uncover()
 	return nil
+}
+
+// Ends the coverage until a follow's terminal page mints it again.
+func (self *ConfigClient) uncover() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.coverage = configClientCoverage{}
+}
+
+// Mints the coverage at the end of a confirmed follow whose last page said no More: on the confirmed log, held by no
+// fork, not withheld, at exactly the tip that page claims, which reaches every position any page advertised, a hint
+// read before it named and the floor. Anything else ends it.
+func (self *ConfigClient) cover(last *ConfigProjection) {
+	log := self.configLog.Load()
+	if last == nil || last.More || log == nil || log.rowsOnly || self.Fork() != nil {
+		self.uncover()
+		return
+	}
+	state := log.State()
+	pin := state.Pin()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.withheldSince.IsZero() || pin.GetVersion() == 0 || !proto.Equal(last.Tip, pin) ||
+		pin.GetVersion() < max(self.advertised, self.readHinted, self.floor.GetVersion()) {
+		self.coverage = configClientCoverage{}
+		return
+	}
+	self.coverage = configClientCoverage{log: log, state: state}
+}
+
+// Whether the newest confirmed follow's terminal page covered exactly this log at exactly this state. Under stateLock.
+func (self *ConfigClient) coveredWithLock(log *ConfigLog, state *ConfigState) bool {
+	return log != nil && state != nil && self.coverage.log == log && self.coverage.state == state
+}
+
+// Records, before a page applies, what it says lies past this device: a failed read, a page that says More and a tip
+// past the covered state each end the coverage, and the newest position named is what the next coverage must reach.
+// For every read the follower makes, a start's and a joining device's passes included.
+func (self *ConfigClient) noteCoverageRead(after uint64, projection *ConfigProjection, err error) {
+	named := uint64(0)
+	more := err != nil || projection == nil
+	if !more {
+		named = projection.Tip.GetVersion()
+		if projection.More {
+			more = true
+			named = max(named, configProjectionNext(projection, after))
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.advertised = max(self.advertised, named)
+	if more || (self.coverage.state != nil && self.coverage.state.Pin().GetVersion() < named) {
+		self.coverage = configClientCoverage{}
+	}
+}
+
+// The position after a page that says More: past its last entry, or past where it was asked from when that entry's
+// position cannot be read. Entries the page holds are not verified yet, so this only ever withholds.
+func configProjectionNext(projection *ConfigProjection, after uint64) uint64 {
+	next := after
+	if count := projection.entryCount(); count != 0 {
+		var n uint64
+		var err error
+		if projection.index != nil {
+			n, err = projection.index.entryPosition(count - 1)
+		} else {
+			n, err = configAuthEntryPosition(projection.Entries[count-1])
+		}
+		if err == nil {
+			next = max(next, n)
+		}
+	}
+	if next == math.MaxUint64 {
+		return next
+	}
+	return next + 1
 }
 
 // Whether this client is joining its network (QD-817): it takes its config key through a key client, and no base is
@@ -1027,12 +1126,17 @@ func (self *ConfigClient) readProjection(ctx context.Context, after uint64) (*Co
 		defer self.stateLock.Unlock()
 		self.readHinted = self.hinted
 	}()
+	var projection *ConfigProjection
+	var err error
 	if reader, ok := self.args.Projection.(interface {
 		readFollowerProjection(context.Context, uint64) (*ConfigProjection, error)
 	}); ok {
-		return reader.readFollowerProjection(ctx, after)
+		projection, err = reader.readFollowerProjection(ctx, after)
+	} else {
+		projection, err = self.args.Projection.ReadConfigProjection(ctx, after)
 	}
-	return self.args.Projection.ReadConfigProjection(ctx, after)
+	self.noteCoverageRead(after, projection, err)
+	return projection, err
 }
 
 // Whether api served all this device knew of when the follow last read it, the page that ended the follow: a hint

@@ -21,6 +21,9 @@
 // from that policy; the efforts, limits, tools, modalities and license as the adapter read them; the three prices per
 // million tokens BAL's price function makes of the provider's gamma price at the read's gamma value (the 1.20 markup,
 // rounded up to $0.001); a price that varies by request listed at the most it charges, as the adapter reads it (§6.3);
+// each model's prompt cache as its adapter documents it, a write's price at each lifetime made by the same function
+// (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16), pruned as the three prices are where a write's cost passes what
+// the entry charges a write, and counted in the worst case where a write costs more than input;
 // "serving code measured: no" where §4.5 says so; and a direct model's host, receiver and target as its adapter would
 // sign for them, which a device holds equal to its own policy's. The result holds to the device's own rules
 // (sidecar.InferCatalogAnswerEntries): an entry that is not whole is left out, and a build in which two entries share a
@@ -375,6 +378,92 @@ func computeCatalogCosts(providerModel *ComputeProviderModel, gammaNanoUsd int64
 	return
 }
 
+// A model's prompt cache as the catalog lists it (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16): its facts as the
+// provider documents them, and each lifetime's write price the provider's at the read's gamma value times the markup,
+// rounded up to the token step, as every other price (§9.6); a write the provider prices at nothing stays 0, charged as
+// plain input. Nil for nil.
+func computeCatalogRetailCache(cache *ComputeProviderCache, gammaNanoUsd int64, ledger *model.ComputeLedgerSettings) (*protocol.InferCatalogCache, error) {
+	if cache == nil {
+		return nil, nil
+	}
+	listed := &protocol.InferCatalogCache{
+		Mode:            cache.Mode.Proto(),
+		MinPrefixTokens: cache.MinPrefixTokens,
+		StepTokens:      cache.StepTokens,
+		Lifetimes:       make([]*protocol.InferCatalogCacheLifetime, 0, len(cache.Lifetimes)),
+		ReadRenews:      cache.ReadRenews,
+		RoutingKey:      cache.RoutingKey.Proto(),
+		HonorsSalt:      cache.HonorsSalt,
+		Affinity:        cache.Affinity.Proto(),
+		ReportsCached:   cache.ReportsCached,
+		BillsCached:     cache.BillsCached,
+	}
+	for _, lifetime := range cache.Lifetimes {
+		if lifetime == nil {
+			return nil, fmt.Errorf("%w: a cache lifetime missing", model.ErrComputePrice)
+		}
+		cost, err := computeNanoGammaToNanoUsd(lifetime.WriteNanoGammaPerMillion, gammaNanoUsd)
+		if err != nil {
+			return nil, err
+		}
+		write, err := model.ComputeRetailPrice(ledger, model.ComputePriceClassTokens, cost)
+		if err != nil {
+			return nil, err
+		}
+		listed.Lifetimes = append(listed.Lifetimes, &protocol.InferCatalogCacheLifetime{Seconds: lifetime.Seconds, WriteNanoUsdPerMillion: write})
+	}
+	return listed, nil
+}
+
+// What a cache write costs URnetwork per million tokens at the read, in nano-USD before the markup, at the shorter
+// lifetime and the longer one (QD-1884's two, as sidecar.InferRemoteCache.WritePrices maps them): the input's cost where
+// the provider prices that lifetime's write at nothing or lists no such lifetime, since its bill then counts the write
+// as input.
+func computeCatalogCacheWriteCosts(providerModel *ComputeProviderModel, gammaNanoUsd int64) (short int64, long int64, err error) {
+	input, err := computeNanoGammaToNanoUsd(providerModel.InputNanoGammaPerMillion, gammaNanoUsd)
+	if err != nil {
+		return 0, 0, err
+	}
+	short, long = input, input
+	cache := providerModel.Cache
+	if cache == nil || len(cache.Lifetimes) == 0 {
+		return short, long, nil
+	}
+	cost := func(lifetime *ComputeProviderCacheLifetime) (int64, error) {
+		if lifetime == nil || lifetime.WriteNanoGammaPerMillion == 0 {
+			return input, nil
+		}
+		return computeNanoGammaToNanoUsd(lifetime.WriteNanoGammaPerMillion, gammaNanoUsd)
+	}
+	if short, err = cost(cache.Lifetimes[0]); err != nil {
+		return 0, 0, err
+	}
+	if 1 < len(cache.Lifetimes) {
+		long, err = cost(cache.Lifetimes[len(cache.Lifetimes)-1])
+	}
+	return short, long, err
+}
+
+// What a listed model charges a cache write per million tokens, in nano-USD, at the shorter lifetime and the longer one:
+// its write price at each, or its input price where it lists none, as a charge prices it (computeDirectUsageCharge).
+func computeCatalogWritePrices(entry *protocol.InferCatalogModel) (short int64, long int64) {
+	short, long = sidecar.InferCatalogCacheWritePrices(entry.GetCache())
+	if short == 0 {
+		short = entry.GetInputNanoUsdPerMillion()
+	}
+	if long == 0 {
+		long = entry.GetInputNanoUsdPerMillion()
+	}
+	return short, long
+}
+
+// The most a listed model charges a token of input, in nano-USD per million: its input price, or a cache write's where
+// that is higher (§9.7's worst case, entry 25 §50.11), since a call may write its whole context to the cache.
+func computeCatalogWorstInputPrice(entry *protocol.InferCatalogModel) int64 {
+	short, long := computeCatalogWritePrices(entry)
+	return max(entry.GetInputNanoUsdPerMillion(), short, long)
+}
+
 // The effort an alias asking none runs at: medium where the model takes it, else the nearest to it it takes, the lower
 // of two as near (Q-INFER-5's model default, which no adapter names).
 func computeCatalogDefaultEffort(efforts []sidecar.InferEffort) sidecar.InferEffort {
@@ -514,6 +603,11 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			faults = append(faults, fmt.Sprintf("%s's %s does not price: %s", read.Provider, part, err))
 			continue
 		}
+		cache, err := computeCatalogRetailCache(providerModel.Cache, catalog.GammaNanoUsd, ledger)
+		if err != nil {
+			faults = append(faults, fmt.Sprintf("%s's %s's cache does not price: %s", read.Provider, part, err))
+			continue
+		}
 		efforts := make([]string, len(providerModel.Efforts))
 		for i, effort := range providerModel.Efforts {
 			efforts[i] = string(effort)
@@ -541,6 +635,7 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			CachedInputNanoUsdPerMillion: cached,
 			PriceVaries:                  providerModel.PriceVaries,
 			ServingCodeUnmeasured:        label == sidecar.ComputeLabelAp,
+			Cache:                        cache,
 		}
 		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && args.DirectTarget != nil {
 			if target := args.DirectTarget(read.Provider, part); target != nil {
@@ -670,8 +765,13 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			continue
 		}
 		input, output, cached, err := computeCatalogCosts(providerModel, read.Catalog.GammaNanoUsd)
+		var shortWrite, longWrite int64
+		if err == nil {
+			shortWrite, longWrite, err = computeCatalogCacheWriteCosts(providerModel, read.Catalog.GammaNanoUsd)
+		}
+		listedShortWrite, listedLongWrite := computeCatalogWritePrices(catalogModel)
 		if err != nil || catalogModel.GetInputNanoUsdPerMillion() < input || catalogModel.GetOutputNanoUsdPerMillion() < output ||
-			catalogModel.GetCachedInputNanoUsdPerMillion() < cached {
+			catalogModel.GetCachedInputNanoUsdPerMillion() < cached || listedShortWrite < shortWrite || listedLongWrite < longWrite {
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its cost passed its price", provider, catalogModel.GetModel()))
 			continue
 		}
@@ -693,11 +793,19 @@ func computeDirectExposures(reads []*computeProviderCatalogRead, ledger *model.C
 			if providerModel.Label != sidecar.ComputeLabelNone {
 				continue
 			}
-			input, output, _, err := computeCatalogRetailPrices(providerModel, read.Catalog.GammaNanoUsd, ledger)
+			input, output, cached, err := computeCatalogRetailPrices(providerModel, read.Catalog.GammaNanoUsd, ledger)
 			if err != nil {
 				continue
 			}
-			worstCase, err := model.ComputeWorstCase(providerModel.ContextWindow, providerModel.MaxOutput, input, output)
+			cache, err := computeCatalogRetailCache(providerModel.Cache, read.Catalog.GammaNanoUsd, ledger)
+			if err != nil {
+				continue
+			}
+			// a call may write its whole context to the cache, at a write's price where that passes the input's
+			worstInput := computeCatalogWorstInputPrice(&protocol.InferCatalogModel{
+				InputNanoUsdPerMillion: input, CachedInputNanoUsdPerMillion: cached, Cache: cache,
+			})
+			worstCase, err := model.ComputeWorstCase(providerModel.ContextWindow, providerModel.MaxOutput, worstInput, output)
 			if err != nil {
 				// a worst case past int64 is the most any exposure can be
 				worstCase = math.MaxInt64

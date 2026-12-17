@@ -1,0 +1,16 @@
+{
+  "track": "sig-keys-server",
+  "repos": "server connect",
+  "after": "sig-seam-server (step 2 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "server/controller/sidecar_identity_controller.go",
+    "server/controller/sidecar_signing_key_controller.go",
+    "server/model/sidecar_signing_key_model.go",
+    "server/api/api.go",
+    "server/api/route_authz.go",
+    "connect/api/bringyour.yml"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. api's GET /sidecar/signing-key/<hex hash> (Client class, §5.15, the same caller rule as GET /sidecar/identity): answers the 1,984-byte key some admission, binding or base of the caller's network names, 404 for unknown; answers are cacheable for a year. No table, column or Redis family (metadata v79), so the look-up is over the caller's network's rows and log objects (question sig-plan-key-lookup-scope). Also the spec entry in connect/api/bringyour.yml (local sidecar branch; pushing connect needs the owner) and route tests."
+}

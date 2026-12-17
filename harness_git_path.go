@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Every spelling of .git a file tool refuses (DESIGN-COMPUTE §7.5, D-HARN-13, IC-7, §13.7): in the local profile only
 // the bundled git writes a worktree's git directory, so a file tool refuses every path component that a file system

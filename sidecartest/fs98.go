@@ -34,6 +34,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -214,7 +216,9 @@ type Fs98World struct {
 }
 
 // A world on net's tier, its network bootstrapped by its owner's first device, a fixture; settings nil for
-// DefaultFs98Settings. The caller closes it.
+// DefaultFs98Settings. The caller closes it. The network answers Pro's tier: its hosts post their statements to the
+// log at api, a hosted network's, and every device learns its tier at its first generation (QD-1887), so a Community
+// host with no storage engines would post to an island it cannot open.
 func NewFs98World(t AdmissionT, net *Net, settings *Fs98Settings) *Fs98World {
 	t.Helper()
 	if settings == nil {
@@ -236,6 +240,7 @@ func NewFs98World(t AdmissionT, net *Net, settings *Fs98Settings) *Fs98World {
 	})
 	tier.AclCompile = settings.AclCompile
 	self.admission = NewAdmissionNet(t, tier)
+	net.Fakes().Quota.SetLimits(connect.Id(self.admission.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 	return self
 }
 
@@ -252,9 +257,8 @@ func (self *Fs98World) Close() {
 		<-host.done
 		host.follower.Close()
 	}
-	if api, err := self.net.Api(); err == nil {
-		api.RouteConfigDelta(self.admission.NetworkId(), nil)
-	}
+	// the route ends with the world; a tier that cannot end it has already closed with its Net
+	_ = self.net.RouteConfigLog(self.admission.NetworkId(), nil)
 	self.admission.Close()
 	os.RemoveAll(self.directory)
 }
@@ -299,14 +303,11 @@ type Fs98Host struct {
 func (self *Fs98World) AddHost(name string, memberId sidecar.Id, admitter *AdmissionDevice, capabilities uint32) *Fs98Host {
 	self.t.Helper()
 	admission := self.admission
-	api, err := self.net.Api()
-	if err != nil {
+	// what a Sidecar of this network posts goes to the tier's api, which judges it: through the FakeApi on T2, through
+	// server's route on a sidecar tier (net_sidecars.go)
+	if err := self.net.RouteConfigLog(admission.NetworkId(), admission.api); err != nil {
 		self.t.Fatal(err)
 	}
-	// what a Sidecar of this network posts goes to the tier's api, which judges it
-	api.RouteConfigDelta(admission.NetworkId(), func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
-		return admission.api.AppendStatement(ctx, admission.NetworkId(), signedBytes)
-	})
 	sidecarSettings := sidecar.DefaultSidecarSettings()
 	if 0 < self.settings.StatementTimeout {
 		sidecarSettings.StatementTimeout = self.settings.StatementTimeout

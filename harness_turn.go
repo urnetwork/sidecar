@@ -15,11 +15,13 @@
 // be journaled is not sent. A call that failed leaves its partial message journaled off the path, beside the leaf, so
 // the record keeps each retry and abort and the next call's context does not carry it.
 //
-// A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount).
+// A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount), and
+// opens with the situation note, journaled before the person's words (harness_situation_prompt.go).
 //
-// MaxTurnCount turns per prompt end the run with stop reason max_turns. On a phone the loop starts no model call and
-// no tool call while the app is in the background, settling with stop reason backgrounded at the item boundary, and
-// Resume takes it up again from what it left.
+// MaxTurnCount turns per prompt end the run with stop reason max_turns; a lean run whose run budget is enforced takes
+// that budget and LeanMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
+// model call and no tool call while the app is in the background, settling with stop reason backgrounded at the item
+// boundary, and Resume takes it up again from what it left.
 
 package sidecar
 
@@ -88,6 +90,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if untrusted {
 		sender = input.origin.SenderLabel()
 	}
+	// the situation note opens the prompt, before the person's words (harness_situation_prompt.go)
+	self.deliverSituationNote(ctx, message, untrusted, sender, &newMessages)
 	entry, err := self.journalMessage(ctx, message, untrusted, sender)
 	if err != nil {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
@@ -206,6 +210,10 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		if untrusted {
 			sender = item.origin.SenderLabel()
 		}
+		if startsPrompt {
+			// a follow-up opens a new prompt, so its situation note comes first (harness_situation_prompt.go)
+			self.deliverSituationNote(ctx, message, untrusted, sender, newMessages)
+		}
 		entry, err := self.journalMessage(ctx, message, untrusted, sender)
 		if err != nil {
 			return err
@@ -247,7 +255,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			resuming := paused != nil
 			if !resuming {
-				if 0 < self.maxTurns && self.maxTurns <= turnCount {
+				if turnCap := self.turnCap(); 0 < turnCap && turnCap <= turnCount {
 					return &harnessRunEnd{stopReason: HarnessStopMaxTurns}
 				}
 				if !first {
@@ -318,6 +326,10 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				*newMessages = append(*newMessages, results...)
 				if !reopenedQuestion {
 					self.emitResponseUsage(message.Model(), response, meter)
+				}
+				// an edit the turn's context_edit accepted, taken now its results are journaled (harness_context_edit.go)
+				if err := self.applyContextEdit(ctx); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
@@ -616,7 +628,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
 		return nil, refused, nil
 	}
-	self.run.bindInferRequest(request)
+	// the run's affinity, so a retry goes where the call before it went, and the tools it may call where the head
+	// lists more (harness_cache_affinity.go)
+	self.bindRequest(request)
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
@@ -645,6 +659,14 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
+	hold, refused := self.admitRunBudget(resolution)
+	if refused != nil {
+		return nil, refused, nil
+	}
+	// the tools this request offers, in the mode its context was rendered in, admit the answer's tool calls
+	// (harness_tool_schema.go)
+	toolAdmission := newHarnessToolAdmission(request, self.contextMode())
 	var observed *inferDispatchedCall
 	if receipt != nil {
 		observed = &receipt.dispatched
@@ -657,7 +679,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	var failure *InferError
-	err := self.inferWithObservedWork(ctx, request, resolution, "working on a turn", func(event *InferEvent) {
+	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
+	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
+	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {
@@ -676,8 +700,11 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 	}, observed)
 	if err != nil {
+		hold.release()
 		return nil, inferErrorOf(err), nil
 	}
+	hold.end(stream.actualUsage, failure, stream.started)
+	self.labelCacheMiss(cacheBody, stream.actualUsage)
 	if receipt != nil && stream.actualUsage != nil {
 		usage := *stream.actualUsage
 		receipt.usage = &usage
@@ -733,6 +760,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	if asksPerson {
 		message.object.set(harnessQuestionTurnIdMember, entry.Id())
 	}
+	message.toolAdmission = toolAdmission
 	return message, nil, nil
 }
 

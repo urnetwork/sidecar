@@ -6,7 +6,7 @@
 // every area emits through (HarnessEventSink).
 //
 // What it is built on are seams their owners fill: the router (INFER's), the context journal and its renderer (CTXH's
-// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the recURd skill and agent registration
+// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
 // (SKILL's, HarnessSkill), the run store and the gate, the approvals a waiting action watches, CTRUST's acknowledgment
 // store, BAL's purchase rights and kind 21's builder for the failure choice, and the host's foreground state on
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
@@ -32,8 +32,8 @@ import (
 )
 
 var (
-	// The recURd skill is not wired into this Harness, so no agent starts (R-HARN-7).
-	ErrHarnessSkillUnavailable = errors.New("the recURd skill is not available, so no agent starts")
+	// The sidecar skill is not wired into this Harness, so no agent starts (R-HARN-7).
+	ErrHarnessSkillUnavailable = errors.New("the sidecar skill is not available, so no agent starts")
 	// No context journal is wired, so no context can be journaled and no call is sent (IC-19).
 	ErrHarnessJournalUnavailable = errors.New("no context journal is wired, so no call is sent")
 	// The agent is running: Prompt is refused; use Steer or FollowUp.
@@ -46,7 +46,7 @@ var (
 	ErrHarnessSpecInvalid = errors.New("the agent's spec is not one this harness runs")
 )
 
-// The recURd skill as the Harness uses it (§20.5, §20.9): SKILL's SkillText and agent registration.
+// The sidecar skill as the Harness uses it (§20.5, §20.9): SKILL's SkillText and agent registration.
 type HarnessSkill interface {
 	// The skill's text for profile, which every agent's system message holds first (R-SKILL-1).
 	Text(profile HarnessProfile) (string, error)
@@ -99,6 +99,8 @@ type HarnessJournalNode struct {
 	recorded *sessionRecordedNode
 	// The original verified archive form, including references of restored parts.
 	archived *SessionJournaled
+	// The vault the archive form was read from.
+	archivedLogId Id
 	// The reader could not establish native Harness authorship for the node.
 	// Tool-payload trust and a run's taint are independent of this decision.
 	untrustedAccounting bool
@@ -215,7 +217,7 @@ type HarnessArgs struct {
 	Router InferRouter
 	// The context journal; nil sends no call.
 	Journal HarnessContextJournal
-	// The recURd skill; nil starts no agent.
+	// The sidecar skill; nil starts no agent.
 	Skill HarnessSkill
 	// The run store; nil starts no run.
 	Runs HarnessRunStore
@@ -232,6 +234,8 @@ type HarnessArgs struct {
 	Purchases HarnessPurchases
 	// Kind 21's builder; nil offers no "raise the budget".
 	BudgetRaiser HarnessBudgetRaiser
+	// The device's ledger of run budgets (harness_run_budget.go); nil admits no priced call of a run with a run cap.
+	RunBudgets HarnessRunBudgets
 	// The app's foreground state on a phone; nil for a desktop, always in the foreground.
 	Foreground HarnessForeground
 	// The tools' registrations; nil takes every registered tool.
@@ -262,6 +266,9 @@ type HarnessArgs struct {
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
 	// a new session, so no run names a program that could never be recorded.
 	Programs HarnessPrograms
+	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
+	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
+	Container HarnessContainer
 }
 
 // One subscriber: its queue and its goroutine.
@@ -440,6 +447,7 @@ type Harness struct {
 	autoVerdicts    HarnessAutoVerdicts
 	purchases       HarnessPurchases
 	budgetRaiser    HarnessBudgetRaiser
+	runBudgets      HarnessRunBudgets
 	foreground      HarnessForeground
 	tools           *HarnessToolRegistry
 	turnHooks       []HarnessTurnHook
@@ -456,6 +464,8 @@ type Harness struct {
 	runReader       HarnessRunReader
 	untaken         HarnessUntaken
 	programs        HarnessPrograms
+	// the agents' container, nil on a device (harness_container.go)
+	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
@@ -496,7 +506,8 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	workspaceCap := args.WorkspaceByteCount
 	if workspaceCap == 0 {
-		workspaceCap = settings.WorkspaceDesktopByteCount
+		// the desktop's, or the browser's on the js legs (harness_workspace_js.go)
+		workspaceCap = harnessLegWorkspaceByteCount(settings)
 	}
 	workspaceParent := args.WorkspaceParent
 	if workspaceParent == "" {
@@ -516,6 +527,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		autoVerdicts:    args.AutoVerdicts,
 		purchases:       args.Purchases,
 		budgetRaiser:    args.BudgetRaiser,
+		runBudgets:      args.RunBudgets,
 		foreground:      args.Foreground,
 		workspaceParent: workspaceParent,
 		workspaceCap:    workspaceCap,
@@ -526,6 +538,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
 		programs:        args.Programs,
+		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),

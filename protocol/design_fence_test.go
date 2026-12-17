@@ -4,7 +4,8 @@
 // where a reviewer reads what this repository added to the design's wire, and a field an owner's answer adds to a
 // fenced message before design-records folds it in is in testFenceAdditions, with the question that holds the answer,
 // as one it takes out, its number reserved, is in testFenceReservations, and an enum value it takes out in
-// testFenceValueReservations.
+// testFenceValueReservations. What a folded DESIGN-SECOND-PASS.md entry writes ahead of the second pass's
+// implementation (QD-1838) is in testSecondPassFields and testSecondPassMessages, held to its fence and undeclared.
 //
 // DESIGN-COMPUTE.md's fences (CARCH-M11-04) name no file as DESIGN.md's do, and the plan moved some of their messages
 // (CONTRACTS C-36), so testComputeFencePlacements places each declaration; three extend a declaration DESIGN.md or
@@ -147,6 +148,8 @@ type testFenceMessage struct {
 	reservedNames   []string
 	// An implementation track that has yet to declare this exact DESIGN.md message.
 	pendingTrack string
+	// A folded DESIGN-SECOND-PASS.md entry whose implementation has yet to declare this message (testSecondPassMessages).
+	pendingEntry string
 	// only DESIGN-COMPUTE.md's fences write it, so it is unbuilt until a file declares it
 	compute bool
 	// compute's wire whole (testMarkComputeWire): DESIGN-COMPUTE.md's fences alone write it, or design_unfenced_test.go
@@ -490,6 +493,9 @@ func testReadFences(t *testing.T) *testFences {
 	for _, finding := range testApplyReservedAdditions(fences, testFenceReservedAdditions) {
 		t.Error(finding)
 	}
+	for _, finding := range testApplyEnumReservedAdditions(fences, testFenceEnumReservedAdditions) {
+		t.Error(finding)
+	}
 	for _, addition := range testFenceValueAdditions {
 		findings := testApplyValueAdditions(fences, []testFenceValueAddition{addition})
 		for _, finding := range findings {
@@ -638,6 +644,52 @@ func TestFenceReservedAdditionsJoinOnlyWhatTheDesignLeavesOut(t *testing.T) {
 	} {
 		if findings := testApplyReservedAdditions(planted(), []testFenceReservedAddition{addition}); len(findings) != 1 {
 			t.Errorf("%s %v: %v", addition.message, addition.numbers, findings)
+		}
+	}
+}
+
+// Joins each number to the reservations of the enum it extends, and says which cannot join: an enum no fence writes, or
+// a number its fence now writes as a value or reserves itself, whose line should leave the list.
+func testApplyEnumReservedAdditions(fences *testFences, additions []testFenceEnumReservedAddition) []string {
+	findings := []string{}
+	for _, addition := range additions {
+		enum := fences.enums[addition.enum]
+		if enum == nil {
+			findings = append(findings, fmt.Sprintf("%s reserves %v by %s, and no fence writes that enum", addition.enum, addition.numbers, addition.question))
+			continue
+		}
+		for _, number := range addition.numbers {
+			written := slices.Contains(slices.Collect(maps.Values(enum.values)), number)
+			if written || slices.Contains(enum.reservedNumbers, number) {
+				findings = append(findings, fmt.Sprintf("the design now writes or reserves %s's %d: drop it from testFenceEnumReservedAdditions (%s)", addition.enum, number, addition.question))
+				continue
+			}
+			enum.reservedNumbers = append(enum.reservedNumbers, number)
+		}
+	}
+	return findings
+}
+
+// The enum reserved-number list's own checks, on fences planted for it: a number joins the reservations, and one the
+// fence already writes as a value or reserves, or an enum no fence writes, is a finding rather than a second copy.
+func TestFenceEnumReservedAdditionsJoinOnlyWhatTheDesignLeavesOut(t *testing.T) {
+	planted := func() *testFences {
+		return &testFences{messages: map[string]*testFenceMessage{}, enums: map[string]*testFenceEnum{
+			"Planted": {path: "protocol/types.proto", values: map[string]int32{"PLANTED_NONE": 0, "PLANTED_KEPT": 1}, reservedNumbers: []int32{9}},
+		}}
+	}
+	fences := planted()
+	findings := testApplyEnumReservedAdditions(fences, []testFenceEnumReservedAddition{{enum: "Planted", numbers: []int32{2, 3}, question: "q"}})
+	if enum := fences.enums["Planted"]; len(findings) != 0 || !slices.Equal(enum.reservedNumbers, []int32{9, 2, 3}) || len(enum.values) != 2 {
+		t.Errorf("new numbers: %v, %+v", findings, enum)
+	}
+	for _, addition := range []testFenceEnumReservedAddition{
+		{enum: "Planted", numbers: []int32{1}, question: "q"},
+		{enum: "Planted", numbers: []int32{9}, question: "q"},
+		{enum: "Unwritten", numbers: []int32{2}, question: "q"},
+	} {
+		if findings := testApplyEnumReservedAdditions(planted(), []testFenceEnumReservedAddition{addition}); len(findings) != 1 {
+			t.Errorf("%s %v: %v", addition.enum, addition.numbers, findings)
 		}
 	}
 }
@@ -852,6 +904,8 @@ func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
 	fences, differences = testOwner821WireFences(fences)
+	fences, secondPassFindings := testSecondPassWireFences(fences)
+	differences = append(differences, secondPassFindings...)
 	computeDifferences = []string{}
 	unbuilt = []string{}
 	// compute says the finding is about compute's wire
@@ -1046,6 +1100,12 @@ func testWireReport(
 			if _, err := files.FindDescriptorByName(fullName); err == nil {
 				report(false, "%s is declared while its owner decision 821 entry is pending (%s)", fullName, fence.pendingTrack)
 			}
+		case fence.pendingEntry != "":
+			// A message a folded second-pass entry writes stays absent until its implementation declares it.
+			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
+			if _, err := files.FindDescriptorByName(fullName); err == nil {
+				report(false, "%s is declared while its second-pass %s is pending: drop its line from testSecondPassMessages", fullName, fence.pendingEntry)
+			}
 		case declared[name]:
 		case fence.compute:
 			unbuilt = append(unbuilt, "message "+name)
@@ -1074,7 +1134,7 @@ func testWireReport(
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
-	t.Log("owner decision 821: SessionProof, newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
+	t.Log("owner decision 821: newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
 	testReportWireFindings(
 		t, differences, slices.Concat(fences.computeFindings, computeDifferences), unbuilt, testComputeFencesReportOnly,
 	)
@@ -1268,31 +1328,44 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		},
 		{
 			name: "declaring a planned owner decision 821 field with its exception still listed",
-			want: "Hello.session_proof is declared and not written",
+			want: "SignedSocketTicket.mac is declared and not written",
 			mutate: func(fileProtos testFileProtos) {
-				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "Hello")
-				message.Field = append(message.Field, testNewField("session_proof", 8, bytesKind))
+				message := testPlantedMessage(t, fileProtos, "protocol/socket.proto", "SignedSocketTicket")
+				message.Field = append(message.Field, testNewField("mac", 4, bytesKind))
 			},
 		},
 		{
-			name: "declaring the pending owner decision 821 message in a compute file",
-			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			name: "renumbering a field of the session proof (sig-session-proof)",
+			want: "SessionProof.exporter is 6, and its fence writes 5",
 			mutate: func(fileProtos testFileProtos) {
-				file := fileProtos["protocol/compute.proto"]
-				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("SessionProof")})
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "SessionProof")
+				testPlantedField(t, message, "exporter").Number = proto.Int32(6)
 			},
 		},
 		{
-			name: "declaring an enum with the pending owner decision 821 name in a compute file",
-			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			name: "HelloResult without the session proof Hello carries",
+			want: "HelloResult.session_proof is written and not declared",
 			mutate: func(fileProtos testFileProtos) {
-				file := fileProtos["protocol/compute.proto"]
-				file.EnumType = append(file.EnumType, &descriptorpb.EnumDescriptorProto{
-					Name: proto.String("SessionProof"),
-					Value: []*descriptorpb.EnumValueDescriptorProto{
-						{Name: proto.String("SESSION_PROOF_TEST_UNSPECIFIED"), Number: proto.Int32(0)},
-					},
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "HelloResult")
+				message.Field = slices.DeleteFunc(message.Field, func(field *descriptorpb.FieldDescriptorProto) bool {
+					return field.GetName() == "session_proof"
 				})
+			},
+		},
+		{
+			name: "declaring a folded second-pass field with its line still in testSecondPassFields",
+			want: "TranscriptBody.links is declared and not written",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody")
+				message.Field = append(message.Field, testNewField("links", 5, bytesKind))
+			},
+		},
+		{
+			name: "declaring the pending second-pass message",
+			want: "urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/record.proto"]
+				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("FileLink")})
 			},
 		},
 		{

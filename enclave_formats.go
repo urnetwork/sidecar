@@ -7,7 +7,9 @@
 //	           its bytes as sent (EnclaveBootstrapSha256): the launch data, the report data, compute-4's bootstrap
 //	           hash and the setup statement all hash that one byte string. ParseEnclaveBootstrap reads it only when it
 //	           is the one deterministic encoding of its fields, refusing unknown fields, a non-minimal encoding and
-//	           trailing bytes, so no two byte strings name one B. Nothing secret rides it.
+//	           trailing bytes, so no two byte strings name one B. Nothing secret rides it. A broker's enclave names its
+//	           broker's https url; an enclave in the person's own cloud (D-ENC-20) names its cloud, gcp or aws, and no
+//	           broker url, since no broker takes part (§11.7's steps there), and B naming both or neither is refused
 //	keys       step 4's public keys, in H's order: H = SHA-256(P ‖ SSH host key ‖ identity key ‖ ClientKey ‖
 //	           ReaderKey), each of a fixed size, so the concatenation has one reading (EnclavePublicKeysSha256). The
 //	           identity key is a double key like any sidecar's (§6.9; owner decision 821), and the keys and H hold its
@@ -62,6 +64,10 @@ const (
 	// The enclave's own tag and the prefix of each enclave's (§11.4).
 	EnclaveTagNameAll    = "tag:enclave"
 	enclaveTagNamePrefix = "tag:enclave-"
+
+	// The person's own clouds, as B's cloud and the policy's provider name them (D-ENC-20): provider slugs.
+	EnclaveProviderGcp = "gcp"
+	EnclaveProviderAws = "aws"
 
 	enclaveBundleHpkeInfo  = "ur enclave bundle v1"
 	enclaveBundleAadDomain = "urnetwork-sidecar-v1/enclave-bundle"
@@ -132,9 +138,13 @@ type EnclaveBootstrapArgs struct {
 	// The ur-enclave release and the payload root hash the policy pins for it.
 	ImageVersion      string
 	PayloadRootSha256 []byte
-	BrokerUrl         string
+	// A broker's enclave: the broker's https url, Cloud empty.
+	BrokerUrl string
 	// The device that makes B and runs steps 2-9.
 	SidecarId Id
+	// An enclave in the person's own cloud: EnclaveProviderGcp or EnclaveProviderAws, BrokerUrl empty (§11.7's steps in
+	// the person's own cloud).
+	Cloud string
 }
 
 // A new enclave's id: 16 random bytes, not a ULID, so it orders nothing and says nothing of when it was made.
@@ -178,6 +188,7 @@ func NewEnclaveBootstrap(args *EnclaveBootstrapArgs, settings *EnclaveFormatSett
 		PayloadRootSha256: bytes.Clone(args.PayloadRootSha256),
 		BrokerUrl:         args.BrokerUrl,
 		SidecarId:         args.SidecarId.Bytes(),
+		Cloud:             args.Cloud,
 	}
 	if err := enclaveBootstrapCheck(bootstrap, settings); err != nil {
 		return nil, err
@@ -225,7 +236,8 @@ func ParseEnclaveBootstrap(bootstrapBytes []byte, settings *EnclaveFormatSetting
 }
 
 // Each of B's fields in its form: 16-byte ids, an incarnation from 1, a known role, a release named, a 32-byte root
-// hash and an https broker url without user info or fragment.
+// hash, and either an https broker url without user info or fragment and no cloud, or one of the person's clouds and no
+// broker url.
 func enclaveBootstrapCheck(bootstrap *protocol.EnclaveBootstrap, settings *EnclaveFormatSettings) error {
 	switch {
 	case len(bootstrap.GetEnclaveId()) != len(Id{}) || bytes.Equal(bootstrap.GetEnclaveId(), make([]byte, len(Id{}))):
@@ -245,12 +257,25 @@ func enclaveBootstrapCheck(bootstrap *protocol.EnclaveBootstrap, settings *Encla
 	case settings.BrokerUrlMaxByteCount < len(bootstrap.GetBrokerUrl()):
 		return fmt.Errorf("%w: broker_url of %d bytes", ErrEnclaveBootstrapInvalid, len(bootstrap.GetBrokerUrl()))
 	}
+	if bootstrap.GetCloud() != "" {
+		// the person's own cloud: no broker takes part, so a broker url would name one the device never chose
+		if !EnclaveCloudKnown(bootstrap.GetCloud()) || bootstrap.GetBrokerUrl() != "" {
+			return fmt.Errorf("%w: cloud %q with a broker url of %d bytes", ErrEnclaveBootstrapInvalid,
+				bootstrap.GetCloud(), len(bootstrap.GetBrokerUrl()))
+		}
+		return nil
+	}
 	brokerUrl, err := url.Parse(bootstrap.GetBrokerUrl())
 	if err != nil || brokerUrl.Scheme != "https" || brokerUrl.Host == "" || brokerUrl.User != nil || brokerUrl.Fragment != "" ||
 		brokerUrl.RawQuery != "" || brokerUrl.Opaque != "" {
 		return fmt.Errorf("%w: broker_url is no https url", ErrEnclaveBootstrapInvalid)
 	}
 	return nil
+}
+
+// Whether cloud is one of the person's own clouds B may name (D-ENC-20).
+func EnclaveCloudKnown(cloud string) bool {
+	return cloud == EnclaveProviderGcp || cloud == EnclaveProviderAws
 }
 
 // H = SHA-256(P ‖ SSH host key ‖ identity key ‖ ClientKey ‖ ReaderKey) (§11.7 step 5), refusing keys of any other size:
@@ -502,6 +527,36 @@ func SealEnclaveProvisionBundle(provisioningPublicKey []byte, bundle *protocol.E
 // The bundle sealed under binding, opened with P's private key; ErrEnclaveBundleInvalid for another key, another
 // binding, changed bytes or a plaintext outside its form.
 func OpenEnclaveProvisionBundle(provisioningPrivateKey hpke.PrivateKey, sealed []byte, binding *EnclaveBundleBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveProvisionBundle, error) {
+	bundle, err := openEnclaveBundle(provisioningPrivateKey, sealed, binding, settings)
+	if err != nil {
+		return nil, err
+	}
+	if bundle.GetAuthKey() == "" {
+		return nil, fmt.Errorf("%w: no auth key", ErrEnclaveBundleInvalid)
+	}
+	testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+	return bundle, nil
+}
+
+// A cloud incarnation's settings bundle (ENCLAVE_SETTINGS, QD-1543), opened with P as OpenEnclaveProvisionBundle opens
+// a broker's, but carrying no auth key: the VM enrolled with its invite before admission, so a bundle naming one is
+// refused, and no credential crosses the overlay.
+func OpenEnclaveSettingsBundle(provisioningPrivateKey hpke.PrivateKey, sealed []byte, binding *EnclaveBundleBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveProvisionBundle, error) {
+	bundle, err := openEnclaveBundle(provisioningPrivateKey, sealed, binding, settings)
+	if err != nil {
+		return nil, err
+	}
+	if bundle.GetAuthKey() != "" {
+		testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+		bundle.AuthKey = ""
+		return nil, fmt.Errorf("%w: a cloud incarnation's settings carry no auth key", ErrEnclaveBundleInvalid)
+	}
+	return bundle, nil
+}
+
+// The sealed bundle opened under binding and read in its form but for the auth key, which each caller rules on: the
+// genesis anchor and the sidecar present.
+func openEnclaveBundle(provisioningPrivateKey hpke.PrivateKey, sealed []byte, binding *EnclaveBundleBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveProvisionBundle, error) {
 	if provisioningPrivateKey == nil || provisioningPrivateKey.KEM().ID() != hpke.MLKEM768X25519().ID() {
 		return nil, fmt.Errorf("%w: no X-Wing key", ErrEnclaveBundleInvalid)
 	}
@@ -525,10 +580,13 @@ func OpenEnclaveProvisionBundle(provisioningPrivateKey hpke.PrivateKey, sealed [
 	if err := proto.Unmarshal(plaintext, bundle); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveBundleInvalid, err)
 	}
-	if bundle.GetAuthKey() == "" || len(bundle.GetGenesisSha256()) != sha256.Size || len(bundle.GetSidecarId()) != len(Id{}) {
-		return nil, fmt.Errorf("%w: no auth key, genesis anchor or sidecar", ErrEnclaveBundleInvalid)
+	if len(bundle.GetGenesisSha256()) != sha256.Size || len(bundle.GetSidecarId()) != len(Id{}) {
+		if bundle.GetAuthKey() != "" {
+			testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+			bundle.AuthKey = ""
+		}
+		return nil, fmt.Errorf("%w: no genesis anchor or sidecar", ErrEnclaveBundleInvalid)
 	}
-	testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
 	return bundle, nil
 }
 

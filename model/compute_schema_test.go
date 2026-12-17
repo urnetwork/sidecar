@@ -19,39 +19,41 @@ var testComputeLedgerColumnClasses = map[string][]string{
 	"id": {
 		"network_id", "lot_id", "charge_id", "subject_ref", "sidecar_id", "agent_id", "member_id", "enclave_id",
 		"op_key", "payer_member_id", "request_id", "approval_id", "effect_key", "subject_id", "code_id",
-		"redemption_id", "user_id",
+		"redemption_id", "user_id", "reserve_id",
 	},
 	// nano-USD
 	"amount": {
 		"settled_nano_usd", "negative_floor_nano_usd", "indexer_reserve_nano_usd", "amount_nano_usd",
 		"remaining_nano_usd", "lapsed_nano_usd", "refunded_nano_usd", "cost_nano_usd", "absorbed_nano_usd",
 		"hold_nano_usd", "reserve_nano_usd", "below_nano_usd", "month_limit_nano_usd", "top_up_month_nano_usd",
-		"costliest_nano_usd", "overrun_nano_usd",
+		"costliest_nano_usd", "overrun_nano_usd", "target_nano_usd", "drawn_nano_usd", "returned_nano_usd",
+		"threshold_nano_usd", "bill_at_nano_usd", "cap_nano_usd", "period_blocks_nano_usd",
 	},
 	// counts and typed units, a jsonb of them included
 	"unit": {
 		"units", "input_tokens", "output_tokens", "cached_tokens", "seconds", "egress_bytes", "searches", "count",
 		"device_units", "provider_units", "pack_credits", "monthly_credits", "top_up_day_count", "failure_day_count",
 		"failure_run_count", "redeem_max_count", "redeem_count", "search_cap_override", "attempt", "approval_use",
+		"cache_write_tokens", "held_bytes",
 	},
 	// times and UTC days
 	"time": {
 		"update_time", "create_time", "expire_time", "reversed_time", "start_time", "end_time", "settle_time",
 		"first_charge_day", "day", "top_up_day", "top_up_month", "next_retry_time", "last_day", "redeem_time",
-		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time",
+		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time", "period_start", "period_end",
 	},
 	// identifiers, enums, flags and versions
 	"code": {
 		"state", "kind", "market", "provider", "shard", "mode", "enabled", "off_reason", "period",
 		"paid_lot_required", "version", "catalog_version", "price_read", "terms_version", "clause", "draw_index",
-		"review",
+		"review", "tier", "source", "renew", "first_paid",
 	},
 	// another party's id for the same money, model or call: a PaymentIntent, a transaction, an order, a catalog id,
 	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription, the provider's id
 	// of the model it served, a review's ticket
 	"reference": {
 		"market_ref", "catalog_id", "provider_ref", "stripe_customer_id", "stripe_payment_method_id",
-		"stripe_subscription_id", "store_ref", "served_model", "review_ref",
+		"stripe_subscription_id", "store_ref", "served_model", "review_ref", "stripe_sub",
 	},
 	// keyed hashes (§9.11)
 	"hash": {"code_hash", "payer_hash"},
@@ -155,12 +157,13 @@ func TestComputeSchemaHoldsNoContentColumn(t *testing.T) {
 			}
 		}
 	}
-	// §14.4's MG-C1 row, table by table, and the direct-call mismatch record (QD-1476)
+	// §14.4's MG-C1 row, table by table, the direct-call mismatch record (QD-1476), and entry 23's three (§48.17)
 	want := []string{
 		"compute_account", "compute_lot", "compute_charge", "compute_charge_lot", "compute_charge_day",
 		"compute_charge_total", "compute_charge_pruned", "compute_op", "compute_auto_renew", "compute_dispute",
 		"compute_budget_raise", "compute_promo_code", "compute_promo_redemption", "compute_payer",
-		"compute_payer_day", "compute_terms", "compute_direct_mismatch",
+		"compute_payer_day", "compute_terms", "compute_direct_mismatch", "compute_tier", "compute_reserve",
+		"compute_paygo",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("MG-C1 creates %v, want %v", names, want)
@@ -254,6 +257,10 @@ func TestComputeLedgerMigrationsRegisterAsBalsPart(t *testing.T) {
 		"UNIQUE (effect_key)",
 		"PRIMARY KEY (approval_id, approval_use)",
 		"ON compute_direct_mismatch (network_id, mismatch_time)",
+		// entry 23's (§48.17)
+		"PRIMARY KEY (reserve_id)",
+		"UNIQUE (enclave_id, period_start)",
+		"CREATE UNIQUE INDEX compute_reserve_storage ON compute_reserve (network_id) WHERE kind = 2",
 	} {
 		if !strings.Contains(joined, index) {
 			t.Errorf("MG-C1 lacks %s", index)

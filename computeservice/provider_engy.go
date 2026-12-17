@@ -37,6 +37,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -412,7 +413,7 @@ func (self *engyProvider) Payment() ComputeProviderPayment {
 // engy's public balance answer.
 type computeEngyBalance struct {
 	Hotkey       string `json:"hotkey"`
-	BalanceMicro int64  `json:"balance_micro"`
+	BalanceMicro *int64 `json:"balance_micro"`
 }
 
 // See ComputeProvider: the file header's Balance row, for the API-key hotkey this deployment's payment names.
@@ -432,8 +433,13 @@ func (self *engyProvider) Balance(ctx context.Context) (operator.NanoCents, erro
 	if balance.Hotkey != hotkey {
 		return 0, errors.New("engy: the balance answered is another hotkey's")
 	}
-	if balance.BalanceMicro < math.MinInt64/1000 || math.MaxInt64/1000 < balance.BalanceMicro {
+	// A zero or overdrawn balance is a reading only when one complete answer names the amount.
+	if balance.BalanceMicro == nil || !json.Valid(answer.body) {
+		return 0, errors.New("engy: incomplete or malformed balance answer")
+	}
+	micro := *balance.BalanceMicro
+	if micro < math.MinInt64/1000 || math.MaxInt64/1000 < micro {
 		return 0, errors.New("engy: a balance past what nano-USD holds")
 	}
-	return balance.BalanceMicro * 1000, nil
+	return micro * 1000, nil
 }

@@ -345,13 +345,9 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		return self.pendingResult(), nil
 	}
 	request := &ComputeDirectSettleRequest{
-		NetworkId: networkId,
-		OpKey:     opKey,
-		Units: model.ComputeUnits{
-			InputTokens:  computeDirectCount(usage.InputTokens),
-			OutputTokens: computeDirectCount(usage.OutputTokens),
-			CachedTokens: computeDirectCount(usage.CachedInputTokens),
-		},
+		NetworkId:      networkId,
+		OpKey:          opKey,
+		Units:          computeDirectUnits(usage),
 		ChargeNanoUsd:  chargeNanoUsd,
 		CostNanoUsd:    costNanoUsd,
 		CatalogVersion: record.CatalogVersion,
@@ -695,20 +691,54 @@ func computeDirectCount(count uint64) int64 {
 	return int64(min(count, math.MaxInt64))
 }
 
-// usage at entry's prices per million tokens, rounded up to the nano-USD (§9.6): its uncached input at the input
-// price, its cached input at the cached price and its output, reasoning included, at the output price. Exact in 128
-// bits, an error past int64.
+// A usage's cache reads, its cache writes and the longer-lived part of them, each held within what holds it: the reads
+// within all the input, the writes within what the reads leave of it, and the longer-lived writes within the writes
+// (QD-1884). What a charge prices and its units count alike.
+func computeDirectCacheCounts(usage *ComputeUsage) (cached uint64, written uint64, longWritten uint64) {
+	cached = min(usage.CachedInputTokens, usage.InputTokens)
+	written = min(usage.CacheWriteTokens, usage.InputTokens-cached)
+	longWritten = min(usage.CacheWriteLongTokens, written)
+	return cached, written, longWritten
+}
+
+// A settled call's units for its kind 1 charge (§9.4, §9.6; DESIGN-SECOND-PASS.md entry 25 §50.11): its input, output
+// and cache reads, and its cache writes by lifetime as computeDirectUsageCharge priced them, every write in
+// CacheWriteTokens and the longer lifetime's part in CacheWriteLongTokens (QD-1884), so the rollups' cache_write_tokens
+// and a statement add up to what the charges priced.
+func computeDirectUnits(usage *ComputeUsage) model.ComputeUnits {
+	cached, written, longWritten := computeDirectCacheCounts(usage)
+	return model.ComputeUnits{
+		InputTokens:          computeDirectCount(usage.InputTokens),
+		OutputTokens:         computeDirectCount(usage.OutputTokens),
+		CachedTokens:         computeDirectCount(cached),
+		CacheWriteTokens:     computeDirectCount(written),
+		CacheWriteLongTokens: computeDirectCount(longWritten),
+	}
+}
+
+// usage at entry's prices per million tokens, rounded up to the nano-USD (§9.6; DESIGN-SECOND-PASS.md entry 25
+// §50.11, D-CACHE-16): its fresh input at the input price, its cached input at the cached price, its cache writes by
+// lifetime at the catalog's write price of each, a write the entry prices at nothing charged as plain input, as on
+// Chutes (QD-1884's two fields: the longer lifetime's writes, and the rest at the shorter's), and its output, reasoning
+// included, at the output price. Reads and writes are parts of all the input, each held within what remains of it.
+// Exact in 128 bits, an error past int64.
 func computeDirectUsageCharge(usage *ComputeUsage, entry *protocol.InferCatalogModel) (int64, error) {
 	if entry.GetInputNanoUsdPerMillion() < 0 || entry.GetOutputNanoUsdPerMillion() < 0 || entry.GetCachedInputNanoUsdPerMillion() < 0 {
 		return 0, fmt.Errorf("%w: a negative price", model.ErrComputePrice)
 	}
-	cached := min(usage.CachedInputTokens, usage.InputTokens)
+	shortWritePrice, longWritePrice := computeCatalogWritePrices(entry)
+	if shortWritePrice < 0 || longWritePrice < 0 {
+		return 0, fmt.Errorf("%w: a negative price", model.ErrComputePrice)
+	}
+	cached, written, longWritten := computeDirectCacheCounts(usage)
 	terms := []struct {
 		tokens uint64
 		price  int64
 	}{
-		{tokens: usage.InputTokens - cached, price: entry.GetInputNanoUsdPerMillion()},
+		{tokens: usage.InputTokens - cached - written, price: entry.GetInputNanoUsdPerMillion()},
 		{tokens: cached, price: entry.GetCachedInputNanoUsdPerMillion()},
+		{tokens: written - longWritten, price: shortWritePrice},
+		{tokens: longWritten, price: longWritePrice},
 		{tokens: usage.OutputTokens, price: entry.GetOutputNanoUsdPerMillion()},
 	}
 	var sumHi, sumLo uint64

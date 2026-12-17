@@ -9,6 +9,12 @@
 //	lean    the skill section is the run's salt line, the §7.4 prompt verbatim, then the sidecar skill's core (§20.9);
 //	        the small set, bash where the profile serves it, context_edit and tools_load, within the tool budget
 //
+// In both modes the person's standing instructions (§33.7) follow the skills; they are the person's text, not the skill,
+// so the tool budget does not count them. They are the same for every agent of the person's on a model and profile, so
+// they stay in the shared head. The spec's own instructions are not in the system text at all: they open the agent's
+// first message (entry 25 §50.4's body, D-CACHE-5, harness_prefix.go), so every agent of a run on one model and profile
+// sends the same head.
+//
 // Until the integration skills split the sidecar skill (owner decision 819), its core is the profile's whole text.
 // The turn cap and the summary and plan reminders follow the mode in harness_mode_dispatch.go and agents_summary.go.
 
@@ -95,15 +101,23 @@ func newHarnessModeToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 	return newHarnessToolSet(settings, registry, profile, ceiling, skillText, budget)
 }
 
-// The first system message's sections for mode: the skill section with its salt line, the skills the tools come with
-// and the instructions.
-func harnessModeSections(mode HarnessMode, saltLine string, skillText string, toolSet *harnessToolSet, instructions string) []*HarnessPiSection {
+// The first system message's sections for mode: the skill section with its salt line, the skills the tools come with,
+// and the person's standing instructions (§33.7, in both modes). The person's section is written where it holds text or
+// where continued, since a continuation's system message patches the continued run's and an empty section clears what
+// that run started with. Nothing in them varies from one agent, call, clock or host to the next (entry 25 §50.4 rule
+// 4): the spec's instructions open the first message instead (harness_prefix.go). A continuation also writes the
+// instructions section empty, so a run recorded before they moved, whose system text still ends with them, sends them
+// only where its opening now puts them.
+func harnessModeSections(mode HarnessMode, saltLine string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool) []*HarnessPiSection {
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
 	for _, skill := range toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
 	}
-	if instructions != "" {
-		sections = append(sections, &HarnessPiSection{Name: sessionHarnessSectionLast, Text: instructions})
+	if standingInstructions != "" || continued {
+		sections = append(sections, &HarnessPiSection{Name: harnessPersonInstructionsSection, Text: standingInstructions})
+	}
+	if continued {
+		sections = append(sections, &HarnessPiSection{Name: sessionHarnessSectionLast})
 	}
 	return sections
 }
