@@ -477,6 +477,7 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	return store, nil
 }
 
+// Files in the store, opening it first.
 func (self *harnessSidecarThreads) File(ctx context.Context, args *ThreadFileArgs) (*ThreadFiling, error) {
 	store, err := self.opened()
 	if err != nil {
@@ -485,6 +486,7 @@ func (self *harnessSidecarThreads) File(ctx context.Context, args *ThreadFileArg
 	return store.File(ctx, args)
 }
 
+// Lists the store's newest versions, opening it first.
 func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
 	store, err := self.opened()
 	if err != nil {
@@ -493,6 +495,7 @@ func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, 
 	return store.List(ctx)
 }
 
+// Changes a thread in the store, opening it first.
 func (self *harnessSidecarThreads) Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error) {
 	store, err := self.opened()
 	if err != nil {
@@ -501,6 +504,7 @@ func (self *harnessSidecarThreads) Change(ctx context.Context, id Id, source Rec
 	return store.Change(ctx, id, source, change)
 }
 
+// Closes a thread in the store, opening it first.
 func (self *harnessSidecarThreads) Close(ctx context.Context, id Id, state ThreadState, close *ThreadClose, source RecordSource) (*ThreadVersion, error) {
 	store, err := self.opened()
 	if err != nil {
@@ -521,10 +525,12 @@ func (self *harnessSidecarThreads) AddListener(listener func(*ThreadVersion)) fu
 	return func() {}
 }
 
+// The thread settings the store opens with.
 func (self *harnessSidecarThreads) Settings() *ThreadSettings {
 	return self.settings
 }
 
+// The sidecar's clock now.
 func (self *harnessSidecarThreads) Now() time.Time {
 	return self.sidecar.settings.ClockOrReal().Now()
 }

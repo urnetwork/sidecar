@@ -72,6 +72,28 @@ type harnessThreads struct {
 	stopped map[Id][]HarnessQuestionRequest
 }
 
+// A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
+// browser's memory, the held name itself, which names no folder on any device.
+func harnessThreadHostPath(workspace *harnessWorkspace, name string) (string, error) {
+	held, err := harnessWorkspacePath(name)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrThreadInvalid, err)
+	}
+	if workspace.HostPath() == "" {
+		return held, nil
+	}
+	return filepath.Join(workspace.HostPath(), filepath.FromSlash(held)), nil
+}
+
+// The strong harness's taught paragraph where the Harness keeps threads (§36.10), else nothing: a Harness with no
+// store teaches no tool that would only refuse.
+func (self *Harness) threadsTaught() string {
+	if self.threads == nil {
+		return ""
+	}
+	return harnessThreadsTaught
+}
+
 // The Harness's threads over store, its thread events wired; nil for no store.
 func newHarnessThreads(harness *Harness, store HarnessThreads) *harnessThreads {
 	if store == nil {
@@ -230,11 +252,20 @@ type harnessThreadFileTool struct {
 	harness *Harness
 }
 
-func (*harnessThreadFileTool) Name() string        { return HarnessToolThreadFile }
+// Returns the tool name as it appears to the model.
+func (*harnessThreadFileTool) Name() string { return HarnessToolThreadFile }
+
+// Describes when to file a thread and what each takes.
 func (*harnessThreadFileTool) Description() string { return harnessThreadFileDescription }
-func (*harnessThreadFileTool) Schema() []byte      { return []byte(harnessThreadFileSchema) }
-func (*harnessThreadFileTool) Mode() string        { return HarnessToolSequential }
-func (*harnessThreadFileTool) Tier() string        { return HarnessToolTierWrite }
+
+// Returns the argument schema for the model.
+func (*harnessThreadFileTool) Schema() []byte { return []byte(harnessThreadFileSchema) }
+
+// Runs the call in sequence with the other tools in its batch.
+func (*harnessThreadFileTool) Mode() string { return HarnessToolSequential }
+
+// Writes to the person's record, so the write tier.
+func (*harnessThreadFileTool) Tier() string { return HarnessToolTierWrite }
 
 // One filing as the model writes it.
 type harnessThreadFiling struct {
@@ -362,11 +393,11 @@ func harnessThreadOfFiling(filing *harnessThreadFiling, source ThreadSource, wor
 		}
 	}
 	if thread.Where.Repository != "" && !strings.Contains(thread.Where.Repository, "://") && !filepath.IsAbs(thread.Where.Repository) && workspace != nil {
-		held, err := harnessWorkspacePath(thread.Where.Repository)
+		host, err := harnessThreadHostPath(workspace, thread.Where.Repository)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrThreadInvalid, err)
+			return nil, err
 		}
-		thread.Where.Repository = filepath.Join(workspace.HostPath(), harnessWorkspaceHostName(held))
+		thread.Where.Repository = host
 	}
 	if filing.Kind == "question" {
 		thread.Kind, thread.What = ThreadKindQuestion, ThreadWhatProse
@@ -398,11 +429,20 @@ type harnessThreadsListTool struct {
 	harness *Harness
 }
 
-func (*harnessThreadsListTool) Name() string        { return HarnessToolThreadsList }
+// Returns the tool name as it appears to the model.
+func (*harnessThreadsListTool) Name() string { return HarnessToolThreadsList }
+
+// Describes what the list holds.
 func (*harnessThreadsListTool) Description() string { return harnessThreadsListDescription }
-func (*harnessThreadsListTool) Schema() []byte      { return []byte(harnessThreadsListSchema) }
-func (*harnessThreadsListTool) Mode() string        { return HarnessToolParallel }
-func (*harnessThreadsListTool) Tier() string        { return HarnessToolTierRead }
+
+// Returns the argument schema for the model.
+func (*harnessThreadsListTool) Schema() []byte { return []byte(harnessThreadsListSchema) }
+
+// Runs the call beside the other tools in its batch.
+func (*harnessThreadsListTool) Mode() string { return HarnessToolParallel }
+
+// Only reads, so the read tier.
+func (*harnessThreadsListTool) Tier() string { return HarnessToolTierRead }
 
 // Lists the threads in the run's folders, or under where.
 func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
@@ -429,14 +469,14 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 	if request.Where != "" {
 		where := request.Where
 		if workspace := call.Workspace(); workspace != nil && !strings.Contains(where, "://") && !filepath.IsAbs(where) {
-			held, err := harnessWorkspacePath(where)
+			host, err := harnessThreadHostPath(workspace, where)
 			if err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrThreadInvalid, err)
+				return nil, err
 			}
-			where = filepath.Join(workspace.HostPath(), harnessWorkspaceHostName(held))
+			where = host
 		}
 		prefixes = append(prefixes, where)
-	} else if workspace := call.Workspace(); workspace != nil {
+	} else if workspace := call.Workspace(); workspace != nil && workspace.HostPath() != "" {
 		prefixes = append(prefixes, workspace.HostPath())
 	}
 	versions, listErr := threads.store.List(ctx)

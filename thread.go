@@ -325,8 +325,8 @@ func (self *Thread) sameStateAs(other *Thread) bool {
 	return true
 }
 
-// Age on the person's side (§36.11's age): from its last activity, and only while it waits on the person and is
-// counted; zero otherwise.
+// How long the thread has waited on the person (§36.11): from its last activity, and only while it waits on the person
+// and is counted; zero otherwise.
 func (self *Thread) Age(now time.Time) time.Duration {
 	if !self.State.Counted() || self.WaitsOn != ThreadWaitsOnPerson || self.ActivityMillis == 0 {
 		return 0
@@ -631,7 +631,11 @@ func threadFromBody(body *protocol.ThreadBody, settings *ThreadSettings) (*Threa
 	for _, field := range []struct {
 		value []byte
 		into  **Id
-	}{{source.GetRunId(), &thread.Source.RunId}, {source.GetSidecarId(), &thread.Source.SidecarId}, {source.GetAgentId(), &thread.Source.AgentId}} {
+	}{
+		{value: source.GetRunId(), into: &thread.Source.RunId},
+		{value: source.GetSidecarId(), into: &thread.Source.SidecarId},
+		{value: source.GetAgentId(), into: &thread.Source.AgentId},
+	} {
 		id, ok := optionalId(field.value)
 		if !ok {
 			return nil, nil, refused("a source id that is no id")

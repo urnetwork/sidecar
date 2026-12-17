@@ -918,10 +918,19 @@ func threadCommitTime(content []byte) int64 {
 // A walk's queue: the newest commit first.
 type threadCommitQueue []*threadCommit
 
-func (self threadCommitQueue) Len() int           { return len(self) }
+// The commits queued.
+func (self threadCommitQueue) Len() int { return len(self) }
+
+// Newest committer time first, as git's rev-list walks.
 func (self threadCommitQueue) Less(i, j int) bool { return self[i].time > self[j].time }
-func (self threadCommitQueue) Swap(i, j int)      { self[i], self[j] = self[j], self[i] }
-func (self *threadCommitQueue) Push(x any)        { *self = append(*self, x.(*threadCommit)) }
+
+// Swaps two queued commits.
+func (self threadCommitQueue) Swap(i, j int) { self[i], self[j] = self[j], self[i] }
+
+// Queues a commit.
+func (self *threadCommitQueue) Push(x any) { *self = append(*self, x.(*threadCommit)) }
+
+// Takes the last commit, heap's newest after its swap.
 func (self *threadCommitQueue) Pop() any {
 	old := *self
 	last := old[len(old)-1]

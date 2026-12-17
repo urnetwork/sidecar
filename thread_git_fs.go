@@ -86,11 +86,13 @@ type threadGitFileSystem struct {
 	cacheByteCount int64
 }
 
+// One packed object's place: the pack's index in the scan's list and the object's offset in it.
 type threadPackKey struct {
 	pack   int
 	offset int64
 }
 
+// One packed object read whole, its deltas applied.
 type threadPackObject struct {
 	kind    string
 	content []byte
@@ -233,6 +235,7 @@ func (self *threadGitFileSystem) resolve(name string) (*os.Root, string, error) 
 	return self.gitDir, rest, nil
 }
 
+// Stats name without following a final link, inside its wall.
 func (self *threadGitFileSystem) Lstat(name string) (fs.FileInfo, error) {
 	root, within, err := self.resolve(name)
 	if err != nil {
@@ -241,6 +244,8 @@ func (self *threadGitFileSystem) Lstat(name string) (fs.FileInfo, error) {
 	return root.Lstat(within)
 }
 
+// Opens name for reading; a loose object path the repository holds only packed reads as that object, inflated from its
+// pack and deflated again, so the stock reader checks its id as it would a loose one.
 func (self *threadGitFileSystem) Open(name string) (io.ReadCloser, error) {
 	root, within, err := self.resolve(name)
 	if err != nil {
@@ -261,6 +266,7 @@ func (self *threadGitFileSystem) Open(name string) (io.ReadCloser, error) {
 	return root.Open(within)
 }
 
+// Lists name, inside its wall.
 func (self *threadGitFileSystem) ReadDir(name string) ([]fs.DirEntry, error) {
 	root, within, err := self.resolve(name)
 	if err != nil {
@@ -279,6 +285,7 @@ func (self *threadGitFileSystem) ReadDir(name string) ([]fs.DirEntry, error) {
 	return entries, nil
 }
 
+// Reads the link at name, inside its wall.
 func (self *threadGitFileSystem) Readlink(name string) (string, error) {
 	root, within, err := self.resolve(name)
 	if err != nil {
@@ -287,26 +294,32 @@ func (self *threadGitFileSystem) Readlink(name string) (string, error) {
 	return root.Readlink(within)
 }
 
+// Refuses: the scan never writes.
 func (self *threadGitFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
 	return nil, ErrThreadScanReadOnly
 }
 
+// Refuses: the scan never writes.
 func (self *threadGitFileSystem) Rename(oldName string, newName string) error {
 	return ErrThreadScanReadOnly
 }
 
+// Refuses: the scan never writes.
 func (self *threadGitFileSystem) Remove(name string) error {
 	return ErrThreadScanReadOnly
 }
 
+// Refuses: the scan never writes.
 func (self *threadGitFileSystem) MkdirAll(name string, perm fs.FileMode) error {
 	return ErrThreadScanReadOnly
 }
 
+// Refuses: the scan never writes.
 func (self *threadGitFileSystem) Symlink(target string, name string) error {
 	return ErrThreadScanReadOnly
 }
 
+// Refuses: the scan never writes.
 func (self *threadGitFileSystem) Chmod(name string, mode fs.FileMode) error {
 	return ErrThreadScanReadOnly
 }

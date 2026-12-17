@@ -431,7 +431,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessModeSections(self.mode, saltLine, self.harness.threadsTaught(), skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()

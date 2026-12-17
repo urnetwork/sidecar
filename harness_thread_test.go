@@ -29,17 +29,21 @@ type harnessThreadTestWorld struct {
 
 func newHarnessThreadTestWorld(t *testing.T, lean bool) *harnessThreadTestWorld {
 	t.Helper()
-	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	// the catalog's entry names the mode, as the verified record would
+	manifest := testInferManifest()
+	manifest.Models[0].HarnessMode = HarnessModeGuided
 	if lean {
-		entry.HarnessMode = HarnessModeLean
+		manifest.Models[0].HarnessMode = HarnessModeLean
 	}
-	router := newHarnessScriptedRouter(t, entry)
+	router := newHarnessScriptedRouter(t)
+	router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
 	store, _ := newThreadTestStore(nil)
 	tools := map[string]*HarnessToolSpec{
 		HarnessToolThreadFile: harnessToolSpecs[HarnessToolThreadFile], HarnessToolThreadsList: harnessToolSpecs[HarnessToolThreadsList],
 	}
-	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Threads: store})
-	agent := world.agent(t, nil)
+	// the router admits each call as a binding router does, so the agent runs in its entry's mode
+	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Router: &harnessAskModeRouter{harnessScriptedRouter: router}, Threads: store})
+	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
 	native := agent.(*harnessAgent)
 	if native.leanMode() != lean {
 		t.Fatalf("the agent's mode is lean %v, want %v", native.leanMode(), lean)
@@ -291,10 +295,16 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 }
 
 func TestThreadsTaughtOnlyInTheStrongHarness(t *testing.T) {
-	if !strings.HasPrefix(harnessModeSkillText(HarnessModeGuided, "skill"), harnessThreadsTaught) {
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	taught := world.harness.threadsTaught()
+	if !strings.HasPrefix(harnessModeSkillText(HarnessModeGuided, taught, "skill"), harnessThreadsTaught) {
 		t.Fatal("the strong harness's prompt lacks §36.10's paragraph")
 	}
-	if strings.Contains(harnessModeSkillText(HarnessModeLean, "skill"), "account for what you leave") {
+	if strings.Contains(harnessModeSkillText(HarnessModeLean, taught, "skill"), "account for what you leave") {
 		t.Fatal("a weak harness got §36.10's paragraph")
+	}
+	if without := newHarnessTestWorld(t, nil, nil, nil); without.harness.threadsTaught() != "" {
+		t.Fatal("a Harness with no thread store teaches thread_file")
 	}
 }

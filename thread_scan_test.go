@@ -259,8 +259,8 @@ func TestThreadScanReadsALinkedWorktreeAsItsRepository(t *testing.T) {
 func TestThreadScanFilesAnUnreadableRepositoryUnverified(t *testing.T) {
 	folder := t.TempDir()
 	threadTestGit(t, folder, "init", "-q", "-b", "main")
-	threadTestGit(t, folder, "config", "extensions.objectFormat", "sha256")
 	threadTestGit(t, folder, "config", "core.repositoryformatversion", "1")
+	threadTestGit(t, folder, "config", "extensions.objectFormat", "sha256")
 	result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: folder})
 	if err != nil {
 		t.Fatal(err)

@@ -118,8 +118,9 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	if stopped {
 		gathered.asked = threads.takeStopped(self.run.Id())
 	}
+	// the browser's workspace is memory, with no repository on any disk to scan
 	workspace := self.workspace
-	if workspace == nil {
+	if workspace == nil || workspace.HostPath() == "" {
 		return gathered
 	}
 	repositories, err := ThreadFindRepositories(ctx, workspace.HostPath(), settings.FolderDepth, settings.Scan)
