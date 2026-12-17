@@ -23,6 +23,7 @@
           "input_tokens": 39000,
           "output_tokens": 7800,
           "cached_tokens": 0,
+          "cache_write_tokens": 1950,
           "seconds": 0,
           "egress_bytes": 0,
           "searches": 0
@@ -37,6 +38,7 @@
             "input_tokens": 4000,
             "output_tokens": 800,
             "cached_tokens": 0,
+            "cache_write_tokens": 200,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -50,6 +52,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -63,6 +66,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -76,6 +80,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -89,6 +94,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -102,6 +108,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -115,6 +122,7 @@
             "input_tokens": 4000,
             "output_tokens": 800,
             "cached_tokens": 0,
+            "cache_write_tokens": 200,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -133,6 +141,7 @@
           "input_tokens": 0,
           "output_tokens": 0,
           "cached_tokens": 0,
+          "cache_write_tokens": 0,
           "seconds": 3600,
           "egress_bytes": 0,
           "searches": 0
@@ -147,6 +156,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -160,6 +170,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -173,6 +184,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -186,6 +198,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -199,6 +212,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -212,6 +226,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -225,6 +240,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -243,6 +259,7 @@
           "input_tokens": 0,
           "output_tokens": 0,
           "cached_tokens": 0,
+          "cache_write_tokens": 0,
           "seconds": 0,
           "egress_bytes": 0,
           "searches": 0
@@ -257,6 +274,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -270,6 +288,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -283,6 +302,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -296,6 +316,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -309,6 +330,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -322,6 +344,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -335,6 +358,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -353,6 +377,7 @@
           "input_tokens": 0,
           "output_tokens": 0,
           "cached_tokens": 0,
+          "cache_write_tokens": 0,
           "seconds": 0,
           "egress_bytes": 0,
           "searches": 3
@@ -367,6 +392,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -380,6 +406,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -393,6 +420,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -406,6 +434,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 1
@@ -419,6 +448,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -432,6 +462,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
@@ -445,6 +476,7 @@
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "seconds": 0,
             "egress_bytes": 0,
             "searches": 0
