@@ -165,7 +165,14 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
 	}
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true})
+	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled})
+	if scheduled && errors.Is(err, ErrRunExists) {
+		previous, readErr := args.Runs.Get(args.RunId)
+		if readErr != nil || previous == nil || !previous.Scheduled {
+			return nil, ErrHarnessRunInvalid
+		}
+	}
 	if err != nil && !errors.Is(err, ErrRunExists) {
 		return nil, err
 	}
