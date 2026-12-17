@@ -69,7 +69,9 @@ var urDaemonGitService sidecar.DaemonGitService
 
 // status's params.
 type urStatusParams struct {
-	Stats bool `json:"stats,omitempty"`
+	AppReached    bool `json:"app_reached,omitempty"`
+	AppWasOffline bool `json:"app_was_offline,omitempty"`
+	Stats         bool `json:"stats,omitempty"`
 }
 
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
@@ -166,6 +168,7 @@ type urNetworksTarget interface {
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
+	supportLog   sidecar.SupportLogWriter
 	instance     *sidecar.SidecarInstance
 	daemon       *sidecar.Daemon
 	noSidecar    string
@@ -473,7 +476,15 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Name: urMethodStatus,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urStatusParams{}
-				decodeUrParams(call, params)
+				if err := decodeUrParams(call, params); err == nil && params.AppReached {
+					if host, ok := target.(*urDaemonNetwork); ok && host.supportLog != nil {
+						// The remote app can report a failed contact only after this daemon answers again.
+						if params.AppWasOffline {
+							host.supportLog.Event(sidecar.SupportLogCodeAppDaemonUnreachable)
+						}
+						host.supportLog.Event(sidecar.SupportLogCodeAppDaemonReached)
+					}
+				}
 				status, noSidecar := target.status()
 				reply := &urStatusReply{
 					Instance:   instance,
@@ -810,7 +821,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network := &urDaemonNetwork{supportLog: settings.SupportLog, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
