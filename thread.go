@@ -278,6 +278,8 @@ func (self *Thread) Key() string {
 	}
 	where := &self.Where
 	switch self.Kind {
+	case ThreadKindProblem:
+		return fmt.Sprintf("problem|%s|%s", where.Message, normal(self.Title))
 	case ThreadKindQuestion:
 		if self.What == ThreadWhatAsk {
 			text := where.Message
@@ -481,6 +483,9 @@ func (self *Thread) validate(settings *ThreadSettings) error {
 	case ThreadKindQuestion, ThreadKindWork, ThreadKindProblem, ThreadKindDraft:
 	default:
 		return refused("an unknown kind")
+	}
+	if self.Kind == ThreadKindProblem && (self.Source.RunId == nil || self.Close != nil && self.Close.By != ThreadCloserPerson) {
+		return refused("only the person may close a reported problem")
 	}
 	switch self.State {
 	case ThreadStateOpen, ThreadStateFinishing, ThreadStateFinished, ThreadStateDropped, ThreadStateGoneUnmerged:

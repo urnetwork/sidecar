@@ -70,6 +70,8 @@ type harnessThreads struct {
 	stateLock sync.Mutex
 	// by run id
 	stopped map[Id][]HarnessQuestionRequest
+	monitor *ThreadMonitor
+	closed  bool
 }
 
 // A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
@@ -106,8 +108,20 @@ func newHarnessThreads(harness *Harness, store HarnessThreads) *harnessThreads {
 
 // Stops the thread events.
 func (self *harnessThreads) close() {
-	if self != nil && self.unlisten != nil {
-		self.unlisten()
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	self.closed = true
+	monitor, unlisten := self.monitor, self.unlisten
+	self.unlisten = nil
+	self.stateLock.Unlock()
+	if monitor != nil {
+		monitor.cancel()
+		<-monitor.done
+	}
+	if unlisten != nil {
+		unlisten()
 	}
 }
 
@@ -328,7 +342,7 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 		if err != nil {
 			return nil, err
 		}
-		short := hex.EncodeToString(filed.Version.Thread.Id[:4])
+		short := hex.EncodeToString(filed.Version.Thread.Id[:])
 		switch {
 		case filed.KeptDropped:
 			lines = append(lines, fmt.Sprintf("%s: not filed again: the person dropped it and it stands as it was", short))
@@ -556,7 +570,7 @@ func harnessThreadUnder(thread *Thread, prefixes []string) bool {
 // One line of threads_list: id, kind, title, next step, where, age, source, and its marks.
 func harnessThreadLine(version *ThreadVersion, now time.Time, dropped bool) string {
 	thread := version.Thread
-	parts := []string{hex.EncodeToString(thread.Id[:4]), harnessThreadKindNames[thread.Kind], thread.Title}
+	parts := []string{hex.EncodeToString(thread.Id[:]), harnessThreadKindNames[thread.Kind], thread.Title}
 	if thread.Next != "" {
 		parts = append(parts, "next: "+thread.Next)
 	}

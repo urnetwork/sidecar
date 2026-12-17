@@ -49,12 +49,15 @@ type ThreadVersion struct {
 	Forked bool
 	// written by this store, not yet read back from the vault
 	Pending bool
+	// Distinct runs reporting an open problem, newest first, from the thread's sealed versions (§42.15).
+	ProblemRunIds []Id
 }
 
 // The caller, the pending overlay and every subscriber own separate copies.
 func (self *ThreadVersion) clone() *ThreadVersion {
 	copied := *self
 	copied.Thread = self.Thread.Clone()
+	copied.ProblemRunIds = slices.Clone(self.ProblemRunIds)
 	if self.Replaces != nil {
 		id := *self.Replaces
 		copied.Replaces = &id
@@ -242,6 +245,26 @@ func threadNewestVersions(versions map[Id]*ThreadVersion) map[Id]*ThreadVersion 
 		later.Forked = true
 		newest[version.Thread.Id] = later
 	}
+	// Keep the authenticated history on the device instead of storing a second list in the body.
+	for _, held := range newest {
+		if held.Thread.Kind != ThreadKindProblem {
+			continue
+		}
+		held.ProblemRunIds = nil
+		seenEntries := map[Id]bool{}
+		seenRuns := map[Id]bool{}
+		for version := held; version != nil && version.Thread.Id == held.Thread.Id && !seenEntries[version.EntryId]; {
+			seenEntries[version.EntryId] = true
+			if run := version.Thread.Source.RunId; run != nil && !seenRuns[*run] {
+				seenRuns[*run] = true
+				held.ProblemRunIds = append(held.ProblemRunIds, *run)
+			}
+			if version.Replaces == nil {
+				break
+			}
+			version = versions[*version.Replaces]
+		}
+	}
 	return newest
 }
 
@@ -282,13 +305,28 @@ func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *
 	if source == RecordSourceUnknown {
 		source = RecordSourceObserved
 	}
+	var problemRuns []Id
+	if thread.Kind == ThreadKindProblem {
+		if thread.Close != nil && source != RecordSourceApprover {
+			return nil, ErrThreadInvalid
+		}
+		problemRuns = []Id{*thread.Source.RunId}
+		if args.Replaces != nil {
+			for _, run := range args.Replaces.ProblemRunIds {
+				if run != *thread.Source.RunId {
+					problemRuns = append(problemRuns, run)
+				}
+			}
+		}
+		thread.Where.Count = uint32(len(problemRuns))
+	}
 	entryId, writerId, err := self.log.append(ctx, thread, replaces, source)
 	if err != nil {
 		return nil, err
 	}
 	version := &ThreadVersion{
 		Thread: thread, EntryId: entryId, Replaces: replaces, WriterSidecarId: writerId,
-		TimeMillis: self.clock.Now().UnixMilli(), Pending: true,
+		TimeMillis: self.clock.Now().UnixMilli(), Pending: true, ProblemRunIds: problemRuns,
 	}
 	if recordLog, ok := self.log.(*threadRecordLog); ok && thread.Source.RunId != nil {
 		version.Flagged = recordLog.record.writer.runs.RunTainted(*thread.Source.RunId)
@@ -346,6 +384,11 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	if counted != nil {
 		merged, changed := threadMergeFiling(counted.Thread, filing, args.Agent, now, self.settings)
+		if filing.Kind == ThreadKindProblem && filing.Source.RunId != nil && (merged.Source.RunId == nil || *merged.Source.RunId != *filing.Source.RunId) {
+			merged.Source = filing.Source
+			merged.ActivityMillis, merged.SeenMillis = now, now
+			changed = true
+		}
 		if !changed {
 			return &ThreadFiling{Version: counted}, nil
 		}
@@ -355,7 +398,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		}
 		return &ThreadFiling{Version: version}, nil
 	}
-	if dropped != nil && dropped.Thread.sameStateAs(filing) {
+	if dropped != nil && dropped.Thread.sameStateAs(filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
 	}
 	if filing.Id == (Id{}) {

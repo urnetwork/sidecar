@@ -32,6 +32,8 @@ type ThreadReconcileArgs struct {
 	Source ThreadSource
 	// Whether a finding of key is the check's own, which no one filed (§36.10's found); nil for none.
 	Found func(key string) bool
+	// False defers filing a new observation without withholding it from the evidence check.
+	FileIf func(thread *Thread) bool
 }
 
 // What one reconcile came to.
@@ -100,6 +102,9 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 	for _, finding := range scan.Findings {
 		thread := finding.Clone()
 		thread.Source = args.Source
+		if args.FileIf != nil && !args.FileIf(thread) {
+			continue
+		}
 		thread.Found = args.Found != nil && args.Found(thread.Key())
 		if thread.Title == "" {
 			thread.Title = threadTextCut(filepath.Base(scan.Repository), settings.TitleMaxCharCount)

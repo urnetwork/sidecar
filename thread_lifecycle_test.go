@@ -7,8 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A refreshed remote holds an unpushed tip under a different name. A closed pull request
@@ -105,5 +107,39 @@ func TestThreadIntentAsksBounds(t *testing.T) {
 		if _, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(`{"goal":"Review","asks":`+list+`}`), settings); !errors.Is(err, ErrAgentToolArguments) {
 			t.Errorf("%s: %v", list, err)
 		}
+	}
+}
+
+// Problem reports group by the program and what was broken. Each run contributes at most once,
+// and a subsequent success or a model's answer never closes the group.
+func TestThreadProblemReportsGroupByProgramAndWhat(t *testing.T) {
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	first, second := NewId(), NewId()
+	file := func(run Id, program string, title string) *ThreadVersion {
+		clock.Advance(time.Second)
+		thread := &Thread{Kind: ThreadKindProblem, Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run}, Title: title, Why: "The tool is absent.", Where: ThreadWhere{Message: program}}
+		filed, err := store.File(t.Context(), &ThreadFileArgs{Thread: thread, Agent: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filed.Version
+	}
+	original := file(first, "daily", "Tests cannot run")
+	filed := file(second, "daily", "tests  CANNOT run")
+	again := file(second, "daily", "tests cannot run")
+	other := file(first, "other", "Tests cannot run")
+	if original.Thread.Id != filed.Thread.Id || filed.Thread.Id != again.Thread.Id || other.Thread.Id == original.Thread.Id {
+		t.Fatal("reports split or crossed program boundaries")
+	}
+	held, err := store.Get(t.Context(), filed.Thread.Id)
+	if err != nil || held.Thread.Where.Count != 2 || !slices.Equal(held.ProblemRunIds, []Id{second, first}) {
+		t.Fatalf("reports: %+v %v", held, err)
+	}
+	if _, err := store.Close(t.Context(), held.Thread.Id, ThreadStateFinished, &ThreadClose{By: ThreadCloserAgent, AtMillis: clock.Now().UnixMilli(), Evidence: ThreadEvidenceFinished}, RecordSourceObserved); !errors.Is(err, ErrThreadInvalid) {
+		t.Fatalf("agent closed a problem: %v", err)
+	}
+	if _, err := store.Close(t.Context(), held.Thread.Id, ThreadStateFinished, &ThreadClose{By: ThreadCloserPerson, AtMillis: clock.Now().UnixMilli(), Evidence: ThreadEvidenceFinished}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
 	}
 }
