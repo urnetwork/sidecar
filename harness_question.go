@@ -756,3 +756,29 @@ func harnessQuestionDecisions(messages []*HarnessPiMessage) []HarnessQuestionDec
 	}
 	return decisions
 }
+
+// Publish saved questions only after the run, its journal and its workspace
+// are ready. Restoring a receipt never executes its turn a second time.
+func (self *harnessQuestions) reopenReceipts(agent *harnessAgent) {
+	pending := agent.reopenedQuestions
+	agent.reopenedQuestions = nil
+	if len(pending) == 0 {
+		return
+	}
+	tool, _, available := agent.toolSet.tool(HarnessToolAskPerson)
+	if _, native := tool.(*harnessAskPersonTool); !available || !native {
+		return
+	}
+	for _, wait := range pending {
+		self.stateLock.Lock()
+		if self.active[wait.request.Id] != nil {
+			self.stateLock.Unlock()
+			continue
+		}
+		wait.ready = true
+		self.active[wait.request.Id] = wait
+		self.stateLock.Unlock()
+		self.emit(agent.id, NewHarnessQuestionEvent(&wait.request))
+		self.watchAnswer(agent, wait)
+	}
+}

@@ -605,6 +605,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if restoredWork {
 		agent.restoreWorkProgress()
 	}
+	if len(agent.reopenedQuestions) != 0 {
+		// The caller may close the agent as soon as it becomes visible.
+		agent.parkedWorkers.Add(1)
+		defer agent.parkedWorkers.Done()
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -618,6 +623,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
 		}
 	}
+	self.questions.reopenReceipts(agent)
 	self.listenSupport()
 	return agent, nil
 }

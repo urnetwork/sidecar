@@ -520,3 +520,52 @@ func TestHarnessParallelNestedKeys(t *testing.T) {
 		}
 	}
 }
+
+// The selected path contains the immediate receipt. Reopening keeps the
+// question answerable across later prompts without rerunning the old call.
+func TestHarnessParallelQuestionReopen(t *testing.T) {
+	backend, _ := newTestOsBackend(t)
+	instance, _, _ := newTestRunStoreOn(t, backend)
+	openStore := func() (SidecarStore, error) {
+		return instance.Store(&testNetworkId).Directory("harness", "harness")
+	}
+	tools := testHarnessAskTools()
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: &harnessStoreOpenRuns{store: openStore}})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "deferred-choice"})
+	runId := agent.Run().Id()
+	t.Cleanup(world.harness.UiBroker().AttachPerson(runId))
+	world.router.script(harnessToolsCall([3]string{"question", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("waiting"), harnessTextCall("other work"))
+	harnessPromptIdle(t, agent, "Prepare a report.")
+	harnessPromptIdle(t, agent, "Do something else.")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pending := world.harness.PendingQuestions(agent.Id(), runId)
+	if len(pending) != 1 {
+		t.Fatalf("pending before reopening %+v", pending)
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Clock: world.clock, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: &harnessStoreOpenRuns{store: openStore},
+		RunReader: &harnessTestRunReader{journal: world.journal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 || reopened[0].Running() || len(world.router.made()) != 3 {
+		t.Fatalf("unexpected re-execution while opening %d agents, %v", len(reopened), err)
+	}
+	restored := restarted.PendingQuestions(agent.Id(), runId)
+	if len(restored) != 1 || restored[0].Id != pending[0].Id {
+		t.Fatalf("after reopening %+v", restored)
+	}
+	log := harnessCollect(t, reopened[0])
+	world.router.script(harnessTextCall("delivered"))
+	if err := restarted.AnswerQuestion(agent.Id(), runId, &HarnessQuestionResponse{Id: restored[0].Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if len(world.router.made()) != 4 || len(restarted.PendingQuestions(agent.Id(), runId)) != 0 {
+		t.Fatal("the answering prompt did not settle exactly once")
+	}
+}

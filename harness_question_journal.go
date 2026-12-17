@@ -941,6 +941,68 @@ func harnessQuestionLineage(runId Id, path []*HarnessJournalNode, identify func(
 	return prompts, turns
 }
 
+// The signed assistant turn and the question the deferred result identifies.
+type harnessQuestionReceiptKey struct {
+	turn     string
+	question Id
+}
+
+// A deferred question requires the signed receipt on the selected path, in
+// the matching batch. A side branch or an unmatched call id grants no reply.
+func harnessDeferredReceipts(agent *harnessAgent, path []*HarnessJournalNode, turns map[string]harnessQuestionPathTurn,
+	identify func(*HarnessJournalNode) harnessQuestionEntryIdentity) map[harnessQuestionReceiptKey]*HarnessPiMessage {
+	receipts := map[harnessQuestionReceiptKey]*HarnessPiMessage{}
+	var turn string
+	var batch []*HarnessPiToolCall
+	for _, node := range path {
+		if node == nil || node.Entry == nil || node.RunId != agent.run.Id() {
+			break
+		}
+		message := node.Entry.Message()
+		if message == nil || sessionHarnessIsSystem(node.Entry) {
+			continue
+		}
+		switch message.Role() {
+		case HarnessPiRoleAssistant:
+			batch = nil
+			turn = node.Entry.Id()
+			if turns[turn].node == node && identify(node).valid() {
+				if calls, err := harnessRecordedToolCalls(message); err == nil {
+					batch = calls
+				}
+			}
+		case HarnessPiRoleToolResult:
+			if len(batch) == 0 || batch[0].Id != message.ToolCallId() || batch[0].Name != message.ToolName() {
+				batch = nil
+				continue
+			}
+			batch = batch[1:]
+			if message.ToolName() != HarnessToolAskPerson || message.IsError() || node.Untrusted || node.AgentId != agent.id || !identify(node).valid() {
+				continue
+			}
+			var receipt struct {
+				Asked Id `json:"asked"`
+			}
+			if json.Unmarshal(message.Details(), &receipt) == nil && receipt.Asked != (Id{}) {
+				receipts[harnessQuestionReceiptKey{turn: turn, question: receipt.Asked}] = message
+			}
+		default:
+			batch = nil
+		}
+	}
+	return receipts
+}
+
+// Compare a native question receipt with the exact text and identifier made
+// by the broker, including the notice which accompanied the call.
+func (self *harnessQuestionRecord) hasReceipt(result *HarnessPiMessage) bool {
+	if !self.Request.Attended || result == nil || result.ToolCallId() != self.CallId {
+		return false
+	}
+	receipt := self.Request.asked()
+	return bytes.Equal(result.Details(), receipt.Details) && result.Text() == receipt.Text
+}
+
 // The sealed journal supplies the winning answer before its ordinary result.
 func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, path, nodes []*HarnessJournalNode) error {
 	runId := agent.run.Id()
@@ -959,9 +1021,10 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 		return nil
 	}
 	inputs := self.safetyInputs()
+	receipts := harnessDeferredReceipts(agent, path, turns, identify)
 	var current *harnessQuestionPrompt
 	for _, position := range prompts {
-		if !position.Entry.valid() || inputs == nil && position != agent.questionPrompt {
+		if !position.Entry.valid() || (inputs == nil && len(receipts) == 0 && position != agent.questionPrompt) {
 			continue
 		}
 		prompt, err := self.journal.load(runId, position)
@@ -971,6 +1034,11 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 		for i, record := range prompt.Records {
 			if matchesHarnessQuestionOnPath(agent, position, &record, turns[record.Turn.Key], identify) {
 				noteHarnessQuestionPersonWords(inputs, record.Resolution, position.Order, i+1)
+				key := harnessQuestionReceiptKey{turn: record.Turn.Key, question: record.Request.Id}
+				if record.Resolution == nil && record.hasReceipt(receipts[key]) {
+					agent.reopenedQuestions = append(agent.reopenedQuestions, &harnessQuestionWait{request: record.Request,
+						prompt: position, turn: record.Turn, callId: record.CallId, done: make(chan struct{})})
+				}
 			} else if position == agent.questionPrompt {
 				return ErrHarnessQuestionInvalid
 			}
@@ -1413,8 +1481,7 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 				return nil
 			}
 			// A deferred answer is recorded separately from the tool's immediate receipt.
-			receipt := record.Request.asked()
-			if record.Request.Attended && bytes.Equal(result.Details(), receipt.Details) && result.Text() == receipt.Text {
+			if record.hasReceipt(result) {
 				continue
 			}
 			var ordinary HarnessQuestionResolution

@@ -182,6 +182,8 @@ type harnessAgent struct {
 	workPlanReminder agentWorkPlanReminder
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
+	// Read before publication and handed to the broker once reopening succeeds.
+	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
