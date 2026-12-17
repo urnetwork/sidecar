@@ -19,6 +19,9 @@
 // nothing is left. A standing designation whose services this device cannot open is left alone and the call refused,
 // never refiled with services it could not read. A retry finds mail filed already and files nothing.
 //
+// A host coming to the foreground (SetForeground(true)) on a Community device paired with the receiver asks the
+// receiver for changes once, as its mail view's poll does every 30 s (§15.4; mail_remote_client.go).
+//
 // On a phone the spool keeps every message off the heap (mail_spool.go), so §18.4's 16 MiB and 32 MiB budgets hold
 // with max_streams' 16 sessions and the 4 check slots as §15.5 fixes them, and only deposits drop to 2 at once
 // (ApplyMobileMailSettings). Nothing here logs. On every leg but the extension's.
@@ -153,13 +156,25 @@ func mailHostStandingServices(state *ConfigState, sidecarId Id, services MailInd
 // and ends the one it holds, and in the foreground it receives again where policy grants the listen (the file
 // header's android and ios rows). A daemon's client ignores it.
 func (self *MailClient) SetForeground(foreground bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.background == !foreground {
-		return
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.background == !foreground {
+			return false
+		}
+		self.background = !foreground
+		self.notifyWithLock()
+		return true
+	}()
+	if changed && foreground {
+		// a device paired with the Community receiver asks it for changes at each foreground (§15.4); the ask ends
+		// within the remote CallTimeout, and a local place asks nothing
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), self.remoteSettings().CallTimeout)
+			defer cancel()
+			self.pollRemoteChanges(ctx)
+		}()
 	}
-	self.background = !foreground
-	self.notifyWithLock()
 }
 
 // Whether a foreground-only host is in the background now.

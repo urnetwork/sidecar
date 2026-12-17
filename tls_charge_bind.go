@@ -26,7 +26,10 @@
 //	          accept_charge (prompt=consent), and OUTSIDE_PREFIX one without a prompt; anything else of theirs answers
 //	          401, as a required route without a session does. A timeout, an Error, a refused call or no edge answers
 //	          503 with Retry-After. None of it reaches the service
-//	off       nothing is bound and the site pays, as before owner decision 812
+//	off       nothing is bound and the site pays, as before owner decision 812: a connection a bind bound under ask or
+//	          required before the grant turned off passes its session's requests with charge none too (BR5's Off
+//	          cutover, the owner's 12-04 decision 2; QD-1868), as the edge ends the binding once api's marks reach it,
+//	          and another session's still answer 421
 //	status 0  or a status this version does not know, or an answer outside the protocol: §6.11's protocol error, an
 //	          edge's result answered by resetting the connection's stream with PROTOCOL
 //
@@ -43,6 +46,15 @@
 // accept_charge at the revoke (QD-1719, tls-signin-charge-api). A visitor whose address at the issuer is never their
 // address at the site, by IPv4 at one and IPv6 at the other or by a VPN of several exits, cannot bind: under ask the site
 // pays for them, and under required they stay out (QD-1724). tlsedge's count of OUTSIDE_PREFIX answers shows how many.
+//
+// BR5's Off cutover (the owner's answer to tls-signin-br5-off-cutover-authority, QD-1868): once the publisher's Off
+// re-file is current in this device's engine, it fences the front's binds (FenceChargeBinds), which moves the front to
+// a new charge generation. A bind taken in an earlier generation keeps no answer it gets after the fence, so a request
+// waiting on it passes as the grant now says, with the site paying; and no bind leaves the front while the grant it
+// would bind under asks visitors to pay nothing, read again just before the send. A bind already sent is api's to end:
+// the publisher's POST /oauth/endpoint-charges-end marks every grant of the endpoint, and tlsedge refuses a pending
+// bind whose mark is set and ends a live one within §13.6's 5 s (tlsedgeservice/charge_revoke.go). The fence is in
+// process only: a front that ends takes its connections, and their splices, with it.
 //
 // The top-up page also serves at /.well-known/ur/top-up on every route and audience: a minimal page linking to ur.io's
 // top-up, whose copy and look are the UI developer's (UI-HANDOFF.md section 6).
@@ -69,6 +81,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -113,6 +126,8 @@ const (
 type tlsChargeBind struct {
 	sessionId [tlsSessionIdByteCount]byte
 	grant     string
+	// the front's charge generation the bind was taken in (tlsChargeBinds.generation)
+	generation uint64
 	// closed once result and retryTime are set
 	done chan struct{}
 	// tlsChargeBindPending until done; written under the connection's stateLock, read under it or after done
@@ -153,8 +168,8 @@ type tlsChargeConn struct {
 
 // How the connection's binds meet a request of session at now: the result where they settle it; else
 // tlsChargeBindPending with the bind to wait for, the one in flight, whoever's, or session's new one, which the caller
-// runs where run is true. mayBind is whether session may send one.
-func (self *tlsChargeConn) take(session *tlsSession, mayBind bool, required bool, now time.Time) (result tlsChargeBindResult, bind *tlsChargeBind, run bool) {
+// runs where run is true. mayBind is whether session may send one; a new bind is of the front's charge generation.
+func (self *tlsChargeConn) take(session *tlsSession, mayBind bool, required bool, now time.Time, generation uint64) (result tlsChargeBindResult, bind *tlsChargeBind, run bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	switch {
@@ -171,9 +186,16 @@ func (self *tlsChargeConn) take(session *tlsSession, mayBind bool, required bool
 	if !mayBind {
 		return tlsChargeBindNone, nil, false
 	}
-	bind = &tlsChargeBind{sessionId: session.sessionId, grant: session.chargeGrant, done: make(chan struct{})}
+	bind = &tlsChargeBind{sessionId: session.sessionId, grant: session.chargeGrant, generation: generation, done: make(chan struct{})}
 	self.latest = bind
 	return tlsChargeBindPending, bind, true
+}
+
+// Whether a session other than session bound the connection, or may have.
+func (self *tlsChargeConn) otherPayer(session *tlsSession) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.payer != tlsChargePayerSite && self.payerSessionId != session.sessionId
 }
 
 // Keeps bind's answer, which came at endTime, and ends its wait. BOUND makes its session the payer and no answer leaves
@@ -237,6 +259,21 @@ type tlsChargeDecision struct {
 // One front's charge binds: its connections' binds, the requests that wait on them, and the top-up page.
 type tlsChargeBinds struct {
 	front *TlsFront
+	// the charge generation, which FenceChargeBinds moves on (the file header's Off cutover)
+	generation atomic.Uint64
+}
+
+// Moves the front's binds to a new charge generation (the file header's Off cutover): a bind taken before keeps no
+// answer that comes after, and none is sent while the endpoint's grant asks visitors to pay nothing.
+func (self *TlsFront) FenceChargeBinds() {
+	self.charges.generation.Add(1)
+}
+
+// Whether the endpoint's grant asks its visitors to pay now, ask or required, as a bind about to leave reads it again.
+func (self *tlsChargeBinds) asksCharge() bool {
+	grant := self.front.policy.PublishGrant(self.front.target.Name, self.front.target.host(), self.front.clock.Now())
+	return grant != nil && (grant.VisitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK ||
+		grant.VisitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED)
 }
 
 // What a request that passed the audience check with pass, under grant and on view, comes to (the file header). It
@@ -250,7 +287,16 @@ func (self *tlsChargeBinds) decide(ctx context.Context, conn *TlsFrontConn, pass
 	settings := self.front.settings
 	ask := grant.VisitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK
 	required := grant.VisitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED
-	result, retryTime := self.answer(ctx, conn, session, (ask || required) && session.chargeGrant != "", required)
+	if !ask && !required {
+		// off: the site pays, on a connection bound under an earlier grant's ask or required too (BR5's Off cutover);
+		// another session than the one that bound it still takes a connection of its own, since tlsedge may charge the
+		// bound one's network until api's mark reaches it
+		if conn.charge.otherPayer(session) {
+			return &tlsChargeDecision{outcome: tlsChargeMisdirected}
+		}
+		return &tlsChargeDecision{outcome: tlsChargePass}
+	}
+	result, retryTime := self.answer(ctx, conn, session, session.chargeGrant != "", required)
 	now := self.front.clock.Now()
 	if ctx.Err() != nil {
 		// the request ended while it waited: it reaches nothing, and no one reads what it is answered
@@ -316,8 +362,9 @@ func (self *tlsChargeBinds) answer(ctx context.Context, conn *TlsFrontConn, sess
 	defer func() {
 		stop()
 	}()
+	generation := self.generation.Load()
 	for {
-		result, bind, run := conn.charge.take(session, mayBind, required, clock.Now())
+		result, bind, run := conn.charge.take(session, mayBind, required, clock.Now(), generation)
 		if result != tlsChargeBindPending {
 			if bind == nil {
 				return result, time.Time{}
@@ -346,6 +393,10 @@ func (self *tlsChargeBinds) answer(ctx context.Context, conn *TlsFrontConn, sess
 		default:
 		}
 		own := bind.sessionId == session.sessionId
+		if answered && self.generation.Load() != generation {
+			// the front was fenced while the request waited: no answer of the earlier generation passes it
+			return tlsChargeBindFailed, time.Time{}
+		}
 		switch {
 		case answered && own:
 			return bind.result, bind.retryTime
@@ -371,6 +422,10 @@ func (self *tlsChargeBinds) run(conn *TlsFrontConn, bind *tlsChargeBind) {
 // connection's end or the front's, and what its answer means.
 func (self *tlsChargeBinds) call(conn *TlsFrontConn, bind *tlsChargeBind) tlsChargeBindResult {
 	settings := self.front.settings
+	if bind.generation != self.generation.Load() || !self.asksCharge() {
+		// fenced, or the endpoint's grant asks visitors to pay nothing now: the bind never leaves (BR5's Off cutover)
+		return tlsChargeBindFailed
+	}
 	body, err := proto.Marshal(&protocol.TlsChargeBind{ConnectionId: conn.open.GetConnectionId(), Grant: bind.grant})
 	if err != nil {
 		return tlsChargeBindFailed

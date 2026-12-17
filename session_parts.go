@@ -272,6 +272,53 @@ func sessionPartPieces(content BlobSource, pieceByteCount int) []BlobSource {
 	return pieces
 }
 
+// Whether recorded, an item as its node holds it with each of parts by its reference, is uncut whole (both RFC 8785):
+// no part omitted, each reference its part's own, at each part's pointer in uncut a string (its UTF-8 bytes) or an
+// object (its RFC 8785 form) of the part's size and sha256, and recorded with those bytes put back equal to uncut.
+// With no parts the two are equal bytes.
+func sessionItemWhole(uncut []byte, recorded []byte, parts []*protocol.SessionPart) bool {
+	if len(parts) == 0 {
+		return bytes.Equal(uncut, recorded)
+	}
+	if sessionPartRefsCheck(recorded, parts) != nil {
+		return false
+	}
+	value, err := sessionItemDecode(uncut)
+	if err != nil {
+		return false
+	}
+	partBytes := make(map[string][]byte, len(parts))
+	for _, part := range parts {
+		if part.GetOmitted() {
+			return false
+		}
+		at, err := SessionPointerGet(value, part.GetPointer())
+		if err != nil {
+			return false
+		}
+		var content []byte
+		switch typed := at.(type) {
+		case string:
+			if digest := sessionStringSha256(typed); uint64(len(typed)) != part.GetSize() || !bytes.Equal(digest[:], part.GetSha256()) {
+				return false
+			}
+			content = []byte(typed)
+		case map[string]any:
+			if content, err = sessionCanonical(typed); err != nil {
+				return false
+			}
+			if digest := sha256.Sum256(content); uint64(len(content)) != part.GetSize() || !bytes.Equal(digest[:], part.GetSha256()) {
+				return false
+			}
+		default:
+			return false
+		}
+		partBytes[part.GetPointer()] = content
+	}
+	restored, err := sessionItemRestore(recorded, parts, partBytes, sessionPartRestoreHeld)
+	return err == nil && bytes.Equal(restored, uncut)
+}
+
 // The pointers of cuts, for an error or a log: never a part's bytes.
 func sessionPartPointers(cuts []*sessionPartCut) string {
 	pointers := []string{}

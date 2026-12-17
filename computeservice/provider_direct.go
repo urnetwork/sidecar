@@ -295,12 +295,16 @@ func computeDirectModalities(words []string) []sidecar.InferModality {
 	return modalities
 }
 
-// The usage record a provider's API answers, as one ComputeUsage's counts: tokens in, out with reasoning, cached and
-// spent reasoning.
+// The usage record a provider's API answers, as one ComputeUsage's counts: tokens in, out with reasoning, cached,
+// written to the provider's cache and spent reasoning. The writes are those the provider reports (entry 25 §50.11,
+// QD-1884), each priced at its lifetime's write price where the catalog names one and as fresh input where it does
+// not; Chat Completions names one lifetime, so none of them is the longer one's.
 func computeDirectUsageCounts(usage *sidecar.InferOpenAiUsage, into *ComputeUsage) {
 	counts := usage.Counts()
 	into.InputTokens = counts.InputTokens
 	into.OutputTokens = counts.OutputTokens
 	into.CachedInputTokens = counts.CachedTokens
 	into.ReasoningTokens = counts.ReasoningTokens
+	into.CacheWriteTokens = counts.CacheWriteTokens
+	into.CacheWriteLongTokens = min(counts.CacheWriteLongTokens, counts.CacheWriteTokens)
 }

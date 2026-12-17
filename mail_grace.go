@@ -1,0 +1,249 @@
+//go:build !ios_extension
+
+// Mail's device side of a downgrade's grace (§20.7's downgrade row; §14's D-SMTP-24; §15.4's D-MAIL-20 and D-MAIL-21;
+// owner decision 816's answers 13, 14 and 22; FS-136's mail clauses; STORAGE-814 T59). In a chosen downgrade's
+// 30-day grace and a lapse's 90-day one, until the wizard moves the mail repos down, the hosted store keeps them
+// read-only: evs refuses every push that adds payload, but for a lapse's mail deposits within the storage limit the
+// network had while paying (evsservice's quota gate), and a chosen downgrade's mail waits on its senders' retries.
+//
+//	grace     MailGrace: the grace QuotaLimits names (StorageLimits: its kind, lapse where api names none yet, and
+//	          its end) and whether the mail repos this device reaches are the hosted store's, which they are while its
+//	          EvsClient reaches the hosted store and not a local one (EvsClient.ReachesHostedStore). ReadOnly is both
+//	ingest    waits (MailIngestArgs.Waits): a pass writes, consumes and alarms nothing in either kind, since its m/ and
+//	          i/ push adds payload the list refuses and a consume with no write would lose the message; the deposits
+//	          stand, a lapse's still landing at evs, until the network pays or the repos move, and ingest then takes
+//	          them in order as ever
+//	waiting   MailIngestor.Waiting and MailClient.WaitingMail (mail_grace_waiting.go): the standing deposits read and built as ingest would
+//	          write them, labels, scores and all, from this device's own read, written nowhere and consumed by no one,
+//	          which a list shows beside the mailbox's own (MailWaitingViewEntries, MailViewEntry.Waiting); at most
+//	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread
+//	sends     the internet recipients of a send answer internet_waits, nothing kept, queued or gated for them, and no
+//	          sent copy is kept, since the hosted outbox and sent copies take no writes (D-SMTP-24); a same-network
+//	          recipient's deposit goes as in any send, a lapse's grace taking it within its room and a chosen
+//	          downgrade's refusing it, answered failed. The outbox itself refuses any o/ write meanwhile
+//	          (MailOutboxArgs.Waits), a forward's and a reply's among them
+//	receiver  a chosen downgrade's receivers that still serve the hosted mail repos answer RCPT 452 4.2.2 from GET
+//	          /mail/status's storage_full, which api reads true in that grace and past a lapse's paid limit (server's
+//	          GetMailReceiverStatus); a Community receiver whose mail repos are in its own store reads that store's cap
+//	          instead (MailSessionArgs.StoreOwnsFull), so api's grace never refuses mail a local store would take
+//
+// The wizard's move of the mail repos, first of all repos (D-MAIL-21), lifts all of this on the device once its
+// EvsClient reaches the store they moved to. Paying lifts the grace, which QuotaLimits then no longer names.
+//
+// Incomplete: no store routing on the device reaches the hosted store for the mail repos alone while the current store
+// is a local one, so a device whose EvsClient moved to its island before the mail repos did reads them nowhere until
+// they arrive: Hosted is then false, nothing waits and the reads fail. On every leg but the extension's.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A downgrade's grace as mail reads it.
+type MailGrace struct {
+	// StorageGraceKindLapse or StorageGraceKindChosen.
+	Kind string
+	// When the hosted copies are deleted.
+	End time.Time
+	// The mail repos this device reaches are the hosted store's, read-only for the grace.
+	Hosted bool
+}
+
+// The grace limits names, for mail repos this device reaches in the hosted store or not: nil outside one, as for an
+// end with no kind SidecarApi.Limits would have refused.
+func MailGraceOf(limits *QuotaLimits, hosted bool) *MailGrace {
+	kind, end, ok := storageGraceOf(limits)
+	if !ok {
+		return nil
+	}
+	return &MailGrace{Kind: kind, End: end, Hosted: hosted}
+}
+
+// Whether the mail repos are read-only now: in a grace, and the hosted store's.
+func (self *MailGrace) ReadOnly() bool {
+	return self != nil && self.Hosted && (self.Kind == StorageGraceKindLapse || self.Kind == StorageGraceKindChosen)
+}
+
+// A chosen downgrade's, whose hosted mail repos take no deposit at all (D-MAIL-20).
+func (self *MailGrace) Chosen() bool {
+	return self.ReadOnly() && self.Kind == StorageGraceKindChosen
+}
+
+// The grace the binding names now, nil with no binding, no grace or none bound.
+func (self *MailClient) grace() *MailGrace {
+	binding, _, err := self.bound()
+	if err != nil || binding.Grace == nil {
+		return nil
+	}
+	return binding.Grace()
+}
+
+// Whether the member's mail repos are read-only now (MailGrace.ReadOnly).
+func (self *MailClient) mailWaits() bool {
+	return self.grace().ReadOnly()
+}
+
+// One deposit that waits in a read-only repo, as ingest would write it.
+type MailWaiting struct {
+	RepoId      Id
+	DepositorId Id
+	Month       MailYearMonth
+	// The row ingest would append: the message's id, which is its deposit's, its label, score and the rest.
+	Entry *protocol.IndexEntry
+	// Its label and what it rests on, nil for a merge's message, whose row carries its source's.
+	Label *MailLabelResult
+	// Outside mail (MailEntryUntrusted).
+	Untrusted bool
+}
+
+// What Waiting read.
+type MailWaitingList struct {
+	// By depositor, then oldest first: at most WaitingMaxCount.
+	Waiting []*MailWaiting
+	// More deposits stand past WaitingMaxCount, which were not read.
+	More bool
+}
+
+// The repo's standing deposits, each read and built as Ingest would write it (the file header's waiting row), with
+// nothing written, consumed or alarmed: what a device shows while the repo is read-only. A deposit ingest would leave
+// standing or settle with no message, a receipt, one not judged yet, an erased one or one refused, is not shown; one
+// that does not open is passed over. Safe beside a running pass, which it does not wait for.
+func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error) {
+	list := &MailWaitingList{Waiting: []*MailWaiting{}}
+	if self.authority == nil || !self.authority.Ingests(self.repoId, self.sidecarId) {
+		return list, ErrMailNotIngester
+	}
+	// the view's own erasures, so a pass running beside it keeps its own
+	erased := newMailErasedView()
+	if _, err := erased.refresh(ctx, self.repo.Erasures); err != nil {
+		return list, err
+	}
+	reader := &MailIngestor{
+		repoId: self.repoId, sidecarId: self.sidecarId, root: self.root, repo: self.repo, index: self.index,
+		scorer: self.scorer, erased: erased, authority: self.authority, operators: self.operators, args: self.args,
+		clock: self.clock, log: self.log, settings: self.settings,
+	}
+	depositorIds, err := self.repo.Depositors(ctx)
+	if err != nil {
+		return list, err
+	}
+	// what settles or stands is no one's count here
+	scratch := &MailIngestPass{}
+	errFull := errors.New("waiting list full")
+	for _, depositorId := range depositorIds {
+		if list.More {
+			break
+		}
+		if self.authority.DepositorClass(self.repoId, depositorId, nil) == MailDepositorReceipts {
+			continue
+		}
+		afterVersion := uint64(0)
+		for {
+			readErr := self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body BlobSource) error {
+				if self.settings.WaitingMaxCount <= len(list.Waiting) {
+					list.More = true
+					return errFull
+				}
+				afterVersion = max(afterVersion, deposit.Version)
+				prepared, verdict, err := reader.prepareDeposit(ctx, depositorId, deposit, body, scratch, nil)
+				if err != nil {
+					return err
+				}
+				if verdict != mailDepositWrite {
+					return nil
+				}
+				list.Waiting = append(list.Waiting, &MailWaiting{
+					RepoId: self.repoId, DepositorId: depositorId, Month: prepared.month, Entry: prepared.entry,
+					Label: prepared.label, Untrusted: MailEntryUntrusted(prepared.entry),
+				})
+				return nil
+			})
+			var openError *EvsDepositOpenError
+			if !list.More && errors.As(readErr, &openError) && openError.Deposit != nil && afterVersion < openError.Deposit.Version && ctx.Err() == nil {
+				// one that does not open is passed over, as ingest's read goes on past it
+				afterVersion = openError.Deposit.Version
+				continue
+			}
+			if readErr != nil && !errors.Is(readErr, errFull) {
+				return list, readErr
+			}
+			break
+		}
+	}
+	return list, nil
+}
+
+// The waiting deposits as a list's entries, each marked Waiting, newest first as a list orders them: shown beside the
+// mailbox's own, never in a folder of its, since nothing of them is written yet.
+func MailWaitingViewEntries(list *MailWaitingList) []*MailViewEntry {
+	entries := []*MailViewEntry{}
+	if list == nil {
+		return entries
+	}
+	for _, waiting := range list.Waiting {
+		entries = append(entries, &MailViewEntry{RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: &MailFlags{}, Waiting: true})
+	}
+	slices.SortStableFunc(entries, func(a *MailViewEntry, b *MailViewEntry) int {
+		if a.Entry.GetTime() != b.Entry.GetTime() {
+			if a.Entry.GetTime() < b.Entry.GetTime() {
+				return 1
+			}
+			return -1
+		}
+		aId, _ := IdFromBytes(a.Entry.GetId())
+		bId, _ := IdFromBytes(b.Entry.GetId())
+		return bId.Cmp(aId)
+	})
+	return entries
+}
+
+// A send while the member's mail repos are read-only (the file header's sends row): its internet recipients answer
+// internet_waits and take no gate, and its members go on as a member-only send, with no sent copy kept (deliverSend
+// reads the grace too). The result names every recipient in the send's own order.
+func (self *MailClient) sendWaiting(ctx context.Context, plan *mailSendPlan, content *mailSendContent, action MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
+	members := mailSendMembersOnly(plan)
+	result := &MailSendResult{}
+	if 0 < len(members.recipients) {
+		var err error
+		result, err = self.sendPlanned(ctx, members, content, action, func(ctx context.Context) (*mailSendPlan, error) {
+			replanned, err := replan(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return mailSendMembersOnly(replanned), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	byAddress := map[string]*MailSendRecipient{}
+	for _, recipient := range result.Recipients {
+		byAddress[recipient.Address] = recipient
+	}
+	ordered := []*MailSendRecipient{}
+	for _, address := range plan.recipients {
+		if recipient, ok := byAddress[address]; ok {
+			ordered = append(ordered, recipient)
+			continue
+		}
+		ordered = append(ordered, &MailSendRecipient{Address: address, Outcome: MailSendInternetWaits})
+	}
+	result.Recipients = ordered
+	return result, nil
+}
+
+// plan with its internet recipients left out.
+func mailSendMembersOnly(plan *mailSendPlan) *mailSendPlan {
+	members := *plan
+	members.recipients = slices.DeleteFunc(slices.Clone(plan.recipients), func(address string) bool {
+		_, own := mailSendOwnRecipient(plan.row, address)
+		return !own
+	})
+	return &members
+}

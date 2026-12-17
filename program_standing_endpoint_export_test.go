@@ -140,9 +140,12 @@ func RequireStandingReviewOnlyForTest(t *testing.T, host *Sidecar, definition *R
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions, complete, err := programScheduleVersions(t.Context(), record, definition.LogId)
-	if err != nil || !complete || len(versions) != 0 {
-		t.Fatalf("review left %d schedule versions, complete %t, %v", len(versions), complete, err)
+	catalog, err := programScheduleVersions(t.Context(), record, definition.LogId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !catalog.complete || len(catalog.versions) != 0 {
+		t.Fatalf("review left %d schedule versions, complete %t", len(catalog.versions), catalog.complete)
 	}
 	head, err := record.writer.chain.Head(definition.LogId)
 	if err != nil || head.Seq != definition.Seq || head.Leaf != definition.Leaf || record.writer.backlogged() {

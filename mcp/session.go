@@ -65,6 +65,8 @@ type McpSession struct {
 
 	stateLock     sync.Mutex
 	serverSession *gomcp.ServerSession
+	// The EVS response agreement belongs to this pipe, under stateLock.
+	evsRead mcpEvsReadAgreement
 	// each network's binding (hook_bind.go)
 	networkIdBindings map[sidecar.Id]*mcpSessionBinding
 	// the agent's id in each network it called in, taken at its first call there; nil before any

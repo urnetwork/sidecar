@@ -297,6 +297,12 @@ func TestRecordSupportMessageBodyRules(t *testing.T) {
 	if err := RecordBodyValidate(RecordKindSupportMessage, received); err != nil {
 		t.Fatal(err)
 	}
+	// FB section 5's other product, the sidecar product's dock thread, which kind 30 may name
+	dock := proto.Clone(received).(*protocol.SupportMessageBody)
+	dock.Product = supportProductSidecar
+	if err := RecordBodyValidate(RecordKindSupportMessage, dock); err != nil {
+		t.Fatal(err)
+	}
 	stored, err := proto.Marshal(testSupportMessageBody())
 	if err != nil {
 		t.Fatal(err)
@@ -308,6 +314,7 @@ func TestRecordSupportMessageBodyRules(t *testing.T) {
 		"no direction":               func(body *protocol.SupportMessageBody) { body.Direction = 0 },
 		"a third direction":          func(body *protocol.SupportMessageBody) { body.Direction = 3 },
 		"another product":            func(body *protocol.SupportMessageBody) { body.Product = "billing" },
+		"the product's old name":     func(body *protocol.SupportMessageBody) { body.Product = "recurd" },
 		"an entry outside FB's form": func(body *protocol.SupportMessageBody) { body.Entry = "0171" },
 		"a seq with no entry":        func(body *protocol.SupportMessageBody) { body.Seq = 2 },
 		"an event type past FB's":    func(body *protocol.SupportMessageBody) { body.Type = supportEventTypeLast + 1 },

@@ -26,33 +26,32 @@ func newAgentTestSidecar(t *testing.T) (*Sidecar, *identityTestClock, *sidecarId
 	return sidecar, clock, keys
 }
 
-// What a reader checks a signature with, as it would find it in an entry the sidecar signed at entryTime.
+// What a reader checks a signature with, as it would find it in an entry the sidecar signed at entryTime, that entry's
+// double signature already verified.
 func agentTestCheck(sidecar *Sidecar, signature *AgentProvenanceSignature, entryTime time.Time, message []byte) *AgentProvenanceCheck {
 	identity := sidecar.currentIdentity()
 	return &AgentProvenanceCheck{
-		SidecarId:         identity.SidecarId,
-		IdentityPublicKey: identity.IdentityPublicKey,
-		EntryTime:         entryTime,
-		AgentId:           signature.AgentId,
-		Cert:              signature.Cert,
-		KeyId:             signature.KeyId,
-		Signature:         signature.Signature,
-		Purpose:           AgentProvenancePurposeRecord,
-		Message:           message,
-		Settings:          DefaultSidecarAgentSubkeySettings(),
+		SidecarId: identity.SidecarId,
+		EntryTime: entryTime,
+		AgentId:   signature.AgentId,
+		Cert:      signature.Cert,
+		KeyId:     signature.KeyId,
+		Signature: signature.Signature,
+		Purpose:   AgentProvenancePurposeRecord,
+		Message:   message,
+		Settings:  DefaultSidecarAgentSubkeySettings(),
 	}
 }
 
-// A certificate the identity key signs by hand, as a writer that ignored the format's most would, and the subkey's
-// seed.
-func agentTestForgedCert(t *testing.T, sidecar *Sidecar, keys *sidecarIdentityKeys, agentId Id, notAfter time.Time) ([]byte, []byte) {
+// A certificate made by hand, as a writer that ignored the format's most would, and the subkey's seed.
+func agentTestForgedCert(t *testing.T, sidecar *Sidecar, agentId Id, notAfter time.Time) ([]byte, []byte) {
 	t.Helper()
 	seed := make([]byte, ed25519.SeedSize)
 	if _, err := rand.Read(seed); err != nil {
 		t.Fatal(err)
 	}
 	identity := sidecar.currentIdentity()
-	body, err := proto.Marshal(&protocol.AgentCert{
+	cert, err := proto.Marshal(&protocol.AgentCert{
 		SidecarId:  identity.SidecarId.Bytes(),
 		AgentId:    agentId.Bytes(),
 		PublicKey:  ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey),
@@ -61,22 +60,30 @@ func agentTestForgedCert(t *testing.T, sidecar *Sidecar, keys *sidecarIdentityKe
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert, err := proto.Marshal(&bridge.Signed{
-		Body:      body,
-		SignerId:  identity.SidecarId.Bytes(),
-		Signature: testIdentitySigningKey(t, keys.identitySeed).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
-		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
+	return cert, seed
+}
+
+// The certificate in the form owner decision 821 withdrew: a Signed by the identity key, purpose agent-cert, type
+// 0x1A02, around the AgentCert, as readers took it before.
+func agentTestWithdrawnSignedCert(t *testing.T, sidecar *Sidecar, keys *sidecarIdentityKeys, cert []byte) []byte {
+	t.Helper()
+	withdrawnType := bridge.SignedType(0x1A02)
+	signed, err := proto.Marshal(&bridge.Signed{
+		Body:      cert,
+		SignerId:  sidecar.currentIdentity().SidecarId.Bytes(),
+		Signature: testIdentitySigningKey(t, keys.identitySeed).Sign("agent-cert", withdrawnType, cert),
+		Type:      uint32(withdrawnType),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cert, seed
+	return signed
 }
 
 // A subkey's certificate runs at most 30 days from its signing, whatever Lifetime asks, and a reader attributes
 // nothing to a certificate that runs further past the entry it rides in. Near its end the subkey is replaced.
 func TestSubkeyNotAfterAtMostThirtyDays(t *testing.T) {
-	sidecar, clock, keys := newAgentTestSidecar(t)
+	sidecar, clock, _ := newAgentTestSidecar(t)
 	maxLifetime := 30 * 24 * time.Hour
 	agentId := NewId()
 	cert, err := sidecar.AgentSubkey(agentId)
@@ -111,7 +118,7 @@ func TestSubkeyNotAfterAtMostThirtyDays(t *testing.T) {
 		{notAfter: entryTime.Add(maxLifetime + time.Millisecond), verified: false},
 		{notAfter: entryTime.Add(365 * 24 * time.Hour), verified: false},
 	} {
-		forgedCert, seed := agentTestForgedCert(t, sidecar, keys, agentId, c.notAfter)
+		forgedCert, seed := agentTestForgedCert(t, sidecar, agentId, c.notAfter)
 		publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 		keyId := sha256.Sum256(publicKey)
 		signature := &AgentProvenanceSignature{
@@ -144,12 +151,13 @@ func TestSubkeyNotAfterAtMostThirtyDays(t *testing.T) {
 	}
 }
 
-// D-CORE-6: a subkey signs only sealed provenance. Every purpose a statement takes, and agent-cert itself, is refused
-// before any key is read; Sign keeps the identity key whatever agent it names, and never certifies a subkey.
+// D-CORE-6: a subkey signs only sealed provenance. Every purpose a statement takes, and the withdrawn agent-cert, is
+// refused before any key is read; Sign keeps the identity key whatever agent it names, and signs nothing under
+// 0x1A02, which owner decision 821 withdrew.
 func TestSubkeyCannotSignStatement(t *testing.T) {
 	sidecar, _, keys := newAgentTestSidecar(t)
 	agentId := NewId()
-	statementPurposes := []string{AgentCertPurpose, "", "presence-act", "binding-client", "binding-identity"}
+	statementPurposes := []string{"agent-cert", "", "presence-act", "binding-client", "binding-identity"}
 	for number := range bridge.SignedType_name {
 		if purpose, ok := sidecarIdentitySignedPurpose(bridge.SignedType(number)); ok {
 			statementPurposes = append(statementPurposes, purpose)
@@ -161,8 +169,8 @@ func TestSubkeyCannotSignStatement(t *testing.T) {
 			t.Errorf("a subkey signed under %q: %v", purpose, err)
 		}
 	}
-	if _, err := sidecar.Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, []byte("synthetic"), &agentId); !errors.Is(err, ErrSidecarSignRefused) {
-		t.Fatalf("Sign certified a subkey: %v", err)
+	if _, err := sidecar.Sign("agent-cert", bridge.SignedType(0x1A02), []byte("synthetic"), &agentId); !errors.Is(err, ErrSidecarSignRefused) {
+		t.Fatalf("Sign signed under the withdrawn agent-cert type: %v", err)
 	}
 
 	cert, err := sidecar.AgentSubkey(agentId)
@@ -196,7 +204,7 @@ func TestSubkeyCannotSignStatement(t *testing.T) {
 // key for it, and readers refuse provenance whose certificate does not check or whose entry is past its life. What was
 // signed before stays checkable by its certificate until not_after.
 func TestRevokedSubkeyProvenanceRefused(t *testing.T) {
-	sidecar, clock, keys := newAgentTestSidecar(t)
+	sidecar, clock, _ := newAgentTestSidecar(t)
 	agentId := NewId()
 	message := []byte("synthetic log_id || entry_id || body")
 	entryTime := clock.Now()
@@ -245,22 +253,15 @@ func TestRevokedSubkeyProvenanceRefused(t *testing.T) {
 		"another sidecar": func(check *AgentProvenanceCheck) {
 			check.SidecarId = NewId()
 		},
-		"another identity key": func(check *AgentProvenanceCheck) {
-			otherKeys, err := newSidecarIdentityKeys(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			check.IdentityPublicKey = otherKeys.identityPublicKey()
-		},
-		"a changed message": func(check *AgentProvenanceCheck) { check.Message = []byte("synthetic other body") },
+		"no signing sidecar": func(check *AgentProvenanceCheck) { check.SidecarId = Id{} },
+		"a changed message":  func(check *AgentProvenanceCheck) { check.Message = []byte("synthetic other body") },
 		"a bad signature": func(check *AgentProvenanceCheck) {
 			check.Signature = bytes.Clone(check.Signature)
 			check.Signature[0] ^= 1
 		},
-		"another key id":     func(check *AgentProvenanceCheck) { check.KeyId = make([]byte, sha256.Size) },
-		"another purpose":    func(check *AgentProvenanceCheck) { check.Purpose = bridge.SignedPurposeAuthority },
-		"a cert in pieces":   func(check *AgentProvenanceCheck) { check.Cert = check.Cert[:len(check.Cert)/2] },
-		"the identity's key": func(check *AgentProvenanceCheck) { check.IdentityPublicKey = keys.clientPublicKey() },
+		"another key id":   func(check *AgentProvenanceCheck) { check.KeyId = make([]byte, sha256.Size) },
+		"another purpose":  func(check *AgentProvenanceCheck) { check.Purpose = bridge.SignedPurposeAuthority },
+		"a cert in pieces": func(check *AgentProvenanceCheck) { check.Cert = check.Cert[:len(check.Cert)/2] },
 	}
 	for name, change := range refusals {
 		check := agentTestCheck(sidecar, signature, entryTime, message)
@@ -546,5 +547,91 @@ func TestAgentLabelBoundIsASetting(t *testing.T) {
 	}
 	if err := shorter.Check("reviewers"); !errors.Is(err, ErrSidecarAgentLabel) {
 		t.Errorf("a label past a shorter bound: %v", err)
+	}
+}
+
+// Owner decision 821 (§5.5): an AgentCert carries no signature of its own. The certificate a subkey's signature
+// rides with is the AgentCert itself, as proto.Marshal writes it, naming this sidecar, the agent, the subkey and its
+// end; it verifies only for the sidecar that signed the carrying entry, and the withdrawn form, a Signed by the
+// identity key around it, is refused, so no reader takes two forms.
+func TestAgentCertCarriesNoSignature(t *testing.T) {
+	sidecar, clock, keys := newAgentTestSidecar(t)
+	agentId := NewId()
+	message := []byte("synthetic log_id || entry_id || body")
+	entryTime := clock.Now()
+	signature, err := sidecar.SignProvenance(agentId, AgentProvenancePurposeRecord, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := sidecar.AgentSubkey(agentId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := sidecar.currentIdentity()
+	want, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.AgentCert{
+		SidecarId:  identity.SidecarId.Bytes(),
+		AgentId:    agentId.Bytes(),
+		PublicKey:  cert.PublicKey,
+		NotAfterMs: cert.NotAfter.UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(signature.Cert, want) || !bytes.Equal(cert.Cert, want) {
+		t.Fatal("the certificate is not the bare AgentCert")
+	}
+	if provenance, err := VerifyAgentProvenance(agentTestCheck(sidecar, signature, entryTime, message)); err != nil || provenance != AgentProvenanceVerified {
+		t.Fatalf("the bare certificate: %v", err)
+	}
+
+	// the carrying entry's signer is the one sidecar the certificate vouches under
+	otherSidecar := agentTestCheck(sidecar, signature, entryTime, message)
+	otherSidecar.SidecarId = NewId()
+	if _, err := VerifyAgentProvenance(otherSidecar); !errors.Is(err, ErrAgentProvenanceInvalid) {
+		t.Errorf("another sidecar's entry attributed the agent: %v", err)
+	}
+
+	// the withdrawn form, signed by the identity key as before owner decision 821, is refused
+	withdrawn := agentTestCheck(sidecar, signature, entryTime, message)
+	withdrawn.Cert = agentTestWithdrawnSignedCert(t, sidecar, keys, signature.Cert)
+	if provenance, err := VerifyAgentProvenance(withdrawn); !errors.Is(err, ErrAgentProvenanceInvalid) || provenance != 0 {
+		t.Errorf("a certificate in the withdrawn signed form: %v, %d", err, provenance)
+	}
+
+	// keychain.ur keeps the bare certificate beside the seed, in the record's version 2
+	encoded, err := sidecar.coreSecrets.Get(sidecarAgentRecordName(agentId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) < 5 || encoded[4] != 2 {
+		t.Fatalf("the agent record is not version 2")
+	}
+	record, err := decodeSidecarAgentRecord(encoded)
+	if err != nil || !bytes.Equal(record.cert, want) {
+		t.Fatalf("the record's certificate: %v", err)
+	}
+	clear(record.seed)
+	// a record of version 1, whose certificate was a Signed, does not decode: nothing migrates
+	older := bytes.Clone(encoded)
+	older[4] = 1
+	if _, err := decodeSidecarAgentRecord(older); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Errorf("a version-1 record: %v", err)
+	}
+}
+
+// A device whose identity key could not sign the entries a certificate rides in mints no subkey (identity_readonly.go):
+// a read_only device's AgentSubkey and SignProvenance are refused as its statements are, before any subkey is drawn.
+func TestAgentSubkeyRefusedOnAReadOnlyDevice(t *testing.T) {
+	sidecar, authority, _ := newActTestSidecar(t)
+	admitTestActSidecar(t, sidecar, authority, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	agentId := NewId()
+	if _, err := sidecar.AgentSubkey(agentId); !errors.Is(err, ErrSidecarSignReadOnly) || !errors.Is(err, ErrSidecarSignRefused) {
+		t.Errorf("a read_only device minted a subkey: %v", err)
+	}
+	if _, err := sidecar.SignProvenance(agentId, AgentProvenancePurposeRecordHash, []byte("synthetic")); !errors.Is(err, ErrSidecarSignReadOnly) {
+		t.Errorf("a read_only device signed provenance: %v", err)
+	}
+	if _, err := sidecar.coreSecrets.Get(sidecarAgentRecordName(agentId)); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Errorf("a refused mint left a record: %v", err)
 	}
 }

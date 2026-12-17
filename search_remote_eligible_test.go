@@ -84,6 +84,32 @@ func TestAPersonalNetworksIndexerAnswersItsOwner(t *testing.T) {
 	}
 }
 
+// E3 refuses a paired device (bit 5), admitted for reach alone (QD-1865, D-TEAM-41): no indexer answers it, at the
+// asker's E1 to E6 or the indexer's step 2, where the owner's full device beside it is answered.
+func TestAPairedDeviceAsksNoRemoteSearch(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone, nas := net.device("owner phone", net.ownerMemberId), net.device("owner nas", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	net.admitDevice(net.owner, nas, 0)
+	paired := net.admitPaired("paired laptop")
+	mailbox := testConfigId("owner mailbox")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(nas, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	state := net.log.State()
+	if !searchRemoteRequesterStands(state, phone.sidecarId) {
+		t.Error("the full device does not stand at E3")
+	}
+	if searchRemoteRequesterStands(state, paired.sidecarId) {
+		t.Error("the paired device stands at E3")
+	}
+	if indexers := state.SearchIndexersFor(phone.sidecarId, mailbox, testConfigSearchServices); len(indexers) != 1 || indexers[0] != nas.sidecarId {
+		t.Errorf("the full device's indexers: %v", indexers)
+	}
+	if indexers := state.SearchIndexersFor(paired.sidecarId, mailbox, testConfigSearchServices); len(indexers) != 0 {
+		t.Errorf("the paired device's indexers: %v", indexers)
+	}
+}
+
 // The eight rows in order, the first that holds: a repo the requester does not read is not reader whatever else fails;
 // an owner-bound repo on an unconsented indexer is not consented before its scope is judged; and the corpus's rows
 // follow only where the config's let a repo through.

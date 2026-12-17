@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	connectprotocol "github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar"
@@ -25,10 +26,13 @@ import (
 const testSubprotocolCallType = protocol.MessageType(0x8031)
 
 // Two admitted sidecars of the Net's default network, b answering testSubprotocolCallType with its
-// request's body, each run counted.
+// request's body, each run counted. The network answers Pro's tier, whose Hello refuses a peer the state does not
+// admit: every device learns its tier at its first generation (QD-1887), and on Community it turns D-PROTO-25's
+// restricted sessions on, which rpc_restricted's tests hold.
 func newTestSubprotocolPair(t *testing.T) (*Net, *SubprotocolSidecar, *SubprotocolSidecar, *FakeAuthority, chan []byte) {
 	t.Helper()
 	net := newTestNet(t)
+	net.Fakes().Quota.SetLimits(connect.Id(net.DefaultNetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 	sidecars, authority, err := net.AddSubprotocolSidecars("laptop", "desktop")
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +83,46 @@ func TestSubprotocolRequiredRpcAfterTheIdentityCheck(t *testing.T) {
 	}
 	for _, finding := range net.Capture().Scan() {
 		t.Errorf("finding: %+v", finding)
+	}
+}
+
+// Each side's calls ride its own client-role session with the other, and its answers the session the call came on, so
+// the two sessions of a pair are each proved by their initiator's Hello and its HelloResult (§6.4's session proof,
+// D-PROTO-28): a calls b, then b calls a, each answered over the real connect sessions between them, the exporters
+// both ends compute matching at each.
+func TestSubprotocolEachSideProvesTheSessionItCallsOn(t *testing.T) {
+	_, a, b, _, runs := newTestSubprotocolPair(t)
+	runsAtA := make(chan []byte, 16)
+	if _, err := a.Subprotocol().Handle(testSubprotocolCallType, func(ctx context.Context, request *sidecar.SubprotocolRequest) ([]byte, error) {
+		select {
+		case runsAtA <- bytes.Clone(request.Body):
+		default:
+		}
+		return bytes.Clone(request.Body), nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from *SubprotocolSidecar
+		to   *SubprotocolSidecar
+		body []byte
+		runs chan []byte
+	}{{from: a, to: b, body: []byte("a to b"), runs: runs}, {from: b, to: a, body: []byte("b to a"), runs: runsAtA}, {from: a, to: b, body: []byte("a to b again"), runs: runs}} {
+		answer, err := c.from.Subprotocol().Call(t.Context(), sidecar.Id(c.to.ClientId()), testSubprotocolCallType, c.body, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		if !bytes.Equal(answer, c.body) {
+			t.Errorf("%s: answered %q", c.body, answer)
+		}
+		if run := <-c.runs; !bytes.Equal(run, c.body) {
+			t.Errorf("%s: the handler read %q", c.body, run)
+		}
+	}
+	for _, side := range []*SubprotocolSidecar{a, b} {
+		if stats := side.Subprotocol().Stats(); stats.PanicCount != 0 {
+			t.Errorf("%s: stats %+v", side.Name, stats)
+		}
 	}
 }
 

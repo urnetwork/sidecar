@@ -3,7 +3,9 @@
 // operator.Id, which scans from and writes to uuid; money is int64 nano-USD; times are UTC, and a day is a UTC
 // date at midnight.
 //
-// What a row may hold is what §14.6's rows say the servers see (compute-1, compute-2, compute-3, compute-6, compute-8):
+// What a row may hold is what §14.6's rows say the servers see (compute-1, compute-2, compute-3, compute-4, compute-6,
+// compute-8; compute-4 and compute-6 as entry 23 of DESIGN-SECOND-PASS.md amends them for compute_reserve, compute_tier
+// and compute_paygo):
 // ids, amounts, units, codes and times, never a prompt, an output, a file or a query (R-BAL-6), and no row of these
 // shares a table or a column with the transfer balance's (IC-4, R-BAL-2).
 
@@ -28,7 +30,8 @@ type ComputeAccount struct {
 	// The UTC day of the network's first charge, the spend view's "since"; nil before any.
 	FirstChargeDay *time.Time
 	// §9.9's indexer reserve, which neither available nor the balance the states read counts
-	// (compute-plan-money-schema-gaps, QD-1252); zero while the network has none.
+	// (compute-plan-money-schema-gaps, QD-1252); zero while the network has none. compute_reserve's enclave months
+	// replace it at M14 (§48.13; tier-month-reserve-shapes).
 	IndexerReserveNanoUsd int64
 	// §9.11's per-network search cap set by URnetwork's review (`sidecarctl compute search-cap`), nil for the
 	// default cap (compute-plan-money-schema-gaps, QD-1252).
@@ -37,6 +40,10 @@ type ComputeAccount struct {
 	// as a decimal string.
 	Version    int64
 	UpdateTime time.Time
+	// A year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140): a purchase, a plan's grant
+	// or a pay-as-you-go block moves it, never back; nil before any. The date in force is the later of it and the
+	// terms' floor (ComputeLedgerSettings.CreditExpireTimeOf).
+	CreditExpireTime *time.Time
 }
 
 // compute_lot: one credit and what is left of it (§9.4).
@@ -102,7 +109,7 @@ type ComputeChargeDraw struct {
 	LotId         operator.Id
 	AmountNanoUsd int64
 	// The draw's place in the charge's order, from 0: promotions by nearest expiry, then subscription grants, then
-	// purchases, oldest first; a refund returns them in reverse.
+	// purchases, oldest first, then adjustments, then pay-as-you-go blocks (§48.11); a refund returns them in reverse.
 	DrawIndex int16
 }
 
@@ -423,4 +430,144 @@ type ComputeTerms struct {
 	// The accepting user's opaque id.
 	UserId     operator.Id
 	AcceptTime time.Time
+}
+
+// compute_tier: a network's compute tier (DESIGN-SECOND-PASS.md §48.5, §48.17; compute-6), one a network.
+type ComputeTier struct {
+	NetworkId operator.Id
+	Tier      ComputeTierLevel
+	// Where it was bought: Stripe, the App Store or Play, as a lot's market.
+	Market ComputeMarket
+	// Stripe's subscription id, or the store's original transaction or purchase.
+	MarketRef   string
+	PeriodStart time.Time
+	// Its next renewal.
+	PeriodEnd  time.Time
+	State      ComputeTierState
+	UpdateTime time.Time
+}
+
+// Whether the row is one §48.17 allows: a tier, a store or Stripe, a reference, a period that ends after it starts,
+// and a state.
+func (self *ComputeTier) Check() error {
+	switch {
+	case !self.Tier.Valid():
+		return fmt.Errorf("compute tier: %s is no tier", self.Tier)
+	case self.Market != ComputeMarketStripe && self.Market != ComputeMarketAppStore && self.Market != ComputeMarketGooglePlay:
+		return fmt.Errorf("compute tier: %s sells no tier", self.Market)
+	case self.MarketRef == "":
+		return fmt.Errorf("compute tier: no market reference")
+	case !self.PeriodStart.Before(self.PeriodEnd):
+		return fmt.Errorf("compute tier: a period that does not end after it starts")
+	case !self.State.Valid():
+		return fmt.Errorf("compute tier: %s is no state", self.State)
+	}
+	return nil
+}
+
+// compute_reserve: credit set aside (DESIGN-SECOND-PASS.md §48.11, §48.13, §48.17; compute-4): an enclave's month,
+// which only its enclave's enclave_run and enclave_disk charges draw, or a network's storage retention, which only its
+// storage charges draw. Neither available nor the balance §9.9's states read counts what an open reserve has yet to pay
+// for (§9.7). A return goes to the balance as credits, never to a card.
+type ComputeReserve struct {
+	ReserveId operator.Id
+	Kind      ComputeReserveKind
+	// Kind 1's enclave; nil for kind 2.
+	EnclaveId *operator.Id
+	// Kind 1: its period's start; kind 2: when the network's hosted store first held bytes.
+	PeriodStart time.Time
+	NetworkId   operator.Id
+	// Kind 1: 30 days on, or the tier's next renewal; nil for kind 2.
+	PeriodEnd *time.Time
+	// Kind 1: the period's price at the reserve's catalog version; kind 2: what the reserve holds now.
+	AmountNanoUsd int64
+	// Kind 2: held bytes × 0.05 a GB-month × 720/730 at the last recompute; nil for kind 1.
+	TargetNanoUsd *int64
+	// Kind 2: the logical bytes that recompute covered, live and retained; nil for kind 1.
+	HeldBytes *int64
+	// What its enclave_run and enclave_disk, or storage, charges took.
+	DrawnNanoUsd int64
+	// What an early end, or a shrinking target, returned to the balance; nil before any return.
+	ReturnedNanoUsd *int64
+	// When it ended: a stop, a failure, a removal, its period's end, or a cut; nil while open.
+	EndTime *time.Time
+	Source  ComputeReserveSource
+	// Whether it renews at its period's end.
+	Renew bool
+}
+
+// Whether the row is one §48.17 allows for its kind: kind 1 names its enclave and its period's end, after its start,
+// and no target or held bytes; kind 2 names no enclave and no period's end, and its target and held bytes; every
+// amount zero or more.
+func (self *ComputeReserve) Check() error {
+	if !self.Source.Valid() {
+		return fmt.Errorf("compute reserve: %s is no source", self.Source)
+	}
+	if self.AmountNanoUsd < 0 || self.DrawnNanoUsd < 0 || (self.ReturnedNanoUsd != nil && *self.ReturnedNanoUsd < 0) {
+		return fmt.Errorf("compute reserve: a negative amount")
+	}
+	switch self.Kind {
+	case ComputeReserveKindEnclaveMonth:
+		switch {
+		case self.EnclaveId == nil:
+			return fmt.Errorf("compute reserve: an enclave's month names no enclave")
+		case self.PeriodEnd == nil || !self.PeriodStart.Before(*self.PeriodEnd):
+			return fmt.Errorf("compute reserve: an enclave's month needs a period that ends after it starts")
+		case self.TargetNanoUsd != nil || self.HeldBytes != nil:
+			return fmt.Errorf("compute reserve: an enclave's month holds no storage target")
+		case self.Source == ComputeReserveSourceHourlyRecompute:
+			return fmt.Errorf("compute reserve: the hourly recompute makes no enclave's month")
+		}
+	case ComputeReserveKindStorageRetention:
+		switch {
+		case self.EnclaveId != nil:
+			return fmt.Errorf("compute reserve: storage retention names no enclave")
+		case self.PeriodEnd != nil:
+			return fmt.Errorf("compute reserve: storage retention has no period's end")
+		case self.TargetNanoUsd == nil || self.HeldBytes == nil || *self.TargetNanoUsd < 0 || *self.HeldBytes < 0:
+			return fmt.Errorf("compute reserve: storage retention needs its target and held bytes")
+		}
+	default:
+		return fmt.Errorf("compute reserve: %s is no kind", self.Kind)
+	}
+	return nil
+}
+
+// compute_paygo: a network's pay as you go (DESIGN-SECOND-PASS.md §48.9, §48.17; compute-6), one a network, set up on
+// ur.io's signed-in page alone.
+type ComputePaygo struct {
+	NetworkId operator.Id
+	// The metered Stripe subscription, a Team's own (§48.10).
+	StripeSub string
+	// T, the balance (holds left out) a block is added below.
+	ThresholdNanoUsd int64
+	// The billing threshold Stripe invoices at, at most PaygoFirstBillAtMaxNanoUsd until FirstPaid.
+	BillAtNanoUsd int64
+	// The month's cap, past which no block is added.
+	CapNanoUsd  int64
+	PeriodStart time.Time
+	// This period's blocks.
+	PeriodBlocksNanoUsd int64
+	// Whether the network's first pay-as-you-go invoice was paid.
+	FirstPaid  bool
+	State      ComputePaygoState
+	UpdateTime time.Time
+}
+
+// Whether the row is one §48.9 allows under settings: a subscription, positive amounts, a billing threshold within
+// the first invoice's bound until it is paid, blocks no more than the cap, and a state.
+func (self *ComputePaygo) Check(settings *ComputeLedgerSettings) error {
+	switch {
+	case self.StripeSub == "":
+		return fmt.Errorf("compute paygo: no subscription")
+	case self.ThresholdNanoUsd <= 0 || self.BillAtNanoUsd <= 0 || self.CapNanoUsd <= 0 || self.PeriodBlocksNanoUsd < 0:
+		return fmt.Errorf("compute paygo: an amount out of range")
+	case !self.FirstPaid && settings.PaygoFirstBillAtMaxNanoUsd < self.BillAtNanoUsd:
+		return fmt.Errorf("compute paygo: a billing threshold above %d nano-USD before the first invoice is paid", settings.PaygoFirstBillAtMaxNanoUsd)
+	case self.CapNanoUsd < self.PeriodBlocksNanoUsd:
+		return fmt.Errorf("compute paygo: the period's blocks pass its cap")
+	case !self.State.Valid():
+		return fmt.Errorf("compute paygo: %s is no state", self.State)
+	}
+	return nil
 }

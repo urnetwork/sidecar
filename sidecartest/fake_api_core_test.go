@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -36,9 +38,12 @@ func coreScheduleContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// A sidecar enrolled in the Net's default network and Online.
+// A sidecar enrolled in the Net's default network and Online. The network answers Pro's tier: these schedules keep
+// its config log at api, a hosted network's, and every device learns its tier at its first generation (QD-1887), so a
+// Community device with no storage engines would post its config to an island it cannot open.
 func addCoreSidecar(t *testing.T, net *Net, name string) *TestSidecar {
 	t.Helper()
+	net.Fakes().Quota.SetLimits(connect.Id(net.DefaultNetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 	testSidecar, err := net.AddSidecar(name, nil)
 	if err != nil {
 		t.Fatal(err)

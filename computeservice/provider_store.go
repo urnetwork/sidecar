@@ -206,6 +206,10 @@ func computeProviderGateTransition(id ComputeProviderId, status ComputeProviderS
 	if !status.Valid() {
 		return 0, fmt.Errorf("%w: %s's row reads %s", ErrComputeProviderTransition, id, status)
 	}
+	if spec.kind == ComputeProviderKindCloud {
+		// the person's own cloud has no gate: each incarnation's evidence admits it on the device (§11.3)
+		return 0, fmt.Errorf("%w: %s is admitted by no gate", ErrComputeProviderTransition, id)
+	}
 	own := gate == spec.gate
 	if !own && !(gate == ComputeProviderGateAny && spec.kind != ComputeProviderKindSearch) {
 		return 0, fmt.Errorf("%w: %s is admitted by %s and re-checked by %s, not by %q", ErrComputeProviderTransition, id, spec.gate, ComputeProviderGateAny, gate)

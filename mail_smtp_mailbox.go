@@ -22,6 +22,15 @@
 //	         address, so ingest files it as received mail. Its signer may not send as mailer-daemon, so it reads as
 //	         outside mail, untrusted, as a DSN from any MX does
 //
+//	holder   on Community, where another device holds the mailbox's store (D-SMTP-24; owner decision 816), the store is
+//	         the outbox's (mail_store.go's write, read and holder rows): its writes wait in the write queue while the
+//	         holder is away, and WriteOutcomesAtHolder reads or/ at the holder and writes it there, held to that read,
+//	         or answers ErrSmtpMailboxHolderAway, or ErrSmtpMailboxNotTaken where take refuses the holder's record or
+//	         another host's write moved it first. ListQueuedOutbox names the o/ entries the device's queue holds. An or/
+//	         read the holder cannot answer, for an entry whose o/ only the device's queue holds, reads as no record: none
+//	         but this device's own can stand for it. WriteOutcomes joins that record to the entry's o/ change while the
+//	         change waits (mail_store.go's join row), so the holder takes the entry and the record in one push (QD-1885)
+//
 // Listing a family reads its 256 <h> directories as they stand, so a pass costs one List a shard that holds an entry.
 // Names are effect keys and sidecar ids in lowercase base32 (mail_paths.go), and a name of any other shape is passed
 // over. Nothing here logs a path, an address or a byte of a message (I-13). Safe for concurrent use.
@@ -48,6 +57,7 @@ import (
 
 var (
 	_ SmtpMailbox           = (*mailSmtpMailbox)(nil)
+	_ SmtpHolderMailbox     = (*mailSmtpMailbox)(nil)
 	_ MailSendOutcomeReader = (*mailSmtpMailbox)(nil)
 )
 
@@ -132,7 +142,8 @@ func newMailSmtpMailbox(store mailStore, deposit mailSendDepositRepo, dsnRecipie
 }
 
 // The binary names under family's 256 shards, each decoded, those of byteCount bytes alone. An absent family or
-// shard holds none.
+// shard holds none. Listed at the holder alone (mail_store.go's holder row): o/ and or/ are what a prover host takes an
+// entry by, so away from the holder they answer its absence, never the cache's listing.
 func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byteCount int) ([][]byte, error) {
 	keys := [][]byte{}
 	err := self.eachSharded(ctx, family, byteCount, func(shard string, shardKeys [][]byte) error {
@@ -148,7 +159,8 @@ func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byt
 // listSharded a shard at a time, shards in their names' order and each shard's names sorted: what a merge with a
 // sorted run reads beside it, holding one shard's names at a time (mail_send_result.go's send watch).
 func (self *mailSmtpMailbox) eachSharded(ctx context.Context, family string, byteCount int, visit func(shard string, keys [][]byte) error) error {
-	shards, err := self.store.List(ctx, family)
+	holder := mailStoreHolderOf(self.store)
+	shards, err := holder.listAtHolder(ctx, family)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil
 	}
@@ -160,7 +172,7 @@ func (self *mailSmtpMailbox) eachSharded(ctx context.Context, family string, byt
 		if len(shard) != 2 || strings.Trim(shard, "0123456789abcdef") != "" {
 			continue
 		}
-		names, err := self.store.List(ctx, family+"/"+shard)
+		names, err := holder.listAtHolder(ctx, family+"/"+shard)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
@@ -397,11 +409,16 @@ func (self *mailSmtpMailbox) WriteOutcomes(ctx context.Context, effectKey []byte
 	if err != nil {
 		return err
 	}
+	outboxPath, err := MailOutboxPath(effectKey)
+	if err != nil {
+		return err
+	}
 	for attempt := 0; ; attempt += 1 {
 		standing, version, err := self.store.Read(ctx, path, self.settings.OutcomeRecordMaxByteCount)
 		previous := &protocol.MailOutcomeRecord{}
 		switch {
-		case errors.Is(err, ErrEvsPathAbsent):
+		case errors.Is(err, ErrEvsPathAbsent), err != nil && SmtpMailboxHolderAway(err) && self.outboxOnlyQueued(ctx, effectKey):
+			// the file header's holder row: none stands for an entry only this device's queue holds but its own
 			version = 0
 			if previous.SendId, err = self.outboxSendId(ctx, effectKey); err != nil {
 				return err
@@ -425,7 +442,8 @@ func (self *mailSmtpMailbox) WriteOutcomes(ctx context.Context, effectKey []byte
 		if self.settings.OutcomeRecordMaxByteCount < len(content) {
 			return ErrMailStoreTooLarge
 		}
-		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version}})
+		// joined to the entry's o/ change while that waits in this device's queue (mail_store.go's join row)
+		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version, Joins: outboxPath}})
 		if err == nil {
 			return nil
 		}
@@ -476,9 +494,103 @@ func (self *mailSmtpMailbox) ReadSendOutcomes(ctx context.Context, effectKey []b
 		return Id{}, nil, ErrSmtpMailboxNotFound
 	}
 	if err != nil {
+		if SmtpMailboxHolderAway(err) && self.outboxOnlyQueued(ctx, effectKey) {
+			// the file header's holder row: no record but this device's own can stand for an entry only it holds
+			return Id{}, nil, ErrSmtpMailboxNotFound
+		}
 		return Id{}, nil, err
 	}
 	return mailDecodeSendOutcomes(content)
+}
+
+// Whether the o/ entry under effectKey stands only in this device's write queue, which the holder has not had.
+func (self *mailSmtpMailbox) outboxOnlyQueued(ctx context.Context, effectKey []byte) bool {
+	path, err := MailOutboxPath(effectKey)
+	if err != nil {
+		return false
+	}
+	queued, err := mailStoreHolderOf(self.store).queuedPaths(ctx, mailOutboxFamily)
+	return err == nil && slices.Contains(queued, path)
+}
+
+// See SmtpHolderMailbox and the file header's holder row. On a store no other device holds, the read and the write are
+// the store's own, so the hand-off holds there too.
+func (self *mailSmtpMailbox) WriteOutcomesAtHolder(ctx context.Context, effectKey []byte, outcomes []*SmtpDomainOutcome, take func(standing []*SmtpDomainOutcome) bool) error {
+	path, err := MailOutcomePath(effectKey)
+	if err != nil {
+		return err
+	}
+	holder := mailStoreHolderOf(self.store)
+	away := func(err error) error {
+		if errors.Is(err, ErrMailStoreQueued) || SmtpMailboxHolderAway(err) {
+			return fmt.Errorf("%w: %w", ErrSmtpMailboxHolderAway, err)
+		}
+		return err
+	}
+	standing, version, err := holder.readAtHolder(ctx, path, self.settings.OutcomeRecordMaxByteCount)
+	previous := &protocol.MailOutcomeRecord{}
+	var standingOutcomes []*SmtpDomainOutcome
+	switch {
+	case errors.Is(err, ErrEvsPathAbsent):
+		version = 0
+		if previous.SendId, err = self.outboxSendId(ctx, effectKey); err != nil {
+			return away(err)
+		}
+	case err != nil:
+		return away(err)
+	default:
+		if proto.Unmarshal(standing, previous) != nil {
+			// an unreadable record is replaced, as WriteOutcomes replaces one
+			previous.Reset()
+		} else if standingOutcomes, err = SmtpMailboxOutcomes(previous); err != nil {
+			standingOutcomes = nil
+		}
+	}
+	if take != nil && !take(standingOutcomes) {
+		return ErrSmtpMailboxNotTaken
+	}
+	record, err := SmtpMailboxOutcomeRecord(outcomes, previous)
+	if err != nil {
+		return err
+	}
+	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if self.settings.OutcomeRecordMaxByteCount < len(content) {
+		return ErrMailStoreTooLarge
+	}
+	testHookBarrier("mail.outbox.claim.before", "")
+	_, err = holder.writeAtHolder(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version}})
+	testHookBarrier("mail.outbox.claim.after", "")
+	if mailStoreConflictOn(err, path) {
+		return fmt.Errorf("%w: %w", ErrSmtpMailboxNotTaken, err)
+	}
+	return away(err)
+}
+
+// See SmtpHolderMailbox: the effect keys of the o/ paths a waiting change of this device's queue writes.
+func (self *mailSmtpMailbox) ListQueuedOutbox(ctx context.Context) ([][]byte, error) {
+	paths, err := mailStoreHolderOf(self.store).queuedPaths(ctx, mailOutboxFamily)
+	if err != nil {
+		return nil, err
+	}
+	effectKeys := [][]byte{}
+	for _, path := range paths {
+		shard, name, ok := strings.Cut(strings.TrimPrefix(path, mailOutboxFamily+"/"), "/")
+		if !ok {
+			continue
+		}
+		key, err := evsTokenEncoding.DecodeString(name)
+		// a name of another shape, or one filed under another shard, is no entry of this family
+		if err != nil || len(key) != mailEffectKeyByteCount || mailBinaryName(key) != name || MailShard(name) != shard {
+			continue
+		}
+		if !slices.ContainsFunc(effectKeys, func(listed []byte) bool { return bytes.Equal(listed, key) }) {
+			effectKeys = append(effectKeys, key)
+		}
+	}
+	return effectKeys, nil
 }
 
 // The send identity and per-domain results from the encrypted mailbox record.

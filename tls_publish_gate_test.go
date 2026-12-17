@@ -165,6 +165,15 @@ func (self *tlsPublishGateBackend) revokeGrant(ctx context.Context, grantId []by
 	return self.grants.Revoke(ctx, grantId, origin, nil)
 }
 
+// A re-file's precondition and cutover at the world's engine, as sidecarTlsPublishBackend reads its filer's.
+func (self *tlsPublishGateBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
+	return tlsRefilePredecessorAt(self.world.engine.State(), self.world.hostId, name, grantId, now)
+}
+
+func (self *tlsPublishGateBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
+	return tlsRefileCurrentAt(self.world.engine.State(), successor, predecessor, now)
+}
+
 func (self *tlsPublishGateBackend) clientCertificateDirectory() (string, error) {
 	return self.directory, nil
 }

@@ -33,6 +33,7 @@ type testCathedralApi struct {
 	// a status the next create answers with, and its code; 0 for a create that takes
 	createStatus int
 	createCode   string
+	newRoomState string
 	// the room ids by idempotency key, so a create retried under one key makes one room
 	createdBy    map[string]string
 	deleteStatus int
@@ -50,7 +51,7 @@ type testCathedralRequest struct {
 }
 
 func newTestCathedralApi() *testCathedralApi {
-	return &testCathedralApi{rooms: map[string]string{}, createdBy: map[string]string{}}
+	return &testCathedralApi{rooms: map[string]string{}, createdBy: map[string]string{}, newRoomState: "pending"}
 }
 
 func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -78,7 +79,7 @@ func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *htt
 		if !again {
 			id = "room-" + string(rune('a'+len(self.createdBy)))
 			self.createdBy[seen.idempotencyKey] = id
-			self.rooms[id] = "pending"
+			self.rooms[id] = self.newRoomState
 		}
 		answer(http.StatusCreated, map[string]string{"id": id, "status": self.rooms[id]})
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/sandboxes":
@@ -335,6 +336,24 @@ func TestCathedralUndocumentedFailsClosed(t *testing.T) {
 	})
 	if _, err := unnamed.VmStatus(context.Background(), vm.VmId); !errors.Is(err, ErrCathedralRefused) || len(unnamedApi.seen()) != 0 {
 		t.Errorf("no API: %v", err)
+	}
+}
+
+// A documented room id is still available to remove after a successful create returns an unknown
+// state. Invalid path components never become room ids for a provider operation.
+func TestCathedralKeepsRoomIdWhenCreateStateIsUnknown(t *testing.T) {
+	provider, api := newTestCathedral(t, nil)
+	api.stateLock.Lock()
+	api.newRoomState = "synthetic-unknown"
+	api.stateLock.Unlock()
+	vm, err := provider.CreateVm(t.Context(), testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2"))
+	if !errors.Is(err, ErrCathedralUndocumented) || vm == nil || vm.VmId != "room-a" || vm.State != 0 {
+		t.Fatalf("unrecognized state lost or vouched for the room: %+v, %v", vm, err)
+	}
+	for _, roomId := range []string{".", ".."} {
+		if _, err := computeCathedralRoomPath(roomId); !errors.Is(err, ErrCathedralRefused) {
+			t.Errorf("an invalid room id was accepted: %v", err)
+		}
 	}
 }
 

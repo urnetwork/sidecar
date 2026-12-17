@@ -16,6 +16,9 @@
 //	mail.vault.used_at   an entry's Used at
 //	mail.codes           the one-time codes since a time, the vault's TOTP and mail's, newest first
 //
+// An entry answers its passkey's public parts, never its private key; daemon_mail_passkey.go's mail.vault.passkey
+// methods make a passkey and sign with it (AN-8).
+//
 // Beside them, the methods for its Burner inbox (UI-HANDOFF.md section 5.4's sdk-mail-read; MailClient's
 // mail_inbox.go calls, whose types are the replies):
 //
@@ -43,6 +46,13 @@
 // reach none, and ur native-host, whose allow-list holds no Confirm method, relays none (D-CORE-13: the confirmation is
 // how the daemon tells a person's call from an agent's on the same-user socket). MailVault still refuses every device
 // that is not the owner's consented one, which answers the call's refusal.
+//
+// On a Community daemon whose store holds no mail repos (§15.4's paired mail; D-SDK-41; STORAGE-814.md T63) each of
+// these methods' MailClient calls is the receiver's: through it where this daemon is paired with it, its vault and
+// codes only for a daemon that is a consented device of the mailbox's owner, and MAIL_ON_RECEIVER where it is not
+// paired; an act while the receiver is away answers EVS_HOLDER_OFFLINE, never queued. A refusal's text carries either
+// code as the core's errors spell it, which the sdk's remote backend reads (sidecar_mail_place.go), and
+// mail.place (cmd_mail_place.go) says where the mail is.
 //
 // Params are read strictly. A reply carries ids, addresses, words, the person's own vault fields on a confirmed call,
 // and codes, never a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys and tokens. No
@@ -167,6 +177,17 @@ type urMailVaultEntry struct {
 	UpdatedMs int64       `json:"updated_ms,omitempty"`
 	// live or burned.
 	State string `json:"state"`
+	// The site's passkey without its private key; none where the entry holds none.
+	Passkey *urMailVaultPasskey `json:"passkey,omitempty"`
+}
+
+// An entry's passkey as the vault methods answer it: its public parts (§15.8; mail_passkey.go).
+type urMailVaultPasskey struct {
+	CredentialId []byte `json:"credential_id"`
+	RpId         string `json:"rp_id"`
+	UserHandle   []byte `json:"user_handle"`
+	UserName     string `json:"user_name,omitempty"`
+	CreatedMs    int64  `json:"created_ms,omitempty"`
 }
 
 // mail.vault.ls's reply.
@@ -400,7 +421,7 @@ func urMailTotpAlgorithmOf(word string) (protocol.VaultTotpAlgorithm, bool) {
 	return protocol.VaultTotpAlgorithm_VAULT_TOTP_ALGORITHM_UNSPECIFIED, false
 }
 
-// An entry as the methods answer it: no TOTP secret, and no earlier password.
+// An entry as the methods answer it: no TOTP secret, no earlier password, and no passkey's private key.
 func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 	reply := &urMailVaultEntry{
 		Address:   entry.GetAddress(),
@@ -416,6 +437,12 @@ func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 	}
 	if entryId, err := sidecar.IdFromBytes(entry.GetEntryId()); err == nil {
 		reply.EntryId = &entryId
+	}
+	if passkey := entry.GetPasskey(); passkey != nil {
+		reply.Passkey = &urMailVaultPasskey{
+			CredentialId: passkey.GetCredentialId(), RpId: passkey.GetRpId(), UserHandle: passkey.GetUserHandle(),
+			UserName: passkey.GetUserName(), CreatedMs: urMailMillisOf(passkey.GetCreated()),
+		}
 	}
 	return reply
 }

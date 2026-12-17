@@ -45,6 +45,16 @@
 // latest of its decisions' not_after_millis plus 60 s, so a re-signed GrantActivate under a fresh header is refused
 // for as long as any of its decisions could spend.
 //
+// A version-7 publish, BR5's re-file of one live publication (the owner's answer to tls-signin-br5-atomic-refile-action,
+// QD-1867), retires the exact grant it names, predecessor_grant_id, in the same fold that activates it, so the endpoint
+// never holds both grants or neither. Its check adds a fifth clause: at the entry's position the predecessor is the
+// subject's exact live grant for that one publication, active, time-bound and http, with no other effective grant or
+// publisher of the name (AclState.tlsPublishRefilePredecessor), the action asks the same name and actions, and its
+// expiry is the predecessor's, so the approval renews nothing; anything else, a stale predecessor or a changed policy,
+// refuses the entry whole. The fold removes the predecessor's rule and keeps its grant_id spent with the retain time
+// its own activation set, as a GrantRevoke's fold does. A base's re-application retires it again, even where the
+// successor itself ends at that base, so no tail re-applied over a new base brings the predecessor back.
+//
 // A base's re-application of a GrantActivate that took effect judges none of the four checks again (§7.9's base row;
 // QD-954): its fold is built from its body as the check builds it (aclGrantFoldOf), its expiry from the requests rule
 // its action names in the rows it folds into, so a grant re-applied where its check would now refuse, a decision's
@@ -78,6 +88,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -138,6 +149,8 @@ type aclGrantFold struct {
 	atom *protocol.AclAtom
 	// AclSpentGrant.retain_until_ms
 	retainUntilMs int64
+	// a version-7 re-file's predecessor grant_id, which the fold retires; nil for every other grant (QD-1867)
+	retire []byte
 }
 
 // A GrantActivate's body as the checks and its fold read it, a function of the body alone: its canonical action, the
@@ -218,10 +231,44 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	if err != nil {
 		return nil, err
 	}
+	if fold.retire != nil {
+		if err := self.checkTlsRefileActivate(body, statement.TimeMs); err != nil {
+			return nil, err
+		}
+	}
 	if !aclRowsTakeAtom(self.rows, fold.atom) {
 		return nil, fmt.Errorf("%w: the rows hold %d atoms already", ErrConfigRule, aclRowsMaxAtomCount)
 	}
 	return &AclStatementVerdict{Signer: signer.id, grant: fold}, nil
+}
+
+// The fifth clause of a version-7 re-file's GrantActivate (the file header; QD-1867), at this state and the entry's
+// time: the action asks publish and listen on exactly the host and its tls/<port>/<host> name, its predecessor is the
+// subject's exact live grant for that publication (tlsPublishRefilePredecessor), and its expiry is the predecessor's.
+func (self *AclState) checkTlsRefileActivate(body *aclGrantBody, timeMs int64) error {
+	action, ask := body.action.Action, body.ask
+	name := "tls/" + strconv.FormatUint(uint64(action.GetPort()), 10) + "/" + action.GetHost()
+	publicNames := []string{}
+	for _, target := range ask.Dst {
+		publicNames = append(publicNames, target.GetPublicName())
+	}
+	slices.Sort(publicNames)
+	allows := slices.Clone(ask.Allow)
+	slices.Sort(allows)
+	want := []string{action.GetHost(), name}
+	slices.Sort(want)
+	if !slices.Equal(publicNames, want) || len(ask.Dst) != 2 ||
+		!slices.Equal(allows, []protocol.AclAction{protocol.AclAction_ACL_ACTION_LISTEN, protocol.AclAction_ACL_ACTION_PUBLISH}) {
+		return fmt.Errorf("%w: a re-file asking other than its publication's publish and listen", ErrConfigRule)
+	}
+	predecessor, err := self.tlsPublishRefilePredecessor(ask.Subject, name, action.GetPredecessorGrantId(), timeMs)
+	if err != nil {
+		return err
+	}
+	if action.GetExpiresMillis() != predecessor.expiresMs {
+		return fmt.Errorf("%w: a re-file asking another expiry than its predecessor's", ErrConfigAuthority)
+	}
+	return nil
 }
 
 // What a GrantActivate whose body is body folds to, its rule ending at endMs: CheckGrantActivate's, with the end the
@@ -276,7 +323,17 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 		fold.rule.OpenRoutes = action.Action.GetOpenRoutes()
 		fold.rule.VisitorPays = protocol.AclVisitorPays(action.Action.GetVisitorPays())
 	}
+	fold.retire = aclGrantRetireOf(body)
 	return fold, nil
+}
+
+// The grant a GrantActivate's fold retires: a version-7 publish's predecessor (QD-1867), else nil.
+func aclGrantRetireOf(body *aclGrantBody) []byte {
+	action := body.action.Action
+	if SidecarActionKind(action.GetKind()) != SidecarActionPublish || action.GetVersion() != canonicalActionVersionTlsRefile {
+		return nil
+	}
+	return bytes.Clone(action.GetPredecessorGrantId())
 }
 
 // The retain_until_ms a GrantActivate's spent row keeps (plan-ACL-folded-grant-state #3): the latest of its
@@ -314,7 +371,8 @@ func aclReapplyGrantFold(rows *protocol.AclRows, statement *AclStatement, activa
 		return bytes.Equal(request.GetRuleId(), body.ask.RuleId)
 	})
 	if index < 0 {
-		return &aclGrantFold{grantId: bytes.Clone(body.grantId[:]), retainUntilMs: aclGrantRetainUntilMs(body.decisions)}, nil
+		// the successor ends at this base, and a re-file's predecessor stays retired all the same (QD-1867)
+		return &aclGrantFold{grantId: bytes.Clone(body.grantId[:]), retainUntilMs: aclGrantRetainUntilMs(body.decisions), retire: aclGrantRetireOf(body)}, nil
 	}
 	endMs, _ := aclRequestGrantEnd(rows.GetRequests()[index], body.ask.ExpiresMs, statement.TimeMs)
 	fold, err := aclGrantFoldOf(body, endMs)
@@ -489,22 +547,36 @@ func (self *AclState) dstOwnerApproved(rule *protocol.AclRequestRule, ask *AclGr
 }
 
 // GrantActivate's fold: its AclRule and its src atom when the rows lack one, and its grant_id spent. A grant a base's
-// re-application ended there, its requests rule gone (FS-14), has no rule and folds its grant_id alone.
+// re-application ended there, its requests rule gone (FS-14), has no rule and folds its grant_id alone. A version-7
+// re-file's predecessor leaves the rows in the same fold, its grant_id spent with the retain time its activation set,
+// else the network's life, as GrantRevoke's fold keeps it (QD-1867).
 func aclFoldGrantActivate(rows *protocol.AclRows, verdict *AclStatementVerdict) (*protocol.AclRows, error) {
 	fold := verdict.grant
 	if fold == nil {
 		return nil, fmt.Errorf("%w: a GrantActivate folded without its check", ErrConfigRule)
 	}
 	next := aclRowsCopy(rows)
-	if fold.rule != nil {
-		if !slices.ContainsFunc(rows.GetRules(), func(rule *protocol.AclRule) bool { return bytes.Equal(rule.GetRuleId(), fold.grantId) }) {
-			next.Rules = append(slices.Clone(rows.GetRules()), fold.rule)
+	if fold.retire != nil {
+		next.Rules = slices.DeleteFunc(slices.Clone(next.GetRules()), func(rule *protocol.AclRule) bool {
+			return bytes.Equal(rule.GetRuleId(), fold.retire)
+		})
+		retainUntilMs := int64(0)
+		for _, spent := range next.GetSpentGrants() {
+			if bytes.Equal(spent.GetGrantId(), fold.retire) {
+				retainUntilMs = spent.GetRetainUntilMs()
+			}
 		}
-		if fold.atom != nil && !slices.ContainsFunc(rows.GetAtoms(), func(atom *protocol.AclAtom) bool { return bytes.Equal(atom.GetAtom(), fold.atom.GetAtom()) }) {
-			next.Atoms = append(slices.Clone(rows.GetAtoms()), fold.atom)
+		next.SpentGrants = aclSpendGrant(next.GetSpentGrants(), fold.retire, retainUntilMs)
+	}
+	if fold.rule != nil {
+		if !slices.ContainsFunc(next.GetRules(), func(rule *protocol.AclRule) bool { return bytes.Equal(rule.GetRuleId(), fold.grantId) }) {
+			next.Rules = append(slices.Clone(next.GetRules()), fold.rule)
+		}
+		if fold.atom != nil && !slices.ContainsFunc(next.GetAtoms(), func(atom *protocol.AclAtom) bool { return bytes.Equal(atom.GetAtom(), fold.atom.GetAtom()) }) {
+			next.Atoms = append(slices.Clone(next.GetAtoms()), fold.atom)
 		}
 	}
-	next.SpentGrants = aclSpendGrant(rows.GetSpentGrants(), fold.grantId, fold.retainUntilMs)
+	next.SpentGrants = aclSpendGrant(next.GetSpentGrants(), fold.grantId, fold.retainUntilMs)
 	return next, nil
 }
 

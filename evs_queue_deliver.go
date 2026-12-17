@@ -26,6 +26,8 @@
 //	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away or the
 //	          generation's end: the change stays and the round stops; any other failure the same, counted, and once
 //	          past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
+//	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
 //	          QueueRetryInterval while a change waits, until the generation's ctx ends (EvsComponent.Attach);
 //	          DeliverQueue runs one round now
@@ -128,25 +130,32 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		record, err := self.oldest(&source)
+		record, err := self.pick(&source)
 		if delivered && errors.Is(err, errEvsQueueStoreChanged) {
 			return nil
 		}
 		if err != nil || record == nil {
 			return err
 		}
-		if record.Filling {
-			// its enqueue wakes the loop once its content is kept
-			return errEvsQueueFilling
-		}
-		if err := self.client.checkQueuedSend(dispatch); err != nil {
-			return err
-		}
-		if err := self.deliver(dispatch, record); err != nil {
+		if err := self.deliverPicked(dispatch, record); err != nil {
 			return err
 		}
 		delivered = true
 	}
+}
+
+// Delivers the change pick answered, unless it is still filling or a revocation goes first, and lets it go however
+// it ends.
+func (self *evsQueue) deliverPicked(ctx context.Context, record *evsQueueRecord) error {
+	defer self.release()
+	if record.Filling {
+		// its enqueue wakes the loop once its content is kept
+		return errEvsQueueFilling
+	}
+	if err := self.client.checkQueuedSend(ctx); err != nil {
+		return err
+	}
+	return self.deliver(ctx, record)
 }
 
 // Delivers one change, ending it, or answers why it stays.
@@ -177,8 +186,10 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 		return self.deliverFile(ctx, record)
 	case EvsQueueKindDeposit:
 		return self.deliverDeposit(ctx, record)
+	case EvsQueueKindRecord:
+		return self.deliverRecord(ctx, record)
 	}
-	// the record and mail tracks' kinds deliver through their own builds
+	// Other kinds deliver through their own builds.
 	record.State, record.Code = EvsQueueRefused, EvsQueueCodeKind
 	return self.end(record)
 }

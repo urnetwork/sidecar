@@ -182,6 +182,10 @@ type EvsListing struct {
 	Path        string
 	HeadVersion uint64
 	Entries     []*EvsListEntry
+	// Set where the store's holder was away and the cache answered (evs_list_offline.go): the listing this device
+	// verified at HeadVersion, with its own waiting changes laid over it, and when it was listed (CachedAt). nil for
+	// the holder's own answer.
+	Offline *EvsOfflineRead
 }
 
 // One child.
@@ -321,6 +325,10 @@ type EvsDepositArgs struct {
 	prepare func(*evsDepositRequest) error
 	// The effect key of the use the deposit is (§16.6), by which QueueLookup finds it once queued; "" for none.
 	EffectKey string
+	// The deposit commits in this device's own store or not at all (D-MAIL-18): never queued, and refused with
+	// ErrEvsNotHolder where the store's holder is another device, as a Community mail receiver's deposit is, whose 250
+	// must mean durable where the mailbox is.
+	RequireHolder bool
 	// the write queue's own delivery (evs_queue_deliver.go), which never queues again
 	queued bool
 }

@@ -119,6 +119,7 @@ by relative path. Every repo is `github.com/urnetwork/<name>`.
 |---|---|
 | sidecar/DESIGN-UI.md | The owner's words (UI-1 to UI-22, word for word); every screen with the design sections it follows; ur.io; "What this changes in other documents"; the 49 decided questions; "Next" |
 | sidecar/design/mocks/ui-app.html, ui-site.html | The screens with sample data (network `ravenwood.ur.network`, person sam; team `acme`, block 100.88.0.0/16). Open in a browser; with an mmm checkout beside the sidecar one they load the brand fonts. |
+| sidecar/design/mocks/progress-wireframes.html, progress-wireframes.md | Program progress's T25, T26, T27 and D4 with synthetic fixtures, in one page that loads nothing from outside; beside it, each screen's fixture checks, the state table, the style rules applied, the sdk it binds and the browser inspection with its captures (section 4.2) |
 | mmm/DESIGNSTYLE.md | One primary button per screen, placeholders sized like their content, layout by window size class, split layouts on wide windows, the code rules for every command shown |
 | sidecar/DESIGN.md | §15 (mail, vault and burners), §18 (the apps, and §18.5's list of the sdk's bound surfaces), §17 (addresses, subnets, bridges), §20 (plans and limits), §7 and §8 (teams and roles) |
 | sidecar/DESIGN-COMPUTE.md | §15.4 (the compute screens), §15.3 (the sdk), §7 and §24 (harnesses and sessions), §9 (balance and spend), §21 and §22 (search and fetch), §26 (listeners), §27 (approvals and the safety check), §28 (support) |
@@ -141,6 +142,18 @@ with passkeys, the mail tools, the exports, "Sign in with URnetwork" as the TLS 
 setup. Design their screens against fakes and ask the build for the surfaces (section 8).
 
 New on 2026-12-01: DESIGN-UI.md's Account › Storage (ST1 to ST17), the cloud setup wizard (CL1 to CL10) and the desktop menu bar (D1 to D3), from DESIGN.md owner decisions 816 and 817 and UI-26. [STORAGE-HANDOFF.md](STORAGE-HANDOFF.md) says which sdk calls back them (`Storage()`, `CloudSetup()`, `Listeners()`) and when they land (M8, the listeners at M13a).
+
+New on 2026-12-04: DESIGN-UI.md's program progress (UI-27, UI-28, Q-UI-84 to Q-UI-106): a bar and a busy dot for
+every program, wherever T1, T2, T5, T8 and T13 to T17 show one; a program's plan (T25), a plan in the run (T26), a
+step's items (T27); and the desktop menu's Programs submenu (D4), which D1 lists after Devices and Listeners.
+[PROGRESS-HANDOFF.md](PROGRESS-HANDOFF.md) says what the build does for them. Since 2026-12-16
+[design/mocks/progress-wireframes.html](design/mocks/progress-wireframes.html) draws T25, T26, T27 and D4 with
+fixtures, and [progress-wireframes.md](design/mocks/progress-wireframes.md) beside it gives each screen's fixture
+checks, the states, the style rules and the sdk each binds; Appendix A.3 has their rows. The page predates the second
+pass's entries 1, 3 and 4 (T25's First pass and Later, cuts and steps running at once; D1's Left open row): build to
+DESIGN-UI.md where they differ. UI-27's screens in ui-app.html (DESIGN-UI.md's Next item 7) and every other list's
+size tiers (Next item 9) are still to draw; the build's 2026-12-04 inventory of other lists' sizes is in
+`.stack/scratch/program-ui-design/list-size-inventory.md`, outside the repos.
 
 ### 4.3 Platform rules already decided
 
@@ -384,6 +397,10 @@ Where a row says "no track found" for the mail stubs, reading mail, address, gro
 | T11 Compact | Context in use against the window; Compact with a focus; automatic near the limit | **exists**: Harness `Compact(agentId, instructions)`, local backend only; `Agents()` context figures; compaction_start/end events. The automatic threshold is the window less a reserve (sidecar/harness_settings.go), not Q-UI-37's 90% | 90% rule: no track found | none |
 | T12 Web search | `web_search` card, disclosure summary, $0.012 charge, `search:parallel` acknowledgment | **partial**: the card comes as Harness tool events (core websearch_tool.go, websearch_render.go); `AckDisclosure` covers `search:parallel`. The network clause (`Compute.Terms` and `AcceptTerms`) isn't in the sdk yet. Whether the summary names Vercel (Q-OB-18) is unverified | bal-m13-01 (BAL-M13-03), running or queued | Fake card event |
 | T7 Compute balance | Balance, auto-renew, Add credit, Redeem; last 30 days and all time by service, agent and model | **partial**: `Compute.Balance`, `Packs`, `Checkout`, `StorePurchase`, `Redeem`, `AutoRenew`, `Charges`, `Spend` (by provider, model, enclave, member or agent). `Spend` covers 7 UTC days and all time, not 30 days | 30-day window (Q-UI-13): no track found | 30-day fixture |
+| T25 A program's plan (row added 2026-12-16, at sdk 75c6466e) | Goal, bar and words, time-left guess, "Reported by the program"; each step's state, agent, counts and Blocked reason, in its size tier; earlier goals with how each ended; Steer. With a deadline, First pass and Later, estimates and cuts (second pass) | **partial**: Harness `Work(agentId, runId)` with `State`, `Subscribe` and `EarlierGoals` (sidecar_harness_work.go), and `Steer`, for an in-process Harness only. Missing: each step's agent (a step has no assignee), a remote-mode view, the program's own view for T13 and T14 (`Programs()` rows carry no progress), the second pass's deadline fields | Program status: program-progress-sdk-cli (queued 2026-12-16 with the Harness work close path; the programs' half is not in it). Remote views: HARN-M14-02 and -03. Step agent and deadline fields: no track found | progress-wireframes.html's T25 fixtures |
+| T26 A plan in the run | A card for each plan change, "2 done, 1 added": the whole checklist up to 12 steps, the changed steps past that, item lists as counts; the bar and dot under the session pill | **partial**: `Work(...).Subscribe` gives the latest state at most twice a second per agent; changes in between coalesce, so there is no exact change list to build each card from | Change deltas: no track found | progress-wireframes.html's 12- and 13-step fixtures |
+| T27 A step's items | Title, bar, counts by state; the strip of cells, grouped past what fits, each opening its items; Failed and Blocked filters first; search by name; the list, paged as it scrolls | **partial**: `Work(...).Items` pages a step's items by state, search and cursor, with the whole step's tallies. Missing: the strip's projection, each group's counts and a cursor into it | no track found | progress-wireframes.html's 10,000-item fixture |
+| D4 Programs (desktop menu) | The person's running programs and those waiting on them, Needs you first, then Working, Waiting and Idle; `<dot> <name> — <words>`; 20 rows, then "N more" to T13; a row opens T14; Loading, "No programs running", "Couldn't load your programs." | **missing**: `NetworkMenuViewController` has no Programs submenu on sdk `sidecar`, and `Programs()` has no status or `Subscribe` to fill it | program-progress-desktop-menu (its reviewed projection is on sdk `sc/program-progress-desktop-menu-recovery`), after program-progress-sdk-cli | progress-wireframes.html's D4 fixtures |
 
 ### A.4 Support
 

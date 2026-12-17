@@ -3,7 +3,9 @@
 // The daemon's storage methods (§5.8's storage.*; D-CORE-22; owner decision 816), what `ur storage` sends and what a
 // remote-mode app's Storage() reaches:
 //
-//	storage.status  plain: §5.4's SidecarStorageState as JSON, the holder's disk figures included
+//	storage.status  plain: §5.4's SidecarStorageState as JSON, the holder's disk figures included, and owner_device:
+//	                this device is an Owner's (Sidecar.StorageOwnerDevice), which a remote app's migration bar reads for
+//	                its Owner lines (QD-1877)
 //	storage.cache   plain, at once, since a cache only evicts clean content: {cache: bytes|none|default, byte_count},
 //	                kept in storage.state over Storage.CacheByteCount
 //	storage.cap     Confirm: {cap: bytes|none, byte_count}, kept in storage.state over Storage.CapByteCount and set on
@@ -15,7 +17,9 @@
 // The storage refusals are answers, not rpc errors: a reply carries {refusal: {code, message}} and nothing else, with
 // section 3's STORAGE_ codes. A params error, a locked sidecar and a storage.state that reads Failed are the rpc's.
 // storage.migrations, export, import, migrate, pause, resume, pair and unpair are storage-daemon-migrate's and the
-// pairing tracks'.
+// pairing tracks'. The acts themselves, their codes and their refusals are storage_acts.go's, which a phone's sidecar
+// links too, and so is the act an app's backup switch runs (SetStorageBackup), which has no daemon method: only a
+// phone holds that switch.
 
 package sidecar
 
@@ -34,42 +38,10 @@ const (
 	DaemonMethodStorageCap    = "storage.cap"
 )
 
-// The storage refusal codes (STORAGE-814.md section 3).
-const (
-	StorageRefusalRefused         = "STORAGE_REFUSED"
-	StorageRefusalNotDriver       = "STORAGE_NOT_DRIVER"
-	StorageRefusalClashOpen       = "STORAGE_CLASH_OPEN"
-	StorageRefusalNoRoom          = "STORAGE_NO_ROOM"
-	StorageRefusalExportInvalid   = "STORAGE_EXPORT_INVALID"
-	StorageRefusalFolder          = "STORAGE_FOLDER"
-	StorageRefusalPairOffline     = "STORAGE_PAIR_OFFLINE"
-	StorageRefusalPairMismatch    = "STORAGE_PAIR_MISMATCH"
-	daemonStorageChoiceBytes      = "bytes"
-	daemonStorageChoiceNone       = "none"
-	daemonStorageChoiceDefault    = "default"
-	daemonStorageMaxByteCount     = int64(1) << 62
-	daemonStorageRefusedHosted    = "a hosted network's storage is URnetwork's: there is no cap to set here"
-	daemonStorageRefusedNotHolder = "only the device that holds the store sets its cap"
-)
-
 // A storage refusal as a reply carries it.
 type DaemonStorageRefusal struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
-}
-
-// A storage refusal as an error, for the root's own callers.
-type StorageRefusalError struct {
-	Code    string
-	Message string
-}
-
-// The refusal's code and message.
-func (self *StorageRefusalError) Error() string {
-	if self.Message == "" {
-		return self.Code
-	}
-	return self.Code + ": " + self.Message
 }
 
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
@@ -182,10 +154,13 @@ type DaemonStorageCapParams struct {
 type DaemonStorageReply struct {
 	Storage *DaemonStorageState   `json:"storage,omitempty"`
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
+	// storage.status alone: this device is an Owner's (Sidecar.StorageOwnerDevice; QD-1877). It grants nothing.
+	OwnerDevice bool `json:"owner_device,omitempty"`
 }
 
-// Params that are not a storage method's. The text names nothing they held.
-var errDaemonStorageParams = errors.New("the params are not a storage method's")
+// Params that are not a storage method's, as a choice the acts do not take is (storage_acts.go). The text names nothing
+// they held.
+var errDaemonStorageParams = ErrStorageChoice
 
 // A call's params into params, refusing a field it does not know; none is an empty object.
 func decodeDaemonStorageParams(call *DaemonCall, params any) error {
@@ -200,84 +175,12 @@ func decodeDaemonStorageParams(call *DaemonCall, params any) error {
 	return nil
 }
 
-// A choice of bytes, none or (where allowed) default, with its count.
-func checkDaemonStorageChoice(choice string, byteCount int64, allowDefault bool) error {
-	switch choice {
-	case daemonStorageChoiceBytes:
-		if byteCount <= 0 || daemonStorageMaxByteCount < byteCount {
-			return errDaemonStorageParams
-		}
-	case daemonStorageChoiceNone:
-		if byteCount != 0 {
-			return errDaemonStorageParams
-		}
-	case daemonStorageChoiceDefault:
-		if !allowDefault || byteCount != 0 {
-			return errDaemonStorageParams
-		}
-	default:
-		return errDaemonStorageParams
-	}
-	return nil
-}
-
 // A reply for err: a refusal as its answer, nil for any other error, which is the rpc's.
 func daemonStorageRefusal(err error) *DaemonStorageReply {
 	var refusal *StorageRefusalError
 	if errors.As(err, &refusal) {
 		return &DaemonStorageReply{Refusal: &DaemonStorageRefusal{Code: refusal.Code, Message: refusal.Message}}
 	}
-	return nil
-}
-
-// Sets this device's cache cap: choice bytes, none or default (storage.cache), kept in storage.state, at once.
-func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
-	if err := checkDaemonStorageChoice(choice, byteCount, true); err != nil {
-		return err
-	}
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
-		record.Cache = choice
-		record.CacheByteCount = byteCount
-		if choice != daemonStorageChoiceBytes {
-			record.CacheByteCount = 0
-		}
-	}); err != nil {
-		return err
-	}
-	self.StorageChanged()
-	return nil
-}
-
-// Sets the held store's cap: choice bytes or none (storage.cap), kept in storage.state and applied at once. A person's
-// confirmed act alone: origin must be SidecarActConfirmed. Refused, as a *StorageRefusalError, on a hosted network and
-// on a device that does not hold the store.
-func (self *Sidecar) SetStorageCap(choice string, byteCount int64, origin SidecarActOrigin) error {
-	if origin != SidecarActConfirmed {
-		return ErrSidecarActRefused
-	}
-	if err := checkDaemonStorageChoice(choice, byteCount, false); err != nil {
-		return err
-	}
-	state := self.StorageStatus()
-	switch {
-	case state.Mode == string(StorageModeHosted):
-		return &StorageRefusalError{Code: StorageRefusalRefused, Message: daemonStorageRefusedHosted}
-	case !state.HolderThis:
-		return &StorageRefusalError{Code: StorageRefusalNotDriver, Message: daemonStorageRefusedNotHolder}
-	}
-	if choice == daemonStorageChoiceNone {
-		byteCount = 0
-	}
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
-		record.CapSet = true
-		record.CapByteCount = byteCount
-	}); err != nil {
-		return err
-	}
-	if err := self.applyStorageCap(byteCount); err != nil {
-		return err
-	}
-	self.StorageChanged()
 	return nil
 }
 
@@ -294,7 +197,9 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
 					return nil, err
 				}
-				return status(call.Sidecar)
+				return &DaemonStorageReply{
+					Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
+				}, nil
 			},
 		},
 		{

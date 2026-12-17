@@ -73,9 +73,6 @@ var (
 	ErrConfigWriterNothing = errors.New("config writer: nothing new to publish")
 )
 
-// The prospective bit shared by the private settings witness and the writer veto.
-const configImplicitTagSettingsFeature = 1 << 4
-
 // The points a fault schedule holds a writer at (§22.8), keyed by the network id. The plan's: after the plan read the
 // config head and before it judges under the follow lock whether the log moved since it took its state, so an entry
 // applied there moves the tip under the plan. The signing's: after a plan was made or kept and before signBase judges
@@ -626,13 +623,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, fmt.Errorf("%w: publication now requires a further config head edit", ErrConfigHeadConflict)
 	}
 	if headChanged || foldedThrough != base.GetFoldedThrough() || version != base.GetConfigVersion() {
-		// Refuse the disabled bit before preparing a new head or publishing a pending one.
+		// Refuse, before preparing a new head or publishing a pending one, a head turning implicit_tag_owners on whose
+		// tags file is not the inventory its settings seal, which the compile would refuse (acl_compile_implicit_tags.go)
 		settings, _, err := next.ServiceSettings()
 		if err != nil {
 			return nil, err
 		}
-		if settings.GetAuthFeatures()&configImplicitTagSettingsFeature != 0 {
-			return nil, fmt.Errorf("%w: %s", ErrAuthFeatureUnsupported, AuthFeature(configImplicitTagSettingsFeature))
+		if err := configCheckImplicitTagSeal(next, settings); err != nil {
+			return nil, err
 		}
 	}
 	if headChanged {

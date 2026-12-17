@@ -40,7 +40,7 @@ func testStandingApproval() *ProgramStandingApproval {
 			ProgramEntryId:    testConfigId("standing version"),
 			Name:              "Morning digest",
 			ManifestSha256:    ProgramSha256(sha256.Sum256([]byte("standing manifest"))),
-			Trigger:           "every weekday at 07:00",
+			Trigger:           "weekly mon,tue,wed,thu,fri 07:00",
 			Zone:              "Europe/Lisbon",
 			RunnerSidecarId:   testConfigId("standing runner"),
 			RunnerName:        "Laptop",
@@ -146,7 +146,7 @@ func TestStandingApprovalRendersScopeWhole(t *testing.T) {
 	wantLines := []string{
 		"Program Morning digest (" + approval.Schedule.ProgramId.String() + ") at version " + approval.Schedule.ProgramEntryId.String() +
 			", manifest SHA-256 " + approval.Schedule.ManifestSha256.String(),
-		"Runs every weekday at 07:00 in time zone Europe/Lisbon, schedule " + approval.Schedule.ScheduleId.String(),
+		"Runs weekly mon,tue,wed,thu,fri 07:00 in time zone Europe/Lisbon, schedule " + approval.Schedule.ScheduleId.String(),
 		"Runner Laptop (" + approval.Schedule.RunnerSidecarId.String() + ")",
 		"Catch-up window 30 minutes, pause limit 1440 minutes",
 		"Agent entry: model example/model-a, label A1",
@@ -173,7 +173,7 @@ func TestStandingApprovalRendersScopeWhole(t *testing.T) {
 	if !slices.Contains(render.Compute.Flags, "a mail recipient's domain xn--bcher-kva.example is an internationalized name, shown in punycode") {
 		t.Errorf("the internationalized domain was not named: %q", render.Compute.Flags)
 	}
-	wantMeaning := "Give program Morning digest standing approval: it runs every weekday at 07:00 in time zone Europe/Lisbon on Laptop" +
+	wantMeaning := "Give program Morning digest standing approval: it runs weekly mon,tue,wed,thu,fri 07:00 in time zone Europe/Lisbon on Laptop" +
 		" with no one asked, its agents held to the tools, outward scope and budgets below, until the program changes"
 	if render.Meaning != wantMeaning {
 		t.Errorf("the meaning %q", render.Meaning)
@@ -221,6 +221,22 @@ func TestDeviceActionCardWithholdsWhatItsBodyDoesNotHold(t *testing.T) {
 	}
 	if shown := render(approval.Lines(), body); shown.Unshown {
 		t.Fatalf("the card as built was withheld: %v", shown.Compute.Withheld)
+	}
+	// Even matching lines and a matching digest cannot make a malformed schedule approvable.
+	for _, fields := range [][2]string{{"every 25h", "UTC"}, {"daily 07:00", "america/new_york"}} {
+		invalid := *approval
+		invalid.Schedule.Trigger, invalid.Schedule.Zone = fields[0], fields[1]
+		if _, err := NewProgramScheduleAction(&invalid, nil); !errors.Is(err, ErrProgramTriggerInvalid) {
+			t.Fatalf("built an invalid trigger: %v", err)
+		}
+		raw, err := programActionCanonical(invalid.normalized())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown := render(invalid.Lines(), raw); !shown.Unshown ||
+			!slices.Contains(shown.Compute.Withheld, "its body is not a standing approval this device reads") {
+			t.Errorf("an invalid trigger or zone took approval: %v", shown.Compute.Withheld)
+		}
 	}
 	lines := approval.Lines()
 	lines[len(lines)-1] = "Budget $0.01 a run and $0.10 a month"

@@ -1,0 +1,176 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page
+
+// The cloud wizard's settings (owner decision 817; D-REPO-11's cloud_ family; DESIGN-COMPUTE §11.3, §11.7). Every limit
+// the engine and its adapters read is a field here, its default set only in DefaultCloudSettings (QD-702): the
+// invite's lifetime, each step's timeout and retries, the console's poll interval and byte caps, the certificate's and
+// token's lifetimes, and per cloud the kinds, regions, shapes and endpoints the wizard offers. Only identifiers stay
+// constants (cloud_codes.go). sidecar_cloud_leg.go declares the type empty on the legs that run no cloud wizard.
+
+package sidecar
+
+import (
+	"time"
+)
+
+// The wizard's three kinds (§18.5's SidecarCloudSpec.Kind; DESIGN-COMPUTE §11.3).
+const (
+	// A plain VM with a persistent disk running ur daemon, no enclave (DESIGN §3.6's VPS the person runs).
+	CloudKindIndexer = "indexer"
+	// The network's indexer enclave (DESIGN-COMPUTE §11.10).
+	CloudKindIndexerEnclave = "indexer_enclave"
+	// A member's agents' enclave (DESIGN-COMPUTE §11.4).
+	CloudKindAgentsEnclave = "agents_enclave"
+)
+
+// The two clouds the wizard knows (owner decision 817).
+const (
+	CloudGcp = "gcp"
+	CloudAws = "aws"
+)
+
+// What the wizard offers on one cloud: its kinds, the regions each kind runs in, the machine type of each shape and the
+// endpoints its adapter calls. An adapter reads its own cloud's row; nothing else names a cloud (cloud_adapter.go).
+type CloudOfferSettings struct {
+	// The kinds offered there, a subset of the three.
+	Kinds []string
+	// The regions each kind runs in: AWS's enclaves in US East (Ohio) and Europe (Ireland) alone (§11.3). A kind with no
+	// row runs nowhere.
+	KindRegions map[string][]string
+	// The machine type of each shape (§11.3's table), on the family the plain indexer and SEV-SNP share; a cloud's
+	// adapter maps a TDX shape itself.
+	ShapeMachineTypes map[string]string
+	// The largest data disk a plan may ask, in GiB.
+	DataDiskMaxGiB int64
+	// The smallest data disk a plan may ask, in GiB.
+	DataDiskMinGiB int64
+	// The endpoints the cloud's adapter calls by service name, https://<host> with no path.
+	EndpointUrls map[string]string
+}
+
+// The wizard's settings. DefaultCloudSettings is their only source of a default.
+type CloudSettings struct {
+	// Each cloud the wizard offers, by its name (CloudGcp, CloudAws).
+	Clouds map[string]*CloudOfferSettings
+	// How long a minted invite lives: 15 minutes, at most, never pre-approved (question storage-plan-cloud-invite-mint).
+	InviteLifetime time.Duration
+	// How many invites past the first one create may mint for a stack: one replacement, else CLOUD_ENROLL.
+	InviteReplacementCount int
+	// The longest one of create's steps may run before it fails and the stack record keeps the step before it.
+	StepTimeout time.Duration
+	// How many times one step's call to the cloud is tried before the step fails.
+	StepTryCount int
+	// How long create waits for the VM's boot line on its serial console before the invite is replaced or CLOUD_ENROLL
+	// answered.
+	ConsoleWaitTimeout time.Duration
+	// The pause between two reads of the serial console while create waits for the boot line.
+	ConsolePollInterval time.Duration
+	// The most console bytes one read keeps: GCP keeps about 1 MB, AWS the latest 64 KiB (question
+	// storage-plan-cloud-evidence-channel); a longer answer is refused whole.
+	ConsoleReadMaxByteCount int64
+	// The most bytes a stack record (cloud/<stack id>.json) may hold; a longer one does not read.
+	StackRecordMaxByteCount int
+	// The most versions of a stack record a read walks back over before it refuses the file.
+	StackReadVersionMaxCount int
+	// The most devices one stack record lists.
+	StackDeviceMaxCount int
+	// How long a device's stack CA is valid; the leaves it issues stay inside it.
+	CaLifetime time.Duration
+	// How long before a leaf's end it is reissued.
+	LeafRenewBefore time.Duration
+	// The lifetime the cloud's short-lived token asks: 900 s, AWS's least and GCP's impersonation's 15 minutes (§11.3).
+	TokenLifetime time.Duration
+	// How long a setup sign-in (cloud.sign_in_begin) may stay open before cloud.sign_in_end is refused.
+	SignInLifetime time.Duration
+	// The most setup sign-ins open at once on this device.
+	SignInMaxCount int
+	// The GCP adapter's own settings (cloud_gcp.go): its OAuth client, the release's images, the zones of each region,
+	// the confidential type and disk types per family, the kept token's and leaf's lifetimes and its call bounds; it
+	// reads GCP's kinds, regions, shapes, disk bounds and endpoints from Clouds[CloudGcp].
+	Gcp *CloudGcpSettings
+	// The certificate bounds of the stack CA (cloud_ca.go): a leaf of at most 390 days.
+	Ca *CloudCaSettings
+	// The enclave kinds' evidence on the console and its wait (cloud_enclave.go), which the wizard's provider reads.
+	Enclave *CloudEnclaveSettings
+	// The AWS adapter's own settings (cloud_aws.go): its console's quick-create page, the release's template url and
+	// price table, the Return to the app link and the role's conditions; it reads AWS's regions, shapes, disk bounds
+	// and endpoints from Clouds[CloudAws] and its session's lifetime from TokenLifetime.
+	Aws *CloudAwsSettings
+}
+
+// The defaults: §11.3's offers on both clouds, AWS's enclaves in its two regions alone.
+func DefaultCloudSettings() *CloudSettings {
+	allKinds := []string{CloudKindIndexer, CloudKindIndexerEnclave, CloudKindAgentsEnclave}
+	// the four regions where both of GCP's confidential families run (§11.3); cloud-gcp's adapter may offer TDX's others
+	gcpRegions := []string{"us-central1", "europe-west3", "europe-west4", "asia-southeast1"}
+	awsEnclaveRegions := []string{"us-east-2", "eu-west-1"}
+	return &CloudSettings{
+		Clouds: map[string]*CloudOfferSettings{
+			CloudGcp: {
+				Kinds: allKinds,
+				KindRegions: map[string][]string{
+					CloudKindIndexer:        gcpRegions,
+					CloudKindIndexerEnclave: gcpRegions,
+					CloudKindAgentsEnclave:  gcpRegions,
+				},
+				ShapeMachineTypes: map[string]string{
+					"cpu-2": "n2d-standard-2",
+					"cpu-4": "n2d-standard-4",
+					"cpu-8": "n2d-standard-8",
+				},
+				DataDiskMaxGiB: 64 * 1024,
+				DataDiskMinGiB: 10,
+				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize and token endpoints (cloud_gcp.go)
+				EndpointUrls: map[string]string{
+					CloudGcpServiceCompute:         "https://compute.googleapis.com",
+					CloudGcpServiceIam:             "https://iam.googleapis.com",
+					CloudGcpServiceSts:             "https://sts.mtls.googleapis.com",
+					CloudGcpServiceIamCredentials:  "https://iamcredentials.googleapis.com",
+					CloudGcpServiceCloudBilling:    "https://cloudbilling.googleapis.com",
+					CloudGcpServiceServiceUsage:    "https://serviceusage.googleapis.com",
+					CloudGcpServiceResourceManager: "https://cloudresourcemanager.googleapis.com",
+					CloudGcpServiceOauthAuthorize:  "https://accounts.google.com",
+					CloudGcpServiceOauthToken:      "https://oauth2.googleapis.com",
+				},
+			},
+			CloudAws: {
+				Kinds: allKinds,
+				KindRegions: map[string][]string{
+					CloudKindIndexer:        awsEnclaveRegions,
+					CloudKindIndexerEnclave: awsEnclaveRegions,
+					CloudKindAgentsEnclave:  awsEnclaveRegions,
+				},
+				ShapeMachineTypes: map[string]string{
+					"cpu-2": "m6a.large",
+					"cpu-4": "m6a.xlarge",
+					"cpu-8": "m6a.2xlarge",
+				},
+				DataDiskMaxGiB: 16 * 1024,
+				DataDiskMinGiB: 10,
+				EndpointUrls: map[string]string{
+					"ec2":            "https://ec2.{region}.amazonaws.com",
+					"cloudformation": "https://cloudformation.{region}.amazonaws.com",
+					"rolesanywhere":  "https://rolesanywhere.{region}.amazonaws.com",
+				},
+			},
+		},
+		InviteLifetime:           15 * time.Minute,
+		InviteReplacementCount:   1,
+		StepTimeout:              10 * time.Minute,
+		StepTryCount:             3,
+		ConsoleWaitTimeout:       15 * time.Minute,
+		ConsolePollInterval:      10 * time.Second,
+		ConsoleReadMaxByteCount:  1024 * 1024,
+		StackRecordMaxByteCount:  64 * 1024,
+		StackReadVersionMaxCount: 16,
+		StackDeviceMaxCount:      16,
+		CaLifetime:               10 * 365 * 24 * time.Hour,
+		LeafRenewBefore:          30 * 24 * time.Hour,
+		TokenLifetime:            900 * time.Second,
+		SignInLifetime:           10 * time.Minute,
+		SignInMaxCount:           4,
+		Gcp:                      DefaultCloudGcpSettings(),
+		Ca:                       DefaultCloudCaSettings(),
+		Enclave:                  DefaultCloudEnclaveSettings(),
+		Aws:                      DefaultCloudAwsSettings(),
+	}
+}

@@ -13,7 +13,10 @@
 //	enable    ensures mailcfg (a config writer creates it, §8.8), the member's mailbox and this device's RepoAdmin of
 //	          it, then POST /mail/enable, which turns on §12's mail records. Mail is on from there, or once GET
 //	          /mail/status says so: it keeps a daemon from idling out (§5.8) and starts the receiver where policy
-//	          grants this device the listen
+//	          grants this device the listen. On Community the repos are made in the current store, and a store that
+//	          holds no mail repos makes none while GET /mail/status reads mail enabled, the mailbox living on another
+//	          device's island (ErrMailOnReceiver; §15.4, D-MAIL-17), but at the person's choice in mail settings once
+//	          the old receiver is gone (ChooseReceiverHere, mail_receiver_community.go)
 //	aliases   through MailConfig, whose creations and deletions are outward actions (I-8) that Authorize runs, each
 //	          created only if absent and carrying its use's effect_key (§15.8)
 //	read      List and Read on every leg (mail_read.go)
@@ -21,6 +24,11 @@
 //	          prompt
 //	sends     Send (mail_send.go), CheckSend and SendResult (§14.5, §18.5; QD-1122), and the component's mail_send from
 //	          the member's or/ (mail_send_result.go)
+//	remote    on a Community device whose store holds no mail repos, the reads, aliases, status and same-network sends
+//	          are the receiver's through remote mail where this device is paired with it, and MAIL_ON_RECEIVER where
+//	          it is not (mail_remote.go); so are a group's members' adds and its address's removal (STORAGE-814.md
+//	          T63), while a group's creation is not offered through the receiver and refuses on a paired device,
+//	          nothing changed (ErrMailRemoteGroupAddress; QD-1891)
 //
 // Nothing here logs an address, an alias or a label (I-13), and no credential leaves through Read or Status (I-7).
 // Safe for concurrent use.
@@ -59,6 +67,11 @@ var (
 	ErrMailNoConfig = errors.New("mail: the network has no mailcfg")
 	// What a call was given is out of shape. Names no address.
 	ErrMailClientInvalid = errors.New("mail: invalid")
+	// On Community, mail is enabled and this device's store holds no mail repos: the mailbox lives on the receiver's
+	// island (§15.4, D-MAIL-17; §18.5's MAIL_ON_RECEIVER), so this device makes none. Pairing with the receiver, a
+	// store indexer, the wizard's move of the mail repos, or once that receiver is gone the person's choice
+	// (ChooseReceiverHere) is the way on.
+	ErrMailOnReceiver = errors.New("mail: MAIL_ON_RECEIVER: mail lives on another of this network's devices")
 )
 
 // POST /mail/enable, GET /mail/status and GET /sidecar/limits, which *SidecarApi answers.
@@ -123,6 +136,13 @@ type MailBinding struct {
 	// Check prices a send at this host's own cap and measure where it proves (CheckSend). Nil, as on a phone or any
 	// host that composes no sender: CheckSend checks through the member's p/ records instead (mail_send_result.go).
 	Sender MailSendChecker
+	// Remote mail on a Community device whose store holds no mail repos (mail_remote.go): where the place is read and
+	// how a call reaches the receiver. Nil takes the Sidecar's on the legs that dial evs/store, and elsewhere every
+	// place is local.
+	Remote MailRemoteBinding
+	// A downgrade's grace as it holds the mail repos this device reaches (mail_grace.go), read at each use: nil, or an
+	// answer of nil, is no grace, so nothing waits.
+	Grace func() *MailGrace
 }
 
 // What checks the message a send would make, per recipient domain (§14.5's Check): SmtpSender is one.
@@ -301,6 +321,10 @@ type MailClient struct {
 	// the component's running generation and a test's seams, on the legs that run a component (mail_component.go)
 	componentRun   any
 	componentSeams any
+	// a test's storage in place of the bound Sidecar's (storageState); nil reads the Sidecar's
+	storageStateOverride func() *SidecarStorageState
+	// Community's reader re-list and a test's listeners list, on the legs that list (mail_receiver_community.go)
+	community any
 	// the gate kind mail's Lookup is registered on, set only once the registration has returned, and what removes it
 	// (mail_send_queue.go)
 	outboxLookupGate   MailConfigGate
@@ -308,6 +332,13 @@ type MailClient struct {
 	// the send watch, which raises mail_send from the member's or/, on the legs that run a component
 	// (mail_send_result.go)
 	sendWatch any
+	// remote mail's state on a paired device: its place, cache and poll (mail_remote.go), made at first use
+	remote *mailRemoteState
+	// the gate the alias kinds' remote lookups are registered on, and what removes them (mail_remote_client.go)
+	remoteLookupGate    MailConfigGate
+	remoteLookupRemoves []func()
+	// one-click unsubscribe's effect keys and Lookup registration, on the legs that send one (mail_unsubscribe.go)
+	unsubscribe any
 }
 
 // A client over args, bound to nothing yet.
@@ -568,7 +599,8 @@ func (self *MailClient) mailConfig() (*MailConfig, error) {
 		Network:   binding.Network,
 		SidecarId: self.sidecarId,
 		Authority: &MailConfigAclAuthority{Engine: binding.Engine},
-		Gate:      binding.Gate,
+		// a paired device's act runs under the effect key its own gate reserved (mail_remote_server.go)
+		Gate: mailRemoteActGateOf(binding.Gate),
 		Alarm: func(alarm *MailConfigAlarm) {
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmRecord, alarm.SidecarId, alarm.RepoId)
 		},
@@ -718,8 +750,15 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
 // RepoAdmin of it, then POST /mail/enable. A step that cannot land refuses with its own error, and each resumes on the
-// next call: a creation is taken up again under its id, never filed twice (MailRepos).
+// next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
+// mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
+	return self.enable(ctx, false)
+}
+
+// Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
+// here on Community whatever GET /mail/status reads.
+func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, error) {
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -732,6 +771,11 @@ func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 		return nil, err
 	}
 	if _, ok := repos.MailConfigRepo(); !ok {
+		if !chosen {
+			if err := self.communityMayCreate(ctx, binding); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := repos.EnsureMailConfig(ctx); err != nil {
 			return nil, err
 		}
@@ -757,8 +801,62 @@ func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 	return enabled, nil
 }
 
+// On Community, whether this device may make the mail repos in its current store, which holds none: only while GET
+// /mail/status reads mail off, so a mailbox stays on its one receiver's island (§15.4, D-MAIL-17). A status that does
+// not read refuses, closed. Nil on Pro and Team, whose repos are hosted.
+func (self *MailClient) communityMayCreate(ctx context.Context, binding *MailBinding) error {
+	if !mailCommunityStorage(self.storageState()) {
+		return nil
+	}
+	status, err := binding.Api.MailStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if status == nil || status.Enabled {
+		return ErrMailOnReceiver
+	}
+	return nil
+}
+
+// The network's storage as this device sees it: the bound Sidecar's (Sidecar.StorageStatus), or a test's where it set
+// one; nil where the client is bound to no Sidecar, which reads as hosted.
+func (self *MailClient) storageState() *SidecarStorageState {
+	override := func() func() *SidecarStorageState {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.storageStateOverride
+	}()
+	if override != nil {
+		return override()
+	}
+	if self.sidecar == nil {
+		return nil
+	}
+	return self.sidecar.StorageStatus()
+}
+
+// Whether state is Community's, an island or a network store (owner decision 816), where §15.4's one receiver holds.
+func mailCommunityStorage(state *SidecarStorageState) bool {
+	return state != nil && (state.Mode == string(StorageModeIsland) || state.Mode == string(StorageModeNetwork))
+}
+
+// The holder a same-network deposit the write queue keeps waits for, as its outcome names it (MailSendRecipient's
+// WaitingFor): the holder's config device name, else "holder".
+func (self *MailClient) storageHolderName() string {
+	if state := self.storageState(); state != nil && state.Holder != "" {
+		return state.Holder
+	}
+	return "holder"
+}
+
 // Every address record a reader honors (mail_aliases, `ur id ls`), each Known only while policy grants its creator.
 func (self *MailClient) Aliases(ctx context.Context) ([]*MailAddressLookup, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.aliases(ctx)
+	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -830,6 +928,12 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 	if args == nil {
 		return nil, fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.createAlias(ctx, args)
+	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -849,11 +953,23 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
 func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.deleteAlias(ctx, localPart, action)
+	}
 	return self.deleteAlias(ctx, localPart, nil, action)
 }
 
 // Deletes the address of the selected group through the alias approval gate.
 func (self *MailClient) DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.deleteGroupAddress(ctx, localPart, expectedGroupRepoId, action)
+	}
 	return self.deleteAlias(ctx, localPart, &expectedGroupRepoId, action)
 }
 
@@ -901,8 +1017,22 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	})
 }
 
+// A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
+// device does not offer (QD-1891), so nothing changed (fails closed): D-MAIL-22's remote calls make aliases and
+// burners, not groups, whose signed inbox repo, deposit grant, statement and creation journal would be the receiver's
+// to make, making the receiver, not the person's device, the group repo's creating device and admin
+// (mail_repos_group.go). A group is made on the receiver itself, or on any device once a store indexer holds the mail
+// repos; a group address's removal goes through the receiver as an alias's does.
+var ErrMailRemoteGroupAddress = errors.New("mail: a paired device does not create a group through the receiver")
+
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrMailRemoteGroupAddress
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return nil, err
@@ -926,6 +1056,12 @@ func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string,
 
 // Runs add with the member's mail configuration and optional selected repo.
 func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.groupMemberAct(ctx, MailRemoteCallGroupMemberAdd, group, expectedGroupRepoId, memberId)
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err
@@ -984,6 +1120,13 @@ func (self *MailClient) runReportsWithLock(run any) bool {
 // Mail's status for `ur mail status`, `ur status` and the apps: see the file header's status row. A part that could
 // not be read is left unknown, never guessed.
 func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the receiver's word on the network's mail, its own receiver and sender among it
+		return remote.status(ctx)
+	}
 	status := &MailClientStatus{}
 	binding := func() *MailBinding {
 		self.stateLock.Lock()

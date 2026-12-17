@@ -245,12 +245,17 @@ message ServiceSettings {
                                        // strict_custom_mx (QD-204)
   RecordCostMode record_cost = 8;      // on (owner decision 302)
   bool record_required = 9;            // false; read from M6 and never set through MCP: each member's
-                                       // ur install-harness writes fail-closed hooks (§16.7; owner decision 305)
+                                       // ur install writes fail-closed hooks (§16.7; owner decision 305)
   repeated TeamScopeRow team_scopes = 10;  // Team scopes' first bindings, in label order (QD-1163)
   uint32 auth_features = 11;           // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
                                        // owner decision 775): agent_repos 1, compute_policy 2, listeners 4,
                                        // enclaves 8; bits only accumulate, each on from the first base whose head
                                        // sets it, and compiled into ProjectionSettings.auth_features
+
+  // QD-1587's reviewed inventory (QD-1754, QD-1801): the 32-byte commitment to the head's tags file an Owner's or
+  // Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
+  // to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
+  bytes implicit_tag_inventory_sha256 = 12;
 }
 
 enum VersioningMode {

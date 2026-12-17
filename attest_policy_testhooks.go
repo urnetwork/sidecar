@@ -66,10 +66,5 @@ func computeAttestTestStoreArgs(settings *AttestSettings, args *ComputePolicySto
 
 // Offers a signed fixture policy to this store using the test release key, through the normal commit path.
 func (self *ComputePolicyStore) OfferWithVerifierForTest(document []byte, signature []byte, verifier *ComputePolicyVerifier) (*ComputePolicy, error) {
-	now := self.now()
-	policy, err := verifier.Verify(document, signature, now)
-	if err != nil {
-		return nil, err
-	}
-	return self.offerVerified(policy, now)
+	return self.offerWith(verifier, document, signature)
 }

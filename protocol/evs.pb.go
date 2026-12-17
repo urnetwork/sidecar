@@ -5341,8 +5341,9 @@ type EvsProvenance struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	AgentId   []byte                 `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`       // §5.5's; absent reads agent_asserted
 	Tainted   bool                   `protobuf:"varint,2,opt,name=tainted,proto3" json:"tainted,omitempty"`                     // the writing run's (format 2), which format 1 ignores
-	AgentCert []byte                 `protobuf:"bytes,3,opt,name=agent_cert,json=agentCert,proto3" json:"agent_cert,omitempty"` // from v1 (QD-159): the Signed AgentCert the subkey's signature checks under,
-	// empty with no subkey signature (agent_asserted)
+	AgentCert []byte                 `protobuf:"bytes,3,opt,name=agent_cert,json=agentCert,proto3" json:"agent_cert,omitempty"` // from v1 (QD-159): the AgentCert the subkey's signature checks under, with
+	// no signature of its own, covered by the push's double signature (owner
+	// decision 821); empty with no subkey signature (agent_asserted)
 	AgentKeyId     []byte `protobuf:"bytes,4,opt,name=agent_key_id,json=agentKeyId,proto3" json:"agent_key_id,omitempty"`           // SHA-256 of the subkey's public key
 	AgentSignature []byte `protobuf:"bytes,5,opt,name=agent_signature,json=agentSignature,proto3" json:"agent_signature,omitempty"` // the subkey's Ed25519 signature over EVS-FORMAT.md's push provenance bytes
 	LimitedUse     bool   `protobuf:"varint,6,opt,name=limited_use,json=limitedUse,proto3" json:"limited_use,omitempty"`            // DESIGN-COMPUTE §25.10: the writing run carries the limited_use mark (Appendix

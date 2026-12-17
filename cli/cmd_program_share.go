@@ -1,0 +1,240 @@
+// ur program share and ur program unshare (DESIGN-COMPUTE §29.11, §15.1; PROG-M13-15): the person's acts, through the
+// daemon's program.share.review, program.share and program.unshare (program_share_daemon.go), which this file registers
+// on ur daemon.
+//
+//	review   program.share.review, called unconfirmed first and, where the daemon finds a harness process among ur's
+//	         ancestors, asked on /dev/tty and called again confirmed, as every ur program act is (cmd_program.go)
+//	sheet    printed on /dev/tty alone, never stdout, every text sanitized: the program, its agents and models, what the
+//	         share holds, what the scans removed, who sees what, the link, the devices that will serve it and the
+//	         warning where none of them is always on; then the question, on the same terminal
+//	file     program.share, confirmed only by a yes typed there: kind 28 goes to the person's approval-capable devices,
+//	         and ur waits, calling program.share again with the review every PollInterval, until it is approved and
+//	         written, refused, or the review expires; only then does stdout print the link
+//	unshare  program.unshare for one share, or --all of a program's: a revocation, no approval since it narrows
+//
+// --goal and --history are passed through and refused by the daemon until a piece for a goal (PROG-M13-09) and history
+// export are built.
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// ur program share's settings, which a test replaces.
+type urProgramShareSettings struct {
+	// How often ur asks the daemon again while kind 28 waits for its approval: 2 s.
+	PollInterval time.Duration
+}
+
+// The defaults, the only place one is set.
+func defaultUrProgramShareSettings() *urProgramShareSettings {
+	return &urProgramShareSettings{
+		PollInterval: 2 * time.Second,
+	}
+}
+
+// ur program share's settings and how it lets an interval pass, each of which a test replaces.
+var (
+	urProgramShareCommandSettings = defaultUrProgramShareSettings()
+	urProgramShareWait            = func(ctx context.Context, timeout time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(timeout):
+			return nil
+		}
+	}
+)
+
+// Registers ur program share and unshare and the daemon's share methods.
+func init() {
+	registerUrProgramSubcommand(&urProgramSubcommand{
+		words: []string{"share"},
+		usage: "  ur program share <program> [--goal=<text>] [--history] [--network=<net>]",
+		run:   runUrProgramShare,
+	})
+	registerUrProgramSubcommand(&urProgramSubcommand{
+		words: []string{"unshare"},
+		usage: "  ur program unshare (<share> | --all=<program>) [--network=<net>]",
+		run:   runUrProgramUnshare,
+	})
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urProgramShareMethods)
+}
+
+// Registers the share methods on the daemon that hosts the selected member's Sidecar.
+func urProgramShareMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	network, ok := target.(*urDaemonNetwork)
+	if !ok {
+		return nil
+	}
+	return sidecar.ProgramShareDaemonMethods(network.daemon)
+}
+
+// ur program share: the review, the sheet and question on /dev/tty, the filing and its wait, and the link.
+func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	id, err := urProgramId(options)
+	if err != nil {
+		return err
+	}
+	network := urOptionString(options, "--network")
+	sheet := &sidecar.ProgramShareReview{}
+	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramShareReview,
+		&sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), Goal: urOptionString(options, "--goal"),
+			History: urOptionBool(options, "--history")},
+		fmt.Sprintf("Review program %s for a share?", id), sheet)
+	if err != nil {
+		return err
+	}
+	if !reviewed {
+		cli.printf("Nothing shared.\n")
+		return nil
+	}
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	fmt.Fprint(tty, urProgramShareSheetText(sheet))
+	tty.Close()
+	confirmed, err := confirmOnTty(cli, "Share this program? Your approval-capable devices will be asked to approve it.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("Nothing shared.\n")
+		return nil
+	}
+	settings := urProgramShareCommandSettings
+	asked := false
+	for {
+		result := &sidecar.ProgramShareResult{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramShare,
+			&sidecar.DaemonProgramShareParams{Network: network, Review: sheet.ReviewId}, true, result); err != nil {
+			return err
+		}
+		switch result.State {
+		case sidecar.ProgramShareStateShared:
+			cli.printf("Shared program %s: %s\n", id, sidecar.HarnessSanitizeLine(result.Link))
+			return nil
+		case sidecar.ProgramShareStatePending:
+			if !asked && result.ApprovalId != nil {
+				fmt.Fprintf(cli.stderr, "Waiting for approval %s on one of your approval-capable devices.\n", *result.ApprovalId)
+				asked = true
+			}
+		default:
+			return fmt.Errorf("the daemon answered program.share with state %q", sidecar.HarnessSanitizeLine(result.State))
+		}
+		if err := urProgramShareWait(ctx, settings.PollInterval); err != nil {
+			return err
+		}
+	}
+}
+
+// ur program unshare: the person's act, one share or --all of a program's.
+func runUrProgramUnshare(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	params := &sidecar.DaemonProgramUnshareParams{Network: urOptionString(options, "--network")}
+	question := ""
+	if program := urOptionString(options, "--all"); program != "" {
+		id, err := sidecar.ParseId(program)
+		if err != nil || id == (sidecar.Id{}) {
+			return fmt.Errorf("ur program unshare --all needs a program id")
+		}
+		params.Program, params.All = id.String(), true
+		question = fmt.Sprintf("Revoke every share of program %s?", id)
+	} else {
+		share := urOptionString(options, "<share>")
+		if share == "" {
+			return fmt.Errorf("ur program unshare needs a share id or --all=<program>")
+		}
+		params.Share = share
+		question = fmt.Sprintf("Revoke share %s?", sidecar.HarnessSanitizeLine(share))
+	}
+	result := &sidecar.ProgramUnshareResult{}
+	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramUnshare, params, question, result)
+	if err != nil {
+		return err
+	}
+	if !done {
+		cli.printf("Nothing revoked.\n")
+		return nil
+	}
+	if len(result.Revoked) == 0 {
+		cli.printf("No active share to revoke.\n")
+		return nil
+	}
+	for _, share := range result.Revoked {
+		cli.printf("Revoked share %s.\n", sidecar.HarnessSanitizeLine(share))
+	}
+	return nil
+}
+
+// The sheet as the terminal shows it, each text the program's writer chose sanitized.
+func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "Share of program %s: %s\n", sheet.ProgramId, sidecar.HarnessSanitizeLine(sheet.Name))
+	description := sidecar.HarnessSanitizeLine(sheet.Description)
+	if description == "" {
+		description = "none"
+	}
+	fmt.Fprintf(&text, "Description, open to anyone with the link: %s\n", description)
+	fmt.Fprintf(&text, "Agents (%d):\n", len(sheet.Agents))
+	for _, agent := range sheet.Agents {
+		fmt.Fprintf(&text, "  %s  %s\n", sidecar.HarnessSanitizeLine(agent.Name), sidecar.HarnessSanitizeLine(agent.Model))
+	}
+	counts := []string{}
+	for _, count := range sheet.Counts {
+		counts = append(counts, fmt.Sprintf("%s %d", sidecar.HarnessSanitizeLine(count.Category), count.Count))
+	}
+	fmt.Fprintf(&text, "Holds: %s\n", strings.Join(counts, ", "))
+	if sheet.History {
+		text.WriteString("History: included\n")
+	} else {
+		text.WriteString("History: not included, the manifest alone\n")
+	}
+	if sheet.RemovedCount == 0 {
+		text.WriteString("Removed: nothing matched a held credential or a redaction rule\n")
+	} else {
+		rules := []string{}
+		for _, removed := range sheet.Removed {
+			rules = append(rules, fmt.Sprintf("%s %d", sidecar.HarnessSanitizeLine(removed.Rule), removed.Count))
+		}
+		fmt.Fprintf(&text, "Removed: %d matches, each replaced by [removed] (%s)\n", sheet.RemovedCount, strings.Join(rules, ", "))
+	}
+	if sheet.Audience == "team" {
+		text.WriteString("Who sees the graph and the file: your team's members, signed in\n")
+	} else {
+		text.WriteString("Who sees the graph and the file: anyone signed in with a URnetwork account\n")
+	}
+	fmt.Fprintf(&text, "Link: %s\n", sidecar.HarnessSanitizeLine(sheet.Link))
+	fmt.Fprintf(&text, "File: %d bytes, sha256 %s\n", sheet.AgentxByteCount, sidecar.HarnessSanitizeLine(sheet.AgentxSha256))
+	servers := []string{}
+	for _, device := range sheet.Serving {
+		name := device.SidecarId.String()
+		if device.Enclave {
+			name += " (your agents' enclave)"
+		}
+		servers = append(servers, name)
+	}
+	if len(servers) != 0 {
+		fmt.Fprintf(&text, "Served by: %s\n", strings.Join(servers, ", "))
+	}
+	switch sheet.Warning {
+	case sidecar.ProgramCommunityServingNoneAlwaysOn:
+		text.WriteString("Warning: no device that is always on serves this share, so the link answers only while one of these is online\n")
+	case sidecar.ProgramCommunityServingNone:
+		if sheet.UntilIndexer {
+			text.WriteString("Warning: nothing will serve this share until a store indexer gathers it\n")
+		} else {
+			text.WriteString("Warning: no device of yours serves this share yet, so the link will not answer\n")
+		}
+	}
+	fmt.Fprintf(&text, "This review expires at %s.\n", sheet.Expires.Local().Format("15:04:05"))
+	return text.String()
+}

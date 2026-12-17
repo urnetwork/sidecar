@@ -145,6 +145,10 @@ type FakeInferenceModel struct {
 	InputMicroUsdPerMillion       int64
 	OutputMicroUsdPerMillion      int64
 	CachedInputMicroUsdPerMillion int64
+	// A cache write's price at the short lifetime and at the long one (entry 25 §50.11); 0 bills a write as plain
+	// input, as an automatic cache and Chutes do.
+	CacheWriteMicroUsdPerMillion     int64
+	CacheLongWriteMicroUsdPerMillion int64
 	// Whether its workers keep no data, so a call asking provider.zdr is served (engy's ZDR workers column).
 	ZeroRetention bool
 	// The upstreams a routing provider may send it to (SayGM's), as the policy pins them.
@@ -166,8 +170,18 @@ func (self *FakeInferenceModel) chargeMicro(usage *FakeInferenceUsage) int64 {
 		cost.Add(cost, new(big.Int).Mul(new(big.Int).SetUint64(tokens), big.NewInt(perMillion)))
 	}
 	uncached := usage.InputTokens - min(usage.CachedInputTokens, usage.InputTokens)
-	add(uncached, self.InputMicroUsdPerMillion)
+	written := min(usage.CacheWriteTokens+usage.CacheLongWriteTokens, uncached)
+	add(uncached-written, self.InputMicroUsdPerMillion)
 	add(usage.CachedInputTokens, self.CachedInputMicroUsdPerMillion)
+	writePrice := func(perMillion int64) int64 {
+		if perMillion == 0 {
+			return self.InputMicroUsdPerMillion
+		}
+		return perMillion
+	}
+	longWritten := min(usage.CacheLongWriteTokens, written)
+	add(written-longWritten, writePrice(self.CacheWriteMicroUsdPerMillion))
+	add(longWritten, writePrice(self.CacheLongWriteMicroUsdPerMillion))
 	// reasoning tokens are billed as output (engy), and OutputTokens counts them
 	add(usage.OutputTokens, self.OutputMicroUsdPerMillion)
 	million := big.NewInt(1000000)
@@ -183,6 +197,9 @@ type FakeInferenceUsage struct {
 	InputTokens       uint64
 	OutputTokens      uint64
 	CachedInputTokens uint64
+	// Of InputTokens, what the call wrote to the provider's cache at the short lifetime and at the long one.
+	CacheWriteTokens     uint64
+	CacheLongWriteTokens uint64
 	// Of OutputTokens.
 	ReasoningTokens uint64
 }
@@ -231,6 +248,8 @@ type FakeInferenceTurn struct {
 	Lookup FakeInferenceLookup
 	// Observes the socket peer and body of this accepted synthetic request.
 	OnAccept func(peer string, body []byte)
+	// The instance that serves the call, which a cache scoped per instance keys by; empty for the provider's one.
+	Instance string
 }
 
 // A call's state as the provider holds it.
@@ -273,6 +292,10 @@ type FakeInferenceCall struct {
 	Usage      *FakeInferenceUsage
 	// What the account was debited.
 	ChargeMicro int64
+	// The request's bytes as sent (entry 25's CACHE tests compare these, never a parse of them).
+	Body []byte
+	// The instance that served it (FakeInferenceTurn.Instance).
+	Instance string
 	// Each receipt sent, in order.
 	Receipts []string
 	Started  time.Time
@@ -313,6 +336,9 @@ type FakeInferenceProviderArgs struct {
 	Models []*FakeInferenceModel
 	// The senders it trusts, each with its scheme fixed here, never by a request's header.
 	Senders []*FakeBtauthSigner
+	// A prompt cache of the provider's own (provider_cache.go): where set, each call's input, cache reads and writes
+	// come from it, read from the request's bytes, and the scripted turn gives only the output. Nil for none.
+	Cache *FakePrefixCache
 }
 
 // See the file header.
@@ -327,6 +353,7 @@ type FakeInferenceProvider struct {
 	receiverHotkey string
 	receiptKey     ed25519.PrivateKey
 	https          *fakeHttpsServer
+	cache          *FakePrefixCache
 
 	stateLock sync.Mutex
 	models    []*FakeInferenceModel
@@ -419,6 +446,7 @@ func NewFakeInferenceProvider(args *FakeInferenceProviderArgs) (*FakeInferencePr
 		receiverHotkey: FakeSs58(receiver.Public().(ed25519.PublicKey)),
 		receiptKey:     ed25519.NewKeyFromSeed(fakeBytes(seed, "provider receipt key", ed25519.SeedSize)),
 		https:          https,
+		cache:          args.Cache,
 		models:         slices.Clone(models),
 		senders:        map[string]*FakeBtauthSigner{},
 		balances:       map[string]int64{},
@@ -596,6 +624,7 @@ func (self *FakeInferenceProvider) Calls() []*FakeInferenceCall {
 func (self *FakeInferenceCall) copyWithLock() *FakeInferenceCall {
 	copied := *self
 	copied.BodySha256 = slices.Clone(self.BodySha256)
+	copied.Body = slices.Clone(self.Body)
 	copied.Receipts = slices.Clone(self.Receipts)
 	if self.Usage != nil {
 		usage := *self.Usage
@@ -603,6 +632,11 @@ func (self *FakeInferenceCall) copyWithLock() *FakeInferenceCall {
 	}
 	copied.turn = nil
 	return &copied
+}
+
+// Its prompt cache, nil for none.
+func (self *FakeInferenceProvider) Cache() *FakePrefixCache {
+	return self.cache
 }
 
 // Every request refused, in order.

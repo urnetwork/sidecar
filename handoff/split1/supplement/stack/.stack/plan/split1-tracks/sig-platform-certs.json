@@ -1,0 +1,13 @@
+{
+  "track": "sig-platform-certs",
+  "repos": "xops",
+  "after": "sig-measure (step 7 of the nine; about 0.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "xops/builder/certs-renew.sh",
+    "xops/builder/test_certs_renew.py",
+    "xops/certs/renew.md"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Platform certificates of the hosts a sidecar calls are ordered with RSA-2048 or P-384 keys, from a chain that is RSA or P-384 to its root, and a check refuses another before a deploy (§19, owner decision 821 answer 4). builder/certs-renew.sh orders with lego; no key type was found in it by search, so read what it asks for today first. Run no xops script against a real host or a CA: test with the script's own Python tests and made-up certificates. Ordering and deploying the new certificates is an owner step."
+}

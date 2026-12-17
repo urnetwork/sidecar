@@ -1,0 +1,13 @@
+{
+  "track": "sig-kem-lb",
+  "repos": "warp",
+  "after": "sig-token-lb (step 7 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "warp/warpctl/config.go",
+    "warp/lb/Dockerfile",
+    "warp/warpctl/config_tls_current_test.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. The lb offers X25519MLKEM768 and adds `Sidecar-Tls-Group` (the group its TLS negotiated) to the answers of the hosts ur.io's page Worker calls (§18.8). It goes on offering the older groups. Its `ssl_ecdh_curve` becomes `X25519MLKEM768:X25519:prime256v1:secp384r1`, which needs OpenSSL 3.5 (question sig-plan-lb-openssl): the Dockerfile's base change is written and the owner builds and deploys it. A check before each deploy refuses a certificate chain that isn't RSA or P-384 to its root. Tests: config generator tests and a Go front whose header shows the group."
+}

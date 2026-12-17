@@ -24,6 +24,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -570,12 +572,17 @@ func RecordSessionPointerValid(pointer string) bool {
 // session_blob (DESIGN-COMPUTE §24.5): one piece, index below count, of a part's 1 to SessionBlobPieceCount, the part's
 // 32-byte hash, and content within BlobByteCount.
 func recordSessionBlobValidate(body *protocol.SessionBlobBody) error {
+	return recordSessionBlobValidateSize(body, len(body.GetContent()))
+}
+
+// A storage tree can count a piece's bytes as it reads them.
+func recordSessionBlobValidateSize(body *protocol.SessionBlobBody, size int) error {
 	settings := DefaultRecordBodySettings()
 	return errors.Join(
 		recordBodyRule(recordBodyLength(body.GetPartSha256(), recordHashByteCount, false), "a blob's part_sha256 of %d bytes", len(body.GetPartSha256())),
 		recordBodyRule(1 <= body.GetCount() && int(body.GetCount()) <= settings.SessionBlobPieceCount, "a part in %d pieces", body.GetCount()),
 		recordBodyRule(body.GetIndex() < body.GetCount(), "piece %d of %d", body.GetIndex(), body.GetCount()),
-		recordBodyRule(len(body.GetContent()) <= settings.BlobByteCount, "a session blob of %d bytes", len(body.GetContent())),
+		recordBodyRule(size <= settings.BlobByteCount, "a session blob of %d bytes", size),
 	)
 }
 
@@ -603,7 +610,7 @@ func recordSupportMessageValidate(body *protocol.SupportMessageBody) error {
 	direction := body.GetDirection()
 	checks := []error{
 		recordBodyRule(direction == supportDirectionSent || direction == supportDirectionReceived, "support direction %d", direction),
-		recordBodyRule(body.GetProduct() == SupportProductUrnetwork || body.GetProduct() == supportProductRecurd, "a support product of %d bytes", len(body.GetProduct())),
+		recordBodyRule(body.GetProduct() == SupportProductUrnetwork || body.GetProduct() == supportProductSidecar, "a support product of %d bytes", len(body.GetProduct())),
 		recordBodyRule(body.GetEntry() == "" || supportEntryPattern.MatchString(body.GetEntry()), "a support entry outside FB's form"),
 		recordBodyRule(body.GetEntry() != "" || body.GetSeq() == 0, "a support seq with no entry"),
 		recordBodyRule(body.GetType() <= supportEventTypeLast, "support event type %d", body.GetType()),
@@ -836,6 +843,39 @@ func RecordBodyValidateStored(kind RecordKind, stored []byte) error {
 		return fmt.Errorf("%w: a body that does not parse as %s: %v", ErrRecordBodyOverCap, proto.MessageName(body), err)
 	}
 	return RecordBodyValidate(kind, body)
+}
+
+// For the record writer: refuses a redacted blob, given as a message or as stored, whose sha256 is not SHA-256 of its
+// content, the bytes as sealed, after redaction (RECORD.md section 5's file hashes, CO-74), or whose size is not its
+// content's (QD-1925): the hash of the bytes before redaction would let any reader of the record test a guess at a
+// redacted value against it, and their size would give the redacted values' length. Every other kind, and a blob
+// with nothing redacted, pass: where nothing was redacted the bytes' own hash and size are theirs as sealed, and the
+// record's freeze vectors (testdata/record/vectors.json, RECORD-M3-11) seal an unredacted blob under a synthetic
+// hash. A redacted blob with no hash names no bytes by hash. The writer's alone: a reader that held stored blobs to it would refuse those a writer sealed before
+// it with the bytes' own hash, which a later redaction takes again (DESIGN-COMPUTE §37.9).
+func recordBlobRefuseUnsealedHash(kind RecordKind, body proto.Message, stored []byte) error {
+	if kind != RecordKindBlob {
+		return nil
+	}
+	if body == nil {
+		parsed := &protocol.BlobBody{}
+		if err := proto.Unmarshal(stored, parsed); err != nil {
+			return fmt.Errorf("%w: a blob that does not parse: %v", ErrRecordBodyOverCap, err)
+		}
+		body = parsed
+	}
+	blob, ok := body.(*protocol.BlobBody)
+	if !ok {
+		return fmt.Errorf("%w: a blob's body is %s", ErrRecordBodyOverCap, proto.MessageName(body))
+	}
+	if !blob.GetRedacted() {
+		return nil
+	}
+	sum := sha256.Sum256(blob.GetContent())
+	return errors.Join(
+		recordBodyRule(len(blob.GetSha256()) == 0 || bytes.Equal(blob.GetSha256(), sum[:]), "a redacted blob's sha256 names bytes other than its content as sealed"),
+		recordBodyRule(blob.GetSize() == uint64(len(blob.GetContent())), "a redacted blob's size %d is not its content's %d", blob.GetSize(), len(blob.GetContent())),
+	)
 }
 
 // claim, handoff, ask, answer, check and note. The targets' grammar is the record_append handler's (RECORD-M3-09).

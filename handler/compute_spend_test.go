@@ -92,8 +92,9 @@ func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	}
 	providerA, providerB, parallel, cathedral := int16(1), int16(2), int16(8), int16(9)
 	modelA, modelB, shape := "chutes-qwen3.8-27b-tee-high", "engy-llama-5-70b-direct-medium", "cpu-2"
+	// a call's tokens, cache writes among them (§50.11), every lifetime summed as the rollups keep them
 	tokens := func(n int64) model.ComputeUnits {
-		return model.ComputeUnits{InputTokens: 1000 * n, OutputTokens: 200 * n}
+		return model.ComputeUnits{InputTokens: 1000 * n, OutputTokens: 200 * n, CacheWriteTokens: 50 * n}
 	}
 	day := func(n int) *time.Time {
 		d := testComputeReadDay(n)
@@ -596,6 +597,8 @@ func TestComputeSpendMemberByteBudgetPreservesLegacyAndAuthorization(t *testing.
 // The balance, a page of charges and a statement equal their goldens, which the device's parser reads.
 func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 	days := int64(3)
+	// a year after a credit added on Dec 16, 2026 (DESIGN-SECOND-PASS.md §48.7)
+	creditExpire := time.Date(2027, time.December, 16, 13, 30, 0, 0, time.UTC)
 	balance := &controller.ComputeBalanceState{
 		AvailableNanoUsd: 4_920_000_000,
 		HeldNanoUsd:      2_580_000_000,
@@ -606,6 +609,9 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		UpdateTime:       time.Date(2026, time.November, 24, 13, 30, 0, 0, time.UTC),
 		AtRiskEnclaveIds: []operator.Id{testComputeReadId(0x2e)},
 		IndexerDaysLeft:  &days,
+		// 120 GB held: 5.92 credits set aside for retention (§48.11, TIER-29)
+		StorageReserve:   &controller.ComputeStorageReserveState{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+		CreditExpireTime: &creditExpire,
 	}
 	payer := testComputeReadId(0x0a)
 	autoRenew := &controller.ComputeAutoRenewState{
@@ -622,7 +628,8 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		computeChargeBodyOf(&model.ComputeCharge{
 			ChargeId: testComputeReadId(0x31), Kind: model.ComputeChargeKindInference, SubjectRef: testComputeReadId(0x41),
 			SidecarId: testComputeReadId(0x51), AgentId: &agent, MemberId: &member, CatalogId: &modelId, Provider: 1,
-			Units: model.ComputeUnits{InputTokens: 1200, OutputTokens: 300, CachedTokens: 40}, AmountNanoUsd: 25_000_000,
+			Units: model.ComputeUnits{InputTokens: 1200, OutputTokens: 300, CachedTokens: 40, CacheWriteTokens: 300, CacheWriteLongTokens: 100},
+			AmountNanoUsd: 25_000_000,
 			StartTime: start, EndTime: start.Add(4 * time.Second), SettleTime: start.Add(5 * time.Second),
 		}),
 		// a direct call charged $2.40, $2.15 of it past its $0.25 budget reservation (QD-1678, QD-1713), its times its
@@ -648,7 +655,7 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 	lapsed := int64(400_000_000)
 	statement := ComputeStatementAnswerOf(testComputeReadDay(1), []*model.ComputeChargeDay{
 		{Day: testComputeReadDay(3), Kind: model.ComputeChargeKindInference, SidecarId: testComputeReadId(0x51), AgentId: &agent,
-			CatalogId: &modelId, MemberId: &member, Provider: 1, Units: model.ComputeUnits{InputTokens: 12000, OutputTokens: 3000},
+			CatalogId: &modelId, MemberId: &member, Provider: 1, Units: model.ComputeUnits{InputTokens: 12000, OutputTokens: 3000, CacheWriteTokens: 900},
 			AmountNanoUsd: 250_000_000, RefundedNanoUsd: 25_000_000, Count: 10},
 		{Day: testComputeReadDay(4), Kind: model.ComputeChargeKindAdjustment, Provider: 0, AmountNanoUsd: -1_000_000_000, Count: 1},
 	}, []*model.ComputeLot{
