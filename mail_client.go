@@ -26,7 +26,9 @@
 //	          the member's or/ (mail_send_result.go)
 //	remote    on a Community device whose store holds no mail repos, the reads, aliases, status and same-network sends
 //	          are the receiver's through remote mail where this device is paired with it, and MAIL_ON_RECEIVER where
-//	          it is not (mail_remote.go)
+//	          it is not (mail_remote.go); so are a group's members' adds and its address's removal (STORAGE-814.md
+//	          T63), while a group's creation through the receiver is not built yet and refuses on a paired device,
+//	          nothing changed (ErrMailRemoteGroupAddress)
 //
 // Nothing here logs an address, an alias or a label (I-13), and no credential leaves through Read or Status (I-7).
 // Safe for concurrent use.
@@ -962,6 +964,12 @@ func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, actio
 
 // Deletes the address of the selected group through the alias approval gate.
 func (self *MailClient) DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.deleteGroupAddress(ctx, localPart, expectedGroupRepoId, action)
+	}
 	return self.deleteAlias(ctx, localPart, &expectedGroupRepoId, action)
 }
 
@@ -1009,8 +1017,21 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	})
 }
 
+// A group's creation on a device paired with the Community receiver (the file header's remote row), which remote mail
+// does not build yet, so nothing changed (fails closed): the signed inbox repo, its deposit grant and statement, and
+// the creation's journal would be the receiver's to make, which would make the receiver, not the person's device, the
+// group repo's creating device and admin (mail_repos_group.go). A group address's removal goes through the receiver
+// as an alias's does.
+var ErrMailRemoteGroupAddress = errors.New("mail: a paired device's group creation through the receiver is not built yet")
+
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrMailRemoteGroupAddress
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return nil, err
@@ -1034,6 +1055,12 @@ func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string,
 
 // Runs add with the member's mail configuration and optional selected repo.
 func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.groupMemberAct(ctx, MailRemoteCallGroupMemberAdd, group, expectedGroupRepoId, memberId)
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err

@@ -19,6 +19,14 @@
 //	         through this device's own Send, untainted since its approval stays with the paired device (an internet
 //	         recipient answers internet_send until storage-mail-remote-send); each written into this island
 //	reply    mail_remote_wire.go's frame, a read's text as its body
+//	apps     the apps' calls (D-SDK-41; STORAGE-814.md T63): the burners, made under the effect key the paired device's
+//	         gate reserved (its approval its own, as an alias's is) and written into this island's mailcfg and this
+//	         member's vault; the vault and its Used at, read and written only for a paired device that is itself a
+//	         consented device of this device's member, the mailbox's owner (§8.5, §15.8), and the one-time codes,
+//	         the vault's TOTP among them only for such a device and the mail codes alone otherwise; the groups and
+//	         people, a group's member adds and removals, and its address's removal as an alias's is, alias_record and
+//	         alias_delete each checking that the address still delivers to the group the paired device selected. A
+//	         group's creation is not served (ErrMailRemoteGroupAddress on the paired device)
 //
 // Nothing here logs an address, a subject or the peer (I-13).
 
@@ -26,10 +34,13 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -61,7 +72,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 		}
 		holds, err := self.holdsMailRepos()
 		if err != nil {
-			status, code := mailRemoteErrorCode(err)
+			status, code := mailRemoteServerErrorCode(err)
 			writeMailRemoteError(w, status, code)
 			return
 		}
@@ -77,7 +88,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 		}
 		payload, replyBody, err := self.serveRemote(ctx, call, body)
 		if err != nil {
-			status, code := mailRemoteErrorCode(err)
+			status, code := mailRemoteServerErrorCode(err)
 			writeMailRemoteError(w, status, code)
 			return
 		}
@@ -187,27 +198,34 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(&mailRemoteAliasResult{Lookup: lookup, EffectRef: act.effectRef()}, nil)
 	case MailRemoteCallAliasRecord:
 		request := &mailRemoteAliasRecordRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.LocalPart == "" {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.LocalPart == "" || !mailRemoteExpectedGroupValid(request.ExpectedGroupRepoId) {
 			return nil, nil, ErrMailClientInvalid
 		}
 		config, err := self.syncedConfig(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		record, err := config.remoteAliasRecord(ctx, request.LocalPart)
+		record, err := config.remoteAliasRecord(ctx, request.LocalPart, request.ExpectedGroupRepoId)
 		if err != nil {
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(record, nil)
 	case MailRemoteCallAliasDelete:
 		request := &mailRemoteAliasDeleteRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) || !request.Record.complete() {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) || !request.Record.complete() ||
+			!mailRemoteExpectedGroupValid(request.ExpectedGroupRepoId) {
 			return nil, nil, ErrMailClientInvalid
 		}
-		// the act gate removes only the record the paired device's gate approved (mailRemoteActGate)
+		// the act gate removes only the record the paired device's gate approved (mailRemoteActGate), and a group's
+		// address only while it still delivers to the group the paired device selected
 		ctx := withMailRemoteAliasRecord(ctx, request.Record)
 		act := &mailRemoteAct{kind: SidecarActionAliasDelete, effectKey: request.EffectKey}
-		err := self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
+		var err error
+		if request.ExpectedGroupRepoId != nil {
+			err = self.DeleteGroupAddress(withMailRemoteAct(ctx, act), request.LocalPart, *request.ExpectedGroupRepoId, MailConfigActionArgs{})
+		} else {
+			err = self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
+		}
 		self.noteRemoteServed()
 		if err != nil {
 			return nil, nil, err
@@ -280,14 +298,256 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		}
 		return mailRemoteServeJson(result, nil)
 	}
+	if mailRemoteAppCallKnown(call) {
+		return self.serveRemoteApp(ctx, call, body)
+	}
 	return nil, nil, ErrMailClientInvalid
+}
+
+// The code the receiver answers err with: the burners' refusals, which mail_remote_wire.go's legs do not all build,
+// then mailRemoteErrorCode's.
+func mailRemoteServerErrorCode(err error) (int, string) {
+	switch {
+	case errors.Is(err, ErrMailBurnerLimit):
+		return http.StatusTooManyRequests, mailRemoteCodeBurnerLimit
+	case errors.Is(err, ErrMailBurnerInvalid):
+		return http.StatusBadRequest, mailRemoteCodeInvalid
+	}
+	return mailRemoteErrorCode(err)
+}
+
+// One of the apps' calls (the file header's apps row): the reply's JSON, with no body.
+func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
+	switch call {
+	case MailRemoteCallBurners:
+		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		burners, err := self.Burners(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(burners, nil)
+	case MailRemoteCallBurnerCreate:
+		request := &mailRemoteBurnerCreateRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		act := &mailRemoteAct{kind: SidecarActionAliasCreate, effectKey: request.EffectKey}
+		created, err := self.CreateBurner(withMailRemoteAct(ctx, act), &MailBurnerCreateArgs{Site: request.Site})
+		self.noteRemoteServed()
+		reply := &mailRemoteBurnerCreated{EffectRef: act.effectRef()}
+		switch {
+		case err == nil:
+		case created != nil && errors.Is(err, ErrMailBurnerNoVaultEntry):
+			reply.NoVaultEntry = true
+		case errors.Is(err, ErrMailConfigBurned) && 0 < len(reply.EffectRef):
+			// the use's burner, made and burned since: the use ran, and its answer says so
+			reply.Burned = true
+			return mailRemoteServeJson(reply, nil)
+		default:
+			return nil, nil, err
+		}
+		reply.Address, reply.Label, reply.EntryId = created.Address, created.Label, created.EntryId
+		reply.CoverageCopy, reply.Info = created.CoverageCopy, created.Info
+		return mailRemoteServeJson(reply, nil)
+	case MailRemoteCallBurn, MailRemoteCallBurnerPause:
+		request := &mailRemoteBurnerRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || (call == MailRemoteCallBurn && request.Paused) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		var err error
+		if call == MailRemoteCallBurn {
+			err = self.Burn(ctx, request.Burner)
+		} else {
+			err = self.PauseBurner(ctx, request.Burner, request.Paused)
+		}
+		self.noteRemoteServed()
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallVaultEntries:
+		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		entries, err := self.VaultEntries(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		wire, err := mailRemoteVaultEntriesOf(entries)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(wire, nil)
+	case MailRemoteCallVaultEntry, MailRemoteCallUsedAt, MailRemoteCallVaultDelete:
+		request := &mailRemoteVaultEntryRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.EntryId == (Id{}) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		switch call {
+		case MailRemoteCallVaultEntry:
+			entry, err := self.VaultEntry(ctx, request.EntryId)
+			if err != nil {
+				return nil, nil, err
+			}
+			wire, err := mailRemoteVaultEntryOf(entry)
+			if err != nil {
+				return nil, nil, err
+			}
+			return mailRemoteServeJson(wire, nil)
+		case MailRemoteCallUsedAt:
+			usedAt, err := self.UsedAt(ctx, request.EntryId)
+			if err != nil {
+				return nil, nil, err
+			}
+			wire, err := mailRemoteUsedAtOf(usedAt)
+			if err != nil {
+				return nil, nil, err
+			}
+			return mailRemoteServeJson(wire, nil)
+		}
+		err := self.DeleteVaultEntry(ctx, request.EntryId)
+		self.noteRemoteServed()
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallVaultPut, MailRemoteCallVaultUpdate:
+		var entry *protocol.VaultEntry
+		var err error
+		if call == MailRemoteCallVaultPut {
+			request := &mailRemoteVaultEntry{}
+			if err := mailRemoteUnjsonRequest(body, request); err != nil {
+				return nil, nil, ErrMailClientInvalid
+			}
+			put, parseErr := request.entry()
+			if parseErr != nil {
+				return nil, nil, ErrMailClientInvalid
+			}
+			if err := self.remotePeerConsented(ctx); err != nil {
+				return nil, nil, err
+			}
+			entry, err = self.PutVaultEntry(ctx, put)
+		} else {
+			request := &mailRemoteVaultUpdateRequest{}
+			if err := mailRemoteUnjsonRequest(body, request); err != nil {
+				return nil, nil, ErrMailClientInvalid
+			}
+			update, parseErr := request.update()
+			if parseErr != nil {
+				return nil, nil, parseErr
+			}
+			if err := self.remotePeerConsented(ctx); err != nil {
+				return nil, nil, err
+			}
+			entry, err = self.UpdateVaultEntry(ctx, update)
+		}
+		self.noteRemoteServed()
+		if err != nil {
+			return nil, nil, err
+		}
+		wire, err := mailRemoteVaultEntryOf(entry)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(wire, nil)
+	case MailRemoteCallOneTimeCodes:
+		request := &mailRemoteCodesRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		consented := self.remotePeerConsented(ctx)
+		if consented != nil && !errors.Is(consented, ErrMailVaultNotConsented) {
+			return nil, nil, consented
+		}
+		codes, err := self.oneTimeCodes(ctx, time.UnixMilli(request.SinceMillis), consented == nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(codes, nil)
+	case MailRemoteCallGroups:
+		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		groups, err := self.Groups(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(groups, nil)
+	case MailRemoteCallPeople:
+		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		people, err := self.People(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(people, nil)
+	case MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		request := &mailRemoteGroupMemberRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Group == "" || request.MemberId == (Id{}) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		var err error
+		switch {
+		case call == MailRemoteCallGroupMemberAdd && request.ExpectedRepoId != nil:
+			err = self.AddGroupMemberForRepo(ctx, request.Group, *request.ExpectedRepoId, request.MemberId)
+		case call == MailRemoteCallGroupMemberAdd:
+			err = self.AddGroupMember(ctx, request.Group, request.MemberId)
+		case request.ExpectedRepoId != nil:
+			err = self.RemoveGroupMemberForRepo(ctx, request.Group, *request.ExpectedRepoId, request.MemberId)
+		default:
+			err = self.RemoveGroupMember(ctx, request.Group, request.MemberId)
+		}
+		self.noteRemoteServed()
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(struct{}{}, nil)
+	}
+	return nil, nil, ErrMailClientInvalid
+}
+
+// Whether the paired device a call came from is a consented device of this device's member, the mailbox's owner,
+// whose vault is its consented devices' alone (§8.5, §15.8): nil, ErrMailVaultNotConsented, or what kept it from being
+// told. The vault's own check of this device's consent still runs at each call.
+func (self *MailClient) remotePeerConsented(ctx context.Context) error {
+	peer, ok := StoragePeerOf(ctx)
+	if !ok || peer.SidecarId == (Id{}) {
+		return ErrMailVaultNotConsented
+	}
+	binding, _, state, err := self.state()
+	if err != nil {
+		return err
+	}
+	memberId, ok := mailMemberOf(state, self.sidecarId)
+	if !ok {
+		return ErrMailNoMailbox
+	}
+	authority := &mailVaultAclAuthority{engine: binding.Engine}
+	if !authority.Consented(peer.SidecarId, memberId) {
+		return ErrMailVaultNotConsented
+	}
+	return nil
 }
 
 // The record a removal of localPart would name, as deleteAddress reads it before it asks its gate: this mailcfg's repo,
 // the record's path and alias, and the head the removal is held to, with deleteAddress's refusals (no such address of
-// the zone, none a reader honors, one this device may not change). A paired device's gate approves removing exactly
-// that (mailRemoteCall.deleteAlias), and the act gate refuses the removal once the record has moved.
-func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string) (*mailRemoteAliasRecord, error) {
+// the zone, with expectedGroupRepoId one no longer delivering to that group, none a reader honors, one this device may
+// not change). A paired device's gate approves removing exactly that (mailRemoteCall.deleteAddress), and the act gate
+// refuses the removal once the record has moved.
+func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string, expectedGroupRepoId *Id) (*mailRemoteAliasRecord, error) {
+	if !mailRemoteExpectedGroupValid(expectedGroupRepoId) {
+		// an expected group repo of zero
+		return nil, ErrMailConfigInvalid
+	}
 	zone, _, err := self.zone()
 	if err != nil {
 		return nil, err
@@ -300,6 +560,9 @@ func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string)
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
+		return nil, ErrMailConfigGroupChanged
 	}
 	if replay.record == nil || !replay.record.lifeHonored {
 		return nil, ErrMailConfigAddressAbsent
