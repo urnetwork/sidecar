@@ -8,7 +8,7 @@
 // E's group member acts and a group address's removal reach R, the group E selected checked at each call, and its group
 // creation refuses with nothing asked; an unpaired E answers MAIL_ON_RECEIVER for every app call and an E whose
 // receiver is away answers EVS_HOLDER_OFFLINE for every act, never queued. FS-148's app-host case on T2's paired
-// islands waits for the Community mail world (storage-mail-receiver) and is sidecartest/fault's.
+// islands is sidecartest/fault's fs148_apps_test.go.
 
 package sidecar
 
