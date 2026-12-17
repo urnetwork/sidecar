@@ -190,10 +190,11 @@ func newTestEnclaveLifecycle(t *testing.T) (*EnclaveOrchestrator, *testEnclaveLi
 	ref := EnclaveIncarnation{NetworkId: networkId, EnclaveId: enclaveId, Incarnation: 1}
 	request := &EnclaveLaunchRequest{
 		NetworkId: networkId, SidecarId: sidecarId, Role: role, PricePerHourNanoUsd: 24_000_000,
-		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId(), EffectKey: sha256.Sum256([]byte("synthetic effect"))},
+		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId()},
 		Shape:         &ComputeProviderShape{ShapeId: "cpu-2", Label: sidecar.ComputeLabelNone},
 		Spec:          testEnclaveLaunchSpec(t, ref, sidecarId, role, settings.Enclave.Formats),
 	}
+	testPrepareEnclaveApproval(t, request)
 	return orchestrator, store, provider, holds, clock, request
 }
 
@@ -264,6 +265,7 @@ func TestEnclaveStartWithoutNewApprovalReplaysSameIncarnation(t *testing.T) {
 	}
 	next := *request
 	next.Authorization = nil
+	next.ApprovedAction = nil
 	nextRef := initial.Ref
 	nextRef.Incarnation++
 	next.Spec = testEnclaveLaunchSpec(t, nextRef, next.SidecarId, next.Role, orchestrator.settings.Enclave.Formats)

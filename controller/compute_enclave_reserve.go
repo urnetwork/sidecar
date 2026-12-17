@@ -107,7 +107,7 @@ type ComputeEnclaveReserveDefaultArgs struct {
 // Whether a start reserves its month unless the person says otherwise (§48.13's "Defaults"): on for the network's
 // indexer enclave and an enclave with a keeper, off for an agents' enclave started for a task.
 func ComputeEnclaveReserveDefault(args ComputeEnclaveReserveDefaultArgs) bool {
-	return args.Indexer || args.Kept
+	return sidecar.ComputeEnclaveReserveOn(nil, args.Indexer, args.Kept)
 }
 
 // The price of a month from periodStart to periodEnd at pricePerHourNanoUsd: the hour's price for every second of
