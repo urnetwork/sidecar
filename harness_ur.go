@@ -1,0 +1,186 @@
+//go:build !ios_extension && !sidecar_http
+
+// The weak harness's ur tool (§42.7). A command resolves to a typed built-in before dispatch, so the
+// handler sees exactly the same tier, gate, agent, call id, workspace and taint machinery. Its name is
+// kept for mail references and search stubs. The model and the event stream use the original ur call.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Stable command contract. The input text is never interpolated into the command.
+const (
+	harnessToolUr        = "ur"
+	harnessUrDescription = "Runs one sidecar command, as the CLI would, and returns what it prints: one command line in the CLI's grammar, with no shell, pipes or redirection. ur help lists the commands. Each command keeps its own approvals."
+	harnessUrSchema      = `{"type":"object","properties":{"command":{"type":"string","minLength":1},"stdin":{"type":"string"}},"required":["command"],"additionalProperties":false}`
+)
+
+// The registration only serves weak runs. Every command keeps its own profile check too.
+func init() {
+	RegisterHarnessTool(&HarnessToolSpec{
+		Name:     harnessToolUr,
+		Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
+		BuiltIn:  true,
+		LeanOnly: true,
+		New:      newHarnessUrTool,
+	})
+}
+
+// The native command table and its available subset for one call.
+type harnessUrTool struct {
+	help string
+}
+
+// Constructs a fresh command dispatcher for a Harness.
+func newHarnessUrTool(harness *Harness) (HarnessTool, error) {
+	return &harnessUrTool{}, nil
+}
+
+// See HarnessTool.
+func (self *harnessUrTool) Name() string {
+	return harnessToolUr
+}
+
+// See HarnessTool.
+func (self *harnessUrTool) Description() string {
+	return harnessUrDescription
+}
+
+// See HarnessTool.
+func (self *harnessUrTool) Schema() []byte {
+	return []byte(harnessUrSchema)
+}
+
+// Commands that may change shared resources keep the batch in submission order.
+func (self *harnessUrTool) Mode() string {
+	return HarnessToolSequential
+}
+
+// Only help is executed by the dispatcher. Each command runs with its handler's own tier.
+func (self *harnessUrTool) Tier() string {
+	return HarnessToolTierRead
+}
+
+// Execute only a help request resolved by a live run. Other commands already dispatched to their built-ins.
+func (self *harnessUrTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	if self.help == "" {
+		return nil, ErrHarnessToolOutsideProfile
+	}
+	return &HarnessToolResult{Text: self.help, Trust: HarnessToolTrusted}, nil
+}
+
+// The built-in the active agent can reach at this instant. A named replacement cannot inherit the authority
+// of the built-in, and the ceiling must admit both ur and the individual target.
+func (self *harnessAgent) urTool(ctx context.Context, command harnessUrCommand) (HarnessTool, *HarnessToolSpec, bool) {
+	if len(self.spec.Tools) > 0 && (!slices.Contains(self.spec.Tools, harnessToolUr) || !slices.Contains(self.spec.Tools, command.tool)) {
+		return nil, nil, false
+	}
+	tool, spec, ok := self.harness.tools.Tool(command.tool, self.profile)
+	if !ok || !spec.BuiltIn || spec.Name != command.tool || tool.Name() != command.tool {
+		return nil, nil, false
+	}
+	if offered, dynamic := tool.(HarnessToolAvailable); dynamic && !offered.Available(ctx) {
+		return nil, nil, false
+	}
+	return tool, spec, true
+}
+
+// A single dispatch. A model's details use the allow-filtered list returned by models_list.
+type harnessUrInvocation struct {
+	tool  HarnessTool
+	spec  *HarnessToolSpec
+	args  []byte
+	model string
+}
+
+// Parse and authorize the route before any tier, tool update or approval is requested. The typed handler
+// retains every access check it already enforces. Refusal text does not echo a secret or arbitrary argv.
+func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpec, args []byte) (*harnessUrInvocation, error) {
+	if spec == nil || !spec.BuiltIn || !self.leanMode() {
+		return nil, ErrHarnessToolOutsideProfile
+	}
+	var input struct {
+		Command string  `json:"command"`
+		Stdin   *string `json:"stdin"`
+	}
+	if json.Unmarshal(args, &input) != nil || input.Stdin != nil && strings.ContainsAny(*input.Stdin, "⟦⟧") {
+		return nil, errors.New("Use ur(command, stdin?) without stand-ins. Try ur help.")
+	}
+	words, err := harnessUrWords(input.Command)
+	if err != nil {
+		return nil, err
+	}
+	help := words[0] == "help"
+	if help {
+		if input.Stdin != nil {
+			return nil, errors.New("Usage: ur help [command]")
+		}
+		words = words[1:]
+	}
+	if !help || len(words) > 0 {
+		if err := harnessUrRefusal(words); err != nil {
+			return nil, err
+		}
+	}
+	var lines []string
+	for _, command := range harnessUrCommands() {
+		prefix := strings.Fields(command.name)
+		if !help || len(words) > 0 {
+			if len(words) < len(prefix) || !slices.Equal(words[:len(prefix)], prefix) || (help && len(words) != len(prefix)) {
+				continue
+			}
+		}
+		tool, target, available := self.urTool(ctx, command)
+		if !available {
+			continue
+		}
+		if help {
+			lines = append(lines, command.help())
+			continue
+		}
+		shape, ok := readHarnessToolSchemaJSON(tool.Schema())
+		if !ok {
+			return nil, fmt.Errorf("Unavailable. Usage: %s", command.help())
+		}
+		remaining := words[len(prefix):]
+		data, err := command.arguments(remaining, input.Stdin, compileHarnessToolSchema(shape), self.harness.settings.ToolRefusalByteCount)
+		if err != nil {
+			return nil, err
+		}
+		next := &harnessUrInvocation{tool: tool, spec: target, args: data}
+		if command.name == "models show" {
+			next.model = remaining[0]
+		}
+		return next, nil
+	}
+	if help && len(lines) > 0 {
+		return &harnessUrInvocation{tool: &harnessUrTool{help: strings.Join(lines, "\n")}, spec: spec, args: args}, nil
+	}
+	return nil, errors.New("That command is unavailable in this run. Try ur help.")
+}
+
+// Limit models show to a single allowed name without looking up hidden models in another catalog.
+func (self *harnessUrInvocation) selectModel(result *HarnessToolResult) error {
+	var answer inferModelsListAnswer
+	if json.Unmarshal(result.Details, &answer) == nil {
+		for _, entry := range answer.Models {
+			if entry != nil && entry.Name == self.model {
+				data, err := json.Marshal(entry)
+				if err != nil {
+					return err
+				}
+				result.Details = data
+				result.Text = string(data)
+				return nil
+			}
+		}
+	}
+	return errors.New("That model is unavailable in this run. Try ur models.")
+}

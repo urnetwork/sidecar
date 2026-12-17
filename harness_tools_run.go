@@ -30,13 +30,15 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
-	toolCall   *HarnessPiToolCall
-	text       string
-	details    json.RawMessage
-	keep       bool
-	isError    bool
-	untrusted  bool
-	durationMs *int64
+	// A command's actual built-in for retention, redaction and billing.
+	commandTool string
+	toolCall    *HarnessPiToolCall
+	text        string
+	details     json.RawMessage
+	keep        bool
+	isError     bool
+	untrusted   bool
+	durationMs  *int64
 	// whether the tool is built into sidecar, whose keep: false the record honors (§24.9)
 	builtIn bool
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
@@ -100,12 +102,25 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		return result
 	}
 	result.builtIn = spec.BuiltIn
+	args := toolCall.Arguments
+	var command *harnessUrInvocation
+	if toolCall.Name == harnessToolUr {
+		resolved, err := self.urInvocation(ctx, spec, args)
+		if err != nil {
+			result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
+			result.isError = true
+			return result
+		}
+		command = resolved
+		tool, spec, args = resolved.tool, resolved.spec, resolved.args
+		result.commandTool = spec.Name
+	}
 	call := NewHarnessCall(&HarnessCallArgs{
 		Run:        run,
 		AgentName:  self.name,
 		Profile:    self.profile,
 		ToolCallId: toolCall.Id,
-		ToolName:   toolCall.Name,
+		ToolName:   spec.Name,
 		Emit: func(event *HarnessEvent) error {
 			if event != nil {
 				event = event.Clone()
@@ -140,7 +155,10 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		self.emit(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
 			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}))
 	}
-	ran, err := harnessRunToolCall(ctx, call, spec, tool, toolCall.Arguments, update)
+	ran, err := harnessRunToolCall(ctx, call, spec, tool, args, update)
+	if err == nil && command != nil && command.model != "" {
+		err = command.selectModel(ran.result)
+	}
 	stopSlow()
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
@@ -394,6 +412,9 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		journaled.object.set(harnessResultCapMember, cut)
 	}
 	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
+	if result.commandTool != "" {
+		tool.Name = result.commandTool
+	}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
 	}
