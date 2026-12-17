@@ -800,10 +800,31 @@ message InferCatalogModel {
   bool structured_output = 10; repeated string modalities = 11; string license = 12; string provider_model_id = 13;
   int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
   int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
-  string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21;
+  string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21; InferCatalogCache cache = 22;
 }
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
+// DESIGN-SECOND-PASS.md entry 25 §50.11's catalog cache (D-CACHE-16, Q-CACHE-12), which the entry gives as a list
+// without fields until its fold as DESIGN-COMPUTE.md §50: per model, how it matches, its minimum prefix and reporting
+// step, its lifetimes, shortest first, with a write's price at each, whether a read renews them, its routing key, and a
+// TEE seller's salt, affinity and billing facts, numbered in the order written; its read price stays
+// cached_input_nano_usd_per_million (cache-write-prices).
+enum InferCatalogCacheMode {
+  INFER_CATALOG_CACHE_MODE_UNSPECIFIED = 0; INFER_CATALOG_CACHE_MODE_AUTOMATIC = 1; INFER_CATALOG_CACHE_MODE_MARKED = 2;
+}
+enum InferCatalogCacheRoutingKey {
+  INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED = 0; INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY = 1;
+}
+enum InferCatalogCacheAffinity {
+  INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED = 0; INFER_CATALOG_CACHE_AFFINITY_NONE = 1;
+  INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING = 2; INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING = 3;
+}
+message InferCatalogCacheLifetime { int64 seconds = 1; int64 write_nano_usd_per_million = 2; }
+message InferCatalogCache {
+  InferCatalogCacheMode mode = 1; int64 min_prefix_tokens = 2; int64 step_tokens = 3;
+  repeated InferCatalogCacheLifetime lifetimes = 4; bool read_renews = 5; InferCatalogCacheRoutingKey routing_key = 6;
+  bool honors_salt = 7; InferCatalogCacheAffinity affinity = 8; bool reports_cached = 9; bool bills_cached = 10;
+}
 // DESIGN-COMPUTE.md §6.6's direct path, step 2: POST compute/v1/infer/authorize's request, the fields its diagram lists
 // ({catalog_version, model, request_id, agent_id, max tokens, body hash, nonce}), and its answer, btauth/1's six headers,
 // the target they sign, the operation key and the settlement tag with the broker's clock, which the design writes
@@ -836,6 +857,7 @@ enum InferSettleState {
 }
 message InferSettleUsage {
   uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 reasoning_tokens = 4;
+  uint64 cache_write_tokens = 5; uint64 cache_write_long_tokens = 6;
 }
 message InferSettleAnswer {
   InferSettleState state = 1; InferSettleUsage usage = 2; string served_model = 3; int64 provider_charge_nano_usd = 4;
@@ -851,6 +873,7 @@ message InferDispute {
 }
 message InferDisputeUsage {
   uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 searches = 4;
+  uint64 cache_write_tokens = 5; uint64 cache_write_long_tokens = 6;
 }
 message InferDisputeAnswer { bool recorded = 1; }
 // DESIGN-COMPUTE.md §6.6's TEE path, steps 2 and 5: POST compute/v1/infer/prepare's request and answer, "prepare(model)"

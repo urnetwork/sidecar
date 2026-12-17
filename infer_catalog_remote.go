@@ -13,7 +13,11 @@
 //     host, receiver and targets the catalog names must equal the policy's, else it is listed unusable;
 //   - a catalog in which two entries share a name is refused whole, and the last good one is kept;
 //   - an entry that is not whole (a name outside §6.3's grammar, a label its kind does not take, a TEE mark on a model
-//     labeled none) is left out. Device logs count faults without naming raw rows when the answer contains TEE entries.
+//     labeled none, a cache that does not read: a negative count or price, lifetimes not shortest first or more than
+//     RemoteCatalogCacheLifetimeMaxCount) is left out. Device logs count faults without naming raw rows when the
+//     answer contains TEE entries;
+//   - each model's prompt cache (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16) is listed as the broker wrote it,
+//     its write prices with it (infer_catalog_cache.go): prices and hints that decide nothing about who reads a prompt.
 //
 // What the router's checks refuse of the rest, the floor, the providers, tee_only and allow, they list unavailable with
 // the reason (infer_check.go's limit), and a filter or floor that leaves no remote entry keeps the local ones and says
@@ -118,6 +122,7 @@ func inferCatalogModelEntry(model *protocol.InferCatalogModel) *InferCatalogEntr
 			OutputNanoUsdPerMillion:      model.GetOutputNanoUsdPerMillion(),
 			CachedInputNanoUsdPerMillion: model.GetCachedInputNanoUsdPerMillion(),
 			ServingCodeUnmeasured:        model.GetServingCodeUnmeasured(),
+			Cache:                        inferRemoteCacheOf(model.GetCache()),
 		},
 	}
 }
