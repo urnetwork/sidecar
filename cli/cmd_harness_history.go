@@ -1,6 +1,6 @@
 // ur harness continue and ur harness export (DESIGN-COMPUTE §24.6, §24.7, §24.9; CTXH-M11-05; D-CTXH-5, D-CTXH-11):
 //
-//	ur harness continue <run> [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]
+//	ur harness continue <run> [--enclave=<name>] [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]
 //	ur harness export <run> [--out=<path>] [--network=<net>]
 //
 // continue reads the run from the member's vault and starts a new run in the daemon's Harness that hangs from it
@@ -8,8 +8,8 @@
 // node of it this device holds, named by its id or by its first hex characters as `ur harness show` prints them. It
 // prints what the new run takes first: the node, the model and the one it replaces, the taint and the private mark it
 // carries, and what this device does not hold; then it asks on the terminal, and the daemon takes the continuation as
-// the person's act alone. The new agent's name and run follow, and `ur harness --agent=<name>` talks to it. Moving a
-// run into an enclave is CTXH-M14-01's.
+// the person's act alone. The new agent's name and run follow, and `ur harness --agent=<name>` talks to it. An enclave preview
+// pins the incarnation and egress for the person to review before anything reaches that Harness.
 //
 // export writes the run as Pi's v3 JSONL, every node and part, which Pi and PiG open (the root's session_export_pi.go).
 // It asks on the terminal before anything is read; the daemon then taints the runs of a harness among this process's
@@ -33,7 +33,7 @@ import (
 func init() {
 	registerUrHarnessSubcommand(&urHarnessSubcommand{
 		name:  "continue",
-		usage: "  ur harness continue <run> [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]",
+		usage: "  ur harness continue <run> [--enclave=<name>] [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]",
 		run:   runUrHarnessContinue,
 	})
 	registerUrHarnessSubcommand(&urHarnessSubcommand{
@@ -82,9 +82,12 @@ func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sideca
 	if !confirmed || pid <= 0 || running.HarnessAncestor(ctx, pid) {
 		return nil, sidecar.ErrHarnessPersonOnly
 	}
-	continued, err := continues.Continue(ctx, &params.SessionContinueSpec)
+	continued, err := continues.ContinueConfirmed(ctx, &params.SessionContinueSpec, sidecar.SidecarActConfirmed)
 	if err != nil {
 		return nil, err
+	}
+	if params.Enclave != "" {
+		return continued, nil
 	}
 	if harness, err := running.Harness(); err == nil {
 		harness.OpenView(continued.AgentId)
@@ -168,6 +171,16 @@ func urHarnessHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // What a continuation takes, as the person reads it before the question.
 func printUrHarnessContinuePlan(out interface{ Write([]byte) (int, error) }, plan *sidecar.SessionContinuePlan) {
 	fmt.Fprintf(out, "%s run %s from node %s (last on device %s)\n", plan.Act, plan.RunId, plan.NodeId, plan.WriterSidecarId)
+	if review := plan.Enclave; review != nil {
+		target := review.Target
+		fmt.Fprintf(out, "  enclave %q (%s), incarnation %d, egress %q\n", target.Name, target.EnclaveId, target.Incarnation, target.Egress)
+		if target.ReachesListeners {
+			fmt.Fprintln(out, "  listener rules allow access to other devices")
+		}
+		if plan.Private {
+			fmt.Fprintln(out, "  this context includes private data such as mail, calendars, account results or vault files")
+		}
+	}
 	model := plan.Model
 	if plan.PreviousModel != "" {
 		model += " in place of " + plan.PreviousModel
@@ -206,7 +219,7 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	params := &sidecar.HarnessContinueParams{Network: urOptionString(options, "--network"), SessionContinueSpec: sidecar.SessionContinueSpec{
-		RunId: runId, At: urOptionString(options, "--at"), Model: urOptionString(options, "--model"), Name: urOptionString(options, "--name"),
+		RunId: runId, Enclave: urOptionString(options, "--enclave"), At: urOptionString(options, "--at"), Model: urOptionString(options, "--model"), Name: urOptionString(options, "--name"),
 	}}
 	if params.At != "" {
 		params.Act = sidecar.SessionContinueActFork
@@ -214,6 +227,14 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 	plan := &sidecar.SessionContinuePlan{}
 	if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodContinuePlan, params, false, plan); err != nil {
 		return err
+	}
+	where := "here"
+	if params.Enclave != "" {
+		if plan.RunId != runId || plan.Enclave == nil || plan.Enclave.Target.Name != params.Enclave ||
+			plan.Enclave.ConfirmationId == (sidecar.Id{}) || plan.NodeId == (sidecar.Id{}) {
+			return sidecar.ErrSessionEnclaveConfirm
+		}
+		where = fmt.Sprintf("in enclave %q", params.Enclave)
 	}
 	switch {
 	case plan.Live:
@@ -227,7 +248,7 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}
 	printUrHarnessContinuePlan(tty, plan)
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Start a new run here that %ss run %s on %s?", plan.Act, plan.RunId, plan.Model))
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Start a new run %s that %ss run %s on %s?", where, plan.Act, plan.RunId, plan.Model))
 	if err != nil {
 		return err
 	}
@@ -235,9 +256,16 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing was started\n")
 		return nil
 	}
+	if params.Enclave != "" {
+		params.Confirmed = plan
+	}
 	continued := &sidecar.SessionContinued{}
 	if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodContinue, params, true, continued); err != nil {
 		return err
+	}
+	if params.Enclave != "" {
+		cli.printf("agent %q (%s) runs %s in enclave %q, continuing run %s\n", continued.Name, continued.AgentId, continued.NewRunId, params.Enclave, plan.RunId)
+		return nil
 	}
 	cli.printf("agent %s (%s) runs %s, continuing run %s; ur harness --agent=%s talks to it\n", continued.Name, continued.AgentId,
 		continued.NewRunId, plan.RunId, continued.Name)

@@ -195,6 +195,12 @@ type testSessionHarnessHost struct {
 // A host on a new consented device of world, a phone's where mobile.
 func newTestSessionHarnessHost(t *testing.T, world *testRecordWorld, mobile bool) *testSessionHarnessHost {
 	t.Helper()
+	return newTestSessionHostWithSkill(t, world, mobile, testSessionSkill{}, nil)
+}
+
+// The same record and journal with the host's registration and device or enclave profile.
+func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer) *testSessionHarnessHost {
+	t.Helper()
 	device := world.device(true)
 	files := sidecartest.NewFakeStore()
 	runs, err := sidecar.NewRunStore(files.Root(), sidecar.DefaultSidecarSettings().Mcp, world.clock)
@@ -219,7 +225,7 @@ func newTestSessionHarnessHost(t *testing.T, world *testRecordWorld, mobile bool
 		Journal: journal, Writer: record.Writer(), Redactor: redactor, Runs: runs, Version: "1.0.0", Clock: world.clock, Catalog: router.Catalog,
 	})
 	harness, err := sidecar.NewHarness(&sidecar.HarnessArgs{
-		Router: router, Journal: sources.Journal, Observer: sources.Observer, Skill: testSessionSkill{}, Runs: runs,
+		Router: router, Journal: sources.Journal, Observer: sources.Observer, Skill: skill, Container: container, Runs: runs,
 		Tools: map[string]*sidecar.HarnessToolSpec{}, TurnHooks: map[string]sidecar.HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
 	})
 	if err != nil {
