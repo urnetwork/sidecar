@@ -152,6 +152,9 @@ const (
 	ThreadEvidenceSettled  ThreadEvidence = 9
 	ThreadEvidenceDropped  ThreadEvidence = 10
 	ThreadEvidenceFinished ThreadEvidence = 11
+	// the state it named is gone with no merge to show for it: uncommitted changes since committed or discarded, a stash
+	// applied or dropped, a worktree cleared or removed, a repository that reads again (QD-1929)
+	ThreadEvidenceCleared ThreadEvidence = 12
 )
 
 var (

@@ -404,7 +404,7 @@ func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
 	threadTestGit(t, fixture.work, "branch", "-q", "-D", "unpushed")
 	threadTestGit(t, fixture.work, "stash", "drop", "-q")
 	result := reconcile()
-	if len(result.Closed) != 1 || len(result.Gone) != 2 {
+	if len(result.Closed) != 2 || len(result.Gone) != 1 {
 		t.Fatalf("%d closed, %d gone", len(result.Closed), len(result.Gone))
 	}
 	counted, closed := threadTestState(t, store)
@@ -413,9 +413,13 @@ func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
 		merged.Close.By != ThreadCloserEvidence || merged.Close.Text != "merged into main" {
 		t.Fatalf("the merged branch: %+v", merged)
 	}
-	// §36.9 names no evidence for a stash dropped: counted until the person confirms it
-	if stash := counted["stash:"]; stash == nil || stash.State != ThreadStateGoneUnmerged || stash.Close.Text != "the stash was applied or dropped" {
+	// a stash dropped closes on evidence 12, cleared (QD-1929), shown under Recently closed with what the scan saw
+	if stash := closed["stash:"]; stash == nil || stash.State != ThreadStateFinished || stash.Close.By != ThreadCloserEvidence ||
+		stash.Close.Evidence != ThreadEvidenceCleared || stash.Close.Text != "the stash was applied or dropped" {
 		t.Fatalf("the dropped stash: %+v", stash)
+	}
+	if _, counts := counted["stash:"]; counts {
+		t.Fatal("the dropped stash still counts")
 	}
 	gone := counted["unpushed:unpushed"]
 	if gone == nil || gone.State != ThreadStateGoneUnmerged || gone.Close == nil || gone.Close.By != ThreadCloserUnknown {

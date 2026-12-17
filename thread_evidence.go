@@ -10,8 +10,8 @@
 //	           the person confirms it with Drop or brings it back
 //	cleared    what a thread names gone from git with no merge to show for it, uncommitted changes since committed or
 //	           discarded, a stash since applied or dropped, a worktree since cleared or removed, a repository that
-//	           reads again: §36.9 names no evidence for it, so it is gone unmerged too, its text saying what the scan
-//	           saw, until question thr-thread-record-end-check-cleared-evidence is answered
+//	           reads again: closed finished on evidence 12, cleared (QD-1929), its text saying what the scan saw, and
+//	           shown under Recently closed as any close on evidence is
 //	never      an unverified scan closes nothing; a branch deleted whose commits a ref still holds stays open, a deleted
 //	           branch being a hint, never proof
 
@@ -119,9 +119,8 @@ func threadEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *Thr
 	evidence := func(kind ThreadEvidence, text string) (ThreadState, *ThreadClose) {
 		return ThreadStateFinished, &ThreadClose{By: ThreadCloserEvidence, Evidence: kind, Text: text}
 	}
-	// no evidence §36.9 names: counted until the person confirms it (see the file header)
 	cleared := func(text string) (ThreadState, *ThreadClose) {
-		return ThreadStateGoneUnmerged, &ThreadClose{By: ThreadCloserUnknown, Text: text}
+		return evidence(ThreadEvidenceCleared, text)
 	}
 	where := &thread.Where
 	switch thread.What {

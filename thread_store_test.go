@@ -117,3 +117,59 @@ func TestThreadRecordNeverSpools(t *testing.T) {
 		t.Fatalf("a locked device's thread: %+v, %v", filed, err)
 	}
 }
+
+// The values kind 61's uint32 fields carry, as QD-1922 numbered them and QD-1929 added evidence 12 (cleared): a sealed
+// version keeps them, so none may move.
+func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
+	type pin struct {
+		name  string
+		value uint32
+		want  uint32
+	}
+	for _, each := range []pin{
+		{"kind question", uint32(sidecar.ThreadKindQuestion), 1}, {"kind work", uint32(sidecar.ThreadKindWork), 2},
+		{"kind problem", uint32(sidecar.ThreadKindProblem), 3}, {"kind draft", uint32(sidecar.ThreadKindDraft), 4},
+		{"what asked", uint32(sidecar.ThreadWhatAsked), 1}, {"what prose", uint32(sidecar.ThreadWhatProse), 2},
+		{"what ask", uint32(sidecar.ThreadWhatAsk), 3}, {"what redacted", uint32(sidecar.ThreadWhatRedacted), 4},
+		{"what uncommitted", uint32(sidecar.ThreadWhatUncommitted), 10},
+		{"what unpushed", uint32(sidecar.ThreadWhatUnpushed), 11},
+		{"what unmerged", uint32(sidecar.ThreadWhatUnmerged), 12},
+		{"what worktree", uint32(sidecar.ThreadWhatWorktree), 13}, {"what stash", uint32(sidecar.ThreadWhatStash), 14},
+		{"what pull request", uint32(sidecar.ThreadWhatPullRequest), 15},
+		{"what unreadable", uint32(sidecar.ThreadWhatUnreadable), 16},
+		{"what later list", uint32(sidecar.ThreadWhatLaterList), 20},
+		{"what parked call", uint32(sidecar.ThreadWhatParkedCall), 21},
+		{"what job result", uint32(sidecar.ThreadWhatJobResult), 22},
+		{"what checkpoint", uint32(sidecar.ThreadWhatCheckpoint), 23},
+		{"what child branch", uint32(sidecar.ThreadWhatChildBranch), 24},
+		{"what workspace", uint32(sidecar.ThreadWhatWorkspace), 25},
+		{"source run", uint32(sidecar.ThreadSourceRun), 1}, {"source session", uint32(sidecar.ThreadSourceSession), 2},
+		{"source folder", uint32(sidecar.ThreadSourceFolder), 3},
+		{"state open", uint32(sidecar.ThreadStateOpen), 1}, {"state finishing", uint32(sidecar.ThreadStateFinishing), 2},
+		{"state finished", uint32(sidecar.ThreadStateFinished), 3}, {"state dropped", uint32(sidecar.ThreadStateDropped), 4},
+		{"state gone unmerged", uint32(sidecar.ThreadStateGoneUnmerged), 5},
+		{"by person", uint32(sidecar.ThreadCloserPerson), 1}, {"by agent", uint32(sidecar.ThreadCloserAgent), 2},
+		{"by evidence", uint32(sidecar.ThreadCloserEvidence), 3},
+		{"by someone else", uint32(sidecar.ThreadCloserSomeoneElse), 4}, {"by bot", uint32(sidecar.ThreadCloserBot), 5},
+		{"by unknown", uint32(sidecar.ThreadCloserUnknown), 6},
+		{"evidence answer", uint32(sidecar.ThreadEvidenceAnswer), 1},
+		{"evidence withdrawn", uint32(sidecar.ThreadEvidenceWithdrawn), 2},
+		{"evidence next message", uint32(sidecar.ThreadEvidenceNextMessage), 3},
+		{"evidence reachable", uint32(sidecar.ThreadEvidenceReachable), 4},
+		{"evidence merged pull request", uint32(sidecar.ThreadEvidenceMergedPullRequest), 5},
+		{"evidence patch ids", uint32(sidecar.ThreadEvidencePatchIds), 6},
+		{"evidence diff patch id", uint32(sidecar.ThreadEvidenceDiffPatchId), 7},
+		{"evidence pushed", uint32(sidecar.ThreadEvidencePushed), 8},
+		{"evidence settled", uint32(sidecar.ThreadEvidenceSettled), 9},
+		{"evidence dropped", uint32(sidecar.ThreadEvidenceDropped), 10},
+		{"evidence finished", uint32(sidecar.ThreadEvidenceFinished), 11},
+		{"evidence cleared", uint32(sidecar.ThreadEvidenceCleared), 12},
+		{"waits on person", uint32(sidecar.ThreadWaitsOnPerson), 1},
+		{"waits on reviewer", uint32(sidecar.ThreadWaitsOnReviewer), 2},
+		{"waits on ci", uint32(sidecar.ThreadWaitsOnCi), 3}, {"waits on upstream", uint32(sidecar.ThreadWaitsOnUpstream), 4},
+	} {
+		if each.value != each.want {
+			t.Errorf("%s is %d, want %d", each.name, each.value, each.want)
+		}
+	}
+}
