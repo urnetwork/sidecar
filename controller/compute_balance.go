@@ -8,6 +8,12 @@
 //	            it lands
 //	promo       the unexpired promotional credit left, which pays no search (§9.11)
 //	state       §9.9's, as compute_suspend last set it; a network with no account reads active, version 0
+//	storage     the hosted store's retention reserve (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
+//	            bytes its last hourly recompute covered and its target then, and whether the balance funded it; nil for
+//	            a network whose hosted store never held bytes on credits. available and balance leave it out
+//	expires     the date the free balance lapses, a year after the last credit added, or a lifetime past the
+//	            terms' effective time for credit added before them (DESIGN-SECOND-PASS.md §48.7, D-TIER-39); none
+//	            while the rule is off or the network has no account
 //
 // From low on, §9.9's notice also names the enclaves a suspension would stop and the days the network's indexer
 // enclave's reserve and grace leave, which ENC's rates give (ComputeEnclaveRates); none registered names none.
@@ -43,6 +49,36 @@ type ComputeBalanceState struct {
 	// nil where it has none (§9.9).
 	AtRiskEnclaveIds []operator.Id
 	IndexerDaysLeft  *int64
+	// The hosted store's retention reserve; nil where the network has none.
+	StorageReserve *ComputeStorageReserveState
+	// When the free balance expires (§48.7); nil while the rule is off or the network has no account.
+	CreditExpireTime *time.Time
+}
+
+// A network's storage retention reserve as the balance route answers it (§48.11, §48.18): T7's "Reserved for storage
+// retention", ST3's reserve and the estimate before a large write read it.
+type ComputeStorageReserveState struct {
+	// What the reserve holds now.
+	AmountNanoUsd int64
+	// The held bytes, live and retained, that the last hourly recompute covered, and its target for them.
+	HeldBytes     int64
+	TargetNanoUsd int64
+	// The balance funded the target at that recompute; false puts the network's payload-adding writes on evs's
+	// over-limit list until a recompute funds it.
+	Funded bool
+}
+
+// The route's state of reserve.
+func computeStorageReserveStateOf(reserve *model.ComputeReserve) *ComputeStorageReserveState {
+	state := &ComputeStorageReserveState{AmountNanoUsd: reserve.AmountNanoUsd}
+	if reserve.HeldBytes != nil {
+		state.HeldBytes = *reserve.HeldBytes
+	}
+	if reserve.TargetNanoUsd != nil {
+		state.TargetNanoUsd = *reserve.TargetNanoUsd
+	}
+	state.Funded = state.TargetNanoUsd <= state.AmountNanoUsd
+	return state
 }
 
 // networkId's balance now (see the file header).
@@ -71,6 +107,13 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		if err != nil {
 			return err
 		}
+		reserve, err := model.ComputeStorageReserveInTx(env, ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		if reserve != nil {
+			state.StorageReserve = computeStorageReserveStateOf(reserve)
+		}
 		state.HeldNanoUsd = held
 		state.BalanceNanoUsd = balance.BalanceNanoUsd
 		state.AvailableNanoUsd = balance.BalanceNanoUsd - held
@@ -79,6 +122,7 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
+			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
 		}
 		return nil
 	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)

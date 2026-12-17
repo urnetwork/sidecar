@@ -72,6 +72,11 @@ type RestoreObservation struct {
 	After       *RestoreFileState `json:"after"`
 	// A scan's attribution of the change.
 	Attribution RestoreAttribution `json:"attribution,omitempty"`
+	// The hash a scan's after was sealed under in the record: SHA-256 of its bytes after redaction (RECORD.md section
+	// 5's file hashes), which the ingest notes once it seals the change, so the path's next change states its before
+	// as this one stated its after (ingest_sealed_hash.go). Empty until then, and for an after it did not redact. Kept
+	// here, on the device, beside the bytes' own hash, which restore reads.
+	SealedAfterSha256 []byte `json:"sealed_after_sha256,omitempty"`
 }
 
 // The ledger as the point's file holds it.
@@ -104,6 +109,7 @@ func (self *RestorePoint) Observations(path string) []*RestoreObservation {
 	for _, observation := range observations {
 		cloned := *observation
 		cloned.EventSha256 = bytes.Clone(observation.EventSha256)
+		cloned.SealedAfterSha256 = bytes.Clone(observation.SealedAfterSha256)
 		cloned.Before = observation.Before.clone()
 		cloned.After = observation.After.clone()
 		copied = append(copied, &cloned)
