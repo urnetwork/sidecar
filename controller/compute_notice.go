@@ -1,6 +1,6 @@
 // The compute balance's billing notices (DESIGN-COMPUTE §9.8, §9.9, §9.12, DESIGN §7.4; BAL-M12-11): what auto-renew,
-// §9.9's states and a network's closure owe its billing contacts, the network's Owners and Billing admins, and the hint
-// §9.9's states owe every member device.
+// §9.9's states, a network's closure and credit expiry (DESIGN-SECOND-PASS.md §48.7) owe its billing contacts, the
+// network's Owners and Billing admins, and the hint §9.9's states owe every member device.
 //
 //	ComputeNotifier       the host's half (server's ComputeServerNotifier): owes a notice in the transaction of the
 //	                      change that owes it, on its account message outbox, so the notice exists exactly when the
@@ -50,6 +50,9 @@ const (
 	// balance it read, the enclave in AtRiskEnclaveIds and its period's end in RetryTime (DESIGN-SECOND-PASS.md §48.13;
 	// tier-month-reserve-shapes).
 	ComputeNoticeMonthReserveDue ComputeNoticeKind = "month_reserve_due"
+	// The free balance lapses at ExpireTime, a year after the last credit added, unless a credit is added before
+	// (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): owed 30 and 7 days ahead.
+	ComputeNoticeCreditExpiring ComputeNoticeKind = "credit_expiring"
 )
 
 // Every kind, in this file's order.
@@ -57,6 +60,7 @@ var computeNoticeKinds = []ComputeNoticeKind{
 	ComputeNoticeTopUpFailed, ComputeNoticeTopUpOff, ComputeNoticeAuthenticationRequired, ComputeNoticeCardDetached,
 	ComputeNoticeMonthlyFailed, ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
 	ComputeNoticeMonthReserveDue,
+	ComputeNoticeCreditExpiring,
 }
 
 // Every kind a notice may be.
@@ -83,6 +87,9 @@ type ComputeNotice struct {
 	// A closure's: what went back to the card, and what was forfeited.
 	RefundedNanoUsd  int64
 	ForfeitedNanoUsd int64
+	// A credit expiry's: the date the free balance lapses, with BalanceNanoUsd what of it lapses then, reserves left
+	// out; nil for every other kind.
+	ExpireTime *time.Time
 }
 
 // The host's notices and hints (see the file header). Implementations are safe for concurrent use.

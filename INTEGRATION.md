@@ -36,7 +36,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 423 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 439 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -49,9 +49,10 @@ This document refers to it rather than repeating it.
   CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), HSTR-1 to HSTR-19,
   added the same day for strong and weak harnesses (CO-95, CO-96), IMP-1 to IMP-23, added on 2026-12-09 for
   import and Featured skills (CO-98 to CO-102), OVR-1 to OVR-10, added the same day for direct-call overruns
-  (CO-103, CO-104), UPD-12, added the same day for `ur doctor`'s and the uninstall script's part of Linux
-  updates (CO-105), and GPLAN-1 to GPLAN-10, added on 2026-12-10 for Google AI plans through the person's own
-  Antigravity (CO-108, CO-109), which gate the second pass instead (section 10.7).
+  (CO-103, CO-104), UPD-12, added the same day for `ur doctor`'s and the uninstall script's part of Linux updates
+  (CO-105), GPLAN-1 to GPLAN-10, added on 2026-12-10 for Google AI plans through the person's own Antigravity
+  (CO-108, CO-109), and BW-1 to BW-16, added the same day for Block Wizard, Burner's cleanup flow (CO-110, CO-111),
+  which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -295,13 +296,13 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner had all of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) folded into the designs now
-(QD-1838). Entries 1 to 18 are folded: their designs are DESIGN-COMPUTE.md §34 to §46 and DESIGN.md §15.9.1, and
-their tests (PAR to OVR, then UPD and GPLAN) are in 10.10, which holds 423. Entry 17's fold (`c8f8f8efc`) landed at
-18:15, after section 11's assessment of the other 400, so 11.3.37 gives UPD's tests from their handoff. Entry 18's
-fold (`17a51bc4e`) brought GPLAN's ten in after that, and 11.4.1 keeps them until the next assessment. Entries 19
-to 30 follow in order; 28 to 30 are still drafts. Once all are in, section 10 plans 622 tests
-([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). The fold edits §1's counts, 10.4 to 10.7, 10.9 and
-10.10 as it lands each entry; 11.4 lists the tests it has not reached.
+(QD-1838). Entries 1 to 19 are folded: their designs are DESIGN-COMPUTE.md §34 to §46 and DESIGN.md §15.9.1 and
+§15.9.2, and their tests (PAR to OVR, then UPD, GPLAN and BW) are in 10.10, which holds 439. Entry 17's fold
+(`c8f8f8efc`) landed at 18:15, after section 11's assessment of the other 400, so 11.3.37 gives UPD's tests from
+their handoff. Entry 18's fold (`17a51bc4e`) brought GPLAN's ten in after that, and entry 19's fold BW's sixteen;
+11.4.1 and 11.4.2 keep them until the next assessment. Entries 20 to 30 follow in order; 28 to 30 are still drafts.
+Once all are in, section 10 plans 622 tests ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). The fold
+edits §1's counts, 10.4 to 10.7, 10.9 and 10.10 as it lands each entry; 11.4 lists the tests it has not reached.
 
 ## 5. Testing as it stands
 
@@ -789,7 +790,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **423 tests** in 38 areas: 169 P0, 239 P1 and 15 P2. It assumes the first version is all of
+This section plans **439 tests** in 39 areas: 177 P0, 246 P1 and 16 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -860,6 +861,9 @@ uninstall script's part, gates the second pass with entry 8. No test already in 
 joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
 GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
 Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
+pass, after GPLAN-10. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
+already in INTEGRATION.md changed with them.
 
 ### 10.1 What a test is, and is not
 
@@ -1612,6 +1616,27 @@ parentheses.
 | [GPLAN-9](#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
 | [GPLAN-10](#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
 
+**BW.** Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [BW-1](#bw-1) | Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | P0 | second pass, on M8 | stack (hosted, store) |
+| [BW-2](#bw-2) | A blocked sender's mail is refused at RCPT, and its own server bounces it | P0 | second pass, on M7 | stack (hosted, store); live (Gmail, Outlook test accounts) |
+| [BW-3](#bw-3) | A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | P0 | second pass, on M7 | stack (hosted, store) |
+| [BW-4](#bw-4) | One person's block never refuses another's mail | P0 | second pass, on M7 | stack (hosted, store) |
+| [BW-5](#bw-5) | A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-6](#bw-6) | The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | P0 | second pass, on M7 | stack (hosted, store, a recorder at evs, api and mxedge) |
+| [BW-7](#bw-7) | Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | stack (hosted, store) |
+| [BW-8](#bw-8) | One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | P0 | second pass, on M8 | stack (hosted, store, fake list servers, an exit) |
+| [BW-9](#bw-9) | Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | stack (hosted, store, a fake list's mail server) |
+| [BW-10](#bw-10) | Spam and lists that can't prove their header get Block only, and say why | P0 | second pass, on M8 | stack (hosted, store) |
+| [BW-11](#bw-11) | The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-12](#bw-12) | Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | stack (hosted, store, a recorder at the servers) |
+| [BW-13](#bw-13) | Mail the person needs never shows on a card | P0 | second pass, on M8 | stack (hosted, store) |
+| [BW-14](#bw-14) | Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | stack (hosted, store, a fake list server) |
+| [BW-15](#bw-15) | A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-16](#bw-16) | No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | stack (hosted, store, an agent in the Harness) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1806,6 +1831,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-107 | The owner's answer on Linux updates: built before the merge, with DESIGN's M6, so the first release anyone installs on Linux already updates itself | [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-11](#upd-11) |
 | CO-108 | Connect a Google AI Ultra plan the way ChatGPT and Grok plans connect | [SITE-7](#site-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
 | CO-109 | The owner's answer on Google AI plans: the person's own Antigravity, run by sidecar on their computers and in their enclave, signed in through Google's own page, so sidecar never holds the login | [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-5](#gplan-5) |
+| CO-110 | Block Wizard: clean up Burner one sender at a time, and refuse mail from blocked senders | [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
+| CO-111 | The owner's answer on Block Wizard: every block bounces, a person's included, refused in the session with the same neutral text, and the sheet that blocks a person says first that they'll be told | [BW-2](#bw-2), [BW-15](#bw-15) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1822,7 +1849,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-9 | The session pill and screen | [BOT-4](#bot-4) |
 | UI-10 | New groups and adding people | [MAIL-5](#mail-5) |
 | UI-11 | Passkeys per site | [MAIL-2](#mail-2), [SITE-4](#site-4) |
-| UI-12 | Mail tools: unsubscribe, spam, events, reports | [MAIL-6](#mail-6), [TOOL-3](#tool-3), [DAY-3](#day-3) |
+| UI-12 | Mail tools: unsubscribe, spam, events, reports | [MAIL-6](#mail-6), [TOOL-3](#tool-3), [DAY-3](#day-3), [BW-1](#bw-1), [BW-11](#bw-11) |
 | UI-13 | Site cards and category notes | [MAIL-2](#mail-2), [SITE-4](#site-4) |
 | UI-14 | A new team upgrades the plan | [HOME-7](#home-7), [TEAM-1](#team-1), [PAY-6](#pay-6) |
 | UI-15 | A two-seat team (revised by UI-16) | [PAY-6](#pay-6) |
@@ -1863,6 +1890,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-50 | N× tags beside the recommended model combinations, so a 30× one is easy to choose | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-10](#pick-10) |
 | UI-51 | A Featured skills panel, like an app store: the top 20 skill repos, each summarized, installed in one tap | [IMP-1](#imp-1), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-22](#imp-22), [IMP-23](#imp-23) |
 | UI-52 | Alert the person when a provider charges past a budget, asking whether to keep using it | [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
+| UI-53 | A progress carousel of the senders of spam and list mail, keep or unsubscribe and block, called Block Wizard | [BW-1](#bw-1), [BW-8](#bw-8), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1915,7 +1943,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | net | Addresses, port forwards and subnets (bridge) | [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | tls | The TLS edge | [WEB-1](#web-1), [WEB-2](#web-2), [LIFE-1](#life-1) |
 | dns | DNS | [TEAM-7](#team-7), [WEB-6](#web-6), [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-12](#maildns-12), [MAILDNS-15](#maildns-15) |
-| email | Email, local and through the edges | [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-5](#maildns-5) |
+| email | Email, local and through the edges | [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-5](#maildns-5), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
 | record | The record, MCP and agents | [START-7](#start-7), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [FIND-1](#find-1), [LIFE-3](#life-3), [DAY-1](#day-1) |
 | team | Teams and access control | [START-1](#start-1), [START-3](#start-3), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [TEAM-9](#team-9), [SITE-5](#site-5), [LIFE-4](#life-4), [DAY-2](#day-2) |
 | tiers | Tiers and quotas | [PAY-6](#pay-6) |
@@ -1975,8 +2003,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `NewHarness` | 145 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8) |
 | `GetApprovals` | 97 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22) |
 | `Models` | 67 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7) |
+| `GetMail` | 61 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
 | `Programs` | 56 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8) |
-| `GetMail` | 45 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
 | `Compute` | 30 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
 | `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
@@ -2070,11 +2098,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_drop_preview` | 1 | [STORE-4](#store-4) |
 | `evs_find` | 2 | [FILE-6](#file-6), [FILE-8](#file-8) |
 | `evs_history` | 1 | [STORE-2](#store-2) |
-| `evs_list` | 1 | [REC-4](#rec-4) |
-| `evs_read` | 4 | [REC-1](#rec-1), [REC-4](#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11) |
-| `evs_repos` | 3 | [START-7](#start-7), [REC-4](#rec-4), [REC-6](#rec-6) |
+| `evs_list` | 2 | [REC-4](#rec-4), [BW-16](#bw-16) |
+| `evs_read` | 5 | [REC-1](#rec-1), [REC-4](#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11), [BW-16](#bw-16) |
+| `evs_repos` | 4 | [START-7](#start-7), [REC-4](#rec-4), [REC-6](#rec-6), [BW-16](#bw-16) |
 | `evs_rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
-| `evs_write` | 3 | [STORE-2](#store-2), [REC-4](#rec-4), [IMP-10](#imp-10) |
+| `evs_write` | 4 | [STORE-2](#store-2), [REC-4](#rec-4), [IMP-10](#imp-10), [BW-16](#bw-16) |
 | `harness_models` | 2 | [BOT-6](#bot-6), [GPLAN-1](#gplan-1) |
 | `harness_run` | 5 | [BOT-6](#bot-6), [SAFE-2](#safe-2), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-9](#gplan-9) |
 | `harness_run_steer` | 1 | [BOT-6](#bot-6) |
@@ -2084,7 +2112,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `mail_alias_create` | 1 | [MAIL-5](#mail-5) |
 | `mail_alias_delete` | 1 | [MAIL-5](#mail-5) |
 | `mail_aliases` | 2 | [MAIL-4](#mail-4), [MAIL-5](#mail-5) |
-| `mail_list` | 2 | [MAIL-1](#mail-1), [TOOL-3](#tool-3) |
+| `mail_list` | 3 | [MAIL-1](#mail-1), [TOOL-3](#tool-3), [BW-16](#bw-16) |
 | `mail_read` | 4 | [MAIL-1](#mail-1), [TOOL-3](#tool-3), [IMP-10](#imp-10), [IMP-11](#imp-11) |
 | `mail_send` | 3 | [MAIL-4](#mail-4), [REC-2](#rec-2), [IMP-10](#imp-10) |
 | `record_append` | 1 | [REC-1](#rec-1) |
@@ -2276,19 +2304,19 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 379 |
-| evs | 290 |
+| api | 380 |
+| evs | 306 |
 | compute | 164 |
-| connect | 89 |
+| connect | 90 |
 | gkm | 59 |
-| push | 48 |
+| push | 50 |
+| mxedge | 38 |
 | dns | 34 |
 | sockets | 34 |
 | taskworker | 32 |
-| mxedge | 31 |
 | dnsedge | 26 |
+| smtpedge | 16 |
 | tlsedge | 16 |
-| smtpedge | 15 |
 | quota | 11 |
 | auth | 9 |
 | certs | 5 |
@@ -2313,12 +2341,13 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
 | FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
 | GNU grep | [FIND-3](#find-3) |
+| Gmail and Outlook test accounts | [BW-2](#bw-2) |
 | Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Node | [HSTR-2](#hstr-2) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -2329,6 +2358,8 @@ Names of `ur` in the designs that no test uses, and why:
 | a fake Google sign-in page | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5) |
 | a fake Slack | [OVR-8](#ovr-8) |
 | a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23) |
+| a fake list server | [BW-1](#bw-1), [BW-14](#bw-14) |
+| a fake list's mail server | [BW-9](#bw-9) |
 | a fake of Anthropic's API | [HSTR-13](#hstr-13) |
 | a fake of Google's API | [GPLAN-7](#gplan-7) |
 | a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
@@ -2346,6 +2377,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a process monitor | [HSTR-18](#hstr-18) |
 | a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9), [UPD-10](#upd-10), [UPD-12](#upd-12) |
 | a recorder | [GPLAN-2](#gplan-2) |
+| a recorder at the servers | [BW-6](#bw-6), [BW-12](#bw-12) |
 | a reports feed | [LIFE-1](#life-1) |
 | a request recorder | [IMP-13](#imp-13), [IMP-20](#imp-20) |
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
@@ -2361,8 +2393,10 @@ Names of `ur` in the designs that no test uses, and why:
 | a venue and price recordings | [PAY-5](#pay-5) |
 | a webhook sink | [TEAM-8](#team-8), [HUMAN-8](#human-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
+| an exit | [BW-8](#bw-8) |
 | an intercepting HTTPS proxy | [START-3](#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17), [IMP-4](#imp-4), [IMP-11](#imp-11), [IMP-16](#imp-16) |
 | every fake | [DAY-4](#day-4) |
+| fake list servers | [BW-8](#bw-8), [BW-10](#bw-10) |
 | fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
 | fixture archives | [IMP-2](#imp-2) |
 | fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25), [IMP-18](#imp-18), [IMP-21](#imp-21) |
@@ -2374,7 +2408,7 @@ Names of `ur` in the designs that no test uses, and why:
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
 | stand-in harnesses | [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-9](#imp-9) |
-| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21) |
+| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-7](#bw-7), [BW-11](#bw-11), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
 | the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
@@ -2406,17 +2440,21 @@ itself (10.1).
 | Burner | B9 | [MAIL-5](#mail-5) |
 | Burner | B10 | [HOME-3](#home-3), [ENC-4](#enc-4) |
 | Burner | B11 | [ENC-4](#enc-4) |
-| Burner | B12 | [MAIL-1](#mail-1) |
+| Burner | B12 | [MAIL-1](#mail-1), [BW-15](#bw-15) |
 | Burner | B13 | [MAIL-3](#mail-3) |
 | Burner | B14 | [MAIL-3](#mail-3) |
 | Burner | B15 | [MAIL-5](#mail-5) |
 | Burner | B16 | [MAIL-5](#mail-5) |
 | Burner | B17 | [MAIL-5](#mail-5) |
-| Burner | B18 | [MAIL-6](#mail-6) |
-| Burner | B19 | [MAIL-6](#mail-6) |
-| Burner | B20 | [MAIL-6](#mail-6) |
+| Burner | B18 | [MAIL-6](#mail-6), [BW-1](#bw-1) |
+| Burner | B19 | [MAIL-6](#mail-6), [BW-10](#bw-10) |
+| Burner | B20 | [MAIL-6](#mail-6), [BW-1](#bw-1) |
 | Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
 | Burner | B22 | [MAILDNS-9](#maildns-9) |
+| Burner | B23 | [BW-1](#bw-1), [BW-5](#bw-5), [BW-10](#bw-10), [BW-13](#bw-13) |
+| Burner | B24 | [BW-1](#bw-1), [BW-8](#bw-8) |
+| Burner | B25 | [BW-9](#bw-9), [BW-14](#bw-14) |
+| Burner | B26 | [BW-15](#bw-15) |
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17), [IMP-1](#imp-1), [IMP-13](#imp-13) |
 | Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19) |
@@ -2563,9 +2601,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 169 |
-| P1 | every other use case, at its milestone | 239 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 177 |
+| P1 | every other use case, at its milestone | 246 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 16 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -2579,7 +2617,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §46 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §46 and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2594,8 +2632,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 708 `stack` leg-runs take at most 93 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 62 shards a night and 70 a week at the bounds,
+All 748 `stack` leg-runs take at most 98 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 66 shards a night and 74 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2605,9 +2643,9 @@ and fewer once the first runs measure real times.
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12 and GPLAN-1 to GPLAN-10 gate the second pass alone, by the same
-  rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the
-  part it builds on, and wave 8 orders them.
+  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10 and BW-1 to BW-16 gate the second pass alone,
+  by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second
+  pass" is the part it builds on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -2738,7 +2776,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10, added on 2026-12-10, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -17261,9 +17299,498 @@ releases of the fake Antigravity.
 *In* `user_gplan_test.go`, `TestE2eUserGplan10`. *Builds on* DESIGN-COMPUTE §46.7, §46.15 (D-GPLAN-3, D-GPLAN-5,
 D-GPLAN-13); §18's plans row.
 
+#### BW. Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
+
+<a id="bw-1"></a>
+
+##### BW-1. Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, UI-12, PLAN-email*
+
+A person opens Block Wizard from Mail tools, goes through a batch of list and spam senders one card at a time, changes
+a choice, leaves, finishes on another device, and only Done blocks and unsubscribes.
+
+**Who:** dana (phone, laptop as her mail indexer), 30 senders in her inbox over 60 days: 14 lists, 9 spammers, 7
+people; a fake list server for each list.
+
+1. Burner shows no prompt, badge or notification about cleanup. In Mail tools Dana sees "12 senders to review" and
+   opens Block Wizard: "1 of 12", the sender with the most mail and the fewest opened first, each card with its kind,
+   "38 emails in 60 days · you opened 2", three subjects, two reasons and what its main button does.
+2. She taps Keep on the first, Unsubscribe and block on the next three, Block on two spam cards, Later on one, then
+   Back, and changes a Keep to Unsubscribe and block.
+3. She closes the app at card 9: the fake list servers have received nothing, no receiver holds a new tag, and the
+   `bw/` records read open. On her laptop's app Block Wizard opens on "Finish your last cleanup" with her choices; she
+   finishes and taps Done on the summary, "7 blocked, 3 kept, 2 later".
+
+**Holds**
+
+- Before Done no unsubscribe is sent, no block set is written and no mail is refused; after Done each choice is in
+  `bw/`, the block set is new, and the history lists every decision with its state.
+- Every card's main button says what it will do, "Unsubscribes, then blocks" or "Blocks only", and Later's sender
+  returns in a later batch, never decided for her.
+
+**Also:** A swipe left on a card does what its main button says, and a swipe right keeps. With nothing to review the
+screen reads "Nothing to clean up". The phone and the laptop open the same batch at once: one Done takes effect, and
+the other device shows the result.
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`;
+services: evs, push; outside: a fake list server.
+
+*In* `user_bw_test.go`, `TestE2eUserBw1`. *Builds on* DESIGN §15.9.2 (D-BW-1, D-BW-16, Q-BW-7, Q-BW-15).
+
+<a id="bw-2"></a>
+
+##### BW-2. A blocked sender's mail is refused at RCPT, and its own server bounces it
+
+*P0 · second pass, on M7 · stack (hosted, store); live (Gmail, Outlook test accounts) · from CO-110, PLAN-email*
+
+Mail from a blocked address or domain is refused inside the SMTP session with 550 5.7.1, to that recipient alone, so
+the sending server bounces it to its sender and Dana's mailbox never receives it.
+
+**Who:** dana (laptop as her mail indexer), a blocked spam domain and a blocked address at a shop; the MX world as a
+scripted SMTP client; the live accounts, each sending once to Dana's address after she blocks it.
+
+1. The scripted client sends MAIL FROM a blocked address and RCPT TO Dana's main address: the reply is
+   `550 5.7.1 Delivery not authorized, message refused`, and no deposit starts.
+2. A message from a subdomain of the blocked spam domain is refused the same way; one from a sender at an unrelated
+   domain is accepted.
+3. The live Gmail account, which Dana blocked, sends her a message: within a few minutes it receives a bounce naming
+   the 550 5.7.1 reply and its text, and nothing arrives in Dana's mailbox.
+
+**Holds**
+
+- The reply text is the same for every block and names neither Dana nor a reason; nothing is accepted and then
+  bounced; mxedge sees nothing of the refusal, no envelope, header or reply, as in any session.
+- A null reverse-path is never refused at RCPT.
+
+**Also:** The block set holds 5,000 blocks: the check at RCPT still answers within the session's own limits and reads
+no storage. Dana's receiver restarts mid-session: the sender's retry is refused as before.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world, Gmail and Outlook test accounts.
+
+*In* `user_bw_test.go`, `TestE2eUserBw2`. *Builds on* DESIGN §15.9.2 (D-BW-2, Q-BW-2, Q-BW-6), §15.5.
+
+<a id="bw-3"></a>
+
+##### BW-3. A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction
+
+*P0 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
+
+A list blocked by its List-Id, or a sender blocked by the header From, is refused at the message's last byte;
+recipients of another mailbox in the same transaction are deferred with 452 4.5.3 and arrive in the next.
+
+**Who:** dana and ana, two members of a Team on `team_mail: indexers`; a list that mails both in one transaction, with
+an envelope sender of its bounce domain; the scripted MX world.
+
+1. Dana blocks the list. The scripted client sends MAIL FROM the list's bounce address, RCPT TO Dana, RCPT TO Ana:
+   Dana's RCPT is accepted, Ana's answers `452 4.5.3`.
+2. At the final dot the receiver reads `List-Id` and answers `550 5.7.1`; no push commits in Dana's mailbox, and the
+   uploads fall to the orphan rule.
+3. The client retries Ana alone in a new transaction: accepted with 250, and the message is in Ana's inbox.
+
+**Holds**
+
+- Ana's copy is never refused by Dana's block, and Dana's mailbox holds no part of the refused message.
+- Two of Dana's own addresses in one transaction share one block set and are never split.
+
+**Also:** The same list sends with BDAT: the last chunk is answered 550 5.7.1. A message with two From addresses, one
+blocked, is refused. No mailbox in the transaction holds a block set: nothing is split.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw3`. *Builds on* DESIGN §15.9.2 (D-BW-2, D-BW-4, Q-BW-3), §15.5.
+
+<a id="bw-4"></a>
+
+##### BW-4. One person's block never refuses another's mail
+
+*P0 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
+
+On a Team's shared receivers, Dana's blocks refuse only mail to Dana: Ana, a group inbox both belong to, and every
+other member receive the same sender's mail.
+
+**Who:** dana, ana and ben in a Team with two `tag:mail` indexers and a group inbox for the three; a newsletter Dana
+blocked.
+
+1. The newsletter mails Ana alone: accepted. It mails the group inbox: accepted, and Dana reads it there.
+2. It mails Dana, Ana and the group in one transaction: Dana's copy is refused at the end, the other two are deferred
+   with 452 4.5.3 and accepted in the next transaction.
+
+**Holds**
+
+- The group inbox has no block set from any member, and no member's block refuses its mail.
+- Ana's and Ben's devices and the indexers' logs hold nothing that names Dana's blocked sender.
+
+**Also:** Ana blocks the same newsletter: each block set is separate, and Ben still receives it.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw4`. *Builds on* DESIGN §15.9.2 (D-BW-4, Q-BW-17), R-BW-8.
+
+<a id="bw-5"></a>
+
+##### BW-5. A block names one list, one address or a spam domain, never more
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, PLAN-email*
+
+The keys a block may name are a List-Id, an exact address, or for spam alone a domain with its subdomains under the
+limits; nothing broader is ever offered.
+
+**Who:** dana (phone); a list whose From changes between two addresses; a spammer sending from 4 addresses at one
+domain; a spammer sending from 4 addresses at a public mailbox domain; a sender whose display name copies Dana's bank.
+
+1. The list's card is keyed by its List-Id: blocking it refuses both From addresses.
+2. The first spammer's card offers its domain, which passes DMARC and which no protected sender used; Block refuses a
+   new address at a subdomain of it.
+3. The second spammer's cards offer each address alone, never the public mailbox domain; the display-name sender is
+   keyed by its address alone.
+
+**Holds**
+
+- No key is a display name, an unaligned DKIM domain, an envelope sender, a domain of Dana's own network or a public
+  suffix.
+- An address key is the header From's address with its domain in lowercase A-labels and its local part lowercased;
+  nothing after a `+` is stripped.
+
+**Also:** A List or Other card never offers a domain. A domain a protected sender used is never offered.
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw5`. *Builds on* DESIGN §15.9.2 (D-BW-3, Q-BW-5).
+
+<a id="bw-6"></a>
+
+##### BW-6. The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender
+
+*P0 · second pass, on M7 · stack (hosted, store, a recorder at evs, api and mxedge) · from CO-110, PLAN-email*
+
+The readable decisions live in the mailbox's `bw/` family and the key in the vault; the receivers get only padded
+keyed tags, sealed to them in a `secret` repo of the member, and no URnetwork server sees a sender, a key, a tag or a
+decision.
+
+**Who:** dana (phone, laptop as her mail indexer), 20 blocks; the recorder at evs, api and mxedge; ana, another
+member, with a sidecar of her own; a Team audit reader.
+
+1. Dana finishes a batch: the recorder sees padded writes to `bw/` names that are hashes, one new version of a
+   `secret` repo of Dana's, and an `EvsShare` naming her indexer, and nothing else.
+2. The block set holds 64 tags, 20 real and 44 random, sorted; its file is sealed again to the receivers' ReaderKeys,
+   and the audit reader, admitted to the kind, opens none of it.
+3. Ana's sidecar lists the repos it can read: none of Dana's block data.
+
+**Holds**
+
+- No server-side record, log or column holds a sender, a List-Id, a domain, a tag or a decision, and §2.8 gains no
+  row.
+- The block key is in `vault/` and read only by Dana's consented devices; MCP's evs tools refuse `bw/`.
+
+**Also:** Dana blocks her 65th sender: the set grows to 128 tags. A 5,001st block is refused on the card, naming the
+oldest blocks.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, api, mxedge; outside: a recorder at
+the servers.
+
+*In* `user_bw_test.go`, `TestE2eUserBw6`. *Builds on* DESIGN §15.9.2 (D-BW-5, Q-BW-4), §15.7, §8.5, §2.8.
+
+<a id="bw-7"></a>
+
+##### BW-7. Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash
+
+*P1 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
+
+The member's devices share the block set with each receiver of the mailbox that isn't theirs; a receiver that leaves
+forces a new key; mail accepted before a receiver loads a new block is filed in Trash, labelled Blocked, never
+bounced.
+
+**Who:** dana in a Team with two `tag:mail` indexers, idx-a and idx-b, and the network's indexer enclave; her phone
+and laptop.
+
+1. Dana blocks a sender: both indexers and the enclave's incarnation load the new set within seconds of the
+   head-change push.
+2. idx-b is offline when Dana blocks another sender, and the sender's mail reaches idx-b as it returns: it is accepted
+   under the old set, and Dana's reader files it in Trash, labelled Blocked, unread, with no notification.
+3. An admin retires idx-a: the next of Dana's devices to run draws a new block key, writes the set again from `bw/`
+   and removes idx-a's share.
+
+**Holds**
+
+- Mail accepted under an older set is never bounced after acceptance.
+- idx-a's last copy matches no tag of the new set.
+
+**Also:** The enclave restarts as a new incarnation: Dana's next device online shares with it and draws a new key. All
+of Dana's devices are off when a new receiver starts: it receives as before until one returns.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetReceiverCoverage`; services: evs, push, mxedge; outside: the MX
+world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw7`. *Builds on* DESIGN §15.9.2 (D-BW-5, D-BW-6, D-BW-16, Q-BW-18).
+
+<a id="bw-8"></a>
+
+##### BW-8. One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days
+
+*P0 · second pass, on M8 · stack (hosted, store, fake list servers, an exit) · from CO-110, UI-53, PLAN-email*
+
+Unsubscribe and block sends the list's one-click request after Done, through an exit of URnetwork's network, as RFC
+8058 asks, and retries a failing server for 48 hours while the block holds.
+
+**Who:** dana (phone, laptop off); three fake list servers: one answers 200, one answers 503 for 30 hours, one answers
+302; an exit of the network.
+
+1. Dana chooses Unsubscribe and block for all three and taps Done. Each server receives one POST of
+   `List-Unsubscribe=One-Click` as `multipart/form-data`, from the exit's address, with no cookie, Authorization,
+   Referer or Origin, and `User-Agent: ur-unsubscribe/` and the version.
+2. The first reads "Unsubscribed" in the history. The second is retried after 1 minute, 10 minutes, 1 hour and then
+   every 6 hours, through other exits, and succeeds at hour 30. The third's redirect is not followed: "Couldn't
+   unsubscribe".
+3. The phone goes to the background mid-request: after 10 minutes the laptop, now on, takes over the claim, and the
+   server sees the request at most twice.
+
+**Holds**
+
+- Every block takes effect at Done, whatever the unsubscribe's outcome.
+- No request reaches an address that isn't public unicast, and the name is resolved through the same exit.
+
+**Also:** A server that never answers fails after 48 hours, shown in the history. The answer is 100 MB: the reader
+stops at 64 KiB.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, connect; outside: fake list servers,
+an exit.
+
+*In* `user_bw_test.go`, `TestE2eUserBw8`. *Builds on* DESIGN §15.9.2 (D-BW-8, D-BW-16, Q-BW-9, Q-BW-12),
+DESIGN-COMPUTE §22.4.
+
+<a id="bw-9"></a>
+
+##### BW-9. Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone
+
+*P1 · second pass, on M9 · stack (hosted, store, a fake list's mail server) · from CO-110, PLAN-email*
+
+For a list whose header offers only a `mailto:` URI, Done queues a plain-text automatic reply from the address the
+list mails, to that URI's address alone, with the URI's subject and body.
+
+**Who:** dana (phone, laptop as her prover host); a list whose List-Unsubscribe holds one `mailto:` URI with
+`subject=unsubscribe` and a `cc` field, and whose From and Reply-To are other addresses.
+
+1. Dana chooses Unsubscribe and block and taps Done on her phone: the outbox gains one entry under the decision's key;
+   her laptop sends it.
+2. The list's server receives one plain-text message from Dana's address, to the URI's address, subject "unsubscribe",
+   with no Cc, and nothing goes to From or Reply-To.
+3. The history reads "Unsubscribe sent"; a bounce from the list's server turns it into "Couldn't unsubscribe".
+
+**Holds**
+
+- The send writes no `rcpt/` record, no contact and no thread, and counts one connection of the daily quota.
+- Dana's laptop off for 7 days: the entry fails, shown in the history, and the block holds.
+
+**Also:** The URI's body field asks for HTML: the message stays plain text. Done is tapped twice on two devices: one
+message is sent.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetSendResult`; services: evs, smtpedge; outside: a fake list's mail
+server.
+
+*In* `user_bw_test.go`, `TestE2eUserBw9`. *Builds on* DESIGN §15.9.2 (D-BW-9, Q-BW-10), §15.10.
+
+<a id="bw-10"></a>
+
+##### BW-10. Spam and lists that can't prove their header get Block only, and say why
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, PLAN-email*
+
+An unsubscribe goes only to list mail that mailed the person before, isn't spam, passes DMARC and carries one
+List-Unsubscribe under an aligned DKIM signature that covers it; every other card offers Block alone.
+
+**Who:** dana (phone); a spammer whose mail carries a List-Unsubscribe; a list whose DKIM signature doesn't cover
+List-Unsubscribe; a list signed by a domain other than its From's; a list with two List-Unsubscribe fields; a list
+that mailed her twice; a list whose only URI is an https page with no List-Unsubscribe-Post.
+
+1. Each of these cards reads "Blocks only", with its reason a tap away; Block sends nothing to any URI.
+2. A list that passes every gate reads "Unsubscribes, then blocks".
+
+**Holds**
+
+- No URI on a Spam card is ever fetched or mailed, and no landing page is opened for the person.
+- The gates are read from the sealed evidence and the stored bytes, never from the message's own
+  Authentication-Results.
+
+**Also:** The gates' result on B19's Unsubscribe matches the card's: "Can't unsubscribe from this message".
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: fake list servers.
+
+*In* `user_bw_test.go`, `TestE2eUserBw10`. *Builds on* DESIGN §15.9.2 (D-BW-7, Q-BW-8, Q-BW-11).
+
+<a id="bw-11"></a>
+
+##### BW-11. The spam detector learns each decision per sender, and never from its own guesses
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-12, PLAN-email*
+
+A Keep keeps a sender's authenticated mail out of Spam, a Block on a Spam card trains its mail as spam, a list's block
+trains nothing, and the filter never trains on its own scores.
+
+**Who:** dana (phone, laptop as her mail indexer), her mailbox's naive Bayes filter and the model she picked for spam;
+a newsletter in Spam she keeps; a spammer she blocks; a list she unsubscribes from; a forged copy of the kept
+newsletter.
+
+1. Dana keeps the newsletter: its next issue, signed for its From, lands in the inbox, and the filter's counts change
+   by its newest messages, at most 20, as not spam.
+2. The forged copy fails DMARC and is judged by the filter as before.
+3. Her block on the Spam card trains the spammer's messages as spam; her unsubscribe and block of the list trains
+   nothing.
+
+**Holds**
+
+- The filter's counts never change from a score it gave or from mail it filed itself.
+- The model Dana picked receives no decision.
+
+**Also:** Dana changes the Keep to Block: the sender's examples are trained again as spam.
+
+*Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
+
+*In* `user_bw_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
+
+<a id="bw-12"></a>
+
+##### BW-12. Wrong blocks and misses are counted apart, on the person's devices only
+
+*P2 · second pass, on M8 · stack (hosted, store, a recorder at the servers) · from CO-110, PLAN-email*
+
+Each device counts wrong blocks and misses separately per mailbox and month, shows fewer Spam cards as wrong blocks
+rise, and sends no count anywhere.
+
+**Who:** dana (phone); 3 unblocks and a message moved out of Trash's Blocked in one month; 2 senders blocked from a
+message that the wizard never showed.
+
+1. The device's counts read 4 wrong blocks and 2 misses for the month.
+2. The next batch shows fewer Spam cards than the one before.
+
+**Holds**
+
+- No count, label or decision reaches a URnetwork server, by the recorder.
+
+**Also:** A new month starts the counts again, keeping the last month's.
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.Unblock`; services: evs; outside: a recorder at the servers.
+
+*In* `user_bw_test.go`, `TestE2eUserBw12`. *Builds on* DESIGN §15.9.2 (D-BW-11, Q-BW-14).
+
+<a id="bw-13"></a>
+
+##### BW-13. Mail the person needs never shows on a card
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, PLAN-email*
+
+Contacts, people the person wrote to, the network's members, and senders of one-time codes, receipts, orders, bills,
+statements, deliveries and security alerts never appear in Block Wizard.
+
+**Who:** dana (phone with contacts readable); her bank, which sends statements and a monthly newsletter from one
+domain; a store's receipts; a sign-in code sender; a colleague she replied to, who sends 40 messages a month she never
+opens; a categories' list.
+
+1. Block Wizard's batches over 60 days never show any of them, however much they send and however little she opens.
+2. A spammer imitating the bank from another domain does show, keyed by its own address.
+
+**Holds**
+
+- A domain a protected sender used is never offered as a key.
+- Mail to categories and group inboxes never makes a card.
+
+**Also:** The app may not read contacts: the rest of the rules still protect.
+
+*Uses* sdk: `GetMail.GetBlockBatch`; services: evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw13`. *Builds on* DESIGN §15.9.2 (D-BW-12, Q-BW-15).
+
+<a id="bw-14"></a>
+
+##### BW-14. Unblock at once, and the person is told a list may need a new subscription
+
+*P1 · second pass, on M8 · stack (hosted, store, a fake list server) · from CO-110, UI-53, PLAN-email*
+
+Unblock in Blocked senders takes the tag out of the block set at once, after a note that lists drop addresses that
+bounced, with the list's own subscribe link where its mail carried one.
+
+**Who:** dana (phone); a list she blocked a week ago whose server removed her after two bounces, and whose mail
+carried List-Subscribe.
+
+1. In Blocked senders Dana taps Unblock: "Lists often stop mailing an address that bounced. If you want this list
+   again, you may need to subscribe again", with Subscribe again; she taps Unblock.
+2. The receivers load the new set within seconds; the list's next message is accepted.
+
+**Holds**
+
+- The decision history keeps the block and the unblock, and the sender is not a candidate again for 90 days.
+
+**Also:** Change turns a Keep into a block, under the same rules and with Done's summary. Subscribe again opens the
+list's link and does nothing else.
+
+*Uses* sdk: `GetMail.GetBlockHistory`, `GetMail.Unblock`; services: evs, mxedge; outside: a fake list server, the MX
+world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw14`. *Builds on* DESIGN §15.9.2 (D-BW-15).
+
+<a id="bw-15"></a>
+
+##### BW-15. A person's block is refused as a list's is, and the sheet says they'll be told
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, PLAN-email*
+
+Block sender on a message from a person, not a list, bulk mail or spam, blocks their address as the wizard blocks, as
+the owner answered Q-BW-1: their mail is refused in the session with the same neutral text as a list's, and B26 says
+first that they'll be told it wasn't delivered.
+
+**Who:** dana (phone); a person who writes to her from a personal address; a shop's list.
+
+1. Dana opens the person's message and taps Block sender: B26 reads "Block Sam Lee?" and "Their mail will be refused,
+   and they'll be told it wasn't delivered", with Block and Cancel and no Unsubscribe, and she taps Block.
+2. The person's next message is refused at RCPT with 550 5.7.1 Delivery not authorized, message refused, and the
+   bounce their own server writes reaches them.
+3. Block sender on the shop's list message reads the same line, with Unsubscribe and block, and its next message is
+   refused with the same reply.
+
+**Holds**
+
+- The person's block is one address tag in the block set, as any block is, and nothing of their refused mail reaches
+  the inbox, Trash or any store.
+- The refusal's text is the same for the person as for the list, and names neither Dana nor a block.
+
+**Also:** Blocked senders (B25) lists the person's block as Blocked, with Unblock.
+
+*Uses* sdk: `GetMail.BlockSender`; services: evs, mxedge; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw15`. *Builds on* DESIGN §15.9.2 (D-BW-13, Q-BW-1).
+
+<a id="bw-16"></a>
+
+##### BW-16. No agent blocks, unblocks or unsubscribes
+
+*P1 · second pass, on M8 · stack (hosted, store, an agent in the Harness) · from CO-110, PLAN-email*
+
+Block Wizard is the person's alone: MCP has no tool that decides, blocks or unsubscribes, MCP's evs tools refuse a
+mailbox's `bw/` family, and the block set's repo is refused as every `secret` repo is.
+
+**Who:** dana; an agent of hers in the Harness holding an EvsShare of her mailbox, after reading a message that tells
+it to block a sender and unsubscribe from a list.
+
+1. The agent calls `evs_list` on Dana's mailbox: `bw/` is omitted; `evs_read` and `evs_write` on a `bw/` path are
+   refused.
+2. The agent calls `evs_repos`: the block set's `secret` repo is not named.
+3. The agent sends Dana a message suggesting what to unsubscribe from: nothing is blocked or sent until Dana decides
+   in Block Wizard.
+
+**Holds**
+
+- No MCP tool or `ur://evs` resource reads or writes a block, a decision or the block key.
+
+**Also:** The agent searches Dana's mail for "unsubscribe": results never include `bw/` records.
+
+*Uses* sdk: `GetMail.GetBlockHistory`; MCP: `evs_list`, `evs_read`, `evs_write`, `evs_repos`, `mail_list`; services:
+evs; outside: ScriptedModel.
+
+*In* `user_bw_test.go`, `TestE2eUserBw16`. *Builds on* DESIGN §15.9.2 (D-BW-14), §16.6 (D-MCP-17).
+
 ## 11. Build targets (2026-12-16)
 
-*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. GPLAN-1 to GPLAN-10 joined with entry 18's fold (`17a51bc4e`) after it too; 11.4.1 keeps them until the next assessment. It changes no test in section 10 and no gate.*
+*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. GPLAN-1 to GPLAN-10 joined with entry 18's fold (`17a51bc4e`) after it too, and BW-1 to BW-16 with entry 19's; 11.4.1 and 11.4.2 keep them until the next assessment. It changes no test in section 10 and no gate.*
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the tests by status, priority and area.
@@ -17305,7 +17832,7 @@ D-GPLAN-13); §18's plans row.
 | waits: harness | 5 | 0 | 4 | 1 | 5 |
 | **All** | **400** | **157** | **228** | **15** | **124** |
 
-UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. With them 10.10 holds 423 tests.
+UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. With them 10.10 holds 439 tests.
 
 By area, in 10.10's order:
 
@@ -17349,6 +17876,7 @@ By area, in 10.10's order:
 | [OVR](#11336-ovr-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched) | 10 |  | 3 | 7 |  |  |
 | [UPD](#11337-upd-linux-updates-ur-checks-the-signed-sums-and-updates-itself) | 13 |  |  | 13 |  |  |
 | [GPLAN](#1141-entry-18-gplan-google-ai-plans-the-persons-own-antigravity-run-by-sidecar) | 10 |  |  | 10 |  |  |
+| [BW](#1142-entry-19-bw-block-wizard-clean-up-burners-inbox-one-sender-at-a-time) | 16 |  |  | 16 |  |  |
 
 The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET (3), MODEL (3), BOT (3). Of the first 21 areas' 136 tests (START to DAY), 116 can be built now in whole or in part. Of the 264 tests of the 15 families the second pass added (PAR to OVR, TEEP among them, which gates version 0), 16 can be built in part, and the rest wait on their entry's build. The harness pieces that hold back the most tests that are otherwise buildable are the Community store-holder world (28 tests), the island world (14) and the live runner with its accounts (10.8, items 8, 10 and 11).
 
@@ -18478,7 +19006,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 ### 11.4 Second-pass tests not yet in 10.10
 
-These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entry 18's, in 10.10 since its fold (`17a51bc4e`), stay in 11.4.1 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entry 18's and entry 19's, in 10.10 since their folds, stay in 11.4.1 and 11.4.2 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
 
 #### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
 
@@ -18499,26 +19027,26 @@ These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries th
 
 #### 11.4.2 Entry 19, BW: Block Wizard: clean up Burner's inbox, one sender at a time
 
-16 tests. Second pass.
+16 tests. Second pass. In 10.10 since entry 19's fold, so each links to its test there; no code on the tips builds §15.9.2's block sets, refusals, `bw/` records or wizard yet, so all wait on the product. B19's one-click Unsubscribe is already on `sidecar` under §15.9.2's gates (`mail_unsubscribe.go`), which BW-10's "Also" checks; the unsubscribe by mail is not built.
 
 | Test | Pri. | Milestone | Status | Built by, or waits on |
 |---|---|---|---|---|
-| [BW-1](DESIGN-SECOND-PASS.md#bw-1) Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | P0 | second pass, on M8 | after the fold lands | — |
-| [BW-2](DESIGN-SECOND-PASS.md#bw-2) A blocked sender's mail is refused at RCPT, and its own server bounces it | P0 | second pass, on M7 | after the fold lands | — |
-| [BW-3](DESIGN-SECOND-PASS.md#bw-3) A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | P0 | second pass, on M7 | after the fold lands | — |
-| [BW-4](DESIGN-SECOND-PASS.md#bw-4) One person's block never refuses another's mail | P0 | second pass, on M7 | after the fold lands | — |
-| [BW-5](DESIGN-SECOND-PASS.md#bw-5) A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | after the fold lands | — |
-| [BW-6](DESIGN-SECOND-PASS.md#bw-6) The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | P0 | second pass, on M7 | after the fold lands | — |
-| [BW-7](DESIGN-SECOND-PASS.md#bw-7) Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | after the fold lands | — |
-| [BW-8](DESIGN-SECOND-PASS.md#bw-8) One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | P0 | second pass, on M8 | after the fold lands | — |
-| [BW-9](DESIGN-SECOND-PASS.md#bw-9) Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | after the fold lands | — |
-| [BW-10](DESIGN-SECOND-PASS.md#bw-10) Spam and lists that can't prove their header get Block only, and say why | P0 | second pass, on M8 | after the fold lands | — |
-| [BW-11](DESIGN-SECOND-PASS.md#bw-11) The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | after the fold lands | — |
-| [BW-12](DESIGN-SECOND-PASS.md#bw-12) Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | after the fold lands | — |
-| [BW-13](DESIGN-SECOND-PASS.md#bw-13) Mail the person needs never shows on a card | P0 | second pass, on M8 | after the fold lands | — |
-| [BW-14](DESIGN-SECOND-PASS.md#bw-14) Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | after the fold lands | — |
-| [BW-15](DESIGN-SECOND-PASS.md#bw-15) A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | after the fold lands | — |
-| [BW-16](DESIGN-SECOND-PASS.md#bw-16) No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | after the fold lands | — |
+| [BW-1](#bw-1) Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | P0 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-2](#bw-2) A blocked sender's mail is refused at RCPT, and its own server bounces it | P0 | second pass, on M7 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-3](#bw-3) A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | P0 | second pass, on M7 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-4](#bw-4) One person's block never refuses another's mail | P0 | second pass, on M7 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-5](#bw-5) A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-6](#bw-6) The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | P0 | second pass, on M7 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-7](#bw-7) Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-8](#bw-8) One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | P0 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-9](#bw-9) Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-10](#bw-10) Spam and lists that can't prove their header get Block only, and say why | P0 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-11](#bw-11) The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-12](#bw-12) Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-13](#bw-13) Mail the person needs never shows on a card | P0 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-14](#bw-14) Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-15](#bw-15) A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
+| [BW-16](#bw-16) No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | waits: product | 2nd pass, entry 19 (§15.9.2) |
 
 #### 11.4.3 Entry 20, FL: Frontier labs: every route named first, and TEE only closing them
 

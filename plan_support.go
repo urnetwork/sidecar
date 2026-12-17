@@ -29,10 +29,42 @@ func init() {
 	registerComputeComponent(planComponentName, newSidecarPlans, nil)
 }
 
-// The plans component on one Sidecar: its support log and the report its plan sources share.
+// The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
+// at first use, since the connection store it reads may construct after this component.
 type sidecarPlans struct {
 	supportLog SupportLogWriter
 	report     *planDefinitionsReport
+
+	storeLock sync.Mutex
+	store     *PlanStore
+}
+
+// The Sidecar's plan store (plan_store.go), made once over its connection store and plan definitions, with the
+// Sidecar's own word on whether it is an enclave read at each use.
+func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	if self.store != nil {
+		return self.store, nil
+	}
+	connections, err := sidecar.ConnectionStore()
+	if err != nil {
+		return nil, err
+	}
+	definitions, err := sidecar.PlanDefinitionSource()
+	if err != nil {
+		return nil, err
+	}
+	store, err := newPlanStore(&planStoreArgs{
+		Connections: connections,
+		Definitions: definitions,
+		Enclave:     func() bool { return webSearchSidecarEnclave(sidecar) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	self.store = store
+	return store, nil
 }
 
 // The Sidecar's plans component, writing to its support log, or to none where it keeps none.

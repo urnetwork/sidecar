@@ -21,8 +21,11 @@
 // SidecarCloudRevokeEffects; cloud-share-revoke landed the engine half alone); the IAM's refusals of another provider,
 // trust anchor or role, and of any other IAM, firewall or security-group change, and §11.3's named fallbacks, which
 // FakeCloud does not model (the AWS adapter's own tests hold them against FakeAws's IAM, cloud_fake_aws_iam.go); the
-// sign-in exchanges themselves, the GCP adapter's (T66) and AWS's quick-create link (T67); the apps' screens; and T3
-// (STORAGE-814 T75).
+// sign-in exchanges themselves, the GCP adapter's (T66) and AWS's quick-create link (T67); and the apps' screens.
+//
+// T3 (STORAGE-814 T75, QD-1880) runs this builder in server's sidecart3 (TestFs144OnT3), the device and the VM Sidecars
+// of the Net's sidecar tier on server's api and exchange. FI-35's end scan there reads what the Net captured, not
+// server's own stores, which a T3 row's Net does not capture.
 
 package fault
 
@@ -38,7 +41,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-var Fs144 = Register("FS-144", "", []Tier{TierT2}, Fs144KeptCredential)
+var Fs144 = Register("FS-144", "", []Tier{TierT2, TierT3}, Fs144KeptCredential)
 
 // The code a cloud refusal carries.
 func fsCloudCode(err error) string {

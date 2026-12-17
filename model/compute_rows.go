@@ -36,6 +36,10 @@ type ComputeAccount struct {
 	// as a decimal string.
 	Version    int64
 	UpdateTime time.Time
+	// A year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140): a purchase, a plan's grant
+	// or a pay-as-you-go block moves it, never back; nil before any. The date in force is the later of it and the
+	// terms' floor (ComputeLedgerSettings.CreditExpireTimeOf).
+	CreditExpireTime *time.Time
 }
 
 // compute_lot: one credit and what is left of it (§9.4).

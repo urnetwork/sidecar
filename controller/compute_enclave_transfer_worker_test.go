@@ -151,7 +151,7 @@ func (self *testTransferBookingStore) query(rows map[operator.Id][]any, query st
 		row := self.accounts[network]
 		row[0], row[1] = row[0].(int64)+1, row[1].(int64)-args[1].(int64)
 		day := args[3].(string)
-		result.values = append(result.values, []any{network, row[1], row[3], row[2], &day, (*int64)(nil), row[0], args[2]})
+		result.values = append(result.values, []any{network, row[1], row[3], row[2], &day, (*int64)(nil), row[0], args[2], (*time.Time)(nil)})
 	case strings.Contains(query, "FROM compute_lot"), strings.Contains(query, "FROM compute_charge_lot"):
 		// Empty synthetic lots and prior draws make the account entries deterministic.
 	default:

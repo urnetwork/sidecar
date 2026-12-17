@@ -43,6 +43,11 @@
 //	                          (kind 2, §48.11), one storage row a network by compute_reserve_storage (compute-4)
 //	compute_paygo             a network's pay as you go (§48.9; compute-6)
 //
+// Then entry 23's 2026-12-16 amendment (§48.7, D-TIER-39, CO-140; tier-credit-expiry), a step after compute_paygo:
+//
+//	credit_expire_time        compute_account's date, a year after the last credit added, when its free balance
+//	                          lapses (DESIGN-COMPUTE fold item 10's §9.4 line) (compute-3)
+//
 // Traps the statements keep: money is bigint nano-USD, never a float or numeric; times are timestamptz, and a day is
 // a date counted in UTC, so a partition's bounds are written at +00 and today is (now() AT TIME ZONE 'UTC')::date,
 // never the session's zone; no column holds a prompt, an output, a file or a query (R-BAL-6); and no table or column
@@ -88,7 +93,8 @@ func ComputeChargePartitionStatement(day time.Time) string {
 }
 
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
-// record's steps (QD-1476), compute_charge's overrun column (QD-1713), then entries 23's and 25's steps close it.
+// record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
+// credit expiry (tier-credit-expiry) close it.
 func ComputeLedgerMigrations() []*operator.Migration {
 	return append([]*operator.Migration{
 		{
@@ -526,7 +532,8 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
 			`,
 		},
-	}, append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...)...)
+	}, append(append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...),
+		computeCreditExpiryMigrations()...)...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct
@@ -644,6 +651,23 @@ func computeTierLedgerMigrations() []*operator.Migration {
 					update_time timestamptz NOT NULL,
 					PRIMARY KEY (network_id)
 				)
+			`,
+		},
+	}
+}
+
+// Entry 23's 2026-12-16 amendment (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140; DESIGN-COMPUTE fold item 10;
+// tier-credit-expiry), after compute_paygo: compute_account.credit_expire_time, "a year after the last credit added",
+// which a purchase, a plan's grant and a pay-as-you-go block move and compute_credit_expiry reads. Nullable, as
+// state_time is: NULL for an account credited before the step, which takes the terms' floor (§48.7's "Credits sold
+// before the rule"). A reading: fold item 10 prints the line inside §9.4's CREATE TABLE, and MG-C1's earlier steps
+// never change, so it is a step of its own. compute_credit_expiry reads accounts by network id, so no index is added.
+func computeCreditExpiryMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_account_credit_expire",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz
 			`,
 		},
 	}

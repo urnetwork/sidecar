@@ -8,7 +8,10 @@
 //	                   remaining, is drawn from the new lot at once, its draws written for the charges it pays, so a
 //	                   later refund knows what the lot paid for (§9.4's "drawn from the next lot credited"); a
 //	                   purchase is counted to its payer. A store purchase, whose payer was known only after the store
-//	                   took the money, is credited whatever the limits say, and flagged for review past one.
+//	                   took the money, is credited whatever the limits say, and flagged for review past one. A
+//	                   purchase, a plan's grant and a pay-as-you-go block, from any market, move the account's
+//	                   credit_expire_time to a year on (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140), never back;
+//	                   a promotion, an adjustment and a replay move nothing, and a reversal never does.
 //	ComputeReverseLot  a store's refund or a chargeback (§9.12): the lot's reversed_time set and its remaining
 //	                   removed, while what it paid for stays charged and is owed, so settled falls by the lot's whole
 //	                   paid amount and may go negative; what other unreversed lots have left pays what it can of that
@@ -147,6 +150,13 @@ func computeCreditLotInTx(env operator.Env, ctx context.Context, tx operator.DbT
 	account, err := model.ComputeAccountMoveInTx(env, ctx, tx, request.NetworkId, request.AmountNanoUsd, nil, now)
 	if err != nil {
 		return nil, err
+	}
+	if request.Kind.RestartsCreditYear() {
+		// §48.7: any credit added restarts the balance's year, whatever market sold it (D-TIER-39)
+		account, err = model.ComputeAccountCreditExpireMoveInTx(env, ctx, tx, request.NetworkId, settings.CreditExpireTimeAfter(now))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if request.Kind != model.ComputeLotKindPromotion {
 		drawn, err := computeDrawOverrunInTx(env, ctx, tx, settings, request.NetworkId, account.SettledNanoUsd, []*model.ComputeLot{stands}, now)

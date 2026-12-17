@@ -14,7 +14,6 @@ package bridge
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/sha256"
 	"encoding/binary"
@@ -68,10 +67,12 @@ var (
 type SignedKeyAlg int
 
 const (
-	// An Ed25519 public key of 32 bytes, signing alone. No kind of key decision 821 names signs so any more, each
-	// having switched to SignedKeyAlgDouble, the identity key last; a sockets service's ticket key still does
-	// (socket_ticket.go), until sig-old-out.
-	SignedKeyAlgEd25519 SignedKeyAlg = iota + 1
+	// 1 was an Ed25519 key signing alone, withdrawn with owner decision 821: no single-signature form of any statement
+	// is accepted, by any verifier (§2.6's Algorithms, D-TRUST-14), so VerifySigned refuses 1 as it refuses any value it
+	// does not name. The number stays unused, since a DisclosedKey's alg holds these values and an old one must not
+	// come to mean another algorithm. A socket ticket's Ed25519 signature, the one left on a Signed's bytes, is
+	// evidence and checks by VerifyTicketEvidence.
+	_ SignedKeyAlg = iota + 1
 	// A P-256 public key as a SEC 1 uncompressed point of 65 bytes, with a DER signature over the signed
 	// bytes (§16.6's ecdsa-p256-sha256). A presence key's, which signs no statement alone (D-MCP-43; owner
 	// decision 821's answer 2): VerifySigned takes it only for its KeyRegister's own proof, and everywhere else it
@@ -131,10 +132,13 @@ func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha2
 // A heterogeneous list (deltas) maps each Signed.type to its purpose and parser before calling this (§6.11).
 //
 // Evidence must fit: without its key_id only for a webauthn-es256 signer, and with it, a countersignature,
-// only beside an Ed25519 or double signature, which is as near as this comes to knowing an identity key. A
+// only beside a double signature, which is as near as this comes to knowing an identity key. A
 // countersignature is never checked here: nil says nothing about one, so a caller holding a statement
 // §7.9's presence row covers, or a presence decision (§16.6), must check it apart with
 // VerifyPresenceCountersign, and any other caller ignores it.
+//
+// A statement's signer is a double key, both halves of which must verify (§6.9, D-PROTO-27): no algorithm here takes
+// an Ed25519 signature alone, whatever key or record a caller passes (§2.6's Algorithms, D-TRUST-14).
 //
 // A presence key, ecdsa-p256-sha256 or webauthn-es256, signs nothing alone (D-MCP-43; owner decision 821's
 // answer 2): either algorithm is refused, ErrSignedKey, at every purpose and type but SignedPurposeKeyProof's
@@ -150,7 +154,7 @@ func VerifySigned(signed *Signed, purpose string, expectedType SignedType, keyAl
 // supplies the envelope without Body and a size-checked section of the original wire bytes. The current pure
 // signature providers still require one contiguous message. Read directly into it after the domain prefix.
 func VerifySignedIdentityFrom(signed *Signed, purpose string, expectedType SignedType, keyAlg SignedKeyAlg, publicKey []byte, body *io.SectionReader) ([sha256.Size]byte, error) {
-	if keyAlg != SignedKeyAlgEd25519 && keyAlg != SignedKeyAlgDouble {
+	if keyAlg != SignedKeyAlgDouble {
 		return [sha256.Size]byte{}, fmt.Errorf("%w: identity algorithm %d", ErrSignedKey, int(keyAlg))
 	}
 	if body == nil || signed.GetBody() != nil {
@@ -215,23 +219,6 @@ func verifySignedMessage(
 	evidence := signed.GetWebauthn()
 
 	switch keyAlg {
-	case SignedKeyAlgEd25519:
-		if evidence != nil && len(evidence.GetKeyId()) == 0 {
-			return fmt.Errorf("%w: webauthn evidence beside an ed25519 signature", ErrSignedEvidence)
-		}
-		// ed25519.Verify panics on any other length, and this length comes from a key record.
-		if len(publicKey) != ed25519.PublicKeySize {
-			return fmt.Errorf("%w: ed25519 public key of %d bytes", ErrSignedKey, len(publicKey))
-		}
-		message, err := identityMessage()
-		if err != nil {
-			return err
-		}
-		if !ed25519.Verify(publicKey, message, signed.GetSignature()) {
-			return ErrSignedSignature
-		}
-		return nil
-
 	case SignedKeyAlgDouble:
 		if evidence != nil && len(evidence.GetKeyId()) == 0 {
 			return fmt.Errorf("%w: webauthn evidence beside a double signature", ErrSignedEvidence)
