@@ -188,13 +188,20 @@ func (self *InferRequest) callableTools() []string {
 //	a continuation's        the continued run's, whose salt and context it takes over
 //	a mentor's consults     the run's root and the mentor's own conversation, one instance for each mentor in a run
 //	                        (§50.12, D-CACHE-17); §31.10's mentor is not built yet, so no call names one
+//	a gateway call's        its run handle's run, else its session within the grant's run of unbound calls, else the
+//	                        hash of its head (gateway_cache_affinity.go)
 //
 // The affinity is a placement hint and never an isolation: the cache salt is the isolation (D-ATTEST-4).
 type InferAffinity struct {
 	// The root run whose calls share the head: the run itself for a run with no parent.
 	RunId Id
-	// The conversation within the root run: empty for the agents' own, a mentor's name for its consults.
+	// The conversation within the root run: empty for the agents' own, a mentor's name for its consults, a gateway
+	// call's session or head by its hash.
 	Conversation string
+	// For a call kept by the hash of its head alone, the head's estimated tokens: a head under the model's minimum
+	// prefix, which no provider's cache keeps, keeps no instance, and such a call draws per call (§50.6). 0 for every
+	// other affinity.
+	HeadTokenCount int64
 }
 
 // The wire form a model's route speaks, which decides what a provider's cache keys on (DESIGN-SECOND-PASS.md entry
