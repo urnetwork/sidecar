@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,4 +174,65 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 			t.Errorf("%s is %d, want %d", each.name, each.value, each.want)
 		}
 	}
+}
+
+// A synthetic ur credential in an ask is already marked in the pending version and in
+// the thread event. Matching it again keeps its id. A later answer passes the same check.
+func TestThreadRecordRedactsBeforeMatchingAndNotifying(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	record := first.open()
+	store, reader := testThreadStore(t, record), testThreadStore(t, second.open())
+	secret := "ur_sk_0123456789abcdef0123456789abcdef"
+	ask := &sidecar.Thread{
+		Kind: sidecar.ThreadKindQuestion, What: sidecar.ThreadWhatAsk,
+		Title: "Check " + secret, Why: "because " + secret, Next: "rotate " + secret,
+		DefaultChoice: "disable " + secret, Where: sidecar.ThreadWhere{Message: "Check " + secret},
+	}
+	check := func(thread *sidecar.Thread) {
+		t.Helper()
+		words := []string{thread.Title, thread.Why, thread.Next, thread.DefaultChoice, thread.Where.Message}
+		if thread.Close != nil {
+			words = append(words, thread.Close.Text)
+		}
+		for _, word := range words {
+			if strings.Contains(word, secret) || !strings.Contains(word, "[REDACTED:") {
+				t.Fatal("a thread word reached a reader without its marker")
+			}
+		}
+	}
+	observed := 0
+	unlisten := store.AddListener(func(version *sidecar.ThreadVersion) {
+		observed++
+		check(version.Thread)
+	})
+	defer unlisten()
+	filed, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: ask, Agent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(filed.Version.Thread)
+	if !strings.Contains(ask.Title, secret) {
+		t.Fatal("mutated the caller's words")
+	}
+	id := filed.Version.Thread.Id
+	again, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: ask, Agent: true})
+	if err != nil || again.Opened || again.Version.Thread.Id != id {
+		t.Fatalf("repeat: %v", err)
+	}
+	evidence := &sidecar.ThreadClose{By: sidecar.ThreadCloserPerson, AtMillis: world.clock.Now().UnixMilli(), Evidence: sidecar.ThreadEvidenceNextMessage, Text: "rotate " + secret}
+	if _, err := store.Close(t.Context(), id, sidecar.ThreadStateFinished, evidence, sidecar.RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 2 {
+		t.Fatalf("events: %d", observed)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	held, err := reader.Get(t.Context(), id)
+	if err != nil || held.Thread.Close == nil {
+		t.Fatalf("read answer: %v", err)
+	}
+	check(held.Thread)
 }

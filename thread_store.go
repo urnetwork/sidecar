@@ -23,6 +23,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -118,10 +119,25 @@ type ThreadStore struct {
 
 // A store over the record. The member's vault is resolved each time it is used.
 func NewThreadStore(record *SidecarRecord, settings *ThreadSettings, clock Clock) (*ThreadStore, error) {
-	if record == nil {
+	if record == nil || record.writer == nil {
 		return nil, ErrThreadVaultUnavailable
 	}
-	return newThreadStoreOn(&threadRecordLog{record: record}, settings, clock), nil
+	log := &threadRecordLog{record: record}
+	// The host's epoch redactor carries its settings and the person's redaction list.
+	// A standalone record without a host redactor still uses all the secret and PII rules.
+	if spool, ok := record.writer.spool.(interface{ Redactor() *Redactor }); ok {
+		log.redactor = spool.Redactor()
+		if log.redactor == nil {
+			return nil, ErrThreadVaultUnavailable
+		}
+	} else {
+		redactor, err := NewRedactor(cryptorand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		log.redactor = redactor
+	}
+	return newThreadStoreOn(log, settings, clock), nil
 }
 
 // A store over log.
@@ -134,7 +150,43 @@ func newThreadStoreOn(log threadVersionLog, settings *ThreadSettings, clock Cloc
 
 // The member's vault as a store's log.
 type threadRecordLog struct {
-	record *SidecarRecord
+	record   *SidecarRecord
+	redactor *Redactor
+}
+
+// Redact the words in a private copy before matching a filing or appending a version.
+// The pending overlay and local subscribers see the same protected text as a second device.
+// Existing markers pass unchanged. Paths and object identifiers keep their operational meaning.
+func (self *ThreadStore) redactWords(thread *Thread) {
+	log, ok := self.log.(*threadRecordLog)
+	if !ok {
+		return
+	}
+	redact := func(field *string, maxCharCount int) {
+		if *field == "" || !threadTextValid(*field, maxCharCount) {
+			// Existing bounds still reject a malformed or overlong field.
+			return
+		}
+		text, matches := log.redactor.RedactKind(RecordKindThread, []byte(*field))
+		if !bytes.Equal([]byte(*field), text) {
+			*field = threadTextCut(string(text), maxCharCount)
+		}
+		for range matches {
+			log.record.writer.countGap(thread.Source.RunId, RecordCoverageGapRedaction)
+		}
+	}
+	settings := self.settings
+	redact(&thread.Title, settings.TitleMaxCharCount)
+	redact(&thread.Why, settings.WhyMaxCharCount)
+	redact(&thread.Next, settings.NextMaxCharCount)
+	redact(&thread.DefaultChoice, settings.DefaultMaxCharCount)
+	if thread.Kind == ThreadKindQuestion {
+		redact(&thread.Where.Message, settings.WhereMaxCharCount)
+	}
+	if thread.Close != nil {
+		redact(&thread.Close.Text, settings.WhyMaxCharCount)
+		redact(&thread.Close.Who, settings.WhereMaxCharCount)
+	}
 }
 
 // The store's settings.
@@ -293,6 +345,7 @@ func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *
 	if err := thread.validate(self.settings); err != nil {
 		return nil, err
 	}
+	self.redactWords(thread)
 	var replaces *Id
 	if args.Replaces != nil {
 		if (args.Replaces.Thread.What == ThreadWhatEditorDraft) != (thread.What == ThreadWhatEditorDraft) {
@@ -371,6 +424,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	now := self.clock.Now().UnixMilli()
 	filing := args.Thread.Clone()
+	self.redactWords(filing)
 	if existing := newest[filing.Id]; existing != nil &&
 		(existing.Thread.What == ThreadWhatEditorDraft) != (filing.What == ThreadWhatEditorDraft) {
 		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
