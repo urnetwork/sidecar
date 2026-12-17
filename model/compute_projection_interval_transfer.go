@@ -370,7 +370,12 @@ func computeProjectionIntervalTransfer(env operator.Env, ctx context.Context, se
 		computeMillis(settings.ProjectionMemoTtl),
 	}
 	keys := []string{ComputeProjectionKey(networkId), computeUnconfirmedKey(networkId)}
-	return computeRunIntervalTransferScript(env, ctx, script, keys, append(args, extra...))
+	redis, err := computeProjectionRedis(env)
+	if err != nil {
+		return false, err
+	}
+	reply, err := redis.RunScript(ctx, script, keys, append(args, extra...))
+	return computeIntervalTransferConfirmed(reply, err)
 }
 
 func computeProjectionVerifyFirstInterval(env operator.Env, ctx context.Context, source, destination *ComputeOp) (bool, error) {
@@ -386,15 +391,18 @@ func computeProjectionVerifyFirstInterval(env operator.Env, ctx context.Context,
 		hex.EncodeToString(destination.OpKey[:]), strconv.Itoa(int(ComputeChargeKindEnclaveRun)),
 		strconv.FormatInt(destination.ReserveNanoUsd, 10), sourceKey,
 	}
-	return computeRunIntervalTransferScript(env, ctx, computeProjectionIntervalVerifyScript, keys, args)
-}
-
-func computeRunIntervalTransferScript(env operator.Env, ctx context.Context, script *operator.RedisScript, keys, args []string) (bool, error) {
 	redis, err := computeProjectionRedis(env)
 	if err != nil {
 		return false, err
 	}
-	reply, err := redis.RunScript(ctx, script, keys, args)
+	reply, err := redis.RunScript(ctx, computeProjectionIntervalVerifyScript, keys, args)
+	return computeIntervalTransferConfirmed(reply, err)
+}
+
+// Whether an interval transfer script confirmed, from its RunScript's reply and error: held is false with no
+// error, and any other reply is an error. It takes the reply, not the keys, so each caller names its keys at its
+// own RunScript, where the CROSSSLOT lint (§22.4) reads them.
+func computeIntervalTransferConfirmed(reply *operator.RedisReply, err error) (bool, error) {
 	if err != nil {
 		return false, err
 	}

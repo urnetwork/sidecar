@@ -16,7 +16,8 @@
 //  4. the provide mode: Network, and an edge's Service-mode traffic (rpc_guard.go, stream_edge.go);
 //  5. the identity gate (rpc_peer.go), closed to a peer until its Hello verifies (D-PROTO-13); an edge's
 //     frames pass it, since edges send no Hello, and a frame of an open stream is held instead to the
-//     key its stream opened under (stream_peer.go);
+//     key its stream opened under (stream_peer.go) and to the session its open went on, at an epoch a Hello
+//     proved (stream_session.go);
 //  6. the contract class C13 sealed, control's narrow list on a control or unset class (rpc_contract_class.go);
 //  7. SubprotocolEnv.Inbound, §8's hook (rpc_inbound.go).
 //
@@ -140,6 +141,9 @@ type Subprotocol struct {
 	sessionExporter subprotocolSessionExporterFunction
 	sessionReady    subprotocolSessionReadyFunction
 	send            subprotocolSendFunction
+	// ends the subscription to connect's word that an established session may have moved to a new epoch
+	// (stream_session.go)
+	removeSessionsMoved func()
 
 	// the reply queue, which runSender drains
 	replies    chan subprotocolReply
@@ -397,6 +401,9 @@ type subprotocolSeams struct {
 	// subscribes lost to the client's notice that a peer holds no session with it, answering the
 	// unsubscribe: connect's EncryptionEventPeerSessionLost outside internal tests (rpc_peer_session.go)
 	peerSessionLost func(lost func(peerId connect.Id)) (remove func())
+	// subscribes moved to the client's word that an established session may have moved to a new epoch, answering
+	// the unsubscribe: connect's peer identity change outside internal tests (stream_session.go)
+	sessionsMoved func(moved func()) (remove func())
 }
 
 // A running dispatcher, registered on env.Client's id 21842 with C3's opt-in for ControlId's frames
@@ -551,6 +558,11 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 			subscribe = connectPeerSessionLost(env.Client)
 		}
 		self.removePeerSessionLost = subscribe(self.peerSessionLost)
+		subscribeMoved := seams.sessionsMoved
+		if subscribeMoved == nil {
+			subscribeMoved = connectSessionsMoved(env.Client)
+		}
+		self.removeSessionsMoved = subscribeMoved(self.sessionsMoved)
 	}
 
 	// last, so connect calls the handler only on a dispatcher that is whole
@@ -593,6 +605,9 @@ func (self *Subprotocol) Close() {
 func (self *Subprotocol) stop() {
 	if self.removePeerSessionLost != nil {
 		self.removePeerSessionLost()
+	}
+	if self.removeSessionsMoved != nil {
+		self.removeSessionsMoved()
 	}
 	self.cancel()
 	self.workers.Wait()
@@ -648,13 +663,13 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 			// an edge sends no Hello and carries no binding (§6.4): its open is admitted on its ticket by
 			// the listener, and step 4 kept the rest to its streams, keepalive and answers
 		case streamMessageType(envelope.Type) && protocol.MessageType(envelope.Type) != protocol.MessageType_STREAM_OPEN:
-			// a frame of a stream already open is held to the C15 key the stream opened under
-			// (stream_peer.go), so the stream outlives the Hello that opened it. A StreamReject at another epoch of
-			// a proven session still ends that proof (rpc_peer.go), so an open the peer's gate refused when the
-			// epoch moved meets it with a fresh Hello (stream_open.go); the other stream frames read no proof
-			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_REJECT {
-				self.endMovedSession(sourceId, session)
-			}
+			// a frame of a stream already open is held to the C15 key the stream opened under (stream_peer.go) and
+			// to the session its open went on, at an epoch a Hello proved (stream_session.go; QD-1864), so the
+			// stream outlives the Hello that opened it while that epoch holds. Like any frame, one at another epoch
+			// of a proven session ends that proof (rpc_peer.go): its stream holds it while a fresh Hello proves the
+			// new epoch, and an open the peer's gate refused when the epoch moved meets it the same way
+			// (stream_open.go)
+			self.endMovedSession(sourceId, session)
 		case !self.identityAdmits(sourceId, envelope.Type, envelope.Flags, clientPublicKey, hasClientPublicKey, session):
 			self.stats.identityRefusedCount.Add(1)
 			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN {
@@ -722,7 +737,7 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 		}
 		// stream frames go straight to their streams' buffers, never through the queue (stream_peer.go)
 		if streamMessageType(envelope.Type) {
-			self.receiveStreamFrame(source, envelope, peer, clientPublicKey, hasClientPublicKey)
+			self.receiveStreamFrame(source, envelope, peer, clientPublicKey, hasClientPublicKey, session)
 			return
 		}
 	}

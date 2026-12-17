@@ -1,0 +1,16 @@
+{
+  "track": "sig-switch-forward",
+  "repos": "sidecar sdk",
+  "after": "sig-links, sig-keys-store, sig-rows-bridge, sig-seam-sdk (step 2 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/bridge_forward.go",
+    "sidecar/bridge_forward_sign.go",
+    "sidecar/bridge_setup_forward.go",
+    "sidecar/bridge_forward_client.go",
+    "sidecar/bridge_forward_keys.go",
+    "sdk/device_sidecar_forward_keys.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Forwarding keys (§18.6, §17.9): the VPN component's forwarding key becomes a signing seed; its WindowDelegation carries the key in Signed.public_key; BridgeIdentity holds `forward_key_sha256`. ForwardingKeys carries the whole 1,984-byte public key in the setup message. Check the contract carry: a CreateContract with an 11 KB delegation must still fit a 16 KiB message (name the measured size in the report; if it does not fit, stop and ask). Tests: sdk forward-key tests, device verify tests."
+}

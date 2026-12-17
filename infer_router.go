@@ -103,6 +103,9 @@ type inferRouterArgs struct {
 	Checker inferChecker
 	// Nil for real time: the background's grants run on it (infer_background.go).
 	Clock Clock
+	// Nil counts nothing: else called with each dispatched call's usage as its engine or path emits it, before its
+	// reader sees it (infer_cache_share.go's count).
+	Usage func(call *InferCall, usage *InferUsage)
 }
 
 // §6.4's router.
@@ -118,6 +121,8 @@ type inferRouter struct {
 
 	// the app's lifecycle: calls in flight, and whether the app is in the background (infer_background.go)
 	background *inferBackground
+	// sees each call's usage, nil for none
+	usage func(call *InferCall, usage *InferUsage)
 
 	stateLock   sync.Mutex
 	localEngine InferLocalEngine
@@ -152,6 +157,7 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		remoteCatalogErr: args.RemoteCatalogErr,
 		checker:          args.Checker,
 		background:       newInferBackground(args.Settings, args.Clock),
+		usage:            args.Usage,
 	}, nil
 }
 
@@ -470,10 +476,19 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		tracked()
 		return nil, refused
 	}
+	emit := stream.emit
+	if self.usage != nil {
+		emit = func(event *InferEvent) {
+			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
+				self.usage(call, event.Usage)
+			}
+			stream.emit(event)
+		}
+	}
 	go func() {
 		defer tracked()
 		defer cancelCall()
-		err := source(callCtx, call, stream.emit)
+		err := source(callCtx, call, emit)
 		stream.finish(err)
 	}()
 	go stream.run(ctx)
@@ -731,9 +746,11 @@ func init() {
 	registerComputeComponent(computeInferComponentName, newSidecarInfer, nil)
 }
 
-// Inference's component on a Sidecar: its one router.
+// Inference's component on a Sidecar: its one router, and the book of each model's cached share on this device the
+// router counts every call's usage into (infer_cache_share.go).
 type sidecarInfer struct {
 	router *inferRouter
+	shares *inferCacheShareBook
 }
 
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.
@@ -743,12 +760,16 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	if settings == nil {
 		settings = DefaultInferSettings()
 	}
+	shares := newInferCacheShareBook(settings.CacheShare, sidecar.clock, func() (SidecarStore, error) {
+		return sidecar.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)
+	}, sidecar.log)
 	args := &inferRouterArgs{
 		Settings:    settings,
 		Log:         sidecar.log,
 		Clock:       sidecar.clock,
 		RemotePaths: newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
 		Checker:     newInferSidecarChecker(sidecar, settings),
+		Usage:       shares.count,
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)
@@ -760,7 +781,7 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sidecarInfer{router: router}, nil
+	return &sidecarInfer{router: router, shares: shares}, nil
 }
 
 // This Sidecar's router (D-INFER-1), the one the Harness and the gateway share, or an error wrapping

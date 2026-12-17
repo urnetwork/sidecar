@@ -11,7 +11,8 @@
 // be the session's source).
 //
 // An open from a sidecar passed Hello's gate inline (rpc_subprotocol.go), else it was rejected INVALID
-// there. One that reuses an id resets with PROTOCOL; one past PeerQueueMessageCount opens awaiting their
+// there, and its stream is held from then on to the session the open came on, at the epoch the gate proved
+// (stream_session.go). One that reuses an id resets with PROTOCOL; one past PeerQueueMessageCount opens awaiting their
 // answer from one peer, or whose initial window this side's credit cannot hold, is rejected BUSY; one for a
 // target no Listen holds is rejected RETRY, as §9.6 answers a ticket raced by an unlisten. Its early data
 // and any StreamData before the answer are held against the initial window and reach no reader until the
@@ -109,7 +110,8 @@ func (self *Subprotocol) Listen(target string, accept StreamAcceptFunction, opti
 
 // A StreamOpen, routed inline: decoded, its id taken, its initial window committed and its stream in the
 // table, then handed to its target's function on a goroutine. Every refusal goes through the reply queue
-// or the stream sender, so this never sends.
+// or the stream sender, so this never sends. session is the one that opened the frame, which the gate passed
+// at its proved epoch.
 func (self *Subprotocol) receiveStreamOpen(
 	sourceId connect.Id,
 	envelope *protocol.Envelope,
@@ -117,6 +119,7 @@ func (self *Subprotocol) receiveStreamOpen(
 	edge bool,
 	clientPublicKey [32]byte,
 	hasClientPublicKey bool,
+	session subprotocolSession,
 ) {
 	reject := func(code protocol.StreamRejectCode) {
 		self.streams.stats.rejectedCount.Add(1)
@@ -134,7 +137,7 @@ func (self *Subprotocol) receiveStreamOpen(
 		var key [32]byte
 		var ok bool
 		identity, key, ok = self.peerVerifiedIdentity(sourceId)
-		if !ok || !hasClientPublicKey || key != clientPublicKey {
+		if !ok || !hasClientPublicKey || key != clientPublicKey || !session.ok {
 			reject(protocol.StreamRejectCode_SR_INVALID)
 			return
 		}
@@ -184,6 +187,9 @@ func (self *Subprotocol) receiveStreamOpen(
 		stream = newSubprotocolStream(self, streamPeer, envelope.StreamId, state)
 		stream.identity = identity
 		stream.clientPublicKey = clientPublicKey
+		if !edge {
+			stream.session = session
+		}
 		stream.target = open.Target
 		stream.delivery = newStorageHttpDelivery(stream, open.EarlyData)
 		stream.metadata = open.Metadata
