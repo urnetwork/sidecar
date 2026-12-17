@@ -343,6 +343,12 @@ func (self *ApprovalGate) fileAutoOwed(approvalId Id) error {
 	if err != nil {
 		return err
 	}
+	return self.markLocalFiled(approvalId, ref)
+}
+
+// A locally decided request is spendable only after recording its log
+// destination, or the durable spool holding it until publication.
+func (self *ApprovalGate) markLocalFiled(approvalId Id, ref *RecordEntryRef) error {
 	filed := &ApprovalFiledRow{Spooled: ref.Spooled, Millis: self.args.Clock.Now().UnixMilli()}
 	if !ref.Spooled {
 		filed.LogId = ref.LogId

@@ -13,20 +13,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The checked basis and ordinary evidence channel for one local action.
-// No host-provided field or external approval request can set this value.
-type programStandingDecision struct {
-	scope   *ProgramStandingApproval
-	member  Id
-	runner  Id
-	run     Id
-	agent   Id
-	basis   *protocol.StandingBasis
-	channel protocol.ApprovalChannel
-	action  [sha256.Size]byte
-}
 
 // Fail closed on every unsupported action. An approved tool cannot turn
 // an unrelated operation into a covered one or extend its own scope.
@@ -167,7 +155,7 @@ func (self *Sidecar) programStandingEvidence(ctx context.Context, action *Sideca
 	if !programStandingActionCovered(review.scope, call.toolName, stored.Action, call.run.Tainted()) {
 		return nil, ErrProgramScheduleRefused
 	}
-	review.action = sha256.Sum256(stored.Bytes)
+	review.action = stored.PayloadSha256()
 	return review, nil
 }
 
@@ -229,7 +217,7 @@ func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCal
 	if !origin.activeScheduledCall(call.run) || ctx.Err() != nil || call.run.Tainted() {
 		return nil, ErrProgramScheduleRefused
 	}
-	digest := sha256.Sum256(grant.action)
+	digest := ApprovalPayloadSha256(grant.action)
 	return &programStandingDecision{member: grant.member, runner: runner, run: call.run.Id(), agent: call.run.AgentId(),
 		channel: grant.channel, basis: &protocol.StandingBasis{ApprovalId: origin.approval.Bytes(), PayloadSha256: digest[:]}, scope: scope}, nil
 }
@@ -249,4 +237,38 @@ func (self *programScheduledRun) activeScheduledCall(run *HarnessRun) bool {
 		}
 	}
 	return false
+}
+
+// The private origin belongs to this daemon and this invocation. No
+// remote request may introduce a basis or identify its own approver.
+func (self *programScheduledRun) currentStanding(ctx context.Context, action *SidecarAction) (*programStandingDecision, error) {
+	if self == nil || self.runner == nil || ctx.Value(approvalScheduleContextKey{}) != self {
+		return nil, ErrProgramScheduleRefused
+	}
+	return self.runner.programStandingEvidence(ctx, action)
+}
+
+// Build the decision only from a current, locally verified action. The
+// runner signs its own request after the person's durable kind 29.
+func (self *programScheduledRun) signStanding(ctx context.Context, action *SidecarAction, request *StoredApprovalRequest, pin *bridge.AuthPin) ([]byte, error) {
+	proof, err := self.currentStanding(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	identity := self.runner.Identity()
+	if identity == nil || identity.SidecarId != proof.runner {
+		return nil, ErrProgramScheduleRefused
+	}
+	body, err := proof.body(request, pin)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	signed, err := self.runner.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	return proto.Marshal(signed)
 }

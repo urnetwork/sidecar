@@ -14,6 +14,7 @@ import (
 // The approval's immutable limits. The host may inspect its copy of the
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
+	runner       *Sidecar
 	life         programScheduledExecution
 	review       func(context.Context, *HarnessCall) (*programStandingDecision, error)
 	fetchHosts   []string

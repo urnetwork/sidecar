@@ -289,6 +289,11 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 		}
 	}
 	scheduled := self.scheduled(ctx, action)
+	if scheduled && !tainted && template == nil {
+		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
+			return id, err
+		}
+	}
 	if !scheduled && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
 		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)

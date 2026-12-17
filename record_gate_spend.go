@@ -88,10 +88,14 @@ func (self *ApprovalGate) spend(ctx context.Context, action *SidecarAction, stor
 func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
 	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*SidecarOutcome, error) {
 	kind := SidecarActionKind(stored.Action.GetKind())
+	standing, err := self.standingSpend(ctx, action, approvalId)
+	if err != nil {
+		return nil, err
+	}
 	plan, err := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
-		return self.planWithHold(hold, action, stored, approvalId, actionId, effectKey, tainted)
+		return self.planWithHold(hold, action, stored, approvalId, actionId, effectKey, tainted, standing)
 	}()
 	if err != nil {
 		return nil, err
@@ -127,7 +131,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
 // retry path where this action's use is reserved; step 3's refusals; and the Reserve.
 func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
-	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*approvalSpendPlan, error) {
+	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool, standing *programStandingDecision) (*approvalSpendPlan, error) {
 	state, err := hold.State()
 	if err != nil {
 		return nil, err
@@ -183,7 +187,10 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 		plan.decisions = append(plan.decisions, bytes.Clone(decision.stored))
 	}
 	input := &SpendInput{Action: request.Action, Spender: self.args.SidecarId, Now: now, Reserved: existing != nil}
-	budget, err := spendableSet(decisions, input, states, self.args.spendSettings().decisionSkew())
+	if standing != nil && (!approvalFiledIn(state) || action.RunId == nil || self.args.Runs.RunTainted(*action.RunId)) {
+		return nil, ErrApprovalRefused
+	}
+	budget, err := spendableLocalSet(decisions, input, states, self.args.spendSettings().decisionSkew(), request, standing)
 	if err != nil {
 		return nil, err
 	}
