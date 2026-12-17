@@ -80,3 +80,33 @@ func TestScheduledRequestKeepsActualTaint(t *testing.T) {
 		t.Fatal("real taint lost", reasons)
 	}
 }
+
+// Domain scope precedes the ordinary fetch exemptions. This fake
+// transport has no network implementation.
+func TestScheduledFetchUnapprovedHost(t *testing.T) {
+	world := newTestWebFetchWorld(t, nil)
+	start := testScheduledOrigin()
+	start.Approval.Tools = []string{WebFetchToolName}
+	start.Approval.Scope.FetchHosts = []string{"reports.example"}
+	run, err := NewHarnessRun(start.origin().bind(t.Context()), &HarnessRunArgs{RunId: start.RunId, AgentId: NewId(), Runs: world.runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.run = run
+	args := []byte(`{"url":"https://reports.example.other.test/page"}`)
+	call := world.newCall()
+	if got := world.tool.RunTier(call, args); got != HarnessToolTierOutward {
+		t.Errorf("unexpected host ran as %s", got)
+	}
+	request, err := world.tool.Outward(t.Context(), call, args)
+	if err != nil || !approvalScheduledScope(request.Action.Action) || run.Tainted() {
+		t.Fatal("review did not explain the schedule", err)
+	}
+	if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	world.inputs = []string{"https://reports.example/allowed"}
+	if got := world.tool.RunTier(world.newCall(), []byte(`{"url":"https://reports.example/allowed"}`)); got != HarnessToolTierOutward {
+		t.Error("listed URL skipped the scheduled approval after taint")
+	}
+}
