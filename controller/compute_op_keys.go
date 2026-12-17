@@ -9,6 +9,8 @@
 //	interval     an enclave's running time: enclave, incarnation and its number on the fixed 10-minute grid, timed
 //	             to the grid's start
 //	egress hour  an enclave's host egress: enclave, incarnation and its hour, timed to the hour's start
+//	storage hour a network's hosted storage (DESIGN-SECOND-PASS.md §48.11): network and its hour, timed to the hour's
+//	             start, so one network is charged once an hour however often the hourly job runs
 //	refund       the charge it returns, so one charge is refunded once; timed to its first booking, which its
 //	             writer gives
 //	adjustment   its support case and its number in the case
@@ -18,8 +20,9 @@
 // would let an operation already booked be booked again, so they never change. A random key is a version-4 UUID and a
 // derived one a version-5 UUID, so the two never meet.
 //
-// The grid and the hour are UTC-aligned and come from the settings (EnclaveInterval, EnclaveHostEgressInterval,
-// OpMinuteGrain), and each counts from the Unix epoch, so a key and its time are a function of the instant alone.
+// The grid and the hours are UTC-aligned and come from the settings (EnclaveInterval, EnclaveHostEgressInterval,
+// StorageChargeInterval, OpMinuteGrain), and each counts from the Unix epoch, so a key and its time are a function of
+// the instant alone.
 
 package controller
 
@@ -43,11 +46,12 @@ var computeOpKeyNamespace = operator.Id{
 
 // The domain words that start each kind's name.
 const (
-	computeOpKeyDomainSearch     = "search"
-	computeOpKeyDomainInterval   = "enclave_run"
-	computeOpKeyDomainEgressHour = "enclave_host_egress"
-	computeOpKeyDomainRefund     = "refund"
-	computeOpKeyDomainAdjustment = "adjustment"
+	computeOpKeyDomainSearch      = "search"
+	computeOpKeyDomainInterval    = "enclave_run"
+	computeOpKeyDomainEgressHour  = "enclave_host_egress"
+	computeOpKeyDomainStorageHour = "storage"
+	computeOpKeyDomainRefund      = "refund"
+	computeOpKeyDomainAdjustment  = "adjustment"
 )
 
 // A key's input the derivation refuses: a time before the epoch, a negative number, a grid the settings do not give.
@@ -146,6 +150,17 @@ func ComputeOpKeyForEgressHour(settings *model.ComputeLedgerSettings, enclaveId 
 		return operator.Id{}, time.Time{}, err
 	}
 	name := computeOpKeyName(computeOpKeyDomainEgressHour, enclaveId[:], computeOpKeyUint64(uint64(incarnation)), computeOpKeyUint64(uint64(hour)))
+	return computeUuidV5(computeOpKeyNamespace, name), start, nil
+}
+
+// A storage hour's key (DESIGN-SECOND-PASS.md §48.11, §9.6's kind 7): of the network and the hour of
+// StorageChargeInterval at falls in, and that hour's start.
+func ComputeOpKeyForStorageHour(settings *model.ComputeLedgerSettings, networkId operator.Id, at time.Time) (operator.Id, time.Time, error) {
+	hour, start, err := computeOpKeySlot(at, settings.StorageChargeInterval)
+	if err != nil {
+		return operator.Id{}, time.Time{}, err
+	}
+	name := computeOpKeyName(computeOpKeyDomainStorageHour, networkId[:], computeOpKeyUint64(uint64(hour)))
 	return computeUuidV5(computeOpKeyNamespace, name), start, nil
 }
 

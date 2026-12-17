@@ -4,8 +4,9 @@
 // small hook and
 // each judged only under the network's enclaves feature at the entry's position (R2-02): before the base that turns
 // it on every reader refuses these entries alike (ConfigState.RequireAuthFeature), as a reader from before the feature
-// refuses them as a shape it does not read, and a reader without the feature holds at that base. Until CACL-M14-01
-// registers the feature, no build implements it, api refuses a base turning it on, and every rule here refuses.
+// refuses them as a shape it does not read, and a reader without the feature holds at that base. This file registers
+// the feature (QD-1890), after the reader audit its init names, so a network's first head turns it on (QD-1672) and a
+// base turning it on applies at every reader of this build.
 //
 //	tags          tag:enclave and tag:enclave-<id> take derived atoms, AclDerivedAtom of kind 7 over nothing and over
 //	              the enclave's 16-byte id (EnclaveTagAtom, EnclaveIdTagAtom), so a sponsor's device names them with no
@@ -67,6 +68,31 @@ func EnclaveIdTagAtom(enclaveId Id) Id {
 
 // Capability bit 3 (§11.4).
 const configCapabilityEnclave = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+
+// This build implements the enclaves feature (DESIGN-COMPUTE §16.6; QD-1890, question
+// cloud-fake-tee-fs145-enclaves-feature-unregistered, option 1), registered with no implicit fragment, as the root's
+// enclave tests run it. §16.5's compute:enclave create and ssh rows are the feature's fragment, CACL-M14-01's
+// acl_compute_implicit_enclaves.hujson, which is not built: it replaces nil here before any release reaches users
+// (QD-1672 has every network turn the feature on at creation, so no earlier release compiles its rows), and until then
+// a network with no document grants neither, which AclState.ComputeAllows refuses. Every reader this build ships judges
+// this file's rules by the one log reader, so none judges a base or an entry apart from another:
+//
+//	api       its verifier is server's ConfigSequencer over ConfigLog, its base check configCheckBaseAuthFeatures, and
+//	          its compiler and exchange read the same rows (AclGateSnapshot), an agents' enclave's incarnation reading
+//	          there as no member's device (AclState's valid row names a member or tags), so it is issued no member token
+//	gates     evs, gkm, sockets, dns and the broker load the log rows-only (NewConfigLogRowsOnly, AclGateCache), whose
+//	          bases carry the tag claims, the enclave designations and the ssh keys (configLoadRows), and whose tails
+//	          re-apply these rules; the broker states its own feature set (computeservice.ComputeFeaturesImplemented)
+//	          and refuses a bit-3 caller by name
+//	evs       a DROP by a bit-3 signer is refused (evsservice/check_drop.go); evs_member and auto_capable are CACL's
+//	mxedge    reads no authorization log: it routes by SNI to the receivers' listeners
+//
+// Readers resolve an enclave designation only through EnclaveIndexer: Indexers and StoreIndexer skip it, its row
+// naming no sidecar, so mail, search and the mirrors keep their receivers until ENC's indexer readers land. Every key
+// reader reads a key by its purpose, so a purpose-ssh row is no presence or sshsig key.
+func init() {
+	registerAuthFeature(AuthFeatureEnclaves, nil)
+}
 
 // Whether an admission carries capability bit 3.
 func configAdmitEnclave(admit *protocol.SidecarAdmit) bool {
