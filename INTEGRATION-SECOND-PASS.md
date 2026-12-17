@@ -484,16 +484,16 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [GPLAN-1](DESIGN-SECOND-PASS.md#gplan-1) | Connect a Google AI plan on the laptop, and run on it from the phone | **P0** | second pass, on M12a | stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a test account) |
-| [GPLAN-2](DESIGN-SECOND-PASS.md#gplan-2) | Never Google's login, and never a model for another loop | **P0** | second pass, on M12a | stack (the fake Antigravity, a recorder at its stdio, its files and the network) |
-| [GPLAN-3](DESIGN-SECOND-PASS.md#gplan-3) | Every prompt asks me, wherever I am | **P0** | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-4](DESIGN-SECOND-PASS.md#gplan-4) | The plan's limit stops and asks | P1 | second pass, on M12a | stack (the fake Antigravity with a quota) |
-| [GPLAN-5](DESIGN-SECOND-PASS.md#gplan-5) | The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) |
-| [GPLAN-6](DESIGN-SECOND-PASS.md#gplan-6) | Only my own devices | **P0** | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-7](DESIGN-SECOND-PASS.md#gplan-7) | A Team's rules, and where the calls leave | P1 | second pass, on M12a | stack (the fake Antigravity, a fake of Google's API that records addresses) |
-| [GPLAN-8](DESIGN-SECOND-PASS.md#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
-| [GPLAN-9](DESIGN-SECOND-PASS.md#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-10](DESIGN-SECOND-PASS.md#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
+| [GPLAN-1](INTEGRATION.md#gplan-1) | Connect a Google AI plan on the laptop, and run on it from the phone | **P0** | second pass, on M12a | stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a test account) |
+| [GPLAN-2](INTEGRATION.md#gplan-2) | Never Google's login, and never a model for another loop | **P0** | second pass, on M12a | stack (the fake Antigravity, a recorder at its stdio, its files and the network) |
+| [GPLAN-3](INTEGRATION.md#gplan-3) | Every prompt asks me, wherever I am | **P0** | second pass, on M12a | stack (the fake Antigravity) |
+| [GPLAN-4](INTEGRATION.md#gplan-4) | The plan's limit stops and asks | P1 | second pass, on M12a | stack (the fake Antigravity with a quota) |
+| [GPLAN-5](INTEGRATION.md#gplan-5) | The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) |
+| [GPLAN-6](INTEGRATION.md#gplan-6) | Only my own devices | **P0** | second pass, on M12a | stack (the fake Antigravity) |
+| [GPLAN-7](INTEGRATION.md#gplan-7) | A Team's rules, and where the calls leave | P1 | second pass, on M12a | stack (the fake Antigravity, a fake of Google's API that records addresses) |
+| [GPLAN-8](INTEGRATION.md#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
+| [GPLAN-9](INTEGRATION.md#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
+| [GPLAN-10](INTEGRATION.md#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
 
 ### Entry 19: Block Wizard, Burner's cleanup flow (CO-110, UI-53, CO-111)
 
