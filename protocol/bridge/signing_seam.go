@@ -4,7 +4,9 @@
 // (signing_key.go). Identity keys switched last (sig-switch-identity), and every name here switched with them: each
 // now means the double key, Ed25519 and ML-DSA-65 of one 32-byte seed, a 1,984-byte public key and a 3,373-byte
 // signature of which both halves must verify (§6.9, D-PROTO-27; owner decision 821). No name here means an Ed25519
-// key alone any more; sig-old-out retires the names for signing_key.go's own.
+// key alone any more, and since sig-old-out no algorithm does (signed.go). The names stay, as names of the double key,
+// while tracks in flight still use them; retiring them for signing_key.go's own is one mechanical rename across
+// sidecar, sdk and server once those tracks land (question sig-old-out-seam-names).
 //
 // Not for keys outside decision 821 (the ClientKey, DPoP, agent subkeys, SSH, TLS, DKIM and the rest): those stay
 // on crypto/ed25519.

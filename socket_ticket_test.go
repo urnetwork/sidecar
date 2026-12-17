@@ -1029,10 +1029,13 @@ func testSocketDualBody(t testing.TB) []byte {
 }
 
 // §6.11: a body parses only as its registered type. These two encode alike, so nothing in the body tells
-// them apart, and each is refused as the other however a relay relabels it.
+// them apart, and each is refused as the other however a relay relabels it. A claim is a sidecar's identity
+// statement, a double signature (§6.9), and a ticket's signature the service's Ed25519 evidence, which no
+// VerifySigned takes (§2.6's Algorithms): so the service's key, signing a claim's bytes, makes no claim, and
+// what it signs under the claim's purpose and type is no ticket either.
 func TestSocketTicketAndClaimParseOnlyAsTheirRegisteredTypes(t *testing.T) {
 	body := testSocketDualBody(t)
-	publicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
+	identity := bridge.TestSigningKey("socket claimant")
 	ticketType := bridge.SignedType_SIGNED_SOCKET_TICKET
 	claimType := bridge.SignedType_SIGNED_SOCKET_REGISTRATION
 
@@ -1046,29 +1049,41 @@ func TestSocketTicketAndClaimParseOnlyAsTheirRegisteredTypes(t *testing.T) {
 		Signature: ed25519.Sign(testSocketTicketPrivateKey, bridge.SignedBytes(SocketTicketPurpose, ticketType, body)),
 		Type:      uint32(ticketType),
 	}
-	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey)
+	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, identity.PublicKey())
 	if !errors.Is(err, bridge.ErrSignedTypeMismatch) {
 		t.Errorf("a ticket as a claim: %v", err)
 	}
 	signed.Type = uint32(claimType)
-	err = bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey)
+	err = bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, identity.PublicKey())
 	if !errors.Is(err, bridge.ErrSignedSignature) {
 		t.Errorf("a ticket relabeled a claim: %v", err)
 	}
 
-	// a claim, shown as a ticket, under a key that signed both
+	// a claim, under the claimant's identity key
 	claim := &bridge.Signed{
+		Body:      body,
+		Signature: identity.Sign(SocketRegistrationPurpose, claimType, body),
+		Type:      uint32(claimType),
+	}
+	if err := bridge.VerifySigned(claim, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, identity.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+
+	// the service's key signing the claim's purpose and type: no claim, and shown as a ticket, no ticket
+	serviceClaim := &bridge.Signed{
 		Body:      body,
 		Signature: ed25519.Sign(testSocketTicketPrivateKey, bridge.SignedBytes(SocketRegistrationPurpose, claimType, body)),
 		Type:      uint32(claimType),
 	}
-	if err := bridge.VerifySigned(claim, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
-		t.Fatal(err)
+	ticketPublicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
+	err = bridge.VerifySigned(serviceClaim, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, ticketPublicKey)
+	if !errors.Is(err, bridge.ErrSignedKey) {
+		t.Errorf("the service's key as a claimant's: %v", err)
 	}
 	received, err = proto.Marshal(&protocol.SignedSocketTicket{
 		KeyId:     testSocketTicketKeyId,
-		Ticket:    claim.GetBody(),
-		Signature: claim.GetSignature(),
+		Ticket:    serviceClaim.GetBody(),
+		Signature: serviceClaim.GetSignature(),
 	})
 	if err != nil {
 		t.Fatal(err)
