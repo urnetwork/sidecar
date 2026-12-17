@@ -154,13 +154,16 @@ func TestVerifySignedDouble(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A double Signed is no Ed25519 one, and the reverse.
-	if err := VerifySigned(signed, "authority", SignedType_SIGNED_SIDECAR_REVOKE, SignedKeyAlgEd25519, publicKey[:32]); err == nil {
-		t.Error("double passed as ed25519")
+	// A double Signed is no Ed25519 one, which no algorithm names any more, and an Ed25519 signature alone is no
+	// double one.
+	err := VerifySigned(signed, "authority", SignedType_SIGNED_SIDECAR_REVOKE, testWithdrawnEd25519KeyAlg, publicKey[:32])
+	if !errors.Is(err, ErrSignedKey) {
+		t.Errorf("double passed as ed25519: %v", err)
 	}
-	ed := testSignEd25519("authority", SignedType_SIGNED_SIDECAR_REVOKE, testBody)
-	if err := VerifySigned(ed, "authority", SignedType_SIGNED_SIDECAR_REVOKE, SignedKeyAlgDouble, publicKey); err == nil {
-		t.Error("ed25519 passed as double")
+	ed, _ := testSignEd25519Alone("authority", SignedType_SIGNED_SIDECAR_REVOKE, testBody)
+	err = VerifySigned(ed, "authority", SignedType_SIGNED_SIDECAR_REVOKE, SignedKeyAlgDouble, publicKey)
+	if !errors.Is(err, ErrSignedSignature) {
+		t.Errorf("ed25519 passed as double: %v", err)
 	}
 }
 
@@ -179,14 +182,11 @@ func TestVerifySignedIdentityFromUsesTheExactOriginalSection(t *testing.T) {
 	keyHash := SigningKeyHash(key)
 	carried := testSignDouble(t, double, purpose, kind, body)
 	carried.PublicKey = key
-	ed := testSignEd25519(purpose, kind, body)
-	ed.PublicKey = []byte("ignored by Ed25519")
 	for _, tc := range []struct {
 		signed *Signed
 		alg    SignedKeyAlg
 		key    []byte
 	}{
-		{signed: ed, alg: SignedKeyAlgEd25519, key: testEd25519Public()},
 		{signed: carried, alg: SignedKeyAlgDouble, key: key},
 		{signed: carried, alg: SignedKeyAlgDouble, key: keyHash[:]},
 	} {

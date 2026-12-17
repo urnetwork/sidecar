@@ -6,7 +6,9 @@
 // settled answers). A count differs when it is off by more than ChargeMismatchTokenCount tokens and by more than
 // ChargeMismatchBasisPoints of the device's count, so a call is raised past the larger of 50 tokens and 2%: a small
 // call is not raised for a tokenizer's few tokens, nor a large one below §9.7's "beyond 2%" (a reading of §6.7's "over
-// 2% or 50 tokens"). Input, cached input and output, reasoning included, are each compared.
+// 2% or 50 tokens"). Input, cached input, the input written to the provider's cache and its longer lifetime's part,
+// each priced apart (DESIGN-SECOND-PASS.md entry 25 §50.11, QD-1884), and output, reasoning included, are each
+// compared.
 //
 // On a difference InferChargeWatch, one per Sidecar:
 //
@@ -55,6 +57,8 @@ func inferCheckCharge(settings *InferSettings, device *InferUsage, charged *Infe
 		return max(settings.ChargeMismatchTokenCount, share) < difference
 	}
 	return differs(device.InputTokens, charged.InputTokens) || differs(device.CachedTokens, charged.CachedTokens) ||
+		differs(device.CacheWriteTokens, charged.CacheWriteTokens) ||
+		differs(device.CacheWriteLongTokens, charged.CacheWriteLongTokens) ||
 		differs(device.OutputTokens, charged.OutputTokens)
 }
 
@@ -162,8 +166,9 @@ func (self *InferChargeWatch) CheckCharge(requestId Id, name string, provider st
 		DisputeError: "not answered yet",
 	}
 	self.keep(mismatch)
-	self.log.Warningf("[infer]charge_mismatch on %s: charged %d in, %d cached, %d out; this device saw %d in, %d cached, %d out",
-		name, charged.InputTokens, charged.CachedTokens, charged.OutputTokens, device.InputTokens, device.CachedTokens, device.OutputTokens)
+	self.log.Warningf("[infer]charge_mismatch on %s: charged %d in, %d cached, %d written (%d long), %d out; this device saw %d in, %d cached, %d written (%d long), %d out",
+		name, charged.InputTokens, charged.CachedTokens, charged.CacheWriteTokens, charged.CacheWriteLongTokens, charged.OutputTokens,
+		device.InputTokens, device.CachedTokens, device.CacheWriteTokens, device.CacheWriteLongTokens, device.OutputTokens)
 	if self.emit != nil {
 		eventRequestId := requestId
 		self.emit(SidecarEvent{Kind: SidecarEventChargeMismatch, RequestId: &eventRequestId})
@@ -258,15 +263,18 @@ func (self *InferChargeWatch) Mismatches() []*InferChargeMismatch {
 	return mismatches
 }
 
-// A usage's numbers as a dispute carries them, none for nil.
+// A usage's numbers as a dispute carries them, none for nil: its cache writes by lifetime among them (QD-1884), the
+// longer one's never more than all of them, as the broker refuses a dispute whose are.
 func inferDisputeUsage(usage *InferUsage) *protocol.InferDisputeUsage {
 	if usage == nil {
 		return &protocol.InferDisputeUsage{}
 	}
 	return &protocol.InferDisputeUsage{
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		CachedTokens: usage.CachedTokens,
+		InputTokens:          usage.InputTokens,
+		OutputTokens:         usage.OutputTokens,
+		CachedTokens:         usage.CachedTokens,
+		CacheWriteTokens:     usage.CacheWriteTokens,
+		CacheWriteLongTokens: min(usage.CacheWriteLongTokens, usage.CacheWriteTokens),
 	}
 }
 

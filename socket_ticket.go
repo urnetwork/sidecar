@@ -4,10 +4,11 @@
 // §6.11 registers for §9. This file names no connect type and carries no build tag. socket_api.go
 // holds the routes' bodies, which do name one.
 //
-// A ticket is §6's Signed format in a message of its own, so VerifySigned checks it as it does any
-// statement: Ed25519 over bridge.SignedBytes, which is purpose, type and the ticket's bytes as received.
-// Those bytes are parsed only once they verify and never re-encoded on the way, because protobuf's
-// encoding is not canonical and a re-marshal need not be what was signed (§22.6).
+// A ticket is §6's Signed format in a message of its own: Ed25519 over bridge.SignedBytes, which is purpose,
+// type and the ticket's bytes as received. Its signature is the one Ed25519 signature left over a Signed's bytes,
+// and bridge.VerifyTicketEvidence, not VerifySigned, checks it (§2.6's Algorithms keeps it as evidence beside the
+// lease key's MAC, D-SOCK-23). Those bytes are parsed only once they verify and never re-encoded on the way,
+// because protobuf's encoding is not canonical and a re-marshal need not be what was signed (§22.6).
 //
 // Only the service signs (§9.8), and a ticket proves only that it did: the listener's own evaluation of
 // its config decides a dial (§9.6's step 6). Errors never repeat a name, which may be a private one
@@ -219,14 +220,9 @@ func VerifySocketTicket(received []byte, keys []*SocketTicketKey, nowMillis uint
 		Signature: signedTicket.GetSignature(),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_TICKET),
 	}
-	err := bridge.VerifySigned(
-		signed,
-		SocketTicketPurpose,
-		bridge.SignedType_SIGNED_SOCKET_TICKET,
-		bridge.SignedKeyAlgEd25519,
-		key.PublicKey,
-	)
-	if err != nil {
+	// The service's Ed25519 signature, which §2.6 keeps as evidence: until the lease key's MAC is built (D-SOCK-23,
+	// track sig-tickets), a ticket is still admitted on it alone.
+	if err := bridge.VerifyTicketEvidence(signed, SocketTicketPurpose, key.PublicKey); err != nil {
 		return nil, err
 	}
 
