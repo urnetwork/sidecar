@@ -260,12 +260,15 @@ type MailReceiver struct {
 	communityLock   sync.Mutex
 	communityRecord *mailReceiverCommunityFile
 
-	stateLock  sync.Mutex
-	started    bool
-	listener   MailReceiverListener
-	served     *mailReceiverServedKey
-	approvalId *Id
-	problem    string
+	stateLock sync.Mutex
+	started   bool
+	listener  MailReceiverListener
+	// The older listener finishes its admitted streams before retiring.
+	indexerDraining chan struct{}
+	indexerDrained  bool
+	served          *mailReceiverServedKey
+	approvalId      *Id
+	problem         string
 	// the store the held listen was admitted from under Community's rule, nil where the rule did not hold for it
 	communityStore *MailCommunityStore
 	// the held listen withdrew, or its mail repos moved out: it serves nothing more
@@ -490,6 +493,9 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 	for {
 		if listener != nil {
 			self.serveListener(ctx, listener)
+			if self.args.Indexer != nil && self.indexerRetired(ctx) {
+				return
+			}
 			listener = nil
 			listenErr = nil
 		}
