@@ -343,7 +343,7 @@ const (
 	HarnessStopEnded = "ended"
 	// Abort ended the turn.
 	HarnessStopAborted = "aborted"
-	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted lean run's LeanMaxTurnCount backstop.
+	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted weak run's WeakMaxTurnCount backstop.
 	HarnessStopMaxTurns = "max_turns"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"

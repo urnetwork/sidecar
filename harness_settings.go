@@ -26,10 +26,15 @@ type HarnessSettings struct {
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
 	MaxTurnCount int
-	// In lean mode, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
+	// In weak harness, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
-	// loops: 1,000 (Q-HARN-32). A lean run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
-	LeanMaxTurnCount int
+	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
+	WeakMaxTurnCount int
+	// Turns without a new result for a strong harness, and the lower bound for the weak model's
+	// measured backstop. ProgressHistoryCount limits the number of retained result digests.
+	NoProgressTurnCount     int
+	WeakNoProgressTurnCount int
+	ProgressHistoryCount    int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
@@ -75,7 +80,7 @@ type HarnessSettings struct {
 	SmallToolNames []string
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), so a message journals within it
-	// beside its sections. A run's start or a mode change that declares more journals the rest in system messages that
+	// beside its sections. A run's start or a historical strength change that declares more journals the rest in system messages that
 	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
 	// every declaration in one message.
 	SystemToolByteCount int
@@ -105,11 +110,11 @@ type HarnessSettings struct {
 	ToolRefusalByteCount int
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
-	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
+	// The most ask_person calls one prompt makes in strong harness (§33.5): 3, unless the bench sets another (§33.12).
 	// A call past it is refused.
-	QuestionGuidedCallCount int
-	// The same in lean mode: 5.
-	QuestionLeanCallCount int
+	QuestionStrongCallCount int
+	// The same in weak harness: 5.
+	QuestionWeakCallCount int
 	// The most bytes one ask_person call and its outcome take in the prompt's sealed question file: 512 KiB, room for
 	// the largest call §33.5 allows with every character escaped. A prompt's file is read up to this for each call the
 	// larger cap admits, and a call or answer that would pass that is refused before anything is written.
@@ -253,11 +258,14 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:     100,
-		LeanMaxTurnCount: 1000,
-		RetryCount:       3,
-		RetryBase:        2 * time.Second,
-		HeldRetryCount:   3,
+		MaxTurnCount:            100,
+		WeakMaxTurnCount:        1000,
+		NoProgressTurnCount:     10,
+		WeakNoProgressTurnCount: 30,
+		ProgressHistoryCount:    1024,
+		RetryCount:              3,
+		RetryBase:               2 * time.Second,
+		HeldRetryCount:          3,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,
@@ -286,8 +294,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		ToolRefusalByteCount:    1024,
-		QuestionGuidedCallCount: 3,
-		QuestionLeanCallCount:   5,
+		QuestionStrongCallCount: 3,
+		QuestionWeakCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
 		QuestionCallIdByteCount: 512,
 		Situation:               DefaultHarnessSituationSettings(),

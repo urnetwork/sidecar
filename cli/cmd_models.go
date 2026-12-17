@@ -6,6 +6,8 @@
 //	    the catalog for this device and policy by canonical name: each model's label, efforts, whether this device may
 //	    use it and why not, a local model's file and whether it is pulled, and its provider's disclosure line from the
 //	    newest verified policy, none where the policy has none; the local model §6.5's defaults recommend
+//	ur models show <name>
+//	    catalog details and where the model's harness strength came from
 //	ur models pull <name>
 //	    a local model and, on a desktop, its engine's files: progress by chunks done, resumed where a cut left it, and a
 //	    chunk that fails its check every time stopping with download_corrupt naming it (CO-49); the pull runs in the
@@ -51,6 +53,7 @@ import (
 
 // ur models's forms.
 const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [--network=<net>]\n" +
+	"  ur models show <name> [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
@@ -265,6 +268,18 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, params, false, listing); err != nil {
 		return err
 	}
+	if urOptionBool(options, "show") {
+		name, _ := options.String("<name>")
+		for _, entry := range listing.Entries {
+			if name != "" && (entry.Name == name || entry.Alias == name || slices.Contains(entry.Names, name)) {
+				for _, line := range urModelsListingLines(&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}) {
+					cli.printf("%s\n", line)
+				}
+				return nil
+			}
+		}
+		return sidecar.ErrInferModelUnknown
+	}
 	if jsonOut {
 		encoded, err := json.Marshal(listing)
 		if err != nil {
@@ -298,6 +313,37 @@ func urModelsSize(byteCount int64) string {
 		return fmt.Sprintf("%.1f MB", float64(byteCount)/megabyte)
 	}
 	return fmt.Sprintf("%d bytes", byteCount)
+}
+
+// A signed row's measured choices in stable order, preserving explicitly disabled switches and exact
+// integer limits. The model and recorded run share this rendering but read different signed rows.
+func urHarnessSettingsLine(settings *sidecar.HarnessModelSettings) string {
+	if settings == nil {
+		return ""
+	}
+	encoded, err := json.Marshal(settings)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(encoded, &fields) != nil {
+		return ""
+	}
+	delete(fields, "measured_on")
+	var choices []string
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		value := string(fields[name])
+		switch value {
+		case "true":
+			value = "on"
+		case "false":
+			value = "off"
+		default:
+			value = strings.Trim(value, `"`)
+		}
+		choices = append(choices, name+"="+value)
+	}
+	if len(choices) == 0 {
+		return ""
+	}
+	return sidecar.HarnessSanitizeLine("settings measured " + settings.MeasuredOn + ": " + strings.Join(choices, ", "))
 }
 
 // The listing as the terminal shows it: a line a model, its disclosure line indented under it, then why no local or
@@ -336,6 +382,21 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			parts = append(parts, "recommended here")
 		}
 		lines = append(lines, strings.Join(parts, "  "))
+		if entry.Signed && entry.HarnessStrength != "" {
+			source := "not yet measured"
+			switch {
+			case entry.Measured && entry.MeasuredOn != "":
+				source = "measured " + sidecar.HarnessSanitizeLine(entry.MeasuredOn)
+			case entry.Measured:
+				source = "measured"
+			case entry.Frontier:
+				source = "frontier-class, not yet measured"
+			}
+			lines = append(lines, fmt.Sprintf("    harness: %s (%s)", entry.HarnessStrength, source), "    "+urHarnessStrengthExplanation)
+			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
+				lines = append(lines, "    "+line)
+			}
+		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}

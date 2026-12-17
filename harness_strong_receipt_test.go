@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !wasip1
 
-// Exercises the native Guided prompt and its signed model-call association on synthetic sources.
+// Exercises the native Strong prompt and its signed model-call association on synthetic sources.
 
 package sidecar
 
@@ -20,14 +20,14 @@ import (
 )
 
 // Turns over the synthetic policy at the original request render, before the router opens it.
-type testHarnessGuidedRenderer struct {
+type testHarnessStrongRenderer struct {
 	SessionRenderer
 	// offered each live request until it answers that it took one
 	afterRender func(*InferRequest) bool
 }
 
 // Renders normally and runs the one fixture action after the live request is available.
-func (self *testHarnessGuidedRenderer) Render(input *SessionRenderContext) (*InferRequest, error) {
+func (self *testHarnessStrongRenderer) Render(input *SessionRenderContext) (*InferRequest, error) {
 	request, err := self.SessionRenderer.Render(input)
 	if err == nil && self.afterRender != nil {
 		after := self.afterRender
@@ -40,14 +40,14 @@ func (self *testHarnessGuidedRenderer) Render(input *SessionRenderContext) (*Inf
 }
 
 // Fails a single ordinary session index operation after the actual writer opens and signs the assistant.
-type testHarnessGuidedIndex struct {
+type testHarnessStrongIndex struct {
 	SidecarStore
 	failPrefix string
 	failed     string
 }
 
 // Leaves the original signed append durable while returning an index error to the normal caller.
-func (self *testHarnessGuidedIndex) Create(name string) (SidecarStoreWriter, error) {
+func (self *testHarnessStrongIndex) Create(name string) (SidecarStoreWriter, error) {
 	if self.failPrefix != "" && strings.HasPrefix(name, self.failPrefix) {
 		self.failed, self.failPrefix = name, ""
 		return nil, errors.New("synthetic assistant index failure")
@@ -56,13 +56,13 @@ func (self *testHarnessGuidedIndex) Create(name string) (SidecarStoreWriter, err
 }
 
 // One independently verified entry and its opened body.
-type testHarnessGuidedRow struct {
+type testHarnessStrongRow struct {
 	header *protocol.RecordHeader
 	body   proto.Message
 }
 
 // Checks the original signed record chain and opens its committed bodies without using the Harness journal cache.
-func testHarnessGuidedRows(t *testing.T, store SidecarStore, world *testRecordBodyWorld, logId Id) []testHarnessGuidedRow {
+func testHarnessStrongRows(t *testing.T, store SidecarStore, world *testRecordBodyWorld, logId Id) []testHarnessStrongRow {
 	t.Helper()
 	pending, err := NewRecordChainStore(store, world.writerId).Pending(logId)
 	if err != nil {
@@ -74,7 +74,7 @@ func testHarnessGuidedRows(t *testing.T, store SidecarStore, world *testRecordBo
 		}
 	}()
 	var previous [32]byte
-	var rows []testHarnessGuidedRow
+	var rows []testHarnessStrongRow
 	for i, entry := range pending {
 		stored, signed, err := recordSignedHeader(entry.Signed)
 		if err != nil {
@@ -104,22 +104,22 @@ func testHarnessGuidedRows(t *testing.T, store SidecarStore, world *testRecordBo
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows = append(rows, testHarnessGuidedRow{header: header, body: body})
+		rows = append(rows, testHarnessStrongRow{header: header, body: body})
 	}
 	return rows
 }
 
 // A non-native router still invokes the same Infer path but does not attach a native receipt.
-type testHarnessGuidedLegacyRouter struct{ InferRouter }
+type testHarnessStrongLegacyRouter struct{ InferRouter }
 
 // Interposes a same-parent assistant append through the normal wrapper before forwarding the original assistant.
-type testHarnessGuidedSubstitution struct {
+type testHarnessStrongSubstitution struct {
 	harnessSessionStore
 	otherAppend func(context.Context) error
 }
 
 // Invokes the genuine second append using the context the original operation made available to this store.
-func (self *testHarnessGuidedSubstitution) Journal(ctx context.Context, run *SessionRun, nodes ...*SessionNode) ([]*SessionJournaled, error) {
+func (self *testHarnessStrongSubstitution) Journal(ctx context.Context, run *SessionRun, nodes ...*SessionNode) ([]*SessionJournaled, error) {
 	if err := self.otherAppend(ctx); err != nil {
 		return nil, err
 	}
@@ -127,22 +127,22 @@ func (self *testHarnessGuidedSubstitution) Journal(ctx context.Context, run *Ses
 }
 
 // Exercises the real Prompt path through signed synthetic inference and the original native append.
-func TestHarnessGuidedRecordsOriginalTurnReceipt(t *testing.T) {
+func TestHarnessStrongRecordsOriginalTurnReceipt(t *testing.T) {
 	for _, scenario := range []string{"admit the replacement", "keep the admitted selection", "replaced public messages",
 		"changed leaf", "changed journal", "same parent substitution", "changed writer", "index failure after append", "redacted output", "spooled output",
 		"partial", "canceled", "legacy"} {
-		testHarnessGuidedPrompt(t, scenario)
+		testHarnessStrongPrompt(t, scenario)
 	}
 }
 
 // Runs one ordinary prompt with one source-side change and checks the signed outcome and independent accounting.
-func testHarnessGuidedPrompt(t *testing.T, scenario string) {
+func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	t.Helper()
 	t.Log(scenario)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	infer, policyA, _ := testInferHarnessModeCheck(t)
-	policyB := testInferHarnessModeReplacement(t)
+	infer, policyA, _ := testInferHarnessStrengthCheck(t)
+	policyB := testInferHarnessStrengthReplacement(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil
@@ -178,7 +178,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 			return sign(purpose, kind, body, agentId)
 		}
 	})
-	index := &testHarnessGuidedIndex{SidecarStore: sessionStore}
+	index := &testHarnessStrongIndex{SidecarStore: sessionStore}
 	sessionArgs := &SessionJournalArgs{Record: record, Store: index, Redactor: spool.Redactor(), Clock: clock, Ingest: ingest}
 	sessions, err := NewSessionJournal(sessionArgs)
 	if err != nil {
@@ -197,7 +197,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	var otherRecordStore SidecarStore
 	var otherWriter RecordWriter
 	if scenario == "changed writer" {
-		otherRecordStore, err = localStore.Directory("other-guided-record", "other-guided-record")
+		otherRecordStore, err = localStore.Directory("other-strong-record", "other-strong-record")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	}, journal)
 
 	var framedRequest, laterRequest *InferRequest
-	renderer := &testHarnessGuidedRenderer{SessionRenderer: journal.renderer, afterRender: func(request *InferRequest) bool {
+	renderer := &testHarnessStrongRenderer{SessionRenderer: journal.renderer, afterRender: func(request *InferRequest) bool {
 		// the turn's request ends with the prompt; the situation note's sizing renders the context before it
 		// (harness_situation_prompt.go)
 		if count := len(request.Messages); count == 0 || request.Messages[count-1].Text() != testHarnessResponsePrompt {
@@ -298,7 +298,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 			case "changed journal":
 				currentSessions = otherSessions
 			case "same parent substitution":
-				store := &testHarnessGuidedSubstitution{harnessSessionStore: sessions}
+				store := &testHarnessStrongSubstitution{harnessSessionStore: sessions}
 				store.otherAppend = func(ctx context.Context) error {
 					currentSessions = sessions
 					defer func() { currentSessions = store }()
@@ -326,7 +326,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	}
 	var router InferRouter = &harnessSidecarRouter{sidecar: host}
 	if scenario == "legacy" {
-		router = &testHarnessGuidedLegacyRouter{InferRouter: router}
+		router = &testHarnessStrongLegacyRouter{InferRouter: router}
 	}
 	settings := DefaultHarnessSettings()
 	settings.RetryCount = 0
@@ -344,7 +344,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	}
 	agent = startedAgent.(*harnessAgent)
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
-		answer := "an ordinary Guided response"
+		answer := "an ordinary Strong response"
 		if scenario == "redacted output" {
 			answer = "a synthetic key AKIAZ3MSJV4WWNKWW5FG"
 		}
@@ -397,7 +397,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	calls := infer.direct.called()
 	expectedPolicy, expectedPin := policyA, "test/model-35b"
 	// the request framed before the replacement is never sent: the turn builds its context once more on the
-	// replacement's pin, in the mode it measures (harness_mode_dispatch.go)
+	// replacement's pin, keeping the same strength (harness_strength_dispatch.go)
 	sendsFramed := true
 	if scenario == "admit the replacement" {
 		expectedPolicy, expectedPin, sendsFramed = policyB, "test/repinned-model", false
@@ -427,8 +427,8 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 		t.Fatal("the actual cost was lost or counted twice")
 	}
 
-	rows := testHarnessGuidedRows(t, recordStore, world, world.auth.logId)
-	var system, input, output, call, substituted testHarnessGuidedRow
+	rows := testHarnessStrongRows(t, recordStore, world, world.auth.logId)
+	var system, input, output, call, substituted testHarnessStrongRow
 	costRows := 0
 	runId, agentId := agent.run.Id(), agent.Id()
 	for _, row := range rows {
@@ -520,16 +520,11 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 		t.Fatalf("model call %t, catalog reads %d, source attempts %d, scoped output %t",
 			call.body != nil, catalogReads, attempts, receiptAvailable)
 	}
-	if otherRecordStore != nil && len(testHarnessGuidedRows(t, otherRecordStore, world, world.auth.logId)) != 0 {
+	if otherRecordStore != nil && len(testHarnessStrongRows(t, otherRecordStore, world, world.auth.logId)) != 0 {
 		t.Fatal("the receipt used a different writer")
 	}
 	if wantCall {
-		anchor := input
-		if scenario == "admit the replacement" {
-			// the replacement measures no mode, so the call hangs from the system message of the policy's change to guided
-			anchor = system
-		}
-		validateHarnessGuidedCall(t, calls[0].Request, laterRequest, system, anchor, output, call, runId, agentId, budgetId)
+		validateHarnessStrongCall(t, calls[0].Request, laterRequest, system, input, output, call, runId, agentId, budgetId)
 	}
 	if wantReceipt {
 		admitted := calls[0]
@@ -553,7 +548,7 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 }
 
 // Compares the signed native call to the original typed logical request and exact output occurrence.
-func validateHarnessGuidedCall(t *testing.T, original *InferRequest, later *InferRequest, system, input, output, call testHarnessGuidedRow,
+func validateHarnessStrongCall(t *testing.T, original *InferRequest, later *InferRequest, system, input, output, call testHarnessStrongRow,
 	runId Id, agentId Id, budgetId Id) {
 	t.Helper()
 	originalHash, err := SessionRequestSha256Of(original)
@@ -587,7 +582,7 @@ func validateHarnessGuidedCall(t *testing.T, original *InferRequest, later *Infe
 	}
 	pi := &HarnessPiEntry{}
 	if err := json.Unmarshal(written.GetItem(), pi); err != nil || pi.Message() == nil ||
-		pi.Message().Text() != "an ordinary Guided response" {
+		pi.Message().Text() != "an ordinary Strong response" {
 		t.Fatalf("the signed output lost the actual assistant response: %v", err)
 	}
 	if usage := harnessResponseUsageOf(pi.Message()); usage == nil || usage.Call == nil || usage.Call.ChargeNanoUsd != 4250 {
@@ -596,37 +591,37 @@ func validateHarnessGuidedCall(t *testing.T, original *InferRequest, later *Infe
 }
 
 // Stages a synthetic authorization change during the existing second taint read.
-type testHarnessGuidedTaintRead func(Id) bool
+type testHarnessStrongTaintRead func(Id) bool
 
 // Reports the fixture's run taint.
-func (self testHarnessGuidedTaintRead) RunTainted(runId Id) bool {
+func (self testHarnessStrongTaintRead) RunTainted(runId Id) bool {
 	return self(runId)
 }
 
 // Allows a deposit to the same vault in place of its original direct write.
-type testHarnessGuidedDepositAuth struct {
+type testHarnessStrongDepositAuth struct {
 	*testRecordVaultAuth
 }
 
 // Ends the direct stream right.
-func (self testHarnessGuidedDepositAuth) Writes(Id, Id) bool {
+func (self testHarnessStrongDepositAuth) Writes(Id, Id) bool {
 	return false
 }
 
 // Grants a deposit to this fixture's vault.
-func (self testHarnessGuidedDepositAuth) Deposits(repoId Id, sidecarId Id) bool {
+func (self testHarnessStrongDepositAuth) Deposits(repoId Id, sidecarId Id) bool {
 	return self.Consented(repoId, sidecarId)
 }
 
 // The original writer can commit beside the assistant only at the checked vault and routing mode, without spooling.
-func TestHarnessGuidedModelCallKeepsSignedVault(t *testing.T) {
+func TestHarnessStrongModelCallKeepsSignedVault(t *testing.T) {
 	for _, scenario := range []string{"same authorized scope", "different vault", "no remaining authorization", "deposit replaces direct", "locked signer"} {
-		testHarnessGuidedVault(t, scenario)
+		testHarnessStrongVault(t, scenario)
 	}
 }
 
 // Runs an isolated writer control with a synthetic authorization change at the final taint read.
-func testHarnessGuidedVault(t *testing.T, scenario string) {
+func testHarnessStrongVault(t *testing.T, scenario string) {
 	t.Helper()
 	t.Log(scenario)
 	world := newTestRecordBodyWorld()
@@ -661,7 +656,7 @@ func testHarnessGuidedVault(t *testing.T, scenario string) {
 			return current
 		}
 		args.Spool = spool
-		args.Runs = testHarnessGuidedTaintRead(func(_ Id) bool {
+		args.Runs = testHarnessStrongTaintRead(func(_ Id) bool {
 			taintReads++
 			if taintReads == 2 {
 				switch scenario {
@@ -672,7 +667,7 @@ func testHarnessGuidedVault(t *testing.T, scenario string) {
 				case "no remaining authorization":
 					current = RecordAuthUnavailable{}
 				case "deposit replaces direct":
-					current = testHarnessGuidedDepositAuth{testRecordVaultAuth: original}
+					current = testHarnessStrongDepositAuth{testRecordVaultAuth: original}
 				}
 				return true
 			}
@@ -695,7 +690,7 @@ func testHarnessGuidedVault(t *testing.T, scenario string) {
 	if taintReads != 2 || finalAuthReads != 1 || spool.ByteCount() != before {
 		t.Fatal("the scoped append did not reach final authorization or went to the spool")
 	}
-	rows := testHarnessGuidedRows(t, recordStore, world, original.logId)
+	rows := testHarnessStrongRows(t, recordStore, world, original.logId)
 	if scenario == "same authorized scope" {
 		record.writer.stateLock.Lock()
 		queue := record.writer.logQueues[original.logId]
@@ -713,7 +708,7 @@ func testHarnessGuidedVault(t *testing.T, scenario string) {
 		wantSignCalls = 1
 	}
 	if err == nil || len(refs) != 0 || len(rows) != 0 || signCalls != wantSignCalls ||
-		len(testHarnessGuidedRows(t, recordStore, world, authB.logId)) != 0 {
+		len(testHarnessStrongRows(t, recordStore, world, authB.logId)) != 0 {
 		t.Fatalf("the refused scoped receipt signed, retried, or escaped its vault: %v", err)
 	}
 	if locked {

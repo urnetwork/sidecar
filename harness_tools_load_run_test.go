@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// tools_load through a lean agent's loop on the Sidecar's router, the signed-policy fixture and the session journal
+// tools_load through a weak agent's loop on the Sidecar's router, the signed-policy fixture and the session journal
 // (harness_tools_load_run.go): the scripted model loads a tool, the next request declares it, a reopened run keeps it;
 // a repeated load, a refused call, a recheck at the next admission and a policy change between turns.
 
@@ -25,8 +25,8 @@ type harnessToolsLoadScript struct {
 	answers   [][]*InferEvent
 }
 
-// Scripts world's direct path, which the lean model takes.
-func newHarnessToolsLoadScript(world *harnessModeTestWorld) *harnessToolsLoadScript {
+// Scripts world's direct path, which the weak model takes.
+func newHarnessToolsLoadScript(world *harnessStrengthTestWorld) *harnessToolsLoadScript {
 	script := &harnessToolsLoadScript{}
 	world.check.direct.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
 		script.stateLock.Lock()
@@ -67,7 +67,7 @@ func (self *harnessToolsLoadScript) push(answers ...any) {
 }
 
 // A world with tools_load, the test tools in extra, and a web_fetch from the small set whose calls run onFetch.
-func newHarnessToolsLoadWorld(t *testing.T, extra map[string]*HarnessToolSpec, onFetch *func()) *harnessModeTestWorld {
+func newHarnessToolsLoadWorld(t *testing.T, extra map[string]*HarnessToolSpec, onFetch *func()) *harnessStrengthTestWorld {
 	t.Helper()
 	tools := map[string]*HarnessToolSpec{harnessToolToolsLoad: harnessToolSpecs[harnessToolToolsLoad]}
 	for name, spec := range extra {
@@ -80,11 +80,15 @@ func newHarnessToolsLoadWorld(t *testing.T, extra map[string]*HarnessToolSpec, o
 		return &HarnessToolResult{Text: "fetched", Trust: HarnessToolTrusted}, nil
 	}}
 	tools["web_fetch"] = harnessTestSpec(fetch, true, HarnessProfileLocal)
-	return newHarnessModeTestWorldWith(t, nil, tools)
+	// The fixture exercises additional typed declarations on a model measured to use them.
+	world := newHarnessStrengthTestWorldWith(t, nil, tools)
+	world.measured = testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	world.check.policy.setPolicy(world.measured, nil)
+	return world
 }
 
 // The tool result of callId on agent's run.
-func harnessToolsLoadResult(t *testing.T, world *harnessModeTestWorld, agent *harnessAgent, callId string) *HarnessPiMessage {
+func harnessToolsLoadResult(t *testing.T, world *harnessStrengthTestWorld, agent *harnessAgent, callId string) *HarnessPiMessage {
 	t.Helper()
 	for _, entry := range world.journal.entries(agent.run.Id(), HarnessPiEntryMessage) {
 		if message := entry.Message(); message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == callId {
@@ -96,7 +100,7 @@ func harnessToolsLoadResult(t *testing.T, world *harnessModeTestWorld, agent *ha
 }
 
 // The tool names each system message after a tools_load start entry declares, one list per patch.
-func harnessToolsLoadPatches(world *harnessModeTestWorld, agent *harnessAgent) [][]*HarnessPiTool {
+func harnessToolsLoadPatches(world *harnessStrengthTestWorld, agent *harnessAgent) [][]*HarnessPiTool {
 	world.journal.stateLock.Lock()
 	nodes := slices.Clone(world.journal.nodes)
 	world.journal.stateLock.Unlock()
@@ -133,21 +137,21 @@ func harnessToolsLoadDeclared(request *InferRequest, name string) *InferTool {
 	return nil
 }
 
-// The normal entry: a lean run on the scripted model calls tools_load, a call in the same batch is told to load it, the
+// The normal entry: a weak run on the scripted model calls tools_load, a call in the same batch is told to load it, the
 // next request declares it exactly, a repeated load journals nothing more, and a reopened run has it and calls it.
-func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
+func TestHarnessToolsLoadThroughTheWeakLoop(t *testing.T) {
 	report := &harnessTestTool{name: "report", description: "Reports at 1 cent.", schema: []byte(`{"type":"object","properties":{"b":{"type":"string"},"a":{"type":"string"}}}`)}
 	var onFetch func()
 	world := newHarnessToolsLoadWorld(t, map[string]*HarnessToolSpec{"report": harnessTestSpec(report, true, HarnessProfileLocal)}, &onFetch)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	initial := []string{"read", "ls", "grep", "web_fetch", AgentToolWorkPlan, harnessToolToolsLoad}
-	if !agent.leanMode() || !slices.Equal(agent.toolSet.names, initial) {
-		t.Fatalf("the lean agent starts with %v", agent.toolSet.names)
+	if !agent.weakHarness() || !slices.Equal(agent.toolSet.names, initial) {
+		t.Fatalf("the weak agent starts with %v", agent.toolSet.names)
 	}
-	guided := world.agent(t, harnessModeTestGuidedModel)
-	if _, _, ok := guided.toolSet.tool(harnessToolToolsLoad); ok || guided.leanMode() {
-		t.Fatalf("the guided agent declares tools_load: %v", guided.toolSet.names)
+	strong := world.agent(t, harnessStrengthTestStrongModel)
+	if _, _, ok := strong.toolSet.tool(harnessToolToolsLoad); ok || strong.weakHarness() {
+		t.Fatalf("the strong agent declares tools_load: %v", strong.toolSet.names)
 	}
 
 	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "report", `{}`}},
@@ -198,7 +202,7 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	}
 
 	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
-		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
 		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +218,7 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 			again = open.(*harnessAgent)
 		}
 	}
-	if again == nil || !again.leanMode() || !slices.Equal(again.toolsLoad.declared, []string{"report"}) || len(again.toolsLoad.pending) != 0 {
+	if again == nil || !again.weakHarness() || !slices.Equal(again.toolsLoad.declared, []string{"report"}) || len(again.toolsLoad.pending) != 0 {
 		t.Fatalf("the reopened run's loads: %+v", again)
 	}
 	if tool, _, ok := again.toolSet.tool("report"); !ok || tool != report {
@@ -243,7 +247,7 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 		}
 	}
 	revoked, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
-		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: without,
+		Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, Clock: newHarnessTestClock(), Tools: without,
 		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
 	if err != nil {
 		t.Fatal(err)
@@ -292,23 +296,23 @@ func TestHarnessToolsLoadRefusesTheWholeCall(t *testing.T) {
 		"feature": harnessTestSpec(feature, true, HarnessProfileLocal),
 		"wide":    harnessTestSpec(wide, true, HarnessProfileLocal),
 	}, &onFetch)
-	selection := testInferHarnessModeResolution(t, world.check, harnessModeTestLeanModel)
+	selection := testInferHarnessStrengthResolution(t, world.check, harnessStrengthTestWeakModel)
 	budget := harnessToolBudget(world.harness.settings, selection.Entry)
 	// about 25 bytes a property and 4 bytes a token: wide alone passes the budget
-	wideTool, err := harnessModeTestWideTool("wide", int(budget)/5+10).New(nil)
+	wideTool, err := harnessStrengthTestWideTool("wide", int(budget)/5+10).New(nil)
 	if err != nil || budget <= 0 {
 		t.Fatalf("a wide tool for a budget of %d: %v", budget, err)
 	}
 	wide.schema = wideTool.Schema()
 	script := newHarnessToolsLoadScript(world)
-	started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestLeanModel,
+	started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestWeakModel,
 		Tools: []string{"read", "web_fetch", harnessToolToolsLoad, "report", "feature", "wide"}, Budget: &HarnessBudget{Id: NewId()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	agent := started.(*harnessAgent)
 	if !slices.Equal(agent.toolSet.names, []string{"read", "web_fetch", harnessToolToolsLoad}) {
-		t.Fatalf("the ceiling's lean set: %v", agent.toolSet.names)
+		t.Fatalf("the ceiling's weak set: %v", agent.toolSet.names)
 	}
 	refused := map[string]string{
 		"unknown":  `{"names":["report","nope"]}`,
@@ -350,20 +354,20 @@ func TestHarnessToolsLoadRefusesTheWholeCall(t *testing.T) {
 	if patches := harnessToolsLoadPatches(world, agent); len(patches) != 0 || len(agent.toolsLoad.pending) != 0 {
 		t.Fatalf("refused loads left patches %v and pending %v", patches, agent.toolsLoad.pending)
 	}
-	// a guided spec naming tools_load leaves it out
-	guided, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestGuidedModel,
+	// a strong spec naming tools_load leaves it out
+	strong, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestStrongModel,
 		Tools: []string{"read", harnessToolToolsLoad}, Budget: &HarnessBudget{Id: NewId()}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := guided.(*harnessAgent).toolSet.names; !slices.Equal(names, []string{"read"}) {
-		t.Fatalf("the guided agent's set: %v", names)
+	if names := strong.(*harnessAgent).toolSet.names; !slices.Equal(names, []string{"read"}) {
+		t.Fatalf("the strong agent's set: %v", names)
 	}
 }
 
 // At the next admission the Harness rechecks: a tool that lost its entitlement after the load is not declared, a
 // declared tool whose description changed is declared again, a declared tool that lost its entitlement stops the turn
-// with nothing sent, and a policy change to guided between turns drops what was accepted.
+// with nothing sent, and a policy change to strong between turns drops what was accepted.
 func TestHarnessToolsLoadRechecksAtTheNextAdmission(t *testing.T) {
 	report := &harnessTestTool{name: "report", description: "Reports at 1 cent."}
 	feature := &harnessToolsLoadAvailableTool{HarnessTool: &harnessTestTool{name: "feature"}, available: true}
@@ -373,7 +377,7 @@ func TestHarnessToolsLoadRechecksAtTheNextAdmission(t *testing.T) {
 		"feature": harnessTestSpec(feature, true, HarnessProfileLocal),
 	}, &onFetch)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 
 	// revoked between the load and the next admission: not declared
 	onFetch = func() { feature.available = false }
@@ -427,14 +431,14 @@ func TestHarnessToolsLoadRechecksAtTheNextAdmission(t *testing.T) {
 	}
 	feature.available = true
 
-	// a policy change to guided between turns: what was accepted is not declared
-	other := world.agent(t, harnessModeTestLeanModel)
-	replacement := testInferHarnessModeReplacement(t)
+	// a new strong default between turns does not discard a weak run’s accepted tools
+	other := world.agent(t, harnessStrengthTestWeakModel)
+	replacement := testInferHarnessStrengthReplacement(t)
 	onFetch = func() { world.check.policy.setPolicy(replacement, nil) }
-	script.push([][3]string{{"c7", harnessToolToolsLoad, `{"names":["report"]}`}, {"c8", "web_fetch", `{}`}}, "Guided now.")
+	script.push([][3]string{{"c7", harnessToolToolsLoad, `{"names":["report"]}`}, {"c8", "web_fetch", `{}`}}, "Strong now.")
 	world.prompt(t, other, "Load report, then the policy changes.")
-	if other.leanMode() || len(other.toolsLoad.pending) != 0 || len(harnessToolsLoadPatches(world, other)) != 0 {
-		t.Fatalf("after the policy change: lean %t, pending %v", other.leanMode(), other.toolsLoad.pending)
+	if !other.weakHarness() || len(other.toolsLoad.pending) != 0 || len(harnessToolsLoadPatches(world, other)) != 1 {
+		t.Fatalf("after the policy change: weak %t, pending %v", other.weakHarness(), other.toolsLoad.pending)
 	}
 }
 
@@ -459,7 +463,7 @@ func TestHarnessToolsLoadReopenDeclaresWhatWasAccepted(t *testing.T) {
 	foreground.in.Store(true)
 	world.harness.foreground = foreground
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	onFetch = func() { foreground.in.Store(false) }
 	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "web_fetch", `{}`}})
 	world.prompt(t, agent, "Load report.")
@@ -469,7 +473,7 @@ func TestHarnessToolsLoadReopenDeclaresWhatWasAccepted(t *testing.T) {
 	}
 
 	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
-		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
 		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
 	if err != nil {
 		t.Fatal(err)
@@ -556,7 +560,7 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	foreground.in.Store(true)
 	world.harness.foreground = foreground
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	onFetch = func() { foreground.in.Store(false) }
 	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "web_fetch", `{}`}})
 	world.prompt(t, agent, "Load report.")

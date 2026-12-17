@@ -107,7 +107,7 @@ type testHarnessAssistantAppendWorld struct {
 // Seeds the Harness's real system and input nodes with the same signed writer used for the eventual response.
 func newTestHarnessAssistantAppendWorld(t *testing.T, withSpool bool) *testHarnessAssistantAppendWorld {
 	t.Helper()
-	infer, policy, _ := testInferHarnessModeCheck(t)
+	infer, policy, _ := testInferHarnessStrengthCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil
