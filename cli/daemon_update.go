@@ -173,9 +173,12 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 			self.restart(ctx, reason)
 		}
 	}
+	// Keep the schedule on elapsed time even when the computer's wall clock jumps (§45.7).
+	// Add restores the monotonic reading lost by truncating or persisting a drawn minute.
+	scheduleNow := self.startedAt.Add(now.Sub(self.startedAt))
 	next := now.Add(self.updater.settings.WatchInterval)
-	if self.dailyNext.IsZero() || !now.Before(self.dailyNext) {
-		step := self.updater.dailyStep(ctx)
+	if self.dailyNext.IsZero() || !scheduleNow.Before(self.dailyNext) {
+		step := self.updater.dailyStepAt(ctx, scheduleNow)
 		if step.err != nil {
 			self.args.Log.Warningf("[ur]the daily update check: %s", step.err)
 		} else if step.checked && self.args.Log.V(1).Enabled() {
@@ -183,8 +186,8 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 		}
 		self.dailyNext = step.next
 	}
-	if !self.dailyNext.IsZero() && self.dailyNext.Before(next) {
-		next = self.dailyNext
+	if !self.dailyNext.IsZero() && self.dailyNext.Sub(scheduleNow) < self.updater.settings.WatchInterval {
+		next = now.Add(self.dailyNext.Sub(scheduleNow))
 	}
 	return next
 }

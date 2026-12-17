@@ -137,6 +137,9 @@ func parseUrUpdateStatement(data []byte) (*urUpdateStatement, urUpdateVersion, e
 type urUpdateState struct {
 	// The highest version a verified statement named: the floor (D-UPD-3).
 	Floor string `json:"floor,omitempty"`
+	// SHA-256 of the exact verified statement. Only the background check reuses a match. An install
+	// always obtains and checks its own copies of the signed sums.
+	StatementHash string `json:"statement_hash,omitempty"`
 	// The newest verified statement's signed and expires times.
 	Signed  time.Time `json:"signed,omitzero"`
 	Expires time.Time `json:"expires,omitzero"`
@@ -184,6 +187,9 @@ func (self *urUpdater) readState() (*urUpdateState, error) {
 	state := &urUpdateState{}
 	if err := json.Unmarshal(data, state); err != nil {
 		return nil, fmt.Errorf("the update state %s does not parse, so its floor is unknown: remove it to start again", path)
+	}
+	if state.FailedCount < 0 {
+		return nil, fmt.Errorf("the update state %s has a negative retry count", path)
 	}
 	return state, nil
 }
@@ -347,7 +353,7 @@ func (self *urUpdater) check(ctx context.Context) (*urUpdateCheckResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	result, err := self.checkState(ctx, running, state)
+	result, err := self.checkState(ctx, running, state, false)
 	if writeErr := self.writeState(state); writeErr != nil && err == nil {
 		return nil, fmt.Errorf("the update state could not be kept: %w", writeErr)
 	}
@@ -356,8 +362,8 @@ func (self *urUpdater) check(ctx context.Context) (*urUpdateCheckResult, error) 
 
 // check's reads and verification against state, read under the lock, recording the check's time and result in it for
 // the caller to write.
-func (self *urUpdater) checkState(ctx context.Context, running urUpdateVersion, state *urUpdateState) (*urUpdateCheckResult, error) {
-	result, err := self.checkWith(ctx, running, state)
+func (self *urUpdater) checkState(ctx context.Context, running urUpdateVersion, state *urUpdateState, daily bool) (*urUpdateCheckResult, error) {
+	result, err := self.checkWith(ctx, running, state, daily)
 	state.CheckedAt = self.host.now()
 	if err == nil {
 		state.GoodAt = state.CheckedAt
@@ -373,7 +379,7 @@ func (self *urUpdater) checkState(ctx context.Context, running urUpdateVersion, 
 }
 
 // check's reads and verification against state, which it moves only on a verified statement.
-func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, state *urUpdateState) (*urUpdateCheckResult, error) {
+func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, state *urUpdateState, daily bool) (*urUpdateCheckResult, error) {
 	statementData, err := self.fetch(ctx, self.settings.StatementBaseUrl+"/latest.json", "latest.json", self.settings.StatementByteCount)
 	if err != nil {
 		return nil, err
@@ -394,7 +400,11 @@ func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, s
 	}
 	result := &urUpdateCheckResult{running: running, state: state}
 	verify := 0 < version.compare(running) || state.Floor == "" || 0 < version.compare(floor) || sent.Signed.After(state.Signed)
-	if verify {
+	hash := fmt.Sprintf("%x", sha256.Sum256(statementData))
+	if daily && hash == state.StatementHash && state.Floor == version.text {
+		result.statement = sent
+		result.version = version
+	} else if verify || daily {
 		sums, err := self.verifyStatement(ctx, version, statementData)
 		if err != nil {
 			return nil, err
@@ -402,6 +412,7 @@ func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, s
 		result.statement = sent
 		result.version = version
 		result.sums = sums
+		state.StatementHash = hash
 		if state.Floor == "" || 0 < version.compare(floor) || sent.Signed.After(state.Signed) {
 			state.Floor = version.text
 			state.Signed = sent.Signed

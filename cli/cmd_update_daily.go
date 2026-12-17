@@ -120,7 +120,7 @@ func (self *urUpdater) systemDailyOff() (bool, string) {
 	switch config.Daily {
 	case urUpdateDailyOff:
 		return true, fmt.Sprintf("%s, which an administrator writes, turns daily checks off for everyone on this computer", path)
-	case "", urUpdateDailyOn:
+	case urUpdateDailyOn:
 		return false, ""
 	}
 	return true, unreadable
@@ -219,6 +219,11 @@ type urUpdateDailyStep struct {
 // drawn, or where the last check is old and the drawn time is past or beyond StaleCheckWithin; checks when that time
 // has come; and keeps the schedule. A step whose lock another daemon holds does nothing: that daemon checks for both.
 func (self *urUpdater) dailyStep(ctx context.Context) *urUpdateDailyStep {
+	return self.dailyStepAt(ctx, self.host.now())
+}
+
+// Uses the daemon's monotonic schedule clock for due times. Signature and expiry checks use real wall time.
+func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdateDailyStep {
 	running, err := parseUrUpdateVersion(self.host.version)
 	if err != nil {
 		// a build from source compares no release, so it never checks by itself
@@ -236,11 +241,12 @@ func (self *urUpdater) dailyStep(ctx context.Context) *urUpdateDailyStep {
 	if off, _ := self.dailyOff(state); off {
 		return &urUpdateDailyStep{}
 	}
-	now := self.host.now()
 	due := state.NextCheckAt
 	stale := state.CheckedAt.IsZero() || self.settings.StaleCheckAfter < now.Sub(state.CheckedAt)
 	switch {
-	case stale && (due.IsZero() || due.Before(now) || now.Add(self.settings.StaleCheckWithin).Before(due)):
+	// A timer normally wakes slightly after its deadline. Redrawing at every late wake could
+	// leave a first check waiting forever.
+	case stale && (due.IsZero() || now.Sub(due) > self.settings.StaleCheckWithin || now.Add(self.settings.StaleCheckWithin).Before(due)):
 		due = self.drawWithin(now, self.settings.StaleCheckWithin)
 	case due.IsZero():
 		due = self.drawWithin(now, self.settings.CheckPeriod)
@@ -254,7 +260,7 @@ func (self *urUpdater) dailyStep(ctx context.Context) *urUpdateDailyStep {
 		}
 		return &urUpdateDailyStep{next: due}
 	}
-	_, checkErr := self.checkState(ctx, running, state)
+	_, checkErr := self.checkState(ctx, running, state, true)
 	if checkErr == nil {
 		state.FailedCount = 0
 		state.NextCheckAt = self.nextPeriodCheck(now)

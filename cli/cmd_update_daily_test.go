@@ -103,10 +103,18 @@ func TestUpdateDailyChecksOnceADayAtADrawnMinute(t *testing.T) {
 	}
 	checks := map[*testUpdateWorld][]time.Time{}
 	reads := map[*testUpdateWorld]int{}
+	initialDownloads := map[*testUpdateWorld]int{}
 	stepTestUpdateDaemons(t, daemons, testUpdateStart.Add(30*24*time.Hour), func(world *testUpdateWorld, at time.Time) {
 		checks[world] = append(checks[world], at)
 		// each check reads latest.json once
-		count := testUpdateStatementReads(world.urio.recorded())
+		requests := world.urio.recorded()
+		count := testUpdateStatementReads(requests)
+		if count == 1 {
+			// Only the first check reads the signatures, sums and key statements.
+			initialDownloads[world] = len(requests) - 1
+		} else if len(requests) != count+initialDownloads[world] {
+			t.Fatalf("a repeat check read more than latest.json: %v", testUpdateRequestLines(requests))
+		}
 		if count != reads[world]+1 {
 			t.Fatalf("a check at %s read latest.json %d times", at, count-reads[world])
 		}
@@ -457,5 +465,41 @@ func TestUpdateConsoleHintOnceADayForEachRelease(t *testing.T) {
 	world.clock = world.clock.Add(24 * time.Hour)
 	if hint := cli.takeUpdateHint(); hint != "ur "+testUpdateNext+" is out · ur update" {
 		t.Fatalf("the next day's hint: %q", hint)
+	}
+}
+
+// The first timer wakes a little late. A later daemon may see a corrected wall clock, but the job
+// keeps scheduling by elapsed time and verifies any change to the statement, even at the same version.
+func TestUpdateDailyDelayedTimerAndClockChange(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	release := world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	updater := world.updater()
+	ctx := context.Background()
+	draw := updater.dailyStep(ctx)
+	world.clock = draw.next.Add(time.Millisecond)
+	step := updater.dailyStep(ctx)
+	if !step.checked || step.err != nil {
+		t.Fatalf("missed the first check: %+v", step)
+	}
+	world.clock = world.clock.Add(-48 * time.Hour)
+	if step := updater.dailyStepAt(ctx, draw.next.Add(time.Minute)); step.checked || step.err != nil {
+		t.Fatalf("a clock jump triggered a check: %+v", step)
+	}
+	world.urio.put("/app/ur/latest.json", append(release.statement, ' '))
+	if next := updater.dailyStepAt(ctx, step.next); !next.checked || next.err == nil {
+		t.Fatalf("a changed statement passed without verification: %+v", next)
+	}
+}
+
+// The daemon's transport routes HTTPS through the configured proxy, including during a check that fails.
+func TestUpdateDailyHonorsHttpsProxy(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.settings.StatementBaseUrl = "https://releases.example/app/ur"
+	world.environment["HTTPS_PROXY"] = world.urio.server.URL
+	world.host.random = func(int64) int64 { return 0 }
+	step := world.updater().dailyStep(context.Background())
+	requests := world.urio.recorded()
+	if !step.checked || step.err == nil || len(requests) != 1 || requests[0].Method != http.MethodConnect || requests[0].Host != "releases.example:443" {
+		t.Fatalf("proxy requests %v, check %+v", testUpdateRequestLines(requests), step)
 	}
 }

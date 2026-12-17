@@ -236,6 +236,7 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 	settings.ScriptLibDirectory = filepath.Join(world.root, "usr", "local", "lib", "ur")
 	settings.PackageBinPath = filepath.Join(world.root, "usr", "bin", "ur")
 	settings.PackageCacheDirectory = filepath.Join(world.root, "var", "cache", "ur")
+	settings.SystemConfigPath = filepath.Join(world.root, "etc", "ur", "update.json")
 	settings.ImageMarkerPath = filepath.Join(world.root, "etc", "ur", "image")
 	settings.SnapDirectory = filepath.Join(world.root, "snap")
 	settings.HomebrewPrefixes = []string{filepath.Join(world.root, "opt", "homebrew")}
