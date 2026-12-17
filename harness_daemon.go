@@ -102,6 +102,7 @@ type HarnessAgentParams struct {
 
 // harness.agent's reply.
 type HarnessAgentReply struct {
+	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
@@ -319,6 +320,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		model = inner.currentModel()
 	}
 	return &HarnessAgentReply{
+		Task:             HarnessAgentTask(agent),
 		Agent:            agent.Id().String(),
 		Name:             agent.Name(),
 		Run:              agent.Run().Id().String(),
