@@ -644,3 +644,44 @@ func TestTeePinWaitsForItsOwnPrepareOnly(t *testing.T) {
 		t.Fatal("late result occupied the replacement's slot")
 	}
 }
+
+// Completes one prefetch exactly as the next turn starts to wait on it.
+type testTeePendingPrepare struct {
+	context.Context
+	onWait func()
+}
+
+// Signals the test at the wait's select, before it can block.
+func (self *testTeePendingPrepare) Done() <-chan struct{} {
+	self.onWait()
+	return self.Context.Done()
+}
+
+// A call arriving before the prepare finishes receives that very admission,
+// and a sibling can never take it again.
+func TestTeePinJoinsPrepareInFlight(t *testing.T) {
+	pins := newInferTeePins(DefaultInferTeeSettings())
+	key := inferTeePinKey{runId: NewId()}
+	scope := &inferTeeScope{policy: &ComputePolicy{Version: 1, document: []byte("synthetic policy")}}
+	expiry := testAttestNow.Add(time.Minute)
+	invocation := &inferTeeVerifiedInvocation{instanceId: "synthetic", expires: expiry,
+		selection: &inferTeeSelection{required: 1, expires: []time.Time{expiry}}}
+	pins.keep(key, invocation)
+	ticket := pins.startAhead(key)
+	if ticket == nil {
+		t.Fatal("prepare did not start")
+	}
+	held := &inferTeeAhead{scope: scope, requestId: NewId(), invocation: invocation}
+	ctx := &testTeePendingPrepare{Context: context.Background(), onWait: func() {
+		pins.finishAhead(key, ticket, held)
+	}}
+	if err := pins.waitAhead(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if got := pins.takeAhead(key, scope, testAttestNow); got != held {
+		t.Fatal("the next turn missed its pending prepare")
+	}
+	if got := pins.takeAhead(key, scope, testAttestNow); got != nil {
+		t.Fatal("a sibling reused a one-use admission")
+	}
+}
