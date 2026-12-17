@@ -9,8 +9,8 @@
 //	key     a call's affinity (InferAffinity: the root run, and the conversation within it) and the provider's model
 //	        the signed selection pins. A child on its parent's model reads the head its parent wrote; a child on
 //	        another model keeps an instance of its own there; a mentor's consults keep one for each mentor. A call
-//	        that names no affinity, and a gateway call whose head no provider's cache keeps (gateway_cache_affinity.go),
-//	        draws per call as before
+//	        that names no affinity, and a gateway call kept by a head under the shortest prefix the catalog says the
+//	        model caches (InferRemoteCache.MinPrefixTokens; gateway_cache_affinity.go), draws per call as before
 //	pin     the first call picks its instance as §6.6's step 3 does today, at random weighted by the load hints within
 //	        their bound (inferTeeWeightedOrder), until entry 21's two-instance draw folds in. Each later call takes
 //	        the kept instance first, through any idle gap: no gap draws another, since a prefix outlives the old
@@ -63,13 +63,19 @@ type inferTeePinKey struct {
 	providerModelId string
 }
 
-// The pin key of call under scope; false where the call names no affinity, and so draws per call.
+// The pin key of call under scope; false where the call names no affinity, and so draws per call, and where a gateway
+// call kept by its head has a head under the shortest prefix the catalog says the model caches, which no instance
+// would hold warm for it (§50.6).
 func inferTeePinKeyOf(call *InferCall, scope *inferTeeScope) (inferTeePinKey, bool) {
 	if call == nil || call.Request == nil || scope == nil {
 		return inferTeePinKey{}, false
 	}
 	affinity := call.Request.cacheAffinity()
 	if affinity == nil || affinity.RunId == (Id{}) {
+		return inferTeePinKey{}, false
+	}
+	if 0 < affinity.HeadTokenCount && call.Entry != nil && call.Entry.Remote != nil && call.Entry.Remote.Cache != nil &&
+		affinity.HeadTokenCount < call.Entry.Remote.Cache.MinPrefixTokens {
 		return inferTeePinKey{}, false
 	}
 	return inferTeePinKey{

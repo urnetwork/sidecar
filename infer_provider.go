@@ -72,7 +72,7 @@ type InferProviderRequestArgs struct {
 	Upstreams []string
 	// The system text's first line is the run's cache salt, [ur:<hex>] (§6.6, QD-1653).
 	CacheSaltLine string
-	// The run's routing key (InferCacheRoutingKey), where the model's provider takes one (DESIGN-SECOND-PASS.md entry
+	// The run's routing key (InferCacheSaltRoutingKey), where the model's provider takes one (DESIGN-SECOND-PASS.md entry
 	// 25 §50.6, D-CACHE-8): the half writes it where its API documents a key, prompt_cache_key on an OpenAI-shaped body,
 	// and nowhere else; empty sends none. A hint where to route, never a namespace: the salt line is the isolation.
 	CacheRoutingKey string

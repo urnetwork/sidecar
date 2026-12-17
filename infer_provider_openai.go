@@ -78,7 +78,7 @@ var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 // An image part's media type, as a data URL may carry it without breaking its form.
 var inferOpenAiMediaTypePattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
 
-// A routing key's form, InferCacheRoutingKey's hex.
+// A routing key's form, InferCacheSaltRoutingKey's hex.
 var inferOpenAiRoutingKeyPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // The bounds an OpenAI-shaped half reads a provider's answer within.
@@ -250,7 +250,7 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		return nil, newInferError(InferErrorEngineFailed, "the path gave no cache salt line")
 	}
 	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern.MatchString(args.CacheRoutingKey) {
-		// the key is the run's derived hex (InferCacheRoutingKey), never a caller's own words
+		// the key is the run's derived hex (InferCacheSaltRoutingKey), never a caller's own words
 		return nil, newInferError(InferErrorEngineFailed, "the path gave a cache routing key of another form")
 	}
 	request := args.Call.Request

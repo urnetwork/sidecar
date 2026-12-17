@@ -520,11 +520,17 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	if err != nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "%s", err))
 	}
+	// the run's routing key, where the model's provider takes one (§50.6); sealed with the body, as the salt is
+	routingKey, err := inferCacheRoutingKeyFor(call, saltLine)
+	if err != nil {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "%s", err))
+	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
 		Call:            &saltedCall,
 		ProviderModelId: scope.providerModelId,
 		EffortParameter: effortParameter,
 		CacheSaltLine:   saltLine,
+		CacheRoutingKey: routingKey,
 	})
 	if err != nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalRequest, err)

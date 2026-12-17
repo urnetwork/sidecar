@@ -25,7 +25,7 @@ func TestCacheRoutingKeyDerivesFromTheRunsSaltAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := InferCacheRoutingKey(line)
+	key, err := InferCacheSaltRoutingKey(line)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,14 +33,14 @@ func TestCacheRoutingKeyDerivesFromTheRunsSaltAlone(t *testing.T) {
 		t.Fatalf("the key %q is not the salt's HKDF", key)
 	}
 	// a root run's children carry its salt line, and so its key
-	if child, _ := InferCacheRoutingKey(line); child != key {
+	if child, _ := InferCacheSaltRoutingKey(line); child != key {
 		t.Fatal("one salt gave two keys")
 	}
 	other, err := NewInferCacheSalt(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if otherKey, _ := InferCacheRoutingKey(other); otherKey == key || otherKey == "" {
+	if otherKey, _ := InferCacheSaltRoutingKey(other); otherKey == key || otherKey == "" {
 		t.Fatal("another run's salt gave the same key, or none")
 	}
 	// the key shows nothing of the salt
@@ -48,7 +48,7 @@ func TestCacheRoutingKeyDerivesFromTheRunsSaltAlone(t *testing.T) {
 		t.Fatal("the key carries the salt")
 	}
 	for _, notSalt := range []string{"", "[ur:zz]", line + "\nYou help.", "You help.", "[ur:" + saltHex[:30] + "]"} {
-		if key, err := InferCacheRoutingKey(notSalt); err == nil || key != "" {
+		if key, err := InferCacheSaltRoutingKey(notSalt); err == nil || key != "" {
 			t.Fatalf("%q gave the key %q", notSalt, key)
 		}
 	}
@@ -63,7 +63,7 @@ func TestOpenAiBodyCarriesTheRoutingKeyAsSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	salt := "[ur:" + strings.Repeat("ab", 32) + "]"
-	key, err := InferCacheRoutingKey(salt)
+	key, err := InferCacheSaltRoutingKey(salt)
 	if err != nil {
 		t.Fatal(err)
 	}

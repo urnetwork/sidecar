@@ -3,7 +3,7 @@
 // Where a gateway call's prefix is warm (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8; §6.6.1's gateway row as
 // entry 25's item 12 changes it; CACHE-8): the affinity a front's call names, which the TEE path keeps an instance by
 // (infer_tee_pin.go), and which places nothing on the direct path, whose provider routes by the run's key
-// (InferCacheRoutingKey, derived from the run's salt).
+// (InferCacheSaltRoutingKey, derived from the run's salt).
 //
 //	run handle  a call whose token is a run handle (§8.9) keeps the instance of the run it records into: the run of the
 //	            harness process holding the session its headers name, else the process's newest run

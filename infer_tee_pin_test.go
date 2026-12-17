@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -464,5 +465,124 @@ func TestTeePinTakesAheadOnlyUnderTheSameSelection(t *testing.T) {
 	effort.name = "teeone-synth-27b-high"
 	if pins.takeAhead(key, &effort, now) != nil {
 		t.Fatal("an admission under another name was taken")
+	}
+}
+
+// The TEE world's synthetic half, keeping each routing key the path gives it.
+type testTeeKeyHalf struct {
+	*testTeeHalf
+	stateLock *sync.Mutex
+	keys      *[]string
+}
+
+// See InferProviderHalf.
+func (self *testTeeKeyHalf) BuildRequest(args *InferProviderRequestArgs) (*InferProviderRequest, error) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		*self.keys = append(*self.keys, args.CacheRoutingKey+" "+args.CacheSaltLine)
+	}()
+	return self.testTeeHalf.BuildRequest(args)
+}
+
+// A TEE world whose catalog lists cache for each model and whose half keeps the routing key and salt line of each
+// request it writes, as "key line".
+func newTestTeeKeyWorld(t *testing.T, cache *InferRemoteCache) (*testTeePathWorld, func() []string) {
+	t.Helper()
+	stateLock := &sync.Mutex{}
+	keys := []string{}
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.providers = []*testTeeProvider{
+			newTestTeeProvider(t, testTeePinProvider, testTeePinModelId, "instance-1", "instance-2", "instance-3", "instance-4"),
+		}
+		world.ahead = func(fetch func()) {
+			fetch()
+		}
+		world.cache = cache
+		world.halves = func(provider string, settings *InferSettings) (InferProviderHalf, error) {
+			half := &testTeeHalf{provider: provider, envelope: &testTeeEnvelope{id: world.envelopeId}}
+			return &testTeeKeyHalf{testTeeHalf: half, stateLock: stateLock, keys: &keys}, nil
+		}
+	})
+	return world, func() []string {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		return slices.Clone(keys)
+	}
+}
+
+// §50.6 on the TEE path: a model whose catalog names prompt_cache_key is sent the run's key, the one its salt derives,
+// one per run whatever instance serves it; a model whose catalog lists no cache, or a cache that names no key, is sent
+// none (a word this build does not know reads as none, infer_catalog_cache.go).
+func TestTeePathSendsTheRunsRoutingKeyWhereTheModelTakesOne(t *testing.T) {
+	world, built := newTestTeeKeyWorld(t, &InferRemoteCache{Mode: InferCacheModeAutomatic, RoutingKey: InferCacheRoutingKeyPromptCacheKey})
+	runIds := []Id{NewId(), NewId()}
+	for _, runId := range []Id{runIds[0], runIds[0], runIds[1]} {
+		testTeePinServed(t, "a call of a model that takes a key", world.pinCall(t, runId), "")
+		world.pinWait(90 * time.Second)
+	}
+	sent := built()
+	if len(sent) != 3 {
+		t.Fatalf("the half wrote %d requests", len(sent))
+	}
+	keys := []string{}
+	for _, keyLine := range sent {
+		key, line, _ := strings.Cut(keyLine, " ")
+		if derived, err := InferCacheSaltRoutingKey(line); err != nil || key != derived {
+			t.Fatalf("the path sent the key %q under the salt line %q", key, line)
+		}
+		keys = append(keys, key)
+	}
+	if keys[0] != keys[1] || keys[0] == keys[2] {
+		t.Fatalf("the runs were sent the keys %q", keys)
+	}
+
+	for _, cache := range []*InferRemoteCache{nil, {Mode: InferCacheModeAutomatic}, {Mode: InferCacheModeMarked, MinPrefixTokens: 1024}} {
+		world, built := newTestTeeKeyWorld(t, cache)
+		testTeePinServed(t, "a call of a model that takes no key", world.pinCall(t, NewId()), "")
+		if sent := built(); len(sent) != 1 || !strings.HasPrefix(sent[0], " ") {
+			t.Fatalf("a model whose catalog lists %+v was sent %q", cache, sent)
+		}
+	}
+}
+
+// §50.6: a gateway call kept by its head keeps an instance only where its head reaches the shortest prefix the catalog
+// says the model caches; one under it draws per call, as does any call where the catalog names no minimum.
+func TestTeePathKeepsNoInstanceForAHeadUnderTheModelsMinimum(t *testing.T) {
+	world, _ := newTestTeeKeyWorld(t, &InferRemoteCache{Mode: InferCacheModeAutomatic, MinPrefixTokens: 1024})
+	call := func(runId Id, headTokenCount int64) *testTeePinCall {
+		request := world.request(testTeePinProvider)
+		request.affinity = &InferAffinity{RunId: runId, Conversation: "head:" + strings.Repeat("ab", 32), HeadTokenCount: headTokenCount}
+		return world.pinCallOf(t, request)
+	}
+	kept := func(runId Id) bool {
+		_, _, ok := world.path.pins.kept(inferTeePinKey{runId: runId, conversation: "head:" + strings.Repeat("ab", 32), provider: testTeePinProvider, providerModelId: testTeePinModelId})
+		return ok
+	}
+	short, long := NewId(), NewId()
+	for i := 0; i < 2; i += 1 {
+		if served := call(short, 1023); served.err != nil || served.preparedAhead != 0 || kept(short) {
+			t.Fatalf("a head of 1023 tokens kept an instance or fetched ahead (%v)", served.err)
+		}
+		world.pinWait(30 * time.Second)
+	}
+	first := call(long, 1024)
+	testTeePinServed(t, "a head at the minimum", first, "")
+	if !kept(long) || first.preparedAhead != 1 {
+		t.Fatal("a head at the model's minimum kept no instance")
+	}
+	world.pinWait(30 * time.Second)
+	if next := call(long, 1024); next.instanceId != first.instanceId || !next.sealedAhead {
+		t.Fatalf("the head's next call went to %s (sealed ahead %t)", next.instanceId, next.sealedAhead)
+	}
+
+	open, _ := newTestTeeKeyWorld(t, &InferRemoteCache{Mode: InferCacheModeAutomatic})
+	request := open.request(testTeePinProvider)
+	request.affinity = &InferAffinity{RunId: NewId(), Conversation: "head:x", HeadTokenCount: 3}
+	testTeePinServed(t, "a short head where the catalog names no minimum", open.pinCallOf(t, request), "")
+	open.path.pins.stateLock.Lock()
+	defer open.path.pins.stateLock.Unlock()
+	if len(open.path.pins.pins) != 1 {
+		t.Fatal("a head where the catalog names no minimum kept no instance")
 	}
 }

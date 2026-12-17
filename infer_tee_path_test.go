@@ -703,6 +703,8 @@ type testTeePathWorld struct {
 	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
 	// where set, the path's runner of each fetch ahead (the pin's tests run it in place); a goroutine where nil
 	ahead func(fetch func())
+	// where set, the prompt cache the catalog lists for each model
+	cache *InferRemoteCache
 	// the TEE path the router dispatches to
 	path *inferTeePath
 
@@ -1096,6 +1098,9 @@ func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 		entry := inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, self.policy, now)
 		if entry == nil {
 			self.t.Fatalf("signed catalog omitted the path fixture for %q", provider.id)
+		}
+		if self.cache != nil {
+			entry.Remote.Cache = self.cache.clone()
 		}
 		entries = append(entries, entry)
 	}
