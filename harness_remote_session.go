@@ -1,0 +1,229 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A person's native session on an already admitted link (§7.10 and
+// §39.18). The endpoint owns one codec. The transport and its host own
+// the binding to the target device, incarnation, agent and open session.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"sync"
+)
+
+// A session operation bound by the receiving host to one opened agent.
+// The command never chooses the agent or the session.
+type HarnessRemoteHandler func(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error)
+
+// Both endpoints require the current grant for the verified person on
+// this exact link. Close must interrupt any in-flight read or write.
+type HarnessRemoteSessionArgs struct {
+	Link      HarnessAttachLink
+	Settings  *HarnessSettings
+	Authorize func(context.Context, HarnessAttachLink, Id) error
+	// The caller's local registration after the handshake. Closing the
+	// session removes only this registration, even on a failed read.
+	OnOpen func(*HarnessRemoteSession) (detach func(), err error)
+}
+
+// The calling end of one native session. A single request occupies the
+// link until its matching response or closure. Waiting calls may cancel.
+type HarnessRemoteSession struct {
+	codec     *HarnessRpcCodec
+	authorize func(context.Context, HarnessAttachLink, Id) error
+	peer      Id
+	busy      chan struct{}
+	closed    chan struct{}
+
+	stateLock sync.Mutex
+	detach    func()
+	stop      func() bool
+}
+
+// Check the fixed header as well as the host's current admission.
+func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
+	header := self.codec.Header()
+	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
+		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
+		harnessOriginCheck(header.Origin) == nil && header.Origin.Kind == HarnessOriginPerson &&
+		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
+}
+
+// Own a previously verified link for the lifetime of the host context.
+func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArgs, role HarnessRpcRole, mode HarnessRpcMode) (*HarnessRemoteSession, error) {
+	if args == nil || args.Link == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	codec := NewHarnessRpcCodec(args.Link, role, args.Settings)
+	session := &HarnessRemoteSession{
+		codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
+		busy: make(chan struct{}, 1), closed: make(chan struct{}),
+	}
+	session.stateLock.Lock()
+	session.stop = context.AfterFunc(ctx, func() { session.Close() })
+	session.stateLock.Unlock()
+	if args.Authorize == nil || !session.allowed(ctx) {
+		session.Close()
+		return nil, ErrHarnessRpcRefused
+	}
+	hello := NewHarnessRpcHelloArgs(mode, HarnessRpcHarnessUr)
+	var err error
+	if role == HarnessRpcCaller {
+		_, err = codec.Hello(hello)
+	} else {
+		_, err = codec.AcceptHello(hello)
+	}
+	if err != nil || !session.allowed(ctx) {
+		session.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrHarnessRpcRefused
+	}
+	return session, nil
+}
+
+// Register the caller only after both ends have agreed to session mode.
+func NewHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionArgs) (*HarnessRemoteSession, error) {
+	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeSession)
+	if err != nil {
+		return nil, err
+	}
+	if args.OnOpen != nil {
+		detach, err := args.OnOpen(session)
+		if err != nil || detach == nil {
+			session.Close()
+			if detach != nil {
+				detach()
+			}
+			if err == nil {
+				err = ErrHarnessRpcRefused
+			}
+			return nil, err
+		}
+		session.stateLock.Lock()
+		if session.stop == nil {
+			session.stateLock.Unlock()
+			detach()
+			return nil, ErrHarnessRpcClosed
+		}
+		session.detach = detach
+		session.stateLock.Unlock()
+	}
+	return session, nil
+}
+
+// Release the host registration and interrupt both directions of the link.
+func (self *HarnessRemoteSession) Close() error {
+	self.stateLock.Lock()
+	stop, detach := self.stop, self.detach
+	self.stop, self.detach = nil, nil
+	self.stateLock.Unlock()
+	if stop != nil {
+		stop()
+		close(self.closed)
+		self.codec.Close()
+		if detach != nil {
+			detach()
+		}
+	}
+	return nil
+}
+
+// Perform one request. Once sent, cancellation ends this link so a late
+// answer cannot be consumed by the next request. Never retry a write.
+func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	if cmd == nil || cmd.Origin != nil || cmd.Field("agent") != nil ||
+		self.codec.Mode() == HarnessRpcModeManage && cmd.Type != HarnessRpcListAgents {
+		return nil, ErrHarnessRpcRefused
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-self.closed:
+		return nil, ErrHarnessRpcClosed
+	case self.busy <- struct{}{}:
+		defer func() { <-self.busy }()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !self.allowed(ctx) {
+		self.Close()
+		return nil, ErrHarnessRpcRefused
+	}
+	stop := context.AfterFunc(ctx, func() { self.Close() })
+	defer stop()
+	if err := self.codec.WriteCommand(nil, cmd); err != nil {
+		if !errors.Is(err, ErrHarnessRpcRefused) {
+			self.Close()
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	response, event, err := self.codec.ReadRecord()
+	if err != nil || event != nil || response == nil || response.Id != cmd.Id || response.Command != cmd.Type {
+		self.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrHarnessRpcMalformed
+	}
+	if !stop() || !self.allowed(ctx) {
+		self.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrHarnessRpcRefused
+	}
+	return response, nil
+}
+
+// Serve a person's requests for one fixed session. The host supplies a
+// handler limited to this grant's operations. Recheck the decoded origin
+// and the current grant before dispatch and before returning any data.
+func ServeHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionArgs, handle HarnessRemoteHandler) error {
+	if handle == nil {
+		if args != nil && args.Link != nil {
+			args.Link.Close()
+		}
+		return ErrHarnessRpcRefused
+	}
+	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcReceiver, HarnessRpcModeSession)
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	for {
+		cmd, err := session.codec.ReadCommand()
+		if _, answered := err.(*HarnessRpcRefusal); answered {
+			continue
+		}
+		if err == ErrHarnessRpcClosed {
+			return ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
+		if harnessOriginCheck(cmd.Origin) != nil || cmd.Origin.Kind != HarnessOriginPerson ||
+			cmd.Field("agent") != nil || !session.allowed(ctx) {
+			return ErrHarnessRpcRefused
+		}
+		id, kind := cmd.Id, cmd.Type
+		response, err := handle(ctx, cmd)
+		if !session.allowed(ctx) {
+			return ErrHarnessRpcRefused
+		}
+		if err != nil || response == nil || response.Command != kind || response.Id != id {
+			response = NewHarnessRpcFailure(id, kind, "The session could not perform that request.")
+		}
+		if err := session.codec.WriteResponse(response); err != nil {
+			return err
+		}
+	}
+}
