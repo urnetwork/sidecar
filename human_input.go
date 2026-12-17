@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // Human-only input (§37.15 to §37.20). Each instance belongs to one
 // person's network on one device. Only the host can supply the secure
 // dialog, its independent signature check and the owner-bound vault.
@@ -69,6 +71,23 @@ func (self *HumanInputRequest) Approval(uses []string) ([]byte, error) {
 		Request *HumanInputRequest `json:"human_input"`
 		Uses    []string           `json:"uses"`
 	}{Request: self, Uses: uses})
+}
+
+// An optional capability of an enrolled SidecarHost. Resolve the broker
+// for this Sidecar so no member or network inherits another's run grants.
+// Without the capability every tool continues to refuse private input.
+type HumanInputProvider interface {
+	HumanInputFor(*Sidecar) *HumanInput
+}
+
+// Resolve at the owning host, never from a serialized settings value.
+func (self *Sidecar) humanInputProvider() *HumanInput {
+	if self != nil {
+		if provider, ok := self.host.(HumanInputProvider); ok {
+			return provider.HumanInputFor(self)
+		}
+	}
+	return nil
 }
 
 // A registered platform authenticator and the device's signing key must
@@ -404,9 +423,7 @@ func (self *HumanInput) echoesForRun(runId Id) *humanValues {
 
 // The relay releases all of its run grants before discarding its bindings.
 func (self *Sidecar) EndHumanInput(runId Id) {
-	if self != nil && self.settings != nil {
-		self.settings.HumanInput.EndRun(runId)
-	}
+	self.humanInputProvider().EndRun(runId)
 }
 
 // Formatting a private reply for diagnostics must never reveal a value.

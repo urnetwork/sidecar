@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // Human-only input (§37.14, QD-1946). Parse before asking or dispatching.
 // The request schema owns which fields take a value. The service daemon
 // owns every header. Text from tools and chat is never interpreted here.

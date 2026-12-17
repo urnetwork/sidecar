@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // ur bash, enclave_exec and the Harness share an enclave-only execution
 // boundary (§37.16). No shell or process on the calling device is used.
 // A host must provide its own verified incarnation and isolated executor.
@@ -120,15 +122,19 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 // An attached tool's run is always treated as tainted. A standalone
 // invocation gets a fresh identity and retains nothing after it returns.
 func (self *Sidecar) HumanBash(ctx context.Context, params *HumanBashParams, runId Id, agentId Id) (*HumanBashResult, error) {
-	if self == nil || self.settings == nil || params == nil || self.settings.HumanEnclave == nil {
+	if self == nil || params == nil {
 		return nil, ErrHumanInputEnclave
 	}
-	input := self.settings.HumanInput
+	host, ok := self.host.(HumanEnclaveHost)
+	if !ok {
+		return nil, ErrHumanInputEnclave
+	}
+	input := self.humanInputProvider()
 	tool := "enclave_exec"
 	if runId == (Id{}) {
 		runId = NewId()
 		tool = "ur bash"
 		defer input.EndRun(runId)
 	}
-	return input.bash(ctx, self.settings.HumanEnclave, params.Enclave, HumanInputRequest{RunId: runId, AgentId: agentId, Tool: tool, Call: params.Command, Tainted: true})
+	return input.bash(ctx, host, params.Enclave, HumanInputRequest{RunId: runId, AgentId: agentId, Tool: tool, Call: params.Command, Tainted: true})
 }

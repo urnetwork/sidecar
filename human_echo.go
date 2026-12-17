@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The last operation before a result leaves a human-only call. Match
 // echoed bytes against run-only fingerprints even in encoded text and in
 // JSON strings that contain escapes. A marker is never a fill capability.
