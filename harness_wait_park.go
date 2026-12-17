@@ -146,6 +146,7 @@ func (self *HarnessRun) ParkUnder(row string, deadline time.Time) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
+	tier     string
 	dialog   *HarnessUiRequest
 	answer   *harnessDialogAnswer
 	view     HarnessParkedCall
@@ -193,6 +194,10 @@ func (self *Harness) ParkedCalls(runId Id) []*HarnessParkedCall {
 		for _, call := range parked {
 			if call.view.RunId == runId {
 				view := call.view
+				if view.ChangedFrom != nil {
+					previous := *view.ChangedFrom
+					view.ChangedFrom = &previous
+				}
 				calls = append(calls, &view)
 			}
 		}
@@ -214,7 +219,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	toolCall *HarnessPiToolCall, parked *harnessParkedError) *harnessParkedAnswer {
 	now := self.harness.clock.Now()
 	row, expires := harnessParkedRowOf(parked.Kind), now.Add(self.harness.settings.ParkedCallTimeout)
-	if !parked.NotAfter.IsZero() && parked.NotAfter.Before(expires) {
+	if !parked.NotAfter.IsZero() {
 		expires = parked.NotAfter
 	}
 	waitingOn := ""
@@ -236,7 +241,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
-		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog,
+		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, tier: call.tier,
 	}
 	self.stateLock.Lock()
 	if self.agents[agent.id] == nil {
@@ -321,7 +326,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired with no decision, so it did not run")
 			return
 		}
-		if status.State != ApprovalStatusPending && (seen == nil || harnessApprovalMoved(seen, status)) {
+		if status.State != ApprovalStatusPending && (seen == nil || seen.ApprovalId != approvalId || harnessApprovalMoved(seen, status)) {
 			seen = status
 			if done := self.remake(ctx, entry); done {
 				return
@@ -378,6 +383,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
 	call.parkable = func() bool { return true }
+	call.resumingTier = entry.tier
 	call.dialogAnswer = entry.answer
 	entry.answer = nil
 	if entry.view.ApprovalId != (Id{}) {

@@ -127,7 +127,10 @@ type HarnessCall struct {
 	announcedApprovals []Id
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
 	parkedDialog *harnessParkedError
-	dialogAnswer *harnessDialogAnswer
+	// A service or calendar batch can request an approval while preparing its one effect.
+	parkedRequest *harnessParkedError
+	resumingTier  string
+	dialogAnswer  *harnessDialogAnswer
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -326,7 +329,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
 		return nil, ErrHarnessToolTierInvalid
 	}
-	if len(call.announcedApprovals) != 0 && tier != HarnessToolTierOutward {
+	if call.resumingTier != "" && tier != call.resumingTier {
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
@@ -358,6 +361,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		update = func(*HarnessToolUpdate) {}
 	}
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
+	if call.parkedRequest != nil {
+		return nil, call.parkedRequest
+	}
 	if err != nil && call.parkedDialog != nil {
 		// Some tools replace the broker's error with their own refusal.
 		return nil, call.parkedDialog

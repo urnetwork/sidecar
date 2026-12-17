@@ -403,6 +403,9 @@ func TestHarnessWaitValidationAndCancellation(t *testing.T) {
 		func(w *HarnessWait) { w.Row = "unregistered" },
 		func(w *HarnessWait) { w.Cause = HarnessWaitProvider },
 		func(w *HarnessWait) { w.Holds = "" },
+		func(w *HarnessWait) { w.Holds = HarnessWaitHoldsRun },
+		func(w *HarnessWait) { w.Row, w.Cause = "K-29", HarnessWaitApproval },
+		func(w *HarnessWait) { w.RunId = Id{} },
 		func(w *HarnessWait) { w.AgentId = Id{} },
 		func(w *HarnessWait) { w.On = "" },
 	} {

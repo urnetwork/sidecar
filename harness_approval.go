@@ -105,6 +105,19 @@ func (self *HarnessRun) evidenceWanted() []string {
 // header says. Answers the effect's outcome once the gate passed, ErrHarnessApprovalRefused where a person refused
 // or the request expired, ctx's error where the run stopped waiting, or the gate's own refusal.
 func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+	if call, ok := HarnessCallFromContext(ctx); ok && call.agent != nil && call.run == self && request != nil {
+		// These tools prepare a single batch or request inside Execute. Repeating
+		// preflight rebuilds the canonical action before anything leaves.
+		switch request.Kind {
+		case SidecarActionServiceWrite, SidecarActionCalendarWrite:
+			outcome, err := self.authorize(ctx, request, call)
+			var parked *harnessParkedError
+			if errors.As(err, &parked) {
+				call.parkedRequest = parked
+			}
+			return outcome, err
+		}
+	}
 	return self.authorize(ctx, request, nil)
 }
 

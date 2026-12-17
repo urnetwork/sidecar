@@ -137,7 +137,7 @@ type HarnessWaitRecord struct {
 	Started  time.Time        `json:"started"`
 	// At its end: how it ended and how long it took.
 	Ended      HarnessWaitEnd `json:"ended,omitempty"`
-	DurationMs int64          `json:"duration_ms,omitempty"`
+	DurationMs int64          `json:"duration_ms"`
 }
 
 // A run's waits for its meter and card (§34.12): its time waiting so far by cause, closed waits only, and the waits
@@ -289,6 +289,35 @@ func (self *Harness) RunWaits(runId Id) *HarnessRunWaits {
 	return self.waits.of(runId)
 }
 
+// Some deadlines are events. A clock cannot predict a response's end, the
+// earlier holder's release, the local fsync, or the next free agent slot.
+func (self harnessWaitRow) eventDeadline() bool {
+	switch self.row {
+	case "K-19", "K-20", "K-26", "K-33":
+		return true
+	}
+	return false
+}
+
+// Refuse a wait that would suspend more work than the row permits.
+func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
+	switch self.row {
+	case "K-1":
+		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
+	case "K-7", "K-8", "K-17", "K-18", "K-32", "K-33":
+		return holds == HarnessWaitHoldsAgent
+	case "K-19", "K-20", "K-22", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81":
+		return holds == HarnessWaitHoldsCall
+	case "K-55":
+		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
+	case "K-86":
+		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsCall
+	case "K-95":
+		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
+	}
+	return holds == HarnessWaitHoldsCall || holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsSession
+}
+
 // Checks w against its row, filling its default from the row where it names none.
 func harnessWaitChecked(w *HarnessWait, observed bool) (*HarnessWait, error) {
 	if w == nil {
@@ -301,13 +330,14 @@ func harnessWaitChecked(w *HarnessWait, observed bool) (*HarnessWait, error) {
 	if w.Cause != row.cause {
 		return nil, fmt.Errorf("%w: %s is a wait of cause %s, not %s", ErrHarnessWaitInvalid, w.Row, row.cause, w.Cause)
 	}
-	switch w.Holds {
-	case HarnessWaitHoldsCall, HarnessWaitHoldsAgent, HarnessWaitHoldsRun, HarnessWaitHoldsSession:
-	default:
+	if !row.allows(w.Holds) {
 		return nil, fmt.Errorf("%w: %s holds %q", ErrHarnessWaitInvalid, w.Row, w.Holds)
 	}
-	if observed && (w.AgentId == (Id{}) || w.RunId == (Id{})) || strings.TrimSpace(w.On) == "" {
-		return nil, fmt.Errorf("%w: %s names no agent or nothing it waits on", ErrHarnessWaitInvalid, w.Row)
+	if observed && w.Deadline.IsZero() && !row.none && !row.eventDeadline() {
+		return nil, fmt.Errorf("%w: %s requires a deadline", ErrHarnessWaitInvalid, w.Row)
+	}
+	if (observed && (w.AgentId == (Id{}) || w.RunId == (Id{}))) || strings.TrimSpace(w.On) == "" {
+		return nil, fmt.Errorf("%w: %s names no run, no agent or nothing it waits on", ErrHarnessWaitInvalid, w.Row)
 	}
 	checked := *w
 	if checked.Default == "" {
@@ -377,8 +407,8 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	return answer
 }
 
-// Waits for ready or ctx's end with no event: only where Wait refused a wait the caller must still make, so a call never
-// overlaps the call it must follow because the register lacked its row. The analyzer's one other allowed receive.
+// A detached watcher checks that a steer was consumed once the prompt ends.
+// It holds no call, agent or run, and never waits after the agent closes.
 func harnessAwaitUnseen(ctx context.Context, ready <-chan struct{}) {
 	select {
 	case <-ready:

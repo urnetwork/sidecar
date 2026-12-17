@@ -100,8 +100,51 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 		return []HarnessToolKey{harnessFileKey(path(), false)}
 	case "write", "edit":
 		return []HarnessToolKey{harnessFileKey(path(), true)}
-	case "ls", "find", "grep", "rg":
+	case "ls", "find", "grep":
 		return []HarnessToolKey{harnessWorkspaceKey(path(), false)}
+	case "rg":
+		var command struct {
+			Args []string `json:"args"`
+		}
+		keys := []HarnessToolKey{harnessWorkspaceKey(path(), false)}
+		if json.Unmarshal(args, &command) == nil {
+			for _, arg := range command.Args {
+				if remote, ok := strings.CutPrefix(arg, "ur://"); ok {
+					keys = append(keys, HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(strings.Trim(remote, "/"))})
+				}
+			}
+		}
+		return keys
+	case HarnessToolSearch:
+		var scope struct {
+			Repos []string `json:"repos"`
+		}
+		if json.Unmarshal(args, &scope) != nil || len(scope.Repos) == 0 {
+			return []HarnessToolKey{{Kind: string(harnessKeyEvs)}}
+		}
+		keys := make([]HarnessToolKey, 0, len(scope.Repos))
+		for _, repo := range scope.Repos {
+			keys = append(keys, HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(repo)})
+		}
+		return keys
+	case "calendar_list", "calendar_add", "calendar_update", "calendar_delete":
+		var link struct {
+			Calendar string `json:"calendar"`
+		}
+		if json.Unmarshal(args, &link) == nil {
+			return []HarnessToolKey{{Kind: "conn", Name: strings.ToLower(link.Calendar), Writes: tool.Name() != "calendar_list"}}
+		}
+	case "connections_list":
+		return []HarnessToolKey{{Kind: "conn"}}
+	case "service_call":
+		var request struct {
+			Connection string `json:"connection"`
+			Method     string `json:"method"`
+		}
+		if json.Unmarshal(args, &request) == nil {
+			read := request.Method == "GET" || request.Method == "HEAD"
+			return []HarnessToolKey{{Kind: "conn", Name: strings.ToLower(request.Connection), Writes: !read}}
+		}
 	case harnessToolBash:
 		var named struct {
 			Command *string `json:"command"`
