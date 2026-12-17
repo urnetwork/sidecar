@@ -155,6 +155,57 @@ func TestChargeMismatchOverTwoPercentOrFiftyTokens(t *testing.T) {
 	}
 }
 
+// Cache writes are priced apart from input (DESIGN-SECOND-PASS.md entry 25 §50.11, QD-1884), so a charge whose writes,
+// or whose longer lifetime's part of them, differ past the tolerance raises charge_mismatch though its input matches,
+// and its dispute carries each side's writes by lifetime, the longer one's never more than all of them; writes within
+// the tolerance raise nothing.
+func TestChargeMismatchOnCacheWritesDisputesThemByLifetime(t *testing.T) {
+	world := newTestChargeWatch(t)
+	device := &sidecar.InferUsage{InputTokens: 10_000, CachedTokens: 4_000, CacheWriteTokens: 3_000, CacheWriteLongTokens: 1_000, OutputTokens: 500}
+	within := *device
+	within.CacheWriteTokens, within.CacheWriteLongTokens = 3_050, 1_050
+	if world.watch.CheckCharge(sidecar.NewId(), testDirectPathName, "engy", sidecar.Id{}, device, &within) {
+		t.Fatal("writes within 50 tokens raised a mismatch")
+	}
+	written, lived := sidecar.NewId(), sidecar.NewId()
+	more := *device
+	more.CacheWriteTokens = 3_200
+	if !world.watch.CheckCharge(written, testDirectPathName, "engy", sidecar.Id{}, device, &more) {
+		t.Fatal("200 more writes raised nothing")
+	}
+	// every write the same, but 900 of them moved to the longer lifetime's price
+	longer := *device
+	longer.CacheWriteLongTokens = 1_900
+	if !world.watch.CheckCharge(lived, testDirectPathName, "engy", sidecar.Id{}, device, &longer) {
+		t.Fatal("writes moved to the longer lifetime raised nothing")
+	}
+	// a side whose longer-lived writes pass its writes is disputed within them, as the broker takes no other
+	past := sidecar.InferUsage{InputTokens: 10_000, CacheWriteTokens: 100, CacheWriteLongTokens: 400}
+	if !world.watch.CheckCharge(sidecar.NewId(), testDirectPathName, "engy", sidecar.Id{}, device, &past) {
+		t.Fatal("a charge with fewer writes raised nothing")
+	}
+	world.watch.Wait()
+	filed := world.disputes.filed()
+	if len(filed) != 3 || !bytes.Equal(filed[0].GetRequestId(), written.Bytes()) || !bytes.Equal(filed[1].GetRequestId(), lived.Bytes()) {
+		t.Fatalf("disputes %v", filed)
+	}
+	if device, provider := filed[0].GetDeviceUsage(), filed[0].GetProviderUsage(); device.GetCacheWriteTokens() != 3_000 ||
+		device.GetCacheWriteLongTokens() != 1_000 || provider.GetCacheWriteTokens() != 3_200 || provider.GetCacheWriteLongTokens() != 1_000 ||
+		provider.GetInputTokens() != 10_000 || provider.GetCachedTokens() != 4_000 {
+		t.Errorf("the writes' dispute %v", filed[0])
+	}
+	if provider := filed[1].GetProviderUsage(); provider.GetCacheWriteTokens() != 3_000 || provider.GetCacheWriteLongTokens() != 1_900 {
+		t.Errorf("the longer lifetime's dispute %v", filed[1])
+	}
+	if provider := filed[2].GetProviderUsage(); provider.GetCacheWriteTokens() != 100 || provider.GetCacheWriteLongTokens() != 100 {
+		t.Errorf("longer-lived writes past the writes disputed as %v", provider)
+	}
+	mismatches := world.watch.Mismatches()
+	if len(mismatches) != 3 || mismatches[2].Charged.CacheWriteTokens != 3_200 || mismatches[2].Device.CacheWriteLongTokens != 1_000 {
+		t.Fatalf("mismatches %+v", mismatches)
+	}
+}
+
 // A receipt the direct path refused is reported on the dispute route with its request id and the provider, and no
 // numbers of its own.
 func TestRefusedReceiptIsReportedWithItsRequestId(t *testing.T) {

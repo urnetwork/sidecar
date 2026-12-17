@@ -246,6 +246,32 @@ func TestDirectUsageChargeCountsCacheWritesByLifetime(t *testing.T) {
 	}
 }
 
+// A direct provider's usage record (engy's receipt and lookup) carries the cache writes it reports into the call's
+// usage, none of them the longer lifetime's since Chat Completions names one, so the charge prices them at the first
+// lifetime's write price; a record that reports no write leaves both 0, its writes then in the fresh input.
+func TestDirectUsageCountsCarryTheProvidersCacheWrites(t *testing.T) {
+	usage := &ComputeUsage{}
+	computeDirectUsageCounts(&sidecar.InferOpenAiUsage{
+		PromptTokens:            100_000,
+		CompletionTokens:        2_000,
+		PromptTokensDetails:     &sidecar.InferOpenAiPromptDetails{CachedTokens: 40_000, CacheWriteTokens: 30_000},
+		CompletionTokensDetails: &sidecar.InferOpenAiCompletionDetails{ReasoningTokens: 300},
+	}, usage)
+	if usage.InputTokens != 100_000 || usage.CachedInputTokens != 40_000 || usage.CacheWriteTokens != 30_000 ||
+		usage.CacheWriteLongTokens != 0 || usage.OutputTokens != 2_000 || usage.ReasoningTokens != 300 {
+		t.Fatalf("usage %+v", usage)
+	}
+	// 30,000 fresh at $1.20, 40,000 read at $0.12, 30,000 written for 5 minutes at $1.50, 2,000 out at $4.80
+	if charged, err := computeDirectUsageCharge(usage, testCacheWriteEntry()); err != nil || charged != 36_000_000+4_800_000+45_000_000+9_600_000 {
+		t.Errorf("charged %d, %v", charged, err)
+	}
+	none := &ComputeUsage{CacheWriteTokens: 7, CacheWriteLongTokens: 7}
+	computeDirectUsageCounts(&sidecar.InferOpenAiUsage{PromptTokens: 1_000, PromptTokensDetails: &sidecar.InferOpenAiPromptDetails{CachedTokens: 600}}, none)
+	if none.CacheWriteTokens != 0 || none.CacheWriteLongTokens != 0 || none.CachedInputTokens != 600 {
+		t.Errorf("a record with no write: %+v", none)
+	}
+}
+
 // The direct hold and the provider's exposure count a call's whole context at a write's price where that passes the
 // input's, since a call may write it all to the cache; a model with no write price holds at its input price.
 func TestDirectHoldCountsAWritePricedAboveInput(t *testing.T) {
