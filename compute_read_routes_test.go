@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // One golden's text.
@@ -36,7 +37,8 @@ func TestComputeReadRouteGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 		balance.BalanceNanoUsd != 7_500_000_000 || balance.PromoNanoUsd != 1_000_000_000 || balance.Version != 42 ||
 		!balance.MayBuy || balance.SalesOpen || len(balance.AtRiskEnclaveIds) != 1 || balance.IndexerDaysLeft == nil ||
 		*balance.IndexerDaysLeft != 3 || !balance.AutoRenew.Threshold.On || balance.AutoRenew.Threshold.PayerMemberId == nil ||
-		balance.UpdateTime.IsZero() {
+		balance.UpdateTime.IsZero() || balance.CreditExpireTime == nil ||
+		!balance.CreditExpireTime.Equal(time.Date(2027, time.December, 16, 13, 30, 0, 0, time.UTC)) {
 		t.Errorf("the balance read %+v", balance)
 	}
 
