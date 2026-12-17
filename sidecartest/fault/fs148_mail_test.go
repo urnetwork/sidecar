@@ -10,7 +10,8 @@
 //	                                      keeping only its remote cache within its cap and asking D's changes every
 //	                                      30 s while its mail view is open; makes an alias and sends same-network mail
 //	                                      through D, each act's approval decided on E's gate, D's asked nothing, and
-//	                                      an internet send refused before anything leaves (M9's); with D offline shows
+//	                                      an internet send neither D nor E proves refused before anything leaves (the
+//	                                      routes that go are fs148_send_test.go's); with D offline shows
 //	                                      what its cache holds and answers EVS_HOLDER_OFFLINE for the rest and for
 //	                                      every act, queuing none; U, unpaired, answers MAIL_ON_RECEIVER naming D for
 //	                                      every call, asks D nothing and is refused at D's store; and E's `ur pair rm`
@@ -26,8 +27,8 @@
 // testing.TB: no fault.Builder is registered for the mail case, so a gate's registry reads it missing until the review
 // phase writes one, with its explorer and every write's lost response; T3's run is the review phase's too. The world's
 // readings and gaps are its file header's (sidecartest/mailworld/paired.go). Not here: P's app (M8, T63:
-// fs148_apps_test.go), E's internet sends through D's outbox (M9, T77), a phone receiver's paired desktop, and the
-// poll's wake of a closed app (storage-mail-paired-wake). Nothing sleeps: every wait is a timer armed on the shared
+// fs148_apps_test.go), E's internet sends through D's outbox and a phone receiver's paired desktop proving its own (M9,
+// T77: fs148_send_test.go), and the poll's wake of a closed app (storage-mail-paired-wake). Nothing sleeps: every wait is a timer armed on the shared
 // clock, a pairing engine's change or a call's answer.
 
 package fault
@@ -243,7 +244,8 @@ func TestFs148MailPairedReadsTheReceiver(t *testing.T) {
 		t.Fatalf("a retry made the alias twice: %v", fs148MailAliases(t, world))
 	}
 
-	// same-network mail through D, and an internet send refused on E before anything leaves (M9's)
+	// same-network mail through D, and an internet send refused on E before anything leaves: D, M8World's laptop, binds
+	// no sender and E none either, so neither proves (fs148_send_test.go has the routes that go)
 	sends := world.RouteCallCount(e, sidecar.MailRemoteCallSend)
 	if _, err := e.Mail.Send(ctx, &sidecar.MailSendArgs{From: alias.Address, To: []string{"someone@outside.example"}, Subject: "Out", Text: "out"}); !errors.Is(err, sidecar.ErrMailRemoteSendInternet) ||
 		world.RouteCallCount(e, sidecar.MailRemoteCallSend) != sends {
