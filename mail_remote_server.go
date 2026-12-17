@@ -24,8 +24,9 @@
 //	         member's vault; the vault and its Used at, read and written only for a paired device that is itself a
 //	         consented device of this device's member, the mailbox's owner (§8.5, §15.8), and the one-time codes,
 //	         the vault's TOTP among them only for such a device and the mail codes alone otherwise; the groups and
-//	         people, and a group's member adds and removals. A group's creation and its address's removal are not
-//	         served (ErrMailRemoteGroupAddress on the paired device)
+//	         people, a group's member adds and removals, and its address's removal as an alias's is, alias_record and
+//	         alias_delete each checking that the address still delivers to the group the paired device selected. A
+//	         group's creation is not served (ErrMailRemoteGroupAddress on the paired device)
 //
 // Nothing here logs an address, a subject or the peer (I-13).
 
@@ -197,27 +198,34 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(&mailRemoteAliasResult{Lookup: lookup, EffectRef: act.effectRef()}, nil)
 	case MailRemoteCallAliasRecord:
 		request := &mailRemoteAliasRecordRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.LocalPart == "" {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.LocalPart == "" || !mailRemoteExpectedGroupValid(request.ExpectedGroupRepoId) {
 			return nil, nil, ErrMailClientInvalid
 		}
 		config, err := self.syncedConfig(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		record, err := config.remoteAliasRecord(ctx, request.LocalPart)
+		record, err := config.remoteAliasRecord(ctx, request.LocalPart, request.ExpectedGroupRepoId)
 		if err != nil {
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(record, nil)
 	case MailRemoteCallAliasDelete:
 		request := &mailRemoteAliasDeleteRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) || !request.Record.complete() {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) || !request.Record.complete() ||
+			!mailRemoteExpectedGroupValid(request.ExpectedGroupRepoId) {
 			return nil, nil, ErrMailClientInvalid
 		}
-		// the act gate removes only the record the paired device's gate approved (mailRemoteActGate)
+		// the act gate removes only the record the paired device's gate approved (mailRemoteActGate), and a group's
+		// address only while it still delivers to the group the paired device selected
 		ctx := withMailRemoteAliasRecord(ctx, request.Record)
 		act := &mailRemoteAct{kind: SidecarActionAliasDelete, effectKey: request.EffectKey}
-		err := self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
+		var err error
+		if request.ExpectedGroupRepoId != nil {
+			err = self.DeleteGroupAddress(withMailRemoteAct(ctx, act), request.LocalPart, *request.ExpectedGroupRepoId, MailConfigActionArgs{})
+		} else {
+			err = self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
+		}
 		self.noteRemoteServed()
 		if err != nil {
 			return nil, nil, err
@@ -532,9 +540,14 @@ func (self *MailClient) remotePeerConsented(ctx context.Context) error {
 
 // The record a removal of localPart would name, as deleteAddress reads it before it asks its gate: this mailcfg's repo,
 // the record's path and alias, and the head the removal is held to, with deleteAddress's refusals (no such address of
-// the zone, none a reader honors, one this device may not change). A paired device's gate approves removing exactly
-// that (mailRemoteCall.deleteAlias), and the act gate refuses the removal once the record has moved.
-func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string) (*mailRemoteAliasRecord, error) {
+// the zone, with expectedGroupRepoId one no longer delivering to that group, none a reader honors, one this device may
+// not change). A paired device's gate approves removing exactly that (mailRemoteCall.deleteAddress), and the act gate
+// refuses the removal once the record has moved.
+func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string, expectedGroupRepoId *Id) (*mailRemoteAliasRecord, error) {
+	if !mailRemoteExpectedGroupValid(expectedGroupRepoId) {
+		// an expected group repo of zero
+		return nil, ErrMailConfigInvalid
+	}
 	zone, _, err := self.zone()
 	if err != nil {
 		return nil, err
@@ -547,6 +560,9 @@ func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string)
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
+		return nil, ErrMailConfigGroupChanged
 	}
 	if replay.record == nil || !replay.record.lifeHonored {
 		return nil, ErrMailConfigAddressAbsent

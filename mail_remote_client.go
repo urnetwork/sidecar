@@ -322,8 +322,10 @@ type mailRemoteAliasEffect struct {
 func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	reply, err := self.call.act(ctx, self.name, self.request(effectKey))
 	if err != nil {
+		// a group address's removal that the receiver refused as group_changed removed nothing (deleteAddress checks
+		// the group before its gate and answers it only for a write that failed)
 		if errors.Is(err, ErrMailClientInvalid) || errors.Is(err, ErrMailConfigAddressTaken) || errors.Is(err, ErrMailConfigAddressAbsent) ||
-			errors.Is(err, ErrMailConfigNoGrant) || errors.Is(err, ErrMailOnReceiver) {
+			errors.Is(err, ErrMailConfigNoGrant) || errors.Is(err, ErrMailOnReceiver) || errors.Is(err, ErrMailConfigGroupChanged) {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
 		return nil, err
@@ -427,13 +429,28 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 // local removal's does, and the receiver removes the record only at that head (its act gate), nothing once it moved.
 // While the receiver is away nothing is read or reserved.
 func (self *mailRemoteCall) deleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	return self.deleteAddress(ctx, localPart, nil, action)
+}
+
+// A group address's deletion through the receiver (MailClient.DeleteGroupAddress): deleteAlias's, alias_record and
+// alias_delete each carrying the group repo this device selected, so the receiver reads, and removes, the record only
+// while it still delivers to that group (ErrMailConfigGroupChanged otherwise, nothing reserved before the read).
+func (self *mailRemoteCall) deleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if expectedGroupRepoId == (Id{}) {
+		return fmt.Errorf("%w: no expected group repo", ErrMailConfigInvalid)
+	}
+	return self.deleteAddress(ctx, localPart, &expectedGroupRepoId, action)
+}
+
+// deleteAlias's and deleteGroupAddress's run, expectedGroupRepoId nil for an alias.
+func (self *mailRemoteCall) deleteAddress(ctx context.Context, localPart string, expectedGroupRepoId *Id, action MailConfigActionArgs) error {
 	if localPart == "" {
 		return fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
 	if err := self.awayError(); err != nil {
 		return err
 	}
-	request, err := mailRemoteJson(&mailRemoteAliasRecordRequest{LocalPart: localPart})
+	request, err := mailRemoteJson(&mailRemoteAliasRecordRequest{LocalPart: localPart, ExpectedGroupRepoId: expectedGroupRepoId})
 	if err != nil {
 		return err
 	}
@@ -449,7 +466,7 @@ func (self *mailRemoteCall) deleteAlias(ctx context.Context, localPart string, a
 		return fmt.Errorf("%w: a record naming no repo, path or alias", ErrMailRemoteRefused)
 	}
 	effect := &mailRemoteAliasEffect{call: self, name: MailRemoteCallAliasDelete, request: func(effectKey []byte) any {
-		return &mailRemoteAliasDeleteRequest{LocalPart: localPart, Record: record, EffectKey: effectKey}
+		return &mailRemoteAliasDeleteRequest{LocalPart: localPart, Record: record, ExpectedGroupRepoId: expectedGroupRepoId, EffectKey: effectKey}
 	}}
 	return self.aliasAct(ctx, record.canonical(), &action, effect)
 }
