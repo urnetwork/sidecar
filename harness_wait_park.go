@@ -270,7 +270,7 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
-	ctx := entry.agent.lifeCtx
+	ctx := entry.agent.workContext(entry.agent.lifeCtx)
 	defer self.forget(entry)
 	for entry.dialog != nil {
 		if self.watchDialog(ctx, entry) {
@@ -342,7 +342,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			On: entry.view.WaitingOn, Deadline: entry.view.Expires, RunId: entry.view.RunId, AgentId: entry.view.AgentId,
 			CallId: entry.view.CallId}
 		expired := errors.New("expired")
+		resume := harnessObserveWorkWait(ctx, entry.view.RunId, entry.view.AgentId, "waiting for approval",
+			AgentWorkAttentionApproval, approvalId.String())
 		err = self.harness.Wait(ctx, wait, next, func() error { return expired })
+		resume()
 		movedLock.Lock()
 		ready = nil
 		movedLock.Unlock()

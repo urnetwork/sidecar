@@ -471,7 +471,7 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 	self.stateLock.Unlock()
 	self.emit(request.AgentId, NewHarnessQuestionEvent(request))
 	if asynchronous {
-		go self.deliverAnswer(call.agent, wait)
+		self.watchAnswer(call.agent, wait)
 		return request.asked(), nil
 	}
 	answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsAgent)
@@ -507,11 +507,24 @@ func (self *harnessQuestions) withdraw(call *HarnessCall, id Id, why string) (*H
 	return &HarnessToolResult{Text: "Withdrawn: " + why, Details: details, Trust: HarnessToolTrusted}, nil
 }
 
+// Keep attention independent of the issuing tool, whose work ends at its receipt.
+// Another active operation still takes precedence over the waiting label.
+func (self *harnessQuestions) watchAnswer(agent *harnessAgent, wait *harnessQuestionWait) {
+	ctx := agent.workContext(agent.lifeCtx)
+	resume := harnessObserveWorkWait(ctx, wait.request.RunId, wait.request.AgentId,
+		"waiting for an answer", AgentWorkAttentionQuestion, wait.request.Id.String())
+	agent.parkedWorkers.Go(func() {
+		answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsCall)
+		resume()
+		if err == nil {
+			self.deliverAnswer(ctx, agent, wait, answer)
+		}
+	})
+}
+
 // Delivers the person's choices as a steer or resumes an idle run. A withdrawal already answered its own call.
-func (self *harnessQuestions) deliverAnswer(agent *harnessAgent, wait *harnessQuestionWait) {
-	ctx := agent.lifeCtx
-	answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsCall)
-	if err != nil || answer.Source == HarnessQuestionWithdrawn {
+func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessAgent, wait *harnessQuestionWait, answer *HarnessQuestionResolution) {
+	if answer.Source == HarnessQuestionWithdrawn {
 		return
 	}
 	var lines []string

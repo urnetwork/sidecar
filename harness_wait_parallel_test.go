@@ -184,6 +184,10 @@ func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	activity, err := world.harness.WorkActivity(agent.Id(), runId)
+	if err != nil || activity.Busy != AgentStateWaiting || activity.NeedsYou != 2 {
+		t.Fatalf("two unanswered questions: %+v, %v", activity, err)
+	}
 	pending := world.harness.PendingQuestions(agent.Id(), runId)
 	if len(pending) != 2 {
 		t.Fatalf("questions: %+v", pending)
