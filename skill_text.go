@@ -51,6 +51,10 @@ description: Who you are among your person's agents in URnetwork's sidecar, and 
 ---`
 
 var legacySkillBody = strings.NewReplacer(
+	// The previous installer seals predate private inputs. Only a new
+	// skill-set rendering advertises the enclave dialog.
+	"- Never request secrets in chat. Use `ur bash` in an enclave with `--password-stdin < ⟦ask:password:Docker Hub⟧`.\n"+
+		"  Only sidecar's private dialog accepts the value. Echoes are redacted.\n", "",
 	"- managing harnesses: agent_launch with", "- managing harnesses: harness_list shows your member's enclaves, their Harnesses and agents; agent_launch with",
 	"ask your person to connect it and say why", "ask with connection_request and say why",
 )
