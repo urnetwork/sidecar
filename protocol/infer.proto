@@ -66,6 +66,71 @@ message InferCatalogModel {
   string host = 19;
   string receiver_hotkey = 20;
   repeated InferCatalogTarget targets = 21;
+  // The model's prompt cache, per model and not per provider (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16); absent
+  // where its provider says nothing of one. Its read price is cached_input_nano_usd_per_million.
+  InferCatalogCache cache = 22;
+}
+
+// How a model's cache matches a prompt (§50.10).
+enum InferCatalogCacheMode {
+  // The provider says nothing of how.
+  INFER_CATALOG_CACHE_MODE_UNSPECIFIED = 0;
+  // It matches prefixes by itself: Chutes' and other vLLM or SGLang models, OpenAI's before GPT-5.6.
+  INFER_CATALOG_CACHE_MODE_AUTOMATIC = 1;
+  // It caches only at the markers a request places: Messages' cache_control, Responses' explicit breakpoints.
+  INFER_CATALOG_CACHE_MODE_MARKED = 2;
+}
+
+// The per-user opaque routing key a model's provider takes (§50.6): a hint where to route, never a namespace.
+enum InferCatalogCacheRoutingKey {
+  // It takes none.
+  INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED = 0;
+  // OpenAI's prompt_cache_key.
+  INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY = 1;
+}
+
+// How a TEE seller keeps a run's calls where their prefix is warm (§50.11).
+enum InferCatalogCacheAffinity {
+  // Not known yet, as Partner P's answers (K-106).
+  INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED = 0;
+  // Neither: each call lands where the seller puts it.
+  INFER_CATALOG_CACHE_AFFINITY_NONE = 1;
+  // The client pins an instance it chose, as the TEE pin does on Chutes (D-CACHE-20).
+  INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING = 2;
+  // The server routes by a key it derives.
+  INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING = 3;
+}
+
+// One lifetime a model's cache keeps an entry for, and a write's price at it.
+message InferCatalogCacheLifetime {
+  // How long an entry lives from its last write, or its last read where a read renews it, in seconds.
+  int64 seconds = 1;
+  // The network's price of a cache write at this lifetime, per million tokens in nano-USD: the provider's times the
+  // markup, rounded up (§9.6). Zero where the provider charges no write price, as Chutes, a write then charged as plain
+  // input.
+  int64 write_nano_usd_per_million = 2;
+}
+
+// A model's prompt cache (§50.11): how it matches, its minimum and step, its lifetimes and their write prices, its
+// routing key, and for a TEE seller its salt, affinity and billing facts.
+message InferCatalogCache {
+  InferCatalogCacheMode mode = 1;
+  // The shortest prefix it caches, and the step its reads are reported in (128 on OpenAI's models), in tokens; 0
+  // where the provider names none.
+  int64 min_prefix_tokens = 2;
+  int64 step_tokens = 3;
+  // Its lifetimes, shortest first: the shorter one a charge's cache_write_tokens less cache_write_long_tokens, the
+  // longer one cache_write_long_tokens (QD-1884). At most two.
+  repeated InferCatalogCacheLifetime lifetimes = 4;
+  // Whether a read renews an entry's lifetime.
+  bool read_renews = 5;
+  InferCatalogCacheRoutingKey routing_key = 6;
+  // A TEE seller's: whether its cache honors the salt that heads every remote request (D-ATTEST-4), how it keeps
+  // affinity, and whether it reports cached tokens in its usage and bills them at the cached price.
+  bool honors_salt = 7;
+  InferCatalogCacheAffinity affinity = 8;
+  bool reports_cached = 9;
+  bool bills_cached = 10;
 }
 
 // A method and path a direct model is called on.
@@ -173,6 +238,10 @@ message InferSettleUsage {
   uint64 output_tokens = 2;
   uint64 cached_tokens = 3;
   uint64 reasoning_tokens = 4;
+  // The input written to the provider's cache, every lifetime's, and the part of it at the model's longer lifetime,
+  // never more than cache_write_tokens (entry 25 §50.11, QD-1884): each priced at its lifetime's write price.
+  uint64 cache_write_tokens = 5;
+  uint64 cache_write_long_tokens = 6;
 }
 
 // POST compute/v1/infer/settle's answer.
@@ -210,6 +279,9 @@ message InferDisputeUsage {
   uint64 output_tokens = 2;
   uint64 cached_tokens = 3;
   uint64 searches = 4;
+  // Cache writes, every lifetime's, and the longer lifetime's part (entry 25 §50.11, QD-1884).
+  uint64 cache_write_tokens = 5;
+  uint64 cache_write_long_tokens = 6;
 }
 
 // POST compute/v1/infer/dispute's answer.

@@ -19,6 +19,11 @@
 //	          vault's own compare-and-swap (MailVault.UpdateVaultEntry), so a field the caller never read, the TOTP
 //	          secret above all, stays as the newest version holds it, and a racing device's change to another field
 //	          stands. The vault's readers are its own: only the owner's consented devices (§8.5)
+//	remote    on a Community device whose store holds no mail repos (mail_remote.go's place; D-SDK-41; STORAGE-814.md
+//	          T63) these are the receiver's: a device paired with it lists the groups and people and reads and
+//	          updates vault entries through it, and removes group members there, each act never queued and
+//	          the receiver away answering EVS_HOLDER_OFFLINE; an unpaired one answers MAIL_ON_RECEIVER. An update
+//	          crosses as the fields it names, so the receiver's own compare-and-swap keeps the rest
 //
 // Nothing here logs an address, a member id, a password or a secret (I-7, I-13). On every leg but the extension's.
 
@@ -84,6 +89,12 @@ type MailVaultEntryUpdate struct {
 
 // Every group address the network's mailcfg holds, by address (the file header's groups row).
 func (self *MailClient) Groups(ctx context.Context) ([]*MailGroup, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.groups(ctx)
+	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -125,6 +136,12 @@ func (self *MailClient) RemoveGroupMemberForRepo(ctx context.Context, group stri
 
 // Runs removal with the member's mail configuration and optional selected repo.
 func (self *MailClient) removeGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.groupMemberAct(ctx, MailRemoteCallGroupMemberRemove, group, expectedGroupRepoId, memberId)
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err
@@ -206,6 +223,12 @@ func (self *MailRepos) finishMailGroupRemoval(ctx context.Context, repoId Id, me
 // The network's members at the verified state, by member id (the file header's people row). A network with no
 // mailcfg yet lists its members with no addresses.
 func (self *MailClient) People(ctx context.Context) ([]*MailPerson, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.people(ctx)
+	}
 	repos, state, err := self.mailRepos()
 	if err != nil {
 		return nil, err
@@ -271,6 +294,12 @@ func mailPeopleIds(view AclAuthView) []Id {
 
 // The entry at entryId (MailVault.VaultEntry): ErrMailVaultEntryAbsent where none stands.
 func (self *MailClient) VaultEntry(ctx context.Context, entryId Id) (*protocol.VaultEntry, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.vaultEntry(ctx, entryId)
+	}
 	vault, err := self.Vault()
 	if err != nil {
 		return nil, err
@@ -286,6 +315,12 @@ func (self *MailClient) UpdateVaultEntry(ctx context.Context, update *MailVaultE
 	}
 	if update.ClearTotp && update.Totp != nil {
 		return nil, fmt.Errorf("%w: a one-time auth both set and cleared", ErrMailVaultEntryInvalid)
+	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.updateVaultEntry(ctx, update)
 	}
 	vault, err := self.Vault()
 	if err != nil {
@@ -378,4 +413,58 @@ func (self *MailVault) UpdateVaultEntry(ctx context.Context, entryId Id, change 
 			return nil, err
 		}
 	}
+}
+
+// The groups as the receiver lists them (MailClient.Groups), Manages as the receiver may change each.
+func (self *mailRemoteCall) groups(ctx context.Context) ([]*MailGroup, error) {
+	reply, err := self.read(ctx, MailRemoteCallGroups, struct{}{}, "")
+	if err != nil {
+		return nil, err
+	}
+	groups := []*MailGroup{}
+	if err := mailRemoteReplyInto(reply, &groups); err != nil {
+		return nil, err
+	}
+	return groups, nil
+}
+
+// The network's people as the receiver reads them (MailClient.People): Me is the receiver's member, which a pairing
+// admits this device under (storage_pair.go).
+func (self *mailRemoteCall) people(ctx context.Context) ([]*MailPerson, error) {
+	reply, err := self.read(ctx, MailRemoteCallPeople, struct{}{}, "")
+	if err != nil {
+		return nil, err
+	}
+	people := []*MailPerson{}
+	if err := mailRemoteReplyInto(reply, &people); err != nil {
+		return nil, err
+	}
+	return people, nil
+}
+
+// A member added to or removed from a group by the receiver, for the repo selected where expectedGroupRepoId names
+// one: an act, never queued, a confirmed command on this device as it is where the mail is local.
+func (self *mailRemoteCall) groupMemberAct(ctx context.Context, call string, group string, expectedGroupRepoId *Id, memberId Id) error {
+	if group == "" || memberId == (Id{}) {
+		return fmt.Errorf("%w: no group or member", ErrMailClientInvalid)
+	}
+	request := &mailRemoteGroupMemberRequest{Group: group, MemberId: memberId}
+	if expectedGroupRepoId != nil {
+		repoId := *expectedGroupRepoId
+		request.ExpectedRepoId = &repoId
+	}
+	reply, err := self.act(ctx, call, request)
+	if err != nil {
+		return err
+	}
+	return reply.Close()
+}
+
+// update made by the receiver (MailClient.UpdateVaultEntry), crossing as the fields it names: an act, never queued.
+func (self *mailRemoteCall) updateVaultEntry(ctx context.Context, update *MailVaultEntryUpdate) (*protocol.VaultEntry, error) {
+	request, err := mailRemoteVaultUpdateRequestOf(update)
+	if err != nil {
+		return nil, err
+	}
+	return self.vaultWrite(ctx, MailRemoteCallVaultUpdate, request)
 }
