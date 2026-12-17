@@ -169,3 +169,58 @@ func TestRemoteHarnessesAttachDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The ordinary list consumes local observations. A live request opens one
+// authorized management endpoint for the selected enclave, returns only
+// its current agent metadata and leaves no session behind.
+func TestRemoteHarnessesLiveListOneEnclave(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	device := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(device, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	id := NewEnclaveId()
+	h := &Harness{settings: DefaultHarnessSettings(), clock: newHarnessTestClock(), agents: map[Id]*harnessAgent{}}
+	agent := testHarnessManageAgent(h, Id{2}, Id{11}, "current", "fixture/example")
+	h.agents[agent.id] = agent
+	opened := 0
+	var done <-chan error
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: id, Incarnation: 3, State: "running"}}, nil
+		},
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true, Agents: []HarnessManageAgent{{Name: "cached"}}}, nil
+		},
+		Manage: func(ctx context.Context, target RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+			opened++
+			if target.EnclaveId != id || target.Incarnation != 3 || target.CallerId != net.sponsorDevice.sidecarId {
+				return nil, ErrRemoteHarnessUnavailable
+			}
+			header := &HarnessAttachHeader{SidecarId: target.CallerId, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()}
+			_, caller, end := testHarnessManageLink(t, ctx, h, header, func() error { return nil })
+			done = end
+			return &HarnessRemoteSessionArgs{Link: caller, Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
+				if link != caller || peer != target.CallerId {
+					return ErrHarnessRpcRefused
+				}
+				return ctx.Err()
+			}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	if list, err := core.RemoteHarnessSnapshot(t.Context(), "studio", false); err != nil || len(list.Harnesses) != 1 || len(list.Harnesses[0].Agents) != 1 || list.Harnesses[0].Agents[0].Name != "cached" || list.Harnesses[0].Live || opened != 0 {
+		t.Fatal("opened a link for the cached list", list, err)
+	}
+	if _, err := core.RemoteHarnessSnapshot(t.Context(), "other", true); !errors.Is(err, ErrRemoteHarnessUnavailable) || opened != 0 {
+		t.Fatal("opened an unrelated target", err)
+	}
+	list, err := core.RemoteHarnessSnapshot(t.Context(), "studio", true)
+	if err != nil || len(list.Harnesses) != 1 || !list.Harnesses[0].Live || len(list.Harnesses[0].Agents) != 1 || list.Harnesses[0].Agents[0].Id != agent.id || opened != 1 || done == nil {
+		t.Fatal("missing live metadata", list, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

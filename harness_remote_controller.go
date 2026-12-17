@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -28,6 +29,7 @@ type RemoteHarnessTarget struct {
 	NetworkId   Id
 	MemberId    Id
 	CallerId    Id
+	scope       *MemberTeamScope
 	Name        string
 	DeviceId    Id
 	EnclaveId   Id
@@ -116,6 +118,7 @@ func (self *remoteHarnessComponent) current() *RemoteHarnessHost {
 type RemoteHarnessListEntry struct {
 	RemoteHarnessView
 	Agents []HarnessManageAgent `json:"agents,omitempty"`
+	Live   bool                 `json:"live,omitempty"`
 }
 
 // A merged, read-only list and the parts missing from this device.
@@ -161,7 +164,7 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList,
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
 	targets := map[string]RemoteHarnessTarget{}
-	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId}
+	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope}
 	for _, row := range rows {
 		target := owner
 		target.Name = row.Id
@@ -250,10 +253,26 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	if err != nil {
 		return nil, err
 	}
-	target, ok := targets[name]
-	if !ok || host == nil || !slices.ContainsFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool {
-		return row.Id == name && row.Reach == "allowed" && (row.State == "reachable" || row.State == "running")
-	}) {
+	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
+	if rowIndex < 0 || !list.Harnesses[rowIndex].available() {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	return self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+}
+
+// Open only an authorized and answering target.
+func (self *RemoteHarnessListEntry) available() bool {
+	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
+}
+
+// Pin discovery and opening to the same member, caller and target. The
+// transport has to check the exact grant again before each operation.
+func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
+	if host == nil || target.scope == nil || !target.scope.Current() {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil || component.current() != host {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	var args *HarnessRemoteSessionArgs
@@ -277,8 +296,7 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
-		if err != nil || component.current() != host {
+		if component.current() != host || !target.scope.Current() {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)
@@ -334,4 +352,69 @@ func (self *Sidecar) WatchRemoteHarnesses(changed func()) func() {
 			changed()
 		}
 	})
+}
+
+// A live list is an explicit, read-only request. Keep nonanswering rows
+// visible without substituting cached agent data for an unavailable reply.
+// Never open an unrelated target when the user selected one enclave.
+func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
+	list, targets, host, err := self.remoteHarnessList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if enclave != "" {
+		id := "enclave:" + enclave
+		index := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == id })
+		if index < 0 {
+			return nil, ErrRemoteHarnessUnavailable
+		}
+		list.Harnesses = []*RemoteHarnessListEntry{list.Harnesses[index]}
+	}
+	if !live {
+		return list, nil
+	}
+	if host == nil || host.Manage == nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	for _, row := range list.Harnesses {
+		row.Agents = nil
+		if !row.available() {
+			continue
+		}
+		session, err := self.openRemoteHarnessTarget(ctx, host, targets[row.Id], Id{})
+		if err != nil {
+			return nil, err
+		}
+		agents, err := session.listAgents(ctx)
+		session.Close()
+		if err != nil {
+			return nil, err
+		}
+		row.Agents, row.Live = agents, true
+	}
+	for _, row := range list.Harnesses {
+		if !targets[row.Id].scope.Current() {
+			return nil, ErrMemberTeamScopeRefused
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// Read only the metadata reply from the native management endpoint.
+func (self *HarnessRemoteSession) listAgents(ctx context.Context) ([]HarnessManageAgent, error) {
+	if self.codec.Mode() != HarnessRpcModeManage {
+		return nil, ErrHarnessRpcRefused
+	}
+	response, err := self.Call(ctx, NewHarnessRpcCommand(self.codec.newId(), HarnessRpcListAgents))
+	if err != nil {
+		return nil, err
+	}
+	var listing HarnessManageListReply
+	if !response.Success || json.Unmarshal(response.Data, &listing) != nil || listing.Agents == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return listing.Agents, nil
 }
