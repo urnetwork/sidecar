@@ -11,6 +11,12 @@
 //	        mailbox's i/ rows' one_time_code (MAIL-M7-12's MailExtractOneTimeCode at ingest), each message received
 //	        at or after since, newest first. A device that may not read the vault gets the mail codes alone, since the
 //	        vault's readership is the narrower one (§8.5, QD-673); a code is never logged (I-7)
+//	remote  on a Community device whose store holds no mail repos (mail_remote.go's place; D-SDK-41; STORAGE-814.md
+//	        T63), the vault and the codes are the receiver's: a paired device reads and writes them through it, the
+//	        receiver answering only a paired device that is itself a consented device of the mailbox's owner (and
+//	        the mail codes alone to one that is not), and an unpaired device answers MAIL_ON_RECEIVER. The entries
+//	        it reads are kept in its sealed cache as its other reads are; the codes never are, a code being the
+//	        receiver's for now, so while the receiver is away they answer EVS_HOLDER_OFFLINE
 //
 // Nothing here logs a code, a secret, an address or a site (I-7, I-13). On every leg but the extension's: a page Worker
 // reads its owner's codes as a phone does.
@@ -21,6 +27,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -145,6 +152,12 @@ func (self *MailClient) Vault() (*MailVault, error) {
 
 // Every vault entry that stands (MailVault.VaultEntries).
 func (self *MailClient) VaultEntries(ctx context.Context) ([]*protocol.VaultEntry, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.vaultEntries(ctx)
+	}
 	vault, err := self.Vault()
 	if err != nil {
 		return nil, err
@@ -154,6 +167,12 @@ func (self *MailClient) VaultEntries(ctx context.Context) ([]*protocol.VaultEntr
 
 // An entry's Used at (MailVault.UsedAt).
 func (self *MailClient) UsedAt(ctx context.Context, entryId Id) ([]*protocol.VaultUsedAt, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.usedAt(ctx, entryId)
+	}
 	vault, err := self.Vault()
 	if err != nil {
 		return nil, err
@@ -163,6 +182,12 @@ func (self *MailClient) UsedAt(ctx context.Context, entryId Id) ([]*protocol.Vau
 
 // Writes an entry's fields (MailVault.PutVaultEntry).
 func (self *MailClient) PutVaultEntry(ctx context.Context, entry *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.putVaultEntry(ctx, entry)
+	}
 	vault, err := self.Vault()
 	if err != nil {
 		return nil, err
@@ -172,6 +197,12 @@ func (self *MailClient) PutVaultEntry(ctx context.Context, entry *protocol.Vault
 
 // Shreds an entry's every version (MailVault.DeleteVaultEntry).
 func (self *MailClient) DeleteVaultEntry(ctx context.Context, entryId Id) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.vaultAct(ctx, MailRemoteCallVaultDelete, &mailRemoteVaultEntryRequest{EntryId: entryId})
+	}
 	vault, err := self.Vault()
 	if err != nil {
 		return err
@@ -181,6 +212,18 @@ func (self *MailClient) DeleteVaultEntry(ctx context.Context, entryId Id) error 
 
 // The codes for since on, newest first (the file header's codes row).
 func (self *MailClient) OneTimeCodes(ctx context.Context, since time.Time) ([]*MailOneTimeCode, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.oneTimeCodes(ctx, since)
+	}
+	return self.oneTimeCodes(ctx, since, true)
+}
+
+// The codes for since on, newest first, the vault's TOTP among them only where vault is true: a paired device that is
+// no consented device of the mailbox's owner gets the mail codes alone (mail_remote_server.go).
+func (self *MailClient) oneTimeCodes(ctx context.Context, since time.Time, vault bool) ([]*MailOneTimeCode, error) {
 	settings := self.settings.Codes
 	if settings == nil {
 		settings = DefaultMailCodeSettings()
@@ -189,7 +232,10 @@ func (self *MailClient) OneTimeCodes(ctx context.Context, since time.Time) ([]*M
 	if err != nil {
 		return nil, err
 	}
-	totpCodes, err := self.totpOneTimeCodes(ctx, since)
+	var totpCodes []*MailOneTimeCode
+	if vault {
+		totpCodes, err = self.totpOneTimeCodes(ctx, since)
+	}
 	switch {
 	case err == nil:
 		codes = append(codes, totpCodes...)
@@ -277,6 +323,100 @@ func (self *MailClient) totpOneTimeCodes(ctx context.Context, since time.Time) (
 			Code: code, Source: MailOneTimeCodeTotp, Address: entry.GetAddress(), EntryId: entryId,
 			Time: until.Add(-period), Until: until,
 		})
+	}
+	return codes, nil
+}
+
+// The vault's entries as the receiver reads them (MailClient.VaultEntries), kept in the sealed cache as a read.
+func (self *mailRemoteCall) vaultEntries(ctx context.Context) ([]*protocol.VaultEntry, error) {
+	reply, err := self.read(ctx, MailRemoteCallVaultEntries, struct{}{}, "")
+	if err != nil {
+		return nil, err
+	}
+	wire := &mailRemoteVaultEntries{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return nil, err
+	}
+	return wire.entries()
+}
+
+// One entry as the receiver reads it (MailClient.VaultEntry), kept in the sealed cache as a read.
+func (self *mailRemoteCall) vaultEntry(ctx context.Context, entryId Id) (*protocol.VaultEntry, error) {
+	reply, err := self.read(ctx, MailRemoteCallVaultEntry, &mailRemoteVaultEntryRequest{EntryId: entryId}, "")
+	if err != nil {
+		return nil, err
+	}
+	wire := &mailRemoteVaultEntry{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return nil, err
+	}
+	return wire.entry()
+}
+
+// An entry's Used at as the receiver reads it (MailClient.UsedAt).
+func (self *mailRemoteCall) usedAt(ctx context.Context, entryId Id) ([]*protocol.VaultUsedAt, error) {
+	reply, err := self.read(ctx, MailRemoteCallUsedAt, &mailRemoteVaultEntryRequest{EntryId: entryId}, "")
+	if err != nil {
+		return nil, err
+	}
+	wire := &mailRemoteUsedAt{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return nil, err
+	}
+	return wire.usedAt()
+}
+
+// An entry written whole by the receiver (MailClient.PutVaultEntry): an act, never queued.
+func (self *mailRemoteCall) putVaultEntry(ctx context.Context, entry *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+	if entry == nil {
+		return nil, fmt.Errorf("%w: no entry", ErrMailVaultEntryInvalid)
+	}
+	request, err := mailRemoteVaultEntryOf(entry)
+	if err != nil {
+		return nil, err
+	}
+	return self.vaultWrite(ctx, MailRemoteCallVaultPut, request)
+}
+
+// A vault act whose reply is the entry as written.
+func (self *mailRemoteCall) vaultWrite(ctx context.Context, call string, request any) (*protocol.VaultEntry, error) {
+	reply, err := self.act(ctx, call, request)
+	if err != nil {
+		return nil, err
+	}
+	wire := &mailRemoteVaultEntry{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return nil, err
+	}
+	return wire.entry()
+}
+
+// A vault act with no reply but its answer.
+func (self *mailRemoteCall) vaultAct(ctx context.Context, call string, request any) error {
+	reply, err := self.act(ctx, call, request)
+	if err != nil {
+		return err
+	}
+	return reply.Close()
+}
+
+// The one-time codes as the receiver computes them for now (MailClient.OneTimeCodes), never cached: while the
+// receiver is away they answer EVS_HOLDER_OFFLINE.
+func (self *mailRemoteCall) oneTimeCodes(ctx context.Context, since time.Time) ([]*MailOneTimeCode, error) {
+	if err := self.awayError(); err != nil {
+		return nil, err
+	}
+	request, err := mailRemoteJson(&mailRemoteCodesRequest{SinceMillis: since.UnixMilli()})
+	if err != nil {
+		return nil, err
+	}
+	reply, err := self.send(ctx, MailRemoteCallOneTimeCodes, request)
+	if err != nil {
+		return nil, err
+	}
+	codes := []*MailOneTimeCode{}
+	if err := mailRemoteReplyInto(reply, &codes); err != nil {
+		return nil, err
 	}
 	return codes, nil
 }

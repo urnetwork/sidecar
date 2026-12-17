@@ -449,6 +449,17 @@ func (self *HeadCheckSidecar) HeadCheckWith(ctx context.Context, peer *HeadCheck
 	return self.Subprotocol().HeadCheckNow(ctx, peer.PeerClientId())
 }
 
+// Joins the responder halves of the exchanges the sidecar has answered, which run their acts and ask their
+// witness off the handler, with HeadCheck still attached: what a schedule reads next sees each one's witness,
+// at its exchange's time, as Detach's join does at the end. A fetch's later tries, which wait on the clock,
+// are not joined, so a step joins only exchanges whose acts the clock does not hold.
+func (self *HeadCheckSidecar) AwaitResponders(ctx context.Context) error {
+	if err := self.Subprotocol().AwaitHeadCheckResponders(ctx); err != nil {
+		return fmt.Errorf("%s's responders: %w", self.Name, err)
+	}
+	return nil
+}
+
 // Drops every frame between a and b, both ways, as a relay dropping a pair's traffic does, or ends that.
 func (self *HeadCheckNet) Partition(a *HeadCheckSidecar, b *HeadCheckSidecar, partitioned bool) {
 	var link *LinkConditions

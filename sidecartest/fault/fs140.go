@@ -264,6 +264,18 @@ func fs140Exchanges(ctx context.Context, world *fs140World, witnessed bool, name
 	return nil
 }
 
+// Joins the responder halves each of names still runs, so each one's witness is in, at its exchange's time, before
+// the schedule reads it or moves the clock: a responder asks whether an exchange counts off its handler, after the
+// initiator has its answer.
+func fs140Settle(ctx context.Context, world *fs140World, names ...string) error {
+	for _, name := range names {
+		if err := world.side(name).AwaitResponders(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Fails unless the newest consistent witness of each of names compared pin, at at.
 func fs140ExpectWitnessed(world *fs140World, pin *bridge.AuthPin, at time.Time, names ...string) error {
 	for _, name := range names {
@@ -277,10 +289,14 @@ func fs140ExpectWitnessed(world *fs140World, pin *bridge.AuthPin, at time.Time, 
 }
 
 // A step: each pair of names exchanges each way, every exchange a witness, so each has witnessed H's tip now: the
-// world's witness, the holder's among them where h is named.
+// world's witness, the holder's among them where h is named. Every responder's half is joined, so no witness of
+// this step's lands after a later step moved the clock.
 func fs140WitnessTheTip(world *fs140World, names ...string) *Step {
 	return fs140Do(names[0], func(ctx context.Context, net *Net) error {
 		if err := fs140Exchanges(ctx, world, true, names...); err != nil {
+			return err
+		}
+		if err := fs140Settle(ctx, world, names...); err != nil {
 			return err
 		}
 		world.witnessed = world.clients[names[0]].Pin()
@@ -633,6 +649,9 @@ func Fs140Rollback(net *Net) *Schedule {
 			if err := fs140Exchanges(ctx, world, true, "d", "p"); err != nil {
 				return err
 			}
+			if err := fs140Settle(ctx, world, "d", "p"); err != nil {
+				return err
+			}
 			*at = net.Clock().Now()
 			return fs140ExpectWitnessed(world, world.pins["d"], *at, "d", "p")
 		})
@@ -682,20 +701,28 @@ func Fs140Rollback(net *Net) *Schedule {
 
 // Island device x, its own holder, its log its own under the one network_id, and paired with the store: d's session
 // with x shows capability bit 5, and x's state holds every store device as of another island. d, p and x hold one ref
-// at one chain. A minute on, d and x exchange both ways, each counting none: neither sends an auth pin, a veto, or a
-// proven or unverified pin, so neither compares the other's log, which differs from its own at every position both
-// keep, and neither raises an alarm, holds an UNVERIFIED pin, or stops sealing; then d and p, of one store, witness
-// each other at its tip.
+// at one chain. A minute on, d and x exchange both ways, each counting none on either side, the responder's half
+// joined before it is read: neither sends an auth pin, a veto, or a proven or unverified pin, so neither compares the
+// other's log, which differs from its own at every position both keep, and neither raises an alarm, holds an
+// UNVERIFIED pin, or stops sealing; then d and p, of one store, witness each other at its tip.
 func Fs140Island(net *Net) *Schedule {
 	world := newFs140World()
 	meet := fs140Do("d", func(ctx context.Context, net *Net) error {
 		for _, pair := range [][2]string{{"d", "x"}, {"x", "d"}} {
-			before := world.side(pair[0]).Stop.WitnessedAt()
+			before := map[string]time.Time{}
+			for _, name := range pair {
+				before[name] = world.side(name).Stop.WitnessedAt()
+			}
 			if err := fs140Exchange(ctx, world, pair[0], pair[1], false); err != nil {
 				return err
 			}
-			if after := world.side(pair[0]).Stop.WitnessedAt(); !after.Equal(before) {
-				return fmt.Errorf("%s's witnessed_at moved from %s to %s with %s", pair[0], before, after, pair[1])
+			if err := fs140Settle(ctx, world, pair[1]); err != nil {
+				return err
+			}
+			for _, name := range pair {
+				if after := world.side(name).Stop.WitnessedAt(); !after.Equal(before[name]) {
+					return fmt.Errorf("%s's witnessed_at moved from %s to %s in %s's exchange with %s", name, before[name], after, pair[0], pair[1])
+				}
 			}
 		}
 		if err := fs140Exchanges(ctx, world, true, "d", "p"); err != nil {

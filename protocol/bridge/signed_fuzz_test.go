@@ -60,7 +60,7 @@ func FuzzSignedTypeConfusion(f *testing.F) {
 	f.Add(grantRevokeBody, ownerConfirm, grantRevoke)
 
 	purpose := "acl"
-	publicKey := testEd25519Public()
+	publicKey := testIdentityPublic()
 	profiles := testPresenceProfiles(f)
 	registered := func(signedType SignedType) bool {
 		return signedType != SignedType_SIGNED_TYPE_NONE && slices.Contains(signedTypes, signedType)
@@ -70,8 +70,8 @@ func FuzzSignedTypeConfusion(f *testing.F) {
 		signedType := SignedType(signedAs)
 		presentedType := SignedType(presentedAs)
 
-		signed := testSignEd25519(purpose, signedType, body)
-		err := VerifySigned(signed, purpose, signedType, SignedKeyAlgEd25519, publicKey)
+		signed := testSignIdentity(purpose, signedType, body)
+		err := VerifySigned(signed, purpose, signedType, SignedKeyAlgDouble, publicKey)
 		if registered(signedType) && err != nil {
 			t.Fatalf("%d as itself: %v", signedAs, err)
 		}
@@ -87,7 +87,7 @@ func FuzzSignedTypeConfusion(f *testing.F) {
 			if !registered(expected) {
 				want = ErrSignedTypeUnknown
 			}
-			err := VerifySigned(signed, purpose, expected, SignedKeyAlgEd25519, publicKey)
+			err := VerifySigned(signed, purpose, expected, SignedKeyAlgDouble, publicKey)
 			if !errors.Is(err, want) {
 				t.Fatalf("%d as %d: %v", signedAs, int32(expected), err)
 			}
@@ -104,7 +104,7 @@ func FuzzSignedTypeConfusion(f *testing.F) {
 			if !registered(presentedType) {
 				want = ErrSignedTypeUnknown
 			}
-			err := VerifySigned(rewritten, purpose, presentedType, SignedKeyAlgEd25519, publicKey)
+			err := VerifySigned(rewritten, purpose, presentedType, SignedKeyAlgDouble, publicKey)
 			if !errors.Is(err, want) {
 				t.Fatalf("%d rewritten to %d: %v", signedAs, presentedAs, err)
 			}
