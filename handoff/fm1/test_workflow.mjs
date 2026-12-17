@@ -139,3 +139,49 @@ test('reconciliation resumes from its own failed evidence', async () => {
   assert.match(calls[9].prompt, /anchor drift/)
   assert.equal(calls[9].phase, 'Reconcile')
 })
+
+const lander = 'fm1-batch-lander.js'
+const claimed = {tracks: ['child'], next: 44, error: '', complete: false}
+const finished = {...claimed, tracks: [], next: 45, complete: true}
+const integrated = {landed: ['child']}
+const audited = {missing: [], evidence: 'child in batch 44'}
+
+test('a lost claim reply reloads the outstanding claim before delivery', async () => {
+  const {calls, result} = await run(lander, {}, [null, claimed, integrated, audited, finished])
+  assert.deepEqual(calls.map(c => c.phase), ['Claim', 'Claim', 'Batch', 'Verify', 'Claim'])
+  assert.equal(result.batches[0].batch, 'land-batch-44')
+  assert.notEqual(calls[0].label, calls[1].label)
+})
+
+test('recoverable claim errors do not lose a batch, persistent errors surface', async () => {
+  const failed = {...finished, complete: false, error: 'queue temporarily unavailable'}
+  const {result} = await run(lander, {}, [failed, claimed, integrated, audited, finished])
+  assert.equal(result.batches.length, 1)
+  const stopped = await run(lander, {recoveries: 1}, [failed, failed])
+  assert.equal(stopped.result.interrupted, true)
+  assert.equal(stopped.result.error, failed.error)
+})
+
+test('missing audit responses only retry the read-only verification', async () => {
+  const {calls, result} = await run(lander, {}, [
+    claimed, integrated, null, {missing: [], evidence: ' '}, audited, finished,
+  ])
+  assert.deepEqual(calls.map(c => c.phase), ['Claim', 'Batch', 'Verify', 'Verify', 'Verify', 'Claim'])
+  assert.equal(result.batches[0].evidence, audited.evidence)
+})
+
+test('a lost audit keeps the original members and cannot authorize another delivery', async () => {
+  const {calls, result} = await run(lander, {recoveries: 1}, [claimed, integrated, null, null])
+  assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
+  assert.equal(result.interrupted, true)
+  assert.equal(result.batch, 'land-batch-44')
+  assert.deepEqual(result.members, ['child'])
+})
+
+test('a malformed claim is read again before a batch number or member is used', async () => {
+  const {calls, result} = await run(lander, {}, [
+    {...claimed, next: undefined}, {...claimed, tracks: ['']}, claimed, integrated, audited, finished,
+  ])
+  assert.equal(result.batches[0].batch, 'land-batch-44')
+  assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
+})

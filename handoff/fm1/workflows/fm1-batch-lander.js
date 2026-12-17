@@ -19,11 +19,30 @@ let idle = 0
 let interrupted = 0
 const settings = {maxIdle: args.maxIdle ?? Infinity, recoveries: args.recoveries ?? 3}
 
+// A lost claim can be read again. A lost audit gives no reason to repeat a merge.
+let sequence = 0
+async function observe(prompt, options, usable) {
+  let response
+  for (let retry = 0; retry <= settings.recoveries; retry++) {
+    response = await agent(prompt, {...observer, ...options, label: options.label + ' ' + sequence++})
+    if (response && usable(response)) return response
+    log(options.label + ' needs reconciliation: ' + (response?.error || 'missing evidence'))
+  }
+  return {error: response?.error || 'missing ' + options.phase + ' evidence'}
+}
+
+// Validate the whole claim before sending its names into a delivery prompt.
+function usableClaim(value) {
+  return !value.error && Number.isSafeInteger(value.next) && value.next > 0 &&
+    Array.isArray(value.tracks) && new Set(value.tracks).size === value.tracks.length &&
+    value.tracks.every(track => typeof track === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
+}
+
 while (idle < settings.maxIdle) {
   phase('Claim')
-  const take = await agent(`Run ${fm}/landq-batch-claim --max 30 --minutes 9 --json as the sole lander. Return its JSON exactly. If the command fails, report its error and no tracks.`,
-    {...observer, phase: 'Claim', label: 'claim ' + next + '.' + idle, schema: claim})
-  if (!take || take.error) return {batches, interrupted: true, error: take?.error || 'reconcile outstanding claims'}
+  const take = await observe(`Run ${fm}/landq-batch-claim --max 30 --minutes 9 --json as the sole lander. Return its JSON exactly. If the command fails, report its error and no tracks.`,
+    {phase: 'Claim', label: 'claim ' + next, schema: claim}, usableClaim)
+  if (take.error) return {batches, interrupted: true, error: take.error}
   if (!take.tracks.length) {
     if (take.complete) break
     idle++
@@ -46,14 +65,16 @@ Acceptance
 Build and vet each affected Go module in both profiles once per candidate, add root rules, wasm vet when needed, fast rules and named platform checks. Under QD-1959, run the shared 2c selector from LANES.md on the combined sidecar Go tree under heavy-slot. A lane may leave that selector to the batch. Associate its log with each member and repeat it on a changed batch. Repair failures before landing. Confirm track-land --merge and ancestry per repo. Record task-draft, done landed with commits, then move each claimed receipt to done/. Record the reason for a drop and requeue it, or move a repeated drop to failed/ with a reason and committed-not-landed status. Record all members, conflicts, fixes, checks, drops, commits and outcomes in ${root}/.stack/scratch/${batch}/BATCH.md, naming the final candidate.
 ${correction}`, {model: args.model ?? 'opus', effort: args.effort ?? 'xhigh', phase: 'Batch', label: batch, schema: result})
     phase('Verify')
-    const audit = await agent(`Read only. Compare ${batch}/BATCH.md under ${root}/.stack/scratch with every original member ${members.join(', ')}. For each, verify its recorded repo commits and membership via git merge-base and ${fm}/board-progress --verify, or its documented requeue or failure. Check queue locations and actual test results. List every discrepancy under missing. Evidence must identify outcomes per member.`,
-      {...observer, phase: 'Verify', label: 'verify ' + batch, schema: validation})
-    if (audit?.evidence.trim() && !audit.missing.length) {
+    const audit = await observe(`Read only. Compare ${batch}/BATCH.md under ${root}/.stack/scratch with every original member ${members.join(', ')}. For each, verify its recorded repo commits and membership via git merge-base and ${fm}/board-progress --verify, or its documented requeue or failure. Check queue locations and actual test results. List every discrepancy under missing. Evidence must identify outcomes per member.`,
+      {phase: 'Verify', label: 'verify ' + batch, schema: validation},
+      value => Array.isArray(value.missing) && (value.missing.length || value.evidence?.trim()))
+    if (audit.error) return {batches, interrupted: true, batch, members, reason: audit.error}
+    if (!audit.missing.length) {
       batches.push({batch, members, report, evidence: audit.evidence})
       interrupted = 0
       break
     }
-    const reason = JSON.stringify(audit?.missing ?? ['missing audit'])
+    const reason = JSON.stringify(audit.missing)
     if (++interrupted > settings.recoveries || correction === reason) {
       return {batches, interrupted: true, batch, members, reason}
     }
