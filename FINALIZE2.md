@@ -561,7 +561,9 @@ The lander loops. Each round:
    queue order with `rerere` on, keeping both sides. It runs the regenerations the hand-offs ask for (`go run ./gen`
    in sdk, protocol's make, license catalogs).
 3. It builds and vets the merged batch once (untagged and testhooks), runs the root source rules and check's fast
-   rules, and `track-land --merge land-batch-N`.
+   rules, and `track-land --merge land-batch-N`. Under QD-1959 the lander owns the shared 2c selector for
+   ordinary tracks. Check the exact batch after any changes and record evidence for each member. Dedicated fixes
+   and main merges keep their own checks.
 4. It records every member `landed`, and writes `ROOT/.stack/scratch/land-batch-N/BATCH.md`.
 
 A member that breaks the batch is dropped and requeued. A member dropped a second time goes to `failed/` as
