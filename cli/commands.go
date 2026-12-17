@@ -329,6 +329,15 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	if len(rest) == 1 && rest[0] == "--plain" {
 		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
 	}
+	if len(rest) > 1 && rest[0] == "help" {
+		if usage := sidecar.HarnessCommandHelp(rest[1:]); usage != "" {
+			fmt.Fprintln(self.stdout, usage)
+			return urExitOk
+		}
+	}
+	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" {
+		return self.runHarnessCommand(ctx, rest, usage, reads)
+	}
 	switch rest[0] {
 	case "--version", "version":
 		fmt.Fprintf(self.stdout, "ur %s\n", sidecar.Version)

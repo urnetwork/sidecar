@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -21,8 +22,8 @@ func (self *Harness) urRepoPath(ctx context.Context, value string) (Id, string, 
 	if !ok || !hasNetwork || net == "" || repo == "" || self.network == nil || self.network.Identity() == nil {
 		return Id{}, "", errHarnessEvsRepo
 	}
-	if _, err := harnessEvsPath(path, true); err != nil {
-		return Id{}, "", err
+	if path != "" && (path == "." || !fs.ValidPath(path) || strings.Contains(path, "\\")) {
+		return Id{}, "", errHarnessEvsPath
 	}
 	authority := gitRemoteScheme + net + "/" + repo
 	ids := harnessGuardOmit(self.network.RepoIds(), func(id Id) harnessGuardTarget {
