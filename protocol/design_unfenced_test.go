@@ -960,7 +960,7 @@ enum DmarcVerdict {
 enum ArcVerdict { ARC_VERDICT_UNSPECIFIED = 0; ARC_NONE = 1; ARC_PASS = 2; ARC_FAIL = 3; ARC_INCOMPLETE = 4; }
 // §15.15's field list and kinds, with plan-MAIL-format-bytes#2's host.
 message MailHint { MailHintKind kind = 1; string host = 2; }
-enum MailHintKind { MAIL_HINT_KIND_UNSPECIFIED = 0; MAIL_HINT_DEPOSIT = 1; MAIL_HINT_RECEIVER_NEEDED = 2; }
+enum MailHintKind { MAIL_HINT_KIND_UNSPECIFIED = 0; MAIL_HINT_DEPOSIT = 1; MAIL_HINT_RECEIVER_NEEDED = 2; MAIL_HINT_RECORDS = 3; }
 // §15.7's deposit list.
 message MailDeposit {
   uint32 version = 1; MailIngress ingress = 2; MailAuthEvidence evidence = 3; bytes mail_from = 4;

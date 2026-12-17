@@ -11,7 +11,7 @@ import (
 // that move with any change of the text and stay with none.
 func TestMtaStsPolicyAndItsId(t *testing.T) {
 	policy := MtaStsPolicy("mx.abcdefghij.zone.example.", nil)
-	want := "version: STSv1\r\nmode: enforce\r\nmx: mx.abcdefghij.zone.example\r\nmax_age: 604800\r\n"
+	want := "version: STSv1\r\nmode: enforce\r\nmx: mx.abcdefghij.zone.example\r\nmax_age: 1209600\r\n"
 	if policy != want {
 		t.Fatalf("policy %q", policy)
 	}

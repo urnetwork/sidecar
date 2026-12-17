@@ -130,6 +130,7 @@ enum MailHintKind {
   MAIL_HINT_KIND_UNSPECIFIED = 0;  // a protocol error (§6.11)
   MAIL_HINT_DEPOSIT = 1;           // reserved and never sent: a deposit reaches readers by evs's hint (plan-MAIL-hints)
   MAIL_HINT_RECEIVER_NEEDED = 2;   // the router met host with no receiver, and hints its published ones
+  MAIL_HINT_RECORDS = 3;           // check the mail keys held by this device (§15.9.1)
 }
 
 message MailHint {                 // §6 0x1702, in PushHint.hint on topic mail (§15.15), at most 256 B

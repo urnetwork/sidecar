@@ -278,6 +278,7 @@ const (
 	MailHintKind_MAIL_HINT_KIND_UNSPECIFIED MailHintKind = 0 // a protocol error (§6.11)
 	MailHintKind_MAIL_HINT_DEPOSIT          MailHintKind = 1 // reserved and never sent: a deposit reaches readers by evs's hint (plan-MAIL-hints)
 	MailHintKind_MAIL_HINT_RECEIVER_NEEDED  MailHintKind = 2 // the router met host with no receiver, and hints its published ones
+	MailHintKind_MAIL_HINT_RECORDS          MailHintKind = 3 // check the mail keys held by this device (§15.9.1)
 )
 
 // Enum value maps for MailHintKind.
@@ -286,11 +287,13 @@ var (
 		0: "MAIL_HINT_KIND_UNSPECIFIED",
 		1: "MAIL_HINT_DEPOSIT",
 		2: "MAIL_HINT_RECEIVER_NEEDED",
+		3: "MAIL_HINT_RECORDS",
 	}
 	MailHintKind_value = map[string]int32{
 		"MAIL_HINT_KIND_UNSPECIFIED": 0,
 		"MAIL_HINT_DEPOSIT":          1,
 		"MAIL_HINT_RECEIVER_NEEDED":  2,
+		"MAIL_HINT_RECORDS":          3,
 	}
 )
 
@@ -3916,11 +3919,12 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\bARC_NONE\x10\x01\x12\f\n" +
 	"\bARC_PASS\x10\x02\x12\f\n" +
 	"\bARC_FAIL\x10\x03\x12\x12\n" +
-	"\x0eARC_INCOMPLETE\x10\x04*d\n" +
+	"\x0eARC_INCOMPLETE\x10\x04*{\n" +
 	"\fMailHintKind\x12\x1e\n" +
 	"\x1aMAIL_HINT_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11MAIL_HINT_DEPOSIT\x10\x01\x12\x1d\n" +
-	"\x19MAIL_HINT_RECEIVER_NEEDED\x10\x02*\xc3\x01\n" +
+	"\x19MAIL_HINT_RECEIVER_NEEDED\x10\x02\x12\x15\n" +
+	"\x11MAIL_HINT_RECORDS\x10\x03*\xc3\x01\n" +
 	"\x0fMailAddressKind\x12!\n" +
 	"\x1dMAIL_ADDRESS_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12MAIL_ADDRESS_ADMIN\x10\x01\x12\x13\n" +
