@@ -261,6 +261,76 @@ func TestStorageComponentSetsRestrictedSessionsByTheMode(t *testing.T) {
 	if (built.restrictedSessions != nil) != switchable {
 		t.Fatalf("the component took the switch %t where the Sidecar has one %t", built.restrictedSessions != nil, switchable)
 	}
+	// every host has the component (QD-1887): one with no engines runs its limits half, with the same switch
+	bare, ok := sidecarStorageComponentFor(sidecar, &SidecarSettings{Connect: &SidecarConnectSettings{}}).(*storageComponent)
+	if !ok || bare.engines != nil || bare.holdsStores() {
+		t.Fatal("settings with no engines made no limits-only storage component")
+	}
+	if (bare.restrictedSessions != nil) != switchable {
+		t.Fatalf("the engine-less component took the switch %t where the Sidecar has one %t", bare.restrictedSessions != nil, switchable)
+	}
+	if sidecarStorageComponentFor(sidecar, &SidecarSettings{}) != nil {
+		t.Fatal("settings with no connect half made a storage component")
+	}
+}
+
+// A host with no engines (QD-1887): Community's island mode names this device the holder, yet nothing opens, an open
+// refuses, pairing lists no island, and restricted sessions still follow the mode at each Opened and limits answer.
+func TestStorageComponentWithoutEnginesHoldsNoStore(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	disk, err := NewStorageOsFs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	component := &storageComponent{sidecar: sidecar, fs: disk, appHost: true}
+	t.Cleanup(component.Close)
+	set := []bool{}
+	component.restrictedSessions = func(on bool) {
+		set = append(set, on)
+	}
+
+	if hold, network, err := component.holds(); err != nil || !hold || network {
+		t.Fatalf("the island mode reads hold %t, network %t, %v", hold, network, err)
+	}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.Service() != nil {
+		t.Fatal("a host with no engines opened its island")
+	}
+	if err := component.openStore(testNetworkId, false); !errors.Is(err, errStorageNoEngines) {
+		t.Fatalf("an open with no engines: %v", err)
+	}
+	if err := component.syncPairingListen(t.Context(), testNetworkId, true); err == nil {
+		t.Fatal("a host with no engines listed an island for pairing")
+	}
+	if err := component.syncPairingListen(t.Context(), testNetworkId, false); err != nil {
+		t.Fatalf("nothing to drop: %v", err)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	component.limitsAnswered()
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component.limitsAnswered()
+	if want := []bool{true, false, true}; !slices.Equal(set, want) {
+		t.Fatalf("restricted sessions set %v, want %v", set, want)
+	}
+	if component.Service() != nil {
+		t.Fatal("a limits answer opened a store with no engines")
+	}
+	if state := sidecar.StorageStatus(); state.Mode != string(StorageModeIsland) || state.HolderReachable || state.StoreBytes != 0 {
+		t.Fatalf("the status of a host with no engines: %+v", state)
+	}
+	component.Locked()
+	component.reconcile()
+	if len(set) != 3 {
+		t.Fatalf("a locked component set restricted sessions: %v", set)
+	}
 }
 
 // A storage.state that reads Failed opens nothing.

@@ -29,8 +29,13 @@
 // each cloud (FS-145's evidence check, STORAGE-814 T71; with no enclave
 // provider the wizard stops an enclave kind at CLOUD_EVIDENCE); Community's store indexer, seeded as FS-129 does; the
 // stack's own network with no ingress rule and the VM's outbound-only reach, which FakeCloud does not model; the cloud
-// stopping a VM for an unpaid bill or a quota; the console's answer lost while create waits for the boot line; the
-// apps' screens; and T3 (STORAGE-814 T75).
+// stopping a VM for an unpaid bill or a quota; the console's answer lost while create waits for the boot line; and the
+// apps' screens.
+//
+// T3 (STORAGE-814 T75, QD-1880) runs this builder in server's sidecart3 (TestFs143OnT3): the device and every VM are
+// Sidecars of the Net's sidecar tier, enrolled through server's api and Online on server's exchange; the invite is
+// minted on POST /network/auth-keys as the owner's admin command (QD-1539), and server refuses the lapsed invite on the
+// Net's clock.
 
 package fault
 
@@ -49,7 +54,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-var Fs143 = Register("FS-143", "", []Tier{TierT2}, Fs143Wizard)
+var Fs143 = Register("FS-143", "", []Tier{TierT2, TierT3}, Fs143Wizard)
 
 // A cloud world in a schedule: the world, the stacks its steps named, and the deletes the person asked for.
 type fsCloudWorld struct {
