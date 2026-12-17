@@ -15,8 +15,8 @@
 // last credit added, each grant restarting that year (D-TIER-15 as amended 2026-12-16, D-TIER-39; the expiry is
 // tier-credit-expiry's).
 //
-// The catalog's price of cpu-1 comes from a source registered once a process (RegisterComputeTierEnclavePrice), which
-// the enclave shapes' catalog read registers once cpu-1 is in it (tier-month-reserve-shapes, M14). Until then, or when
+// InstallComputeAutoRenew registers the current catalog in the API and worker
+// processes with RegisterComputeTierEnclavePrice. Where there is no source or
 // no verified seller offers cpu-1, the lookup fails closed: the grant is the compute credits alone, and the answer says
 // so (EnclavePriced false). A source that errs fails the renewal's credit, which its store or Stripe sends again, rather
 // than credit a grant short.
