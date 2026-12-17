@@ -20,7 +20,7 @@
 //	ComputeEnclaveReserveRenewSetInTx   whether it renews at its period's end
 //	ComputeEnclaveReservePendingInTx    what the enclave's unbooked intervals in its period will still draw
 //	ComputeEnclaveReservesOfNetworkInTx the network's months, open and those still owed a draw, for a chargeback's cut
-//	ComputeEnclaveReservesDue           a page of the open months whose period ends by a time: the renewal job's
+//	ComputeEnclaveReservesDue           one renewal page, including unfunded months after credit arrives
 //	ComputeEnclaveReserveFactsInTx      the enclave's newest incarnation as ENC's compute_enclave holds it: its role,
 //	                                    sponsor, shape, price and state, what a month is priced and checked by
 //
@@ -512,8 +512,30 @@ func ComputeEnclaveReservesOfNetwork(env operator.Env, ctx context.Context, netw
 	return reserves, err
 }
 
-// Up to limit open months whose period ends by before, in (period end, id) order after after (nil: from the first): a
-// page of the renewal job's, which also warns of the months that end within the warning.
+// Only the latest month can wait for more credit. A newer month, even if it too has ended,
+// supersedes all earlier instructions. Explicit release clears renew under the same network fence.
+const computeEnclaveAwaitingRenewalSql = `r.renew AND r.end_time = r.period_end
+	AND NOT EXISTS (
+		SELECT 1 FROM compute_reserve newer
+		WHERE newer.enclave_id = r.enclave_id AND newer.network_id = r.network_id
+			AND newer.kind = r.kind AND newer.period_start > r.period_start
+	)`
+
+// Lock the last expired month if its renewal is still wanted. The caller already holds the network fence.
+func ComputeEnclaveAwaitingRenewalInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id) (*ComputeReserve, error) {
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve r
+		WHERE r.network_id = $1 AND r.enclave_id = $2 AND r.kind = $3 AND `+computeEnclaveAwaitingRenewalSql+`
+		FOR UPDATE
+	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth))
+	if err != nil || len(reserves) == 0 {
+		return nil, err
+	}
+	return reserves[0], nil
+}
+
+// Page the months due for warning or renewal in (period end, id) order. An unfunded renewal
+// is due again after new credit arrives, while the enclave runs on its ordinary balance (TIER-10).
 func ComputeEnclaveReservesDue(env operator.Env, ctx context.Context, before time.Time, after *ComputeReserve, limit int) ([]*ComputeReserve, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: a page of %d months", ErrComputeReserveArgs, limit)
@@ -525,8 +547,15 @@ func ComputeEnclaveReservesDue(env operator.Env, ctx context.Context, before tim
 	var reserves []*ComputeReserve
 	err = db.Db(ctx, func(conn operator.DbConn) error {
 		sql := `
-			SELECT ` + computeReserveColumns + ` FROM compute_reserve
-			WHERE kind = $1 AND end_time IS NULL AND period_end <= $2`
+			SELECT ` + computeReserveColumns + ` FROM compute_reserve r
+			WHERE r.kind = $1 AND r.period_end <= $2
+				AND (r.end_time IS NULL OR (` + computeEnclaveAwaitingRenewalSql + `
+					AND EXISTS (
+						SELECT 1 FROM compute_lot credit
+						WHERE credit.network_id = r.network_id AND credit.create_time >= r.period_end
+							AND credit.remaining_nano_usd > 0 AND credit.reversed_time IS NULL
+					)
+				))`
 		args := []any{int16(ComputeReserveKindEnclaveMonth), before.UTC(), limit}
 		if after != nil && after.PeriodEnd != nil {
 			sql += ` AND (period_end, reserve_id) > ($4, $5)`

@@ -280,8 +280,22 @@ func ComputeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *m
 			return err
 		}
 		reserve, err := model.ComputeEnclaveReserveOpenInTx(env, ctx, tx, networkId, enclaveId, true)
-		if err != nil || reserve == nil {
+		if err != nil {
 			return err
+		}
+		if reserve == nil {
+			// A release during the unfunded gap cancels the retry without refunding anything twice.
+			waiting, err := model.ComputeEnclaveAwaitingRenewalInTx(ctx, tx, networkId, enclaveId)
+			if err != nil || waiting == nil {
+				return err
+			}
+			return model.ComputeEnclaveReserveRenewSetInTx(env, ctx, tx, waiting.ReserveId, false)
+		}
+		if reserve.Renew {
+			if err := model.ComputeEnclaveReserveRenewSetInTx(env, ctx, tx, reserve.ReserveId, false); err != nil {
+				return err
+			}
+			reserve.Renew = false
 		}
 		returned, pending, err := computeEnclaveReserveEndInTx(env, ctx, tx, reserve, now)
 		if err != nil {
@@ -550,26 +564,37 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 		if err := model.ComputeFenceInTx(env, ctx, tx, reserve.NetworkId); err != nil {
 			return err
 		}
-		open, err := model.ComputeEnclaveReserveOpenInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId, true)
-		if err != nil || open == nil || open.ReserveId != reserve.ReserveId || open.PeriodEnd == nil || open.PeriodEnd.After(now) {
+		var current *model.ComputeReserve
+		var err error
+		if reserve.EndTime == nil {
+			current, err = model.ComputeEnclaveReserveOpenInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId, true)
+		} else {
+			current, err = model.ComputeEnclaveAwaitingRenewalInTx(ctx, tx, reserve.NetworkId, *reserve.EnclaveId)
+		}
+		if err != nil || current == nil || current.ReserveId != reserve.ReserveId || current.PeriodEnd == nil || current.PeriodEnd.After(now) {
 			return err
 		}
-		returned, _, err := computeEnclaveReserveEndInTx(env, ctx, tx, open, *open.PeriodEnd)
+		if current.EndTime == nil {
+			returned, _, err := computeEnclaveReserveEndInTx(env, ctx, tx, current, *current.PeriodEnd)
+			if err != nil {
+				return err
+			}
+			step.ended = true
+			step.returnedNanoUsd = returned
+		}
+		if !current.Renew {
+			return nil
+		}
+		facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, current.NetworkId, *current.EnclaveId)
 		if err != nil {
 			return err
 		}
-		step.ended = true
-		step.returnedNanoUsd = returned
-		if !open.Renew {
-			return nil
+		if !computeEnclaveReserveStands(facts) {
+			return model.ComputeEnclaveReserveRenewSetInTx(env, ctx, tx, current.ReserveId, false)
 		}
-		facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, open.NetworkId, *open.EnclaveId)
-		if err != nil || !computeEnclaveReserveStands(facts) {
-			return err
-		}
-		// Account for intervals since the boundary unless this pass is a full month late.
-		at := *open.PeriodEnd
-		if !at.After(now.Add(-settings.MonthReserveTime)) {
+		// Retry from the top-up's interval. The gap has already drawn from the ordinary balance.
+		at := *current.PeriodEnd
+		if reserve.EndTime != nil || !at.After(now.Add(-settings.MonthReserveTime)) {
 			at = now
 		}
 		start, end := computeEnclaveReservePeriod(settings, at, nil)
@@ -579,7 +604,7 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 		}
 		answer := &ComputeEnclaveReserveAnswer{NeedNanoUsd: amount}
 		request := &ComputeEnclaveReserveRequest{
-			NetworkId: open.NetworkId, EnclaveId: *open.EnclaveId, PricePerHourNanoUsd: facts.PricePerHourNanoUsd,
+			NetworkId: current.NetworkId, EnclaveId: *current.EnclaveId, PricePerHourNanoUsd: facts.PricePerHourNanoUsd,
 			Source: model.ComputeReserveSourceBalanceRenewal, Renew: true,
 		}
 		if err := computeEnclaveReserveFundInTx(env, ctx, tx, settings, request, start, end, now, answer); err != nil {
@@ -591,7 +616,7 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 	if err != nil {
 		return nil, err
 	}
-	if step.ended {
+	if step.ended || step.renewed {
 		computeProjectionRefresh(env, ctx, settings, reserve.NetworkId, now, step.renewed)
 		computeStateReview(env, ctx, settings, reserve.NetworkId)
 	}
