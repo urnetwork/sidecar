@@ -22,10 +22,10 @@
 //   - FS-15: a member device's and an agent's wrapped rotations race for generation 2 as two actors, so the
 //     explorer's seeds choose who runs at each of the client's and the engine's barriers, and the row's unknown rule
 //     loses each write's answer in turn: one gen/2 in every order, both rotators and the other member device
-//     converging on it. The removal with every member device offline, the kills around a REMOVE rotation's wrap and
-//     gen/ writes and the stale tip are clauses; the lost and killed claims are gkmschedule's T2 test alone
-//     (rows_v0_test.go), since a rerun losing one write's answer under the unknown rule does not reach the write the
-//     dry run counted there.
+//     converging on it. The removal with every member device offline and the stale tip are clauses. The kills around
+//     a REMOVE rotation's wrap and gen/ writes and the lost and killed claims restart gkm's engine, and a rerun that
+//     loses one write's answer under the unknown rule then does not always reach the write the dry run counted there
+//     ("never fired" in two of six runs), so they are gkmschedule's T2 tests alone (rows_v0_test.go).
 //   - FS-18: a covered agent's Suspend and what its keys reach after it.
 //   - FS-20: a rotation claimed and its rotator gone, then every member device lost: code-only recovery from the
 //     member's RecoveryWraps and the ladder, and the REMOVE rotation past the lost devices the first new generation;
@@ -69,12 +69,11 @@ var (
 	Fs104       = Register("FS-104", "", []Tier{TierT2}, Twin(Fs104DeliveryAuthority, Fs104HonestLateDeliveries))
 	Fs105       = Register("FS-105", "", []Tier{TierT2}, Twin(Fs105LongAdvertisement, Fs105CopiedAgentKeychain))
 
-	Fs15RemovalOfflineClause     = RegisterClause("FS-15", "", "removal offline", Fs15RemovalOffline)
-	Fs15KillsBetweenWritesClause = RegisterClause("FS-15", "", "kills between writes", Fs15KillsBetweenWrites)
-	Fs15StaleTipClause           = RegisterClause("FS-15", "", "stale tip", Fs15StaleTip)
-	Fs20Kf1KillsClause           = RegisterClause("FS-20", "", "kf1 kills", Fs20Kf1Kills)
-	Fs24RotationGroupHintClause  = RegisterClause("FS-24", "", "rotation group hint", Fs24RotationGroupHint)
-	Fs104TrailingClockClause     = RegisterClause("FS-104", "", "trailing clock", Fs104TrailingClock)
+	Fs15RemovalOfflineClause    = RegisterClause("FS-15", "", "removal offline", Fs15RemovalOffline)
+	Fs15StaleTipClause          = RegisterClause("FS-15", "", "stale tip", Fs15StaleTip)
+	Fs20Kf1KillsClause          = RegisterClause("FS-20", "", "kf1 kills", Fs20Kf1Kills)
+	Fs24RotationGroupHintClause = RegisterClause("FS-24", "", "rotation group hint", Fs24RotationGroupHint)
+	Fs104TrailingClockClause    = RegisterClause("FS-104", "", "trailing clock", Fs104TrailingClock)
 )
 
 // A failure the gkm world raised inside a step.
@@ -329,9 +328,6 @@ func Fs15RotationRace(net *Net) *Schedule {
 
 // FS-15's removal on v0: see gkmschedule's FsKeysScheduleV0RemovalWithEveryDeviceOffline.
 var Fs15RemovalOffline = fsKeysWholeV0("FS-15 removal offline", "", "keys", gkmschedule.FsKeysScheduleV0RemovalWithEveryDeviceOffline)
-
-// FS-15's kills around a REMOVE rotation's writes on v0: see gkmschedule's FsKeysScheduleV0KillsBetweenWrites.
-var Fs15KillsBetweenWrites = fsKeysWholeV0("FS-15 kills between writes", "", "keys", gkmschedule.FsKeysScheduleV0KillsBetweenWrites)
 
 // FS-15's stale tip on v0: see gkmschedule's FsKeysScheduleV0StaleTipClaimRefused.
 var Fs15StaleTip = fsKeysWholeV0("FS-15 stale tip", "", "keys", gkmschedule.FsKeysScheduleV0StaleTipClaimRefused)

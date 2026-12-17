@@ -250,7 +250,7 @@ func TestGateM2ItemsSayWhatTheExitShows(t *testing.T) {
 		}
 	}
 	for _, want := range [][]string{
-		{"FS-15", "TestFs15", "TestFs15RemovalOffline", "TestFs15KillsBetweenWrites", "TestFs15StaleTip"},
+		{"FS-15", "TestFs15", "TestFs15RemovalOffline", "TestFs15StaleTip"},
 		{"FS-20", "TestFs20", "TestFs20Kf1Kills"},
 		{"FS-24", "TestFs24", "TestFs24RotationGroupHint"},
 		{"FS-104", "TestFs104", "TestFs104TrailingClock"},

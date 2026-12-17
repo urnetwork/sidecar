@@ -17,10 +17,6 @@ func TestFs15RemovalOffline(t *testing.T) {
 	RunRegisteredClause(t, "FS-15", "removal offline", nil)
 }
 
-func TestFs15KillsBetweenWrites(t *testing.T) {
-	RunRegisteredClause(t, "FS-15", "kills between writes", nil)
-}
-
 func TestFs15StaleTip(t *testing.T) {
 	RunRegisteredClause(t, "FS-15", "stale tip", nil)
 }
