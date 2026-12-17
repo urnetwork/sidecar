@@ -74,14 +74,21 @@ type EnclaveLaunchHost interface {
 	Lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error)
 }
 
+// A provider host may also supply the already configured lifecycle for
+// this member's device. Stop and removal never use an unverified address.
+type EnclaveLifecycleHost interface {
+	DeviceLifecycle() *EnclaveLifecycle
+}
+
 // A sponsor device's review and approval path. Its dependencies are immutable.
 type EnclaveLauncher struct {
-	device *Sidecar
-	store  *EnclaveSettingsStore
-	state  func() (*ConfigState, error)
-	check  func(context.Context, string) (*ComputeDisclosureVerdict, error)
-	seal   func(context.Context, *protocol.CanonicalAction, *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
-	host   EnclaveLaunchHost
+	device    *Sidecar
+	store     *EnclaveSettingsStore
+	state     func() (*ConfigState, error)
+	check     func(context.Context, string) (*ComputeDisclosureVerdict, error)
+	seal      func(context.Context, *protocol.CanonicalAction, *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
+	host      EnclaveLaunchHost
+	lifecycle *EnclaveLifecycle
 }
 
 var (
@@ -115,10 +122,24 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		device: self, store: store, state: self.verifiedConfigState, check: check.Check,
 		seal: self.SealActionDetail5, host: host,
 	}
+	if controls, ok := host.(EnclaveLifecycleHost); ok {
+		lifecycle := controls.DeviceLifecycle()
+		if lifecycle == nil || lifecycle.Sidecar != self || lifecycle.Store != store || lifecycle.Keeper == nil || lifecycle.Keeper.Store != store {
+			return nil, ErrEnclaveSettingsUnavailable
+		}
+		launch.lifecycle = lifecycle
+	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
 	if client.launch != nil {
 		return nil, errors.New("the enclave launch host is already installed")
+	}
+	var unregisterRemoval func()
+	if launch.lifecycle.removalAvailable() {
+		unregisterRemoval, err = launch.lifecycle.RegisterRemoval()
+		if err != nil {
+			return nil, err
+		}
 	}
 	unregister := self.RegisterEffectLookup(SidecarActionEnclaveCreate, host.Lookup)
 	client.launch = launch
@@ -128,6 +149,9 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if client.launch == launch {
 			client.launch = nil
 			unregister()
+			if unregisterRemoval != nil {
+				unregisterRemoval()
+			}
 		}
 	}, nil
 }
@@ -144,6 +168,18 @@ func (self *Sidecar) EnclaveLauncher() (*EnclaveLauncher, error) {
 		return nil, &EnclaveNoProviderError{Gates: slices.Clone(enclaveProviderGates)}
 	}
 	return client.launch, nil
+}
+
+// The running member device's controls, registered alongside reconciliation.
+func (self *Sidecar) EnclaveLifecycle() (*EnclaveLifecycle, error) {
+	launch, err := self.EnclaveLauncher()
+	if err != nil {
+		return nil, err
+	}
+	if launch.lifecycle == nil {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	return launch.lifecycle, nil
 }
 
 // A nonempty word safe to carry into a terminal confirmation.
