@@ -331,6 +331,18 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread and feedback_attachment, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds",
 	},
 	{
+		// Keep unconfirmed object removals in support-1 until the bucket confirms absence. QD-1968.
+		question: "sup-m13-07-attachment-cleanup",
+		block:    "feedback_thread and feedback_attachment, the attachments",
+		list:     "feedback_thread, feedback_attachment and feedback_blob_cleanup, the attachments",
+	},
+	{
+		// A coalesced report keeps its own retry key for seven days. QD-1970.
+		question: "sup-m13-07-coalesced-report-retry",
+		block:    "feedback_thread, feedback_attachment and feedback_blob_cleanup, the attachments",
+		list:     "feedback_thread, feedback_attachment, feedback_coalesced_ref and feedback_blob_cleanup, the attachments",
+	},
+	{
 		// support-3's store: the counter's Redis family and its salt, each for 24 hours (QD-1690); SUP-M13-07
 		question: "simplify-plan-feedback-service-home", // QD-1690
 		block:    "store: a rate counter per salted bucket of source addresses",
