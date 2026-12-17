@@ -225,8 +225,10 @@ func TestFieldOutsideKindRefused(t *testing.T) {
 		fields := message.Descriptor().Fields()
 		for i := 0; i < fields.Len(); i += 1 {
 			field := fields.Get(i)
-			// a publish's version-6 fields are its row's, at the version the builder picks for them (TestTlsSignIn*)
-			if row.allows(field.Number(), row.Versions[0]) || slices.Contains(row.Version6, field.Number()) {
+			// a publish's version-6 and version-7 fields are its row's, at the version the builder picks for them
+			// (TestTlsSignIn*, TestTlsRefile*)
+			if row.allows(field.Number(), row.Versions[0]) || slices.Contains(row.Version6, field.Number()) ||
+				slices.Contains(row.Version7, field.Number()) {
 				continue
 			}
 			widened := proto.Clone(action).(*protocol.CanonicalAction)
@@ -735,7 +737,7 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 		}
 	}
 	for _, row := range canonicalActionKindRows {
-		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Server, row.TemplateRequired) {
+		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Server, row.TemplateRequired) {
 			if fields.ByNumber(number) == nil {
 				t.Errorf("kind %d names field %d, which CanonicalAction lacks", row.Kind, number)
 			}
@@ -771,8 +773,14 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 			(0 < len(row.Version6) && row.Kind != SidecarActionPublish) {
 			t.Errorf("kind %d has version-6 fields %v and versions %v", row.Kind, row.Version6, row.Versions)
 		}
+		// version 7 is a publish re-file's alone, which takes it only with its fields (QD-1867)
+		if (0 < len(row.Version7)) != slices.Contains(row.Versions, canonicalActionVersionTlsRefile) ||
+			(0 < len(row.Version7) && row.Kind != SidecarActionPublish) {
+			t.Errorf("kind %d has version-7 fields %v and versions %v", row.Kind, row.Version7, row.Versions)
+		}
 		for _, number := range slices.Concat(row.Server, row.TemplateRequired) {
-			if !row.allows(number, row.Versions[0]) && !slices.Contains(row.Version2, number) && !slices.Contains(row.Version6, number) {
+			if !row.allows(number, row.Versions[0]) && !slices.Contains(row.Version2, number) && !slices.Contains(row.Version6, number) &&
+				!slices.Contains(row.Version7, number) {
 				t.Errorf("kind %d lets a server see, or has a template fill, field %d, which it never fills", row.Kind, number)
 			}
 		}
