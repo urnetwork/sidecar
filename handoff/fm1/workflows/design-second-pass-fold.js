@@ -10,34 +10,52 @@ const schema = {type: 'object', properties: {
   status: {type: 'string', enum: ['folded', 'blocked', 'partial']},
   commit: {type: 'string'}, evidence: {type: 'string'}, outstanding: {type: 'array', items: {type: 'string'}},
 }, required: ['status', 'commit', 'evidence', 'outstanding']}
-const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Consult DESIGN-SECOND-PASS.md's instructions. Resume existing commits. Respect designer numbering, owner wording and document sources. Preserve unrelated edits. Check all changed links, anchors and document readers in both profiles, plus tagged rules. Correct drift at its source and rerun. Preserve the checks in the track notes. Use the direct design-fold landing path with track-sync and track-land --merge before reporting a fold. Return folded only after verifying ancestry and completeness.`
+const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Resolve incoming updates by merge. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked.`
+
+// Require a real outcome at each boundary. Never advance on an empty agent response.
+async function complete(phaseName, label, prompt) {
+  let correction = ''
+  while (true) {
+    const reply = await agent(prompt + correction, {
+      label, phase: phaseName, schema, model: args.model ?? 'opus', effort: args.effort ?? 'xhigh',
+    })
+    if (reply?.status === 'folded' && reply.commit?.trim() && reply.evidence?.trim() &&
+        reply.outstanding?.length === 0) return {ok: true, report: reply}
+    const next = '\nResume from this result. Reconcile actual commits and address every gap. ' + JSON.stringify(reply)
+    if (reply?.status === 'blocked' || next === correction) return {ok: false, report: reply}
+    correction = next
+  }
+}
 
 phase('Fold')
 for (let n = 20; n <= 27; n++) {
   const track = n === 20 ? 'design-fold-c1' : 'design-fold-c' + n
-  const task = `Objective
-Fold entry ${n} completely on ${track}. First check whether its one-line receipt already names a commit on sidecar and verify that work. Check existing branches and queue before touching the track.
+  const parent = results.at(-1)?.report.commit ?? 'the landed entry 19'
+  const step = await complete('Fold', 'entry ' + n, `Objective
+Prepare entry ${n} on ${track} after ${parent}. Read its current one-line receipt, track branch and receiving history first. Reuse completed changes.
 
 Deliverables
-Apply each numbered change, including the new material, in the specified design documents. Update INTEGRATION.md section 10 with its tests. Commit the entry as its own change. In a separate commit mark the table row folded and replace the body with the line naming the first commit.
+Apply the numbered changes to the governing documents, update INTEGRATION.md section 10, commit the change, then record the folded row and one-line receipt naming that commit in a separate commit.
 
 Acceptance
-${common}`
-  let previous = ''
-  while (true) {
-    const report = await agent(task + previous, {label: 'entry ' + n, phase: 'Fold', schema, model: 'opus', effort: 'xhigh'})
-    results.push({entry: n, report})
-    if (report?.status === 'folded' && report.commit && report.evidence && !report.outstanding.length) break
-    const correction = '\nResume the saved work and address the remaining issues. ' + JSON.stringify(report)
-    if (report?.status === 'blocked' || previous === correction) return {results, resumeAt: n}
-    previous = correction
-  }
+Check the receipt, links, affected definitions and parent ancestry on the track. Return the prepared head. The combined candidate receives the native and tagged checks and the single landing. Keep this intermediate branch local. ${common}`)
+  results.push({entry: n, report: step.report})
+  if (!step.ok) return {results, resumeAt: n}
 }
+const heads = results.map(row => row.report.commit).join(', ')
+
 phase('Reconcile')
-const missed = await agent(`Reconcile pre-freeze omissions in design-fold-missed. Check DESIGN-AMENDMENTS.md, RESOLUTIONS.md and later-pending.md against the landed entries. Integrate outstanding pre-freeze decisions in the governing documents and leave receipt lines. Coordinate with lanes 57–61, which own entries 28–30 and audit rows. ${common}`,
-  {label: 'pre-freeze decisions', phase: 'Reconcile', schema, model: 'opus', effort: 'xhigh'})
-if (!missed || missed.status !== 'folded' || missed.outstanding.length) return {results, missed}
+const reconciliation = await complete('Reconcile', 'pre-freeze decisions', `Objective
+Finish the cumulative design-fold-missed candidate after these ordered heads: ${heads}. Reconcile DESIGN-AMENDMENTS.md, RESOLUTIONS.md and later-pending.md against the folded entries. Lanes 57–61 own entries 28–30 and the audit follow-ups.
+
+Deliverables
+Integrate pre-freeze omissions into the governing sources. Retain separate receipt commits. Sync with the current receiving sidecar. Verify all 27 receipt ancestors, the ordered heads and links, and compare all regenerated outputs.
+
+Acceptance
+Run all affected builds, vets, document readers and tagged checks on the cumulative tree in both profiles. Record the commands and results. Diagnose deviations, correct failures, retest and document independent baseline failures. Use ${root}/.stack/tools/track-land --merge design-fold-missed once the candidate qualifies. Check every head on sidecar and report the exact reconciliation revision. ${common}`)
+const missed = reconciliation.report
+if (!reconciliation.ok) return {results, missed, resumeAt: 'Reconcile'}
+
 phase('Verify')
-const verification = await agent(`Independently check entries 1–27 and pre-freeze reconciliation against actual sidecar commits, ledger and reader evidence. Record ${fm}/done design-second-pass-fold-run landed with summary and repo@commit evidence only after this scope is complete. Lanes 57–61 follow. ${common}`,
-  {label: 'fold receipts', phase: 'Verify', schema, model: 'opus', effort: 'xhigh'})
-return {results, missed, verification}
+const audit = await complete('Verify', 'fold receipts', `Independently verify all 27 receipts, ledger coverage and reader evidence. Confirm these nine ordered revisions with git merge-base --is-ancestor on the receiving sidecar branch: ${heads}, ${missed.commit}. Reconcile the reported results with the actual logs at ${missed.evidence}. Correct discrepancies through the appropriate worktree, retest and verify before proceeding. Record ${fm}/done design-second-pass-fold-run landed with a summary and all repo@commit references only on success, then use board-progress --verify design-second-pass-fold-run. ${common}`)
+return {results, missed, verification: audit.report, ...(audit.ok ? {} : {resumeAt: 'Verify'})}

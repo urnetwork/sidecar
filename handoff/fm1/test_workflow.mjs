@@ -93,3 +93,95 @@ test('one stalled track cannot hide a newly released sibling', async () => {
   assert.equal(result.stalled.length, 1)
   assert.equal(result.stalled[0].track, 'child')
 })
+
+test('a quiet queue stays available for later work until the board is finished', async () => {
+  const empty = {tracks: [], next: 43, error: '', complete: false}
+  const {result} = await run('fm1-batch-lander.js', {}, [
+    ...Array(41).fill(empty), {...empty, tracks: ['child']}, {landed: ['child']},
+    {missing: [], evidence: 'child in batch 43'}, {...empty, next: 44, complete: true},
+  ])
+  assert.equal(result.batches.length, 1)
+  assert.equal(result.batches[0].batch, 'land-batch-43')
+})
+
+const fold = 'design-second-pass-fold.js'
+function checkedFold(index) {
+  return {status: 'folded', commit: 'sidecar@' + String(index).repeat(4), evidence: 'checked ' + index, outstanding: []}
+}
+
+test('the ordered fold hands one complete candidate to independent verification', async () => {
+  const heads = Array.from({length: 8}, (_, i) => checkedFold(i + 20))
+  const missed = checkedFold(28)
+  const {result, calls} = await run(fold, {}, [...heads, missed, missed])
+  assert.equal(result.verification.commit, missed.commit)
+  for (const [i, head] of heads.entries()) {
+    assert.doesNotMatch(calls[i].prompt, /track-land/)
+    assert.ok(calls[8].prompt.includes(head.commit))
+    assert.ok(calls[9].prompt.includes(head.commit))
+  }
+  assert.ok(calls[9].prompt.includes(missed.commit))
+  assert.match(calls[8].prompt, /track-land --merge design-fold-missed/)
+})
+
+test('a missing receipt cannot unlock the following design lanes', async () => {
+  const bad = {...checkedFold(20), commit: ''}
+  const {result} = await run(fold, {}, [bad, bad])
+  assert.equal(result.resumeAt, 20)
+  assert.equal(result.verification, undefined)
+})
+
+test('reconciliation resumes from its own failed evidence', async () => {
+  const heads = Array.from({length: 8}, (_, i) => checkedFold(i + 20))
+  const missed = checkedFold(28)
+  const gap = {...missed, status: 'partial', outstanding: ['anchor drift']}
+  const {result, calls} = await run(fold, {}, [...heads, gap, missed, missed])
+  assert.equal(result.verification.commit, missed.commit)
+  assert.match(calls[9].prompt, /anchor drift/)
+  assert.equal(calls[9].phase, 'Reconcile')
+})
+
+const lander = 'fm1-batch-lander.js'
+const claimed = {tracks: ['child'], next: 44, error: '', complete: false}
+const finished = {...claimed, tracks: [], next: 45, complete: true}
+const integrated = {landed: ['child']}
+const audited = {missing: [], evidence: 'child in batch 44'}
+
+test('a lost claim reply reloads the outstanding claim before delivery', async () => {
+  const {calls, result} = await run(lander, {}, [null, claimed, integrated, audited, finished])
+  assert.deepEqual(calls.map(c => c.phase), ['Claim', 'Claim', 'Batch', 'Verify', 'Claim'])
+  assert.equal(result.batches[0].batch, 'land-batch-44')
+  assert.notEqual(calls[0].label, calls[1].label)
+})
+
+test('recoverable claim errors do not lose a batch, persistent errors surface', async () => {
+  const failed = {...finished, complete: false, error: 'queue temporarily unavailable'}
+  const {result} = await run(lander, {}, [failed, claimed, integrated, audited, finished])
+  assert.equal(result.batches.length, 1)
+  const stopped = await run(lander, {recoveries: 1}, [failed, failed])
+  assert.equal(stopped.result.interrupted, true)
+  assert.equal(stopped.result.error, failed.error)
+})
+
+test('missing audit responses only retry the read-only verification', async () => {
+  const {calls, result} = await run(lander, {}, [
+    claimed, integrated, null, {missing: [], evidence: ' '}, audited, finished,
+  ])
+  assert.deepEqual(calls.map(c => c.phase), ['Claim', 'Batch', 'Verify', 'Verify', 'Verify', 'Claim'])
+  assert.equal(result.batches[0].evidence, audited.evidence)
+})
+
+test('a lost audit keeps the original members and cannot authorize another delivery', async () => {
+  const {calls, result} = await run(lander, {recoveries: 1}, [claimed, integrated, null, null])
+  assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
+  assert.equal(result.interrupted, true)
+  assert.equal(result.batch, 'land-batch-44')
+  assert.deepEqual(result.members, ['child'])
+})
+
+test('a malformed claim is read again before a batch number or member is used', async () => {
+  const {calls, result} = await run(lander, {}, [
+    {...claimed, next: undefined}, {...claimed, tracks: ['']}, claimed, integrated, audited, finished,
+  ])
+  assert.equal(result.batches[0].batch, 'land-batch-44')
+  assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
+})
