@@ -933,37 +933,14 @@ func ComputeMonthlyGrant(env operator.Env, ctx context.Context, settings *model.
 	if request.AmountNanoUsd != 0 {
 		amount = min(amount, request.AmountNanoUsd)
 	}
-	// ComputeCreditLot reviews the account's state at once
-	answer, err := ComputeCreditLot(env, ctx, settings, &ComputeCreditRequest{
+	if !recordPeriod {
+		period = nil
+	}
+	answer, err := computeCreditLotWithPeriod(env, ctx, settings, &ComputeCreditRequest{
 		NetworkId: request.NetworkId, Kind: model.ComputeLotKindSubscription, Market: model.ComputeMarketStripe,
 		MarketRef: request.PaymentIntentId, AmountNanoUsd: amount, PayerHash: request.PayerHash,
-	})
-	if err != nil || !recordPeriod {
-		return answer, grant, err
-	}
-	clock, err := env.Clock()
-	if err != nil {
-		return nil, nil, err
-	}
-	db, err := env.Db()
-	if err != nil {
-		return nil, nil, err
-	}
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		monthly, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
-		if err != nil {
-			return err
-		}
-		if monthly != nil && monthly.Enabled && (monthly.StripeSubscriptionId == nil || *monthly.StripeSubscriptionId != request.SubscriptionId) {
-			// another plan renews: a store's, which its checkout's completion cancels this beside, or another Stripe one
-			return nil
-		}
-		return computeTierChangeInTx(env, ctx, tx, settings, period, clock.Now())
-	}, operator.DbIsolationReadCommitted)
-	if err != nil {
-		return nil, nil, err
-	}
-	return answer, grant, nil
+	}, period)
+	return answer, grant, err
 }
 
 // Turns the plan of a Stripe subscription off (the webhook's customer.subscription.deleted): whoever cancelled it, it
