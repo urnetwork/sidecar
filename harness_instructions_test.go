@@ -781,3 +781,24 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 		t.Fatalf("a new run without standing instructions wrote %d sections", len(fresh))
 	}
 }
+
+// A date follows only the standing text. Another save of the same text
+// cannot turn an old instruction into a fresh edit on a different device.
+func TestHarnessStandingInstructionsDate(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	stamp := time.Date(2026, 7, 20, 18, 15, 0, 0, time.UTC)
+	limit := harnessInstructionsMaxByteCount(world.settings)
+	for i, before := range []string{"", "Summarize first."} {
+		change, err := harnessInstructionsChange(limit, world.vaultId, before, "Summarize first.")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, harnessInstructionsAt(change, stamp.Add(time.Duration(i)*time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+		view, err := readHarnessInstructions(t.Context(), world.storeOf(t, world.laptop), limit)
+		if err != nil || view.Text != "Summarize first." || !view.ChangedAt.Equal(stamp) {
+			t.Fatalf("dated view %+v: %v", view, err)
+		}
+	}
+}
