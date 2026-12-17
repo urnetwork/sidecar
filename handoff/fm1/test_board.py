@@ -97,6 +97,34 @@ class BoardTest(unittest.TestCase):
         git("merge", "-q", "--ff-only", rev)
         self.assertEqual(snapshot.verify("child"), "landed")
 
+    def test_batch_manifest_checks_every_revision(self):
+        """Older batches list multiple repo heads in one receipt field."""
+        repo = self.root / "example"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "sidecar", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@unit.example", "commit", "-qm",
+                        "receipt", "--allow-empty"], check=True)
+        rev = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        ref = "example@" + rev
+        record(self.status, "child", "landed", "batch", ref + " " + ref)
+        self.assertEqual(board(self.root).verify("child"), "landed")
+        record(self.status, "move", "landed", "batch", ref + " other@1234567")
+        result = board(self.root).audit()
+        self.assertEqual(result["ancestry"], ["child"])
+        self.assertEqual(result["notes"], ["head"])
+        self.assertIn("other@1234567", result["errors"]["move"])
+
+    def test_blank_or_unrecorded_revision(self):
+        """Distinguish a non-code outcome from a malformed revision."""
+        record(self.status, "child", "landed", "stack change")
+        record(self.status, "move", "landed", "no proof", "   ")
+        result = board(self.root).audit()
+        self.assertEqual(result["notes"], ["head", "child"])
+        self.assertIn("move", result["errors"])
+        with self.assertRaisesRegex(ValueError, "missing evidence"):
+            board(self.root).verify("child")
+
     def test_corrupt_status_is_not_new_work(self):
         """Surface damaged evidence rather than dispatch a duplicate writer."""
         (self.status / "child.json").write_text("{")

@@ -77,3 +77,19 @@ test('a missed batch response is reconciled before claiming more', async () => {
   assert.equal(result.batches[0].batch, 'land-batch-43')
   assert.equal(calls[3].phase, 'Batch')
 })
+
+test('a stale positive receipt is reconciled before repeating the work', async () => {
+  const {result} = await run(lane, args, [ready, report, receipt, ready, report, receipt, ready])
+  assert.equal(result.stalled[0].track, 'child')
+  assert.equal(result.waiting[0].tracks[0], 'child')
+})
+
+test('one stalled track cannot hide a newly released sibling', async () => {
+  const sibling = {...item, tracks: ['released']}
+  const {calls, result} = await run(lane, args, [
+    ready, report, missing, report, missing, {...ready, items: [item, sibling]}, report, receipt, ready,
+  ])
+  assert.ok(calls.some(call => call.prompt.includes('--verify released')))
+  assert.equal(result.stalled.length, 1)
+  assert.equal(result.stalled[0].track, 'child')
+})

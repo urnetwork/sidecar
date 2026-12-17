@@ -7,6 +7,7 @@ Run from the canonical sidecar checkout.
 ```sh
 F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --bar
+"$F/board-progress" --audit
 "$F/board-progress" --ready
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
@@ -14,7 +15,7 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --bar --watch 60
 ```
 
-Each unique track counts once. Only landed and verified records advance the bar. Deferred, blocked, waiting, queued and claimed tracks remain outstanding. Report administrative closures separately from delivered features. A missing receipt is new work. A damaged receipt needs repair before assignment.
+Each unique track counts once. Only landed and verified records advance the bar. Deferred, blocked, waiting, queued and claimed tracks remain outstanding. The audit checks every recorded revision against its receiving branch, including older batch receipts. It lists non-code outcomes separately for review. Read the status and check the supporting evidence for each of these. A failed revision check or a malformed receipt needs investigation. Report administrative closures separately from delivered features. A missing receipt is new work. A damaged receipt needs repair before assignment.
 
 ## Continuous execution
 
@@ -29,9 +30,10 @@ Without Workflow, give the same objectives and acceptance checks to local worker
 ```sh
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
+python3 -I handoff/fm1/test_item.py
 node --test handoff/fm1/test_workflow.mjs
 ```
 
 Tests use isolated boards, a local Git fixture and deterministic Workflow responses. Live builds and the five tip shards remain separate acceptance checks.
 
-To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane-v2.js entry point from workflows/fm1-lane-v2.js. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
+To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane-v2.js entry point from workflows/fm1-lane-v2.js. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
