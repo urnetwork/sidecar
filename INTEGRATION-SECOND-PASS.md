@@ -573,36 +573,36 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [TIER-1](DESIGN-SECOND-PASS.md#tier-1) | With no plan, an action the balance can't cover opens the tier sheet | **P0** | M12a | stack (FakeStores, FakeInferenceProvider, FakeEnclaveProvider) |
-| [TIER-2](DESIGN-SECOND-PASS.md#tier-2) | On a plan, the sheet offers the next one, prorated where it was bought | **P0** | M12a | stack (FakeStores) |
-| [TIER-3](DESIGN-SECOND-PASS.md#tier-3) | At Ultra, credits where the device can buy them, and the renewal date where it can't | **P0** | M12a | stack (FakeStores) |
-| [TIER-4](DESIGN-SECOND-PASS.md#tier-4) | Only what the balance can't cover opens a sheet | P1 | M12a | stack (FakeInferenceProvider) |
-| [TIER-5](DESIGN-SECOND-PASS.md#tier-5) | Credits in $5 steps, at one price, by card | **P0** | M12a | stack (FakeStores); live (Stripe test mode) |
-| [TIER-6](DESIGN-SECOND-PASS.md#tier-6) | Credits by crypto: one invoice, credited once | **P0** | M12a | stack (a fake crypto rail) |
-| [TIER-7](DESIGN-SECOND-PASS.md#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | **P0** | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
-| [TIER-8](DESIGN-SECOND-PASS.md#tier-8) | Every plan includes Pro, and no one pays for Pro twice | **P0** | M12a | stack (FakeStores) |
-| [TIER-9](DESIGN-SECOND-PASS.md#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | **P0** | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
-| [TIER-10](DESIGN-SECOND-PASS.md#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | **P0** | M14 | stack (FakeEnclaveProvider, a test clock) |
-| [TIER-11](DESIGN-SECOND-PASS.md#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | **P0** | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
-| [TIER-12](DESIGN-SECOND-PASS.md#tier-12) | The mail and search indexer runs on the smallest enclave | **P0** | M14 | stack (FakeEnclaveProvider, the MX world) |
-| [TIER-13](DESIGN-SECOND-PASS.md#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
-| [TIER-14](DESIGN-SECOND-PASS.md#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
-| [TIER-15](DESIGN-SECOND-PASS.md#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
-| [TIER-16](DESIGN-SECOND-PASS.md#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | **P0** | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
-| [TIER-17](DESIGN-SECOND-PASS.md#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
-| [TIER-18](DESIGN-SECOND-PASS.md#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
-| [TIER-19](DESIGN-SECOND-PASS.md#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | **P0** | M12a | stack (a test clock) |
-| [TIER-20](DESIGN-SECOND-PASS.md#tier-20) | The price list follows providers' prices, and each plan says what it includes | P1 | M12a | stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) |
-| [TIER-21](DESIGN-SECOND-PASS.md#tier-21) | Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | **P0** | M12a | stack (a test clock) |
-| [TIER-22](DESIGN-SECOND-PASS.md#tier-22) | Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | stack (the fake DNS host, Pebble, the MX world) |
-| [TIER-23](DESIGN-SECOND-PASS.md#tier-23) | A hosted store reserves its retention: held bytes at the storage price for 30 days | **P0** | M12a | stack (a test clock) |
-| [TIER-24](DESIGN-SECOND-PASS.md#tier-24) | The reserve follows the held bytes, hour by hour | **P0** | M12a | stack (a test clock) |
-| [TIER-25](DESIGN-SECOND-PASS.md#tier-25) | Delete, then run out: the retention is already paid | **P0** | M12a | stack (a test clock) |
-| [TIER-26](DESIGN-SECOND-PASS.md#tier-26) | Retained bytes release the reserve as they expire | P1 | M12a | stack (a test clock) |
-| [TIER-27](DESIGN-SECOND-PASS.md#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | **P0** | M12a | stack (FakeStores, a test clock) |
-| [TIER-28](DESIGN-SECOND-PASS.md#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
-| [TIER-29](DESIGN-SECOND-PASS.md#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
-| [TIER-30](DESIGN-SECOND-PASS.md#tier-30) | Credits last a year from the last credit added, and reserves are kept | **P0** | M12a | stack (FakeStores, a fake crypto rail, a test clock) |
+| [TIER-1](INTEGRATION.md#tier-1) | With no plan, an action the balance can't cover opens the tier sheet | **P0** | M12a | stack (FakeStores, FakeInferenceProvider, FakeEnclaveProvider) |
+| [TIER-2](INTEGRATION.md#tier-2) | On a plan, the sheet offers the next one, prorated where it was bought | **P0** | M12a | stack (FakeStores) |
+| [TIER-3](INTEGRATION.md#tier-3) | At Ultra, credits where the device can buy them, and the renewal date where it can't | **P0** | M12a | stack (FakeStores) |
+| [TIER-4](INTEGRATION.md#tier-4) | Only what the balance can't cover opens a sheet | P1 | M12a | stack (FakeInferenceProvider) |
+| [TIER-5](INTEGRATION.md#tier-5) | Credits in $5 steps, at one price, by card | **P0** | M12a | stack (FakeStores); live (Stripe test mode) |
+| [TIER-6](INTEGRATION.md#tier-6) | Credits by crypto: one invoice, credited once | **P0** | M12a | stack (a fake crypto rail) |
+| [TIER-7](INTEGRATION.md#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | **P0** | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
+| [TIER-8](INTEGRATION.md#tier-8) | Every plan includes Pro, and no one pays for Pro twice | **P0** | M12a | stack (FakeStores) |
+| [TIER-9](INTEGRATION.md#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | **P0** | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
+| [TIER-10](INTEGRATION.md#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | **P0** | M14 | stack (FakeEnclaveProvider, a test clock) |
+| [TIER-11](INTEGRATION.md#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | **P0** | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
+| [TIER-12](INTEGRATION.md#tier-12) | The mail and search indexer runs on the smallest enclave | **P0** | M14 | stack (FakeEnclaveProvider, the MX world) |
+| [TIER-13](INTEGRATION.md#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
+| [TIER-14](INTEGRATION.md#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
+| [TIER-15](INTEGRATION.md#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
+| [TIER-16](INTEGRATION.md#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | **P0** | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
+| [TIER-17](INTEGRATION.md#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
+| [TIER-18](INTEGRATION.md#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
+| [TIER-19](INTEGRATION.md#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | **P0** | M12a | stack (a test clock) |
+| [TIER-20](INTEGRATION.md#tier-20) | The price list follows providers' prices, and each plan says what it includes | P1 | M12a | stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) |
+| [TIER-21](INTEGRATION.md#tier-21) | Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | **P0** | M12a | stack (a test clock) |
+| [TIER-22](INTEGRATION.md#tier-22) | Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | stack (the fake DNS host, Pebble, the MX world) |
+| [TIER-23](INTEGRATION.md#tier-23) | A hosted store reserves its retention: held bytes at the storage price for 30 days | **P0** | M12a | stack (a test clock) |
+| [TIER-24](INTEGRATION.md#tier-24) | The reserve follows the held bytes, hour by hour | **P0** | M12a | stack (a test clock) |
+| [TIER-25](INTEGRATION.md#tier-25) | Delete, then run out: the retention is already paid | **P0** | M12a | stack (a test clock) |
+| [TIER-26](INTEGRATION.md#tier-26) | Retained bytes release the reserve as they expire | P1 | M12a | stack (a test clock) |
+| [TIER-27](INTEGRATION.md#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | **P0** | M12a | stack (FakeStores, a test clock) |
+| [TIER-28](INTEGRATION.md#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
+| [TIER-29](INTEGRATION.md#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
+| [TIER-30](INTEGRATION.md#tier-30) | Credits last a year from the last credit added, and reserves are kept | **P0** | M12a | stack (FakeStores, a fake crypto rail, a test clock) |
 
 ### Entry 24: An independent reviewer at delivery, apart from the mentor (CO-132 to CO-134)
 
