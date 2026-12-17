@@ -785,6 +785,8 @@ message ModelCallBody {                     // model_call (M6)
   uint64 catalog_version = 13;              // the broker's catalog version a remote call named
   ModelField platform = 14;                 // evidence 4: the policy profile verified; the model stays evidence 2
   CallContext context = 15;                 // the call's place in the run's session tree (DESIGN-COMPUTE §24.5)
+  string tier = 16;                         // "interactive" | "batch" (§6.6.1)
+  string seller_choice = 17;                // "picked" | "any_verified" (§6.6.1)
 }
 
 // DESIGN-COMPUTE.md §24.5: a run's session tree, one node an entry, its large parts as blobs, and a model call's place
