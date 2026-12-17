@@ -1,0 +1,285 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// Lists away from the store's holder (§11.11's offline row; D-EVS-76; QD-1886): on Community a device whose store
+// another device holds lists over evs/store (storage_current_remote.go), and while the holder cannot be reached a List
+// (evs_list.go) is answered so:
+//
+//	keep     a List verified online at the newest head keeps the directory's listing in the cache
+//	         (evs_mirror_cache_listing.go): evs's folded rows as they opened, the head, the erasure ref's pin before it
+//	         was listed, the directory's entry its read record names, and the store whose holder served it
+//	answer   a List the holder's absence meets answers the directory's cached listing where it is held to this
+//	         device's pins as a cached read is (evs_read_offline.go's cachedPinsMatch): the same store and holder, the
+//	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it), the
+//	         ref's pin at or past its head and not lowered by a reseed, and the directory's read record still naming the
+//	         entry it was listed at; and listed at or past the version this device's own newest push to the ref
+//	         committed at (evsClientEpochs.committedVersion), so it is never stale by this device's own writes while
+//	         the client runs. A directory with no listing of its own, whose parent's listing so held shows no
+//	         such name, is absent, ErrEvsPathAbsent, as of that listing. Anything else answers EVS_HOLDER_OFFLINE at
+//	         once, never waiting: a listing the cache cannot give is the holder's to give
+//	queued   over it lie this device's own waiting changes of the repo and ref for the store it reaches now, by
+//	         evs_queue_read.go's rule (a foreground change's excepted): a name whose path's newest queued change writes
+//	         it is a file row, one it removes is gone, and a waiting write below a name makes that name a directory row.
+//	         A listing asked by ref id lays none over it, the queue keeping its changes by ref name
+//
+// EvsListing.Offline names the holder, since when it is away and when the listing was made. What such a listing may
+// not show, accepted (QD-1886): what other devices pushed since it was listed, and, after a restart, a push of this
+// device's own made after it was listed, the committed version being the running client's alone. A write held to what
+// it showed (its IfVersion, a creation's empty history) meets PATH_CONFLICT at delivery. A DROP never takes a name from
+// a head, so a listing has no drop check. A listing asked fresh, by version or with its files' settings is the
+// holder's alone (evs_list.go).
+//
+// These registrations share evs_read_offline.go's build constraints.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Registers the cache's seams for List (evs_list.go).
+func init() {
+	evsListCache = evsCacheBeginList
+	evsListOffline = evsListOfflineCached
+}
+
+// The keep row: see the file header. nil where the store is not another device's.
+func evsCacheBeginList(repo *EvsRepo) evsListCacheFunction {
+	client := repo.client
+	swapped := client.http.endpointSwapped()
+	store, ok := client.cacheReadStore()
+	if !ok {
+		return nil
+	}
+	erasurePin, _, err := client.pins.Pin(repo.repoId, EvsErasureRefId(repo.repoId))
+	if err != nil {
+		client.log.Warningf("[evs]a listing of repo %s left uncached: %v", repo.repoId, err)
+		return nil
+	}
+	return func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, rows []*evsCachedListRow) {
+		if verified.Entry == nil || result.head == nil || len(result.paths) != 1 {
+			return
+		}
+		if err := client.cacheListing(repo.repoId, result, verified, rows, store, erasurePin, swapped); err != nil {
+			client.log.Warningf("[evs]a listing of repo %s left uncached: %v", repo.repoId, err)
+		}
+	}
+}
+
+// Keeps a verified listing in the cache, with the repo's own pins, unless the store was swapped since the List began.
+func (self *EvsClient) cacheListing(
+	repoId Id, result *evsReadResult, verified *EvsVerifiedPath, rows []*evsCachedListRow, store evsCacheStoreRef,
+	erasurePin *EvsPin, swapped <-chan struct{},
+) error {
+	now := self.clock.Now()
+	listing := &evsCachedListing{
+		RefId: result.refId.String(), Path: result.paths[0].path, EntryVersion: verified.Entry.GetVersion(),
+		CommitVersion: verified.CommitVersion, HeadVersion: result.head.Version, HeadChain: result.head.Chain,
+		ReseedId: evsCacheReseedOf(result.head), Store: store, Rows: rows, CachedAtMs: now.UnixMilli(),
+	}
+	if erasurePin != nil {
+		chain := erasurePin.Chain
+		listing.ErasureVersion, listing.ErasureChain = erasurePin.Version, &chain
+	}
+	pins := self.cacheRepoPins(repoId)
+	cache := self.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	select {
+	case <-swapped:
+		return nil
+	default:
+	}
+	if err := cache.loadWithLock(); err != nil {
+		return err
+	}
+	if cache.offline[repoId] {
+		pins |= EvsCachePinOffline
+	}
+	if err := cache.putListingWithLock(repoId, result.refId, listing, pins, now); err != nil {
+		return err
+	}
+	_, err := cache.evictWithLock()
+	return err
+}
+
+// The answer row and the queued row: see the file header.
+func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, offline *EvsHolderOfflineError) (*EvsListing, error) {
+	client := repo.client
+	endpoint := client.http.endpoint.Load()
+	store, ok := client.cacheReadStoreOf(endpoint)
+	if !ok || store.HolderId != offline.HolderId {
+		return nil, offline
+	}
+	base, err := repo.cachedListingBase(refId, args.Path, store)
+	if err != nil {
+		client.log.Warningf("[evs]the cache of repo %s: %v", repo.repoId, err)
+		return nil, offline
+	}
+	if base == nil {
+		return nil, offline
+	}
+	if err := repo.layQueuedRows(args, base.rows); err != nil {
+		return nil, err
+	}
+	// the pins again, and the endpoint, past the queue's reading: a listing answers only as of what still holds
+	if ok, err := repo.cachedPinsMatch(refId, base.listing.pinView(), base.listing.readRecord()); err != nil || !ok {
+		return nil, offline
+	}
+	if client.http.endpoint.Load() != endpoint {
+		return nil, offline
+	}
+	if base.absent && len(base.rows) == 0 {
+		return nil, fmt.Errorf("%w: as this device's cached listing of its parent shows, its holder away", ErrEvsPathAbsent)
+	}
+	listing := &EvsListing{
+		RefId: refId, Path: args.Path, HeadVersion: base.listing.HeadVersion,
+		Offline: &EvsOfflineRead{HolderId: offline.HolderId, Holder: offline.Holder, Since: offline.Since, CachedAt: base.listing.cachedAt()},
+	}
+	for name, entry := range base.rows {
+		if args.Path == "" && !args.IndexFiles && name == strings.TrimSuffix(indexFileModePrefix, "/") {
+			// the index files' root, shown only when asked (§16.2)
+			continue
+		}
+		listing.Entries = append(listing.Entries, entry)
+	}
+	slices.SortFunc(listing.Entries, func(a *EvsListEntry, b *EvsListEntry) int { return bytes.Compare(a.Name, b.Name) })
+	return listing, nil
+}
+
+// What a List away from the holder starts from: a cached listing held to this device's pins and its rows by name,
+// absent where it is the parent's listing that shows no such name.
+type evsCachedListingBase struct {
+	listing *evsCachedListing
+	rows    map[string]*EvsListEntry
+	absent  bool
+}
+
+// The directory's cached listing, else its parent's showing no such name (the file header's answer row); nil where
+// neither is held, or held to pins this device no longer holds.
+func (self *EvsRepo) cachedListingBase(refId Id, path string, store evsCacheStoreRef) (*evsCachedListingBase, error) {
+	listing, err := self.heldListing(refId, path, store)
+	if err != nil {
+		return nil, err
+	}
+	if listing != nil {
+		rows := map[string]*EvsListEntry{}
+		for _, row := range listing.Rows {
+			rows[string(row.Name)] = &EvsListEntry{Name: row.Name, Kind: protocol.EvsEntryKind(row.Kind), CarriedEpoch: row.CarriedEpoch}
+		}
+		return &evsCachedListingBase{listing: listing, rows: rows}, nil
+	}
+	if path == "" {
+		return nil, nil
+	}
+	parentPath, name := "", path
+	if index := strings.LastIndex(path, "/"); 0 <= index {
+		parentPath, name = path[:index], path[index+1:]
+	}
+	parent, err := self.heldListing(refId, parentPath, store)
+	if err != nil || parent == nil {
+		return nil, err
+	}
+	for _, row := range parent.Rows {
+		if string(row.Name) == name {
+			// the name stands: a file, or a directory whose own listing the cache does not hold
+			return nil, nil
+		}
+	}
+	return &evsCachedListingBase{listing: parent, rows: map[string]*EvsListEntry{}, absent: true}, nil
+}
+
+// The listing of path the cache holds for store, nil where none is held or its pins no longer hold; a held one's
+// access moves to now.
+func (self *EvsRepo) heldListing(refId Id, path string, store evsCacheStoreRef) (*evsCachedListing, error) {
+	client := self.client
+	cache := client.mirrorCache()
+	listing, err := func() (*evsCachedListing, error) {
+		cache.lock.Lock()
+		defer cache.lock.Unlock()
+		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+			return nil, err
+		}
+		listing, name, err := cache.listingWithLock(self.repoId, refId, path)
+		if err != nil || listing == nil || listing.Store != store {
+			return nil, err
+		}
+		if err := cache.touchWithLock(self.repoId, []string{name}, client.clock.Now()); err != nil {
+			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
+		}
+		return listing, nil
+	}()
+	if err != nil || listing == nil {
+		return nil, err
+	}
+	if ok, err := self.cachedPinsMatch(refId, listing.pinView(), listing.readRecord()); err != nil || !ok {
+		return nil, err
+	}
+	if listing.HeadVersion < client.epochs.committedVersion(self.repoId, refId) {
+		// listed before a push of this device's own committed: stale by what this device itself wrote
+		return nil, nil
+	}
+	return listing, nil
+}
+
+// Lays this device's waiting changes of the listing's repo and ref over rows (the file header's queued row).
+func (self *EvsRepo) layQueuedRows(args *EvsReadArgs, rows map[string]*EvsListEntry) error {
+	client := self.client
+	if args.RefId != nil || client.queueWhereHeld() == nil {
+		return nil
+	}
+	waiting, err := client.QueueWaiting(false)
+	if err != nil {
+		return err
+	}
+	refName := evsQueueRefName(args.RefName)
+	prefix := ""
+	if args.Path != "" {
+		prefix = args.Path + "/"
+	}
+	seen := map[string]bool{}
+	for _, entry := range waiting {
+		if entry.Kind != EvsQueueKindFile || entry.RepoId != self.repoId || !bytes.Equal(evsQueueRefName(entry.RefName), refName) {
+			continue
+		}
+		for _, path := range entry.Paths {
+			if !strings.HasPrefix(path, prefix) || seen[path] {
+				continue
+			}
+			seen[path] = true
+			// the path's newest change for the store reached now, as a read of it would answer
+			record, _, err := self.queuedRecord(args.RefName, path)
+			if err != nil {
+				return err
+			}
+			if record == nil {
+				continue
+			}
+			index := slices.IndexFunc(record.Writes, func(write *evsQueueWrite) bool { return write.Path == path })
+			if index < 0 {
+				return fmt.Errorf("%w: a queued change that does not write its path", ErrEvsQueueInvalid)
+			}
+			write := record.Writes[index]
+			name, _, below := strings.Cut(path[len(prefix):], "/")
+			switch {
+			case name == "":
+			case below && !write.Remove:
+				if rows[name] == nil {
+					rows[name] = &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY}
+				}
+			case below:
+				// a removal below a name leaves the name: what else stands under it the listing cannot say
+			case write.Remove:
+				delete(rows, name)
+			default:
+				rows[name] = &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}
+			}
+		}
+	}
+	return nil
+}
