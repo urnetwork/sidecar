@@ -13,10 +13,11 @@ import (
 // The immutable CN18 view sent to the frame renderer. Input replaces the
 // snapshot, so a later key cannot move a highlight already being painted.
 type urHarnessConsolePicker struct {
-	view    *sidecar.InferPicker
-	all     bool
-	index   int
-	confirm string
+	view      *sidecar.InferPicker
+	all       bool
+	index     int
+	confirm   string
+	presented bool
 }
 
 // Install a host reply only in the lifetime and pill that requested it.
@@ -87,7 +88,11 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 			if row.Acknowledge && current.confirm != row.Id {
 				copy := *current
 				copy.confirm = row.Id
+				copy.presented = false
 				self.frame.picker = &copy
+				return nil
+			}
+			if row.Acknowledge && !current.presented {
 				return nil
 			}
 			params := &sidecar.DaemonModelsSetParams{Network: network, InferModelsChange: sidecar.InferModelsChange{Picks: map[string]string{string(task): row.Id}, AcknowledgePair: row.Acknowledge}}
@@ -187,4 +192,42 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 		write(bottom+1, strings.Join(sleeves, " | "), false)
 	}
 	return result
+}
+
+// Approve only after the complete disclosure has been presented in the live
+// takeover. A pasted second Enter or a clipped frame cannot approve a pair.
+func (self *urHarnessConsoleInputView) pickerLayout(size urHarnessConsoleSize) urHarnessConsoleLayout {
+	current := self.frame.picker
+	if current.confirm == "" {
+		return current.layout(size)
+	}
+	frame := urHarnessConsoleLayout{rows: make([]string, max(0, size.rows)), cursorRow: 1, cursorColumn: 1}
+	width := max(1, size.columns-1)
+	row := current.view.Entry(current.confirm)
+	var lines []string
+	if row != nil {
+		lines = append(lines, urPickerRowLine(row))
+		for _, member := range []*sidecar.InferModelsEntry{row.Worker, row.Mentor} {
+			if member == nil {
+				continue
+			}
+			line := member.Name + " · " + string(member.Label)
+			if member.DisclosureLine != "" {
+				line += " · " + member.DisclosureLine
+			}
+			lines = append(lines, sidecar.HarnessSanitizeLine(line))
+		}
+		lines = append(lines, "Enter to accept · Esc to cancel")
+	}
+	wrapped := urHarnessConsoleWrap(strings.Join(lines, "\n"), width)
+	next := *current
+	next.presented = row != nil && size.columns > 2 && len(wrapped) <= size.rows
+	if next.presented {
+		copy(frame.rows, wrapped)
+		frame.cursorRow = len(wrapped)
+	} else if size.rows > 0 {
+		frame.rows[0] = urHarnessConsoleClip("Enlarge the window for the full disclosure or press Esc.", width)
+	}
+	self.frame.picker = &next
+	return frame
 }

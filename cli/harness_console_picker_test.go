@@ -52,3 +52,28 @@ func TestUrHarnessConsolePicker(t *testing.T) {
 		t.Fatal("lost draft")
 	}
 }
+
+// Confirmation is specific to the current row and a view large enough to
+// present both disclosures. It reveals no saved draft.
+func TestUrHarnessConsolePickerDisclosure(t *testing.T) {
+	row := &sidecar.InferPickerRow{Id: "worker+review:expert", Name: "worker, reviewed by expert", Acknowledge: true,
+		Worker: &sidecar.InferModelsEntry{Name: "worker", Signed: true, DisclosureLine: "Worker privacy"},
+		Mentor: &sidecar.InferModelsEntry{Name: "expert", Signed: true, DisclosureLine: "Mentor privacy"}}
+	view := &sidecar.InferPicker{Task: picker.Files, Rows: []*sidecar.InferPickerRow{row}}
+	input := &urHarnessConsoleInputView{}
+	input.frame.draft = "do not send"
+	input.installPicker(view, false)
+	input.frame.picker.confirm = row.Id
+	input.pickerLayout(urHarnessConsoleSize{columns: 10, rows: 2})
+	if input.frame.picker.presented {
+		t.Fatal("clipped disclosure accepted")
+	}
+	frame := input.pickerLayout(urHarnessConsoleSize{columns: 80, rows: 16}).screen()
+	if !input.frame.picker.presented || !strings.Contains(frame, "Worker privacy") || !strings.Contains(frame, "Mentor privacy") || strings.Contains(frame, "do not send") {
+		t.Fatalf("wrong disclosure %q", frame)
+	}
+	input.pickerLayout(urHarnessConsoleSize{columns: 10, rows: 2})
+	if input.frame.picker.presented {
+		t.Fatal("resized disclosure retained consent")
+	}
+}
