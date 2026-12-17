@@ -29,6 +29,11 @@
 //	          Lookup, which the client registers on its gate for kind mail, reconciles a reserved use at a restart
 //	answer    the delivery's MailSendResult; *ApprovalPendingError while a person's decision is awaited; a retry of a
 //	          send whose use is done answers its send_id alone, the effect not run again (AU4)
+//	holder    on Community, where another device holds the member's store, the effect is a SidecarEffectHolder: a send
+//	          that spends an I-8 decision, to a recipient with no approval record, waits for the holder (D-SMTP-24,
+//	          §16.6's spend step 3), refused retryably with its *EvsHolderOfflineError before any use is reserved, so
+//	          nothing is kept, deposited or queued meanwhile. A send records approve, or a standing grant's, spends no
+//	          decision and is not held here
 //
 // Nothing here logs an address, a subject or a byte of the text (I-13). Safe for concurrent use.
 
@@ -283,6 +288,14 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		return result.SendId.Bytes(), nil
 	}
 	return nil, nil
+}
+
+var _ SidecarEffectHolder = (*mailSendEffect)(nil)
+
+// SidecarEffectHolder's (the file header's holder row): the holder of this device's current store as its storage
+// status reads it, nil on a hosted store, one this device holds or one whose holder answers.
+func (self *mailSendEffect) HolderAway() error {
+	return storageStateHolderAway(self.client.storageState())
 }
 
 // What the effect's run answered, nil where it did not run.
