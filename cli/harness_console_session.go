@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/picker"
 )
 
 const urHarnessConsoleSessionMethod = "harness.console_session"
@@ -38,11 +39,12 @@ func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 
 // Only a saved live run can restore a draft. History is read separately, on demand.
 type urHarnessConsoleSession struct {
-	Agent      string   `json:"agent,omitempty"`
-	Run        string   `json:"run,omitempty"`
-	Draft      string   `json:"draft,omitempty"`
-	Prompts    []string `json:"prompts,omitempty"`
-	ShortGuide bool     `json:"short_guide,omitempty"`
+	Task       picker.Task `json:"task,omitempty"`
+	Agent      string      `json:"agent,omitempty"`
+	Run        string      `json:"run,omitempty"`
+	Draft      string      `json:"draft,omitempty"`
+	Prompts    []string    `json:"prompts,omitempty"`
+	ShortGuide bool        `json:"short_guide,omitempty"`
 }
 
 // A private, network-scoped resume, save or history request.
@@ -95,7 +97,7 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			defer stateLock.Unlock()
 			saved := drafts[call.NetworkId]
 			if params.Save != nil {
-				if len(params.Save.Draft) > max(0, settings.draftBytes) || params.Save.Prompts != nil {
+				if len(params.Save.Draft) > max(0, settings.draftBytes) || params.Save.Prompts != nil || (params.Save.Task != "" && params.Save.Task.Label() == "") {
 					return nil, errors.New("invalid console draft")
 				}
 				saved = urHarnessConsoleDraft{sidecar: call.Sidecar, session: *params.Save}

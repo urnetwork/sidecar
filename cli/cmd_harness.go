@@ -156,8 +156,8 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
-	if task == "" && !planFirst && !plain && !jsonOut && runBudget == "" {
-		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
+	if !plain && !jsonOut && runBudget == "" {
+		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model, task: task, planFirst: planFirst, combination: combination}); handled {
 			return err
 		}
 	}

@@ -13,6 +13,7 @@ import (
 // Read a fresh view on every open. Do not retain choices across a failed refresh.
 func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsoleChoiceId) {
 	input := &self.input
+	input.frame.picker = nil
 	input.focus = urHarnessFocusTakeover
 	input.activePill = pill
 	self.title = pill.choice
@@ -53,14 +54,6 @@ func (self *urHarnessLiveScreen) rows(ctx context.Context, pill urHarnessConsole
 			} else {
 				add(run.RunId.String(), text+" · closed", false)
 			}
-		}
-	case "Model":
-		var listing sidecar.InferModelsListing
-		if err := view.call(ctx, sidecar.DaemonMethodModelsList, &sidecar.DaemonModelsListParams{Network: view.network}, &listing); err != nil {
-			return nil, err
-		}
-		for _, entry := range listing.Entries {
-			add(entry.Name, fmt.Sprintf("%s · %s · %s", entry.Name, entry.Provider, entry.Kind), true)
 		}
 	case "Harness":
 		add("active", fmt.Sprintf("%s · %s · run %s", view.agent.Name, view.agent.Model, view.agent.Run), false)
@@ -134,8 +127,6 @@ func (self *urHarnessLiveScreen) choose(ctx context.Context, target urHarnessCon
 	}
 	input.prompt()
 	switch pill.choice {
-	case "Model":
-		return view.switchModel(ctx, view.agent.Agent, target.choice)
 	case "Session":
 		self.nextAgent = target.choice
 	case "Stop":

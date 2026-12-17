@@ -27,6 +27,8 @@ type urHarnessConsoleArgs struct {
 	agentName   string
 	modelName   string
 	combination *urHarnessCombination
+	task        string
+	planFirst   bool
 }
 
 // An attached console entry with either a local terminal owner or an injected surface.
