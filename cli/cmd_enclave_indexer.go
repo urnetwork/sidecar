@@ -99,9 +99,12 @@ func urMailIndexerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // Tell the person which access can follow a verified replacement. Withdrawal
 // cannot promise to erase existing copies or to stop delivery of new mail.
 func urMailIndexerQuestion(plan *sidecar.EnclaveMailboxPlan) string {
+	if plan.Revoke && plan.Consent.Provider == "" {
+		return fmt.Sprintf("Retry the pending withdrawal for indexer %s on network %s, mailbox %s? Access may remain until the mailbox changes generation. Existing copies may remain.", plan.Consent.EnclaveId, plan.NetworkId, plan.MailboxId)
+	}
 	reader := fmt.Sprintf("indexer %s on %s", plan.Consent.EnclaveId, sidecar.HarnessSanitizeLine(plan.Consent.Provider))
 	if plan.Revoke {
-		return fmt.Sprintf("Withdraw your saved grant for %s on network %s? New grants stop immediately. Existing copies may remain.", reader, plan.NetworkId)
+		return fmt.Sprintf("Withdraw your saved grant for %s on network %s? New grants stop immediately. Existing access may remain until the mailbox changes generation. Existing copies may remain.", reader, plan.NetworkId)
 	}
 	protection := "Trust label " + sidecar.HarnessSanitizeLine(plan.Consent.Label)
 	if plan.Consent.Provider == sidecar.EnclaveProviderCathedral {
@@ -120,7 +123,7 @@ func runUrMailIndexer(ctx context.Context, cli *urCli, network string, revoke bo
 		return err
 	}
 	if plan.Revoke != revoke || plan.NetworkId == (sidecar.Id{}) || plan.MemberId == (sidecar.Id{}) ||
-		plan.Consent.EnclaveId == (sidecar.Id{}) || plan.Consent.Provider == "" {
+		plan.Consent.EnclaveId == (sidecar.Id{}) || plan.Consent.Provider == "" && (!revoke || plan.MailboxId == (sidecar.Id{})) {
 		return sidecar.ErrEnclaveIndexerGrant
 	}
 	if !revoke {
