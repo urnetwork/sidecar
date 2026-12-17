@@ -19,6 +19,10 @@
 //	POST /compute/promo/redeem  MayBuy
 //	GET  /compute/terms         a member device or the network's credential
 //	POST /compute/terms         an Owner or an Admin, from an untagged sidecar or the network's credential
+//	GET  /compute/reserve       a member device or the network's credential; ?enclave_id= (DESIGN-SECOND-PASS.md
+//	                            §48.17)
+//	POST /compute/reserve       an untagged member device, never an agent's, an enclave's or the network's credential;
+//	                            its handler checks the enclave's sponsor, or an Owner or Admin for the indexer
 //
 // A handler takes the process's global Env (operator.GlobalEnv, owner decision 594), the caller, and the request: a
 // GET's query, which the frame holds to the route's own keys, or a POST's JSON body, which the frame holds to its size
@@ -179,8 +183,9 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
-	computeApiRequestMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if caller.Credential == ComputeApiCredentialSidecar && caller.personSurface() {
+	computeApiUntaggedMemberDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && caller.MemberId != nil &&
+			!caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
 			return nil
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
@@ -221,7 +226,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
 		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
 		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
-		route(http.MethodPost, "/compute/request", computeApiRequestMember),
+		route(http.MethodPost, "/compute/request", computeApiUntaggedMemberDevice),
 		route(http.MethodGet, "/compute/paygo", computeApiPaygoRead),
 		route(http.MethodPost, "/compute/paygo", computeApiPaygoSetup),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
@@ -231,6 +236,8 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodPost, "/compute/promo/redeem", computeApiMayBuy),
 		route(http.MethodGet, "/compute/terms", computeApiMemberDeviceOrNetwork),
 		route(http.MethodPost, "/compute/terms", computeApiMayAcceptTerms),
+		route(http.MethodGet, "/compute/reserve", computeApiMemberDeviceOrNetwork, "enclave_id"),
+		route(http.MethodPost, "/compute/reserve", computeApiUntaggedMemberDevice),
 	}
 }
 

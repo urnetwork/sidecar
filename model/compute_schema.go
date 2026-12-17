@@ -5,8 +5,10 @@
 // What each table holds, and the row of §2.8's list each sits under (I-18; sidecartest's schema guard reads them):
 //
 //	compute_account           a network's settled balance, state, floor, first charge day and version (compute-3);
-//	                          with compute-plan-money-schema-gaps' indexer reserve and search-cap override (QD-1252),
-//	                          and when it entered its state, which §9.9's grace age reads (BAL-M12-12; a later step)
+//	                          with compute-plan-money-schema-gaps' search-cap override (QD-1252), and when it entered
+//	                          its state, which §9.9's grace age reads (BAL-M12-12; a later step); its indexer reserve
+//	                          is gone, compute_reserve's enclave months replacing it (DESIGN-SECOND-PASS.md §48.13;
+//	                          tier-month-reserve-shapes), which MG-C1, not yet registered (§19.7), may still change
 //	compute_lot               each credit and what is left of it, unique by (market, market_ref) so a replayed
 //	                          webhook credits once; a Play subscription's reference is its order id, never its
 //	                          purchase token; with a self-serve refund's amount (QD-1252) (compute-2)
@@ -104,7 +106,6 @@ func ComputeLedgerMigrations() []*operator.Migration {
 					state smallint NOT NULL,
 					negative_floor_nano_usd bigint NOT NULL,
 					first_charge_day date,
-					indexer_reserve_nano_usd bigint NOT NULL DEFAULT 0,
 					search_cap_override bigint,
 					version bigint NOT NULL,
 					update_time timestamptz NOT NULL,

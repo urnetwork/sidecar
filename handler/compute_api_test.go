@@ -66,7 +66,8 @@ func TestComputeApiRoutesRefuseUntilRegistered(t *testing.T) {
 		"GET /compute/balance", "POST /compute/checkout", "POST /compute/credits/crypto",
 		"GET /compute/tiers", "POST /compute/request", "GET /compute/paygo", "POST /compute/paygo",
 		"GET /compute/charges", "GET /compute/statement", "GET /compute/spend", "POST /compute/refund",
-		"POST /compute/promo/redeem", "GET /compute/terms", "POST /compute/terms",
+		"POST /compute/promo/redeem", "GET /compute/terms", "POST /compute/terms", "GET /compute/reserve",
+		"POST /compute/reserve",
 	}
 	routes := ComputeApiRoutes(nil)
 	if len(routes) != len(want) {
@@ -151,6 +152,10 @@ func TestComputeApiFrameChecksRightsBeforeHandlers(t *testing.T) {
 	agent.Credential = ComputeApiCredentialAgent
 	unconsented := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
 	unconsented.Consented = false
+	enclave := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	enclave.Enclave = true
+	delegated := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	delegated.DelegationAdmitted = true
 	type call struct {
 		label  string
 		method string
@@ -170,6 +175,12 @@ func TestComputeApiFrameChecksRightsBeforeHandlers(t *testing.T) {
 		{label: "an Admin's refund", method: http.MethodPost, path: "/compute/refund", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_ADMIN), code: ComputeApiRefusalRoleRequired},
 		{label: "a Member's acceptance", method: http.MethodPost, path: "/compute/terms", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER), code: ComputeApiRefusalRoleRequired},
 		{label: "a tagged sidecar's terms", method: http.MethodGet, path: "/compute/terms", caller: taggedMember, code: ComputeApiRefusalCredentialRefused},
+		{label: "an agent's month", method: http.MethodPost, path: "/compute/reserve", caller: agent, code: ComputeApiRefusalCredentialRefused},
+		{label: "an enclave's month", method: http.MethodPost, path: "/compute/reserve", caller: enclave, code: ComputeApiRefusalCredentialRefused},
+		{label: "a Delegation's month", method: http.MethodPost, path: "/compute/reserve", caller: delegated, code: ComputeApiRefusalCredentialRefused},
+		{label: "a tagged sidecar's month", method: http.MethodPost, path: "/compute/reserve", caller: taggedMember, code: ComputeApiRefusalCredentialRefused},
+		{label: "the network credential's month", method: http.MethodPost, path: "/compute/reserve", caller: &ComputeApiCaller{Credential: ComputeApiCredentialNetwork, Role: bridge.MemberRole_MEMBER_ROLE_OWNER}, code: ComputeApiRefusalCredentialRefused},
+		{label: "a tagged sidecar's months", method: http.MethodGet, path: "/compute/reserve", caller: taggedMember, code: ComputeApiRefusalCredentialRefused},
 		{label: "no caller", method: http.MethodGet, path: "/compute/balance", caller: nil, code: ComputeApiRefusalCredentialRefused},
 	} {
 		body := []byte(nil)
@@ -195,6 +206,8 @@ func TestComputeApiFrameChecksRightsBeforeHandlers(t *testing.T) {
 		{method: http.MethodPost, path: "/compute/checkout", caller: &ComputeApiCaller{Credential: ComputeApiCredentialNetwork, Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
 		{method: http.MethodGet, path: "/compute/balance", caller: taggedBalance},
 		{method: http.MethodPost, path: "/compute/terms", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_ADMIN)},
+		{method: http.MethodGet, path: "/compute/reserve", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_AUDITOR)},
+		{method: http.MethodPost, path: "/compute/reserve", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)},
 	} {
 		body := []byte(nil)
 		if c.method == http.MethodPost {
@@ -204,7 +217,7 @@ func TestComputeApiFrameChecksRightsBeforeHandlers(t *testing.T) {
 			t.Errorf("%s %s answers %d %s", c.method, c.path, answer.Status, answer.Body)
 		}
 	}
-	if reached != 5 {
+	if reached != 7 {
 		t.Errorf("the allowed callers reached a handler %d times", reached)
 	}
 }

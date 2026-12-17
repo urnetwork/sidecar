@@ -6,8 +6,8 @@
 //	                                   plan's grant (Stripe or a store) and a pay-as-you-go block; never a promotion,
 //	                                   which keeps its own 30 days, or an adjustment (a reading, raised as a question)
 //	ComputeAccountCreditExpireMoveInTx the date moved to a year on, never back
-//	ComputeCreditReservedInTx          what the network's reserves hold, which never expires: its open compute_reserve
-//	                                   rows, an enclave's month and storage retention, and §9.9's indexer reserve
+//	ComputeCreditReservedInTx          what the network's reserves hold, which never expires: its compute_reserve
+//	                                   rows, the months of every enclave including the indexer, and storage retention
 //	ComputeCreditExpiryLotsInTx        the network's unreversed lots with something left, locked, in the order the
 //	                                   lapse keeps the reserves' credit in
 //	ComputeCreditExpiring              a page of the networks whose date is at or before a horizon and whose lots hold
@@ -54,12 +54,11 @@ func ComputeAccountCreditExpireMoveInTx(env operator.Env, ctx context.Context, t
 	return accounts[0], nil
 }
 
-// What the reserves of the account aliased a hold, as a scalar expression over a.network_id and a's columns: §9.9's
-// indexer reserve and every open compute_reserve row's holding (see the file header). The kinds are written as their
-// literals, kind 2 storage retention (ComputeReserveKindStorageRetention), the rest an enclave's month.
-const computeCreditReservedSql = `(a.indexer_reserve_nano_usd + (SELECT coalesce(sum(CASE WHEN r.kind = 2 THEN r.amount_nano_usd
+// Credit committed to the account's storage and months, including the last intervals of an ended month until they
+// are booked. Ending a month returns only its uncommitted part. Kind 2's amount is its current storage holding.
+const computeCreditReservedSql = `(SELECT coalesce(sum(CASE WHEN r.kind = 2 THEN r.amount_nano_usd
 	ELSE greatest(r.amount_nano_usd - r.drawn_nano_usd - coalesce(r.returned_nano_usd, 0), 0) END), 0)::bigint
-	FROM compute_reserve r WHERE r.network_id = a.network_id AND r.end_time IS NULL))`
+	FROM compute_reserve r WHERE r.network_id = a.network_id AND (r.end_time IS NULL OR r.kind = 1))`
 
 // What networkId's reserves hold in tx (see the file header), zero for a network with no account.
 func ComputeCreditReservedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (int64, error) {
