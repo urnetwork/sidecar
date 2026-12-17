@@ -93,3 +93,13 @@ test('one stalled track cannot hide a newly released sibling', async () => {
   assert.equal(result.stalled.length, 1)
   assert.equal(result.stalled[0].track, 'child')
 })
+
+test('a quiet queue stays available for later work until the board is finished', async () => {
+  const empty = {tracks: [], next: 43, error: '', complete: false}
+  const {result} = await run('fm1-batch-lander.js', {}, [
+    ...Array(41).fill(empty), {...empty, tracks: ['child']}, {landed: ['child']},
+    {missing: [], evidence: 'child in batch 43'}, {...empty, next: 44, complete: true},
+  ])
+  assert.equal(result.batches.length, 1)
+  assert.equal(result.batches[0].batch, 'land-batch-43')
+})
