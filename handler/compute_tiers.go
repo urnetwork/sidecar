@@ -180,12 +180,8 @@ func ComputeRequestHandler(env operator.Env, ctx context.Context, caller *Comput
 	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil {
 		return nil, refusal
 	}
-	args := struct {
-		Action string `json:"action"`
-	}{}
-	decoder := json.NewDecoder(bytes.NewReader(request.Body))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&args) != nil || sidecar.ComputeSuggestedPlan(args.Action, "") == "" {
+	action, ok := computeRequestAction(request.Body)
+	if !ok {
 		return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
 	}
 	row, err := model.ComputeTierGet(env, ctx, caller.NetworkId)
@@ -196,13 +192,32 @@ func ComputeRequestHandler(env operator.Env, ctx context.Context, caller *Comput
 	if row != nil && row.State != model.ComputeTierStateEnded {
 		current = row.Tier.String()
 	}
-	if err := model.ComputeRequestPlan(env, ctx, caller.NetworkId, *caller.MemberId, args.Action, current); err != nil {
+	if err := model.ComputeRequestPlan(env, ctx, caller.NetworkId, *caller.MemberId, action, current); err != nil {
 		return nil, err
 	}
 	if notifier := controller.ComputeRegisteredNotifier(); notifier != nil {
 		notifier.HintDevices(env, ctx, caller.NetworkId)
 	}
 	return struct{}{}, nil
+}
+
+// Require one action key exactly once, even if its spelling is escaped.
+func computeRequestAction(body []byte) (string, bool) {
+	if !json.Valid(body) {
+		return "", false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	if token, err := decoder.Token(); err != nil || token != "action" {
+		return "", false
+	}
+	var action string
+	if decoder.Decode(&action) != nil || decoder.More() || sidecar.ComputeSuggestedPlan(action, "") == "" {
+		return "", false
+	}
+	return action, true
 }
 
 // Bind both routes to the common authorization frame.
