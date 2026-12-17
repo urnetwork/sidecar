@@ -20,7 +20,8 @@ var testAttestFields = map[protoreflect.Name][]string{
 		"1 provider string", "2 label string", "3 scheme string", "4 cpu string", "5 profile_id string",
 		"6 profile_review string", "7 tcb string", "8 gpus repeated string", "9 policy_version uint64",
 		"10 evidence_sha256 bytes", "11 key_sha256 bytes", "12 instance_id string", "13 verified_millis int64",
-		"14 verifier string", "15 provider_model_id string",
+		"14 verifier string", "15 provider_model_id string", "16 holder string", "17 custodian string",
+		"18 region_claim string", "19 gpu_ids repeated string",
 	},
 	// §5.4's freshness tickets, numbered in the order §5.4 writes their fields (QD-1379; ATTEST-M12-01)
 	"ComputePolicyTicketBatch": {"1 batch_id bytes", "2 signed_at_ms int64", "3 expires_ms int64"},
@@ -31,7 +32,7 @@ var testAttestFields = map[protoreflect.Name][]string{
 	"ComputePolicyTicketFile": {"1 ticket bytes", "2 signature bytes"},
 }
 
-// §5.8's fields 1 to 15 and the tickets', each at its number, in its order, with nothing else in the file.
+// §5.8's fields 1 to 19 and the tickets', each at its number, in its order, with nothing else in the file.
 func TestAttestationResultDescriptor(t *testing.T) {
 	file := testFile(t, testAttestProtoPath)
 	messages := file.Messages()
