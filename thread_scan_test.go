@@ -94,7 +94,11 @@ type threadTestFixture struct {
 
 func newThreadTestFixture(t *testing.T) *threadTestFixture {
 	t.Helper()
-	root := t.TempDir()
+	// Stock git records a linked repository's physical path, including beneath a temporary-folder symlink.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixture := &threadTestFixture{
 		remote: filepath.Join(root, "remote.git"), work: filepath.Join(root, "work"), worktree: filepath.Join(t.TempDir(), "wt"),
 	}

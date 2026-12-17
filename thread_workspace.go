@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -35,7 +36,9 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 	if gitMergeInProgress(self.fileSystem) {
 		return nil, ErrGitSwitchMerging
 	}
-	branch := "ur/" + args.Source.RunId.String() + "/open"
+	// EVS reserves ur/<canonical sidecar UUID>/... for device-owned refs. Run ids keep all
+	// sixteen bytes in compact hex so they cannot be mistaken for a device's namespace.
+	branch := "ur/" + hex.EncodeToString(args.Source.RunId[:]) + "/open"
 	target := GitBranchPrefix + branch
 	head, err := self.refs.Head()
 	if err != nil {

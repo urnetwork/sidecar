@@ -30,7 +30,10 @@ func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	vault := newTestRecordWorld(t)
 	store := testThreadStore(t, vault.device(true).open())
 	runId, agentId := sidecar.NewId(), sidecar.NewId()
-	branch := "ur/" + runId.String() + "/open"
+	branch := "ur/" + hex.EncodeToString(runId[:]) + "/open"
+	if _, owned := sidecar.EvsOwnedRefOwner([]byte(branch)); owned {
+		t.Fatal("a run id was treated as a sidecar-owned ref")
+	}
 	args := &sidecar.ThreadWorkspaceArgs{Store: store, Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceRun, RunId: &runId, AgentId: &agentId},
 		Committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"}}
 	filed, err := repo.PreserveThreadWorkspace(t.Context(), args)
