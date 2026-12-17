@@ -322,6 +322,10 @@ type InferSettings struct {
 	ChargeMismatchKeepMaxAge time.Duration
 	// The largest dispute answer read, in bytes: 4 KiB, far past one recorded flag.
 	DisputeAnswerMaxByteCount int
+
+	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
+	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
+	CacheShare *InferCacheShareSettings
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -430,6 +434,7 @@ func DefaultInferSettings() *InferSettings {
 		ChargeMismatchKeepMaxAge:       7 * 24 * time.Hour,
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
+		CacheShare:                     DefaultInferCacheShareSettings(),
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

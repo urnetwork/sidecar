@@ -69,11 +69,14 @@ const (
 )
 
 // The features this release of the broker implements, an identifier set and no tunable: compute_policy, which the
-// broker enforces, and agent_repos and listeners, whose entries change nothing the broker reads and which its
-// verified state takes through the root's log reader. enclaves joins when ENC's routes and the bit-3 incarnations'
-// handling land (M14); until then a network that turns it on is held here. server's compute gate states the same set
-// (CACL-M11-03's per-gate bits).
-const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners
+// broker enforces, and agent_repos, listeners and enclaves, whose entries its verified state takes through the root's
+// log reader, which registers each. enclaves is here since the root registers it (QD-1890) and a network's first head
+// turns on every feature its creating release implements (QD-1672), so leaving it out would hold every new network's
+// compute: an agents' enclave's own calls stay refused by name (the guard's bit-3 step) until ENC's routes and BAL's
+// reading of an incarnation's spend land, and the enclave routes answer not_built (computeRouteUnbuilt). server's
+// compute gate states the same set (CACL-M11-03's per-gate bits).
+const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
+	ComputeAuthFeatureEnclaves
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {
@@ -95,7 +98,8 @@ type ComputeCaller struct {
 	Ephemeral bool
 	// Admitted under a Delegation (the row's delegation_id).
 	DelegationAdmitted bool
-	// Capability bit 3: an enclave incarnation (§11.4), which ComputeFeaturesImplemented does not yet take.
+	// Capability bit 3: an agents' enclave's incarnation (§11.4), which the guard refuses until the broker reads its
+	// spend as its sponsor's (ComputeFeaturesImplemented).
 	EnclaveIncarnation bool
 	// The verified state the caller was read from, for the areas' own reads of the projection; nil from a state that
 	// keeps none, which an area reading it answers as unknown.

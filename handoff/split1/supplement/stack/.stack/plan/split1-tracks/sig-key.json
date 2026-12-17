@@ -1,0 +1,19 @@
+{
+  "track": "sig-key",
+  "repos": "sidecar",
+  "after": "sig-measure (step 1 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/protocol/bridge/signing_key.go",
+    "sidecar/protocol/bridge/signing_key_test.go",
+    "sidecar/protocol/bridge/signed.go",
+    "sidecar/protocol/bridge/signed.proto",
+    "sidecar/protocol/bridge/signed.pb.go",
+    "sidecar/protocol/bridge/signed_vectors_test.go",
+    "sidecar/testdata/signed/vectors.json",
+    "sidecar/protocol/wire_lock.json",
+    "sidecar/protocol/design_unfenced_test.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. The key, the signature and the check (D-PROTO-27, §6.9), built beside the old one and used by nothing yet. `protocol/bridge/signing_key.go`: `SigningKey` from a 32-byte seed (HKDF-SHA256, salt empty, infos `urnetwork-sidecar-v1/sig-ed25519` and `urnetwork-sidecar-v1/sig-mldsa65`), `PublicKey()` 1,984 B (Ed25519 || ML-DSA-65 key), `SigningKeyHash(publicKey)` = SHA-256(`urnetwork-sidecar-v1/signing-key` || 0x00 || key) 32 B, `Sign(purpose, type, body)` (3,373 B: Ed25519 || ML-DSA-65 under context `urnetwork-sidecar-v1/double`), `Verify`. Reads Ed25519 first. Check order: both lengths, then Ed25519, then ML-DSA-65; a half missing, short, long or wrong refuses the whole. `Signed.public_key = 7` (a key carried where a verifier may hold only its hash) and the SignedKeyAlg value double; `VerifySigned` takes it only for keys whose record says so. `crypto/mldsa` is Go 1.27's own (no module). A check cache keyed by SHA-256 of the Signed bytes, with a settings limit. Vectors from testdata, byte-equal on every leg (deterministic signing in vectors, hedged in the product). A legacy-only build: the old path stays byte-identical (a test holds that it does). Remove no field; regenerate pb files with the proto Makefile. Leave the test's not-yet-built list entries only for what you leave out."
+}
