@@ -1,6 +1,16 @@
 --- tip-check
 +++ tip-check
-@@ -112,27 +112,15 @@
+@@ -22,6 +22,9 @@
+ state=$ROOT/.stack/state/tip-check.txt
+ logs=$ROOT/.stack/scratch/tip-check
+ SNAPSHOT="connect server build sdk operator-core sn warp tests minio"
++export GIT_LFS_SKIP_SMUDGE=1
++SNAPSHOT="$SNAPSHOT android localizations"
++include_hosts=yes
+ mkdir -p "$logs"
+ touch "$state"
+ "$tools/track-new" tip-check sidecar >/dev/null || exit 3
+@@ -112,27 +115,15 @@
    echo "== minio: the shipped leg's govulncheck rule"
    (cd "$dir/minio" && GO="$tools/lowgo" buildscripts/sidecar-vulncheck.sh) || return 1
  }
@@ -36,7 +46,7 @@
    started=$(date +%s)
    # 150m since 2026-12-08 17:55, as landcheck's check/ rules have it: at da3705e6 check/'s rules ran past 2h under
    # twelve concurrent checks (TestLegs alone 60 minutes) with no rule failing on the code.
-@@ -148,10 +136,9 @@
+@@ -148,10 +139,9 @@
    if (cd "$worktree" && make check GO="${timed:+$timed }$tools/lowgo" TEST_TIMEOUT=150m) >"$logs/$tip.log" 2>&1 &&
      server_checks >>"$logs/$tip.log" 2>&1 &&
      minio_checks >>"$logs/$tip.log" 2>&1; then
@@ -51,7 +61,20 @@
      exit 1
 --- tip-shard
 +++ tip-shard
-@@ -140,27 +140,15 @@
+@@ -31,6 +31,12 @@
+ state=$ROOT/.stack/state/tip-shards/$shard.txt
+ logs=$ROOT/.stack/scratch/tip-shards/$shard
+ SNAPSHOT="connect server build sdk operator-core sn warp tests minio"
++export GIT_LFS_SKIP_SMUDGE=1
++include_hosts=no
++case "$shard" in
++  companions) SNAPSHOT="$SNAPSHOT android localizations" ;;
++  root-plain|root-hooks) include_hosts=yes ;;
++esac
+ mkdir -p "$logs" "$(dirname "$state")"
+ touch "$state"
+ "$tools/track-new" "tip-check-$shard" sidecar >/dev/null || exit 3
+@@ -140,27 +146,15 @@
      companions) server_checks && minio_checks ;;
    esac
  }
@@ -87,7 +110,7 @@
    started=$(date +%s)
    # 150m since 2026-12-08 17:55, as landcheck's check/ rules have it: at da3705e6 check/'s rules ran past 2h under
    # twelve concurrent checks (TestLegs alone 60 minutes) with no rule failing on the code.
-@@ -176,10 +164,9 @@
+@@ -176,10 +170,9 @@
    export shard worktree dir tools ROOT timed
    export HEAVY_POOL=tip
    if "$tools/heavy-slot" bash -c "$(declare -f run_shard server_checks minio_checks); run_shard" >"$logs/$tip.log" 2>&1; then

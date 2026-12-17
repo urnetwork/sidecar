@@ -14,6 +14,20 @@ tip_preserve_attempt() {
   done
 }
 
+# The native root tests compare one published file from the 12 GiB site.
+# Replace only the track's sibling link, and never write through that link.
+tip_stage_hosts() {
+  local target hosts=ur.io/astro/public/app/hosts/v1.json
+  if [ -e "$dir/mmm" ] && [ ! -L "$dir/mmm" ]; then
+    echo "Refusing to replace the site's worktree" >&2
+    return 3
+  fi
+  target=$(mktemp -d "$dir/.tip-hosts.XXXXXXXX") || return 3
+  mkdir -p "$target/${hosts%/*}" || return 3
+  git -C "$ROOT/mmm" show "$1:$hosts" >"$target/$hosts" || return 3
+  ln -sfn "$target" "$dir/mmm" || return 3
+}
+
 # Return 0 to test the captured revisions, 1 to wait, or 3 on a failed snapshot.
 tip_prepare_snapshot() {
   local repo sibling last current= receipt
@@ -27,6 +41,10 @@ tip_prepare_snapshot() {
     sibling=$(git -C "$ROOT/$repo" rev-parse --verify refs/heads/sidecar) || return 3
     current="$current$repo $sibling"$'\n'
   done
+  if [ "${include_hosts:-no}" = yes ] && [ -d "$ROOT/mmm/.git" ]; then
+    sibling=$(git -C "$ROOT/mmm" rev-parse --verify refs/heads/sidecar) || return 3
+    current="${current}mmm $sibling"$'\n'
+  fi
   last=$(tail -1 "$state") || return 3
   if [[ "$last" == "$tip green "* ]] && [ -s "$logs/$tip.log" ] &&
      [ -f "$logs/$tip.green" ] && [ -f "$logs/$tip.siblings" ]; then
@@ -39,7 +57,11 @@ tip_prepare_snapshot() {
   tip_preserve_attempt || return 3
   printf '%s' "$current" >"$logs/$tip.siblings" || return 3
   while read -r repo sibling; do
-    git -C "$dir/$repo" checkout -q --detach "$sibling" || return 3
+    if [ "$repo" = mmm ]; then
+      tip_stage_hosts "$sibling" || return 3
+    else
+      git -C "$dir/$repo" checkout -q --detach "$sibling" || return 3
+    fi
   done <"$logs/$tip.siblings"
   git -C "$worktree" merge -q --ff-only "$tip" || return 3
   [ "$(git -C "$worktree" rev-parse HEAD)" = "$tip" ] || return 3

@@ -63,11 +63,11 @@ fi
         self.git(repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
                  "commit", "-q", "--allow-empty", "-m", "fixture")
 
-    def check(self, tool, result=0):
+    def check(self, tool, result=0, shard="modules"):
         """Run one observation with an explicit simulated test outcome."""
         cmd = [self.tools / tool]
         if tool == "tip-shard":
-            cmd.append("modules")
+            cmd.append(shard)
         env = dict(os.environ, PATH=str(self.tools) + os.pathsep + os.environ["PATH"], result=str(result))
         proc = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual(proc.returncode, result, proc.stdout + proc.stderr)
@@ -76,6 +76,53 @@ fi
         """Return the state file and log directory used by this loop."""
         suffix = "tip-shards/modules" if tool == "tip-shard" else "tip-check"
         return self.root / ".stack/state" / (suffix + ".txt"), self.root / ".stack/scratch" / suffix
+
+    def test_sdk_reads_android_and_locale_snapshots(self):
+        """Record both SDK test inputs and refresh them without moving sidecar."""
+        for repo in ["android", "localizations"]:
+            (self.root / repo).mkdir()
+            self.git(repo, "init", "-q", "-b", "sidecar")
+            self.commit(repo)
+        for tool in ["tip-shard", "tip-check"]:
+            with self.subTest(tool=tool):
+                name = "tip-check-companions" if tool == "tip-shard" else "tip-check"
+                work = self.root / ".tracks" / name
+                work.mkdir(parents=True)
+                for repo in ["android", "localizations"]:
+                    (work / repo).symlink_to(self.root / repo)
+                self.check(tool, shard="companions")
+                for repo in ["android", "localizations"]:
+                    self.assertFalse((work / repo).is_symlink())
+                    before = self.git(repo, "rev-parse", "HEAD")
+                    self.commit(repo)
+                    self.assertEqual(self.git(work / repo, "rev-parse", "HEAD"), before)
+                    self.check(tool, shard="companions")
+                    self.assertEqual(self.git(work / repo, "rev-parse", "HEAD"),
+                                     self.git(repo, "rev-parse", "HEAD"))
+
+    def test_root_checks_the_published_copy_at_one_revision(self):
+        """Keep the web host list stable without copying the entire site."""
+        filename = "ur.io/astro/public/app/hosts/v1.json"
+        source = self.root / "mmm" / filename
+        source.parent.mkdir(parents=True)
+        self.git("mmm", "init", "-q", "-b", "sidecar")
+        source.write_text("original")
+        self.git("mmm", "add", filename)
+        self.commit("mmm")
+        for tool, shard in [("tip-shard", "root-plain"), ("tip-shard", "root-hooks"), ("tip-check", "")]:
+            with self.subTest(tool=tool, shard=shard):
+                work = self.root / ".tracks" / ("tip-check-" + shard if shard else "tip-check")
+                work.mkdir(parents=True)
+                (work / "mmm").symlink_to(self.root / "mmm")
+                checked = work / "mmm" / filename
+                self.check(tool, shard=shard)
+                before = source.read_text()
+                source.write_text(before + " changed")
+                self.git("mmm", "add", filename)
+                self.commit("mmm")
+                self.assertEqual(checked.read_text(), before)
+                self.check(tool, shard=shard)
+                self.assertEqual(checked.read_text(), before + " changed")
 
     def test_companion_change_rechecks_a_green_tip(self):
         """A sibling can change while sidecar stays at the same revision."""
