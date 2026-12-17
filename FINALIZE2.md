@@ -1,8 +1,10 @@
 # FINALIZE2: taking over the FINAL-MERGE1 run (handoff of 2026-12-17)
 
-This document hands the rest of the sidecar work to a new developer. Read all of it before you run anything. It is
-long on purpose: every step you need is written out, with the exact command. When something here and a file it points
-to disagree, this document is newer, except where it says to follow the other file.
+This is the takeover snapshot. Start with [the current execution guide](handoff/fm1/README.md),
+[the shared brief](handoff/fm1/BRIEF.md) and [acceptance checks](handoff/fm1/LANES.md).
+They replace the scheduling, retry and prompt instructions below. Follow connect/CODESTYLE.md for
+implementation and fixes. Use the live board for ownership, dependencies and completion. The snapshot
+retains the original task descriptions, owner holds, operating boundaries and recovery evidence.
 
 Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every path below is on this Mac.
 
@@ -59,9 +61,9 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
     lander and other people's work run beside you.
 14. **Designer numbering wins.** When a designer's commit reaches `origin/main` and you merge it, their numbering of
     decisions and sections wins over this run's (QD-1879).
-15. **Owner questions.** Ask the owner only about things that are theirs: permissions, accounts, money, counsel, launch
-    choices. Ask **one question at a time**, each with options and your recommendation. For everything else the
-    owner's standing rule applies: take the recommended option, record it, go on (section 11).
+15. **Decisions.** Accept the recommended approach for future questions under the owner's instruction of
+    2026-12-17. Record it in the ledger and DESIGN-COMPUTE.md or DESIGN-UI.md per section 11. Actual external
+    actions and missing evidence retain their separate requirements.
 16. **Privacy.** Treat the owner's name, email and accounts as private. Never send them to an outside service.
 
 ## 2. The machine and how the work is laid out
@@ -803,34 +805,22 @@ Agents write `ROOT/.stack/questions/<track>-<slug>.md`. Each file has `Track:`, 
 (numbered options) and a `**Recommendation.**` section, and the agent carries on with its recommendation.
 
 1. List the files not yet recorded: `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions`.
-2. For each one, read it. If it is not the owner's own kind of question (section 1, rule 15), record the recommendation
-   under the owner's standing acceptance:
+2. Check each recommendation against the task and existing decisions. Apply it and continue. Record it under
+   the owner's standing acceptance with `python3 -I ROOT/.stack/scratch/lanes/record_auto.py <stem>`.
+   Preserve a copy before correcting any malformed headings. Only use record_owner.py for a direct answer.
+3. Document each new decision with its QD number, effect and acceptance criteria in DESIGN-COMPUTE.md or
+   DESIGN-UI.md. Include the applicable section of any other document that needs a follow-up. Notify the
+   affected lanes and verify the recorded behavior. The last number used at the original pause was QD-1933.
 
-   ```
-   python3 -I ROOT/.stack/scratch/lanes/record_auto.py <stem>
-   ```
+### 11.2 External requirements
 
-   It prints the new QD number. If it says "no options or recommendation", reformat the file's headings to
-   `**Options.**` and `**Recommendation.**` (keep a copy first), then run it again.
-3. If it is the owner's kind (a flag `| check` marks likely ones: downloads, accounts, counsel, money, permissions,
-   LFS), ask the owner, alone, with the options and your recommendation. Record the answer:
-
-   ```
-   python3 -I ROOT/.stack/scratch/lanes/record_owner.py <stem> <option number>
-   ```
-
-The last number used at the pause was **QD-1933**. Decisions that change the design are folded into DESIGN.md (and
-the COMPUTE, UI and INTEGRATION documents) by a track. Note them in that track's notes.
-
-### 11.2 Owner items, to ask one at a time
-
-These wait on the owner. Until they are answered, the work stays on fakes or dark. Ask each **alone** in the
-question dialog, with your recommendation, when the work that needs it is otherwise done:
+Record recommended decisions as above. Keep live actions and claims of completion dependent on the
+corresponding authorization, resources and evidence. Use local fixtures and gated implementations until then.
 
 - `ROOT/.stack/scratch/amendments-audit-1217/AUDIT.md`, "## Owner items": 25 items (accounts, counsel, signing
   ceremonies, store listings, Chutes funding, harness vendor accounts, and so on). Items 22 and 23 are already holds in
-  lane 44: ask them once.
-- `ROOT/.stack/scratch/beta-1216/OWNER-ITEMS.md`: the Burner and Bot beta's launch items. Ask them only once lanes
+  lane 44.
+- `ROOT/.stack/scratch/beta-1216/OWNER-ITEMS.md`: the Burner and Bot beta's launch items. Review them once lanes
   53-56 are done and `mmm/design/sidecar-beta/PARITY.md` is written, in the file's order.
 - The holds that stay open and are never faked (LANES.md, "Evidence and holds"):
   - K-104..K-110: Android release signing, the Firebase project, the enclave image, private benchmark fixtures, the
