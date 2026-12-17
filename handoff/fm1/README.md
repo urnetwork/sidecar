@@ -40,6 +40,7 @@ python3 -I handoff/fm1/test_answers.py
 python3 -I handoff/fm1/test_decisions.py
 python3 -I handoff/fm1/test_tip.py
 python3 -I handoff/fm1/test_heavy.py
+python3 -I handoff/fm1/test_check_run.py
 python3 -I handoff/fm1/check_decisions.py ../.stack/decisions/LEDGER.json
 node --test handoff/fm1/test_workflow.mjs
 /bin/bash handoff/fm1/test_keeper.sh
@@ -48,6 +49,18 @@ node --test handoff/fm1/test_workflow.mjs
 The decision check reads the live ledger and matches each post-handoff recommendation to one design entry. Use the existing QD bullet format in the relevant design document. Check the substance against the recorded recommendation and tested behavior.
 
 Tests use isolated boards, a local Git fixture and deterministic Workflow responses. Live builds and the five tip shards remain separate acceptance checks.
+
+### A check that outlives the terminal
+
+Install the executable `check-run` beside `board-progress`. Wrap the whole command sequence so closing the terminal cannot interrupt the next step through a broken output pipe. For example, run the following from the module under test, with `S`, `F`, `T` and `track` set as in LANES.md. Use a new attempt path for each run.
+
+```sh
+attempt="$S/scratch/$track/module-vet-1"
+"$F/check-run" "$attempt" "$T/lowgo" vet .
+"$F/check-run" --status "$attempt"
+```
+
+The command runs in the calling directory and uses the normal environment. Use non-sensitive check arguments. The directory records the argument list, process ID, OS start time, combined log and final exit code. `--status` reads the result or checks the process. A command that finishes still needs its exit code, selectors, input revisions and log reviewed. Inspect a missing result before retrying. The wrapper never overwrites an attempt or resubmits a job.
 
 The heavy job wrapper gives each pool its own admission queue. New callers reserve the next available slot in registration order. Registration ends as soon as the existing wrapper reserves a slot, so other jobs can use the remaining slots. The kernel releases a cancelled waiter's reservation. Existing processes from before installation finish independently. Slot limits, pressure checks and compile limits are unchanged.
 

@@ -15,6 +15,8 @@ For shared lists, include the feature’s own entries and preserve other writers
 
 Record commands, selectors, profiles, actual exit codes and log paths. Confirm expected tests executed. A missing result, skipped test or empty selector provides no evidence.
 
+For long checks, persist the entire script’s output and exit status independently of the terminal. Use `"$F/check-run" "$S/scratch/<track>/<attempt>" <command> ...` with a fresh directory, or an existing launcher that records equivalent evidence. Keep the normal wrappers inside the command. After an interruption inspect `"$F/check-run" --status <attempt-directory>`, the live process and the log before continuing. Let a live job finish. Recheck an unknown status and recover missing evidence only after confirming that the original job ended.
+
 - In each changed Go module use lowgo build ./..., vet the changed packages and run focused tests with -count=1 -run, both plain and -tags sidecar_testhooks. Include the relevant direct-path selector, success path and refusal cases. Check current tip failures for overlap. Keep sidecar and sdk root suites on the tip shards.
 - For sidecar root changes include the selectors printed by "$F/root-rules". For changed root tests add `GOOS=js GOARCH=wasm "$T/lowgo" vet .`. QD-1959 puts the shared repository checks (2c) on the exact combined batch before landing. Ordinary tracks may enqueue after their individual checks pass. In the handoff, state that the lander owns 2c. Dedicated fixes and direct merges run 2c on their own candidate. Preserve special checks and correct any known failures. Run this selector from the applicable sidecar/check directory. The long advisory scan runs in full rules and applicable landcheck jobs.
 
