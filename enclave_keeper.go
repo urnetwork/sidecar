@@ -58,6 +58,7 @@ type EnclaveKeeperCard struct {
 	Indexer         bool
 	CanStop         bool
 	CanStart        bool
+	CanRemove       bool
 	Running         bool
 	Unreachable     bool
 	CatalogOut      bool
@@ -140,8 +141,14 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	indexer := view.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
 	authority := place.authority.ApprovalCapable(place.sidecarId) && (!indexer || facts.Administrator)
 	canStart := authority && file.Keeper != nil && *file.Keeper == place.sidecarId
-	placed := (file.Provider == EnclaveProviderCathedral && facts.PinnedHost && bootstrap.GetCloud() == "") ||
-		(EnclaveCloudKnown(file.Provider) && bootstrap.GetCloud() == file.Provider && facts.OwnAccount)
+	placed := view.Shape == file.Shape && view.Label == file.Label &&
+		((file.Provider == EnclaveProviderCathedral && file.Label == "" && facts.PinnedHost && bootstrap.GetCloud() == "") ||
+			(EnclaveCloudKnown(file.Provider) && file.Label != "" && bootstrap.GetCloud() == file.Provider && facts.OwnAccount))
+	switch view.State {
+	case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
+		protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+		card.CanRemove = authority
+	}
 	card.Indexer = indexer
 	card.CanStart = authority && placed && !facts.CatalogOut && facts.Revoked &&
 		(view.State == protocol.EnclaveState_ENCLAVE_STATE_STOPPED ||

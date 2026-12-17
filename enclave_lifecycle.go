@@ -17,9 +17,9 @@ import (
 
 // A stable effect target. The name is for people and never addresses a stop.
 type EnclaveLifecycleTarget struct {
-	EnclaveId   Id
-	SidecarId   Id
-	Incarnation uint64
+	EnclaveId   Id     `json:"enclave_id"`
+	SidecarId   Id     `json:"sidecar_id"`
+	Incarnation uint64 `json:"incarnation"`
 }
 
 // The durable facts outside the settings store. Known is false if the
@@ -45,10 +45,12 @@ type EnclaveLifecycle struct {
 	// The device's approved start through the normal kind 19 provisioning
 	// flow, which commits a new identity and incarnation before returning.
 	RequestStart func(context.Context, EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error)
-	Status       func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
-	Revoke       func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Destroy      func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Retire       func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// Waits for the signed deletion decision for these exact kind 22 bytes.
+	DecideRemoval func(context.Context, []byte) (*bridge.Signed, error)
+	Status        func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
+	Revoke        func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Destroy       func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Retire        func(context.Context, EnclaveLifecycleTarget, []byte) error
 }
 
 // Partial completion remains uncertain under the same effect key.
@@ -331,4 +333,97 @@ func (self *EnclaveLifecycle) Start(ctx context.Context, target EnclaveLifecycle
 		return EnclaveLifecycleTarget{}, ErrEnclaveSettingsConflict
 	}
 	return next, nil
+}
+
+// The terminal or app's confirmation of a stop or removal. The same stable
+// id can acquire a new incarnation, and every field is checked again.
+type EnclaveLifecycleReview struct {
+	Target   EnclaveLifecycleTarget `json:"target"`
+	Name     string                 `json:"name"`
+	Role     string                 `json:"role"`
+	Provider string                 `json:"provider"`
+	Shape    string                 `json:"shape"`
+	Label    string                 `json:"label"`
+	Remove   bool                   `json:"remove"`
+}
+
+// Resolve the operation on the member's device. The caller supplies no
+// machine address, administrative role, keeper identity or provider action.
+func (self *EnclaveLifecycle) ReviewChange(ctx context.Context, id Id, remove bool) (*EnclaveLifecycleReview, error) {
+	review, _, err := self.change(ctx, id, remove)
+	return review, err
+}
+
+// The signed removal review stays local. A stop signs no deletion decision.
+func (self *EnclaveLifecycle) change(ctx context.Context, id Id, remove bool) (*EnclaveLifecycleReview, *StoredCanonicalAction, error) {
+	if self == nil || self.Store == nil || self.Keeper == nil || self.Keeper.Store != self.Store {
+		return nil, nil, ErrEnclaveSettingsUnavailable
+	}
+	read, err := self.Store.Read(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	file := read.File
+	target, _, err := enclaveKeeperTarget(file, self.Store.settings)
+	if err != nil {
+		return nil, nil, err
+	}
+	card, err := self.Keeper.Card(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if card.Target != target {
+		return nil, nil, ErrEnclaveSettingsConflict
+	}
+	review := &EnclaveLifecycleReview{
+		Target: target, Name: file.Name, Role: file.Role, Shape: file.Shape,
+		Provider: file.Provider, Label: file.Label, Remove: remove,
+	}
+	if !remove {
+		if !card.CanStop || self.RequestStop == nil || self.RecordStop == nil {
+			return nil, nil, ErrSidecarGateDenied
+		}
+		return review, nil, nil
+	}
+	if !card.CanRemove || !self.removalAvailable() || self.DecideRemoval == nil {
+		return nil, nil, ErrSidecarGateDenied
+	}
+	action, err := enclaveRemovalPlan(file, self.Store.settings)
+	if err != nil {
+		return nil, nil, err
+	}
+	return review, action, nil
+}
+
+// Removal requires a signed decision in addition to the local confirmation.
+// A normal stop records the person's reason and preserves their settings.
+func (self *EnclaveLifecycle) ConfirmChange(ctx context.Context, review EnclaveLifecycleReview, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrSidecarGateDenied
+	}
+	current, action, err := self.change(ctx, review.Target.EnclaveId, review.Remove)
+	if err != nil {
+		return err
+	}
+	if review != *current {
+		return ErrEnclaveSettingsConflict
+	}
+	if !review.Remove {
+		return self.Stop(ctx, review.Target, origin, EnclaveStopRecord{Cause: EnclaveStopPerson})
+	}
+	decision, err := self.DecideRemoval(ctx, bytes.Clone(action.Bytes))
+	if err != nil {
+		return err
+	}
+	if decision == nil {
+		return ErrSidecarGateDenied
+	}
+	latest, approved, err := self.change(ctx, review.Target.EnclaveId, true)
+	if err != nil {
+		return err
+	}
+	if *latest != review || !bytes.Equal(approved.Bytes, action.Bytes) {
+		return ErrEnclaveSettingsConflict
+	}
+	return self.Remove(ctx, action.Bytes, origin, decision)
 }

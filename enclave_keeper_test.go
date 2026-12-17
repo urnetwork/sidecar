@@ -31,6 +31,9 @@ func newTestKeeperWorld(t *testing.T, indexer bool, provider string) *testKeeper
 	store := owner.storeOf(t, owner.phone)
 	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
 	file.Provider, file.Keeper = provider, &owner.phone
+	if provider == EnclaveProviderCathedral {
+		file.Label = ""
+	}
 	_, args := testEnclaveBootstrap(t)
 	if indexer {
 		args.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
@@ -60,7 +63,7 @@ func newTestKeeperWorld(t *testing.T, indexer bool, provider string) *testKeeper
 			View: &protocol.EnclaveView{
 				EnclaveId: file.EnclaveId.Bytes(), Incarnation: current.Incarnation,
 				State: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, Role: args.Role,
-				Provider: provider, BootstrapSha256: hash[:],
+				Provider: provider, Shape: file.Shape, Label: file.Label, BootstrapSha256: hash[:],
 			},
 			PinnedHost: true, Administrator: true, LastSeen: clock.Now(),
 		},
