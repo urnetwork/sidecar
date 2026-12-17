@@ -64,7 +64,7 @@ type urComputeSettings struct {
 
 // The values above.
 func defaultUrComputeSettings() *urComputeSettings {
-	return &urComputeSettings{PaygoUrl: "https://ur.io/compute",
+	return &urComputeSettings{PaygoUrl: "https://ur.io/app/account/compute",
 		ApprovalPollInterval:       2 * time.Second,
 		ApprovalWaitTimeout:        10 * time.Minute,
 		PromoCodeMaxCharacterCount: 32,
