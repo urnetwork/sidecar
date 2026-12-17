@@ -383,6 +383,7 @@ rpc_pins.go
 rpc_restricted.go
 rpc_search_leg.go
 rpc_send.go
+rpc_session_proof.go
 rpc_subprotocol.go
 service_tls.go
 service_tls_connect.go
@@ -438,6 +439,7 @@ stream_ids_extension.go
 stream_keepalive.go
 stream_listen.go
 stream_peer.go
+stream_session.go
 stream_state.go
 testhook.go
 tls_attestation.go
