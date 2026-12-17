@@ -111,18 +111,18 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// A new launch needs the current personal acknowledgment, including during
+// A new launch or mailbox grant needs the current personal acknowledgment, including during
 // any grace period for the version that preceded it.
-func urEnclaveAskDisclosure(ctx context.Context, cli *urCli, network string, review *sidecar.EnclaveLaunchReview) error {
-	if !review.NeedsDisclosure {
+func urEnclaveAskDisclosure(ctx context.Context, cli *urCli, network string, provider string, version uint32, needsDisclosure bool) error {
+	if !needsDisclosure {
 		return nil
 	}
 	list, err := urDisclosureList(ctx, cli, network)
 	if err != nil {
 		return err
 	}
-	view := urDisclosureView(list, "enclave:"+review.Provider)
-	if view == nil || !view.Asks || view.Version != review.DisclosureVersion || view.Scope != sidecar.ComputeDisclosureScopePerson {
+	view := urDisclosureView(list, "enclave:"+provider)
+	if view == nil || !view.Asks || view.Version != version || view.Scope != sidecar.ComputeDisclosureScopePerson {
 		return sidecar.ErrDisclosureChanged
 	}
 	if err := urDisclosureAckOnTty(ctx, cli, network, view); err != nil {
@@ -229,7 +229,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := urEnclaveLaunchTerms(*spec, review); err != nil {
 		return err
 	}
-	if err := urEnclaveAskDisclosure(ctx, cli, params.Network, review); err != nil {
+	if err := urEnclaveAskDisclosure(ctx, cli, params.Network, review.Provider, review.DisclosureVersion, review.NeedsDisclosure); err != nil {
 		return err
 	}
 	if err := urEnclavePrintMonth(cli, spec.ReserveMonth, review.Role == "indexer", review.Keeper, review.HourNanoUsd); err != nil {
