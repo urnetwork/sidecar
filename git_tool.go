@@ -41,9 +41,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The tool's name.
-const HarnessToolGit = "git"
-
 // The tool's description and schema, fixed by the build.
 const (
 	harnessGitDescription = "Runs git in your workspace with the arguments you give, as argv: the bundled git, whose " +
