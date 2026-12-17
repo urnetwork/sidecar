@@ -14459,8 +14459,9 @@ cap       a held store is unbounded by default, its disk the limit, with an opti
 refusal   at the cap, and while the disk's free space is under Storage.ReserveByteCount (1 GiB), the service
           refuses at once, by its own count, what 11.13's limit row refuses at the storage limit, segment uploads and
           pushes naming a new segment or inline record, with §20.7's QuotaRefusal {limit_key store_cap, or store_disk
-          at the reserve, limit, used, upgrade false} as RESOURCE_EXHAUSTED, a 429 with no Retry-After, since no
-          purchase or window lifts it; it accepts what that row accepts: maintenance pushes, a CUT, a DROP push that
+          at the reserve, limit, used, upgrade false} as 403 QUOTA_LIMIT, as at the storage limit and never a 429,
+          which refuses nothing (11.8), with no Retry-After, since no purchase or window lifts it (QD-1534); it
+          accepts what that row accepts: maintenance pushes, a CUT, a DROP push that
           uploads no segment and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
@@ -15892,7 +15893,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-74 (proposed).** A holder plays every hosted role for its store, evs's routes, gkm's, the log's verifier and sequencer under §7.9's rules, and the store's hints on `evs/store` streams, with `POST /sidecar/hint` for a sleeping phone; it authenticates each caller by its stream's Hello identity against the store's newest state and computes the scopes the exchange would mint by the same code, so no token exists for a local store, and an unadmitted client of the network reaches only the log's routes and its own member's recovery wraps, an island's holder refusing every other member device, a paired one, its `SidecarAdmit` marked `SIDECAR_CAPABILITY_PAIRED`, taking there only the pairing route's `unpair` and `reach` forms and, on the mail receiver's island, its remote mail, never an evs, gkm or log route, a key or a config read (11.13.1's pair row; §15.4). *Why:* [owner decision 816](#od-816)'s answers 2, 10, 19 and 25; api holds no policy to mint from, the stream already proves its peer end to end, and a pairing opens reach, never another device's storage.
 
-**D-EVS-75 (proposed).** A held store is unbounded unless its device caps it; at the cap, or within the disk's 1 GiB reserve, the service refuses payload as 11.13's limit row does, with a QuotaRefusal of `store_cap` or `store_disk` as RESOURCE_EXHAUSTED, and accepts maintenance, config pushes, deletions, migrations and erasures with their CLOSUREs and closure uploads within 11.12's rekey bounds alone, no per-eraser allowance or pacing applying (11.13.1). *Why:* answer 4; the reserve keeps room for the work that frees room; the allowance and pacing divide a hosted network's room among its erasers and pace drives networks share, and at a person's own cap they would only delay an erasure.
+**D-EVS-75 (proposed).** A held store is unbounded unless its device caps it; at the cap, or within the disk's 1 GiB reserve, the service refuses payload as 11.13's limit row does, with a QuotaRefusal of `store_cap` or `store_disk`, upgrade false, as 403 QUOTA_LIMIT, as evs answers the storage limit (QD-1534), and accepts maintenance, config pushes, deletions, migrations and erasures with their CLOSUREs and closure uploads within 11.12's rekey bounds alone, no per-eraser allowance or pacing applying (11.13.1). *Why:* answer 4; the reserve keeps room for the work that frees room; the allowance and pacing divide a hosted network's room among its erasers and pace drives networks share, and at a person's own cap they would only delay an erasure.
 
 **D-EVS-76 (proposed).** A device whose store another holds caches what it reads and writes in its sealed mirror, 2 GiB by default on phones and browsers and unbounded on desktops, evicting least-recently-used clean content that nothing pins and never a queued write; away from the holder it reads from the cache, answers EVS_HOLDER_OFFLINE to a caller that will not wait, queues every push, a shared ref's as an owned ref's, resolves conflicts by today's version checks and shows a quiet sync status, never the bar; on Pro and Team the mirror keeps its rules (11.11). *Why:* answers 3, 4 and 5; one mirror keeps one seal path and one eviction rule.
 
@@ -16011,7 +16012,7 @@ never     a query, which documents match it, or which trigrams documents share: 
        to a moving repo 409 MOVING and every route of a moved one 409 MOVED, naming the destination's mode; a
        local store's own: GET /evs/v1/store/objects?after=<key> and /evs/v1/store/object/<key> (an Owner's
        consented device), GET /evs/v1/store/status (any sidecar the store admits); at a local store's cap or disk
-       reserve, QuotaRefusal store_cap or store_disk as RESOURCE_EXHAUSTED; a read the cache cannot answer while
+       reserve, QuotaRefusal store_cap or store_disk as 403 QUOTA_LIMIT (QD-1534); a read the cache cannot answer while
        the holder is away, to a caller that will not wait, EVS_HOLDER_OFFLINE {holder} (11.11, 11.13.1)
   push refusals, each with the push id: 403 SCOPE; 402 QUOTA_PAYMENT and 403 QUOTA_LIMIT; 409 TIME_STALE,
        REPO_KEYING, REPO_DELETED, MAP_PARTS, MAP_SOURCE, SLOT_UNKNOWN, FORMAT_UNSUPPORTED {needs_format: 2}, REF_MODE,
