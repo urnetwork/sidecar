@@ -1,6 +1,6 @@
 // compute_auto_renew's work (DESIGN-COMPUTE §14.5, §9.8; BAL-M12-11): taskworker's job, every minute at the settings'
 // AutoRenewInterval, which CSRV-M12-05's registry and schedule call. A run reads the process's global Env (owner
-// decision 594) and passes it to sidecar/controller's ComputeAutoRenewRun, which charges each network with threshold on
+// decision 594) and passes it to sidecar/controller's ComputeAutoRenewRun, which meters a block for each enabled network
 // whose balance, holds left out, is below its T, by an indexed cursor a batch at a time. A run that examined a full
 // batch answers its cursor as the args of the run that continues it at once; a pass that reached its end answers none.
 

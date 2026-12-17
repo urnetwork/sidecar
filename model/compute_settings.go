@@ -58,13 +58,9 @@ type ComputeLedgerSettings struct {
 
 	// §9.5's Stripe packs, in credits: 10, 25, 50, 100, 250 and 500, none of 5, on which Stripe's fees take 9%.
 	StripePackCredits []int64
-	// §9.5's store consumables and monthly subscriptions, in credits: 10, 25, 50 and 100 each.
-	StoreConsumableCredits   []int64
-	StoreSubscriptionCredits []int64
-	// §9.8's Stripe monthly plan, M, in credits: 10, 25, 50, 100 or 250.
-	MonthlyPlanCredits []int64
 	// The longest store subscription a store's monthly plan names, the App Store's original transaction id or Play's
-	// purchase token, in bytes: 1024, past both stores' ids. A reading: neither store bounds a purchase token.
+	// purchase token, in bytes: 1024, past both stores' ids. A reading: neither store bounds a purchase token. §9.5's
+	// store consumables and §9.8's monthly plans are gone: the stores and Stripe sell TierPlans' tiers (§48.5).
 	StoreSubscriptionRefMaxByteCount int
 
 	// §9.11's balance cap: $10,000 a network. A purchase that would pass it is refused before payment.
@@ -277,6 +273,9 @@ type ComputeLedgerSettings struct {
 	PaygoBillAtNanoUsd         int64
 	PaygoFirstBillAtMaxNanoUsd int64
 	PaygoCapNanoUsd            int64
+	// The longest a meter event may be retried under the same id. Leave
+	// an hour inside Stripe's 24 hour deduplication window.
+	PaygoMeterRetryWindow time.Duration
 	// §48.11's storage: 0.05 credits a GB-month (CO-126) of the network's logical stored bytes, a GB being
 	// StorageGbByteCount (10^9) bytes, as 48.11's "100 GB reserves 4.93 credits" counts it; a month of storage is
 	// StorageMonthTime, 730 hours, so an hour's charge is the GB-month price ÷ 730; charged every StorageChargeInterval,
@@ -488,10 +487,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		GibPriceStepNanoUsd:    1_000_000,
 		SearchPriceStepNanoUsd: 100_000,
 
-		StripePackCredits:        []int64{10, 25, 50, 100, 250, 500},
-		StoreConsumableCredits:   []int64{10, 25, 50, 100},
-		StoreSubscriptionCredits: []int64{10, 25, 50, 100},
-		MonthlyPlanCredits:       []int64{10, 25, 50, 100, 250},
+		StripePackCredits: []int64{10, 25, 50, 100, 250, 500},
 
 		StoreSubscriptionRefMaxByteCount: 1024,
 
@@ -604,6 +600,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PaygoBillAtNanoUsd:          usd(50),
 		PaygoFirstBillAtMaxNanoUsd:  usd(50),
 		PaygoCapNanoUsd:             usd(200),
+		PaygoMeterRetryWindow:       23 * time.Hour,
 		StorageGbMonthNanoUsd:       cents(5),
 		StorageGbByteCount:          1_000_000_000,
 		StorageMonthTime:            730 * time.Hour,

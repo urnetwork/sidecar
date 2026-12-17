@@ -908,15 +908,20 @@ type ComputeBookedDay struct {
 }
 
 // networkId's booked charges of calls and searches since since's UTC day, by day, kind, sidecar, agent and member,
-// from compute_charge_day.
+// from compute_charge_day, and paid top-ups from compute_op. A top-up has no spend row.
 func ComputeRebuildDaysInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, since time.Time) ([]*ComputeBookedDay, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT day::text, kind, sidecar_id, agent_id, member_id, sum(amount_nano_usd + refunded_nano_usd)::bigint
 		FROM compute_charge_day
 		WHERE network_id = $1 AND day >= $2::date AND kind IN ($3, $4)
 		GROUP BY day, kind, sidecar_id, agent_id, member_id
-		ORDER BY day, kind, sidecar_id
-	`, networkId, ComputeUtcDay(since).Format(computeDayLayout), int16(ComputeChargeKindInference), int16(ComputeChargeKindWebSearch))
+		UNION ALL
+		SELECT ((start_time AT TIME ZONE 'UTC')::date)::text, kind, sidecar_id, agent_id, member_id, sum(reserve_nano_usd)::bigint
+		FROM compute_op
+		WHERE network_id = $1 AND start_time >= ($2::date::timestamp AT TIME ZONE 'UTC') AND kind = 8 AND state = $5
+		GROUP BY 1, kind, sidecar_id, agent_id, member_id
+		ORDER BY 1, 2, 3
+	`, networkId, ComputeUtcDay(since).Format(computeDayLayout), int16(ComputeChargeKindInference), int16(ComputeChargeKindWebSearch), int16(ComputeOpStateApplied))
 	if err != nil {
 		return nil, err
 	}

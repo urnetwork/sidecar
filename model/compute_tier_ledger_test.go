@@ -68,8 +68,8 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		}
 	}
 	// entry 23's 2026-12-16 amendment follows it (tier-credit-expiry)
-	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"] != len(steps)-1 {
-		t.Errorf("compute_paygo and then credit expiry's column are not BAL's last steps")
+	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"]+1 != index["compute_op_x402_topup"] || index["compute_op_x402_topup"]+1 != index["compute_paygo_setup"] {
+		t.Errorf("expected paygo, expiry, then the x402 index")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {
@@ -145,7 +145,7 @@ func TestComputeTierLedgerIdentifiers(t *testing.T) {
 	}
 	span := []int16{0, 1, 2, 3, 4, 5, 6, 7, 8}
 	check("charge kind", collect(span, func(n int16) (string, bool) { return ComputeChargeKind(n).String(), ComputeChargeKind(n).Valid() }),
-		map[int16]string{1: "inference", 2: "enclave_run", 3: "enclave_disk", 4: "enclave_host_egress", 5: "adjustment", 6: "web_search", 7: "storage"})
+		map[int16]string{1: "inference", 2: "enclave_run", 3: "enclave_disk", 4: "enclave_host_egress", 5: "adjustment", 6: "web_search", 7: "storage", 8: "x402_topup"})
 	check("lot kind", collect(span, func(n int16) (string, bool) { return ComputeLotKind(n).String(), ComputeLotKind(n).Valid() }),
 		map[int16]string{1: "purchase", 2: "subscription", 3: "promotion", 4: "adjustment", 5: "paygo_block"})
 	check("market", collect(span, func(n int16) (string, bool) { return ComputeMarket(n).String(), ComputeMarket(n).Valid() }),
@@ -161,11 +161,11 @@ func TestComputeTierLedgerIdentifiers(t *testing.T) {
 	}), map[int16]string{1: "person", 2: "tier_renewal", 3: "balance_renewal", 4: "hourly_recompute"})
 	check("paygo state", collect(span, func(n int16) (string, bool) { return ComputePaygoState(n).String(), ComputePaygoState(n).Valid() }),
 		map[int16]string{1: "on", 2: "suspended", 3: "off"})
-	// storage is written at launch, is no enclave's kind, and is the last of §9.6's kinds
+	// storage is written at launch, is no enclave's kind
 	if !ComputeChargeKindStorage.Written() || ComputeChargeKindStorage.Enclave() {
 		t.Error("storage is not a written, non-enclave kind")
 	}
-	if kinds := ComputeChargeKinds(); kinds[len(kinds)-1] != ComputeChargeKindStorage {
+	if kinds := ComputeChargeKinds(); kinds[len(kinds)-2] != ComputeChargeKindStorage || kinds[len(kinds)-1] != ComputeChargeKindX402Topup || ComputeChargeKindX402Topup.Written() {
 		t.Errorf("the kinds end with %s", kinds[len(kinds)-1])
 	}
 }

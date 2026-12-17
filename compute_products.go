@@ -1,113 +1,197 @@
-//go:build !ios_extension && !sidecar_http && !js
-
-// The stores' compute products (DESIGN-COMPUTE §9.5, D-BAL-8; BAL-M12-09): the compute.* product family the App Store
-// and Google Play sell, which server's store paths credit and the apps' sdk offers, both reading it here so the two
-// never disagree on what a product grants.
+// The compute tiers' products (DESIGN-COMPUTE §48.5, §48.6; D-TIER-1, D-TIER-2, D-TIER-12, D-TIER-18; R-TIER-1 to
+// R-TIER-3; entry 23 of DESIGN-SECOND-PASS.md until its fold): the compute.* product family the App Store, Google Play
+// and Stripe sell, which server's store and Stripe paths credit and the apps' sdk offers, all reading it here so they
+// never disagree on what a product is or grants.
 //
-//	compute.credits_<n>   a consumable of n credits: 10, 25, 50 and 100
-//	compute.monthly_<n>   an auto-renewing subscription granting n credits a month: 10, 25, 50 and 100, in one
-//	                      subscription group, so moving between them is a plan change (§9.5)
+//	compute.mini.monthly    Compute Mini, $14.99 a month: Pro, the mail enclave's month and 5 compute credits more
+//	compute.pro.monthly     Compute Pro, $29.99 a month: Pro, the mail enclave's month and 15 compute credits more
+//	compute.ultra.monthly   Compute Ultra, $99.99 a month: Pro, the mail enclave's month and 70 compute credits more
 //
-// A product id is an identifier: the family's prefix, the kind and the credits it was made with. What a product grants
-// is the settings' (QD-702): a product the settings do not list is no compute product, so retiring one is a settings
-// change, never a code one. Both stores sell the same ids, priced in each at the tier that nets at least the web price
-// after the commission URnetwork pays there (Q-BAL-3); the price is the store's, so nothing here holds one. A credit is
-// one US dollar of compute balance, whichever market sold it.
+// Each is an auto-renewing monthly subscription in URnetwork Pro's own subscription group, as its higher levels, in
+// the order Pro, Compute Mini, Compute Pro, Compute Ultra (Q-TIER-11): a Pro subscriber who takes a tier upgrades,
+// which the store prorates, so no one pays for Pro twice, and a downgrade takes effect at the next renewal (D-BAL-8).
+// Pro's monthly and yearly products stay in the group below them; Team stays a product of its own. There are no
+// consumables, no yearly tiers and no regional price (CO-120, Q-TIER-3): one price in every app, store and on Stripe,
+// each store showing it at its matching price point.
 //
-// The family keeps compute and Pro apart: a compute.* product never grants Pro, and Pro's products, none of which
-// starts with the family's prefix, never credit compute.
+// Every tier includes Pro (D-TIER-2): server's store and Stripe paths grant Pro for a compute.* product through Pro's
+// cycle chain, its market compute_tier, as they grant Pro's own products. A Pro subscription still grants no credits:
+// none of Pro's products starts with the family's prefix, so none reaches compute's paths.
+//
+// A tier's month's grant is the mail enclave's month on cpu-1 at the cheapest verified seller plus its compute credits
+// (§48.5); the enclave's part is the catalog's at each renewal (sidecar/controller's ComputeTierGrant), so the products
+// carry only the compute credits.
+//
+// A product id is an identifier: the family's prefix, the tier's word and its period. What a product costs and grants
+// is the settings' (QD-702): a tier the settings do not list is no product, so retiring one is a settings change,
+// never a code one. Server sells, credits and checks by the compute ledger's TierPlans (sidecar/controller's
+// ComputeTierProductSettings), and model's compute_store_products_test.go holds this file's defaults, the device's
+// offline list, to them. A credit is one US dollar of compute balance, whichever market sold it.
+//
+// This file builds on every leg, since the ledger's controller, which the js leg's tests link, reads the tiers; the
+// device's ComputeClient takes them from compute_products_client.go, on the legs it builds on.
 
 package sidecar
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 )
 
 // The prefix every compute product id starts with, and nothing of Pro's does: an identifier.
 const ComputeStoreProductFamily = "compute."
 
-// The kinds' words in a product id: identifiers.
+// The period's word ending every tier's product id: the tiers are monthly only (CO-120). An identifier.
+const computeStoreProductPeriod = ".monthly"
+
+// A compute tier, as compute_tier's tier column numbers it (§48.17): identifiers.
+type ComputeTier int16
+
 const (
-	computeStoreProductConsumable   = "credits_"
-	computeStoreProductSubscription = "monthly_"
+	ComputeTierMini  ComputeTier = 1
+	ComputeTierPro   ComputeTier = 2
+	ComputeTierUltra ComputeTier = 3
 )
 
-// What the stores' compute products grant, in credits, a credit one US dollar (§9.5).
+// The tier's word in its product id and on the surfaces that take one: mini, pro or ultra; "" for a tier §48.5 does
+// not name.
+func (self ComputeTier) String() string {
+	switch self {
+	case ComputeTierMini:
+		return "mini"
+	case ComputeTierPro:
+		return "pro"
+	case ComputeTierUltra:
+		return "ultra"
+	}
+	return ""
+}
+
+// The tier's name as copy says it, always with "Compute", since "Pro" alone names the network plan (§48.4); "" for a
+// tier §48.5 does not name.
+func (self ComputeTier) Name() string {
+	switch self {
+	case ComputeTierMini:
+		return "Compute Mini"
+	case ComputeTierPro:
+		return "Compute Pro"
+	case ComputeTierUltra:
+		return "Compute Ultra"
+	}
+	return ""
+}
+
+// The tier a word names, for the surfaces that take one: mini, pro or ultra.
+func ParseComputeTier(word string) (ComputeTier, bool) {
+	for _, tier := range []ComputeTier{ComputeTierMini, ComputeTierPro, ComputeTierUltra} {
+		if tier.String() == word {
+			return tier, true
+		}
+	}
+	return 0, false
+}
+
+// One tier as the settings sell it (§48.5).
+type ComputeTierSettings struct {
+	Tier ComputeTier
+	// Its one price a month, in nano-USD, before tax: the same in every store and on Stripe (D-TIER-1).
+	PriceNanoUsd int64
+	// The compute credits its month's grant adds to the mail enclave's month: 5, 15 or 70 (D-TIER-12, Q-TIER-12).
+	ComputeCredits int64
+}
+
+// What the compute tiers' products cost and grant (§48.5).
 type ComputeStoreProductSettings struct {
-	// The consumables: 10, 25, 50 and 100 credits.
-	ConsumableCredits []int64
-	// The monthly subscriptions, in one subscription group: 10, 25, 50 and 100 credits a month.
-	SubscriptionCredits []int64
+	// The tiers sold, in Pro's subscription group above Pro, lowest first: Compute Mini $14.99 and 5 credits, Compute
+	// Pro $29.99 and 15, Compute Ultra $99.99 and 70.
+	Tiers []*ComputeTierSettings
 }
 
 // The defaults, the only place one is set.
 func DefaultComputeStoreProductSettings() *ComputeStoreProductSettings {
 	return &ComputeStoreProductSettings{
-		ConsumableCredits:   []int64{10, 25, 50, 100},
-		SubscriptionCredits: []int64{10, 25, 50, 100},
+		Tiers: []*ComputeTierSettings{
+			{Tier: ComputeTierMini, PriceNanoUsd: 14_990_000_000, ComputeCredits: 5},
+			{Tier: ComputeTierPro, PriceNanoUsd: 29_990_000_000, ComputeCredits: 15},
+			{Tier: ComputeTierUltra, PriceNanoUsd: 99_990_000_000, ComputeCredits: 70},
+		},
 	}
 }
 
-// One compute product a store sells.
+// One compute product: a tier as every store and Stripe sell it.
 type ComputeStoreProduct struct {
-	// The store's product id, compute.credits_<n> or compute.monthly_<n>.
+	// The product id, compute.<tier>.monthly: the same in the App Store, Google Play and the config's Stripe prices.
 	ProductId string
-	// An auto-renewing subscription granting Credits each month; else a consumable bought once.
+	Tier      ComputeTier
+	// Its level in Pro's subscription group: 1 for the lowest tier above Pro's own products, which are level 0, and one
+	// more for each tier above it. A move to a higher level is an upgrade the store prorates at once; to a lower one a
+	// downgrade at the next renewal (D-BAL-8).
+	GroupLevel int
+	// Its one price a month, in nano-USD, before tax.
+	PriceNanoUsd int64
+	// The compute credits its month's grant adds to the mail enclave's month.
+	ComputeCredits int64
+	// Always true: every tier is an auto-renewing monthly subscription, and none is a consumable (Q-TIER-3).
 	Monthly bool
-	Credits int64
+	// Always true: every tier includes Pro (D-TIER-2).
+	IncludesPro bool
 }
 
-// The product id of a consumable, or of a monthly subscription, of credits.
-func ComputeStoreProductId(monthly bool, credits int64) string {
-	kind := computeStoreProductConsumable
-	if monthly {
-		kind = computeStoreProductSubscription
+// The product id of a tier: compute.<word>.monthly; "" for a tier §48.5 does not name.
+func ComputeStoreProductId(tier ComputeTier) string {
+	word := tier.String()
+	if word == "" {
+		return ""
 	}
-	return ComputeStoreProductFamily + kind + strconv.FormatInt(credits, 10)
+	return ComputeStoreProductFamily + word + computeStoreProductPeriod
 }
 
-// Whether productId is of the compute family, sold or not: what routes a store's report or notification to compute's
-// paths rather than Pro's.
+// Whether productId is of the compute family, sold or not: what routes a store's report or notification, or a Stripe
+// line, to compute's paths rather than Pro's alone.
 func ComputeStoreProductFamilyOf(productId string) bool {
 	return strings.HasPrefix(productId, ComputeStoreProductFamily)
 }
 
-// Every product the settings list, the consumables first, each kind in its settings' order.
+// Every product the settings list, in their order, which is the group's from the lowest level up; a tier §48.5 does
+// not name, a second listing of a tier, or a tier with no price, is skipped.
 func ComputeStoreProducts(settings *ComputeStoreProductSettings) []*ComputeStoreProduct {
 	if settings == nil {
 		settings = DefaultComputeStoreProductSettings()
 	}
 	products := []*ComputeStoreProduct{}
-	for _, credits := range settings.ConsumableCredits {
-		products = append(products, &ComputeStoreProduct{ProductId: ComputeStoreProductId(false, credits), Credits: credits})
-	}
-	for _, credits := range settings.SubscriptionCredits {
-		products = append(products, &ComputeStoreProduct{ProductId: ComputeStoreProductId(true, credits), Monthly: true, Credits: credits})
+	seen := map[ComputeTier]bool{}
+	for _, tier := range settings.Tiers {
+		if tier == nil || tier.Tier.String() == "" || seen[tier.Tier] || tier.PriceNanoUsd <= 0 || tier.ComputeCredits < 0 {
+			continue
+		}
+		seen[tier.Tier] = true
+		products = append(products, &ComputeStoreProduct{
+			ProductId:      ComputeStoreProductId(tier.Tier),
+			Tier:           tier.Tier,
+			GroupLevel:     len(products) + 1,
+			PriceNanoUsd:   tier.PriceNanoUsd,
+			ComputeCredits: tier.ComputeCredits,
+			Monthly:        true,
+			IncludesPro:    true,
+		})
 	}
 	return products
 }
 
-// The product productId names, false for one the settings do not sell: a compute.* id the settings do not list, or
-// any other id.
+// The product productId names, false for one the settings do not sell: a compute.* id the settings do not list, a
+// retired product's, or any other id.
 func ComputeStoreProductOf(settings *ComputeStoreProductSettings, productId string) (*ComputeStoreProduct, bool) {
-	index := slices.IndexFunc(ComputeStoreProducts(settings), func(product *ComputeStoreProduct) bool {
+	products := ComputeStoreProducts(settings)
+	index := slices.IndexFunc(products, func(product *ComputeStoreProduct) bool {
 		return product.ProductId == productId
 	})
 	if index < 0 {
 		return nil, false
 	}
-	return ComputeStoreProducts(settings)[index], true
+	return products[index], true
 }
 
-// The stores' products as the device's ComputeClient offers them: the same ids in the App Store and in Google Play.
-func init() {
-	registerComputeStoreProducts(func(market ComputeMarket) []*ComputePack {
-		packs := []*ComputePack{}
-		for _, product := range ComputeStoreProducts(nil) {
-			packs = append(packs, &ComputePack{Market: market, Monthly: product.Monthly, Credits: product.Credits, ProductId: product.ProductId})
-		}
-		return packs
-	})
+// The product of tier, false where the settings do not sell it.
+func ComputeStoreProductOfTier(settings *ComputeStoreProductSettings, tier ComputeTier) (*ComputeStoreProduct, bool) {
+	return ComputeStoreProductOf(settings, ComputeStoreProductId(tier))
 }

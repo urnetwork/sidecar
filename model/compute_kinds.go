@@ -35,6 +35,8 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search (§21).
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	// An agent's own payment, counted on its budgets alone (QD-1904).
+	ComputeChargeKindX402Topup ComputeChargeKind = 8
 	// An hour of a compute plan's, a Team's or any network's hosted storage on URnetwork's file clusters, its logical
 	// stored bytes at the GB-month price ÷ 730, the search index's included; drawn from the balance and no budget, and
 	// first from the network's storage retention reserve (§48.11, §48.17).
@@ -50,6 +52,7 @@ var computeChargeKinds = []ComputeChargeKind{
 	ComputeChargeKindAdjustment,
 	ComputeChargeKindWebSearch,
 	ComputeChargeKindStorage,
+	ComputeChargeKindX402Topup,
 }
 
 // Every kind §9.6 names.
@@ -72,6 +75,8 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindX402Topup:
+		return "x402_topup"
 	case ComputeChargeKindStorage:
 		return "storage"
 	}
@@ -88,9 +93,9 @@ func (self ComputeChargeKind) Valid() bool {
 	return false
 }
 
-// Whether a charge may carry the kind at launch: every kind but enclave_disk, which is reserved (§11.9).
+// Whether a charge may carry the kind at launch: excludes reserved and budget-only kinds.
 func (self ComputeChargeKind) Written() bool {
-	return self.Valid() && self != ComputeChargeKindEnclaveDisk
+	return self.Valid() && self != ComputeChargeKindEnclaveDisk && self != ComputeChargeKindX402Topup
 }
 
 // Whether the kind is an enclave's: its holds reach into the floor and budgets never bound it (§9.7, §16.4).

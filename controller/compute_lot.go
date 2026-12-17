@@ -8,7 +8,10 @@
 //	                   remaining, is drawn from the new lot at once, its draws written for the charges it pays, so a
 //	                   later refund knows what the lot paid for (§9.4's "drawn from the next lot credited"); a
 //	                   purchase is counted to its payer. A store purchase, whose payer was known only after the store
-//	                   took the money, is credited whatever the limits say, and flagged for review past one. A
+//	                   took the money, is credited whatever the limits say, and flagged for review past one; so is a
+//	                   purchase with no chargeback, a crypto invoice the rail credited or an agent's x402 top-up
+//	                   (§48.8), which names no payer and is held to the daily load and the cap alone, the new-account
+//	                   limits not binding it. A
 //	                   purchase, a plan's grant and a pay-as-you-go block, from any market, move the account's
 //	                   credit_expire_time to a year on (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140), never back;
 //	                   a promotion, an adjustment and a replay move nothing, and a reversal never does.
@@ -51,13 +54,15 @@ type ComputeCreditRequest struct {
 	Kind      model.ComputeLotKind
 	Market    model.ComputeMarket
 	// The PaymentIntent's id, the App Store's transaction id, Play's order id (never its purchase token, which a
-	// subscription keeps across renewals), a redemption's id, or an operator's case.
+	// subscription keeps across renewals), a crypto invoice's id, an x402 settlement's transaction, a redemption's id,
+	// or an operator's case.
 	MarketRef     string
 	AmountNanoUsd int64
 	// A promotion's lapse; nil for the rest.
 	ExpireTime *time.Time
 	// The payer's keyed hash (ComputePayerHash), whose limits a purchase counts to: a Stripe card's or an App Store
-	// account's. nil for a Play purchase, which counts to its network alone, a promotion and an operator's credit.
+	// account's. nil for a Play purchase, a crypto or x402 purchase (§48.8), each of which counts to its network alone,
+	// a promotion and an operator's credit.
 	PayerHash []byte
 	// A store purchase: the store took the money before its payer was known, so it is credited whatever the limits
 	// say and flagged for review past one. A Stripe purchase was checked before payment (ComputePurchaseCheck).
@@ -100,6 +105,9 @@ func computeCreditCheck(request *ComputeCreditRequest) error {
 	if request.Store && request.Market != model.ComputeMarketAppStore && request.Market != model.ComputeMarketGooglePlay {
 		return fmt.Errorf("%w: a store purchase is the App Store's or Play's", ErrComputeLedgerArgs)
 	}
+	if ComputeMarketWithoutChargeback(request.Market) && (request.Kind != model.ComputeLotKindPurchase || request.PayerHash != nil) {
+		return fmt.Errorf("%w: a crypto or x402 lot is a purchase naming no payer (§48.8)", ErrComputeLedgerArgs)
+	}
 	return nil
 }
 
@@ -107,10 +115,13 @@ func computeCreditCheck(request *ComputeCreditRequest) error {
 // for a purchase, a subscription's grant, a promotion's redemption and an operator's credit.
 func computeCreditLotInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, now time.Time) (*ComputeCreditAnswer, error) {
 	answer := &ComputeCreditAnswer{}
-	if request.Store {
-		// read before the lot is written, so the purchase counts once among what the limits sum
+	withoutChargeback := ComputeMarketWithoutChargeback(request.Market)
+	if request.Store || withoutChargeback {
+		// read before the lot is written, so the purchase counts once among what the limits sum; a purchase with no
+		// chargeback against the daily load and the cap alone
 		breaches, err := computeLoadBreachesInTx(env, ctx, tx, settings, &computeLoad{
-			networkId: request.NetworkId, payerHash: request.PayerHash, amount: request.AmountNanoUsd, purchase: request.Kind.Paid(),
+			networkId: request.NetworkId, payerHash: request.PayerHash, amount: request.AmountNanoUsd,
+			purchase: request.Kind.Paid() && !withoutChargeback,
 		}, now)
 		if err != nil {
 			return nil, err
@@ -252,6 +263,11 @@ func computeDrawOverrunInTx(env operator.Env, ctx context.Context, tx operator.D
 // Credits request's lot (see the file header): in one transaction under the network's fence, then the projection.
 // A replay answers the lot that stands, credited false.
 func ComputeCreditLot(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest) (*ComputeCreditAnswer, error) {
+	return computeCreditLotWithPeriod(env, ctx, settings, request, nil)
+}
+
+// Keeps a paid period with its grant under the same network fence. A replay must not clear a later billing retry.
+func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, period *ComputeTierChange) (*ComputeCreditAnswer, error) {
 	if err := computeCreditCheck(request); err != nil {
 		return nil, err
 	}
@@ -271,7 +287,18 @@ func ComputeCreditLot(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		var err error
 		answer, err = computeCreditLotInTx(env, ctx, tx, settings, request, now)
-		return err
+		if err != nil || !answer.Credited || period == nil {
+			return err
+		}
+		monthly, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
+		if err != nil {
+			return err
+		}
+		if monthly != nil && monthly.Enabled && (monthly.StripeSubscriptionId == nil || *monthly.StripeSubscriptionId != period.MarketRef) {
+			// Another subscription owns the network's tier.
+			return nil
+		}
+		return computeTierChangeInTx(env, ctx, tx, settings, period, now)
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
