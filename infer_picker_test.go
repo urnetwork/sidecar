@@ -58,6 +58,7 @@ func TestInferPickerHostAvailability(t *testing.T) {
 		t.Fatalf("lost choice switched silently: %v", err)
 	}
 	local.Unavailable = ""
+	listing.Picker.Entry(local.Name).Disabled = ""
 	delete(settings.Picks, "files")
 	chosen, err := inferTaskSpec(spec, settings, listing)
 	if err != nil || chosen.Model != remote.Name {
@@ -67,6 +68,10 @@ func TestInferPickerHostAvailability(t *testing.T) {
 	chosen, err = inferTaskSpec(spec, settings, listing)
 	if err != nil || chosen.Model != local.Name || chosen.Mentor != "" {
 		t.Fatalf("local %+v %v", chosen, err)
+	}
+	listing.Picker.Entry(local.Name).Disabled = "Can't do files and data"
+	if _, err := inferTaskSpec(spec, settings, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("a gated local model started %v", err)
 	}
 	listing.Recommended = ""
 	if _, err := inferTaskSpec(spec, settings, listing); !errors.Is(err, ErrInferPickRequired) {
@@ -110,11 +115,9 @@ func TestInferPickerLostDefault(t *testing.T) {
 	}
 }
 
-// A paired choice belongs to the least private route. The same gesture
-// configures exactly its mentor or fallback. Losing the plan disables it.
-func TestInferPickerPlanPair(t *testing.T) {
-	const worker = "chutes-qwen3.8-27b-tee-high"
-	const mentor = "chatgpt-gpt-6.2-sol-high"
+// A public test release with a stronger plan mentor and two eligible pairs.
+func testPickerTable(t *testing.T, worker string, mentor string) *picker.Table {
+	t.Helper()
 	const baseline = "baseline"
 	price := picker.Price{NanoUsd: picker.Classes{Fresh: 10, Output: 100}}
 	release := picker.Release{
@@ -148,6 +151,45 @@ func TestInferPickerPlanPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return table
+}
+
+// The agent gets useful comparisons and local pricing without the member's
+// saved picks, disclosure prose or the option to name a mentor in a launch.
+func TestInferPickerAgentModelList(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	table := testPickerTable(t, worker, "chatgpt-gpt-6.2-sol-high")
+	world := newTestInferCheckWorld(t, nil)
+	tool, ctx := testInferModelsListTool(world, NewId())
+	tool.table = func() (*picker.Table, error) { return table, nil }
+	answer, result := testInferModelsList(t, tool, ctx, "")
+	if len(answer.Models) == 0 || !answer.Models[0].Free || !answer.Models[0].Local || strings.Contains(result.Text, "picks") || strings.Contains(result.Text, "+review:") {
+		t.Fatalf("wrong view %s", result.Text)
+	}
+	for _, model := range answer.Models {
+		if len(model.Tags) != len(picker.Tasks()) || model.Tags[picker.Chat].Status != "No tag yet" || model.Free != (model.Label == ComputeLabelLocal) {
+			t.Fatalf("missing tasks or pricing %+v", model)
+		}
+	}
+	for _, model := range answer.Models {
+		if model.Name == worker {
+			tag := model.Tags[picker.Files]
+			if !tag.Projected || !strings.Contains(tag.Display, "projected") || tag.Measured != "" {
+				t.Fatalf("missing projection %+v", tag)
+			}
+			return
+		}
+	}
+	t.Fatal("the router's worker was not listed")
+}
+
+// A paired choice belongs to the least private route. The same gesture
+// configures exactly its mentor or fallback. Losing the plan disables it.
+func TestInferPickerPlanPair(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	const mentor = "chatgpt-gpt-6.2-sol-high"
+	table := testPickerTable(t, worker, mentor)
+	var err error
 	plan := &InferModelsEntry{Name: mentor, Provider: "chatgpt", Kind: InferCatalogKind("plan"), Label: ComputeLabelNone, DisclosureId: "plan:chatgpt", Signed: true}
 	listing := &InferModelsListing{Entries: []*InferModelsEntry{
 		{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true},

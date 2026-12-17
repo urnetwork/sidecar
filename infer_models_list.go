@@ -24,6 +24,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/urnetwork/sidecar/picker"
 )
 
 // The tool's name, as the Harness registers it.
@@ -60,19 +62,36 @@ func newInferModelsListTool(harness *Harness) (HarnessTool, error) {
 	if harness == nil || harness.router == nil {
 		return nil, errors.New("models_list needs the Harness's router")
 	}
-	return &inferModelsListTool{router: harness.router, settings: DefaultInferSettings()}, nil
+	tool := &inferModelsListTool{router: harness.router, settings: DefaultInferSettings()}
+	if host, ok := harness.network.(*harnessSidecarNetwork); ok && host.sidecar != nil {
+		tool.table = host.sidecar.pickerTable
+	}
+	return tool, nil
 }
 
 // models_list over a router.
 type inferModelsListTool struct {
+	table    func() (*picker.Table, error)
 	router   InferRouter
 	settings *InferSettings
 }
 
+// A tool reports public estimates and measurements only. Member choices,
+// combinations, disclosure texts and provider-supplied prose stay out of it.
+type inferModelsListTag struct {
+	Display   string `json:"display,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Projected bool   `json:"projected"`
+	Measured  string `json:"measured,omitempty"`
+}
+
 // One model as models_list gives it.
 type inferModelsListEntry struct {
-	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
-	MeasuredOn      string                `json:"measured_on,omitempty"`
+	Local           bool                               `json:"local"`
+	Free            bool                               `json:"free"`
+	Tags            map[picker.Task]inferModelsListTag `json:"tags"`
+	HarnessSettings *HarnessModelSettings              `json:"harness_settings,omitempty"`
+	MeasuredOn      string                             `json:"measured_on,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`
@@ -167,6 +186,14 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 	if err != nil {
 		return nil, err
 	}
+	var table *picker.Table
+	if self.table != nil {
+		// Missing or rejected projections never change the router's admission.
+		if checked, err := self.table(); err == nil {
+			table = checked
+		}
+	}
+	own, _ := catalog.Recommended()
 	listing := inferCheckWithoutAsking(ctx)
 	answer := &inferModelsListAnswer{Models: []*inferModelsListEntry{}}
 	for _, entry := range catalog.Entries() {
@@ -215,6 +242,16 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			continue
 		}
 		listed.Name = name
+		listed.Local = entry.Kind == InferCatalogKindLocal
+		listed.Free = listed.Local
+		listed.Tags = make(map[picker.Task]inferModelsListTag)
+		for _, task := range picker.Tasks() {
+			tag := picker.Tag{Status: "No tag yet"}
+			if table != nil {
+				tag = table.Lookup(task, entry.Name(effort))
+			}
+			listed.Tags[task] = inferModelsListTag{Display: tag.Display, Status: tag.Status, Projected: tag.Projected, Measured: tag.Measured}
+		}
 		if entry.Remote != nil {
 			listed.InputNanoUsdPerMillion = entry.Remote.InputNanoUsdPerMillion
 			listed.OutputNanoUsdPerMillion = entry.Remote.OutputNanoUsdPerMillion
@@ -226,6 +263,10 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		// local first, as the picker shows them, each group in the catalog's order
 		aLocal, bLocal := a.Label == ComputeLabelLocal, b.Label == ComputeLabelLocal
 		switch {
+		case a.Name == own && b.Name != own:
+			return -1
+		case b.Name == own && a.Name != own:
+			return 1
 		case aLocal && !bLocal:
 			return -1
 		case !aLocal && bLocal:

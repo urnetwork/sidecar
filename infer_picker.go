@@ -355,6 +355,12 @@ func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listin
 		}
 		for _, entry := range listing.Entries {
 			if entry.Name == out.Model || entry.Alias == out.Model || slices.Contains(entry.Names, out.Model) {
+				if listing.Picker != nil {
+					row := listing.Picker.Entry(entry.Name)
+					if row == nil || row.Disabled != "" {
+						return nil, ErrInferPickRequired
+					}
+				}
 				if entry.Unavailable != "" || (settings.Default == "" && entry.Kind != InferCatalogKindLocal) {
 					return nil, ErrInferPickRequired
 				}
