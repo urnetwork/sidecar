@@ -422,6 +422,9 @@ func approvalComputeIdCheck(name string, id []byte, optional bool) error {
 // Field 42: an enclave id of 16 bytes, required where the action names an enclave that stands (20, 22, 24); on kind 19
 // its shape, provider and label, and no name, which rides sealed in field 38.
 func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.EnclaveFields) error {
+	if err := checkEnclaveReserveChoice(kind, enclave); err != nil {
+		return err
+	}
 	if err := approvalComputeIdCheck("enclave_id", enclave.GetEnclaveId(), kind == SidecarActionEnclaveCreate); err != nil {
 		return err
 	}
