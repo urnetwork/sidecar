@@ -24,7 +24,8 @@
 // matched by the calls that carried them and by the hashes the tool served in the run.
 //
 // Limits are Ingest's settings: a payload or tool body over PayloadByteCount is cut, a file over FileByteCount goes by
-// hash and size, and a run past RunHourByteCount in an hour drops the rest of that hour's bodies. Every cut, missed
+// its path alone, with no hash, since a hash must be of the bytes as sealed, after redaction (RECORD.md section 5;
+// ingest_sealed_hash.go), and a run past RunHourByteCount in an hour drops the rest of that hour's bodies. Every cut, missed
 // event, redaction, bypass mode and changed config is a gap on the run's file (RunStore.AddGap), in RECORD.md's codes,
 // counted where it occurs and never inferred at the end. Redaction runs before anything is sealed, with the network's
 // spool redactor (MCP-M3-17); with none, nothing is sealed and the event is a gap, the closed direction. A run in a
@@ -336,7 +337,8 @@ type ingestRunState struct {
 	Sources []string `json:"sources"`
 	// whether the newest Coverage is newer than the last event
 	Covered bool `json:"covered"`
-	// the after hashes already stored as blobs, hex, newest last
+	// the after hashes already stored as blobs, hex of the bytes as sealed, after redaction, newest last (a state
+	// written before that held the bytes' own, which match the sealed ones wherever nothing was redacted)
 	BlobHashes []string `json:"blob_hashes"`
 	// the transcript's missing path was counted once
 	TranscriptGapped bool `json:"transcript_gapped"`
