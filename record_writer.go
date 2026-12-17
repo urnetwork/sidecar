@@ -827,14 +827,17 @@ func (self *RecordDraft) check() error {
 }
 
 // The body as it will be sealed: the stored bytes, or the message marshaled once, deterministically. Held to section
-// 6.4's caps either way, and a directory kind's to §16.11's redaction row, so no field it covers is sealed holding a
-// secret.
+// 6.4's caps either way, a directory kind's to §16.11's redaction row, so no field it covers is sealed holding a
+// secret, and a blob's hash to its content as sealed (RECORD.md section 5's file hashes).
 func (self *RecordDraft) bodyBytes() ([]byte, error) {
 	if self.StoredBody != nil {
 		if err := RecordBodyValidateStored(self.Kind, self.StoredBody); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
 		}
 		if err := directoryRefuseUnredacted(self.Kind, nil, self.StoredBody); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
+		}
+		if err := recordBlobRefuseUnsealedHash(self.Kind, nil, self.StoredBody); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
 		}
 		return bytes.Clone(self.StoredBody), nil
@@ -849,6 +852,9 @@ func (self *RecordDraft) bodyBytes() ([]byte, error) {
 		}
 	}
 	if err := directoryRefuseUnredacted(self.Kind, self.Body, nil); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
+	}
+	if err := recordBlobRefuseUnsealedHash(self.Kind, self.Body, nil); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
 	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.Body)

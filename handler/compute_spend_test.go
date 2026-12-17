@@ -607,6 +607,8 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		UpdateTime:       time.Date(2026, time.November, 24, 13, 30, 0, 0, time.UTC),
 		AtRiskEnclaveIds: []operator.Id{testComputeReadId(0x2e)},
 		IndexerDaysLeft:  &days,
+		// 120 GB held: 5.92 credits set aside for retention (§48.11, TIER-29)
+		StorageReserve: &controller.ComputeStorageReserveState{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
 	}
 	payer := testComputeReadId(0x0a)
 	autoRenew := &controller.ComputeAutoRenewState{
