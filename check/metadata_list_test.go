@@ -85,6 +85,24 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "roles, principal, source subject, whether that subject is a sidecar client (source_subject_sidecar_held), source network, the contract class",
 	},
 	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "the Redis contract-hole projection (existing)",
+		list:     "the Redis contract-hole projection (existing) and the Redis contract_create_request record for retries",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "the contract-hole projection's client pairs",
+		list:     "the contract-hole projection's client pairs, and for a repeated CreateContract the client and request ids, request fingerprint, claim token or created contract facts and seals including the sidecar mark, only the presence of a window delegation",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "projection keys with their contract, and in ops-3's bundles",
+		list:     "projection keys with their contract, and in ops-3's bundles, request claims 20 seconds and created request records one minute by default",
+	},
+	{
 		// tls-signin-plan-metadata-rows (QD-1504): what sign-in at the TLS edge stores beyond §2.8's api-11 and tls-5 (owner
 		// decisions 811 to 813; the plan's section 7), ahead of the columns tls-signin-issuer and tls-signin-charge-api create
 		// (I-18): api-11's store gains the authorization code's two columns
