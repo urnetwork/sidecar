@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -28,7 +29,7 @@ type urHarnessConsolePrivacy struct {
 	human   *sidecar.HumanInputRequest
 	// The platform owns the presence prompt and signature verification.
 	// Submit must consume the borrowed buffers before returning.
-	submit      func(context.Context, *sidecar.HumanInputRequest, [][]byte) error
+	submit      func(context.Context, *sidecar.HumanInputRequest, [][]byte, []string) error
 	decline     func(sidecar.Id)
 	otherDevice string
 }
@@ -42,6 +43,7 @@ type urHarnessPrivateReview struct {
 // One takeover's private edit state. A code can never enter the draft.
 type urHarnessPrivateEdit struct {
 	values  [][]byte
+	uses    []string
 	index   int
 	request *sidecar.HumanInputRequest
 	preview *sidecar.RedactionPreview
@@ -57,6 +59,7 @@ func (self *urHarnessPrivateEdit) close() {
 		clear(value[:cap(value)])
 	}
 	clear(self.values)
+	clear(self.uses)
 }
 
 // Consumes /redact before a pasted argument or a following space can
@@ -90,7 +93,7 @@ func (self *urHarnessConsoleInputView) beginHuman(owner *urHarnessConsolePrivacy
 	self.privacy = owner
 	request := *owner.human
 	request.Fields = slices.Clone(owner.human.Fields)
-	self.lifetime.private = &urHarnessPrivateEdit{request: &request, values: make([][]byte, len(request.Fields))}
+	self.lifetime.private = &urHarnessPrivateEdit{request: &request, values: make([][]byte, len(request.Fields)), uses: make([]string, len(request.Fields))}
 	self.paintPrivate()
 	return true
 }
@@ -109,8 +112,27 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 			warning = "This run read outside content. Check where this goes.\n"
 		}
 		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, request.AgentId, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+		if dest.ConnectionId != (sidecar.Id{}) {
+			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
+		}
 		if dest.EnclaveId != (sidecar.Id{}) {
 			title += fmt.Sprintf("\nEnclave %q (%s), egress %q. Files saved by the command may be visible to agents.", dest.Provider, dest.Label, dest.Egress)
+		}
+		switch {
+		case field.Saved:
+			title += fmt.Sprintf("\nUse your saved %q in this run?", field.Label)
+		case field.Kind == "code":
+			title += "\nThis code can be used only once."
+		default:
+			title += "\n← / →  "
+			switch edit.uses[edit.index] {
+			case sidecar.HumanInputUseRun:
+				title += "Use for this run"
+			case sidecar.HumanInputSave:
+				title += "Save to my vault for this destination"
+			default:
+				title += "Use once"
+			}
 		}
 	}
 	if edit.preview != nil {
@@ -118,6 +140,12 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		title = fmt.Sprintf("Found in %d local record(s) across %d run(s). %d earlier export(s) may contain it.", preview.PlaceCount, preview.RunCount, len(preview.Exports))
 		if !preview.PlacesCounted {
 			title += " Some earlier history could not be checked."
+		}
+		for _, place := range preview.Places {
+			title += fmt.Sprintf("\n%s %s at %s", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
+		}
+		for _, export := range preview.Exports {
+			title += fmt.Sprintf("\nExport %s at %s may still contain this text.", export.DisclosureId, time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339))
 		}
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
@@ -168,6 +196,24 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 		if next := int(self.frame.review.next.Load()); next > self.frame.privateStart && next < len(self.frame.privateText) {
 			self.frame.privateStart = next
 			self.frame.review = &urHarnessPrivateReview{}
+		}
+	case urHarnessKeyLeft, urHarnessKeyRight:
+		if edit.request == nil || edit.cancel {
+			break
+		}
+		field := edit.request.Fields[edit.index]
+		if field.Saved || field.Kind == "code" {
+			break
+		}
+		choices := []string{"", sidecar.HumanInputUseRun, sidecar.HumanInputSave}
+		index := slices.Index(choices, edit.uses[edit.index])
+		if event.key == urHarnessKeyLeft {
+			index--
+		} else {
+			index++
+		}
+		if 0 <= index && index < len(choices) {
+			edit.uses[edit.index] = choices[index]
 		}
 	case urHarnessKeyUp:
 		edit.cancel = false
@@ -234,9 +280,9 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 			self.paintPrivate()
 			return
 		}
-		current, currentErr := owner.human.Approval(nil)
-		shown, shownErr := request.Approval(nil)
-		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil || owner.submit(owner.ctx, request, edit.values) != nil {
+		current, currentErr := owner.human.Approval(edit.uses)
+		shown, shownErr := request.Approval(edit.uses)
+		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil || owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)) != nil {
 			self.endPrivate("Presence was not verified. Open Needs you to try again.")
 			return
 		}

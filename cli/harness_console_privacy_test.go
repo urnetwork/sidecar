@@ -30,7 +30,7 @@ func TestUrHarnessConsoleRedactHistory(t *testing.T) {
 				if confirm {
 					return &sidecar.RedactionDecided{HistoryRewritePending: true}, nil
 				}
-				return &sidecar.RedactionPreview{Length: len(value), PlacesCounted: true, PlaceCount: 3, RunCount: 1}, nil
+				return &sidecar.RedactionPreview{Length: len(value), PlacesCounted: true, PlaceCount: 3, RunCount: 1, Places: []sidecar.RedactionPlace{{EntryId: sidecar.NewId(), Kind: "test_session", AtMs: 1}}}, nil
 			}})
 			if err != nil {
 				t.Fatal(err)
@@ -51,7 +51,7 @@ func TestUrHarnessConsoleRedactHistory(t *testing.T) {
 	held := input.view.lifetime.private.values[0]
 	input.feed("\r")
 	preview := input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
-	if !strings.Contains(preview, "3 local record") || len(calls) != 1 || <-calls != sidecar.RedactionsDaemonMethodPreview {
+	if !strings.Contains(preview, "3 local record") || !strings.Contains(preview, "test_session") || len(calls) != 1 || <-calls != sidecar.RedactionsDaemonMethodPreview {
 		t.Fatal("confirmation before preview")
 	}
 	input.feed("\r")
@@ -88,10 +88,10 @@ func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
 	submitted := 0
 	cancelled := 0
 	owner.decline = func(sidecar.Id) { cancelled++ }
-	owner.submit = func(ctx context.Context, shown *sidecar.HumanInputRequest, values [][]byte) error {
+	owner.submit = func(ctx context.Context, shown *sidecar.HumanInputRequest, values [][]byte, uses []string) error {
 		submitted++
 		held = values[0]
-		if shown.RequestId != request.RequestId || string(held) != value {
+		if shown.RequestId != request.RequestId || string(held) != value || len(uses) != 1 || uses[0] != "" {
 			t.Fatal("wrong request or field")
 		}
 		return nil
@@ -108,7 +108,7 @@ func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
 	if !input.view.beginHuman(owner) {
 		t.Fatal("request not parked")
 	}
-	input.feed(value)
+	input.feed(value + "\x1b[C")
 	size := urHarnessConsoleSize{columns: 42, rows: 8}
 	for page := 0; page < 20; page++ {
 		frame := input.view.frame
@@ -128,6 +128,52 @@ func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
 	input.feed("\r")
 	if submitted != 1 || cancelled != 0 || !bytes.Equal(held, make([]byte, len(value))) || input.view.frame.draft != "my draft" {
 		t.Fatal("incorrect submission or private input retained")
+	}
+	input.checkIntents(t)
+}
+
+// A reuse change requires rendering the updated approval. A saved
+// reference takes no value, even from a paste, and cannot be saved again.
+func TestUrHarnessConsoleHumanReuse(t *testing.T) {
+	input := newTestUrHarnessConsoleInput("", 0, 256)
+	size := urHarnessConsoleSize{columns: 96, rows: 20}
+	display := func() string {
+		return input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
+	}
+	request := &sidecar.HumanInputRequest{
+		RequestId: sidecar.NewId(), AgentId: sidecar.NewId(), Task: "example",
+		Call:        "⟦ask:text:First⟧ ⟦ask:token:Second⟧ ⟦secret:Third⟧",
+		Destination: sidecar.HumanDestination{Origin: "https://demo.example:443", ConnectionId: sidecar.NewId()},
+		Fields:      []sidecar.HumanInputField{{Kind: "text", Label: "First"}, {Kind: "token", Label: "Second"}, {Label: "Third", Saved: true}},
+	}
+	submitted := false
+	owner := &urHarnessConsolePrivacy{ctx: t.Context(), human: request,
+		submit: func(_ context.Context, _ *sidecar.HumanInputRequest, values [][]byte, uses []string) error {
+			submitted = true
+			if len(uses) != 3 || uses[0] != sidecar.HumanInputUseRun || uses[1] != sidecar.HumanInputSave || uses[2] != "" || len(values[2]) != 0 {
+				t.Fatal("reuse choices were lost or the saved value came from the terminal")
+			}
+			return nil
+		},
+	}
+	if !input.view.beginHuman(owner) || !strings.Contains(display(), "Use once") {
+		t.Fatal("reuse was not off by default")
+	}
+	input.feed("synthetic-one\x1b[C\r")
+	if !strings.Contains(display(), "Use for this run") || input.view.lifetime.private.index != 0 {
+		t.Fatal("a changed choice was submitted without review")
+	}
+	input.feed("\rsynthetic-two\x1b[C\x1b[C")
+	if !strings.Contains(display(), "Save to my vault") {
+		t.Fatal("missing save choice")
+	}
+	input.feed("\rignored-paste\x1b[C")
+	if !strings.Contains(display(), "Use your saved") || len(input.view.lifetime.private.values[2]) != 0 {
+		t.Fatal("a saved reference allowed editing")
+	}
+	input.feed("\r")
+	if !submitted || input.view.lifetime.private != nil {
+		t.Fatal("the host did not receive the reviewed choice")
 	}
 	input.checkIntents(t)
 }
