@@ -14,7 +14,7 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-42, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-43, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
 // its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
@@ -22,11 +22,12 @@
 // §41, folded in from its entry 13), IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
 // from its entry 14), IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
 // entry 15), IC-40 with direct-call overruns (CO-103, CO-104; §44, folded in from its entry 16), IC-41 with Linux
-// updates (CO-105; §45, folded in from its entry 17), and IC-42 with Google AI plans (CO-108, CO-109; §46, folded in
-// from its entry 18), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
-// TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
-// SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
-// IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
+// updates (CO-105; §45, folded in from its entry 17), IC-42 with Google AI plans (CO-108, CO-109; §46, folded in from
+// its entry 18), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in from its entry 20), while D-CTRUST-1 and
+// the plan still say IC-23: the matrix follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's rows name
+// tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12, SKILL-M11-09 and CACL-M11-06), its tests to come with
+// them. Where §2.4's text names support (IC-2, IC-12, IC-24), SUP is among the areas, its rows owned by the
+// support-skill track, since §28 has no plan tasks.
 // IC-26's and IC-27's rows are §37's, built in the second pass after M16 (§19.1, §37.28) by §19.4's track H, the
 // Harness, since the plan has no tasks for §37; their tests come with them (INTEGRATION.md's SCRUB and HUMAN).
 // IC-28's rows are §38's, built in the second pass after entry 6's (§38.25), on the CLI beside track H (§19.4's
@@ -66,6 +67,12 @@
 // (§19.4's effort), so H owns them, in the root package beside the Harness and attached sessions: the managed
 // Antigravity's sign-in and the sign-in relay, its plan's container in the enclave, and the whole tasks it is given with
 // the gateway's refusal; the plan has no tasks for §46, and their tests come with them (INTEGRATION.md's GPLAN).
+// IC-43 names §6.4's model calls, whose floor INFER-M11-03's router checks already hold, and §47.6's three other ways
+// sidecar hands a model the person's work. Those are §47's, built in the second pass after entry 19's (§47.16) by
+// track H's and the apps' engineers (§19.4's effort), so H owns them, in the root package beside attached sessions,
+// the MCP server and support: the asking device's and the session daemon's checks of a run sent to an attached
+// session, MCP's gate by gateway run handle, and support's rule `floor`; the plan has no tasks for §47, and their
+// tests come with them (INTEGRATION.md's FL).
 
 package sidecar
 
@@ -153,12 +160,12 @@ const (
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
 // IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
-// IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, and §46's GPLAN, which IC-42 names;
-// no invariant names the sections between.
+// IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, §46's GPLAN, which IC-42 names,
+// and §47's FL, which IC-43 names; no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
@@ -168,10 +175,10 @@ var computeInvariantAreaCodes = []string{
 // §42's strong and weak harnesses, track H's; §43's import and Featured skills are track E's, track H's and the apps'
 // engineers'; §44's direct-call overruns are track C's, the compute service's, and the apps' engineers'; §45's Linux
 // updates are the updates track's, UPDATES-HANDOFF.md's build of the CLI, its daemon and the release tooling, with
-// DESIGN's M6; and §46's Google AI plans are track H's and the apps' engineers'.
+// DESIGN's M6; and §46's Google AI plans and §47's frontier labs are track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN", "FL"},
 	"E":             {"IMP"},
 	"C":             {"OVR"},
 	"updates":       {"UPD"},
@@ -1798,6 +1805,42 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "GPLAN",
 				point:     "a managed Antigravity gets only whole tasks, each an ACP prompt in a session of its own loop, never another loop's context, system prompt or tool definitions; the gateway never lists the plan's models, and ur plan gateway google is refused",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-43",
+		summary: "while the person's tee_only is on, or the network's assurance_floor is above none, nothing sidecar hands a model reaches one the floor refuses: no model call; no run sent to an attached session, checked on the asking device and by the session's daemon; no MCP result to a session whose harness process holds no gateway run handle; and no agent's message to support without the person's own approval",
+		areas:   []string{"INFER", "FL"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "INFER",
+				point:     "a remote model below the network's assurance_floor is refused by the router's checks, rule floor, and one below the person's tee_only, rule tee_only, before the call leaves the device",
+				pkg:       ".",
+				tests:     []string{"TestCheckRemoteBelowFloorRefused"},
+				milestone: computeMilestoneM11,
+				task:      "INFER-M11-03",
+			},
+			{
+				area:      "FL",
+				point:     "a run sidecar sends to an attached session passes the person's allow and tee_only and the network's providers and assurance_floor on the asking device before its thread opens, model_refused naming the rule and nothing leaving the device, and again in the session's daemon before it delivers and when a queued run starts, refused naming the rule",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "FL",
+				point:     "under tee_only or a floor above none, every R tool's result and ur:// resource read goes only to a session whose harness process holds a gateway run handle, the router checking each of its calls against the floor; any other session gets model_refused naming the rule and the fix, and ur status names it",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "FL",
+				point:     "under tee_only or a floor above none, an agent's message to support is kind 27, rule floor, which only the person decides, its card saying first that support's triage gives it to Anthropic's model",
 				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",

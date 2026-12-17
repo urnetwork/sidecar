@@ -7,8 +7,8 @@
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
 // version 1, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
 // the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), the harness
-// form with each binary's <harness>, <vendor> and <readers> lines (CO-52), and the connect form with each service's
-// <revocation> line, connect:custom's <service> worded generically (QD-1440);
+// form with each binary's <harness>, <vendor> and <readers> lines (CO-52) and its <training> line (CO-112, §47.8), and
+// the connect form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
 // its one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
 // design, keeping each entry's version, grace, instant and translations.
@@ -126,8 +126,8 @@ func testDisclosureDesignFences(t *testing.T, design string, heading string) []s
 
 // A fence's disclosures, each item's wrapped lines joined with a space: by header line (a text with none under the
 // key ""), and the fill lists after them (<inside>, by provider; <label>, <account> and <inside>, by cloud;
-// <revocation>, by service; <harness>, <vendor> and <readers>, by harness), name to line, a placeholder's lists by
-// provider and by cloud read as one.
+// <revocation>, by service; <harness>, <vendor>, <readers> and <training>, by harness), name to line, a placeholder's
+// lists by provider and by cloud read as one.
 func testDisclosureDesignParse(t *testing.T, fence string) (map[string]*testDisclosureDesignText, map[string]map[string]string) {
 	t.Helper()
 	texts := map[string]*testDisclosureDesignText{}
@@ -426,10 +426,10 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 	}
 }
 
-// The six harnesses' texts (CO-52, §7.12): §2.8's harness:<binary> form, filled by binary from its <harness>, <vendor>
-// and <readers> lists, one for each of the six binaries, each with its summary and both lists, and each saying, as the
-// owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to follow. They remain version 1
-// drafts until a release shows them (D-CTRUST-5).
+// The six harnesses' texts (CO-52, §7.12): §2.8's harness:<binary> form, filled by binary from its <harness>, <vendor>,
+// <readers> and <training> lists (CO-112, §47.8), one for each of the six binaries, each with its summary and both
+// lists, and each saying, as the owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to
+// follow. They remain version 1 drafts until a release shows them (D-CTRUST-5).
 func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
 	if err != nil {
@@ -465,7 +465,7 @@ func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDe
 		t.Fatalf("§2.8 holds no harness:<binary> form at version 1: %v", form)
 	}
 	binaries := []string{"agy", "claude", "codex", "copilot", "gemini", "grok"}
-	for _, placeholder := range []string{"<harness>", "<vendor>", "<readers>"} {
+	for _, placeholder := range []string{"<harness>", "<vendor>", "<readers>", "<training>"} {
 		if names := slices.Sorted(maps.Keys(fills[placeholder])); !slices.Equal(names, binaries) {
 			t.Fatalf("§2.8's %s list names %v, want %v", placeholder, names, binaries)
 		}
@@ -474,7 +474,7 @@ func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDe
 	for _, binary := range binaries {
 		filled["harness:"+binary] = testDisclosureFilled(form, map[string]string{
 			"<binary>": binary, "<harness>": fills["<harness>"][binary], "<vendor>": fills["<vendor>"][binary],
-			"<readers>": fills["<readers>"][binary],
+			"<readers>": fills["<readers>"][binary], "<training>": fills["<training>"][binary],
 		})
 	}
 	return filled
