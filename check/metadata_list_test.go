@@ -79,6 +79,12 @@ type metadataListAddition struct {
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
 	{
+		// connect-1 records the platform's sidecar mark alongside the source subject (QD-1872).
+		question: "bridge-d-acl-27-sdk-provider-sidecar-clients",
+		block:    "roles, principal, source subject and source network, the contract class",
+		list:     "roles, principal, source subject, whether that subject is a sidecar client (source_subject_sidecar_held), source network, the contract class",
+	},
+	{
 		// tls-signin-plan-metadata-rows (QD-1504): what sign-in at the TLS edge stores beyond §2.8's api-11 and tls-5 (owner
 		// decisions 811 to 813; the plan's section 7), ahead of the columns tls-signin-issuer and tls-signin-charge-api create
 		// (I-18): api-11's store gains the authorization code's two columns
