@@ -84,6 +84,11 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 	}
 	switch *choice.Value {
 	case "Go":
+		// A late answer authorizes exactly the revision displayed. A replacement
+		// or a cleared plan remains read-only until it has its own review.
+		if latest, _ := self.currentPlan(); latest != revision {
+			return &harnessRunEnd{stopReason: HarnessStopPlanPending, errorMessage: "The plan changed while waiting for approval. Review the new plan before continuing."}
+		}
 		if err := self.steerAmplifier(ctx, nil, "The person selected Go. Follow the approved plan. All ordinary permissions and approval checks still apply.", messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
