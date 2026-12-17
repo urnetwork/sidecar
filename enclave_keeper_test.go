@@ -1,0 +1,196 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The sponsor's actual store on an in-memory history. Only provider facts
+// and the new-incarnation call are fakes.
+type testKeeperWorld struct {
+	keeper    *EnclaveKeeper
+	clock     *mailReceiverTestClock
+	facts     *EnclaveKeeperObservation
+	enclaveId Id
+	effects   []string
+}
+
+// One admitted incarnation, observed on its keeper's device.
+func newTestKeeperWorld(t *testing.T, indexer bool, provider string) *testKeeperWorld {
+	t.Helper()
+	ctx := t.Context()
+	owner := newTestEnclaveStoreWorld()
+	owner.vault.writer = owner.phone
+	store := owner.storeOf(t, owner.phone)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	file.Provider, file.Keeper = provider, &owner.phone
+	_, args := testEnclaveBootstrap(t)
+	if indexer {
+		args.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		file.Role, file.Harness = "indexer", nil
+	}
+	if EnclaveCloudKnown(provider) {
+		args.Cloud, args.BrokerUrl = provider, ""
+	}
+	bootstrap, err := NewEnclaveBootstrap(args, owner.settings.Formats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := EnclaveBootstrapSha256(bootstrap)
+	clock := newMailReceiverTestClock()
+	current := file.Incarnations[0]
+	current.Bootstrap, current.SidecarId, current.StepMs = bootstrap, &args.SidecarId, clock.Now().UnixMilli()
+	first, err := store.Read(ctx, file.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Write(ctx, first, file); err != nil {
+		t.Fatal(err)
+	}
+	world := &testKeeperWorld{
+		clock: clock, enclaveId: file.EnclaveId,
+		facts: &EnclaveKeeperObservation{
+			View: &protocol.EnclaveView{
+				EnclaveId: file.EnclaveId.Bytes(), Incarnation: current.Incarnation,
+				State: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, Role: args.Role,
+				Provider: provider, BootstrapSha256: hash[:],
+			},
+			PinnedHost: true, Administrator: true, LastSeen: clock.Now(),
+		},
+	}
+	world.keeper = &EnclaveKeeper{
+		Store: store, Clock: clock,
+		Observe: func(ctx context.Context, target EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error) {
+			if target.EnclaveId != file.EnclaveId || target.SidecarId != args.SidecarId || target.Incarnation != current.Incarnation {
+				t.Fatal("lookup addressed the wrong incarnation")
+			}
+			return world.facts, nil
+		},
+		RevokeLost: func(ctx context.Context, target EnclaveLifecycleTarget) error {
+			world.effects = append(world.effects, "revoke")
+			world.facts.Revoked = true
+			return nil
+		},
+		StartNext: func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
+			if makeBeforeBreak {
+				world.effects = append(world.effects, "handoff")
+			} else {
+				world.effects = append(world.effects, "start")
+			}
+			return nil
+		},
+	}
+	return world
+}
+
+// No amount of silence or catalog withdrawal closes the billing window.
+func TestEnclaveProviderLeavesCatalogKeepsRunning(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	world.facts.CatalogOut = true
+	world.clock.Advance(5*time.Minute - time.Millisecond)
+	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || !card.Running || !card.CatalogOut || card.Unreachable {
+		t.Fatalf("before unreachable: %+v, %v", card, err)
+	}
+	world.clock.Advance(time.Millisecond)
+	card, err = world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || !card.Running || !card.Unreachable || len(world.effects) != 0 {
+		t.Fatalf("unreachable: %+v, %v, %v", card, world.effects, err)
+	}
+}
+
+// A top-up cannot undo the person's stop or either form of a run's stop.
+func TestEnclaveSuspensionRestartsOnlyBalanceStops(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+	world.facts.Revoked = true
+	world.facts.BalanceReady = true
+	for _, record := range []EnclaveStopRecord{
+		{Cause: EnclaveStopPerson},
+		{Cause: EnclaveStopRun, RunId: NewId(), RunName: "build"},
+		{Cause: EnclaveStopRun, RunId: NewId(), RunName: "review", Tainted: true},
+	} {
+		world.facts.Stop = record
+		card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if err != nil || card.Stop != record || len(world.effects) != 0 {
+			t.Fatalf("stop %+v: %+v, %v", record, card, err)
+		}
+	}
+	world.facts.Stop = EnclaveStopRecord{Cause: EnclaveStopBalance}
+	world.facts.BalanceReady = false
+	if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil || len(world.effects) != 0 {
+		t.Fatal("restarted before funding", err)
+	}
+	world.facts.BalanceReady = true
+	if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil || !slices.Equal(world.effects, []string{"start"}) {
+		t.Fatal("missing restart", world.effects, err)
+	}
+}
+
+// A confirmed loss is revoked before a successor. Silence and a view of
+// a different incarnation are not proof of loss.
+func TestEnclaveLostRevokedByHousekeeping(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil || len(world.effects) != 0 {
+		t.Fatal("acted on an unconfirmed failure", err)
+	}
+	world.facts.ProviderLost = true
+	world.facts.View.Incarnation++
+	if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); !errors.Is(err, ErrEnclaveSettingsConflict) || len(world.effects) != 0 {
+		t.Fatal("acted on another incarnation", err)
+	}
+	world.facts.View.Incarnation--
+	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || card.Stop.Cause != EnclaveStopLoss || !slices.Equal(world.effects, []string{"revoke", "start"}) {
+		t.Fatal("loss", card, world.effects, err)
+	}
+}
+
+// The dedicated host must still match the policy. In the person's cloud
+// the device checks its own account instead.
+func TestEnclaveKeeperRestartsOnThePinnedHost(t *testing.T) {
+	for _, provider := range []string{EnclaveProviderCathedral, EnclaveProviderGcp, EnclaveProviderAws} {
+		world := newTestKeeperWorld(t, false, provider)
+		world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+		world.facts.ProviderLost, world.facts.Revoked, world.facts.PinnedHost = true, true, false
+		card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if err != nil || !card.AskPerson || len(world.effects) != 0 {
+			t.Fatal(provider, card, world.effects, err)
+		}
+		world.facts.PinnedHost = provider == EnclaveProviderCathedral
+		world.facts.OwnAccount = EnclaveCloudKnown(provider)
+		if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil || !slices.Equal(world.effects, []string{"start"}) {
+			t.Fatal(provider, world.effects, err)
+		}
+	}
+}
+
+// The indexer's replacement is planned from seven days before expiry,
+// overlapping the predecessor. A non-admin may not apply the handoff.
+func TestEnclaveReplacedBeforeExpiry(t *testing.T) {
+	world := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
+	world.facts.Expires = world.clock.Now().Add(7*24*time.Hour + time.Millisecond)
+	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || card.Expiring || len(world.effects) != 0 {
+		t.Fatal("early replacement", card, err)
+	}
+	world.clock.Advance(time.Millisecond)
+	world.facts.Administrator = false
+	card, err = world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || !card.Expiring || !card.AskPerson || len(world.effects) != 0 {
+		t.Fatal("non-admin", card, world.effects, err)
+	}
+	world.facts.Administrator = true
+	card, err = world.keeper.Housekeep(t.Context(), world.enclaveId)
+	if err != nil || !card.Replace || card.Expired || !slices.Equal(world.effects, []string{"handoff"}) {
+		t.Fatal("expiry", card, world.effects, err)
+	}
+}

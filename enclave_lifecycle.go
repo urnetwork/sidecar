@@ -16,7 +16,7 @@ import (
 )
 
 // A stable effect target. The name is for people and never addresses a stop.
-type EnclaveRemovalTarget struct {
+type EnclaveLifecycleTarget struct {
 	EnclaveId   Id
 	SidecarId   Id
 	Incarnation uint64
@@ -37,10 +37,10 @@ type EnclaveRemovalStatus struct {
 type EnclaveLifecycle struct {
 	Sidecar *Sidecar
 	Store   *EnclaveSettingsStore
-	Status  func(context.Context, EnclaveRemovalTarget) (EnclaveRemovalStatus, error)
-	Revoke  func(context.Context, EnclaveRemovalTarget, []byte) error
-	Destroy func(context.Context, EnclaveRemovalTarget, []byte) error
-	Retire  func(context.Context, EnclaveRemovalTarget, []byte) error
+	Status  func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
+	Revoke  func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Destroy func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Retire  func(context.Context, EnclaveLifecycleTarget, []byte) error
 }
 
 // Partial completion remains uncertain under the same effect key.
@@ -83,21 +83,21 @@ func enclaveRemovalPlan(file *EnclaveSettingsFile, settings *EnclaveSettings) (*
 
 // Rebuilds the target from the actual decision bytes. Never use a caller's
 // parsed fields or a name to address a replacement.
-func enclaveRemovalTarget(canonical []byte) (EnclaveRemovalTarget, error) {
+func enclaveRemovalTarget(canonical []byte) (EnclaveLifecycleTarget, error) {
 	stored, err := ParseStoredCanonicalAction(canonical)
 	if err != nil {
-		return EnclaveRemovalTarget{}, err
+		return EnclaveLifecycleTarget{}, err
 	}
 	action := stored.Action
 	enclaveId, err := IdFromBytes(action.GetEnclave().GetEnclaveId())
 	if err != nil || enclaveId == (Id{}) || action.GetKind() != uint32(SidecarActionEnclaveDelete) {
-		return EnclaveRemovalTarget{}, ErrSidecarActionInvalid
+		return EnclaveLifecycleTarget{}, ErrSidecarActionInvalid
 	}
 	sidecarId, err := IdFromBytes(action.GetSubject())
 	if err != nil || sidecarId == (Id{}) || action.GetEnclave().GetIncarnation() == 0 {
-		return EnclaveRemovalTarget{}, ErrSidecarActionInvalid
+		return EnclaveLifecycleTarget{}, ErrSidecarActionInvalid
 	}
-	return EnclaveRemovalTarget{
+	return EnclaveLifecycleTarget{
 		EnclaveId: enclaveId, SidecarId: sidecarId, Incarnation: action.GetEnclave().GetIncarnation(),
 	}, nil
 }
@@ -149,7 +149,7 @@ func (self *EnclaveLifecycle) Remove(ctx context.Context, canonical []byte, orig
 type enclaveRemovalEffect struct {
 	lifecycle *EnclaveLifecycle
 	canonical []byte
-	target    EnclaveRemovalTarget
+	target    EnclaveLifecycleTarget
 }
 
 // Verifies the removal in order. An erased file has a removal version,

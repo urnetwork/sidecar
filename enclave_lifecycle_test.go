@@ -52,20 +52,20 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	device := newSidecarBase(nil, cheapKeychainSettings())
-	want := EnclaveRemovalTarget{EnclaveId: file.EnclaveId, SidecarId: bootstrap.SidecarId, Incarnation: file.Incarnations[0].Incarnation}
+	want := EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, SidecarId: bootstrap.SidecarId, Incarnation: file.Incarnations[0].Incarnation}
 	status := EnclaveRemovalStatus{Known: true}
 	key := sha256.Sum256([]byte("test removal"))
 	var calls []string
 	offline := errors.New("card inventory offline")
 	lifecycle := &EnclaveLifecycle{
 		Sidecar: device, Store: store,
-		Status: func(ctx context.Context, target EnclaveRemovalTarget) (EnclaveRemovalStatus, error) {
+		Status: func(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveRemovalStatus, error) {
 			if target != want {
 				t.Fatalf("status for another incarnation: %+v", target)
 			}
 			return status, nil
 		},
-		Revoke: func(ctx context.Context, target EnclaveRemovalTarget, effectKey []byte) error {
+		Revoke: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 			if target != want || !bytes.Equal(effectKey, key[:]) || status.Revoked {
 				t.Fatal("unexpected revocation")
 			}
@@ -73,7 +73,7 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 			status.Revoked = true
 			return nil
 		},
-		Destroy: func(ctx context.Context, target EnclaveRemovalTarget, effectKey []byte) error {
+		Destroy: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 			if target != want || !bytes.Equal(effectKey, key[:]) || !status.Revoked || status.VmGone {
 				t.Fatal("unexpected VM removal")
 			}
@@ -81,7 +81,7 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 			status.VmGone = true
 			return nil
 		},
-		Retire: func(ctx context.Context, target EnclaveRemovalTarget, effectKey []byte) error {
+		Retire: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 			read, err := store.Read(ctx, target.EnclaveId)
 			if err != nil || read.Version != 2 || read.File != nil || !status.VmGone || target != want || !bytes.Equal(effectKey, key[:]) {
 				t.Fatal("retired before the settings were gone")
