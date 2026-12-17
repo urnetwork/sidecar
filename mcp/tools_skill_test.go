@@ -95,6 +95,17 @@ func TestSkillReadMcp(t *testing.T) {
 	if got := testMcpSkillRead(t, switchedOn, onConn, sidecar.SupportSkillName); got != testMcpSkillBody(t, sidecar.SupportSkillName) {
 		t.Error("support's body differs with the switch on")
 	}
+	// the core read first lists every other skill of the daemon's set by name, support's with its switch on (the
+	// tool's description stays constant, D-MCP-3, so this list is where an agent finds the names)
+	core := testMcpSkillRead(t, switchedOn, onConn, sidecar.SkillName)
+	for _, skill := range sidecar.SkillSet(&sidecar.SidecarSettings{Support: support})[1:] {
+		if !strings.Contains(core, "\n- Read `"+skill.Name+"` ") {
+			t.Errorf("the core does not list %s", skill.Name)
+		}
+	}
+	if strings.Contains(testMcpSkillRead(t, env, conn, sidecar.SkillName), sidecar.SupportSkillName) {
+		t.Error("the core lists support with its switch off")
+	}
 
 	trimmed := sidecar.DefaultSkillSettings()
 	trimmed.Installed = []string{sidecar.SkillName, sidecar.SkillGitName}
