@@ -701,6 +701,9 @@ type testTeePathWorld struct {
 	// where set, the providers' halves in place of the synthetic one (the Chutes adapter's tests take the registered
 	// halves)
 	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
+	// where set, the broker the path asks in place of broker, which then serves only the provider's side (the broker
+	// client's tests put the device's client of the broker's routes here, over a stand-in of the routes' wire)
+	pathBroker inferTeeBroker
 
 	stateLock sync.Mutex
 	received  []*testTeeReceived
@@ -1035,9 +1038,13 @@ func testTeePathWithRouter(t *testing.T, world *testTeePathWorld) *testTeePathWo
 	if world.nonces == nil {
 		world.nonces = testInferTeeNonceStore(t, world.settings.Tee, testInferTeeNonceSidecarStore(t))
 	}
+	var pathBroker inferTeeBroker = world.broker
+	if world.pathBroker != nil {
+		pathBroker = world.pathBroker
+	}
 	path, err := newInferTeePath(&inferTeePathArgs{
 		Settings:   world.settings,
-		Broker:     world.broker,
+		Broker:     pathBroker,
 		Gate:       world.pathGate,
 		Salts:      salts,
 		Verifier:   func() (*AttestVerifier, error) { return world.verifier, nil },
@@ -1708,9 +1715,10 @@ func TestTeePathRefusesWithoutARemoteWorkTicket(t *testing.T) {
 // Without a registered client of the broker's TEE routes, the registered TEE path does not construct, and the router
 // refuses the kind before any evidence read or prompt leaves.
 func TestTeePathDoesNotConstructWithoutABrokerClient(t *testing.T) {
-	if inferTeeBrokerRegistration != nil {
-		t.Skip("this build registers a TEE broker client")
-	}
+	// Keep this registration confined to this nonparallel test.
+	previousBroker := inferTeeBrokerRegistration
+	t.Cleanup(func() { inferTeeBrokerRegistration = previousBroker })
+	inferTeeBrokerRegistration = nil
 	if _, err := newSidecarInferTeePath(nil, DefaultInferSettings()); !errors.Is(err, errInferTeeNoBroker) {
 		t.Fatalf("constructed without a broker client: %v", err)
 	}
