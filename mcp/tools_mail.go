@@ -872,6 +872,10 @@ func mcpMailSendOutOf(sent *sidecar.MailSendResult) *mcpMailSendOut {
 	}
 	out.SentCopy = sent.SentCopy
 	out.SentCopyCheck = sent.SentCopyCheck()
+	if out.SentCopyCheck == "" {
+		// Older clients and previously recorded receipts have no comparison.
+		out.SentCopyCheck = "unavailable"
+	}
 	accepted := 0
 	for _, recipient := range sent.Recipients {
 		if recipient == nil {
