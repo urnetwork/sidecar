@@ -27,7 +27,7 @@ type urEnclaveResolveReply struct {
 
 // The running member device, or a local test stand-in.
 type urEnclaveResolver interface {
-	resolveEnclaveId(ctx context.Context, name string) (sidecar.Id, error)
+	resolveEnclaveId(ctx context.Context, call *sidecar.DaemonCall, network string, name string) (sidecar.Id, error)
 }
 
 // Installs the read independently of any provider.
@@ -35,9 +35,26 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEnclaveResolveMethods)
 }
 
+// Use the selected network, then the control client's project, then the only
+// hosted network. Never substitute the default for an explicit choice.
+func (self *urDaemonNetwork) enclaveNetwork(call *sidecar.DaemonCall, network string) (*sidecar.Sidecar, error) {
+	if self.daemon == nil {
+		return nil, sidecar.ErrEnclaveSettingsUnavailable
+	}
+	id, err := self.daemon.ResolveNetwork(call.Hello, network)
+	if err != nil {
+		return nil, err
+	}
+	running, ok := self.daemon.SidecarForNetwork(id)
+	if !ok || running == nil {
+		return nil, sidecar.ErrEnclaveSettingsUnavailable
+	}
+	return running, nil
+}
+
 // The member's current verified settings include stopped enclaves.
-func (self *urDaemonNetwork) resolveEnclaveId(ctx context.Context, name string) (sidecar.Id, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) resolveEnclaveId(ctx context.Context, call *sidecar.DaemonCall, network string, name string) (sidecar.Id, error) {
+	running, err := self.enclaveNetwork(call, network)
 	if err != nil {
 		return sidecar.Id{}, err
 	}
@@ -61,7 +78,7 @@ func urEnclaveResolveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil || strings.TrimSpace(params.Name) == "" {
 				return nil, errors.New("an enclave name is required")
 			}
-			id, err := resolver.resolveEnclaveId(ctx, params.Name)
+			id, err := resolver.resolveEnclaveId(ctx, call, params.Network, params.Name)
 			if err != nil {
 				return nil, err
 			}

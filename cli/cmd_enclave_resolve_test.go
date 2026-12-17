@@ -16,7 +16,10 @@ type testUrEnclaveResolver struct {
 }
 
 // Returns no settings or provider access to the caller.
-func (self *testUrEnclaveResolver) resolveEnclaveId(ctx context.Context, name string) (sidecar.Id, error) {
+func (self *testUrEnclaveResolver) resolveEnclaveId(ctx context.Context, call *sidecar.DaemonCall, network string, name string) (sidecar.Id, error) {
+	if network != "work" {
+		return sidecar.Id{}, sidecar.ErrEnclaveSettingsUnavailable
+	}
 	switch name {
 	case "studio":
 		return self.id, nil
@@ -33,11 +36,11 @@ func TestUrEnclaveResolveId(t *testing.T) {
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, _, _ := newTestUrCli(daemon.socketPath)
 	ctx := context.Background()
-	if id, err := urResolveEnclaveId(ctx, cli, "", "studio"); err != nil || id != target.id {
+	if id, err := urResolveEnclaveId(ctx, cli, "work", "studio"); err != nil || id != target.id {
 		t.Fatalf("studio: %s, %v", id, err)
 	}
 	for _, name := range []string{"", "duplicate", target.id.String()} {
-		if id, err := urResolveEnclaveId(ctx, cli, "", name); err == nil || id != (sidecar.Id{}) {
+		if id, err := urResolveEnclaveId(ctx, cli, "work", name); err == nil || id != (sidecar.Id{}) {
 			t.Fatalf("name %q: %s, %v", name, id, err)
 		}
 	}

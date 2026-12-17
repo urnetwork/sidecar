@@ -684,6 +684,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 	self.store = store
 	self.enclaves, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
 		Self: store.args.Self, Authority: store.args.Authority, Vault: store.args.Vault, Alarm: store.args.Alarm,
+		Settings: sidecar.settings.Enclave,
 	})
 	if err != nil {
 		return nil, err
