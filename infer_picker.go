@@ -19,7 +19,7 @@ import (
 // A session must wait for the person's choice before starting a run.
 var ErrInferPickRequired = errors.New("Pick a model to start")
 
-// InferPickerRow is a worker and an optional mentor. Availability, disclosure and
+// A worker and an optional mentor. Availability, disclosure and
 // effective strength come from the live catalog, never the projections file.
 type InferPickerRow struct {
 	Id          string            `json:"id"`
@@ -40,7 +40,7 @@ type InferPickerRow struct {
 	Why         string            `json:"why,omitempty"`
 }
 
-// InferPicker carries the visible list and the recommended ids, in their display order.
+// The visible list and the recommended ids, in their display order.
 type InferPicker struct {
 	Task            picker.Task       `json:"task"`
 	Title           string            `json:"title"`
@@ -50,7 +50,7 @@ type InferPicker struct {
 	Rows            []*InferPickerRow `json:"rows"`
 }
 
-// Entry returns only a row that actually appears under the current filter.
+// Return only a row that actually appears under the current filter.
 func (self *InferPicker) Entry(id string) *InferPickerRow {
 	for _, row := range self.Rows {
 		if row.Id == id {
@@ -148,7 +148,7 @@ func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *I
 	return row
 }
 
-// BuildInferPicker is shared by native clients and offline fixtures. Unavailable rows never
+// Share this view between native clients and offline fixtures. Unavailable rows never
 // enter recommendations. The host's own model remains listed even when a floor refuses it.
 func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task picker.Task, all bool, selected string) (*InferPicker, error) {
 	if task == "" {
