@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testSkillReadHarnessTools selects the production skill_read spec through HarnessArgs.
@@ -238,5 +239,47 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 	namedSystem := systemOf(t, named, &HarnessAgentSpec{Name: "named", Tools: []string{HarnessToolSupportList}})
 	if namedSystem != named.skill.text {
 		t.Fatalf("an agent without skill_read got more than the core: %q", namedSystem)
+	}
+}
+
+// A continuation can narrow the tool list or move to a release with a different set. Only the new list belongs
+// in its prompt, even if a previous release carried the support body in a separate section.
+func TestHarnessContinuationReplacesTheSkillList(t *testing.T) {
+	now := time.UnixMilli(1_765_000_000_000)
+	item := func(sections []*HarnessPiSection) *SessionRenderItem {
+		t.Helper()
+		message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, message)
+		data, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &SessionRenderItem{Item: data}
+	}
+	parent := item([]*HarnessPiSection{
+		{Name: sessionHarnessSectionFirst, Text: "old core"},
+		{Name: SupportSkillName, Text: SupportSkillText()},
+		{Name: harnessSkillReadSection, Text: "old list"},
+	})
+	list, err := harnessSkillReadSkill(SkillSet(nil))
+	if err != nil || list == nil {
+		t.Fatalf("no default list: %v", err)
+	}
+	saltLine, err := NewInferCacheSalt(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, withReader := range []bool{false, true} {
+		set := &harnessToolSet{}
+		want := inferCacheSaltText(saltLine, "current core")
+		if withReader {
+			set.skills = []*HarnessToolSkill{list}
+			want += "\n\n" + list.Text
+		}
+		sections := harnessModeSections(HarnessModeGuided, saltLine, "current core", set, "", true)
+		system, _, _, err := sessionHarnessSystem([]*SessionRenderItem{parent, item(sections)})
+		if err != nil || system != want {
+			t.Errorf("continued prompt with reader %t: %q (%v), want %q", withReader, system, err, want)
+		}
 	}
 }
