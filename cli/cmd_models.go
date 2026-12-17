@@ -268,6 +268,9 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params.Provider, _ = options.String("--provider")
 	params.Task, _ = options.String("--task")
 	params.All = urOptionBool(options, "--all") || urOptionBool(options, "show")
+	// Keep the unqualified JSON catalog consumable by existing readers. Its
+	// picker field adds Chat rankings without replacing entries or search.
+	rawCatalog := jsonOut && params.Task == "" && !params.All
 	if params.Task == "" && (params.All || (!params.Local && !params.Tee && params.Provider == "")) {
 		params.Task = string(picker.Chat)
 	}
@@ -278,7 +281,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, params, false, listing); err != nil {
 		return err
 	}
-	if listing.Picker != nil && params.Task != "" {
+	if listing.Picker != nil && params.Task != "" && !rawCatalog {
 		id := ""
 		if urOptionBool(options, "show") {
 			id, _ = options.String("<name>")

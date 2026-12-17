@@ -113,4 +113,12 @@ func TestUrModelsPickerStartsOnChat(t *testing.T) {
 	if len(params) != 1 || json.Unmarshal(params[0], &read) != nil || read.Task != "chat" || !strings.Contains(output.stdout.String(), "Local · free") {
 		t.Fatalf("lost task or local pricing %s", output.stdout)
 	}
+	cli, output, _ = testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "models", "--json"}); code != urExitOk {
+		t.Fatalf("catalog %d %s", code, output.stderr)
+	}
+	var catalog sidecar.InferModelsListing
+	if json.Unmarshal([]byte(output.stdout.String()), &catalog) != nil || len(catalog.Entries) != len(listing.Entries) || catalog.Picker == nil || catalog.Picker.Task != picker.Chat || len(catalog.Picker.Rows) == 0 || !catalog.Picker.Rows[0].Free {
+		t.Fatalf("missing catalog entries or ranked chat rows %s", output.stdout)
+	}
 }
