@@ -108,8 +108,10 @@ type InferModelsSearchEntry struct {
 
 // The person's list of models and, where offered, search endpoints.
 type InferModelsListing struct {
-	Picker  *InferPicker        `json:"picker,omitempty"`
-	Entries []*InferModelsEntry `json:"entries"`
+	// The device model may still be shown greyed after a team restriction.
+	deviceModel string
+	Picker      *InferPicker        `json:"picker,omitempty"`
+	Entries     []*InferModelsEntry `json:"entries"`
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
 	Recommended string `json:"recommended,omitempty"`
 	// Why the list holds no local model, or no remote one, where it says.
@@ -298,6 +300,7 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 		if err != nil {
 			return nil, err
 		}
+		listing.deviceModel, _ = catalog.localDefault(true)
 		listing.Picker, err = BuildInferPicker(listing, table, picker.Task(filter.Task), filter.All, settings.Picks[filter.Task])
 		if err != nil {
 			return nil, err

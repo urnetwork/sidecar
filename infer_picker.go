@@ -117,6 +117,9 @@ func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *I
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
 		Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
+	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" {
+		row.Acknowledge = true
+	}
 	if mentor != nil {
 		if pair.Role == "review" {
 			row.Name += ", reviewed by " + pair.Mentor
@@ -183,7 +186,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 			tag = table.Lookup(task, id)
 			view.Baseline = "Tags compare with " + tag.Baseline + " working alone"
 		}
-		row := inferPickerRow(pair, worker, mentor, listing.Recommended, tag)
+		row := inferPickerRow(pair, worker, mentor, cmp.Or(listing.deviceModel, listing.Recommended), tag)
 		if row.Disabled != "" && !all && !row.Own && id != selected {
 			continue
 		}
@@ -191,6 +194,12 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 		if row.Disabled == "" && tag.Recommended && worker.Signed && (mentor == nil || mentor.Signed) {
 			ranked = append(ranked, row)
 		}
+	}
+	if selected != "" && view.Entry(selected) == nil {
+		view.Rows = append(view.Rows, &InferPickerRow{
+			Id: selected, Name: selected, Group: "Unavailable", Disabled: "Saved pick unavailable. Choose another model.",
+			Tag: picker.Tag{Task: task, Combination: selected},
+		})
 	}
 	slices.SortFunc(ranked, inferPickerCompare)
 	for i, row := range ranked {
