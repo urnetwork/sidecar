@@ -406,12 +406,25 @@ func TestConnectionFormatRefused(t *testing.T) {
 	}
 }
 
-// Nothing in Connection v1 can hold an access token, a code or a verifier: no member is named for one (Q-CONN-4).
+// Nothing in Connection v1 but a plan's own members can hold an access token, and nothing at all a code or a verifier:
+// no other member is named for one (Q-CONN-4). A plan's login names its shared access token, its generation and its
+// expiry under plan alone (§30.6), and Connection.checkSealed refuses a plan member on a service's record.
 func TestConnectionNamesNoAccessToken(t *testing.T) {
-	names := serviceJsonMemberNames(reflect.TypeFor[Connection]())
-	for name := range names {
-		for _, word := range []string{"access", "code", "verifier", "id_token", "password"} {
-			if strings.Contains(name, word) {
+	connection := reflect.TypeFor[Connection]()
+	for i := 0; i < connection.NumField(); i += 1 {
+		field := connection.Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		names := serviceJsonMemberNames(field.Type)
+		names[name] = true
+		for name := range names {
+			for _, word := range []string{"access", "code", "verifier", "id_token", "password"} {
+				if !strings.Contains(name, word) {
+					continue
+				}
+				if field.Name == "Plan" && word == "access" &&
+					slices.Contains([]string{"access_token", "access_generation", "access_expires_ms"}, name) {
+					continue
+				}
 				t.Errorf("connection.json names %q", name)
 			}
 		}
