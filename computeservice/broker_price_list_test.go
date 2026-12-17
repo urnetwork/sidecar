@@ -2,14 +2,16 @@ package computeservice
 
 // The price list read live (DESIGN-COMPUTE §48.12 as entry 23 amends it on 2026-12-16; D-TIER-24, D-TIER-34, D-TIER-35;
 // TIER-20's catalog legs): the hourly job reads a test Chutes catalog holding §48.12's 16 private models of 2026-12-16
-// and Cathedral's rooms, publishes a version, and the source lists it; a provider's raised price reaches the list within
-// the day's rebuild, never below its cost meanwhile. §48.12's table is this file's fixture, never the code's data.
+// and Cathedral's rooms, publishes a version, and the source lists it with the frontier comparison card drawn from it;
+// a provider's raised price reaches the list within the day's rebuild, never below its cost meanwhile. §48.12's table
+// is this file's fixture, never the code's data.
 
 import (
 	"context"
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,6 +236,38 @@ func TestComputePriceListFollowsTheProvidersPrices(t *testing.T) {
 	}
 	if communityCount != 4 {
 		t.Errorf("%d community builds marked, want 4", communityCount)
+	}
+
+	// the frontier comparison card rides in the list, drawn from the same published version and community marks with
+	// the release's data file (D-TIER-36): Gemma 4 beside each lab's smallest, then §48.12's two rows at the listed prices
+	card := list.FrontierComparison
+	if card == nil || card.Local == nil || card.Local.Name != "Gemma 4" || len(card.Rows) != 2 ||
+		card.CatalogReadDate != at.UTC().Format("2006-01-02") {
+		t.Fatalf("the list's card: %+v", card)
+	}
+	for i, want := range []struct {
+		model     string
+		goodFor   string
+		multiples []int64
+	}{
+		{parts["deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE"], "product_development,it_operations,document_processing", []int64{65, 16, 24, 66}},
+		{parts["Qwen/Qwen4-35B-A3B-TEE"], "support_center_triage,data_tagging_routing,sales_operations", []int64{34, 34, 260, 1_090}},
+	} {
+		row := card.Rows[i]
+		multiples := []int64{}
+		for _, cell := range row.Cells {
+			if cell.Direction != model.ComputeFrontierDirectionLess {
+				t.Errorf("%s beside %s: %s", row.Name, cell.Model, cell.Direction)
+			}
+			multiples = append(multiples, cell.MultipleTenths)
+		}
+		if row.Provider != string(ComputeProviderIdChutes) || row.Model != want.model || strings.Join(row.GoodFor, ",") != want.goodFor ||
+			!slices.Equal(multiples, want.multiples) {
+			t.Errorf("card row %d: %s %s, good for %v, multiples %v", i, row.Provider, row.Model, row.GoodFor, multiples)
+		}
+	}
+	if len(card.Caveats) != 3 {
+		t.Errorf("%d caveats", len(card.Caveats))
 	}
 
 	// Cathedral's rooms, each at its guide's price times 1.20 rounded up to $0.001 an hour; nothing else

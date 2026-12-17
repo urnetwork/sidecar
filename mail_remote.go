@@ -14,7 +14,9 @@
 //	          sidecar id; STORAGE-814.md section 7's reading)
 //	calls     the reads (list, list_address, read, read_message, unread, aliases, status, coverage, changes,
 //	          lookup) and the acts (flags, alias_create, alias_delete, send): one route each under
-//	          MailRemoteRoutePrefix (mail_remote_wire.go)
+//	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
+//	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
+//	          the receiver alike (mail_remote_wire.go's app calls; their paired halves beside each call's own code)
 //	acts      an act's approval stays with the device it starts on: this device's own gate passes the act before
 //	          it asks, and the receiver takes the call as this device's act carrying the use's effect_key, checking
 //	          only that its policy lets this device do it (mail_remote_server.go). Never queued: an act while the
@@ -72,7 +74,7 @@ func mailRemoteCallIsRead(call string) bool {
 		MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
-	return false
+	return mailRemoteAppCallIsRead(call)
 }
 
 // Whether call is one of the remote mail calls.
@@ -82,7 +84,7 @@ func mailRemoteCallKnown(call string) bool {
 		MailRemoteCallLookup, MailRemoteCallAliasRecord:
 		return true
 	}
-	return mailRemoteCallIsRead(call)
+	return mailRemoteCallIsRead(call) || mailRemoteAppCallKnown(call)
 }
 
 // Where a device's mail is (see the file header's place row). Format values: the sdk and `ur mail place` show them.

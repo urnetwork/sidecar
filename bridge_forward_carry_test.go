@@ -256,7 +256,6 @@ func testCarry(t *testing.T, delegation []byte, now time.Time) testCarrySizes {
 	chain := testCarryCertificateChain(t, now)
 	destinationKey := bytes.Repeat([]byte{0x44}, 32)
 	chainSignature := bytes.Repeat([]byte{0x45}, 64)
-	priority := uint32(math.MaxUint32)
 	expiration := now.Add(time.Hour).UnixMilli()
 	storedBytes, err := proto.Marshal(&connectprotocol.StoredContract{
 		ContractId:                               NewId().Bytes(),
@@ -264,7 +263,6 @@ func testCarry(t *testing.T, delegation []byte, now time.Time) testCarrySizes {
 		SourceId:                                 NewId().Bytes(),
 		DestinationId:                            createContract.DestinationId,
 		StreamId:                                 NewId().Bytes(),
-		Priority:                                 &priority,
 		ProvideTlsCertificate:                    chain,
 		DestinationClientPublicKey:               destinationKey,
 		DestinationClientKeySignedTlsCertificate: chainSignature,
