@@ -1742,7 +1742,7 @@ var computeInvariantMatrix = []*computeInvariant{
 	{
 		id:      "IC-40",
 		summary: "no direct-call overrun metric, dashboard query or monitor alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not: each counts by provider and model alone, and the monitor counts networks inside PostgreSQL without naming them",
-		areas:   []string{"OVR", "TEE"},
+		areas:   []string{"OVR"},
 		rows: []*computeInvariantRow{
 			{
 				area:      "OVR",
