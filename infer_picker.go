@@ -62,11 +62,16 @@ func (self *InferPicker) Entry(id string) *InferPickerRow {
 
 // Names and prices for one member. A plan is visible only when its own catalog adapter lists it.
 func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, price string) {
+	tokenPrice := "per token"
+	if rates := entry.Remote; entry.Signed && rates != nil && rates.InputNanoUsdPerMillion >= 0 && rates.OutputNanoUsdPerMillion >= 0 {
+		amount := func(nanoUsd int64) string { return "$" + strconv.FormatFloat(float64(nanoUsd)/1e9, 'f', -1, 64) }
+		tokenPrice += " · " + amount(rates.InputNanoUsdPerMillion) + " in / " + amount(rates.OutputNanoUsdPerMillion) + " out per M"
+	}
 	switch string(entry.Kind) {
 	case "local":
 		return "On this device", "on this device", "Local · free"
 	case "tee":
-		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + string(entry.Label), "per token"
+		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + string(entry.Label), tokenPrice
 	case "plan":
 		name, company := entry.Provider, entry.Provider
 		switch entry.Provider {
@@ -77,7 +82,7 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 		}
 		return "Your plans", company + " sees it", "On your " + name + " plan"
 	case "direct":
-		return "Providers that see your work", entry.Provider + " sees it", "per token"
+		return "Providers that see your work", entry.Provider + " sees it", tokenPrice
 	default:
 		return "In your harnesses", entry.Provider + " sees it", "in your harness"
 	}
@@ -112,10 +117,29 @@ func inferPickerCompare(a *InferPickerRow, b *InferPickerRow) int {
 	if order := cmp.Compare(inferPickerGroup(a.Group), inferPickerGroup(b.Group)); order != 0 {
 		return order
 	}
+	if a.Tag.Display == "" && b.Tag.Display == "" {
+		return cmp.Compare(a.Id, b.Id)
+	}
 	if order := cmp.Compare(a.Tag.Worker.NanoUsdPerPass, b.Tag.Worker.NanoUsdPerPass); order != 0 {
 		return order
 	}
 	return cmp.Compare(a.Id, b.Id)
+}
+
+// The device row gives its position among all eligible combinations.
+func inferPickerRank(position int) string {
+	suffix := "th"
+	if position%100 < 11 || position%100 > 13 {
+		switch position % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+	return strconv.Itoa(position) + suffix
 }
 
 // Construct a row using only identities in the catalog and approved candidate set.
@@ -232,7 +256,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 			}
 		}
 		if own != nil && own != best {
-			own.Why = fmt.Sprintf("Most private · Local · free · stays on this device · rank %d for %s · Best %s", own.Rank, task.Label(), best.Tag.Display)
+			own.Why = fmt.Sprintf("Most private · Local · free · stays on this device · %s for %s · Best %s", inferPickerRank(own.Rank), task.Label(), best.Tag.Display)
 			view.Recommendations = append(view.Recommendations, own.Id)
 		} else if own == nil && tee != nil && tee != best {
 			tee.Why = "Most private · In verified hardware"

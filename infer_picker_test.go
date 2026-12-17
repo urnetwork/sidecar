@@ -251,3 +251,28 @@ func TestInferPickerWarningOnce(t *testing.T) {
 		}
 	}
 }
+
+// Display prices only from an authenticated remote model. The tag's frozen
+// weight remains independent of this currently offered price.
+func TestInferPickerPricesAndRanks(t *testing.T) {
+	for rank, want := range map[int]string{1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 11: "11th", 12: "12th", 13: "13th", 22: "22nd"} {
+		if got := inferPickerRank(rank); got != want {
+			t.Errorf("rank %d reads %s", rank, got)
+		}
+	}
+	entry := &InferModelsEntry{Kind: InferCatalogKindTee, Signed: true, Remote: &InferRemoteModel{InputNanoUsdPerMillion: 30_000_000, OutputNanoUsdPerMillion: 1_250_000_000}}
+	_, _, price := inferPickerMember(entry)
+	if price != "per token · $0.03 in / $1.25 out per M" {
+		t.Fatalf("price %q", price)
+	}
+	entry.Signed = false
+	_, _, price = inferPickerMember(entry)
+	if strings.Contains(price, "$") {
+		t.Fatalf("untrusted price %q", price)
+	}
+	first := &InferPickerRow{Id: "a", Tag: picker.Tag{Worker: picker.Metrics{NanoUsdPerPass: 100}}}
+	last := &InferPickerRow{Id: "b"}
+	if inferPickerCompare(first, last) >= 0 {
+		t.Fatal("untagged names reordered by cost")
+	}
+}
