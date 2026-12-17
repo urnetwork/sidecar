@@ -5,6 +5,7 @@ package harnessbench
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -121,5 +122,37 @@ func TestCacheBenchProbesATemplateAcrossAReply(t *testing.T) {
 	}
 	if err := probe(true); err == nil {
 		t.Fatal("a template rewrite was missed")
+	}
+}
+
+// A projection with no recorded split uses this task's exact numerator
+// and denominator. No measured classes or signed document are changed.
+func TestCacheBenchProjectionPreservesHistory(t *testing.T) {
+	rate := sidecar.InferBenchCache{TaskType: "build", Strength: "strong", InputTokens: 100, CachedTokens: 93}
+	change := &sidecar.ComputePolicyModelChange{BenchCache: []sidecar.InferBenchCache{rate}}
+	for _, input := range []CacheInput{
+		{Fresh: 100, Measured: true}, {Fresh: 25, Read: 5}, {Fresh: 25, Write: 12},
+	} {
+		if projected, err := ProjectCacheInput(change, "build", "strong", input); err != nil || projected != input {
+			t.Fatalf("changed observed split %+v to %+v: %v", input, projected, err)
+		}
+	}
+	input := CacheInput{Fresh: 101}
+	projected, err := ProjectCacheInput(change, "build", "strong", input)
+	if err != nil || projected.Read != 93 || projected.Fresh != 8 || change.BenchCache[0] != rate {
+		t.Fatalf("projection %+v: %v", projected, err)
+	}
+	if other, err := ProjectCacheInput(change, "build", "weak", input); err != nil || other != input {
+		t.Fatalf("another strength took the rate: %+v %v", other, err)
+	}
+	largest := CacheInput{Fresh: math.MaxInt64}
+	change.BenchCache[0].InputTokens = math.MaxUint64
+	change.BenchCache[0].CachedTokens = math.MaxUint64
+	if all, err := ProjectCacheInput(change, "build", "strong", largest); err != nil || all.Read != largest.Fresh || all.Fresh != 0 {
+		t.Fatalf("full hit rate overflowed: %+v %v", all, err)
+	}
+	change.BenchCache = append(change.BenchCache, rate)
+	if _, err := ProjectCacheInput(change, "build", "strong", input); err == nil {
+		t.Fatal("accepted multiple rates for one task and strength")
 	}
 }

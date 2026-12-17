@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -202,4 +203,45 @@ func ProbeReplyCache(ctx context.Context, cache *sidecar.InferRemoteCache, send 
 		return errors.New("the model template lost the prior prefix across a person's reply")
 	}
 	return nil
+}
+
+// The input classes for one model in a draft release projection.
+// Measured distinguishes an observed cold run from a missing split.
+type CacheInput struct {
+	Fresh    int64
+	Read     int64
+	Write    int64
+	Measured bool
+}
+
+// Apply the reviewed bench rate to the modeled input before publication.
+// Count writes as misses. Preserve every recorded split, including an
+// observed zero. Use the same projection for costs and credited useful
+// work, rounding down so a subset never gains more reads than the total.
+// Frozen picker rows and the device's own model history are never inputs.
+func ProjectCacheInput(change *sidecar.ComputePolicyModelChange, taskType, strength string, input CacheInput) (CacheInput, error) {
+	if input.Fresh < 0 || input.Read < 0 || input.Write < 0 {
+		return CacheInput{}, errors.New("negative cache input")
+	}
+	if change == nil || input.Measured || input.Read != 0 || input.Write != 0 || input.Fresh == 0 {
+		return input, nil
+	}
+	var row *sidecar.InferBenchCache
+	for i := range change.BenchCache {
+		candidate := &change.BenchCache[i]
+		if candidate.TaskType == taskType && candidate.Strength == strength {
+			if row != nil || !candidate.Valid() {
+				return CacheInput{}, errors.New("invalid or ambiguous cache projection")
+			}
+			row = candidate
+		}
+	}
+	if row == nil {
+		return input, nil
+	}
+	hi, lo := bits.Mul64(uint64(input.Fresh), row.CachedTokens)
+	cached, _ := bits.Div64(hi, lo, row.InputTokens)
+	input.Read = int64(cached)
+	input.Fresh -= input.Read
+	return input, nil
 }
