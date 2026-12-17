@@ -238,7 +238,9 @@ type urCli struct {
 	cwd func() (string, error)
 	pid int
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
-	updateHost *urUpdateHost
+	updateHost         *urUpdateHost
+	installSettings    *urInstallSettings
+	installDisclosures *[]string
 }
 
 // This process's ur.
@@ -269,6 +271,7 @@ func newUrCli() *urCli {
 		cwd:              os.Getwd,
 		pid:              os.Getpid(),
 		updateHost:       newUrUpdateHost(),
+		installSettings:  defaultUrInstallSettings(),
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
