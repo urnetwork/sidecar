@@ -81,3 +81,30 @@ func TestInferPickerTies(t *testing.T) {
 		t.Fatal("unrounded comparison displaced the private row")
 	}
 }
+
+// An unavailable local default remains visible. A saved model which has disappeared
+// entirely remains a disabled row and cannot become a paid implicit default.
+func TestInferPickerLostDefault(t *testing.T) {
+	settings := DefaultInferSettings()
+	device := &InferDeviceCapabilities{Class: InferDeviceClassDesktop, MemoryByteCount: 48 * 1024 * 1024 * 1024, UnifiedMemory: true}
+	own := settings.LocalDefaults[0].Name
+	local := &InferCatalogEntry{Kind: InferCatalogKindLocal, Unavailable: "policy"}
+	catalog := &InferCatalog{device: device, settings: settings, nameEntries: map[string]*InferCatalogEntry{own: local}}
+	deviceModel, _ := catalog.localDefault(true)
+	if deviceModel != own {
+		t.Fatal("lost device model")
+	}
+	const missing = "engy-unavailable-high"
+	listing := &InferModelsListing{deviceModel: deviceModel, Entries: []*InferModelsEntry{
+		{Name: own, Kind: InferCatalogKindLocal, Unavailable: local.Unavailable},
+		{Name: "engy-other-high", Kind: InferCatalogKindDirect, Signed: true},
+	}}
+	view, err := BuildInferPicker(listing, nil, picker.Chat, false, missing)
+	if err != nil || len(view.Rows) != 3 || !view.Rows[0].Own || view.Rows[0].Disabled != "policy" || view.Entry(missing) == nil || view.Entry(missing).Disabled == "" {
+		t.Fatalf("lost picks %+v %v", view, err)
+	}
+	listing.Recommended = listing.Entries[1].Name
+	if _, err := inferTaskSpec(&HarnessAgentSpec{}, &InferModelsSettings{}, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("paid model chosen without a pick %v", err)
+	}
+}
