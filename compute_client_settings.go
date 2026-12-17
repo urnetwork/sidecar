@@ -41,8 +41,6 @@ type ComputeClientSettings struct {
 	// §9.5's Stripe packs, in credits, a credit one US dollar: 10, 25, 50, 100, 250 and 500. None of 5, on which
 	// Stripe's fees take 9% (§10.6). A format of what Checkout sells, which api holds too.
 	StripePackCredits []int64
-	// §9.8's monthly plan, in credits a month: 10, 25, 50, 100 or 250.
-	MonthlyPlanCredits []int64
 	// The hosts a Checkout url may name, each over https: Stripe Checkout's own, checkout.stripe.com. A url naming
 	// any other is refused before any surface opens it, so an answer api did not mean cannot send a person's card
 	// elsewhere.
@@ -94,7 +92,6 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		BalanceRetryMaxCount:          6,
 		RequestTimeout:                30 * time.Second,
 		StripePackCredits:             []int64{10, 25, 50, 100, 250, 500},
-		MonthlyPlanCredits:            []int64{10, 25, 50, 100, 250},
 		CheckoutHosts:                 []string{"checkout.stripe.com"},
 		CheckoutUrlMaxByteCount:       2 * 1024,
 		PromoCodeMinCharacterCount:    8,
