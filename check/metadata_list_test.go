@@ -318,6 +318,24 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
 	},
+	{
+		// support-1's service: the feedback service in a process of its own (QD-1690) and its triage routes with sidecarctl support (QD-1691); SUP-M13-07
+		question: "simplify-plan-feedback-service-home", // QD-1690, QD-1691
+		block:    "service: the feedback service and the triage workspace, FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1)",
+		list:     "service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1)",
+	},
+	{
+		// support-1's store: MG-F1's tables in server's Postgres, the bucket ops names for attachments' bytes, and the service's read counter and stream lease in Redis (QD-1690); SUP-M13-07
+		question: "simplify-plan-feedback-service-home", // QD-1690
+		block:    "store: FB's entries, their events and attachments (FB section 10.4)",
+		list:     "store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread and feedback_attachment, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds",
+	},
+	{
+		// support-3's store: the counter's Redis family and its salt, each for 24 hours (QD-1690); SUP-M13-07
+		question: "simplify-plan-feedback-service-home", // QD-1690
+		block:    "store: a rate counter per salted bucket of source addresses",
+		list:     "store: a rate counter per salted bucket of source addresses, Redis {fbsrc_<bucket>}, the bucket an HMAC of the address's /24 or /48 under {fbsalt}, a random salt that lives as long as a counter",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.
