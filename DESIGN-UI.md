@@ -997,6 +997,12 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 | Q-UI-110 | Do README.md, the pitch and the plan lead with the focus too? | **Decided 2026-12-04, not as recommended:** "README, pitch and plan now". README.md opens with the CLI page's headline and points, the pitch becomes design/pitch6.html around the focus, and design/PLAN.md gains a dated line. *(Recommended was: README now, the pitch in a later pass.)* | CLI page, README.md |
 | Q-UI-111 | The owner's sixth point was "100% audited", but Q-OB-29 allows "audited" only scoped and never for sidecar, which the 2026 audit didn't cover. How does the point read? | **Decided 2026-12-04, as recommended:** "Full audit trail (Recommended)": "Full audit trail: every action is logged in your encrypted storage for review and compliance." | CLI page |
 
+### Implementation decisions of 2026-12-17
+
+- **QD-1938 · Pending redactions.** A pending match goes through the live call as written under CO-75. Keep the existing marker when sealing by default. Show the device-only scope and the history limitation. Gate the alternate seal behavior on the scrub setting and test both choices before enabling a history rewrite.
+- **QD-1942 · Beta review access.** Operators may admit an eligible reviewer manually in `dry_run` or `on`. Confirm the digest, enforce the pause and membership cap, and count manual admissions separately. A missing or disabled program refuses admission. During a dry run the daily draw remains read-only.
+- **QD-1945 · Linux tray pairing (D2).** For each device already visible in the paged client list, optional `sidecar_ids` identifies current bindings of that client and its direct children in the same network. Keep child identities and pairing data private. Show a paired mark only for an unambiguous ID match to a standing local Community island pairing. Omit it for absent, stale or revoked mappings, including older servers. Never infer a pairing from a name or grant access based on this mark.
+
 ## Next
 
 1. Apply the changes listed under "What this changes in other documents": DESIGN-COMPUTE.md's in this repo, the site's in mmm, and DESIGN.md's through DESIGN.md's own track.

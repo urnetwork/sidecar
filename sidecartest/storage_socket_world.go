@@ -184,6 +184,8 @@ func NewStorageSocketWorld(t AdmissionT, net *Net, settings *StorageSocketWorldS
 	}
 	// the exchange's Community rule: sockets tokens on membership alone, and no evs or gkm audience (D-ACL-26)
 	api.SetLocalStore(self.NetworkId, true)
+	// Discovery also needs Community at the devices, even on a Net whose default is hosted.
+	net.Fakes().Quota.SetLimits(connect.Id(self.NetworkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
 	self.startEngine()
 
 	self.authority = NewFakeAuthority()
@@ -202,15 +204,13 @@ func NewStorageSocketWorld(t AdmissionT, net *Net, settings *StorageSocketWorldS
 		self.devices = append(self.devices, device)
 		self.impostors = append(self.impostors, &StorageSocketImpostor{Device: device, service: &storageSocketHoneypot{}})
 	}
-	// the sessions' authority, installed once it admits every device it will
+	// Installing the authority starts Community discovery. Finish those lists before the network listeners
+	// go live so discovery cannot dial an impostor independently of the holder lookup under test.
 	for _, device := range append([]*StorageSocketDevice{self.Holder}, self.devices...) {
-		if device.Admitted {
-			device.Sidecar().InstallAuthority(self.authority)
-		}
-	}
-	self.awaitAttached(self.Holder)
-	for _, device := range self.devices {
 		self.awaitAttached(device)
+		if device.Admitted && (device == self.Holder || settings.Mark != sidecar.SocketStoreAppModeIsland) {
+			self.installAuthority(device)
+		}
 	}
 	self.Sync()
 
@@ -219,6 +219,14 @@ func NewStorageSocketWorld(t AdmissionT, net *Net, settings *StorageSocketWorldS
 	defer cancel()
 	if err := self.Listen(ctx); err != nil {
 		t.Fatalf("the holder's listen: %v", err)
+	}
+	// In the join schedules the first list must see the island. An earlier empty list also reports offline.
+	if settings.Mark == sidecar.SocketStoreAppModeIsland {
+		for _, device := range self.devices {
+			if device.Admitted {
+				self.installAuthority(device)
+			}
+		}
 	}
 	// pairing's route, the Sidecar's own (storage_listen_routes.go), answering the class the access matrix gave
 	if err := self.Listener().Handle(sidecar.StorageStorePairRoute, sidecar.StorageRoutePairing, http.HandlerFunc(storageSocketWhoami("pair", nil))); err != nil {
@@ -457,6 +465,29 @@ func (self *StorageSocketWorld) awaitAttached(device *StorageSocketDevice) {
 	case <-time.After(self.settings.Timeout):
 		self.t.Fatalf("%s: its socket component never attached", device.Name)
 	}
+}
+
+// Waits for the list the install starts. If the generation's limits have yet to arrive, refresh them first
+// so the install can list immediately, without advancing the Net's clock.
+func (self *StorageSocketWorld) installAuthority(device *StorageSocketDevice) {
+	ctx, cancel := context.WithTimeout(self.net.Context(), self.settings.Timeout)
+	defer cancel()
+	running := device.Sidecar()
+	awaitList := func(after uint64) {
+		status, err := running.WaitStoreJoin(ctx, func(status *sidecar.StorageJoinStatus) bool {
+			return after < status.Lists
+		})
+		if err != nil || status.ListError != "" {
+			self.t.Fatalf("%s's initial store list: %v, %s", device.Name, err, status.ListError)
+		}
+	}
+	if _, known := running.StorageLimits(); !known {
+		running.RefreshStoreJoin()
+		awaitList(0)
+	}
+	before := running.StoreJoinStatus().Lists
+	running.InstallAuthority(self.authority)
+	awaitList(before)
 }
 
 // The holder's storage service: the M2 service on a FakeFs, its engines the stand-ins, classifying each caller by the
