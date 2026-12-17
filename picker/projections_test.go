@@ -139,3 +139,24 @@ func TestPickerTrialIntegrity(t *testing.T) {
 		t.Fatal("accepted a missing commitment")
 	}
 }
+
+// The same fixed price, success and time boundaries apply to every
+// surface. A plan's list price never implies a per-task bill.
+func TestPickerRecommendationDetail(t *testing.T) {
+	tag := Tag{
+		Worker:    Metrics{Behavioral: 2, Success: 0.85, NanoUsdPerPass: 2, MinutesPerPass: 1.5},
+		Reference: Metrics{Behavioral: 1, Success: 0.9, NanoUsdPerPass: 4, MinutesPerPass: 1},
+	}
+	line := detail(tag, Model{Route: "local"}, Model{Id: "large", Route: "plan", Provider: "chatgpt"})
+	for _, want := range []string{"Mostly price", "1/2", "worker local and free", "finishes fewer, 85% against 90%", "twice as long", "On your ChatGPT plan, no charge per task within its limits."} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("missing %q in %q", want, line)
+		}
+	}
+	tag.Worker.Success = 0.86
+	tag.Worker.MinutesPerPass = 0.5
+	line = detail(tag, Model{Route: "local"}, Model{})
+	if !strings.HasPrefix(line, "Free: no charge, electricity only") || !strings.Contains(line, "similar success") || !strings.Contains(line, "half the time") {
+		t.Fatalf("local detail %q", line)
+	}
+}
