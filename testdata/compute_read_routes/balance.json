@@ -36,5 +36,6 @@
     "held_bytes": 120000000000,
     "target_nano_usd": 5917808220,
     "funded": true
-  }
+  },
+  "credit_expire_time_ms": 1828963800000
 }
