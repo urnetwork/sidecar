@@ -253,6 +253,11 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}
 	}
+	if scheduled != nil {
+		if err := scheduled.checkWindow(ctx); err != nil {
+			return nil, err
+		}
+	}
 	agent, err := harness.startAgent(ctx, &spec, start)
 	if err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
@@ -265,6 +270,10 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	origin := HarnessPersonOrigin()
 	if scheduled != nil {
+		if err := scheduled.checkWindow(ctx); err != nil {
+			agent.Close()
+			return nil, err
+		}
 		origin = &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: scheduled}
 	}
 	if err := agent.PromptAs(ctx, origin, prompt, nil); err != nil {

@@ -375,7 +375,9 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	}
 	start, err := self.checked(ctx, scheduleId, result, activation)
 	if err == nil {
-		err = self.Run(start.origin().bind(ctx), start)
+		origin := start.origin()
+		origin.clock = self.Clock
+		err = self.Run(origin.bind(ctx), start)
 	}
 	switch {
 	case err == nil:

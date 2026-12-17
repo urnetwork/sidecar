@@ -8,11 +8,16 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"time"
 )
 
 // The approval's immutable limits. The host may inspect its copy of the
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
+	life         programScheduledExecution
+	clock        Clock
+	deadline     time.Time
+	pauseLimit   time.Duration
 	program      Id
 	approval     Id
 	schedule     Id
@@ -30,7 +35,8 @@ type programScheduledRun struct {
 // cannot install a standing origin from a tool, control or attach request.
 func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	approval := self.Approval
-	run := &programScheduledRun{approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
+	run := &programScheduledRun{deadline: self.Deadline, pauseLimit: time.Duration(approval.Schedule.PauseLimitMinutes) * time.Minute,
+		approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
 		tools: slices.Clone(approval.Tools), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	if self.Version != nil {

@@ -411,6 +411,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}()
 	// a restart takes the run up again (harness_reopen.go)
 	self.openRunStarted(agent)
+	if err := scheduled.register(agent); err != nil {
+		agent.Close()
+		return nil, err
+	}
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
 	return agent, nil
@@ -775,6 +779,11 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	case self.running:
 		return nil, ErrHarnessAgentRunning
 	}
+	if self.run != nil {
+		if err := self.run.schedule.enter(); err != nil {
+			return nil, err
+		}
+	}
 	self.running = true
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = make(chan struct{})
@@ -793,7 +802,15 @@ func (self *harnessAgent) endRun() {
 	self.running = false
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
+	stopped := self.lastStopReason
 	self.stateLock.Unlock()
+	if self.run != nil && self.run.schedule != nil {
+		var outcome error
+		if stopped != HarnessStopEnded {
+			outcome = ErrProgramScheduledStopped
+		}
+		self.run.schedule.leave(outcome)
+	}
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 }
