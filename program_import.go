@@ -353,7 +353,9 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 		}
 	}
 	program.Id = NewId()
-	program.Kind = ProgramKindImported
+	if program.Template == nil {
+		program.Kind = ProgramKindImported
+	}
 	program.Trusted = false
 	program.Favorite = false
 	program.Parent = nil
@@ -376,6 +378,7 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 // is shared: nothing here edits it.
 func (self *Program) clone() *Program {
 	copied := *self
+	copied.Template = self.Template.clone()
 	if self.Parent != nil {
 		parent := *self.Parent
 		copied.Parent = &parent

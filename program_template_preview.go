@@ -1,0 +1,391 @@
+//go:build !ios_extension && !sidecar_http
+
+// Repository detection and install planning (§41.7). No check runs during a preview.
+// Only a trusted repository reader supplies the base tree and host capabilities.
+
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The person's choices. Install repeats the read and compares the whole preview before filing.
+type ProgramTemplateRequest struct {
+	Network       string `json:"network,omitempty"`
+	Template      string `json:"template"`
+	Repository    string `json:"repository,omitempty"`
+	Trigger       string `json:"trigger,omitempty"`
+	Zone          string `json:"zone,omitempty"`
+	Update        bool   `json:"update,omitempty"`
+	PreviewSha256 string `json:"preview_sha256,omitempty"`
+}
+
+// The trusted base and runner at the time of preview. Only the text of known configuration
+// files is needed. An empty string suffices for language markers.
+type ProgramTemplateRepository struct {
+	Base               string
+	Files              map[string]string
+	Model              string
+	Zone               string
+	RunnerId           Id
+	Runner             string
+	CreatePriceNanoUsd uint64
+	// Host policy verified by the reader. False keeps all work in the member's repository.
+	Hosted  bool
+	Actions bool
+}
+
+// An exact proposal. An adopted file is shown but absent from the write set.
+type ProgramTemplateChange struct {
+	Path   string `json:"path"`
+	Action string `json:"action"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after"`
+}
+
+// One immutable view returned to all surfaces. The hash excludes only itself.
+type ProgramTemplatePreview struct {
+	Template           string                  `json:"template"`
+	Name               string                  `json:"name"`
+	Version            string                  `json:"version"`
+	Sha256             string                  `json:"sha256"`
+	Repository         string                  `json:"repository"`
+	Base               string                  `json:"base"`
+	Languages          []string                `json:"languages"`
+	Unsupported        []string                `json:"unsupported"`
+	Checks             []ProgramTemplateCheck  `json:"checks"`
+	Files              []ProgramTemplateChange `json:"files"`
+	Baseline           string                  `json:"baseline"`
+	Instructions       string                  `json:"instructions"`
+	Prefix             string                  `json:"prefix"`
+	Trigger            string                  `json:"trigger"`
+	Zone               string                  `json:"zone"`
+	Model              string                  `json:"model"`
+	Task               string                  `json:"task"`
+	RunNanoUsd         uint64                  `json:"run_nano_usd"`
+	MonthNanoUsd       uint64                  `json:"month_nano_usd"`
+	RunnerId           Id                      `json:"runner_id"`
+	Runner             string                  `json:"runner"`
+	CreatePriceNanoUsd uint64                  `json:"create_price_nano_usd,omitempty"`
+	Hosted             bool                    `json:"hosted"`
+	Actions            bool                    `json:"actions"`
+	CanInstall         bool                    `json:"can_install"`
+	Previous           string                  `json:"previous,omitempty"`
+	Changes            []ProgramTemplateChange `json:"changes,omitempty"`
+	Proposal           bool                    `json:"proposal,omitempty"`
+	PreviewSha256      string                  `json:"preview_sha256"`
+}
+
+// Missing provider evidence must never turn into a local shell or a guessed host.
+var ErrProgramTemplateUnavailable = errors.New("template repository or agents' enclave unavailable")
+
+// The reader resolves the selected repository, its signed host policy and the task picker's model.
+// The runner opens only the person's enclave. No method takes a model-supplied command.
+type ProgramTemplateHost interface {
+	TemplateRepository(ctx context.Context, repository, task string) (*ProgramTemplateRepository, error)
+	TemplateWorkspace(ctx context.Context, runner Id, repository, base string, entry Id) (ProgramTemplateWorkspace, error)
+}
+
+// Describes a reviewed update without clobbering a person's modifications.
+func templateChanges(before, after *Program) []ProgramTemplateChange {
+	files := func(program *Program) map[string]string {
+		values := map[string]string{}
+		for _, file := range program.Template.Install {
+			values[file.Path] = file.Content
+		}
+		for _, agent := range program.Agents {
+			values["agents/"+agent.Spec.Name+".md"] = agent.Spec.Instructions
+		}
+		data, _ := json.Marshal(program.Template.Checks)
+		values["checks.json"] = string(data)
+		return values
+	}
+	oldFiles, newFiles := files(before), files(after)
+	paths := maps.Clone(oldFiles)
+	maps.Copy(paths, newFiles)
+	var changes []ProgramTemplateChange
+	for _, name := range slices.Sorted(maps.Keys(paths)) {
+		if oldFiles[name] != newFiles[name] {
+			changes = append(changes, ProgramTemplateChange{Path: name, Action: "update", Before: oldFiles[name], After: newFiles[name]})
+		}
+	}
+	return changes
+}
+
+// Parses both mappings. Preserve existing scalars and comments, add missing keys and extend
+// string sets. An incompatible existing shape is a proposal beside the original.
+func templateMergeConfig(before, after string) (string, bool) {
+	var oldConfig, newConfig yaml.Node
+	if yaml.Unmarshal([]byte(before), &oldConfig) != nil || yaml.Unmarshal([]byte(after), &newConfig) != nil || len(oldConfig.Content) != 1 || len(newConfig.Content) != 1 {
+		return "", false
+	}
+	var merge func(*yaml.Node, *yaml.Node) bool
+	merge = func(dst, src *yaml.Node) bool {
+		if src.Kind != dst.Kind {
+			return false
+		}
+		switch src.Kind {
+		case yaml.MappingNode:
+			fields := map[string]*yaml.Node{}
+			for i := 0; i < len(dst.Content); i += 2 {
+				key := dst.Content[i]
+				if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || fields[key.Value] != nil {
+					return false
+				}
+				fields[key.Value] = dst.Content[i+1]
+			}
+			for i := 0; i < len(src.Content); i += 2 {
+				key, value := src.Content[i], src.Content[i+1]
+				if existing := fields[key.Value]; existing == nil {
+					dst.Content = append(dst.Content, key, value)
+				} else if !merge(existing, value) {
+					return false
+				}
+			}
+		case yaml.SequenceNode:
+			for _, value := range src.Content {
+				if !slices.ContainsFunc(dst.Content, func(existing *yaml.Node) bool { return existing.Kind == value.Kind && existing.Value == value.Value }) {
+					dst.Content = append(dst.Content, value)
+				}
+			}
+		case yaml.ScalarNode:
+			return src.Value == dst.Value
+		default:
+			return false
+		}
+		return true
+	}
+	if !merge(oldConfig.Content[0], newConfig.Content[0]) {
+		return "", false
+	}
+	merged, err := yaml.Marshal(&oldConfig)
+	return string(merged), err == nil
+}
+
+// File names and markers are evidence. No repository content is executed or sent to a model.
+func templateLanguages(files map[string]string) []string {
+	markers := map[string]string{"go.mod": "Go", "go.work": "Go", "package.json": "TypeScript and JavaScript", "tsconfig.json": "TypeScript and JavaScript", "pyproject.toml": "Python", "requirements.txt": "Python", "Cargo.toml": "Rust", "Package.swift": "Swift", "build.gradle.kts": "Kotlin", "mix.exs": "Elixir", "Gemfile": "Ruby", "pom.xml": "Java"}
+	extensions := map[string]string{".go": "Go", ".ts": "TypeScript and JavaScript", ".tsx": "TypeScript and JavaScript", ".js": "TypeScript and JavaScript", ".jsx": "TypeScript and JavaScript", ".py": "Python", ".rs": "Rust", ".swift": "Swift", ".kt": "Kotlin", ".ex": "Elixir", ".java": "Java", ".rb": "Ruby"}
+	found := map[string]bool{}
+	for name := range files {
+		if !templatePath(name) {
+			continue
+		}
+		directory := "/" + path.Dir(name) + "/"
+		if strings.Contains(directory, "/vendor/") || strings.Contains(directory, "/node_modules/") || strings.Contains(directory, "/target/") || strings.Contains(directory, "/.venv/") {
+			continue
+		}
+		if language := cmp.Or(markers[path.Base(name)], extensions[path.Ext(name)]); language != "" {
+			found[language] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
+func (self *ProgramStanding) PreviewTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, error) {
+	preview, _, _, err := self.planTemplate(ctx, request)
+	return preview, err
+}
+
+// Returns the exact selected program and its predecessor only to the installer.
+func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, *Program, *ProgramVersion, error) {
+	if request == nil {
+		return nil, nil, nil, ErrProgramInvalid
+	}
+	program := releaseTemplate(request.Template)
+	if program == nil {
+		return nil, nil, nil, ErrProgramInvalid
+	}
+	repository := request.Repository
+	var previous *ProgramVersion
+	if request.Update {
+		_, store, err := self.open()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		versions, err := store.List(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, version := range versions {
+			template := version.Program.Template
+			if template != nil && template.Id == request.Template && template.Selection != nil && (request.Repository == "" || template.Selection.Repository == request.Repository) {
+				if previous != nil {
+					return nil, nil, nil, fmt.Errorf("%w: choose a single repository", ErrProgramInvalid)
+				}
+				previous = version
+				repository = template.Selection.Repository
+			}
+		}
+		if previous == nil {
+			return nil, nil, nil, ErrProgramNotFound
+		}
+		// An approval can survive a restart. Rebuild its diff against the same
+		// predecessor after the selected draft has already reached the vault.
+		choice := previous.Program.Template.Selection
+		if choice.Update && request.PreviewSha256 != "" && request.PreviewSha256 == choice.PreviewSha256 {
+			view, err := store.standingView(ctx, previous.Program.Id)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if previous.Replaces == nil || !view.complete || view.current == nil || view.current.EntryId != previous.EntryId {
+				return nil, nil, nil, ErrProgramVersionConflict
+			}
+			previous = view.versions[*previous.Replaces]
+			if previous == nil || previous.Program.Template == nil || previous.Program.Template.Selection == nil || previous.Program.Template.Id != request.Template || previous.Program.Template.Selection.Repository != repository {
+				return nil, nil, nil, ErrProgramVersionConflict
+			}
+		}
+	}
+	if !templatePath(repository) {
+		return nil, nil, nil, ErrProgramInvalid
+	}
+	if self.program.TemplateHost == nil {
+		return nil, nil, nil, ErrProgramTemplateUnavailable
+	}
+	snapshot, err := self.program.TemplateHost.TemplateRepository(ctx, repository, program.Template.Task)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if snapshot == nil || snapshot.Base == "" || !programPlainText(snapshot.Base, false) {
+		return nil, nil, nil, ErrProgramTemplateUnavailable
+	}
+	preview, err := self.detectTemplate(request, program, snapshot, repository, previous)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return preview, program, previous, nil
+}
+
+// Determines the exact install output and the budget the standing gate will accept.
+func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, program *Program, snapshot *ProgramTemplateRepository, repository string, previous *ProgramVersion) (*ProgramTemplatePreview, error) {
+	template := program.Template
+	ceilings := ProgramStandingCeilingsFor(&self.budgets, len(program.Agents))
+	preview := &ProgramTemplatePreview{
+		Template: template.Id, Name: program.Name, Version: template.Version, Sha256: template.Sha256, Task: template.Task, Repository: repository, Base: snapshot.Base,
+		Trigger: cmp.Or(request.Trigger, template.Trigger), Zone: cmp.Or(request.Zone, snapshot.Zone), Model: snapshot.Model, RunnerId: snapshot.RunnerId, Runner: snapshot.Runner,
+		RunNanoUsd: min(template.RunNanoUsd, ceilings.RunNanoUsd), MonthNanoUsd: min(template.MonthNanoUsd, ceilings.MonthNanoUsd),
+		CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
+		Instructions: program.Agents[0].Spec.Instructions, Baseline: ".ur/" + template.Id + "/baseline.json",
+	}
+	if previous != nil {
+		prior := previous.Program.Template
+		preview.Previous = prior.Version
+		preview.Trigger = cmp.Or(request.Trigger, prior.Selection.Schedule)
+		preview.Zone = cmp.Or(request.Zone, prior.Selection.Zone)
+		preview.Model = prior.Selection.Model
+		preview.Changes = templateChanges(previous.Program, program)
+		preview.Proposal = !previous.Program.Trusted || previous.Program.Template.Id != template.Id || !previous.Program.matchesTemplateOrigin()
+	}
+	if _, err := ParseProgramTrigger(preview.Trigger, preview.Zone, &self.program); err != nil {
+		return nil, err
+	}
+	for _, language := range templateLanguages(snapshot.Files) {
+		if slices.ContainsFunc(template.Checks, func(check ProgramTemplateCheck) bool { return check.Language == language || check.Language == "Any" }) {
+			preview.Languages = append(preview.Languages, language)
+		} else {
+			preview.Unsupported = append(preview.Unsupported, language)
+		}
+	}
+	for _, check := range template.Checks {
+		if check.Language == "Any" || slices.Contains(preview.Languages, check.Language) {
+			preview.Checks = append(preview.Checks, check)
+		}
+	}
+	if len(preview.Checks) != 0 {
+		files := slices.Clone(template.Install)
+		if preview.Actions {
+			files = append(files, ProgramTemplateFile{Path: ".github/workflows/ur-" + template.Id + ".yml", Strategy: "beside", Language: "Any", Content: templateWorkflow(preview)})
+		}
+		for _, file := range files {
+			if file.Language != "Any" && !slices.Contains(preview.Languages, file.Language) {
+				continue
+			}
+			change := ProgramTemplateChange{Path: file.Path, After: file.Content, Action: "new"}
+			if before, ok := snapshot.Files[file.Path]; ok {
+				change.Before = before
+				if before == file.Content || file.Strategy == "adopt" {
+					change.Action = "adopt"
+					change.After = before
+				} else {
+					change.Action = "beside"
+					if file.Strategy == "merge" {
+						if merged, ok := templateMergeConfig(before, file.Content); ok {
+							change.Action = "merge"
+							change.After = merged
+						}
+					}
+					if change.Action == "beside" {
+						change.Path = ".ur/" + template.Id + "/proposals/" + file.Path
+						if _, exists := snapshot.Files[change.Path]; exists {
+							return nil, fmt.Errorf("%w: proposal already exists", ErrProgramInvalid)
+						}
+					}
+				}
+			}
+			preview.Files = append(preview.Files, change)
+		}
+	}
+	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && !preview.Proposal
+	raw, err := programCanonicalJson(preview)
+	if err != nil || len(raw) > self.program.TemplateMaxByteCount {
+		return nil, ErrProgramInvalid
+	}
+	preview.PreviewSha256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	return preview, nil
+}
+
+// Builds a repository-owned workflow from the release's commands alone. A skipped job fails the aggregate.
+func templateWorkflow(preview *ProgramTemplatePreview) string {
+	var result strings.Builder
+	result.WriteString(`name: ur-` + preview.Template + `
+on:
+  pull_request:
+  push:
+  schedule:
+    - cron: '0 6 * * 1'
+permissions:
+  contents: read
+env:
+  DO_NOT_TRACK: "1"
+  GOTOOLCHAIN: local
+  GOTELEMETRY: "off"
+  UV_OFFLINE: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mise install --locked
+`)
+	for _, check := range preview.Checks {
+		result.WriteString("          " + strings.Join(check.Command, " ") + "\n")
+	}
+	if preview.Template == "ci-gate" {
+		result.WriteString(`  ur-gate:
+    if: always()
+    needs: [checks]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.checks.result }}" = success
+`)
+	}
+	return result.String()
+}

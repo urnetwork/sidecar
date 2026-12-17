@@ -240,9 +240,10 @@ type ProgramListPlace struct {
 
 // One program as T13's row shows it.
 type ProgramListRow struct {
-	Id   Id          `json:"id"`
-	Name string      `json:"name"`
-	Kind ProgramKind `json:"kind"`
+	TemplateOrigin string      `json:"template_origin,omitempty"`
+	Id             Id          `json:"id"`
+	Name           string      `json:"name"`
+	Kind           ProgramKind `json:"kind"`
 	// An import's source; a derived program's parent.
 	Source   string `json:"source,omitempty"`
 	Parent   *Id    `json:"parent,omitempty"`
@@ -561,7 +562,8 @@ func (self *ProgramList) placeOf(sidecarId Id, host string, enclave bool) Progra
 func (self *ProgramList) row(read *programListRead, version *ProgramVersion, agents []*programLiveAgent) *ProgramListRow {
 	program := version.Program
 	row := &ProgramListRow{
-		Id: program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
+		TemplateOrigin: program.templateProvenance(),
+		Id:             program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
 		Schedule: read.schedules[program.Id],
 	}
