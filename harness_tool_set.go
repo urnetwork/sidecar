@@ -203,6 +203,18 @@ func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
 	return set
 }
 
+// The set's tools that ceiling names, in the set's order, with the skills they come with: what a run whose head lists
+// more, a launched child's (harness_cache_affinity.go), may call.
+func (self *harnessToolSet) within(ceiling []string) *harnessToolSet {
+	set := &harnessToolSet{small: self.small}
+	for i, name := range self.names {
+		if slices.Contains(ceiling, name) {
+			set.add(name, self.tools[i], self.specs[i])
+		}
+	}
+	return set
+}
+
 // Captures and counts owned declarations on a freshly selected proposal. Already captured declarations and skills
 // stay fixed, while the executable tools and specs come from the current selection.
 func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previous *harnessToolSet, coreSkill string) (int64, error) {
