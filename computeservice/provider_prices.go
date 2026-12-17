@@ -1,7 +1,9 @@
 // The hourly price read (DESIGN-COMPUTE §9.6, §4.5, §14.5's compute_provider_prices): each enabled provider's catalog
 // read through its adapter and stored as one compute_provider_price row a model or shape and hour, which INFER's
 // catalog build (INFER-M12-01, whose job wrapper in sidecar/work calls this) and GAMMA's margin checks read. Prices stay
-// in the provider's gamma as read, with the gamma's USD value of that read; the markup and rounding are BAL's (§9.6).
+// in the provider's gamma as read, with the gamma's USD value of that read; the markup and rounding are BAL's (§9.6). A
+// model's prompt cache and its write prices (DESIGN-SECOND-PASS.md entry 25 §50.11) are checked here and kept in the
+// read, which the build prices them from; the stored row does not keep them yet.
 //
 // A catalog is unsigned and decides nothing about who reads a prompt (R1-14): it adds prices and capacity alone, and
 // the policy pins every host, model id and route (§5.4). So a read is checked only for what its rows hold, and one that
@@ -114,9 +116,33 @@ func computeProviderPriceReads(catalog *ComputeProviderCatalog, now time.Time) [
 // What a catalog read refuses for.
 var errComputeProviderCatalog = errors.New("catalog read refused")
 
+// Why a model's prompt cache cannot be read (DESIGN-SECOND-PASS.md entry 25 §50.11), or "": a count or write price
+// below zero, or a lifetime missing, of no length or not longer than the one before it, since a charge prices a
+// model's shorter-lived writes at its first lifetime and its longer-lived ones at its last (QD-1884). How many
+// lifetimes the catalog lists is the device's rule, which the build holds every entry to.
+func computeProviderCheckCache(cache *ComputeProviderCache) string {
+	if cache == nil {
+		return ""
+	}
+	if cache.MinPrefixTokens < 0 || cache.StepTokens < 0 {
+		return "a cache count below zero"
+	}
+	for i, lifetime := range cache.Lifetimes {
+		switch {
+		case lifetime == nil || lifetime.Seconds <= 0:
+			return "a cache lifetime of no length"
+		case 0 < i && cache.Lifetimes[i-1] != nil && lifetime.Seconds <= cache.Lifetimes[i-1].Seconds:
+			return "cache lifetimes not shortest first"
+		case lifetime.WriteNanoGammaPerMillion < 0:
+			return "a cache write price below zero"
+		}
+	}
+	return ""
+}
+
 // Why catalog cannot be stored as id's read, or nil: it is another provider's; it holds more entries than the settings
-// allow, or an entry of the kind id does not serve; an id empty, past the bound or twice; a model's label unknown or
-// local, a shape's not a TEE's (an enclave always runs in one, R-PROV-1), but Cathedral's as offered, whose rooms run in
+// allow, or an entry of the kind id does not serve; an id empty, past the bound or twice; a model's prompt cache that
+// does not read (computeProviderCheckCache); a model's label unknown or local, a shape's not a TEE's (an enclave always runs in one, R-PROV-1), but Cathedral's as offered, whose rooms run in
 // its SEV-SNP guest with no attestation of their own and carry no TEE label (QD-1632, Q-CATH-8;
 // provider_enclave_cathedral.go); an effort none of §6.3's; or a price, count or capacity below zero, or a gamma of no
 // value while it prices anything.
@@ -169,6 +195,9 @@ func computeProviderCheckCatalog(id ComputeProviderId, catalog *ComputeProviderC
 			return refuse("a price below zero")
 		case model.ContextWindow < 0 || model.MaxOutput < 0 || (model.CapacityKnown && model.Capacity < 0):
 			return refuse("a count below zero")
+		}
+		if fault := computeProviderCheckCache(model.Cache); fault != "" {
+			return refuse("%s", fault)
 		}
 	}
 	shapeIds := map[string]bool{}
