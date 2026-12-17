@@ -19,7 +19,7 @@
 //	branch   the branch is a context_edit branch whose start's op is compact (harness_context_edit.go): its start names
 //	         the leaf it leaves and its own last entry, so a reopen whose branch did not reach the journal whole goes
 //	         back to the leaf it left, and its copies are no new usage, turn or work report. The original entries stay
-//	         as they were, so the record and every rebuild of an earlier call read them; harness-2 renders the branch
+//	         as they were, so the record and every rebuild of an earlier call read them; harness-3 renders the branch
 //	         as it renders any path, so no renderer changes and an earlier release rebuilds the calls alike
 //	fallback where no branch can be planned (a journal that cannot branch, a path that already holds a Pi compaction
 //	         entry, a kept result whose native form cannot be copied, a context that began in a continued run), the
