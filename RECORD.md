@@ -1030,6 +1030,8 @@ A vault card reads its prompts from its context entries' `prompts`, which ingest
 
 ## 8. Retention and erasure
 
+**Deleting support messages (QD-1761).** After Delete, offer “Erase my record of it too” separately. Ask again, use the record’s own erasure and show progress. In a Team say the Team keeps its row and an admin can erase it.
+
 §16.8 gives the mechanism, and §11.12 and §11.13 the pushes. This section gives `RetentionPolicy.class`, what each field means, and how an erasure reads.
 
 ```text
@@ -1395,6 +1397,8 @@ message AttestationBody {                   // attestation (M6), by a person's d
 **Client partitions.** A per-client ledger with its own keys is an R log (section 6.5). A packet from it reveals no other client's tree. Field-by-field disclosure is not offered (section 17).
 
 ## 12. Model receipts
+
+**Plan exits (QD-1737, QD-1740, QD-1775).** Record the plan route as `plan`. For a remote call retain the chosen exit as `device`, `auto`, `auto:<country>`, `exit:<name>` or `enclave:<name>`. Local calls and hooks leave it empty. Keep it on the usage entry until C-26 declares field 16 on `ModelCallBody`. Only then add the field to the fence.
 
 D-CTX-5 keeps per-request signing out of scope, because it needs an HTTP proxy that PLAN.md lacks, and this document adds no proxy. So a model receipt is not a signature on each request. It is three records that need no proxy, joined by run, grant and time, so product copy says per grant and 5-minute window, with calls recorded per request from the harness at `hook` strength (Q-RECORD-5; QD-581):
 
