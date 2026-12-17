@@ -16,6 +16,12 @@
 // A listing of a ref's root hides the index files' root unless asked, and reads each file's versioning setting when
 // asked, from the newest version of each (EVS2-M10-18; evs_read_versionless.go).
 //
+// Away from the store's holder (§11.11's offline row, D-EVS-76; QD-1886), where the store is another device's: a
+// listing of the newest version, asked neither fresh nor with settings, of a repo under no prefix rule and not of the
+// listeners kind, is answered from the cache (evs_list_offline.go): the listing this device verified at the newest
+// head, with its own waiting changes laid over it, EvsListing.Offline saying so; else EVS_HOLDER_OFFLINE at once. Such
+// a listing is kept in the cache whenever one is verified online (evsListCache).
+//
 // Under the repo's prefix write rules (DESIGN-DETAILS 16.2.5's List row) the folded table is evs's word, as it
 // always is for a head reader; the deltas after it are judged and an ignored one is not applied, and a row whose path
 // this device's read record holds as effectively absent is left out. The listing cached for lookups stays evs's own
@@ -36,6 +42,18 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The cache's seams (evs_list_offline.go), nil on the legs that build no cache, where a List away from the holder
+// answers EVS_HOLDER_OFFLINE as it meets it.
+var (
+	// Begins keeping the listing a List is about to verify: nil where none is kept.
+	evsListCache func(repo *EvsRepo) evsListCacheFunction
+	// A List the holder's absence met: the cache's listing, or offline itself where the cache cannot answer.
+	evsListOffline func(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, offline *EvsHolderOfflineError) (*EvsListing, error)
+)
+
+// Keeps a listing a List verified: the read's result, the directory's verified path and evs's folded rows.
+type evsListCacheFunction func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, rows []*evsCachedListRow)
+
 // A directory's children, verified.
 func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if err := self.checkListenersGenericView(); err != nil {
@@ -55,8 +73,22 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	if err != nil {
 		return nil, err
 	}
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	// what the cache may keep and answer: the newest version's listing, of a repo under no prefix rule and not of the
+	// listeners kind, whose reads need the online version's checks
+	cacheable := view == nil && ruled == nil && args.Version == 0
+	var keep evsListCacheFunction
+	if cacheable && evsListCache != nil {
+		keep = evsListCache(self)
+	}
 	result, err := self.read(ctx, refId, []string{args.Path}, args.Version, args.Fresh)
 	if err != nil {
+		if offline, ok := EvsHolderOfflineOf(err); ok && cacheable && !args.Fresh && !args.Settings && evsListOffline != nil {
+			return evsListOffline(ctx, self, refId, args, offline)
+		}
 		return nil, err
 	}
 	defer result.objects.close()
@@ -92,6 +124,13 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	cached := &evsListedDirectory{headVersion: result.head.Version, rows: map[string]*evsListedRow{}}
 	for token, row := range opened {
 		cached.rows[string(row.name)] = &evsListedRow{kind: row.kind, epoch: row.epoch, token: token}
+	}
+	if keep != nil {
+		rows := make([]*evsCachedListRow, 0, len(opened))
+		for _, row := range opened {
+			rows = append(rows, &evsCachedListRow{Name: row.name, Kind: int32(row.kind), CarriedEpoch: row.carried})
+		}
+		keep(ctx, result, verified, rows)
 	}
 	shown := opened
 	if ruled != nil {
