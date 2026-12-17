@@ -100,11 +100,34 @@ func testVaultDirectoryCanary(t *testing.T, log *SupportLog) {
 	client.support.directoryRefresh(nil)
 }
 
+// Opening the ring wakes its writer once even on a frozen clock. Observe the timer arms on each side of that flush.
+type testVaultSupportClock struct {
+	*supportLogTestClock
+	armed chan struct{}
+}
+
+// Timers never fire. Only the opening signal and explicit bundles flush this fixture.
+func (self *testVaultSupportClock) After(timeout time.Duration) <-chan time.Time {
+	select {
+	case self.armed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
 // Count repeated activity in one flush, then start a fresh count on the next clock interval.
 func testVaultSupportWindow(t *testing.T, component, counted, failure, field, class string) {
 	t.Helper()
-	clock := newSupportLogTestClock()
+	clock := &testVaultSupportClock{supportLogTestClock: newSupportLogTestClock(), armed: make(chan struct{}, 2)}
 	log := openTestSupportLog(t, t.TempDir(), nil, clock)
+	// Wait until the asynchronous opening flush is over before measuring either window.
+	for range 2 {
+		select {
+		case <-clock.armed:
+		case <-t.Context().Done():
+			t.Fatal("writer did not complete the opening flush")
+		}
+	}
 	driver := component
 	if driver == "config" {
 		driver = "config_follower"
