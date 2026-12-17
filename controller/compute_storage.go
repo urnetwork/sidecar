@@ -21,7 +21,8 @@
 //     usage batches (evsservice/transfer_meter.go), never this charge, so nothing is counted twice.
 //
 // The retention reserve that a storage hour draws first (§48.11, compute_reserve's kind 2) is
-// tier-storage-retention-reserve's; until it lands a storage hour draws the balance's lots as any charge does.
+// compute_storage_reserve.go's: the hour's booking draws it and recomputes it, and once the sample's last page is read a
+// run releases the reserve of every network the sample no longer names.
 
 package controller
 
@@ -114,10 +115,16 @@ type ComputeStorageChargeResult struct {
 	WrittenCount int
 	// What the written hours charged in all.
 	AmountNanoUsd int64
+	// Networks the sample no longer names whose retention reserve this run released, and what it returned to their
+	// balances.
+	ReleasedCount   int
+	ReturnedNanoUsd int64
 }
 
 // One run of compute_storage (see the file header): the hour that ended last before the Env's clock, for every network
-// sampler names. A network whose write fails is left for the next run in the hour, and the run goes on.
+// sampler names. A network whose write fails is left for the next run in the hour, and the run goes on. Once the
+// sample's last page is read, with every page in order, the retention reserve of each network it no longer names is
+// released (compute_storage_reserve.go); a run that stopped early releases nothing.
 func ComputeStorageCharge(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, sampler ComputeStorageSampler) (*ComputeStorageChargeResult, error) {
 	if sampler == nil {
 		return nil, ErrComputeStorageSamplerMissing
@@ -126,9 +133,27 @@ func ComputeStorageCharge(env operator.Env, ctx context.Context, settings *model
 	if err != nil {
 		return nil, err
 	}
-	return computeStorageChargeRun(ctx, settings, sampler, clock.Now(), func(request *ComputeStorageHourRequest) (*ComputeWriteAnswer, error) {
+	recorder := &computeStorageSampleRecorder{sampler: sampler, sampled: map[operator.Id]bool{}}
+	result, err := computeStorageChargeRun(ctx, settings, recorder, clock.Now(), func(request *ComputeStorageHourRequest) (*ComputeWriteAnswer, error) {
 		return ComputeWriteStorageHour(env, ctx, settings, request)
 	})
+	if result == nil || !recorder.readEverything() || ctx.Err() != nil {
+		return result, err
+	}
+	released, releaseErr := computeStorageReserveReleaseRun(ctx, settings, recorder.sampled, func(after *operator.Id, limit int) ([]operator.Id, error) {
+		return model.ComputeStorageReserveNetworks(env, ctx, after, limit)
+	}, func(networkId operator.Id) (*ComputeStorageReserveMove, error) {
+		answer, err := ComputeStorageReserveRelease(env, ctx, settings, networkId)
+		if err != nil {
+			return nil, err
+		}
+		return answer.Move, nil
+	})
+	if released != nil {
+		result.ReleasedCount = released.releasedCount
+		result.ReturnedNanoUsd = released.returnedNanoUsd
+	}
+	return result, errors.Join(err, releaseErr)
 }
 
 // ComputeStorageCharge's run at now, each network's hour through write.
