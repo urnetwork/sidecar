@@ -71,7 +71,22 @@ func (self *EnclaveIndexerGrant) Plan(ctx context.Context, revoke bool, harnessA
 	}
 	raw, ok := read.Key("compute", "indexer_grant")
 	var held EnclaveIndexerConsent
-	if !ok || json.Unmarshal(raw, &held) != nil || held.EnclaveId == (Id{}) || held.Provider == "" {
+	if !ok {
+		access, err := self.access()
+		if err != nil {
+			return nil, err
+		}
+		indexer, found := access.state.EnclaveIndexer(access.now, 0, nil)
+		if !found || access.state.NetworkId() != state.NetworkId() {
+			return nil, ErrEnclaveIndexerGrant
+		}
+		if len(access.readers(indexer.EnclaveId)) == 0 && self.covered(ctx, access, false) == nil {
+			return nil, ErrEnclaveIndexerGrant
+		}
+		return &EnclaveMailboxPlan{NetworkId: state.NetworkId(), MemberId: place.memberId, MailboxId: access.mailboxId,
+			Consent: EnclaveIndexerConsent{EnclaveId: indexer.EnclaveId}, Revoke: true}, nil
+	}
+	if json.Unmarshal(raw, &held) != nil || held.EnclaveId == (Id{}) || held.Provider == "" {
 		return nil, ErrEnclaveIndexerGrant
 	}
 	return &EnclaveMailboxPlan{NetworkId: state.NetworkId(), MemberId: place.memberId, Consent: held, Revoke: true}, nil
@@ -163,7 +178,7 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 	if err != nil {
 		return nil, err
 	}
-	grant := &EnclaveIndexerGrant{Config: config, State: self.verifiedConfigState, Clock: self.clock}
+	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock}
 	component.stateLock.Lock()
 	verification := component.verification
 	component.stateLock.Unlock()

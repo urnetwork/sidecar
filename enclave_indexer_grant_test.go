@@ -40,7 +40,7 @@ func newTestIndexerGrantWorld(t *testing.T) *testIndexerGrantWorld {
 	net.withAclRows(func(rows *protocol.AclRows) {
 		rows.Repos = append(rows.Repos,
 			&protocol.AclRepo{RepoId: testConfigId("owner mailbox").Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: net.ownerMemberId.Bytes()},
-			&protocol.AclRepo{RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: net.member.Bytes()})
+			&protocol.AclRepo{RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: net.member.Bytes(), ConsentedSidecarIds: [][]byte{net.sponsorDevice.sidecarId.Bytes()}})
 	})
 	clock := newMailReceiverTestClock()
 	clock.now = time.UnixMilli(net.timeMs)
@@ -63,6 +63,28 @@ func newTestIndexerGrantWorld(t *testing.T) *testIndexerGrantWorld {
 		Services: ConfigIndexerServicesOpener(func(uint64) *EvsRepoKey { return key }),
 		Verify: func(ctx context.Context, id, sidecarId Id) (EnclaveIndexerConsent, error) {
 			world.verified = append(world.verified, sidecarId)
+			net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+				Header: net.header(), RepoId: mailbox.Bytes(), SidecarId: deviceId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+			})
+			clock.now = time.UnixMilli(net.timeMs)
+			world.grant.Seats = &EnclaveIndexerSeats{
+				Share: func(ctx context.Context, share *protocol.EvsShare) error {
+					share.Header = net.header()
+					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_EVS_SHARE, share)
+					return nil
+				},
+				Revoke: func(ctx context.Context, revoke *protocol.RepoRevoke) error {
+					revoke.Header = net.header()
+					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
+					return nil
+				},
+				Covered: func(ctx context.Context, id Id, advance bool) (uint64, error) {
+					if id != mailbox {
+						t.Fatal("rotation of another mailbox")
+					}
+					return net.log.Pin().GetVersion(), nil
+				},
+			}
 			return world.consent, nil
 		},
 		Check: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) { return &world.verdict, nil },

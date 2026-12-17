@@ -40,6 +40,7 @@ type EnclaveMailboxReview struct {
 // Check is ComputeDisclosureCheck.Check. Neither may rely on the caller's
 // copy of a review or another member's previous result.
 type EnclaveIndexerGrant struct {
+	Seats    *EnclaveIndexerSeats
 	Config   *MemberHarnessConfig
 	Clock    Clock
 	State    func() (*ConfigState, error)
@@ -176,7 +177,10 @@ func (self *EnclaveIndexerGrant) writeGrant(ctx context.Context, current *Enclav
 		}
 		return []*MemberHarnessConfigEdit{{Path: []string{"compute", "indexer_grant"}, Value: value}}, nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return self.seat(ctx, current)
 }
 
 // Reads the saved decision only after verifying this incarnation. A different
@@ -201,7 +205,10 @@ func (self *EnclaveIndexerGrant) Mailbox(ctx context.Context) (*EnclaveMailboxRe
 // Withdraws the decision locally even if the provider is offline. A retry
 // for an old disclosure cannot silently revoke a subsequent different grant.
 func (self *EnclaveIndexerGrant) Revoke(ctx context.Context, reviewed EnclaveIndexerConsent, actor *MemberHarnessConfigUpdateArgs) error {
-	if self == nil || self.Config == nil {
+	if err := checkHarnessConfigConfirmation(actor); err != nil {
+		return err
+	}
+	if self == nil || self.Config == nil || reviewed.EnclaveId == (Id{}) {
 		return ErrEnclaveIndexerGrant
 	}
 	_, err := self.Config.Update(ctx, actor, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
@@ -215,5 +222,8 @@ func (self *EnclaveIndexerGrant) Revoke(ctx context.Context, reviewed EnclaveInd
 		}
 		return []*MemberHarnessConfigEdit{{Path: []string{"compute", "indexer_grant"}}}, nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return self.unseat(ctx, reviewed.EnclaveId)
 }
