@@ -366,6 +366,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "session",
 			why: "a stream peer's ClientKey, as connect reports it: connect's own ClientKey proof, on which nothing rests alone",
 		},
+		"stream_session.go ed25519": {
+			row: "session",
+			why: "the ClientKey a peer's Hello verified under, which a stream held to its session keeps: connect's own ClientKey proof, on which nothing rests alone",
+		},
 		"tls_alpn_responder.go p-256": {
 			question: "sig-old-out-unrowed-curves (6)",
 			why:      "a TLS-ALPN-01 challenge certificate's own key, read once by the CA's validator",
