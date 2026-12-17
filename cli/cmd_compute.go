@@ -405,13 +405,13 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if asset := urOptionString(options, "--crypto"); asset != "" {
 		return urComputeBuyInvoice(ctx, cli, network, args.Credits, asset)
 	}
-	return urComputeCheckout(ctx, cli, network, args)
+	return urComputeCheckout(ctx, cli, network, args, nil)
 }
 
 // Open one card checkout or report an in-place tier change.
-func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *sidecar.ComputeCheckoutArgs) error {
+func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *sidecar.ComputeCheckoutArgs, review *sidecar.ComputeTierReview) error {
 	checkout := &sidecar.ComputeCheckout{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args}, false, checkout); err != nil {
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args, Review: review}, review != nil, checkout); err != nil {
 		return err
 	}
 	if checkout.Changed {

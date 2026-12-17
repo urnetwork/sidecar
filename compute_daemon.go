@@ -6,18 +6,22 @@
 //
 //	compute.balance          the balance, held, the state, auto-renew, may_buy and sales_open
 //	compute.low              the newest compute_low notice, in full, or none
-//	compute.packs            what a market sells: Stripe's packs and plans, a store's products
-//	compute.checkout         a Checkout url for a pack or the monthly plan; the person pays in the browser
+//	compute.tiers            six plans, prices, current subscription and resolved network
+//	compute.paygo            the network's current limits, managed on the web
+//	compute.checkout         a card checkout, or a confirmed subscription at the reviewed monthly price
+//	compute.invoice          a crypto invoice for credits, paid separately in a wallet
 //	compute.redeem           a promotion code: Confirm (D-CORE-13)
-//	compute.auto_renew       §9.8's two modes
-//	compute.auto_renew.set   one mode's change: Confirm
+//	compute.reserve          change a month reservation with confirmation
+//	compute.request          request a plan from a billing admin with confirmation
+//	compute.needed           notify the device of a balance refusal
+//	compute.not_now          dismiss the prompt for one action
 //	compute.charges          a page of charges, named on the device
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
-// Redemption, auto-renew's changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
+// Redemption, subscriptions, requests, reserve changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
 // app's UI, never from mcp or hook; `ur compute redeem` also refuses a caller with a harness process among its
 // ancestors (§9.11), which the command checks before it calls. A budget raise is not a Confirm method: kind 21's
 // approval is the gate's, decided on an approval-capable device, and the caller's word adds nothing.
@@ -96,7 +100,8 @@ type DaemonComputeNeededParams struct {
 
 // compute.checkout's params: the purchase, as POST /compute/checkout takes it.
 type DaemonComputeCheckoutParams struct {
-	Network string `json:"network,omitempty"`
+	Review  *ComputeTierReview `json:"review,omitempty"`
+	Network string             `json:"network,omitempty"`
 	ComputeCheckoutArgs
 }
 
@@ -151,11 +156,6 @@ type DaemonComputeRefusalReply struct {
 	Refusal *DaemonComputeRefusal `json:"refusal"`
 }
 
-// compute.packs's reply.
-type DaemonComputePacksReply struct {
-	Packs []*ComputePack `json:"packs"`
-}
-
 // compute.low's reply: the newest notice, or none.
 type DaemonComputeLowReply struct {
 	Notice *ComputeLowNotice `json:"notice,omitempty"`
@@ -169,7 +169,7 @@ type DaemonComputeBackends struct {
 // The params of a call that do not decode, or of an unbound call: the text names nothing they held.
 var errDaemonComputeParams = errors.New("the compute params do not decode")
 
-// The daemon's compute methods over backends, each on its call's network; redeem, auto_renew.set and refund Confirm
+// The daemon's compute methods over backends, each on its call's network; redeem, request, reserve and refund are Confirm
 // methods (the file header). The daemon's composition registers them with RegisterMethod.
 func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 	if backends == nil {
@@ -239,7 +239,12 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.Tiers(ctx))
+				tiers, err := client.Tiers(ctx)
+				if err != nil {
+					return answer(nil, err)
+				}
+				tiers.NetworkId = &call.NetworkId
+				return tiers, nil
 			},
 		},
 		{
@@ -342,6 +347,22 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				}
 				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
 					return nil, errDaemonComputeUnconfirmed
+				}
+				if params.Tier != 0 {
+					if !call.Confirmed || params.Review == nil || params.Review.NetworkId != call.NetworkId || params.Review.Tier != params.Tier {
+						return nil, errDaemonComputeUnconfirmed
+					}
+					current, err := client.Tiers(ctx)
+					if err != nil {
+						return answer(nil, err)
+					}
+					current.NetworkId = &call.NetworkId
+					review := current.Review(params.Tier)
+					if review == nil || *review != *params.Review {
+						return nil, errDaemonComputeUnconfirmed
+					}
+				} else if params.Review != nil {
+					return nil, errDaemonComputeParams
 				}
 				return answer(client.Checkout(ctx, &params.ComputeCheckoutArgs))
 			},

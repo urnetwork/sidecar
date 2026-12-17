@@ -79,13 +79,18 @@ func (self *testUrComputeStand) reset() {
 // A stand-in whose balance lets this person buy, with open sales, and whose other methods answer typical replies.
 func newTestUrComputeStand() *testUrComputeStand {
 	lotId := sidecar.NewId()
+	network := sidecar.NewId()
+	plans := []*sidecar.ComputePlan{}
+	for _, product := range sidecar.ComputeStoreProducts(nil) {
+		plans = append(plans, &sidecar.ComputePlan{Plan: product.Tier.String(), Tier: product.Tier.String(), Name: product.Tier.Name(), MonthNanoUsd: product.PriceNanoUsd})
+	}
 	return &testUrComputeStand{replies: map[string][]any{
 		sidecar.DaemonMethodComputeBalance: {&sidecar.ComputeBalance{
 			AvailableNanoUsd: 10 * urComputeNanoUsdPerUsd, HeldNanoUsd: 2_345_000_000, BalanceNanoUsd: 12_345_000_000,
 			State: sidecar.ComputeAccountStateActive, MayBuy: true, SalesOpen: true,
 			StorageReserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 7_000_000_000, TargetNanoUsd: 7_000_000_000, Funded: true},
 		}},
-		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{MayBuy: true, SalesOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
+		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{NetworkId: &network, Plans: plans, MayBuy: true, SalesOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
 		sidecar.DaemonMethodComputePaygo:    {&sidecar.ComputePaygo{State: "on", BlockNanoUsd: 5_000_000_000, PeriodBlocksNanoUsd: 15_000_000_000}},
 		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Address: "example", Amount: "0.01", ExpiresAt: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeCheckout: {&sidecar.ComputeCheckout{Url: "https://checkout.example/c/test", ExpireTime: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC)}},
@@ -152,13 +157,13 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
 		},
 		{
-			args:    []string{"buy", "--tier=pro"},
+			args: []string{"buy", "--tier=pro"}, confirmed: true,
 			methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
 		{args: []string{"plan", "--prices"}, methods: []string{sidecar.DaemonMethodComputeTiers}},
-		{args: []string{"plan", "ultra"}, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
+		{args: []string{"plan", "ultra"}, confirmed: true, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
 		{args: []string{"paygo"}, methods: []string{sidecar.DaemonMethodComputePaygo}},
 		{args: []string{"charges", "--cursor=page-2"}, methods: []string{sidecar.DaemonMethodComputeCharges}, params: map[string]any{"cursor": "page-2"}},
 		{args: []string{"statement", "--month=2026-11"}, methods: []string{sidecar.DaemonMethodComputeStatement}, params: map[string]any{"month": "2026-11"}},

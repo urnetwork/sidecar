@@ -152,7 +152,19 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if !plans.SalesOpen {
 			return &urComputeRefusalError{code: "sales_closed"}
 		}
-		return urComputeCheckout(ctx, cli, network, &sidecar.ComputeCheckoutArgs{Tier: tier})
+		review := plans.Review(tier)
+		if review == nil {
+			return errors.New("the current tier price or network is unavailable")
+		}
+		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd))
+		confirmed, err := confirmOnTty(cli, prompt)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return errors.New("subscription change declined")
+		}
+		return urComputeCheckout(ctx, cli, network, &sidecar.ComputeCheckoutArgs{Tier: tier}, review)
 	}
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, plans)

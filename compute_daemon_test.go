@@ -2,7 +2,7 @@
 
 package sidecar
 
-// The daemon's compute methods (BAL-M12-17) on the dispatcher with no socket: redemption, auto-renew's changes and
+// The daemon's compute methods (BAL-M12-17) on the dispatcher with no socket: redemption, subscriptions and
 // refunds run only from a confirmed control call, an unconfirmed one or one from mcp reaching no route; the reads and
 // a budget raise run unconfirmed; a refusal api answered is the reply, its code without its text; and a reply passes
 // the walk that keeps secrets out of replies.
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -21,14 +22,29 @@ type testComputeDaemonWorld struct {
 	daemon    *Daemon
 	networkId Id
 	transport *scriptedApiTransport
+	checkouts *atomic.Int32
+	price     *atomic.Int64
 }
 
 // The world, its api answering redeem with a lot, or code_redeemed for the code the test names refused, and the
-// auto-renew change with both modes.
+// tier checkout with a prorated change.
 func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 	t.Helper()
 	lotId := NewId()
+	checkouts := &atomic.Int32{}
+	price := &atomic.Int64{}
+	price.Store(29_990_000_000)
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, fmt.Sprintf(`{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro","tier":"pro","month_nano_usd":%d},{"plan":"ultra"},{"plan":"team"}],"may_buy":true,"sales_open":true,"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{}}`, price.Load())
+		},
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
+			checkouts.Add(1)
+			if string(body) != `{"tier":2}` {
+				t.Errorf("unexpected checkout %s", body)
+			}
+			return http.StatusOK, `{"changed":true}`
+		},
 		"POST /compute/promo/redeem": func(request *http.Request, body []byte) (int, string) {
 			if strings.Contains(string(body), "USEDCODE2026") {
 				return http.StatusConflict, `{"code":"code_redeemed","error":"already redeemed"}`
@@ -67,7 +83,7 @@ func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 			t.Fatal(err)
 		}
 	}
-	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport}
+	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport, checkouts: checkouts, price: price}
 }
 
 // One request line of method in mode, its params, confirmed as asked.
@@ -85,7 +101,7 @@ func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method strin
 	return dispatchTest(self.daemon, mode, string(line))
 }
 
-// Redemption and auto-renew's changes, and refunds, are Confirm methods: an unconfirmed control call, or a confirmed
+// Redemption, plan requests, reserve changes and refunds, are Confirm methods: an unconfirmed control call, or a confirmed
 // one from mcp or hook, is refused before any route is called; a confirmed control call reaches its route and answers
 // its result, or api's refusal as a code. Every compute method acts on a network, and no other is a Confirm method.
 func TestDaemonComputeMethodsConfirmRedeemAndReservations(t *testing.T) {
@@ -184,7 +200,7 @@ func TestDaemonComputeRepliesPassTheSecretWalk(t *testing.T) {
 	for _, reply := range []any{
 		&DaemonComputeLowReply{Notice: &ComputeLowNotice{State: ComputeAccountStateLow, EnclaveIds: []Id{NewId()}, IndexerDaysLeft: &days}},
 		&DaemonComputeRefusalReply{Refusal: &DaemonComputeRefusal{Code: ComputeRefusalSalesClosed}},
-		&DaemonComputePacksReply{Packs: []*ComputePack{{Market: ComputeMarketStripe, Credits: 10}}},
+		&ComputeTiers{NetworkPlan: "community", Plans: []*ComputePlan{{Plan: "mini", ComputeCredits: 5}}},
 		&ComputeSpendView{Lines: []*ComputeSpendViewLine{{Rows: []*ComputeSpendViewRow{{Name: computePlainName("you"), Row: &ComputeSpendRow{}}}}}},
 		&ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaisePending},
 	} {
@@ -277,5 +293,47 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 				}
 			}
 		}()
+	}
+}
+
+// A plan can be charged immediately in place (QD-1983). Only the
+// reviewed network, tier, current period and monthly rate may execute.
+func TestDaemonComputeTierReviewBeforeCheckout(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	network := world.networkId.String()
+	list := world.call(t, DaemonModeControl, DaemonMethodComputeTiers, &DaemonComputeParams{Network: network}, false)
+	tiers := &ComputeTiers{}
+	if list.Error != nil || json.Unmarshal(list.Result, tiers) != nil || tiers.NetworkId == nil || *tiers.NetworkId != world.networkId {
+		t.Fatalf("missing resolved network: %s %v", list.Result, list.Error)
+	}
+	original := tiers.Review(ComputeTierPro)
+	if original == nil {
+		t.Fatal("missing review")
+	}
+	send := func(mode string, confirmed bool, review *ComputeTierReview) *daemonRpcResponse {
+		return world.call(t, mode, DaemonMethodComputeCheckout, &DaemonComputeCheckoutParams{Network: network, Review: review, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}}, confirmed)
+	}
+	otherNetwork, otherTier, otherPlan, otherPeriod := *original, *original, *original, *original
+	otherNetwork.NetworkId = NewId()
+	otherTier.Tier = ComputeTierMini
+	otherPlan.NetworkPlan = "team"
+	otherPeriod.Current.Market = "google_play"
+	for _, sent := range []*ComputeTierReview{nil, &otherNetwork, &otherTier, &otherPlan, &otherPeriod} {
+		if reply := send(DaemonModeControl, true, sent); reply.Error == nil {
+			t.Fatalf("accepted wrong review %+v", sent)
+		}
+	}
+	if send(DaemonModeControl, false, original).Error == nil || send(DaemonModeMcp, true, original).Error == nil || send(DaemonModeHook, true, original).Error == nil {
+		t.Fatal("unconfirmed or non-person tier change")
+	}
+	world.price.Add(1)
+	if send(DaemonModeControl, true, original).Error == nil || world.checkouts.Load() != 0 {
+		t.Fatal("stale or mismatched price reached checkout")
+	}
+	world.price.Store(original.MonthNanoUsd)
+	reply := send(DaemonModeControl, true, original)
+	changed := &ComputeCheckout{}
+	if reply.Error != nil || json.Unmarshal(reply.Result, changed) != nil || !changed.Changed || world.checkouts.Load() != 1 {
+		t.Fatalf("matched review %s %v", reply.Result, reply.Error)
 	}
 }

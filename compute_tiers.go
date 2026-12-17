@@ -48,6 +48,9 @@ type ComputePlanRequest struct {
 // The device reads the catalog as JSON so new columns travel through the
 // daemon and SDK unchanged, without linking the service's ledger.
 type ComputeTiers struct {
+	// Only the paired control session supplies its resolved network to
+	// bind a later confirmation. The public price feed has no network.
+	NetworkId   *Id                   `json:"network_id,omitempty"`
 	SalesOpen   bool                  `json:"sales_open"`
 	Plans       []*ComputePlan        `json:"plans"`
 	PriceList   json.RawMessage       `json:"price_list"`
@@ -148,4 +151,43 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 		}
 	}
 	return answer
+}
+
+// A control session's reviewed subscription (QD-1983). A change in the
+// current period, market or network also invalidates the confirmation.
+type ComputeTierReview struct {
+	NetworkId    Id            `json:"network_id"`
+	NetworkPlan  string        `json:"network_plan"`
+	Tier         ComputeTier   `json:"tier"`
+	MonthNanoUsd int64         `json:"month_nano_usd"`
+	Current      ComputePeriod `json:"current"`
+}
+
+// The exact change the control app or CLI presents to the person.
+// A public feed or an unverified or duplicate offer cannot authorize it.
+func (self *ComputeTiers) Review(tier ComputeTier) *ComputeTierReview {
+	if self == nil || self.NetworkId == nil || *self.NetworkId == (Id{}) || self.NetworkPlan == "" ||
+		!self.MayBuy || !self.SalesOpen || tier.String() == "" {
+		return nil
+	}
+	review := &ComputeTierReview{NetworkId: *self.NetworkId, NetworkPlan: self.NetworkPlan, Tier: tier}
+	if self.Period != nil {
+		if self.Period.Market != "stripe" {
+			return nil
+		}
+		review.Current = *self.Period
+	}
+	for _, plan := range self.Plans {
+		if plan == nil || plan.Plan != tier.String() {
+			continue
+		}
+		if review.MonthNanoUsd != 0 || plan.Tier != plan.Plan || plan.MonthNanoUsd <= 0 {
+			return nil
+		}
+		review.MonthNanoUsd = plan.MonthNanoUsd
+	}
+	if review.MonthNanoUsd == 0 {
+		return nil
+	}
+	return review
 }

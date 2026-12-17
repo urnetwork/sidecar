@@ -100,3 +100,41 @@ func TestUrComputeStorageEstimate(t *testing.T) {
 		t.Fatalf("calls: %v", calls)
 	}
 }
+
+// An eligible subscription may change and charge immediately. Both
+// spellings require the person's terminal, even with a signed-in daemon.
+func TestUrComputePlanConfirmsExactNetworkAndRate(t *testing.T) {
+	for _, args := range [][]string{{"ur", "compute", "plan", "pro"}, {"ur", "compute", "buy", "--tier=pro"}} {
+		stand := newTestUrComputeStand()
+		tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+		price := tiers.Review(sidecar.ComputeTierPro)
+		cli, out := testUrComputeCli(t, stand)
+		cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+		if code := cli.main(t.Context(), args); code == urExitOk {
+			t.Fatal("changed a tier unattended")
+		}
+		tty := &testTty{lines: []string{"no"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), args); code == urExitOk {
+			t.Fatal("changed a tier after a no")
+		}
+		if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeCheckout) || len(out.opened) != 0 {
+			t.Fatal("attempted checkout before confirmation")
+		}
+		for _, expected := range []string{price.NetworkId.String(), "Compute Pro", "$" + urComputeCredits(price.MonthNanoUsd), "charged immediately"} {
+			if !strings.Contains(tty.written.String(), expected) {
+				t.Fatalf("missing %q in %s", expected, tty.written.String())
+			}
+		}
+		stand.reset()
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("confirmed subscription %v", out.stderr)
+		}
+		calls, confirmed, params := stand.recorded()
+		var sale sidecar.DaemonComputeCheckoutParams
+		if len(calls) != 2 || !confirmed[1] || json.Unmarshal(params[1], &sale) != nil || sale.Review == nil || *sale.Review != *price || sale.Tier != price.Tier {
+			t.Fatalf("wrong confirmed tier %+v", sale)
+		}
+	}
+}
