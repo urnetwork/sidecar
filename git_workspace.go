@@ -11,6 +11,7 @@
 package sidecar
 
 import (
+	"path"
 	"path/filepath"
 )
 
@@ -32,4 +33,11 @@ func newGitWorkspaceFileSystem(workspace *harnessWorkspace, name string) (GitFil
 		return nil, nil, err
 	}
 	return NewGitOsFileSystem(filepath.Join(workspace.HostPath(), harnessWorkspaceHostName(held)), NewGitCapBudget(workspace.CapByteCount(), used))
+}
+
+// The desktop picker recognizes a repository using its metadata entry,
+// preserving the root's existing link and path semantics.
+func gitWorkspaceHasMetadata(workspace *harnessWorkspace, held string) bool {
+	_, err := workspace.root.Lstat(harnessWorkspaceHostName(path.Join(held, ".git")))
+	return err == nil
 }
