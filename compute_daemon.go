@@ -38,18 +38,22 @@ import (
 
 // The methods.
 const (
-	DaemonMethodComputeBalance      = "compute.balance"
-	DaemonMethodComputeLow          = "compute.low"
-	DaemonMethodComputePacks        = "compute.packs"
-	DaemonMethodComputeCheckout     = "compute.checkout"
-	DaemonMethodComputeRedeem       = "compute.redeem"
-	DaemonMethodComputeAutoRenew    = "compute.auto_renew"
-	DaemonMethodComputeAutoRenewSet = "compute.auto_renew.set"
-	DaemonMethodComputeCharges      = "compute.charges"
-	DaemonMethodComputeStatement    = "compute.statement"
-	DaemonMethodComputeSpend        = "compute.spend"
-	DaemonMethodComputeRefund       = "compute.refund"
-	DaemonMethodComputeBudgetRaise  = "compute.budget.raise"
+	DaemonMethodComputeBalance     = "compute.balance"
+	DaemonMethodComputeLow         = "compute.low"
+	DaemonMethodComputeTiers       = "compute.tiers"
+	DaemonMethodComputePaygo       = "compute.paygo"
+	DaemonMethodComputeInvoice     = "compute.invoice"
+	DaemonMethodComputeReserve     = "compute.reserve"
+	DaemonMethodComputeRequest     = "compute.request"
+	DaemonMethodComputeNotNow      = "compute.not_now"
+	DaemonMethodComputeNeeded      = "compute.needed"
+	DaemonMethodComputeCheckout    = "compute.checkout"
+	DaemonMethodComputeRedeem      = "compute.redeem"
+	DaemonMethodComputeCharges     = "compute.charges"
+	DaemonMethodComputeStatement   = "compute.statement"
+	DaemonMethodComputeSpend       = "compute.spend"
+	DaemonMethodComputeRefund      = "compute.refund"
+	DaemonMethodComputeBudgetRaise = "compute.budget.raise"
 )
 
 // Params that name the call's network alone.
@@ -58,11 +62,36 @@ type DaemonComputeParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// compute.packs's params.
-type DaemonComputePacksParams struct {
+// Arguments for compute.invoice.
+type DaemonComputeInvoiceParams struct {
 	Network string `json:"network,omitempty"`
-	// stripe, app_store or google_play.
-	Market string `json:"market"`
+	Usd     int64  `json:"usd"`
+	Asset   string `json:"asset"`
+}
+
+// Arguments for compute.reserve.
+type DaemonComputeReserveParams struct {
+	Network   string `json:"network,omitempty"`
+	EnclaveId Id     `json:"enclave_id"`
+	On        *bool  `json:"on"`
+}
+
+// Arguments for compute.request.
+type DaemonComputeRequestParams struct {
+	Network string `json:"network,omitempty"`
+	Action  string `json:"action"`
+}
+
+// Arguments for compute.not_now.
+type DaemonComputeNotNowParams struct {
+	Network string `json:"network,omitempty"`
+	Action  string `json:"action"`
+}
+
+// Arguments for compute.needed.
+type DaemonComputeNeededParams struct {
+	Network string `json:"network,omitempty"`
+	Action  string `json:"action"`
 }
 
 // compute.checkout's params: the purchase, as POST /compute/checkout takes it.
@@ -76,12 +105,6 @@ type DaemonComputeRedeemParams struct {
 	Network string `json:"network,omitempty"`
 	// The promotion code, as the person typed it; never logged.
 	Code string `json:"code"`
-}
-
-// compute.auto_renew.set's params: one mode's change.
-type DaemonComputeAutoRenewSetParams struct {
-	Network string `json:"network,omitempty"`
-	ComputeAutoRenewChange
 }
 
 // compute.charges's params.
@@ -188,6 +211,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if call.Hello != nil && call.Hello.Mode == DaemonModeControl {
+					return answer(client.BalanceView(ctx))
+				}
 				return answer(client.Balance(ctx))
 			},
 		},
@@ -203,23 +229,106 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 			},
 		},
 		{
-			Name:    DaemonMethodComputePacks,
-			Network: true,
+			Name: DaemonMethodComputeTiers, Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params := &DaemonComputePacksParams{}
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeParams{}
 				client, err := open(call, params)
 				if err != nil {
 					return nil, err
 				}
-				market, err := ParseComputeMarket(params.Market)
+				return answer(client.Tiers(ctx))
+			},
+		},
+		{
+			Name: DaemonMethodComputePaygo, Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeParams{}
+				client, err := open(call, params)
 				if err != nil {
 					return nil, err
 				}
-				packs, err := client.Packs(market)
+				return answer(client.Paygo(ctx))
+			},
+		},
+		{
+			Name: DaemonMethodComputeInvoice, Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeInvoiceParams{}
+				client, err := open(call, params)
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonComputePacksReply{Packs: packs}, nil
+				return answer(client.Invoice(ctx, params.Usd, params.Asset))
+			},
+		},
+		{
+			Name: DaemonMethodComputeReserve, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || !call.Confirmed {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeReserveParams{}
+				client, err := open(call, params)
+				if err != nil {
+					return nil, err
+				}
+				if params.On == nil {
+					return nil, errDaemonComputeParams
+				}
+				return answer(client.Reserve(ctx, params.EnclaveId, *params.On))
+			},
+		},
+		{
+			Name: DaemonMethodComputeRequest, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || !call.Confirmed {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeRequestParams{}
+				client, err := open(call, params)
+				if err != nil {
+					return nil, err
+				}
+				return answer(struct{}{}, client.Request(ctx, params.Action))
+			},
+		},
+		{
+			Name: DaemonMethodComputeNotNow, Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeNotNowParams{}
+				client, err := open(call, params)
+				if err != nil {
+					return nil, err
+				}
+				client.NotNow(params.Action)
+				return struct{}{}, nil
+			},
+		},
+		{
+			Name: DaemonMethodComputeNeeded, Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				params := &DaemonComputeNeededParams{}
+				client, err := open(call, params)
+				if err != nil {
+					return nil, err
+				}
+				client.Needed(params.Action)
+				return struct{}{}, nil
 			},
 		},
 		{
@@ -230,6 +339,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				client, err := open(call, params)
 				if err != nil {
 					return nil, err
+				}
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					return nil, errDaemonComputeUnconfirmed
 				}
 				return answer(client.Checkout(ctx, &params.ComputeCheckoutArgs))
 			},
@@ -248,33 +360,6 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, err
 				}
 				return answer(client.Redeem(ctx, params.Code))
-			},
-		},
-		{
-			Name:    DaemonMethodComputeAutoRenew,
-			Network: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				client, err := open(call, &DaemonComputeParams{})
-				if err != nil {
-					return nil, err
-				}
-				return answer(client.AutoRenew(ctx))
-			},
-		},
-		{
-			Name:    DaemonMethodComputeAutoRenewSet,
-			Network: true,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if !call.Confirmed {
-					return nil, errDaemonComputeUnconfirmed
-				}
-				params := &DaemonComputeAutoRenewSetParams{}
-				client, err := open(call, params)
-				if err != nil {
-					return nil, err
-				}
-				return answer(client.SetAutoRenew(ctx, &params.ComputeAutoRenewChange))
 			},
 		},
 		{

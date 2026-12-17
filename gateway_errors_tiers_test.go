@@ -1,0 +1,34 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TIER-14. Both harnesses get a non-retryable balance refusal and a fix.
+// A budget refusal must not advertise more credits.
+func TestGatewayTierFixInBothHarnessReplies(t *testing.T) {
+	for _, test := range []struct {
+		api    SessionGatewayApi
+		status int
+		name   string
+	}{
+		{api: SessionGatewayApiResponses, status: 429, name: "insufficient_quota"},
+		{api: SessionGatewayApiMessages, status: 402, name: "billing_error"},
+	} {
+		refusal := &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBalance}
+		w := httptest.NewRecorder()
+		gatewayErrorOfInfer(t.Context(), refusal, nil, time.Time{}).write(w, test.api)
+		if w.Code != test.status || !strings.Contains(w.Body.String(), test.name) || !strings.Contains(w.Body.String(), "Compute Pro adds 15 compute credits") || !strings.Contains(w.Body.String(), "ur compute plan") {
+			t.Errorf("%d %s", w.Code, w.Body)
+		}
+		refusal.Reason = InferQuotaReasonBudget
+		if strings.Contains(gatewayErrorOfInfer(t.Context(), refusal, nil, time.Time{}).Message, "Compute Pro") {
+			t.Error("a budget cannot be raised by buying")
+		}
+	}
+}

@@ -111,6 +111,8 @@ const computePriceListBasisPoints int64 = 10_000
 // GET api/compute/tiers' price list: what a credit buys, from one catalog version (see the file header). One credit is
 // one US dollar of compute.
 type ComputePriceList struct {
+	// The free row is separate from paid providers and sorted first by the client.
+	LocalModel *ComputeLocalModel `json:"local_model"`
 	// The catalog version every price here is from, and when it was published, in Unix milliseconds.
 	CatalogVersion  uint64 `json:"catalog_version"`
 	PublishedTimeMs int64  `json:"published_time_ms"`
@@ -188,6 +190,9 @@ type ComputePriceListEnclave struct {
 
 // One private model on the list. Its prices are for the list's TokenCount tokens, in nano-USD.
 type ComputePriceListModel struct {
+	// The provider limits at this catalog version, in tokens.
+	ContextWindow int64 `json:"context_window,omitempty"`
+	MaxOutput     int64 `json:"max_output,omitempty"`
 	// The provider's slug and the model part of the model's canonical names (§6.3), and the provider's own id for it.
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
@@ -276,7 +281,11 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	if ledger.StorageGbMonthNanoUsd <= 0 {
 		return nil, fmt.Errorf("%w: storage's price is positive", ErrComputePriceList)
 	}
-	list := &ComputePriceList{
+	local, err := computeLocalPriceRow(computeLocalPriceData)
+	if err != nil {
+		return nil, err
+	}
+	list := &ComputePriceList{LocalModel: local,
 		CatalogVersion:    args.Catalog.GetVersion(),
 		PublishedTimeMs:   args.Catalog.GetPublishedMs(),
 		MarkupNumerator:   ledger.MarkupNumerator,
@@ -454,7 +463,7 @@ func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceLi
 		if args.CommunityBuild != nil {
 			communityBuild = args.CommunityBuild(catalogModel.GetProvider(), catalogModel.GetProviderModelId())
 		}
-		models = append(models, &ComputePriceListModel{
+		models = append(models, &ComputePriceListModel{ContextWindow: catalogModel.GetContextWindow(), MaxOutput: catalogModel.GetMaxOutput(),
 			Provider:            catalogModel.GetProvider(),
 			Model:               catalogModel.GetModel(),
 			ProviderModelId:     catalogModel.GetProviderModelId(),

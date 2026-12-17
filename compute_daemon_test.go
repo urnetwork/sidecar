@@ -35,8 +35,8 @@ func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 			}
 			return http.StatusOK, fmt.Sprintf(`{"lot_id":%q,"credit_nano_usd":10000000000,"expire_time_ms":1797600000000}`, lotId)
 		},
-		"POST /compute/auto-renew": func(request *http.Request, body []byte) (int, string) {
-			return http.StatusOK, `{"threshold":{"on":true,"below_nano_usd":5000000000,"pack_credits":20,"month_limit_nano_usd":200000000000},"monthly":{"on":false}}`
+		"POST /compute/reserve": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, `{"unfunded":true,"need_nano_usd":500000000}`
 		},
 		"POST /compute/refund": func(request *http.Request, body []byte) (int, string) {
 			// the lot the request names, refunded
@@ -88,7 +88,7 @@ func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method strin
 // Redemption and auto-renew's changes, and refunds, are Confirm methods: an unconfirmed control call, or a confirmed
 // one from mcp or hook, is refused before any route is called; a confirmed control call reaches its route and answers
 // its result, or api's refusal as a code. Every compute method acts on a network, and no other is a Confirm method.
-func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
+func TestDaemonComputeMethodsConfirmRedeemAndReservations(t *testing.T) {
 	confirmed := []string{}
 	for _, method := range DaemonComputeMethods(nil) {
 		if !method.Network || method.Handler == nil {
@@ -99,14 +99,19 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	if want := []string{DaemonMethodComputeAutoRenewSet, DaemonMethodComputeRedeem, DaemonMethodComputeRefund}; !slices.Equal(confirmed, want) {
+	if want := []string{DaemonMethodComputeRedeem, DaemonMethodComputeRefund, DaemonMethodComputeRequest, DaemonMethodComputeReserve}; !slices.Equal(confirmed, want) {
 		t.Errorf("confirm methods %v, want %v", confirmed, want)
 	}
 
 	world := newTestComputeDaemonWorld(t)
 	network := world.networkId.String()
 	redeem := &DaemonComputeRedeemParams{Network: network, Code: "SPRINGPROMO2026"}
-	change := &DaemonComputeAutoRenewSetParams{Network: network, ComputeAutoRenewChange: ComputeAutoRenewChange{Mode: ComputeAutoRenewThreshold, On: true}}
+	on := true
+	change := &DaemonComputeReserveParams{Network: network, EnclaveId: NewId(), On: &on}
+	missing := world.call(t, DaemonModeControl, DaemonMethodComputeReserve, &DaemonComputeReserveParams{Network: network, EnclaveId: NewId()}, true)
+	if missing.Error == nil {
+		t.Fatal("missing choice released an active month")
+	}
 	lotId := NewId()
 	refund := &DaemonComputeRefundParams{Network: network, LotId: &lotId}
 	for _, c := range []struct {
@@ -114,7 +119,8 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		params any
 	}{
 		{method: DaemonMethodComputeRedeem, params: redeem},
-		{method: DaemonMethodComputeAutoRenewSet, params: change},
+		{method: DaemonMethodComputeReserve, params: change},
+		{method: DaemonMethodComputeRequest, params: &DaemonComputeRequestParams{Network: network, Action: ComputeActionSearch}},
 		{method: DaemonMethodComputeRefund, params: refund},
 	} {
 		for _, refused := range []struct {
@@ -143,9 +149,9 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	if err := json.Unmarshal(response.Result, redemption); err != nil || redemption.CreditNanoUsd != 10000000000 {
 		t.Errorf("redemption %s, %v", response.Result, err)
 	}
-	response = world.call(t, DaemonModeControl, DaemonMethodComputeAutoRenewSet, change, true)
-	autoRenew := &ComputeAutoRenew{}
-	if response.Error != nil || json.Unmarshal(response.Result, autoRenew) != nil || !autoRenew.Threshold.On {
+	response = world.call(t, DaemonModeControl, DaemonMethodComputeReserve, change, true)
+	reserve := &ComputeReserveResult{}
+	if response.Error != nil || json.Unmarshal(response.Result, reserve) != nil || !reserve.Unfunded {
 		t.Errorf("a confirmed change: %+v %s", response.Error, response.Result)
 	}
 	response = world.call(t, DaemonModeControl, DaemonMethodComputeRefund, refund, true)

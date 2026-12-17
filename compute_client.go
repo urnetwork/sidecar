@@ -125,6 +125,7 @@ type ComputeClient struct {
 	spendScopeGate chan struct{}
 
 	stateLock sync.Mutex
+	notNow    map[string]time.Time
 	// How many client generations hold the compute push topic now.
 	pushHolders int
 	closed      bool

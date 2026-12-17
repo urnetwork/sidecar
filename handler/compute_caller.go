@@ -77,6 +77,10 @@ type ComputeApiCaller struct {
 	Consented bool
 	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
 	Community bool
+	// The verified network subscription is shared by a Team.
+	Team bool
+	// Bound only for the invoice request, after verifying the current membership.
+	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
 	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
 	CommunityOwnerSignedIn bool
 }

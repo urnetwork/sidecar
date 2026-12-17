@@ -20,10 +20,9 @@
 package model
 
 import (
-	"math"
-	"math/big"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -400,20 +399,11 @@ func (self *ComputeLedgerSettings) SpendMemberAnswerByteLimit() int64 {
 // 720 ÷ 730). Zero for no bytes, no time, or a settings value that is not positive; past an int64, the largest one,
 // which no balance funds.
 func (self *ComputeLedgerSettings) StorageNanoUsd(heldBytes int64, held time.Duration) int64 {
-	if heldBytes <= 0 || held <= 0 || self.StorageGbMonthNanoUsd <= 0 || self.StorageGbByteCount <= 0 || self.StorageMonthTime <= 0 {
-		return 0
-	}
-	numerator := new(big.Int).Mul(big.NewInt(heldBytes), big.NewInt(self.StorageGbMonthNanoUsd))
-	numerator.Mul(numerator, big.NewInt(int64(held)))
-	denominator := new(big.Int).Mul(big.NewInt(self.StorageGbByteCount), big.NewInt(int64(self.StorageMonthTime)))
-	quotient, remainder := new(big.Int).QuoRem(numerator, denominator, new(big.Int))
-	if remainder.Sign() != 0 {
-		quotient.Add(quotient, big.NewInt(1))
-	}
-	if !quotient.IsInt64() {
-		return math.MaxInt64
-	}
-	return quotient.Int64()
+	return (sidecar.ComputeStoragePrice{
+		GbMonthNanoUsd: self.StorageGbMonthNanoUsd,
+		GbByteCount:    self.StorageGbByteCount,
+		MonthTime:      self.StorageMonthTime,
+	}).NanoUsd(heldBytes, held)
 }
 
 // The retention reserve's target for held bytes (§48.11): StorageNanoUsd over StorageRetentionTime.

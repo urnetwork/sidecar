@@ -320,6 +320,7 @@ func evsWrittenConflict(err error, writes []*EvsPathWrite, plan *EvsWritePlan) e
 
 // writePaths' attempts, with the plan whose push an error answers, nil when none was made.
 func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, *EvsWritePlan, error) {
+	ctx = evsStorageWriteContext(ctx)
 	if args.budget == nil {
 		// the write's one blob budget, which every attempt's plan, its reads and its diffs share (owner decision 815)
 		budgeted := *args

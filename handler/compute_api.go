@@ -7,6 +7,8 @@
 //
 //	GET  /compute/balance       a sidecar or the network's credential
 //	POST /compute/checkout      MayBuy
+//	GET  /compute/tiers         plans, with account information for member devices
+//	POST /compute/request       an untagged member device
 //	GET  /compute/paygo         member read, signed-in web payer setup
 //	POST /compute/paygo         member read, signed-in web payer setup
 //	GET  /compute/charges       SeesNetwork, or a Member's own (SeesMember); ?cursor=&limit=, as the device pages
@@ -177,6 +179,18 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	computeApiRequestMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialSidecar && caller.personSurface() {
+			return nil
+		}
+		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+	}
+	computeApiTiersMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialNetwork && !caller.CommunityOwnerSignedIn && !caller.WebSignedIn {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		return computeApiPaygoRead(caller)
+	}
 	computeApiPaygoRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if caller.personSurface() || caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
 			return nil
@@ -205,6 +219,9 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 	return []*ComputeApiRoute{
 		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
+		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
+		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
+		route(http.MethodPost, "/compute/request", computeApiRequestMember),
 		route(http.MethodGet, "/compute/paygo", computeApiPaygoRead),
 		route(http.MethodPost, "/compute/paygo", computeApiPaygoSetup),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),

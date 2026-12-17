@@ -21,6 +21,8 @@ import (
 // DESIGN-COMPUTE §9, the device's compute client: the balance, purchases, auto-renew and the spend view
 // (BAL-M12-17).
 type ComputeClientSettings struct {
+	// The same rate and reserve threshold the ledger uses.
+	StoragePrice ComputeStoragePrice
 	// How often the client reads the balance while no client generation holds the compute push topic, the path
 	// compute-plan-compute-low-delivery settles (QD-1238): 1 hour. While a generation holds it, each hint and resync
 	// prompts a read instead, so a device online with push never polls. Non-positive turns the poll off, leaving
@@ -46,6 +48,8 @@ type ComputeClientSettings struct {
 	CreditStepNanoUsd int64
 	CreditMinNanoUsd  int64
 	CreditMaxNanoUsd  int64
+	// A day after dismissal before another prompt for that action.
+	NotNowInterval time.Duration
 	// An agent's x402 top-up in $5 steps, one to twenty per payment.
 	CryptoStepMinCount int64
 	CryptoStepMaxCount int64
@@ -93,6 +97,7 @@ type ComputeClientSettings struct {
 func DefaultComputeClientSettings() *ComputeClientSettings {
 	spend := protocol.DefaultComputeSpendSettings()
 	return &ComputeClientSettings{
+		StoragePrice:                  DefaultComputeStoragePrice(),
 		BalancePollInterval:           1 * time.Hour,
 		BalanceReadMinInterval:        5 * time.Second,
 		BalanceRetryFirstInterval:     30 * time.Second,
@@ -103,6 +108,7 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		CreditStepNanoUsd:             5 * 1_000_000_000,
 		CreditMinNanoUsd:              5 * 1_000_000_000,
 		CreditMaxNanoUsd:              500 * 1_000_000_000,
+		NotNowInterval:                24 * time.Hour,
 		CryptoStepMinCount:            1,
 		CryptoStepMaxCount:            20,
 		CheckoutHosts:                 []string{"checkout.stripe.com"},

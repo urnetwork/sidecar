@@ -1,0 +1,102 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// TIER-18. The daemon's catalog travels intact, including fields added
+// by future brokers. A JSON read never begins checkout.
+func TestUrComputePlanJson(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.PriceList = json.RawMessage(`{"catalog_version":954,"ready":true}`)
+	cli, out := testUrComputeCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "plan", "--json"}); code != urExitOk {
+		t.Fatalf("plan: %d %s", code, out.stderr.String())
+	}
+	var result struct {
+		NetworkPlan string `json:"network_plan"`
+		PriceList   struct {
+			CatalogVersion int64 `json:"catalog_version"`
+			Ready          bool  `json:"ready"`
+		} `json:"price_list"`
+	}
+	if err := json.Unmarshal([]byte(out.stdout.String()), &result); err != nil || result.PriceList.CatalogVersion != 954 || !result.PriceList.Ready || result.NetworkPlan != "team" {
+		t.Fatalf("plan %v: %q", err, out.stdout.String())
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeTiers}) || len(out.opened) != 0 {
+		t.Fatalf("read called %v", calls)
+	}
+}
+
+// The first row is local. The context and output come from different
+// fields, in binary units. The date is in UTC even west of UTC.
+func TestUrComputePlanPricesAndExpiry(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.PriceList = json.RawMessage(`{"catalog_version":99,"models":[{"provider":"fixture","model":"remote","context_window":1048576,"max_output":393216}],"local_model":{"label":"Release family","devices":[{"device_class":"phone","variants":["S"],"context_window":32768},{"device_class":"desktop","variants":["L"],"context_window":98304}]}}`)
+	balance := stand.replies[sidecar.DaemonMethodComputeBalance][0].(*sidecar.ComputeBalance)
+	date := time.Date(2027, 12, 16, 0, 0, 0, 0, time.UTC)
+	balance.CreditExpireTime = &date
+	enclave := sidecar.NewId()
+	balance.Reserves = []*sidecar.ComputeReserve{{EnclaveId: enclave, LeftNanoUsd: 3_000_000_000, PeriodEndMs: date.UnixMilli(), Open: true}}
+	cli, out := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{"ur", "compute", "plan", "--prices"}, {"ur", "compute", "status"}} {
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v: %d %s", args, code, out.stderr.String())
+		}
+	}
+	text := out.stdout.String()
+	for _, phrase := range []string{"Credits expire Dec 16, 2027", "Enclave " + enclave.String() + "  3 credits", "Storage reserve  7 of 7 credits", "Catalog 99", "Release family", "Local · free", "32K–96K", "Max output", "fixture/remote", "1M", "384K"} {
+		if !strings.Contains(text, phrase) {
+			t.Fatalf("missing %q in %s", phrase, text)
+		}
+	}
+	if strings.Index(text, "fixture/remote") < strings.Index(text, "Release family") {
+		t.Fatal("remote model before local")
+	}
+}
+
+// Even the old buy spelling honors a subscription's current store.
+func TestUrComputePlanPreservesMarket(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.Period = &sidecar.ComputePeriod{Tier: "mini", Market: "google_play"}
+	cli, out := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{"ur", "compute", "plan", "pro"}, {"ur", "compute", "buy", "--tier=ultra"}} {
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v: %d %s", args, code, out.stderr.String())
+		}
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeTiers}) || len(out.opened) != 0 || strings.Count(out.stdout.String(), "Google Play") != 2 {
+		t.Fatalf("calls %v: %q", calls, out.stdout.String())
+	}
+}
+
+// Q-TIER-34. No reads for 10 GB. Show both prices before a 40 GB
+// copy and ask for compute once if the balance cannot reserve it.
+func TestUrComputeStorageEstimate(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{AvailableNanoUsd: 1_972_602_739}}
+	cli, out := testUrComputeCli(t, stand)
+	if err := urComputeStorageCheck(t.Context(), cli, "net", 10_000_000_000); err != nil || out.stdout.String() != "" {
+		t.Fatalf("small: %v, %s", err, out.stdout.String())
+	}
+	err := urComputeStorageCheck(t.Context(), cli, "net", 40_000_000_000)
+	if err == nil || !strings.Contains(err.Error(), "insufficient_quota") {
+		t.Fatalf("large: %v", err)
+	}
+	if got := out.stdout.String(); got != "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store\n" {
+		t.Fatalf("estimate %q", got)
+	}
+	calls, _, params := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeNeeded}) || !strings.Contains(string(params[1]), "storage") {
+		t.Fatalf("calls: %v", calls)
+	}
+}

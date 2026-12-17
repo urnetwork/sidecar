@@ -1,0 +1,273 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/docopt/docopt-go"
+	"github.com/urnetwork/sidecar"
+)
+
+// The price list travels through the daemon unchanged. Only columns this
+// terminal shows need to be decoded here.
+type urComputePriceList struct {
+	LocalModel *struct {
+		Label     string `json:"label"`
+		RemoteUse bool   `json:"remote_use"`
+		Devices   []struct {
+			DeviceClass   string   `json:"device_class"`
+			Variants      []string `json:"variants"`
+			ContextWindow int64    `json:"context_window"`
+			MemoryGib     int64    `json:"memory_gib"`
+		} `json:"devices"`
+	} `json:"local_model"`
+	CatalogVersion        uint64 `json:"catalog_version"`
+	TokenCount            int64  `json:"token_count"`
+	StorageGbMonthNanoUsd int64  `json:"storage_gb_month_nano_usd"`
+	SearchNanoUsd         int64  `json:"search_nano_usd"`
+	Enclaves              []struct {
+		ShapeId      string `json:"shape_id"`
+		Provider     string `json:"provider"`
+		HourNanoUsd  int64  `json:"hour_nano_usd"`
+		DayNanoUsd   int64  `json:"day_nano_usd"`
+		MonthNanoUsd int64  `json:"month_nano_usd"`
+	} `json:"enclaves"`
+	Models []struct {
+		Model               string `json:"model"`
+		Provider            string `json:"provider"`
+		ContextWindow       int64  `json:"context_window"`
+		MaxOutput           int64  `json:"max_output"`
+		BlendedInputNanoUsd int64  `json:"blended_input_nano_usd"`
+		InputNanoUsd        int64  `json:"input_nano_usd"`
+		CachedNanoUsd       int64  `json:"cached_nano_usd"`
+		OutputNanoUsd       int64  `json:"output_nano_usd"`
+		CacheUseBasisPoints int64  `json:"cache_use_basis_points"`
+		CacheUseMeasured    bool   `json:"cache_use_measured"`
+		CommunityBuild      bool   `json:"community_build"`
+	} `json:"models"`
+}
+
+// Exact decimal credits including prices below a cent.
+func urComputeCredits(nano int64) string {
+	if nano < 0 {
+		return "—"
+	}
+	value := fmt.Sprintf("%d.%09d", nano/urComputeNanoUsdPerUsd, nano%urComputeNanoUsdPerUsd)
+	return strings.TrimSuffix(strings.TrimRight(value, "0"), ".")
+}
+
+// Binary units on the context and output columns, never a made-up limit.
+func urComputeTokenLimit(tokens int64) string {
+	switch {
+	case tokens <= 0:
+		return "—"
+	case tokens >= 1024*1024 && tokens%(1024*1024) == 0:
+		return fmt.Sprintf("%dM", tokens/(1024*1024))
+	case tokens >= 1024:
+		return fmt.Sprintf("%dK", tokens/1024)
+	default:
+		return fmt.Sprint(tokens)
+	}
+}
+
+// One catalog version for every price. Show both the blend and its inputs.
+func printUrComputePrices(cli *urCli, data json.RawMessage) error {
+	list := &urComputePriceList{}
+	if err := json.Unmarshal(data, list); err != nil {
+		return err
+	}
+	cli.printf("Catalog %d • prices in credits\n", list.CatalogVersion)
+	if local := list.LocalModel; local != nil && len(local.Devices) > 0 {
+		first, last := local.Devices[0].ContextWindow, local.Devices[0].ContextWindow
+		devices := []string{}
+		for _, device := range local.Devices {
+			first = min(first, device.ContextWindow)
+			last = max(last, device.ContextWindow)
+			devices = append(devices, strings.Join(device.Variants, " or ")+" on "+device.DeviceClass+"s")
+		}
+		window := urComputeTokenLimit(first)
+		if last != first {
+			window += "–" + urComputeTokenLimit(last)
+		}
+		cli.printf("%s  Local · free  Context %s  Max output —\n", local.Label, window)
+		cli.printf("  %s\n", strings.Join(devices, " · "))
+		if local.RemoteUse {
+			cli.printf("  Use it from your other devices while connected to your network.\n")
+		}
+	}
+	cli.printf("Private models per %d tokens\n", list.TokenCount)
+	cli.printf("%-38s %10s %12s %14s %11s %11s %11s  %s\n", "Model", "Context", "Max output", "Input (blend)", "Output", "Input", "Cached", "Cache use")
+	for _, model := range list.Models {
+		source := "projected"
+		if model.CacheUseMeasured {
+			source = "measured"
+		}
+		label := model.Provider + "/" + model.Model
+		if model.CommunityBuild {
+			label += " (community build)"
+		}
+		cli.printf("%-38s %10s %12s %14s %11s %11s %11s  %d.%02d%% %s\n", label,
+			urComputeTokenLimit(model.ContextWindow), urComputeTokenLimit(model.MaxOutput),
+			urComputeCredits(model.BlendedInputNanoUsd), urComputeCredits(model.OutputNanoUsd), urComputeCredits(model.InputNanoUsd), urComputeCredits(model.CachedNanoUsd),
+			model.CacheUseBasisPoints/100, model.CacheUseBasisPoints%100, source)
+	}
+	for _, shape := range list.Enclaves {
+		cli.printf("%s (%s)  %s per hour, %s a day, about %s a month\n", shape.ShapeId, shape.Provider, urComputeCredits(shape.HourNanoUsd), urComputeCredits(shape.DayNanoUsd), urComputeCredits(shape.MonthNanoUsd))
+	}
+	if list.SearchNanoUsd > 0 {
+		cli.printf("Web search  %s each\n", urComputeCredits(list.SearchNanoUsd))
+	}
+	cli.printf("Hosted storage  %s per GB a month\n", urComputeCredits(list.StorageGbMonthNanoUsd))
+	return nil
+}
+
+// Show all plans in the response's order or subscribe on the current market.
+func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	word := urOptionString(options, "<tier>")
+	tier, ok := sidecar.ParseComputeTier(word)
+	if word != "" && !ok {
+		return errors.New("choose mini, pro or ultra")
+	}
+	network := urOptionString(options, "--network")
+	plans := &sidecar.ComputeTiers{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: network}, false, plans); err != nil {
+		return err
+	}
+	if word != "" {
+		if plans.Period != nil && plans.Period.Market != "stripe" {
+			store := "the App Store"
+			if plans.Period.Market == "google_play" {
+				store = "Google Play"
+			}
+			cli.printf("Change your subscription in %s.\n", store)
+			return nil
+		}
+		if !plans.MayBuy {
+			return &urComputeRefusalError{code: "may_not_buy"}
+		}
+		if !plans.SalesOpen {
+			return &urComputeRefusalError{code: "sales_closed"}
+		}
+		return urComputeCheckout(ctx, cli, network, &sidecar.ComputeCheckoutArgs{Tier: tier})
+	}
+	if on, _ := options["--json"].(bool); on {
+		return printUrComputeJson(cli, plans)
+	}
+	current := plans.NetworkPlan
+	if plans.Period != nil {
+		current = plans.Period.Tier
+	}
+	for _, plan := range plans.Plans {
+		marker := " "
+		if plan.Plan == current {
+			marker = "*"
+		}
+		price := sidecar.ComputeMoneyText(plan.MonthNanoUsd) + " a month"
+		if plan.MonthNanoUsd == 0 {
+			price = "Free"
+		}
+		if plan.YearNanoUsd > 0 {
+			price += " or " + sidecar.ComputeMoneyText(plan.YearNanoUsd) + " a year"
+		}
+		description := "Local models and local islands"
+		switch plan.Plan {
+		case "network_pro":
+			description = "Pro network features and local islands"
+		case "team":
+			description = "Three seats, roles and a shared balance"
+		default:
+			if plan.Tier != "" {
+				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
+			}
+		}
+		cli.printf("%s %-16s %-30s %s\n", marker, plan.Name, price, description)
+	}
+	if plans.Period != nil {
+		cli.printf("Current period ends %s (%s)\n", time.UnixMilli(plans.Period.EndMs).UTC().Format("Jan 2, 2006"), plans.Period.Market)
+	}
+	if prices, _ := options["--prices"].(bool); prices {
+		return printUrComputePrices(cli, plans.PriceList)
+	}
+	return nil
+}
+
+// The command cannot change a payment mandate.
+func runUrComputePaygo(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	row := &sidecar.ComputePaygo{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputePaygo, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, row); err != nil {
+		return err
+	}
+	if on, _ := options["--json"].(bool); on {
+		return printUrComputeJson(cli, row)
+	}
+	cli.printf("Pay as you go  %s\n", row.State)
+	if row.BlockNanoUsd > 0 {
+		cli.printf("This month  %d blocks of %s, %s of %s\n", row.PeriodBlocksNanoUsd/row.BlockNanoUsd, sidecar.ComputeMoneyText(row.BlockNanoUsd), sidecar.ComputeMoneyText(row.PeriodBlocksNanoUsd), sidecar.ComputeMoneyText(row.CapNanoUsd))
+	}
+	cli.printf("Manage on the web  %s\n", urComputeCommandSettings.PaygoUrl)
+	return nil
+}
+
+// A crypto invoice shows only how and when to pay. The wallet remains
+// under the person's control.
+func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd int64, asset string) error {
+	row := &sidecar.ComputeInvoice{}
+	args := &sidecar.DaemonComputeInvoiceParams{Network: network, Usd: usd, Asset: asset}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeInvoice, args, false, row); err != nil {
+		return err
+	}
+	if row.Asset != asset || row.Address == "" || row.Amount == "" || row.ExpiresAt.IsZero() {
+		return errors.New("incomplete invoice")
+	}
+	cli.printf("Send %s %s on %s to %s\n", row.Amount, row.Asset, row.Network, row.Address)
+	if row.Memo != "" {
+		cli.printf("Memo  %s\n", row.Memo)
+	}
+	if row.NetworkWarning != "" {
+		cli.printf("%s\n", row.NetworkWarning)
+	}
+	cli.printf("Expires %s\n", row.ExpiresAt.UTC().Format(time.RFC3339))
+	if row.Uri != "" {
+		cli.printf("%s\n", row.Uri)
+	}
+	return nil
+}
+
+// A two-decimal estimate, keeping the full price for the admission test.
+func urComputeEstimateCredits(nano int64) string {
+	const cent = urComputeNanoUsdPerUsd / 100
+	cents := nano / cent
+	if nano%cent >= cent/2 {
+		cents++
+	}
+	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%d.%02d", cents/100, cents%100), "0"), ".")
+}
+
+// One check before an aggregate copy to a hosted store. A move to an
+// island never uses this path and remains available after suspension.
+func urComputeStorageCheck(ctx context.Context, cli *urCli, network string, addedBytes int64) error {
+	price := sidecar.DefaultComputeStoragePrice()
+	estimate := price.Estimate(addedBytes)
+	if estimate == nil {
+		return nil
+	}
+	gb := addedBytes / price.GbByteCount
+	if addedBytes%price.GbByteCount >= price.GbByteCount/2 {
+		gb++
+	}
+	cli.printf("This adds about %d GB: %s credits set aside for retention, and %s credits a month to store\n", gb, urComputeEstimateCredits(estimate.RetentionNanoUsd), urComputeEstimateCredits(estimate.MonthNanoUsd))
+	balance := &sidecar.ComputeBalance{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
+		return err
+	}
+	if err := balance.CheckStorage(estimate); err != nil {
+		// Failure to relay a prompt cannot authorize a refused write.
+		_ = callUrCompute(ctx, cli, sidecar.DaemonMethodComputeNeeded, &sidecar.DaemonComputeNeededParams{Network: network, Action: sidecar.ComputeActionStorage}, false, &struct{}{})
+		return err
+	}
+	return nil
+}
