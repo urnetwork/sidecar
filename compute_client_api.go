@@ -779,8 +779,8 @@ func computeCheckoutUrlValid(checkoutUrl string, settings *ComputeClientSettings
 }
 
 // Whether credits is a purchase §48.7 sells: a whole number of the settings' steps within their range, a credit a
-// dollar, as api's ledger checks it again.
-func computeCreditsSold(settings *ComputeClientSettings, credits int64) bool {
+// dollar, as api's ledger checks it again; what a surface checks before it asks for a Checkout.
+func ComputeCreditsSold(settings *ComputeClientSettings, credits int64) bool {
 	if credits <= 0 || settings.CreditStepNanoUsd <= 0 || settings.CreditMaxNanoUsd/computeCreditNanoUsd < credits {
 		return false
 	}
@@ -807,7 +807,7 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 	}
 	switch args.AutoRenew {
 	case "", ComputeAutoRenewThreshold:
-		if !computeCreditsSold(settings, args.Credits) {
+		if !ComputeCreditsSold(settings, args.Credits) {
 			return nil, computeArgsError(computeCheckoutRoute, "credits are bought in steps of $%d, from $%d to $%d",
 				settings.CreditStepNanoUsd/computeCreditNanoUsd, settings.CreditMinNanoUsd/computeCreditNanoUsd,
 				settings.CreditMaxNanoUsd/computeCreditNanoUsd)
