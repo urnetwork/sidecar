@@ -77,7 +77,9 @@ func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings fu
 }
 
 // A world of networkCount networks, each hosted Sidecar's follower building its network's bridge as it stands where
-// following says, under a context that ends at timeout.
+// following says, under a context that ends at timeout. Each network answers Pro's tier (testUrHostedTier): its
+// devices learn their tier at each generation on every host (QD-1887), and the Net's engines they stand on are a
+// hosted store, which only Pro and Team networks have; a test that means Community sets it before its first device.
 func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, following bool, timeout time.Duration) *testUrFollowWorld {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -103,6 +105,7 @@ func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func(
 		network := sidecartest.NewAdmissionNet(t, tier)
 		t.Cleanup(network.Close)
 		world.networks = append(world.networks, network)
+		testUrHostedTier(world, network.NetworkId())
 	}
 	previousHeads := urDaemonConfigHeads
 	t.Cleanup(func() { urDaemonConfigHeads = previousHeads })
