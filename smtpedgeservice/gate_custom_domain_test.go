@@ -148,10 +148,16 @@ func TestSmtpGateStrictCustomDomainTakesItsOwnEnvelope(t *testing.T) {
 	}
 	// strict names no domain into sending
 	g.expect(testUnprovenDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
-	// a withheld strict domain is withheld
-	g.facts.Limits = proLimits()
-	g.reload()
-	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "custom_domain_withheld")
+	// The strict envelope stays attached to the verified domain through a downgrade, including an old feed.
+	g.facts.CustomDomainWithholdTime = g.now.Add(-time.Hour)
+	for _, limits := range []*sidecar.QuotaLimits{proLimits(), communityLimits()} {
+		g.facts.Limits = limits
+		g.reload()
+		if decision := g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, ""); decision.EnvelopeDomain != "b."+testCustomDomain {
+			t.Fatalf("strict envelope on %s: %s", limits.Tier, decision.EnvelopeDomain)
+		}
+		g.expect(testUnprovenDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
+	}
 }
 
 // A burner lives under the network's zones alone: a burner's From under a custom domain is no burner of the network.
