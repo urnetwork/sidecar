@@ -46,7 +46,11 @@
 //     held the next incarnation on the same disk and TestCloudEnclaveDeleteKeepsStoreChoice (cloud_enclave_create.go
 //     refuses after an interrupted evidence, QD-1669), so they and the checks the catalog names for them, FI-31's
 //     local store and FI-33's migration witness, join this schedule when those land.
-//   - T3, which STORAGE-814 T75 writes in server's sidecart3 (TestFs145OnT3, RunRow) over t3-sidecars-seam.
+//
+// T3 (STORAGE-814 T75) runs this builder in server's sidecart3 (TestFs145OnT3, RunRow) over t3-sidecars-seam, the
+// device and each guest Sidecars of the Net's sidecar tier. There the device's overlay session to a guest that has just
+// come Online forms over server's exchange, as real I/O, so a create whose settings send found no session yet is rerun
+// once, as the person reruns it (fs145CreateWithRerun).
 
 package fault
 
@@ -276,6 +280,32 @@ func fs145Create(world *fs145World, cloud string, kind string, name string) (*si
 	return result, nil
 }
 
+// name's create (fs145Create), run once more where its answer is the incarnation's settings refused because the
+// device's session to it over the overlay did not form within the call's time (fs145SessionNotFormed): the person's
+// rerun, which resumes from the stack record and sends the same sealed bytes (cloud_enclave_create.go;
+// DESIGN-COMPUTE §11.7's rerun). On T3 the guest's client has only just come Online on
+// server's exchange and the session's handshake with it is real I/O there, which no barrier orders: in one of T3's 100
+// seeds, on a loaded machine, it had not formed within DefaultCallTimeout's 15 s and that seed passed alone three times.
+// Any other answer, and the same refusal twice, fail the step.
+func fs145CreateWithRerun(world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
+	result, err := fs145Create(world, cloud, kind, name)
+	if fs145SessionNotFormed(err) {
+		return fs145Create(world, cloud, kind, name)
+	}
+	return result, err
+}
+
+// Whether err is the daemon's answer to a create whose settings send found no session to the incarnation: the
+// provider's ErrCloudEnclaveSettings over the Subprotocol's UNAVAILABLE with reason encryption, and nothing else.
+func fs145SessionNotFormed(err error) bool {
+	var rpcError *sidecar.DaemonRpcError
+	if !errors.As(err, &rpcError) || rpcError.Code != sidecar.DaemonRpcFailed {
+		return false
+	}
+	unavailable := &sidecar.SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Reason: sidecar.SubprotocolReasonEncryption}
+	return rpcError.Message == fmt.Sprintf("%s: %s", sidecar.ErrCloudEnclaveSettings, unavailable)
+}
+
 // The capabilities the network's newest state admits sidecarId with, and whether it admits it.
 func fs145Capabilities(world *fs145World, sidecarId sidecar.Id) (uint32, bool) {
 	world.world.Settle()
@@ -321,7 +351,7 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
 			return err
 		}
-		result, err := fs145Create(world, cloud, kind, name)
+		result, err := fs145CreateWithRerun(world, cloud, kind, name)
 		if err != nil {
 			return fmt.Errorf("the create of %s: %w", name, err)
 		}
@@ -330,7 +360,7 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		}
 		for tries := 0; result.Pending == "admission" && tries < 2; tries += 1 {
 			world.world.Settle()
-			if result, err = fs145Create(world, cloud, kind, name); err != nil {
+			if result, err = fs145CreateWithRerun(world, cloud, kind, name); err != nil {
 				return fmt.Errorf("%s's create once admitted: %w", name, err)
 			}
 		}

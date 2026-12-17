@@ -546,6 +546,9 @@ type SpendGateFields struct {
 	// compares alike whether written as 0 or as AclVisitorPays' off.
 	OpenRoutes  bool
 	VisitorPays uint32
+	// A version-7 re-file's predecessor grant id (QD-1867), which the gate already holds; nil for any other publish,
+	// which matches only an action naming none, so no gate passes a re-file it did not see as one.
+	PredecessorGrantId []byte
 	// A DNS write's name, type, value (its rdata) and ttl (§12.8).
 	DnsName  string
 	DnsType  string
@@ -591,6 +594,8 @@ func CheckSpendGateFields(action *StoredCanonicalAction, fields *SpendGateFields
 			return differ("open_routes")
 		case aclPublishVisitorPays(protocol.AclVisitorPays(canonical.GetVisitorPays())) != aclPublishVisitorPays(protocol.AclVisitorPays(fields.VisitorPays)):
 			return differ("visitor_pays")
+		case !bytes.Equal(canonical.GetPredecessorGrantId(), fields.PredecessorGrantId):
+			return differ("predecessor_grant_id")
 		}
 	case SidecarActionDnsSet, SidecarActionDnsDelete:
 		switch {

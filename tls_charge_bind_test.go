@@ -1038,8 +1038,10 @@ func TestTlsChargeBindEndedRequestReachesNothing(t *testing.T) {
 	}
 }
 
-// A bound connection keeps its payer whatever its endpoint's mode becomes: with visitors no longer paying, the binding
-// session's requests still carry charge visitor, and another session's still answer 421.
+// A bound connection keeps its payer past a change between ask and required (QD-1509): the binding session passes
+// charged, and another session answers 421. Once the grant asks visitors to pay nothing, BR5's Off cutover (QD-1868),
+// the binding session passes with charge none, another session still answers 421 on that connection, since tlsedge
+// may charge the bound network until api's mark reaches it, and no bind goes out.
 func TestTlsChargeBindKeepsItsPayerPastAModeChange(t *testing.T) {
 	edge := newTlsChargeTestEdge(t, protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND)
 	fixture := newTlsChargeTestFixture(t, protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, edge)
@@ -1049,16 +1051,82 @@ func TestTlsChargeBindKeepsItsPayerPastAModeChange(t *testing.T) {
 	if charge := fixture.serviceCharge(t, client, "/a", first); charge != tlsVisitorTokenChargeVisitor {
 		t.Fatalf("charge %v", charge)
 	}
-	// a grant of the same audience whose visitors do not pay
-	fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	// ask: the payer stands (QD-1509)
+	asked := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	asked.OpenRoutes = true
+	asked.VisitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK
 	if charge := fixture.serviceCharge(t, client, "/a", first); charge != tlsVisitorTokenChargeVisitor {
-		t.Errorf("the binding session's charge after it: %v", charge)
+		t.Errorf("the binding session's charge under ask: %v", charge)
 	}
 	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/a", second, false)); response.StatusCode != http.StatusMisdirectedRequest {
-		t.Errorf("another session after it: %d", response.StatusCode)
+		t.Errorf("another session under ask: %d", response.StatusCode)
 	}
-	if calls := edge.taken(); len(calls) != 1 {
+	// off: a grant of the same audience whose visitors do not pay
+	client = fixture.httpClient(tlsAlpnHttp11)
+	if charge := fixture.serviceCharge(t, client, "/a", first); charge != tlsVisitorTokenChargeVisitor {
+		t.Fatalf("charge on a second connection %v", charge)
+	}
+	fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	if charge := fixture.serviceCharge(t, client, "/a", first); charge != tlsVisitorTokenChargeNone {
+		t.Errorf("the binding session's charge after off: %v", charge)
+	}
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/a", second, false)); response.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("another session after off: %d", response.StatusCode)
+	}
+	if calls := edge.taken(); len(calls) != 2 {
 		t.Errorf("%d binds", len(calls))
+	}
+}
+
+// BR5's Off cutover fences the front's binds (FenceChargeBinds; QD-1868): a request waiting on a bind taken before the
+// fence passes unbound with charge none whatever the bind answers after, under ask, and a bind held before its send
+// while the grant turns off never leaves the front.
+func TestTlsChargeBindFenceWithholdsAnEarlierBind(t *testing.T) {
+	edge := newTlsChargeTestEdge(t, protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND)
+	fixture := newTlsChargeTestFixture(t, protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, edge)
+	session := fixture.sealChargeSession(t, tlsChargeTestGrant, time.Hour)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	release := edge.holdBinds()
+	request := tlsAudienceTestRequest(t, "/a", session, false)
+	statuses := make(chan int, 1)
+	go func() {
+		response, err := client.Do(request)
+		if err != nil {
+			statuses <- 0
+			return
+		}
+		io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		statuses <- response.StatusCode
+	}()
+	// the request waits on its bind, whose call the edge holds
+	fixture.clock.waitArmed(t, tlsChargeTestBindTimeout, 2)
+	fixture.front.FenceChargeBinds()
+	release()
+	if status := tlsChargeTestAwait(t, statuses); status != http.StatusOK {
+		t.Fatalf("a request waiting across the fence answered %d", status)
+	}
+	if charge := tlsAudienceTestTokenClaims(t, fixture.backend.nextRequest(t).header.Get("Authorization"))["charge"]; charge != tlsVisitorTokenChargeNone {
+		t.Errorf("a request waiting across the fence: charge %v", charge)
+	}
+
+	// a bind about to leave reads the grant again, and under off it never leaves
+	if calls := len(edge.taken()); calls != 1 {
+		t.Fatalf("%d binds before the off grant", calls)
+	}
+	binds := fixture.front.charges
+	conn := &TlsFrontConn{front: fixture.front}
+	held := &tlsChargeBind{generation: binds.generation.Load(), done: make(chan struct{})}
+	fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	if result := binds.call(conn, held); result != tlsChargeBindFailed {
+		t.Errorf("a bind under off: %v", result)
+	}
+	stale := &tlsChargeBind{generation: binds.generation.Load() - 1, done: make(chan struct{})}
+	if result := binds.call(conn, stale); result != tlsChargeBindFailed {
+		t.Errorf("a bind of an earlier generation: %v", result)
+	}
+	if calls := len(edge.taken()); calls != 1 {
+		t.Errorf("%d binds after the off grant", calls)
 	}
 }
 

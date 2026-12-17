@@ -120,6 +120,56 @@ func (self *Net) NewAuthKey(ctx context.Context, args *FakeApiAuthKeyArgs) (stri
 	return api.NewAuthKey(args), nil
 }
 
+// A tier that also runs a network owner's admin commands as an app's network credential does (§7.8): each command under a
+// one-command admin token bound to it and a DPoP proof dated on the Net's clock. A world whose product path runs an
+// admin command, the cloud wizard's invite on POST /network/auth-keys above all (QD-1539), runs that path on such a
+// tier; on T2, and on a tier without it, the world keeps to NewAuthKey.
+type NetSidecarTierAdminCommands interface {
+	// The runner of networkId's owner's admin commands. The tier makes and funds the network at its first ask, as
+	// NewAuthKey does. A tier refuses a command it cannot run for the owner rather than run another.
+	AdminCommands(ctx context.Context, networkId sidecar.Id) (sidecar.EnclaveAdminCommandRunner, error)
+}
+
+// networkId's owner's admin command runner on the Net's tier (NetSidecarTierAdminCommands), each command run with the
+// caller's baton given up, as NewAuthKey's mint is: real I/O no barrier sees. nil with no error on a Net whose sidecars
+// run on T2's FakeApi, which runs no admin command, or on a tier that runs none.
+func (self *Net) AdminCommands(ctx context.Context, networkId sidecar.Id) (sidecar.EnclaveAdminCommandRunner, error) {
+	tier, err := self.sidecarTier()
+	if err != nil {
+		return nil, err
+	}
+	adminTier, ok := tier.(NetSidecarTierAdminCommands)
+	if !ok {
+		return nil, nil
+	}
+	var runner sidecar.EnclaveAdminCommandRunner
+	self.barriers.Blocking(func() {
+		runner, err = adminTier.AdminCommands(ctx, networkId)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if runner == nil {
+		return nil, errors.New("the Net's sidecar tier gave no admin command runner")
+	}
+	return &netAdminCommands{net: self, runner: runner}, nil
+}
+
+// A tier's admin command runner, each command with the caller's baton given up.
+type netAdminCommands struct {
+	net    *Net
+	runner sidecar.EnclaveAdminCommandRunner
+}
+
+func (self *netAdminCommands) RunAdminCommand(ctx context.Context, command *sidecar.AdminCommand) ([]byte, error) {
+	var answer []byte
+	var err error
+	self.net.barriers.Blocking(func() {
+		answer, err = self.runner.RunAdminCommand(ctx, command)
+	})
+	return answer, err
+}
+
 // Puts networkId's log on api, so what the network's sidecars post goes to the sequencer its readers read: the tier's
 // route (NetSidecarTier.RouteConfigLog), or on T2 the FakeApi's (FakeApi.RouteConfigDelta). nil ends it.
 func (self *Net) RouteConfigLog(networkId sidecar.Id, api AdmissionApi) error {

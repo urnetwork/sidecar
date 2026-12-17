@@ -33,6 +33,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
@@ -40,6 +41,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -273,6 +275,9 @@ func (self *FakeApi) counted(route string, handler http.HandlerFunc) http.Handle
 			defer self.stateLock.Unlock()
 			self.core.routeCounts[route] += 1
 		}()
+		self.routesServed.Update(func(count uint64) uint64 {
+			return count + 1
+		})
 		handler(writer, request)
 	}
 }
@@ -282,6 +287,22 @@ func (self *FakeApi) RouteCount(route string) int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.core.routeCounts[route]
+}
+
+// Waits until route has taken count requests, each counted as it arrives, before its answer; ctx's error if it ends
+// first. route is RouteCount's.
+func (self *FakeApi) AwaitRouteCount(ctx context.Context, route string, count int) error {
+	for {
+		_, changed := self.routesServed.Get()
+		if count <= self.RouteCount(route) {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return fmt.Errorf("%s took %d requests, want %d: %w", route, self.RouteCount(route), count, ctx.Err())
+		}
+	}
 }
 
 // Issues each personal-network client in this fixture the owner's real user_id claim.
