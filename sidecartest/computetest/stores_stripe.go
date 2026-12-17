@@ -235,6 +235,7 @@ type FakeStripe struct {
 	refunds          []*fakeStripeRefund
 	disputes         []*fakeStripeDispute
 	subscriptions    []*fakeStripeSubscription
+	paygo            *fakeStripePaygo
 	invoices         []*fakeStripeInvoice
 	keyIdempotents   map[string]*fakeStripeIdempotent
 	requestPathCount map[string]int
@@ -256,6 +257,10 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 	}
 	mux := http.NewServeMux()
 	routes := map[string]func(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any){
+		"POST /v1/subscriptions":                    self.servePaygoOnly,
+		"POST /v1/billing/meter_events":             self.servePaygoOnly,
+		"GET /v1/setup_intents/{id}":                self.servePaygoOnly,
+		"GET /v1/prices/{id}":                       self.servePaygoOnly,
 		"POST /v1/customers":                        self.serveCustomerCreate,
 		"GET /v1/customers/search":                  self.serveCustomerSearch,
 		"GET /v1/customers/{id}":                    self.serveCustomerGet,
@@ -433,7 +438,10 @@ func (self *FakeStripe) wrap(pattern string, serve func(writer http.ResponseWrit
 				return
 			}
 		}
-		status, answer := serve(writer, request, form)
+		status, answer := self.servePaygo(request, form)
+		if status == 0 {
+			status, answer = serve(writer, request, form)
+		}
 		if notBuilt, ok := answer.(*fakeStripeNotBuiltAnswer); ok {
 			self.writeNotBuilt(writer, request, notBuilt.detail)
 			return

@@ -68,7 +68,7 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		}
 	}
 	// entry 23's 2026-12-16 amendment follows it (tier-credit-expiry)
-	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"] != len(steps)-2 || index["compute_op_x402_topup"] != len(steps)-1 {
+	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"]+1 != index["compute_op_x402_topup"] || index["compute_op_x402_topup"]+1 != index["compute_paygo_setup"] {
 		t.Errorf("expected paygo, expiry, then the x402 index")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)

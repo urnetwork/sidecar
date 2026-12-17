@@ -113,7 +113,7 @@ func TestComputeLotKindsThatRestartTheYear(t *testing.T) {
 // columns read it.
 func TestComputeCreditExpireColumnPrecedesTopupIndex(t *testing.T) {
 	steps := ComputeLedgerMigrations()
-	last := steps[len(steps)-2]
+	last := steps[len(steps)-len(computePaygoMigrations())-2]
 	if last.Id != "compute_account_credit_expire" ||
 		strings.TrimSpace(last.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
 		t.Errorf("the step before the top-up index is %s: %q", last.Id, last.Sql)
