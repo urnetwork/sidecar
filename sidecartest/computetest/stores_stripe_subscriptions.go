@@ -68,17 +68,19 @@ type fakeStripeSubscription struct {
 
 // An invoice of a subscription.
 type fakeStripeInvoice struct {
-	id            string
-	created       int64
-	subscription  string
-	customer      string
-	currency      string
-	amount        int64
-	billingReason string
-	periodStart   time.Time
-	periodEnd     time.Time
-	status        string
-	paymentIntent string
+	id           string
+	created      int64
+	subscription string
+	customer     string
+	currency     string
+	amount       int64
+	// The unused part of the old period credited against the first full month.
+	prorationCredit int64
+	billingReason   string
+	periodStart     time.Time
+	periodEnd       time.Time
+	status          string
+	paymentIntent   string
 	// the subscription's metadata when the invoice was made
 	metadata map[string]string
 }
@@ -186,7 +188,7 @@ func (self *FakeStripe) renderInvoiceWithLock(invoice *fakeStripeInvoice) map[st
 			"data": []any{map[string]any{
 				"id":       "il_" + strings.TrimPrefix(invoice.id, "in_"),
 				"object":   "line_item",
-				"amount":   invoice.amount,
+				"amount":   invoice.amount + invoice.prorationCredit,
 				"currency": invoice.currency,
 				"period":   map[string]any{"start": invoice.periodStart.Unix(), "end": invoice.periodEnd.Unix()},
 			}},
@@ -366,8 +368,17 @@ func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, requ
 		subscription.unitAmount = unitAmount
 	}
 	if proration == fakeStripeProrationAlwaysInvoice {
-		if amount := fakeStripeProration(previous.unitAmount, subscription.unitAmount, subscription.periodStart, subscription.periodEnd, self.clock.Now()); 0 < amount {
-			invoice := self.newInvoiceWithLock(subscription, amount, fakeStripeBillingReasonUpdate, self.clock.Now(), subscription.periodEnd)
+		now := self.clock.Now()
+		amount := fakeStripeProration(previous.unitAmount, subscription.unitAmount, subscription.periodStart, subscription.periodEnd, now)
+		credit := int64(0)
+		if form.Get("billing_cycle_anchor") == "now" {
+			credit = fakeStripeProration(0, previous.unitAmount, previous.periodStart, previous.periodEnd, now)
+			subscription.periodStart, subscription.periodEnd = now, now.AddDate(0, 1, 0)
+			amount = subscription.unitAmount - credit
+		}
+		if 0 < amount {
+			invoice := self.newInvoiceWithLock(subscription, amount, fakeStripeBillingReasonUpdate, now, subscription.periodEnd)
+			invoice.prorationCredit = credit
 			method := self.paymentMethodWithLock(subscription.paymentMethod)
 			if method == nil {
 				return fakeStripeInvalid("The subscription has no default payment method.")
