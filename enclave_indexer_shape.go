@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The network's indexer enclave's shape (DESIGN-SECOND-PASS.md §48.14, its item 32's §11.5 rows; D-TIER-7, D-TIER-16;
 // Q-TIER-8, Q-TIER-9; R-TIER-13; tier-month-reserve-shapes), built before the second pass folds entry 23 in as
 // DESIGN-COMPUTE §48.14:
