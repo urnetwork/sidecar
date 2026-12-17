@@ -141,3 +141,22 @@ func (self *harnessReadback) service(write, read *ServiceCallDetails) {
 	}
 	self.verified++
 }
+
+// Observe only this invocation's check, separately from the delivery result.
+// The mail client never acquires a second send or a wider mailbox permission.
+func mailSentCopyObserver(ctx context.Context) func(string) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	return func(status string) {
+		switch status {
+		case "verified":
+			call.readback.verified++
+		case "different":
+			call.readback.different++
+		default:
+			call.readback.unknown++
+		}
+	}
+}
