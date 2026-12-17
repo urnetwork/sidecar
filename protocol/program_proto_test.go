@@ -27,6 +27,8 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},
 		{message: &ProgramBody{}, name: "manifest_sha256", number: 14},
 		{message: &ProgramBody{}, name: "work_json", number: 15},
+		{message: &ProgramBody{}, name: "template_json", number: 16},
+		{message: &ProgramBody{}, name: "import_json", number: 17},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
@@ -146,7 +148,8 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+			if len(message.GetField()) != 17 || message.GetField()[14].GetNumber() != 15 ||
+				message.GetField()[15].GetNumber() != 16 || message.GetField()[16].GetNumber() != 17 {
 				t.Fatal("unexpected ProgramBody field layout")
 			}
 			message.Field = message.Field[:14]

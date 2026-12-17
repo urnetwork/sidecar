@@ -384,7 +384,8 @@ func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(protocol.File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+			if len(message.GetField()) != 17 || message.GetField()[14].GetNumber() != 15 ||
+				message.GetField()[15].GetNumber() != 16 || message.GetField()[16].GetNumber() != 17 {
 				t.Fatal("unexpected ProgramBody field layout")
 			}
 			message.Field = message.Field[:14]
