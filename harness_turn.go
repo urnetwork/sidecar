@@ -708,7 +708,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	var failure *InferError
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
-	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", func(event *InferEvent) {
+	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {

@@ -593,3 +593,38 @@ func TestHarnessWaitMeterKeepsActiveRuns(t *testing.T) {
 		t.Fatalf("short waits totaled %s", got)
 	}
 }
+
+// A foreground compaction is bounded by its summary call. A buffered turn
+// before it must not conceal the summary's separate wait on the meter.
+func TestHarnessWaitCompactionUsesSummaryDeadline(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	summary := harnessTextCall("summary")
+	summary.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(summary.release) })
+	defer release()
+	world.router.script(harnessTextCall("answer"), summary)
+	harnessPromptIdle(t, agent, "question")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- agent.Compact(t.Context(), "") }()
+	events := log.until(t, HarnessEventWait)
+	before := events[len(events)-1].Wait()
+	if before == nil || before.Row != "K-25" || before.Phase != HarnessWaitPhaseStart || before.Holds != HarnessWaitHoldsAgent {
+		t.Fatalf("compaction wait %+v", before)
+	}
+	world.clock.Advance(time.Second)
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	events = log.until(t, HarnessEventWait)
+	after := events[len(events)-1].Wait()
+	if after == nil || after.Id != before.Id || after.Ended != HarnessWaitDone || after.DurationMs != 1000 {
+		t.Fatalf("compaction end %+v", after)
+	}
+}
