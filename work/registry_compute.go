@@ -19,6 +19,7 @@
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
+//	compute_storage           BAL    MG-C1  hourly once installed (DESIGN-SECOND-PASS.md §48.11, tier-storage-charge)
 //
 // Three old chains may have pending, argument-free requests when CA-152 takes effect. The table keeps
 // their names bound as queued-only retirements. The old watch was a process loop with no queued runs.
@@ -73,6 +74,7 @@ const (
 	ComputeJobSearchOutcomes  = "compute_search_outcomes"
 	ComputeJobSuspend         = "compute_suspend"
 	ComputeJobPromoLapse      = "compute_promo_lapse"
+	ComputeJobStorage         = "compute_storage"
 	computeJobTaskNamePrefix  = "compute."
 	computeJobNamePrefix      = "compute_"
 	computeJobOwnerBal        = "BAL"
@@ -127,8 +129,8 @@ type ComputeJob struct {
 // The compute jobs' settings (QD-702). BAL's jobs' figures are the ledger's own (model.ComputeLedgerSettings), so each
 // default stays in one place.
 type ComputeJobSettings struct {
-	// compute_settle's interval, shards and batch, compute_op_recover's, compute_auto_renew's, compute_suspend's and
-	// compute_promo_lapse's intervals, and compute_rollup_day's time of day.
+	// compute_settle's interval, shards and batch, compute_op_recover's, compute_auto_renew's, compute_suspend's,
+	// compute_promo_lapse's and compute_storage's intervals, and compute_rollup_day's time of day.
 	Ledger *model.ComputeLedgerSettings
 	// compute_model_mirror's copy, whose CopyTimeout bounds a run.
 	ModelMirror *model.ComputeModelMirrorSettings
@@ -207,6 +209,11 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
 		balance.Cadence = ComputeJobCadenceQueued
 	}
+	// the hosted store's hourly charge runs where the host gave its sample, and is bound everywhere else
+	storage := every(ComputeJobStorage, computeJobOwnerBal, ComputeJobGroupLedger, ledger.StorageChargeInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.StorageSampler == nil {
+		storage.Cadence = ComputeJobCadenceQueued
+	}
 	return []*ComputeJob{
 		{Name: ComputeJobSettle, Owner: computeJobOwnerBal, Group: ComputeJobGroupLedger, Cadence: ComputeJobCadenceShardLoop, Interval: ledger.SettleInterval, ShardCount: ledger.SettleShardCount},
 		every(ComputeJobOpRecover, computeJobOwnerBal, ComputeJobGroupLedger, ledger.RecoverInterval),
@@ -223,6 +230,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
+		storage,
 		// A retirement touches no table, so every binary can acknowledge an old request.
 		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
 		{Name: ComputeJobGammaMint, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
@@ -296,6 +304,10 @@ type ComputeJobDeps struct {
 	ModelMirrorFetcher model.ComputeModelFetcher
 	// The hourly provider balance check and delivery. The host owns the providers and monitoring sink.
 	ProviderBalanceRun func(ctx context.Context) error
+	// The hosted store's hourly sample compute_storage charges from (§48.11): server's quota model over
+	// network_quota_state. nil where the process holds none: compute_storage is then bound and queued-only, and a run
+	// fails and waits.
+	StorageSampler controller.ComputeStorageSampler
 	// Where a job logs what it found, never content; nil logs nothing.
 	Log sidecar.Logger
 }

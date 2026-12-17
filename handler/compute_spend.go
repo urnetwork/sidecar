@@ -4,7 +4,9 @@
 // decision 126; Q-BAL-11), and that the caller sees the network's charges or a Member's own:
 //
 //	lines   one a charge kind with any figure, in kind order: remote inference (1), an enclave's running time (2)
-//	        and its host egress (4), each its own line, adjustments (5, net) and web search (6); each with its
+//	        and its host egress (4), each its own line, adjustments (5, net), web search (6) and the hosted store's
+//	        storage hours (7), §9.13's Storage service, which counts to the network's own line alone (DESIGN-SECOND-
+//	        PASS.md §48.11, entry 23's item 26), so by member its one row names no member; each with its
 //	        total since the network's first charge, from compute_charge_total, and each of the requested recent
 //	        UTC days, ending today, from compute_charge_day, in nano-USD net of refunds with the
 //	        refunds apart, the charges counted and their typed units, cache writes among them (cache_write_tokens,

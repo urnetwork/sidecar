@@ -209,6 +209,15 @@ func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []by
 	return nil
 }
 
+// No engine here holds a re-file's predecessor.
+func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
+	return 0, 0, ErrTlsRefileRefused
+}
+
+func (self *tlsPublishTestBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
+	return false
+}
+
 func (self *tlsPublishTestBackend) clientCertificateDirectory() (string, error) {
 	return self.directory, nil
 }
