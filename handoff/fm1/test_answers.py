@@ -49,6 +49,50 @@ class AnswersTest(unittest.TestCase):
         self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
         self.assertEqual(before, [path.read_text() for path in paths])
 
+    def test_heading_variants_preserve_source(self):
+        """Markdown heading spelling cannot require editing the original question."""
+        text = ("# Where?\nTrack file-editor\n## Options\n"
+                "1. Keep the draft.\n2. Drop the draft.\n## Recommendation\n"
+                "Option 1 preserves unsaved changes.\n")
+        question = self.questions / "headings.md"
+        question.write_text(text)
+        subprocess.run([sys.executable, "-I", self.lanes / "record_auto.py", "headings"], check=True)
+        event = json.loads((self.lanes / "lq/headings.json").read_text())
+        self.assertEqual(event["option"], "1")
+        self.assertEqual(event["raised_by"], "the file-editor track")
+        self.assertNotIn("Drop", event["decision"])
+        self.assertTrue(question.read_text().endswith(text.partition("\n")[2]))
+
+    def test_lettered_choices(self):
+        """Lettered recommendations keep their original label and exact scope."""
+        question = self.questions / "letters.md"
+        question.write_text("# Format?\nTrack: example\n**Options**\n"
+                            "A) On site.\nB) On device.\n"
+                            "**Recommendation** Option B. Reuse the local index.\n")
+        subprocess.run([sys.executable, "-I", self.lanes / "record_auto.py", "letters"], check=True)
+        event = json.loads((self.lanes / "lq/letters.json").read_text())
+        self.assertEqual(event["option"], "B")
+        self.assertEqual(event["decision"], "Option B. On device. Reuse the local index.")
+
+    def test_unresolved_options_never_write(self):
+        """Ambiguous, blank and missing options leave the ledger and question intact."""
+        question = self.questions / "ambiguous.md"
+        for options, recommendation in [
+            ("1. One\n1. Two", "1"),
+            ("1. One", "2"),
+            ("1.   \n2. Two", "1"),
+            ("1. One\n2. Two", "1 or 2"),
+            ("1. One", "1. Yes.\n**Recommendation.** Option 2."),
+        ]:
+            text = f"# Count?\nTrack: example\n**Options.**\n{options}\n**Recommendation.** Option {recommendation}\n"
+            question.write_text(text)
+            result = subprocess.run([sys.executable, "-I", self.lanes / "record_auto.py", "ambiguous"],
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0, text)
+            self.assertFalse((self.lanes / "lq/ambiguous.json").exists())
+            self.assertEqual(question.read_text(), text)
+            self.assertEqual(json.loads((self.decisions / "LEDGER.json").read_text()), [{"id": "QD-001"}])
+
     def test_individual_choice(self):
         """An explicit reply retains its original provenance."""
         answer = self.stack / "direct.json"
