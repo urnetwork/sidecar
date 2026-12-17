@@ -103,3 +103,39 @@ test('a quiet queue stays available for later work until the board is finished',
   assert.equal(result.batches.length, 1)
   assert.equal(result.batches[0].batch, 'land-batch-43')
 })
+
+const fold = 'design-second-pass-fold.js'
+function checkedFold(index) {
+  return {status: 'folded', commit: 'sidecar@' + String(index).repeat(4), evidence: 'checked ' + index, outstanding: []}
+}
+
+test('the ordered fold hands one complete candidate to independent verification', async () => {
+  const heads = Array.from({length: 8}, (_, i) => checkedFold(i + 20))
+  const missed = checkedFold(28)
+  const {result, calls} = await run(fold, {}, [...heads, missed, missed])
+  assert.equal(result.verification.commit, missed.commit)
+  for (const [i, head] of heads.entries()) {
+    assert.doesNotMatch(calls[i].prompt, /track-land/)
+    assert.ok(calls[8].prompt.includes(head.commit))
+    assert.ok(calls[9].prompt.includes(head.commit))
+  }
+  assert.ok(calls[9].prompt.includes(missed.commit))
+  assert.match(calls[8].prompt, /track-land --merge design-fold-missed/)
+})
+
+test('a missing receipt cannot unlock the following design lanes', async () => {
+  const bad = {...checkedFold(20), commit: ''}
+  const {result} = await run(fold, {}, [bad, bad])
+  assert.equal(result.resumeAt, 20)
+  assert.equal(result.verification, undefined)
+})
+
+test('reconciliation resumes from its own failed evidence', async () => {
+  const heads = Array.from({length: 8}, (_, i) => checkedFold(i + 20))
+  const missed = checkedFold(28)
+  const gap = {...missed, status: 'partial', outstanding: ['anchor drift']}
+  const {result, calls} = await run(fold, {}, [...heads, gap, missed, missed])
+  assert.equal(result.verification.commit, missed.commit)
+  assert.match(calls[9].prompt, /anchor drift/)
+  assert.equal(calls[9].phase, 'Reconcile')
+})
