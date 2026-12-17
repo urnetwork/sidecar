@@ -58,15 +58,16 @@ func newWebSearchComponent(sidecar *Sidecar) (*webSearchComponent, error) {
 		return nil, err
 	}
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
-		Settings: settings,
-		Policy:   &webSearchSidecarPolicy{sidecar: sidecar, settings: settings},
-		Broker:   &webSearchComputeBroker{sidecar: sidecar},
-		Dialer:   &webSearchEgressDialer{sidecar: sidecar},
-		Budget:   &webSearchSidecarBudget{sidecar: sidecar},
-		Outcomes: outcomes,
-		Clock:    sidecar.clock,
-		Log:      sidecar.log,
-		Version:  sidecar.settings.AppVersion,
+		Settings:      settings,
+		Policy:        &webSearchSidecarPolicy{sidecar: sidecar, settings: settings},
+		Broker:        &webSearchComputeBroker{sidecar: sidecar},
+		Dialer:        &webSearchEgressDialer{sidecar: sidecar},
+		Budget:        &webSearchSidecarBudget{sidecar: sidecar},
+		Outcomes:      outcomes,
+		ComputeNeeded: sidecarComputeNeeded(sidecar),
+		Clock:         sidecar.clock,
+		Log:           sidecar.log,
+		Version:       sidecar.settings.AppVersion,
 	})
 	if err != nil {
 		return nil, err

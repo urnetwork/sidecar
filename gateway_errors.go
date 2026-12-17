@@ -177,9 +177,6 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 			Message:        message,
 		}
 		if inferError.Reason == InferQuotaReasonBalance {
-			if target, ok := network.(interface{ ComputeNeeded(string) }); ok {
-				target.ComputeNeeded(ComputeActionModel)
-			}
 			// Messages' word for an empty balance (D-GW-4)
 			quota.Message = "Your compute balance ran out. Compute Pro adds 15 compute credits each month: open sidecar, or run `ur compute plan`."
 		}
