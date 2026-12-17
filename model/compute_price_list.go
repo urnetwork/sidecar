@@ -123,6 +123,10 @@ type ComputePriceList struct {
 	TokenCount int64 `json:"token_count"`
 	// The enclave shapes a verified seller offers, cheapest first.
 	Enclaves []*ComputePriceListEnclave `json:"enclaves"`
+	// The authenticated launch sheet also needs each verified seller.
+	// Its exact 30-day reserve is calculated separately from the
+	// 730-hour average month in the public rows.
+	EnclaveSellers []*ComputePriceListEnclave `json:"-"`
 	// The private models, by blended input, cheapest first.
 	Models []*ComputePriceListModel `json:"models"`
 	// A web search's price, in nano-USD; 0 where the catalog version lists no search.
@@ -292,6 +296,7 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		MarkupDenominator: ledger.MarkupDenominator,
 		TokenCount:        settings.TokenCount,
 		Enclaves:          ComputePriceListEnclaves(args.Shapes, ledger, settings),
+		EnclaveSellers:    computePriceListSellers(args.Shapes, ledger, settings),
 		Models:            computePriceListModels(args, settings),
 		SearchNanoUsd:     max(0, args.SearchNanoUsd),
 
@@ -434,6 +439,33 @@ func ComputePriceListEnclaves(offers []*ComputePriceListShapeOffer, ledger *Comp
 		return enclaves[i].ShapeId < enclaves[j].ShapeId
 	})
 	return enclaves
+}
+
+// Keep only one offer per provider and shape. The same markup and
+// completeness checks apply to the public comparison and the signed-in
+// seller picker. Ties have a stable order across repeated reads.
+func computePriceListSellers(offers []*ComputePriceListShapeOffer, ledger *ComputeLedgerSettings, settings *ComputePriceListSettings) []*ComputePriceListEnclave {
+	byProvider := map[string][]*ComputePriceListShapeOffer{}
+	for _, offer := range offers {
+		if offer != nil && offer.Provider != "" {
+			byProvider[offer.Provider] = append(byProvider[offer.Provider], offer)
+		}
+	}
+	var sellers []*ComputePriceListEnclave
+	for _, group := range byProvider {
+		sellers = append(sellers, ComputePriceListEnclaves(group, ledger, settings)...)
+	}
+	sort.Slice(sellers, func(i int, j int) bool {
+		left, right := sellers[i], sellers[j]
+		if left.HourNanoUsd != right.HourNanoUsd {
+			return left.HourNanoUsd < right.HourNanoUsd
+		}
+		if left.ShapeId != right.ShapeId {
+			return left.ShapeId < right.ShapeId
+		}
+		return left.Provider < right.Provider
+	})
+	return sellers
 }
 
 // The model rows: the version's TEE models, by blended input, then output, a community build after the model it

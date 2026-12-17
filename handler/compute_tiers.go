@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar"
@@ -37,10 +38,42 @@ type ComputePublicTiers struct {
 	PriceList *model.ComputePriceList `json:"price_list"`
 }
 
+// The signed-in seller picker includes every verified retail quote and
+// the exact reserve used in kind 19. The public list compares average
+// months at the cheapest price and contains none of these extra rows.
+type computeTierSeller struct {
+	ShapeId        string `json:"shape_id"`
+	Provider       string `json:"provider"`
+	HourNanoUsd    int64  `json:"hour_nano_usd"`
+	ReserveNanoUsd int64  `json:"reserve_nano_usd"`
+}
+
+type computePrivatePriceList struct {
+	*model.ComputePriceList
+	EnclaveOffers []*computeTierSeller `json:"enclave_offers,omitempty"`
+}
+
+// Calculate the full 30-day hold at the same hourly rate shown at launch.
+func computePrivatePrices(list *model.ComputePriceList, ledger *model.ComputeLedgerSettings) (*computePrivatePriceList, error) {
+	prices := &computePrivatePriceList{ComputePriceList: list}
+	start := time.UnixMilli(list.PublishedTimeMs)
+	for _, offer := range list.EnclaveSellers {
+		reserve, err := controller.ComputeEnclaveReserveAmount(offer.HourNanoUsd, start, start.Add(ledger.MonthReserveTime))
+		if err != nil {
+			return nil, err
+		}
+		prices.EnclaveOffers = append(prices.EnclaveOffers, &computeTierSeller{
+			Provider: offer.Provider, ShapeId: offer.ShapeId, HourNanoUsd: offer.HourNanoUsd, ReserveNanoUsd: reserve,
+		})
+	}
+	return prices, nil
+}
+
 // The device's additional fields are constructed only after authorization.
 type computePrivateTiers struct {
-	SalesOpen bool `json:"sales_open"`
-	*ComputePublicTiers
+	SalesOpen   bool                          `json:"sales_open"`
+	Plans       []*sidecar.ComputePlan        `json:"plans"`
+	PriceList   *computePrivatePriceList      `json:"price_list"`
 	NetworkPlan string                        `json:"network_plan"`
 	Period      *sidecar.ComputePeriod        `json:"period,omitempty"`
 	Paygo       *ComputePaygoBody             `json:"paygo"`
@@ -153,7 +186,16 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 	if err != nil {
 		return nil, err
 	}
-	answer := &computePrivateTiers{SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId), ComputePublicTiers: public, NetworkPlan: "network_pro", MayBuy: caller.MayBuy(), Paygo: ComputePaygoBodyOf(ledger, paygo)}
+	prices, err := computePrivatePrices(public.PriceList, ledger)
+	if err != nil {
+		return nil, err
+	}
+	answer := &computePrivateTiers{
+		SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+		Plans:     public.Plans, PriceList: prices,
+		NetworkPlan: "network_pro", MayBuy: caller.MayBuy(),
+		Paygo: ComputePaygoBodyOf(ledger, paygo),
+	}
 	if caller.Community {
 		answer.NetworkPlan = "community"
 	}
