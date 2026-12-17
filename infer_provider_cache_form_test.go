@@ -157,6 +157,13 @@ func TestCacheFormInBandChange(t *testing.T) {
 		update := "Reasoning effort: high"
 		if api == InferApiResponses {
 			update = "configuration_update"
+			request.allowedTools = nil
+			parent := testCachePrefix(t, []byte(testCacheFormBody(t, form, args)))
+			request.allowedTools = []string{"read"}
+			child := testCachePrefix(t, []byte(body))
+			if shared := child.SharedByteCount(parent); shared != parent.ByteCount() {
+				t.Fatalf("narrowing the callable tools kept %d of %d bytes", shared, parent.ByteCount())
+			}
 			if !strings.Contains(body, `"type":"allowed_tools"`) || strings.Count(body, `"name":"write"`) != 1 || strings.Count(body, `"name":"read"`) != 2 {
 				t.Fatal(body)
 			}
