@@ -36,7 +36,10 @@ func TestHarnessContextEditSignedReceiptsDoNotProveEligibility(t *testing.T) {
 func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, []byte) {
 	t.Helper()
 	ctx := t.Context()
-	infer, measured, _ := testInferHarnessStrengthCheck(t)
+	infer, _, _ := testInferHarnessStrengthCheck(t)
+	// The approval controls exercise a typed fixture lookup, admitted by this model's signed switch.
+	measured := testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	infer.policy.setPolicy(measured, nil)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(*Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil

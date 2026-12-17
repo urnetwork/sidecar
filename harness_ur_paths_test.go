@@ -1,0 +1,101 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// HSTR-17. Bind an operand to the actual built-in's schema and write through its native handler.
+// The same URL fails before execution when the repo is no longer in the readable set.
+func TestHarnessUrEvsUsesAdmittedRemote(t *testing.T) {
+	network := newHarnessTestNetwork()
+	id, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	agent := &harnessAgent{harness: world.harness, spec: &HarnessAgentSpec{}, strength: HarnessStrengthWeak, profile: HarnessProfileLocal}
+	network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+		return map[Id]EvsRepoRemote{id: {Url: "ur://acme/notes"}}
+	}
+	resolve := func(line string) (*harnessUrInvocation, error) {
+		args, err := json.Marshal(map[string]string{"command": line, "stdin": "Today’s plan"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
+	}
+	for _, line := range []string{"evs write ur://other/notes/today.md", "evs write ur://acme/notes/../today.md", "evs write ur://acme/notes/./today.md", "evs write ur://acme/notes/today//file", "evs write ur://acme/notes/a --repo other"} {
+		if _, err := resolve(line); err == nil {
+			t.Fatalf("resolved %q", line)
+		}
+	}
+	const line = "evs write ur://acme/notes/today.md"
+	call, err := resolve(line)
+	if err != nil || call.spec.Name != HarnessToolEvsWrite {
+		t.Fatalf("bad dispatch: %v", err)
+	}
+	if _, err := world.call(t, call.spec.Name, string(call.args)); err != nil {
+		t.Fatal(err)
+	}
+	if stored := repo.files["today.md"]; stored == nil || string(stored.content) != "Today’s plan" || len(repo.writes) != 1 || *repo.writes[0].Writes[0].IfBaseVersion != 0 {
+		t.Fatal("the native path, body or expected base version changed")
+	}
+	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{id: true}
+	if _, err := resolve(line); err == nil {
+		t.Fatal("matched a remote without a current grant")
+	}
+}
+
+// HSTR-18. The agent can ask for a card for a file. It never invokes the person's editor.
+func TestHarnessUrOpenOnlyListsFiles(t *testing.T) {
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	call, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], []byte(`{"command":"open release notes"}`))
+	if err != nil || call.spec.Name != "find" || !strings.Contains(string(call.args), `"limit":5`) || !strings.Contains(string(call.args), "release notes") {
+		t.Fatalf("open: %+v %v", call, err)
+	}
+	for _, name := range []string{"/bin/sh", "../ur", "PATH=/tmp rg x", "not_a_command"} {
+		args, _ := json.Marshal(map[string]string{"command": name})
+		if _, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args); err == nil || !strings.Contains(strings.ToLower(err.Error()), "no such command") {
+			t.Fatalf("%s got %v", name, err)
+		}
+	}
+}
+
+// HSTR-12. The shared source remains suitable for the installed skill. A weak run sees the command
+// spelling for benign actions, and the typed name at a boundary.
+func TestHarnessUrSkillUsesCommandsAndKeepsBoundaryNames(t *testing.T) {
+	for _, profile := range []SkillProfile{SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging} {
+		skill, err := SkillText(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		strong := harnessStrengthSkillText(HarnessStrengthStrong, skill)
+		weak := harnessStrengthSkillText(HarnessStrengthWeak, skill)
+		if !strings.Contains(strong, "agent_summary when reminded") || !strings.Contains(strong, harnessStrongLimits) ||
+			!strings.Contains(weak, "ur agents summary is there") || strings.Contains(weak, "agent_summary") ||
+			!strings.Contains(weak, "ur agents find") || !strings.Contains(weak, "agent_send") || strings.Contains(weak, "record_query") {
+			t.Fatalf("skill for %s lost its status or command guidance", profile)
+		}
+	}
+}
+
+// The native ripgrep handler takes argv. The legacy local grep schema is a separate contract and
+// an unavailable rg must not be sent through grep under a different grammar.
+func TestHarnessUrKeepsNativeSearchGrammar(t *testing.T) {
+	extra := map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr], HarnessToolRg: HarnessRgToolSpec()}
+	world := newHarnessStrengthTestWorldWith(t, nil, extra)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	args := []byte(`{"command":"ur rg -n 'status line' notes"}`)
+	resolved, err := agent.urInvocation(t.Context(), extra[harnessToolUr], args)
+	if err != nil || resolved.spec.Name != HarnessToolRg || string(resolved.args) != `{"args":["-n","status line","notes"]}` {
+		t.Fatalf("rg changed: %+v, %v", resolved, err)
+	}
+	without := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: extra[harnessToolUr]})
+	if _, err := without.agent(t, harnessStrengthTestWeakModel).urInvocation(t.Context(), extra[harnessToolUr], args); err == nil {
+		t.Fatal("an unregistered rg was treated as grep")
+	}
+}

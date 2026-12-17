@@ -52,6 +52,14 @@ func TestHarnessSettingsStayWithRun(t *testing.T) {
 	if !agent.controls.ParseGates.enabled(false) || agent.controls.SummaryReminders.enabled(true) || !agent.controls.RequireAsks.enabled(false) {
 		t.Fatalf("initial settings %+v", agent.controls)
 	}
+	row := harnessAgentReplyOf(agent, false).HarnessSettings
+	if row == nil || *row != agent.controls {
+		t.Fatal("the daemon omitted the active measurements")
+	}
+	row.RequireAsks = HarnessSwitchOff
+	if !agent.controls.RequireAsks.enabled(false) {
+		t.Fatal("a reply shared mutable controls with the agent")
+	}
 	world.prompt(t, agent, "Name a color.")
 	world.check.policy.setPolicy(testInferHarnessStrengthReplacement(t), nil)
 	world.prompt(t, agent, "Name a shape.")

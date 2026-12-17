@@ -26,10 +26,13 @@ import (
 	"slices"
 )
 
-// The strong prompt's limits paragraph, verbatim from DESIGN-COMPUTE §42.11.
+// The same delegation guidance for both profiles and the launch tool (§42.14).
+const harnessDelegation = "Give a part of the work to a child only when it needs its own context, or when running it beside the rest finishes sooner."
+
+// The strong prompt's limits paragraph (§42.11) and the delegation guidance.
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or the environment is broken, say so with report_problem.`
+the run's to use. If the task or the environment is broken, say so with report_problem.` + "\n\n" + harnessDelegation
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
@@ -61,7 +64,7 @@ const (
 // skill's core for weak.
 func harnessStrengthSkillText(strength HarnessStrength, skillText string) string {
 	if strength.effective() == HarnessStrengthWeak {
-		return harnessWeakPrompt + "\n\n" + skillText
+		return harnessWeakPrompt + "\n\n" + harnessWeakSkill(skillText)
 	}
 	return skillText + "\n\n" + harnessStrongLimits
 }
@@ -106,6 +109,13 @@ func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 		}
 		if available, offered := tool.(HarnessToolAvailable); offered && !available.Available(context.Background()) {
 			continue
+		}
+		if name == harnessToolUr && !typed {
+			if skill := harnessUrSkill(registry, profile, ceiling); skill != nil {
+				owned := *spec
+				owned.Skill = skill
+				spec = &owned
+			}
 		}
 		set.add(name, tool, spec)
 	}
