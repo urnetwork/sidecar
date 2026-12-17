@@ -636,6 +636,8 @@ type sidecarModels struct {
 	infer    *InferSettings
 	// the store, which keeps only which versions it alarmed on across calls
 	store *MemberHarnessConfig
+	// The same member's enclave settings, with a separate alarm record.
+	enclaves *EnclaveSettingsStore
 }
 
 // Registers the component, from this file (compute_sidecar.go).
@@ -680,6 +682,12 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 		return nil, err
 	}
 	self.store = store
+	self.enclaves, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self: store.args.Self, Authority: store.args.Authority, Vault: store.args.Vault, Alarm: store.args.Alarm,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return self, nil
 }
 
