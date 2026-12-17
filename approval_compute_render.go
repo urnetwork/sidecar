@@ -399,6 +399,10 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	return render
 }
 
+// The specific exposure the network's mail setup and the approving
+// device must both show for the dedicated host (§11.10, Q-CATH-9).
+const enclaveIndexerCathedralMailWarning = "Cathedral and anyone with URnetwork's account key can read this mail, including password reset messages."
+
 // What each kind's card needs beyond its fields: kind 19's disclosure line, kind 23's host held to its URL, and the
 // kinds whose card this render does not build.
 func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDisclosureLines) {
@@ -485,6 +489,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("egress_mode", "unset"))
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
+			if self.compute.DisclosureId == "enclave:cathedral" {
+				meaning += ". " + enclaveIndexerCathedralMailWarning
+			}
 		}
 		return meaning
 	case SidecarActionEnclaveEgressDirect:

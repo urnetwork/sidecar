@@ -476,3 +476,26 @@ func TestRenderVersion5TakesApprovalOnceShownWhole(t *testing.T) {
 		t.Errorf("channel %v", item.Channel)
 	}
 }
+
+// Only an actual indexer on the dedicated host carries the password reset
+// warning, which appears in the same review across the CLI and apps.
+func TestIndexerSetupCathedralApprovalNamesMailExposure(t *testing.T) {
+	action := testComputeActions(t)[SidecarActionEnclaveCreate]
+	action.Enclave.Provider = "cathedral"
+	lines := testApprovalDisclosureLines{"enclave:cathedral": "A container on a dedicated host."}
+	for _, role := range []uint32{approvalComputeDetailRoleAgents, approvalComputeDetailRoleIndexer} {
+		stored := testComputeBuilt(t, action, &protocol.CanonicalActionDetail5{Name: "office", Role: role})
+		render := testComputeRender(t, stored, lines)
+		if !render.Whole() || render.Compute.DisclosureId != "enclave:cathedral" {
+			t.Fatalf("missing provider review: %s", render.Text())
+		}
+		for _, clue := range []string{"every member's incoming mail", "URnetwork's account key", "password reset messages"} {
+			if strings.Contains(render.Meaning, clue) != (role == approvalComputeDetailRoleIndexer) {
+				t.Fatalf("role %d, expected indexer-specific %q: %s", role, clue, render.Meaning)
+			}
+		}
+		if testComputeRender(t, stored, nil).Whole() {
+			t.Fatal("a missing policy disclosure permitted confirmation")
+		}
+	}
+}
