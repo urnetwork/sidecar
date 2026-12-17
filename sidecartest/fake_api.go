@@ -177,6 +177,8 @@ type FakeApi struct {
 	refusedRoutes []string
 	// counts every client token minted, for a test waiting on one
 	mints *sidecar.MonitorValue[uint64]
+	// counts every request a counted route served, for a test waiting on a route's count (AwaitRouteCount)
+	routesServed *sidecar.MonitorValue[uint64]
 	// each service origin's handler, by its host (ServeService)
 	serviceHostHandlers map[string]http.Handler
 }
@@ -255,6 +257,7 @@ func newFakeApi(ctx context.Context, clock Clock, faults *FaultQueue, barriers *
 		lease:            newFakeApiLeaseState(),
 		labels:           newFakeApiLabelState(),
 		mints:            sidecar.NewMonitorValue[uint64](0),
+		routesServed:     sidecar.NewMonitorValue[uint64](0),
 	}
 	self.addConfigRoutes()
 	self.addExchangeRoutes()

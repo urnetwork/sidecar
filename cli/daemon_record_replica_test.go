@@ -17,10 +17,15 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// Opens the normal daemon follower and writes a signed note to its member vault.
+// Opens the normal daemon follower and writes a signed note to its member vault. The daemon is composed as ur daemon
+// composes itself, with its storage component, on a Pro network, as the engines standing in for the hosted store are
+// (testUrHostedDaemonSettings, testUrHostedTier): a device that does not know its tier holds its history's bodies
+// (D-CTXH-13), so a run journaled here would reach the member's search withheld and read as not searched.
 func hostedRecordNote(t *testing.T, format2 bool) (*testUrFollowWorld, *sidecar.Sidecar, *sidecar.EvsClient, *sidecar.SidecarRecord, sidecar.Id, *sidecar.RecordEntryRef) {
 	t.Helper()
-	world := newTestUrFollowWorld(t, 1)
+	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
+		return testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
+	})
 	// the vault's readers wait for the gate, not for the Net's clock, while it is created (testUrHostedEnginesSettings)
 	settings := testUrHostedEnginesSettings()
 	if format2 {
@@ -28,6 +33,7 @@ func hostedRecordNote(t *testing.T, format2 bool) (*testUrFollowWorld, *sidecar.
 	}
 	engines := enginenet.NewEngines(t, world.net, settings)
 	network := world.networks[0]
+	testUrHostedTier(world, network.NetworkId())
 	engines.OpenNetwork(network.NetworkId())
 	if format2 {
 		id := connect.Id(network.NetworkId()).String()
