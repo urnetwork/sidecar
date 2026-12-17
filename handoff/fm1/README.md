@@ -31,6 +31,7 @@ Without Workflow, give the same objectives and acceptance checks to local worker
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
 python3 -I handoff/fm1/test_item.py
+python3 -I handoff/fm1/test_answers.py
 python3 -I handoff/fm1/test_decisions.py
 python3 -I handoff/fm1/check_decisions.py ../.stack/decisions/LEDGER.json
 node --test handoff/fm1/test_workflow.mjs
@@ -40,4 +41,4 @@ The decision check reads the live ledger and matches each post-handoff recommend
 
 Tests use isolated boards, a local Git fixture and deterministic Workflow responses. Live builds and the five tip shards remain separate acceptance checks.
 
-To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
+To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
