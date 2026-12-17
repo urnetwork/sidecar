@@ -36,6 +36,12 @@
 //	         version read; a path its writer read at the holder's version while a change of it waits, or held to a change
 //	         no longer its newest, is a conflict at once, and the writer reads again. A write carrying ingest's outside
 //	         mark or a reserved writer is none of the outbox's and goes online
+//	join     a push naming Joins, an or/ record naming its o/ entry (mail_smtp_mailbox.go's WriteOutcomes), goes into
+//	         the waiting change of that path rather than a change of its own, where the queue takes a join of it
+//	         (evs_queue_join.go: not yet picked for delivery, no attempt sent) and no other waiting change writes its
+//	         paths, so the holder takes a desktop's away-send whole, its o/ entry with its or/ record, and no other
+//	         prover host can list the entry at the holder without the record (QD-1885); a path the change writes is
+//	         named by its version as any queued write names its change. Else the push waits behind it as any other
 //	read     a path's newest queued change comes from the cache, checked whole as delivery checks it
 //	         (evs_queue_read.go), so a read-back compares against the cache's sealed copy; its version is the queue_id's
 //	         under mailQueuedVersionBit, which a writer's IfVersion carries back to name the change, and a queued removal
@@ -185,6 +191,10 @@ type mailStoreWrite struct {
 	// outcome record (mail_smtp_mailbox.go). Held to IfVersion as a write is, and a removed path reads absent, its
 	// version 0.
 	Remove bool
+	// A path whose waiting change in this device's write queue the push joins rather than waiting behind it, so the
+	// holder takes both in one push (the file header's join row): an or/ record's o/ entry. "" for none, and where no
+	// change of it waits to be joined the push goes as any other.
+	Joins string
 }
 
 // What the write puts at its path, as evs reads it: Source, else Content.
@@ -483,13 +493,13 @@ func (self *mailEvsStore) Write(ctx context.Context, writes []*mailStoreWrite) (
 	}
 	// behind a change waiting for this store, or on a queued change its writer read: queued at once, so none overtakes
 	// one made before it
-	if versions, queued, err := self.enqueue(writes, source, nil, true); err != nil || queued {
+	if versions, queued, err := self.enqueueJoining(ctx, writes, source, nil, true); err != nil || queued {
 		return versions, err
 	}
 	versions, err := self.writeOnline(ctx, writes)
 	offline, away := EvsHolderOfflineOf(err)
 	if ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst)) {
-		versions, _, err = self.enqueue(writes, source, offline, false)
+		versions, _, err = self.enqueueJoining(ctx, writes, source, offline, false)
 	}
 	return versions, err
 }
@@ -518,14 +528,86 @@ func (self *mailEvsStore) waitingWithLock(queue *evsQueue, store SidecarStore, s
 	return &queueId, nil
 }
 
+// What a push joins (the file header's join row): the waiting change it goes into and each write as the change takes
+// it, else nil. Every write names the same Joins path and none removes, the change of that path waits for source and
+// the queue takes a join of it, and each path's newest waiting change is that change or none. A path the change
+// writes must be named by its version (IfVersion, mailQueuedVersionBit), and a new path takes its base as a queued
+// write does; else a *MailStoreConflictError at once. Where a delivery round holds the change, nothing joins yet and
+// wait closes once the round lets it go. The caller holds the queue's lock, the queue loaded and keyed.
+func (self *mailEvsStore) joinTargetWithLock(queue *evsQueue, store SidecarStore, source evsCacheStoreRef, writes []*mailStoreWrite) (target *evsQueueRecord, joined []*evsQueueWrite, wait <-chan struct{}, err error) {
+	joins := writes[0].Joins
+	if joins == "" || slices.ContainsFunc(writes, func(write *mailStoreWrite) bool { return write.Joins != joins || write.Remove }) {
+		return nil, nil, nil, nil
+	}
+	note, err := queue.pathNote(store, queue.pathName(&source, self.repo.repoId, self.refName, joins))
+	if err != nil || note.QueueId == nil {
+		return nil, nil, nil, err
+	}
+	target, err = queue.recordWithLock(store, *note.QueueId, note.Seq)
+	if err != nil || target == nil || target.Source == nil || *target.Source != source {
+		return nil, nil, nil, err
+	}
+	if wait := queue.pickedWithLock(target.QueueId); wait != nil {
+		return nil, nil, wait, nil
+	}
+	if !queue.joinableWithLock(target) {
+		return nil, nil, nil, nil
+	}
+	joined = make([]*evsQueueWrite, len(writes))
+	for i, write := range writes {
+		waiting, err := self.waitingWithLock(queue, store, source, write.Path)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		joinedWrite := &evsQueueWrite{Path: write.Path}
+		switch {
+		case waiting != nil && *waiting != target.QueueId:
+			// a change of its own waits behind target: the push waits behind it as any other
+			return nil, nil, nil, nil
+		case waiting != nil:
+			if write.IfVersion != mailQueuedVersion(target.QueueId) {
+				return nil, nil, nil, &MailStoreConflictError{Paths: []string{write.Path}}
+			}
+		case write.IfVersion&mailQueuedVersionBit != 0:
+			return nil, nil, nil, &MailStoreConflictError{Paths: []string{write.Path}}
+		case write.CreateOnce:
+			joinedWrite.IfBaseVersion = new(uint64)
+		default:
+			version := write.IfVersion
+			joinedWrite.IfVersion = &version
+		}
+		joined[i] = joinedWrite
+	}
+	return target, joined, nil, nil
+}
+
+// enqueue, looking again each time a delivery round held the change the push joins once the round lets it go (the
+// file header's join row), so a round's try while the holder is away splits no away-send.
+func (self *mailEvsStore) enqueueJoining(ctx context.Context, writes []*mailStoreWrite, source evsCacheStoreRef, offline *EvsHolderOfflineError, onlyBehind bool) ([]uint64, bool, error) {
+	for {
+		versions, queued, wait, err := self.enqueue(writes, source, offline, onlyBehind)
+		if wait == nil {
+			return versions, queued, err
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+}
+
 // Queues writes as one file change of this device's write queue (the file header's write row), every path's version
-// the change's under mailQueuedVersionBit, and true. With onlyBehind, nothing and false where no change of this store
-// waits and no write names a queued change. A write held to a change no longer its path's newest, or to the holder's
-// version of a path a change of which waits, is a *MailStoreConflictError at once, and nothing is queued.
-func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStoreRef, offline *EvsHolderOfflineError, onlyBehind bool) ([]uint64, bool, error) {
+// the change's under mailQueuedVersionBit, and true; or joins them to the waiting change they name (the join row),
+// where wait, when not nil, closes once the delivery round holding that change lets it go, nothing done meanwhile.
+// With onlyBehind, nothing and false where no change of this store waits and no write names a queued change. A write
+// held to a change no longer its path's newest, or to the holder's version of a path a change of which waits, is a
+// *MailStoreConflictError at once, and nothing is queued.
+func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStoreRef, offline *EvsHolderOfflineError, onlyBehind bool) ([]uint64, bool, <-chan struct{}, error) {
 	client := self.repo.client
 	queue := client.writeQueue()
 	repoId := self.repo.repoId
+	var wait <-chan struct{}
 	queued, err := func() (*EvsQueued, error) {
 		queue.lock.Lock()
 		defer queue.lock.Unlock()
@@ -542,6 +624,19 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 		}
 		if err := queue.keyWithLock(store); err != nil {
 			return nil, err
+		}
+		// into the waiting change the push joins, where it may (the file header's join row)
+		target, joined, picked, err := self.joinTargetWithLock(queue, store, source, writes)
+		if err != nil || picked != nil {
+			wait = picked
+			return nil, err
+		}
+		if target != nil {
+			contents := make([]BlobSource, len(writes))
+			for i, write := range writes {
+				contents[i] = write.content()
+			}
+			return queue.joinWithLock(store, target, joined, contents)
 		}
 		// each path's base first, so a conflict at once takes no seq
 		queuedWrites := make([]*evsQueueWrite, len(writes))
@@ -597,7 +692,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 		})
 	}()
 	if err != nil || queued == nil {
-		return nil, false, err
+		return nil, false, wait, err
 	}
 	queue.wakeDelivery()
 	queue.changed()
@@ -605,7 +700,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 	for i := range versions {
 		versions[i] = mailQueuedVersion(queued.QueueId)
 	}
-	return versions, true, nil
+	return versions, true, nil, nil
 }
 
 // See mailStoreAtHolder: a fresh read of the holder's head that never waits, refused where a change of path waits.

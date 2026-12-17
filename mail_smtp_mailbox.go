@@ -28,7 +28,8 @@
 //	         or answers ErrSmtpMailboxHolderAway, or ErrSmtpMailboxNotTaken where take refuses the holder's record or
 //	         another host's write moved it first. ListQueuedOutbox names the o/ entries the device's queue holds. An or/
 //	         read the holder cannot answer, for an entry whose o/ only the device's queue holds, reads as no record: none
-//	         but this device's own, queued behind that entry, can stand for it
+//	         but this device's own can stand for it. WriteOutcomes joins that record to the entry's o/ change while the
+//	         change waits (mail_store.go's join row), so the holder takes the entry and the record in one push (QD-1885)
 //
 // Listing a family reads its 256 <h> directories as they stand, so a pass costs one List a shard that holds an entry.
 // Names are effect keys and sidecar ids in lowercase base32 (mail_paths.go), and a name of any other shape is passed
@@ -408,6 +409,10 @@ func (self *mailSmtpMailbox) WriteOutcomes(ctx context.Context, effectKey []byte
 	if err != nil {
 		return err
 	}
+	outboxPath, err := MailOutboxPath(effectKey)
+	if err != nil {
+		return err
+	}
 	for attempt := 0; ; attempt += 1 {
 		standing, version, err := self.store.Read(ctx, path, self.settings.OutcomeRecordMaxByteCount)
 		previous := &protocol.MailOutcomeRecord{}
@@ -437,7 +442,8 @@ func (self *mailSmtpMailbox) WriteOutcomes(ctx context.Context, effectKey []byte
 		if self.settings.OutcomeRecordMaxByteCount < len(content) {
 			return ErrMailStoreTooLarge
 		}
-		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version}})
+		// joined to the entry's o/ change while that waits in this device's queue (mail_store.go's join row)
+		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version, Joins: outboxPath}})
 		if err == nil {
 			return nil
 		}

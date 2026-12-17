@@ -7,10 +7,13 @@
 //	away     o/ queued while the holder is away sends nothing to evs, reads back from the cache's sealed copy and
 //	         verifies, a second queue under the key finds it, o/ lists the holder's absence and ListQueuedOutbox names
 //	         the entry; or/ written then reads back from the queue, a record of an entry only the queue holds reading
-//	         as none until then; no write at the holder goes, so no hand-off is judged from the cache
-//	back     the queue delivers in the order made: o/ lists, or/ names its send, ListQueuedOutbox is empty, and a write
-//	         at the holder sees the holder's record, take refusing it writing nothing and take accepting it holding
-//	         the write to it, which reopens no sent domain
+//	         as none until then; no write at the holder goes, so no hand-off is judged from the cache; each or/ write
+//	         joins the entry's o/ change (QD-1885), one change waiting
+//	back     the queue delivers the entry and its record in one push: o/ lists, or/ names its send, ListQueuedOutbox
+//	         is empty, and a write at the holder sees the holder's record, take refusing it writing nothing and take
+//	         accepting it holding the write to it, which reopens no sent domain
+//	round    an or/ record whose o/ change a delivery round holds joins nothing and queues nothing until the round lets
+//	         the change go, then joins it
 //	push     a push of several paths away from the holder is one queued change, read back path by path, a path read at
 //	         the holder's version while its change waits a conflict at once, and delivered whole
 //	list     away from the holder the outbox's store lists from the cache, a queued change over it, but o/ as
@@ -112,16 +115,28 @@ func TestMailDesktopSendsWhileHolderAway(t *testing.T) {
 	if writer.postedStatementCount() != posted {
 		t.Fatal("a write away from the holder reached evs")
 	}
+	// the join row (QD-1885): both or/ writes went into the entry's o/ change, one change of both paths
 	status, err := client.QueueStatus()
-	if err != nil || status.Count != 3 {
+	if err != nil || status.Count != 1 {
 		t.Fatalf("the queue's status %+v: %v", status, err)
 	}
+	outboxPath, _ := MailOutboxPath(effectKey)
+	outcomePath, _ := MailOutcomePath(effectKey)
+	waiting, err := client.QueueWaiting(false)
+	if err != nil || len(waiting) != 1 || !slices.Equal(waiting[0].Paths, []string{outboxPath, outcomePath}) {
+		t.Fatalf("the waiting changes %+v: %v", waiting, err)
+	}
 
-	// back: delivered in the order made
+	// back: the entry and its record reach the holder in one push, so no host lists the entry without the record
 	writer.holder.comeBack()
+	pushes := writer.holder.pushCount()
 	if err := client.DeliverQueue(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if delivered := writer.holder.pushCount() - pushes; delivered != 1 {
+		t.Fatalf("the away-send reached the holder in %d pushes", delivered)
+	}
+	writer.requireCommittedOnceInOrder(t, waiting[0].QueueId)
 	if listed, err := mailbox.ListOutbox(ctx); err != nil || !slices.ContainsFunc(listed, func(key []byte) bool { return bytes.Equal(key, effectKey) }) {
 		t.Fatalf("o/ at the holder %x: %v", listed, err)
 	}
@@ -150,6 +165,55 @@ func TestMailDesktopSendsWhileHolderAway(t *testing.T) {
 	}
 	if named, read, err := mailbox.ReadSendOutcomes(ctx, effectKey); err != nil || named != sendId || len(read) != 1 || *read[0] != *sent[0] {
 		t.Fatalf("or/ after the hand-off: %s %+v, %v", named, read, err)
+	}
+}
+
+// The round row (see the file header): the join waits out a delivery round's hold on the entry's change.
+func TestMailOutboxRecordWaitsOutARoundHoldingItsEntry(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	ctx := context.Background()
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	signer := newTestMailOutboxSigner(testMailId(0xd3))
+	effectKey := testMailOutboxEffectKey()
+	outbox, mailbox := newTestMailHolderOutbox(t, writer, signer, effectKey)
+	writer.holder.goAway()
+	if queued, err := outbox.Queue(ctx, testMailOutboxQueueArgs(effectKey, testMailOutboxMessage(newMailOutboxSendId()))); err != nil || !queued.Created {
+		t.Fatalf("a queue away from the holder %+v: %v", queued, err)
+	}
+	store, ok := mailbox.store.(*mailEvsStore)
+	if !ok {
+		t.Fatalf("the mailbox's store is a %T", mailbox.store)
+	}
+	queue := client.writeQueue()
+	source, err := client.queueSource(client.http.currentEndpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked, err := queue.pick(&source)
+	if err != nil || picked == nil {
+		t.Fatalf("the round's pick %+v: %v", picked, err)
+	}
+	outboxPath, _ := MailOutboxPath(effectKey)
+	outcomePath, _ := MailOutcomePath(effectKey)
+	writes := []*mailStoreWrite{{Path: outcomePath, Content: []byte("record"), Joins: outboxPath}}
+	versions, queued, wait, err := store.enqueue(writes, source, nil, true)
+	if err != nil || queued || versions != nil || wait == nil || client.QueueCount() != 1 {
+		t.Fatalf("a record while the round holds its entry: %v %v %v, %d waiting, %v", versions, queued, wait, client.QueueCount(), err)
+	}
+	queue.release()
+	select {
+	case <-wait:
+	default:
+		t.Fatal("the round let the change go and the record still waits")
+	}
+	versions, err = store.Write(ctx, writes)
+	if err != nil || len(versions) != 1 || versions[0] != mailQueuedVersion(picked.QueueId) {
+		t.Fatalf("the record once the round let go: %v, %v", versions, err)
+	}
+	waiting, err := client.QueueWaiting(false)
+	if err != nil || len(waiting) != 1 || !slices.Equal(waiting[0].Paths, []string{outboxPath, outcomePath}) {
+		t.Fatalf("the waiting changes %+v: %v", waiting, err)
 	}
 }
 
