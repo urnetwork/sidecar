@@ -177,7 +177,7 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 // The one accepted argument is an action kind. The caller cannot name
 // another member or an administrator or send the work.
 func ComputeRequestHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
-	if refusal := computeApiRequestMember(caller); refusal != nil {
+	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil {
 		return nil, refusal
 	}
 	args := struct {

@@ -16,7 +16,7 @@ import (
 
 // A member device must retain its checkout right at this request.
 func computeApiInvoiceDevice(caller *ComputeApiCaller) *ComputeApiRefusal {
-	if refusal := computeApiRequestMember(caller); refusal != nil {
+	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil {
 		return refusal
 	}
 	return computeApiMayBuy(caller)

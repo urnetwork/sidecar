@@ -66,6 +66,9 @@ func TestUrEnclaveMonthChoice(t *testing.T) {
 	if err := urEnclavePrintMonth(cli, choice, false, false, 6_000_000); err != nil {
 		t.Fatal(err)
 	}
+	if err := urEnclavePrintMonth(cli, choice, false, false, 6_000_001); err != nil || !strings.Contains(out.stdout.String(), "reserves $4.32000072 for 30 days") {
+		t.Fatalf("fractional quote: %v %s", err, out.stdout.String())
+	}
 	choice, err = urEnclaveMonthChoice(docopt.Opts{"--no-reserve-month": true})
 	if err != nil || choice == nil || *choice {
 		t.Fatal("indexer override")

@@ -24,7 +24,7 @@ func (self *EnclaveLaunchRequest) approvedMonth() (bool, error) {
 		return false, ErrEnclaveInvalid
 	}
 	approvalId := self.Authorization.ApprovalId
-	if self.Authorization.EffectKey != sidecar.ApprovalEffectKey(approvalId, stored.Action.ActionId(approvalId)) {
+	if self.Authorization.EffectKey != sidecar.ApprovalEffectKey(approvalId, stored.ActionId(approvalId)) {
 		return false, ErrEnclaveInvalid
 	}
 	fields := stored.Action.GetEnclave()

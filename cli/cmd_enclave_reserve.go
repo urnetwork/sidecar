@@ -36,6 +36,6 @@ func urEnclavePrintMonth(cli *urCli, choice *bool, indexer bool, keeper bool, ho
 	if err != nil {
 		return err
 	}
-	cli.printf("Starting this enclave reserves %s for %d days. Stopping returns the unused balance.\n", sidecar.ComputeMoneyText(amount), settings.ReserveTime/(24*time.Hour))
+	cli.printf("Starting this enclave reserves %s for %d days. Stopping returns the unused balance.\n", sidecar.EnclavePriceText(uint64(amount)), settings.ReserveTime/(24*time.Hour))
 	return nil
 }
