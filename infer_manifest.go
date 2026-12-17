@@ -103,6 +103,8 @@ var ErrInferManifestInvalid = errors.New("release manifest refused")
 
 // infer_manifest.json's content.
 type InferManifest struct {
+	// SHA-256 of the release's projections.json, absent until projections ship.
+	ProjectionsSha256 string `json:"projections_sha256,omitempty"`
 	// The format's version, 1.
 	Version int `json:"version"`
 	// The engine each platform pins, one entry a platform.
@@ -292,6 +294,9 @@ func inferManifestFault(format string, a ...any) error {
 
 // Nil when the manifest is whole, else its first fault.
 func (self *InferManifest) validate(settings *InferSettings) error {
+	if self.ProjectionsSha256 != "" && !computePolicyHex(self.ProjectionsSha256, 32) {
+		return inferManifestFault("invalid projections pin")
+	}
 	if self.Version != inferManifestVersion {
 		return inferManifestFault("version %d, not %d", self.Version, inferManifestVersion)
 	}

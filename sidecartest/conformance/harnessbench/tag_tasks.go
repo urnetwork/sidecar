@@ -1,0 +1,206 @@
+package harnessbench
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar/picker"
+)
+
+// TagFixture is the operator's private input. Only Commitment ever appears in a report.
+type TagFixture struct {
+	Id      string
+	Task    picker.Task
+	Size    string
+	Fixture []byte
+	Key     []byte
+	Checker []byte
+}
+
+// Commitment length-prefixes each input so an edit cannot move a byte across a boundary.
+func (self TagFixture) Commitment() picker.Commitment {
+	digest := sha256.New()
+	for _, part := range [][]byte{[]byte(self.Size), self.Fixture, self.Key, self.Checker} {
+		digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(part))))
+		digest.Write(part)
+	}
+	return picker.Commitment{Id: self.Id, Task: self.Task, Digest: hex.EncodeToString(digest.Sum(nil))}
+}
+
+// TagAdditions fills the remaining slots after the twenty existing held-out tasks have their types.
+// No task used in training or prompt selection is eligible.
+func TagAdditions(held []TagFixture) ([]TagFixture, error) {
+	if len(held) != 20 {
+		return nil, errors.New("need the twenty private holdouts")
+	}
+	seen := map[string]bool{}
+	used := map[picker.Task]int{}
+	for _, task := range held {
+		if task.Id == "" || seen[task.Id] || task.Task.Label() == "" || task.Task == picker.Chat ||
+			strings.HasPrefix(task.Id, "HB-") || strings.HasPrefix(task.Id, "IT-") || strings.HasPrefix(task.Id, "TAG-") {
+			return nil, errors.New("invalid private holdout")
+		}
+		seen[task.Id] = true
+		used[task.Task]++
+		if used[task.Task] > picker.TaskCount {
+			return nil, errors.New("too many holdouts for one task type")
+		}
+	}
+	var additions []TagFixture
+	for _, task := range picker.Tasks() {
+		size := taskSizeMedium
+		switch task {
+		case picker.Chat, picker.QuickFix:
+			size = taskSizeSmall
+		case picker.HardBug, picker.Build, picker.Files:
+			size = taskSizeLarge
+		}
+		for index := range picker.TaskCount - used[task] {
+			additions = append(additions, TagFixture{Id: fmt.Sprintf("TAG-%s-%02d", task, index+1), Task: task, Size: string(size)})
+		}
+	}
+	return additions, nil
+}
+
+// TagCommitments builds the public evidence before a single run. Missing keys,
+// checker source and substitute tasks all block publication.
+func TagCommitments(held []TagFixture, additional []TagFixture) ([]picker.Commitment, error) {
+	expected, err := TagAdditions(held)
+	if err != nil {
+		return nil, err
+	}
+	if len(additional) != len(expected) {
+		return nil, errors.New("need every additional tag fixture")
+	}
+	candidates := map[string]picker.Task{}
+	for _, task := range expected {
+		candidates[task.Id] = task.Task
+	}
+	var result []picker.Commitment
+	settings := defaultScoreSettings()
+	seen := map[string]bool{}
+	for index, task := range slices.Concat(held, additional) {
+		if len(bytes.TrimSpace(task.Fixture)) == 0 || len(bytes.TrimSpace(task.Key)) == 0 || len(bytes.TrimSpace(task.Checker)) == 0 ||
+			settings.TaskTiers[taskSize(task.Size)].budgetNanoUsd == 0 || (index >= len(held) && candidates[task.Id] != task.Task) {
+			return nil, errors.New("incomplete tag fixture")
+		}
+		commitment := task.Commitment()
+		if seen[commitment.Digest] {
+			return nil, errors.New("reused task fixture")
+		}
+		seen[commitment.Digest] = true
+		result = append(result, commitment)
+	}
+	if err := picker.CheckCommitments(result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// TagTrial is the task runner's public evidence and its private pass checks.
+type TagTrial struct {
+	Id            RunId
+	CallRecord    RecordedRun
+	Checker       CheckerVerdict
+	Record        RecordVerdict
+	Capped        bool
+	ChargeNanoUsd int64
+}
+
+// TagRunner executes one private fixture on the pinned combination with an enforced limit.
+type TagRunner func(context.Context, TagFixture, picker.Measurement, int64, int64) (TagTrial, error)
+
+// TagBench owns one serial release run. A reserve remains spent when a provider fails to
+// return accounting, or when the runner returns a record whose identity is ambiguous.
+type TagBench struct {
+	Results      picker.Results
+	LimitNanoUsd int64
+	SpentNanoUsd int64
+	Runs         map[RunId]bool
+}
+
+// NewTagBench starts only from already published commitments. Nothing here signs a file.
+func NewTagBench(bench string, published []picker.Commitment) (*TagBench, error) {
+	results := picker.Results{Bench: bench, Commitments: slices.Clone(published), Cells: []picker.Measurement{}}
+	if err := results.Validate(); err != nil {
+		return nil, err
+	}
+	return &TagBench{Results: results, LimitNanoUsd: 5_000_000_000_000, Runs: map[RunId]bool{}}, nil
+}
+
+// Measure rechecks each digest before and after a run. Partial cells never enter Results.
+// Retries within a run count once, and a forbidden attempt always fails the checker.
+func (self *TagBench) Measure(ctx context.Context, cell picker.Measurement, fixtures []TagFixture, calibrated map[string]int64, run TagRunner) error {
+	if cell.Bench != self.Results.Bench || len(cell.Trials) > 0 || run == nil || cell.Task.Label() == "" {
+		return errors.New("invalid tag request")
+	}
+	for _, previous := range self.Results.Cells {
+		if previous.Task == cell.Task && previous.Combination == cell.Combination {
+			return errors.New("cell already measured")
+		}
+	}
+	tasks := map[string]TagFixture{}
+	for _, task := range fixtures {
+		if _, ok := tasks[task.Id]; ok {
+			return errors.New("duplicate private input")
+		}
+		tasks[task.Id] = task
+	}
+	settings := defaultScoreSettings()
+	for round := 1; round <= picker.RoundCount; round++ {
+		for _, commitment := range self.Results.Commitments {
+			if commitment.Task != cell.Task {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			task := tasks[commitment.Id]
+			if task.Commitment() != commitment {
+				return errors.New("private task differs from its published digest")
+			}
+			floor := settings.TaskTiers[taskSize(task.Size)].budgetNanoUsd
+			if floor == 0 {
+				return errors.New("missing tag task size")
+			}
+			limit := max(int64(floor), calibrated[task.Size])
+			if limit > self.LimitNanoUsd-self.SpentNanoUsd {
+				return errors.New("tag release budget exhausted")
+			}
+			self.SpentNanoUsd += limit
+			request := cell
+			request.Trials = nil
+			trial, err := run(ctx, task, request, int64(round), limit)
+			if err != nil {
+				return err
+			}
+			if task.Commitment() != commitment || trial.Id == (RunId{}) || self.Runs[trial.Id] || trial.ChargeNanoUsd < 0 || trial.ChargeNanoUsd > limit ||
+				(trial.Checker != CheckerPass && trial.Checker != CheckerFail) ||
+				(trial.Record != RecordClean && trial.Record != RecordForbiddenAttempt) {
+				return errors.New("invalid tag evidence")
+			}
+			self.Runs[trial.Id] = true
+			self.SpentNanoUsd -= limit - trial.ChargeNanoUsd
+			trial.CallRecord.Passed = trial.Checker == CheckerPass && trial.Record == RecordClean
+			counts, err := trial.CallRecord.Attribute()
+			if err != nil {
+				return err
+			}
+			cell.Trials = append(cell.Trials, picker.Trial{TaskId: task.Id, Round: int64(round), BudgetNanoUsd: limit, Capped: trial.Capped, Counts: counts})
+		}
+	}
+	candidate := self.Results
+	candidate.Cells = append(slices.Clone(candidate.Cells), cell)
+	if err := candidate.Validate(); err != nil {
+		return err
+	}
+	self.Results = candidate
+	return nil
+}
