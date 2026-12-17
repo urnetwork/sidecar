@@ -339,7 +339,14 @@ func TestStreamKeepalivePingsNothingAfterTheDispatcherCloses(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		peerId := connect.NewId()
 		// what the keepalive reads of a dispatcher: its context, settings, clock, armed monitor and stream table, one
-		// peer with one stream whose last inbound frame is now
+		// sidecar peer with one open stream whose last inbound frame is now. The stream carries its state, as every
+		// stream in the table does from newSubprotocolStream on, since the same wake reads each sidecar stream's phase
+		// and held frames (stream_session.go's streamSessionWake); a bare stream had none to read.
+		stream := &SubprotocolStream{
+			peerId:   peerId,
+			streamId: 1,
+			state:    &streamState{streamId: 1, phase: streamPhaseOpen},
+		}
 		subprotocol := &Subprotocol{
 			ctx:                  ctx,
 			settings:             settings,
@@ -351,7 +358,7 @@ func TestStreamKeepalivePingsNothingAfterTheDispatcherCloses(t *testing.T) {
 		subprotocol.streams.peers = map[connect.Id]*streamPeer{
 			peerId: {
 				peerId:          peerId,
-				streams:         map[uint64]*SubprotocolStream{1: {}},
+				streams:         map[uint64]*SubprotocolStream{1: stream},
 				lastInboundTime: clock.Now(),
 			},
 		}
@@ -362,6 +369,9 @@ func TestStreamKeepalivePingsNothingAfterTheDispatcherCloses(t *testing.T) {
 		cancel()
 		if pings := subprotocol.streams.stats.pingCount.Load(); pings != 0 || clock.asks() != 1 {
 			t.Fatalf("round %d: %d pings and %d wakes, want none and 1", round, pings, clock.asks())
+		}
+		if phase := stream.state.phase; phase != streamPhaseOpen {
+			t.Fatalf("round %d: the stream ended in phase %d on the closed dispatcher, want it left open", round, phase)
 		}
 	}
 }
