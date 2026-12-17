@@ -30,6 +30,7 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
+	readback harnessReadback
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -171,6 +172,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		result.isError = true
 		return result
 	}
+	result.readback = call.readback
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -403,6 +405,7 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
+	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
 		meter = settleMeter()
@@ -429,6 +432,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
+	self.amplifier.readback.add(result.readback)
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

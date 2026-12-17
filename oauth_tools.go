@@ -350,6 +350,7 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	run := call.Run()
 	env := &ServiceToolEnv{
 		readerTarget: run.readerService,
+		readback:     &call.readback,
 		AgentId:      call.AgentId(),
 		RunId:        run.Id(),
 		Tainted:      run.Tainted,

@@ -343,7 +343,7 @@ func TestHarnessStrengthStartsFromTheSignedRecord(t *testing.T) {
 		t.Fatalf("the weak tools: %v", weakTools)
 	}
 	strongSystem, strongTools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, strong, "Name a color.").request)
-	if want := strong.saltLine + "\n" + harnessStrengthTestSkillText; strongSystem != want || strings.Contains(strongSystem, "tools_load") {
+	if want := strong.saltLine + "\n" + harnessStrengthTestSkillText + "\n\n" + harnessStrongLimits; strongSystem != want || strings.Contains(strongSystem, "tools_load") {
 		t.Fatalf("the strong prompt:\n%s", strongSystem)
 	}
 	if !slices.Contains(strongTools, "find") || !slices.Contains(strongTools, AgentToolWorkPlan) || len(strongTools) != 5 {
@@ -513,7 +513,7 @@ func TestHarnessStrengthSetModelKeepsTheRunStrength(t *testing.T) {
 		t.Fatalf("%d calls", len(calls))
 	}
 	system, tools := harnessStrengthTestRequest(t, calls[0].Request)
-	if want := agent.saltLine + "\n" + harnessStrengthTestSkillText; system != want {
+	if want := agent.saltLine + "\n" + harnessStrengthTestSkillText + "\n\n" + harnessStrongLimits; system != want {
 		t.Fatalf("the strong prompt after the change:\n%s", system)
 	}
 	if !slices.Contains(tools, "find") || !slices.Contains(tools, AgentToolWorkPlan) {
@@ -703,7 +703,7 @@ func TestHarnessStrengthThroughTheDaemonMethods(t *testing.T) {
 	if skill, tools := journaledSystem(weak); skill != weakPrompt || !slices.Equal(tools, weakTools) {
 		t.Fatalf("the weak agent's system message:\n%s\n%v", skill, tools)
 	}
-	if skill, tools := journaledSystem(strong); skill != strong.saltLine+"\n"+harnessStrengthTestSkillText ||
+	if skill, tools := journaledSystem(strong); skill != strong.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits ||
 		len(tools) != 5 || !slices.Contains(tools, "find") {
 		t.Fatalf("the strong agent's system message:\n%s\n%v", skill, tools)
 	}
@@ -980,7 +980,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 	if declared := harnessStrengthTestDeclared(t, settings, started); len(started) < 2 || !slices.Equal(declared, strongTools) {
 		t.Fatalf("the strong start declares %v in %d system messages", declared, len(started))
 	}
-	if skill, ok := harnessSystemSkillText(started[0].Message()); !ok || skill != strong.saltLine+"\n"+harnessStrengthTestSkillText {
+	if skill, ok := harnessSystemSkillText(started[0].Message()); !ok || skill != strong.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits {
 		t.Fatalf("the strong start's first system message sets %q", skill)
 	}
 	changes := world.journal.entries(strong.run.Id(), HarnessPiEntryModelChange)
@@ -992,7 +992,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 		t.Fatal("the run's first model_change does not follow the last of its system messages")
 	}
 	system, tools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, strong, "Name a color.").request)
-	if system != strong.saltLine+"\n"+harnessStrengthTestSkillText || !slices.Equal(tools, strongTools) {
+	if system != strong.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits || !slices.Equal(tools, strongTools) {
 		t.Fatalf("the strong call renders %v:\n%s", tools, system)
 	}
 
@@ -1025,7 +1025,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 	}
 	moved := append(slices.Clone(weakTools), added...)
 	system, tools = harnessStrengthTestRequest(t, harnessStrengthTestRender(t, weak, "Name a shape.").request)
-	if system != weak.saltLine+"\n"+harnessStrengthTestSkillText || !slices.Equal(tools, moved) {
+	if system != weak.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits || !slices.Equal(tools, moved) {
 		t.Fatalf("the moved call renders %v:\n%s", tools, system)
 	}
 
@@ -1050,7 +1050,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 			t.Fatalf("the reopened run's system message %q, %s", again.systemNodeId, again.contextStrength())
 		}
 		system, tools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, again, "Name a size.").request)
-		if system != before.saltLine+"\n"+harnessStrengthTestSkillText || !slices.Equal(tools, want) {
+		if system != before.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits || !slices.Equal(tools, want) {
 			t.Fatalf("the reopened call renders %v:\n%s", tools, system)
 		}
 	}

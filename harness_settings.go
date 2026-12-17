@@ -30,14 +30,9 @@ type HarnessSettings struct {
 	ClearingErrorByteCount int
 	// Minimum working budget share to recover in a batch. Zero accepts every saving.
 	ClearingMinimumFraction float64
-	// Maximum distinct progress observations. Non-positive disables history.
-	ProgressHistoryCount int
 	// Consecutive repetitions per detection, guided and lean. Below two disables.
 	LoopRepeatCount     int
 	WeakLoopRepeatCount int
-	// Consecutive turns without any new result. Non-positive disables this stop.
-	NoProgressTurnCount     int
-	WeakNoProgressTurnCount int
 	// Continuations of a cut final answer per prompt. Non-positive allows none.
 	AnswerContinuationCount int
 	// Total verification attempts, including the first. Below one gives only the initial check.
@@ -58,6 +53,11 @@ type HarnessSettings struct {
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
 	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
 	WeakMaxTurnCount int
+	// Turns without a new result for a strong harness, and the lower bound for the weak model's
+	// measured backstop. ProgressHistoryCount limits the number of retained result digests.
+	NoProgressTurnCount     int
+	WeakNoProgressTurnCount int
+	ProgressHistoryCount    int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int

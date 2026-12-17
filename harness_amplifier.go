@@ -38,6 +38,7 @@ type harnessRepeatedCall struct {
 
 // The state of one prompt, retained across foreground pauses.
 type harnessAmplifier struct {
+	readback      harnessReadback
 	policy        InferAmplifiers
 	start         *harnessTurnPoint
 	turn          *harnessTurnPoint
@@ -51,13 +52,11 @@ type harnessAmplifier struct {
 	files         map[string]bool
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
-	results       map[[sha256.Size]byte]bool
-	stalled       int
 }
 
 // A new prompt starts a fresh check, even when it was queued as a follow-up.
 func (self *harnessAgent) startAmplifier() {
-	self.amplifier = harnessAmplifier{start: self.turnPoint(), attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}, results: map[[sha256.Size]byte]bool{}}
+	self.amplifier = harnessAmplifier{start: self.turnPoint(), attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
 }
 
 // Journals a trusted steer on the active path, or on a branch at point. Do not
@@ -132,7 +131,7 @@ func (self *harnessAgent) detectLoop(calls []*HarnessPiToolCall) []harnessRepeat
 func (self *harnessAgent) guardStop(ctx context.Context, reason, explanation string) *harnessRunEnd {
 	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorEngineFailed, Model: self.currentModel(), Message: explanation})
 	if retry {
-		self.amplifier.stalled = 0
+		self.progress.stalled = 0
 		self.amplifier.calls = nil
 		self.amplifier.firstLoop = nil
 		self.amplifier.detections = 0
@@ -150,18 +149,8 @@ func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessa
 	guard := &self.amplifier
 	settings := self.harness.settings
 	calls := message.ToolCalls()
-	guard.stalled++
-	for _, result := range results {
-		digest := sha256.Sum256([]byte(result.ToolName() + "\x00" + result.Text()))
-		if !guard.results[digest] {
-			guard.stalled = 0
-			if len(guard.results) < settings.ProgressHistoryCount {
-				guard.results[digest] = true
-			}
-		}
-	}
 	if cycle := self.detectLoop(calls); len(cycle) > 0 {
-		guard.stalled = 0
+		self.progress.stalled = 0
 		guard.detections++
 		names := make([]string, len(cycle))
 		for index, call := range cycle {
@@ -197,30 +186,10 @@ func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessa
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}
-	limit := self.noProgressLimit()
-	if cost := self.controls.CostStopNanoUsd; !self.weakHarness() && cost > 0 {
-		if spent := self.runCharge(); spent > cost {
-			return self.guardStop(ctx, HarnessStopNoProgress, "The run passed its typical cost limit.")
-		}
-	}
-	if 0 < limit && limit <= guard.stalled {
-		return self.guardStop(ctx, HarnessStopNoProgress, "The run stopped making progress.")
-	}
 	return nil
 }
 
 // Bound model-facing diagnostics and never cut a multi-byte character in half.
 func harnessEvidence(settings *HarnessSettings, text string) string {
 	return strings.ToValidUTF8(text[:min(len(text), max(0, settings.CheckEvidenceByteCount))], "")
-}
-
-// The meter and the stop share the same limit, measured where available.
-func (self *harnessAgent) noProgressLimit() int {
-	if limit := self.controls.NoProgressTurns; limit > 0 {
-		return int(min(limit, int64(^uint(0)>>1)))
-	}
-	if self.weakHarness() {
-		return self.harness.settings.WeakNoProgressTurnCount
-	}
-	return self.harness.settings.NoProgressTurnCount
 }
