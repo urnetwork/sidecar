@@ -931,6 +931,10 @@ barrier program.page.schedule.held.after program_page_leg.go
 barrier program.page.schedule.held.before program_page_leg.go
 barrier program.page.schedule.spend.after program_page_leg.go
 barrier program.page.schedule.spend.before program_page_leg.go
+barrier program.page.subscription.drop.after program_page_leg.go
+barrier program.page.subscription.drop.before program_page_leg.go
+barrier program.page.subscription.held.after program_page_leg.go
+barrier program.page.subscription.held.before program_page_leg.go
 barrier program.share.render.after program_share.go
 barrier program.share.render.before program_share.go
 barrier prover_load.wait smtpproof/prover_load.go
