@@ -403,6 +403,7 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
+	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
 		meter = settleMeter()

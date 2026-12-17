@@ -30,6 +30,11 @@ type HarnessSettings struct {
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
 	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
 	WeakMaxTurnCount int
+	// Turns without a new result for a strong harness, and the lower bound for the weak model's
+	// measured backstop. ProgressHistoryCount limits the number of retained result digests.
+	NoProgressTurnCount     int
+	WeakNoProgressTurnCount int
+	ProgressHistoryCount    int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
@@ -253,11 +258,14 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:     100,
-		WeakMaxTurnCount: 1000,
-		RetryCount:       3,
-		RetryBase:        2 * time.Second,
-		HeldRetryCount:   3,
+		MaxTurnCount:            100,
+		WeakMaxTurnCount:        1000,
+		NoProgressTurnCount:     10,
+		WeakNoProgressTurnCount: 30,
+		ProgressHistoryCount:    1024,
+		RetryCount:              3,
+		RetryBase:               2 * time.Second,
+		HeldRetryCount:          3,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,

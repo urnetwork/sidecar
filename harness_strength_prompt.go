@@ -26,7 +26,12 @@ import (
 	"slices"
 )
 
-// The weak prompt, verbatim from DESIGN-COMPUTE §7.4, which the sidecar skill's core follows.
+// The strong prompt's limits paragraph, verbatim from DESIGN-COMPUTE §42.11.
+const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
+budget, its deadline, and its turns without progress once they count. The budget and time shown are
+the run's to use. If the task or the environment is broken, say so with report_problem.`
+
+// The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
 Nothing else is decided for you: how you approach the task, the order of the work and how you use your
 context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
@@ -58,7 +63,7 @@ func harnessStrengthSkillText(strength HarnessStrength, skillText string) string
 	if strength.effective() == HarnessStrengthWeak {
 		return harnessWeakPrompt + "\n\n" + skillText
 	}
-	return skillText
+	return skillText + "\n\n" + harnessStrongLimits
 }
 
 // The profile's initial primitives. A measured typed-tool override restores the profile's small
@@ -115,7 +120,7 @@ func newHarnessStrengthToolSet(settings *HarnessSettings, registry *HarnessToolR
 	if strength.effective() == HarnessStrengthWeak {
 		return newHarnessWeakToolSet(settings, registry, profile, typed, ceiling, skillText, budget)
 	}
-	return newHarnessToolSet(settings, registry, profile, ceiling, skillText, budget)
+	return newHarnessToolSet(settings, registry, profile, ceiling, harnessStrengthSkillText(strength, skillText), budget)
 }
 
 // The first system message's sections for strength: the skill section with its salt line, the skills the tools come with,

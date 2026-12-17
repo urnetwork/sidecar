@@ -240,6 +240,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		turnCount = paused.turnCount
 	}
 	first := paused == nil
+	if first {
+		self.progress = harnessProgress{}
+	}
 	pending := []*harnessQueued{}
 	followUp := false
 	for {
@@ -296,11 +299,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
+			var meter *HarnessTurnMeter
 			if 0 < len(toolCalls) {
 				response := harnessResponseUsageOf(message)
-				var meter *HarnessTurnMeter
 				settleMeter := func() *HarnessTurnMeter {
-					meter = self.settleMeter(ctx, response)
+					self.progress.settle()
+					meter = self.settleMeter(ctx, response, turnCount)
 					return meter
 				}
 				var batch []*HarnessPiMessage
@@ -338,6 +342,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.harness.journal.TurnEnd(ctx, self.run.Id()); err != nil {
 				self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 			}
+			if end := self.checkProgress(ctx, meter); end != nil {
+				return end
+			}
 			hasMoreToolCalls = 0 < len(toolCalls)
 			pending = self.takeSteering()
 		}
@@ -346,6 +353,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
 		self.run.startPrompt()
+		self.progress = harnessProgress{}
 		followUp = true
 		turnCount = 0
 	}

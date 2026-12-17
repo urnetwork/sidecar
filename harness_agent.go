@@ -182,6 +182,8 @@ type harnessAgent struct {
 	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// Owned by the prompt's turn worker.
+	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
 	// D-CACHE-23; harness_cache_miss.go).
 	cacheMiss harnessCacheMissState
