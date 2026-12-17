@@ -13,8 +13,10 @@
 //	           (ComputeTierGrant: the mail enclave's month on the cheapest verified cpu-1 plus the tier's compute
 //	           credits) as a kind-2 lot under the invoice's PaymentIntent; or a store subscription in Pro's group, the
 //	           App Store's or Play's, whose grants their paths credit and whose plan they report here; unused credits
-//	           carry over and never expire (Q-TIER-7). The row records the tier by its compute credits, one to one with
-//	           the tiers, until compute_tier holds it (§48.17).
+//	           carry over and last until the balance expires (Q-TIER-7, D-TIER-39). The row is the plan that renews
+//	           next, recorded by its tier's compute credits, one to one with the tiers; compute_tier holds the tier its
+//	           current period paid for, its period and its state (§48.17, compute_tier.go), which each path below
+//	           writes beside the row.
 //
 // What runs here, and who calls it:
 //
@@ -30,13 +32,14 @@
 //	                            payment_intent.succeeded: its lot credited once by its PaymentIntent, and the day's and
 //	                            month's counts moved in the same transaction, so whichever comes first counts it
 //	ComputeMonthlySubscribed    the webhook's checkout.session.completed of a tier's subscription
-//	ComputeMonthlyGrant         the webhook's invoice.paid: the tier's month's grant
-//	ComputeMonthlyEnded         the webhook's customer.subscription.deleted
-//	ComputeMonthlyPaymentFailed the webhook's invoice.payment_failed: the billing contacts told, Stripe's own billing
-//	                            retry following
+//	ComputeMonthlyGrant         the webhook's invoice.paid: the tier's month's grant, and its period in compute_tier
+//	ComputeMonthlyEnded         the webhook's customer.subscription.deleted: the plan off and its tier ended
+//	ComputeMonthlyPaymentFailed the webhook's invoice.payment_failed: the billing contacts told and the tier in its
+//	                            retry, Stripe's own billing retry following
 //	ComputeMonthlyStoreReport   the App Store's and Play's compute paths (server's compute_store_apple.go and
 //	                            compute_store_play.go): a store subscription's grant, plan change or change of renewal,
-//	                            so its plan shows as the network's and a closure finds it to stop (compute_close.go)
+//	                            so its plan shows as the network's and a closure finds it to stop (compute_close.go),
+//	                            and its period and state in compute_tier where it is the network's plan
 //
 // A network holds one monthly plan. A Stripe plan subscribing over a store's that renews is cancelled at once, since
 // the store's cannot be (only its holder cancels an App Store subscription); a store's reported over another plan that
@@ -213,9 +216,10 @@ func init() {
 	RegisterComputeTierCheckout(computeTierCheckoutTaker{})
 }
 
-// The tier whose compute credits a monthly row records (see the file header), false for credits no tier sold has.
-func computeTierProductOfCredits(credits int64) (*sidecar.ComputeStoreProduct, bool) {
-	for _, product := range sidecar.ComputeStoreProducts(nil) {
+// The tier whose compute credits a monthly row records (see the file header), as settings sell it, false for credits
+// no tier sold has.
+func computeTierProductOfCredits(settings *model.ComputeLedgerSettings, credits int64) (*sidecar.ComputeStoreProduct, bool) {
+	for _, product := range sidecar.ComputeStoreProducts(ComputeTierProductSettings(settings)) {
 		if product.ComputeCredits == credits {
 			return product, true
 		}
@@ -395,7 +399,7 @@ func computeAutoRenewStateOf(settings *model.ComputeLedgerSettings, threshold *m
 		state.Monthly.PayerMemberId = monthly.PayerMemberId
 		if monthly.MonthlyCredits != nil {
 			state.Monthly.Credits = *monthly.MonthlyCredits
-			if product, ok := computeTierProductOfCredits(*monthly.MonthlyCredits); ok {
+			if product, ok := computeTierProductOfCredits(settings, *monthly.MonthlyCredits); ok {
 				state.Monthly.Tier = product.Tier
 			}
 		}
@@ -459,7 +463,7 @@ func ComputeSetAutoRenew(env operator.Env, ctx context.Context, settings *model.
 	if (change.Mode == model.ComputeAutoRenewModeThreshold && change.Credits != 0) || (change.Mode == model.ComputeAutoRenewModeMonthly && thresholdSet) {
 		return nil, fmt.Errorf("%w: one mode's figures on the other", ErrComputeAutoRenewArgs)
 	}
-	if _, ok := computeTierProductOfCredits(change.Credits); change.Mode == model.ComputeAutoRenewModeMonthly && change.Credits != 0 && !ok {
+	if _, ok := computeTierProductOfCredits(settings, change.Credits); change.Mode == model.ComputeAutoRenewModeMonthly && change.Credits != 0 && !ok {
 		return nil, fmt.Errorf("%w: a monthly plan is a compute tier", ErrComputeAutoRenewArgs)
 	}
 	clock, err := env.Clock()
@@ -560,7 +564,17 @@ func computeSetMonthly(env operator.Env, ctx context.Context, settings *model.Co
 				return err
 			}
 			locked.Enabled = false
-			return model.ComputeAutoRenewPutInTx(env, ctx, tx, locked, now)
+			if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, locked, now); err != nil {
+				return err
+			}
+			if locked.StripeSubscriptionId == nil {
+				return nil
+			}
+			// cancelled at once: its tier ends with it, the period's grant and Pro kept (§9.12)
+			return computeTierChangeInTx(env, ctx, tx, settings, &ComputeTierChange{
+				NetworkId: change.NetworkId, Market: model.ComputeMarketStripe, MarketRef: *locked.StripeSubscriptionId,
+				State: model.ComputeTierStateEnded,
+			}, now)
 		}, operator.DbIsolationReadCommitted)
 		if err != nil {
 			return nil, err
@@ -647,7 +661,7 @@ type computeTierCheckoutTaker struct{}
 // tier as it stands: one renewing in a store is changed there (store_tier), the same tier on Stripe is on already
 // (monthly_on), another on Stripe moves to this one in place, prorated; else a new session.
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
-	product, ok := sidecar.ComputeStoreProductOfTier(nil, request.Tier)
+	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
 		return nil, fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
 	}
@@ -702,6 +716,26 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	}
 	if answer == nil || (answer.Session == nil) == !answer.Changed {
 		return nil, errors.New("compute auto-renew: a tier's Stripe change answered neither a session nor a change")
+	}
+	if answer.Changed {
+		// moved in place: the plan that renews next is the new tier, which a second change to it finds on already;
+		// compute_tier moves with the upgrade's paid invoice, or at the downgrade's renewal
+		clock, err := env.Clock()
+		if err != nil {
+			return nil, err
+		}
+		err = db.Tx(ctx, func(tx operator.DbTx) error {
+			locked, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
+			if err != nil || locked == nil || locked.StripeSubscriptionId == nil || *locked.StripeSubscriptionId != replaces {
+				return err
+			}
+			credits := product.ComputeCredits
+			locked.MonthlyCredits = &credits
+			return model.ComputeAutoRenewPutInTx(env, ctx, tx, locked, clock.Now())
+		}, operator.DbIsolationReadCommitted)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &ComputeCheckoutAnswer{Session: answer.Session, Changed: answer.Changed}, nil
 }
@@ -786,7 +820,7 @@ type ComputeMonthlySubscription struct {
 // (compute_close.go) reads the row this writes, or this reads the account it closed.
 func ComputeMonthlySubscribed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscription *ComputeMonthlySubscription) error {
 	var zero operator.Id
-	product, ok := sidecar.ComputeStoreProductOfTier(nil, subscription.Tier)
+	product, ok := computeTierProduct(settings, subscription.Tier)
 	if subscription.NetworkId == zero || subscription.PayerMemberId == zero || subscription.StripeCustomerId == "" ||
 		subscription.StripeSubscriptionId == "" || !ok {
 		return fmt.Errorf("%w: a tier names its network, payer, customer, subscription and a tier sold", ErrComputeAutoRenewArgs)
@@ -855,6 +889,11 @@ type ComputeMonthlyGrantRequest struct {
 	// The invoice's PaymentIntent: the lot's market_ref, new at every renewal.
 	PaymentIntentId string
 	Tier            sidecar.ComputeTier
+	// The invoice's subscription and the period it pays for, which compute_tier records where the subscription is the
+	// network's plan; an upgrade's prorated invoice names the rest of the period it changed. "" and zero record none.
+	SubscriptionId string
+	PeriodStart    time.Time
+	PeriodEnd      time.Time
 	// What the invoice pays for: the whole month's grant, or, for an upgrade's prorated invoice, the new tier's grant
 	// less the old tier's for the part of its period Stripe gave back (ComputeTierPlanChange); zero for the whole.
 	AmountNanoUsd int64
@@ -866,14 +905,27 @@ type ComputeMonthlyGrantRequest struct {
 }
 
 // Credits one month of a tier (the webhook's invoice.paid), its month's grant (ComputeTierGrant) unless the request
-// names less, as a kind-2 lot under its invoice's PaymentIntent, once, the account's state reviewed at once (§9.9). A
-// closed account credits nothing: ErrComputeAccountClosed. The grant it priced is answered beside the credit.
+// names less, as a kind-2 lot under its invoice's PaymentIntent, once, the account's state reviewed at once (§9.9);
+// then the period in compute_tier, active, where the request names one and its subscription is the network's plan: the
+// monthly row's, or any while no plan renews (a paid invoice can come before its checkout's completion). A replay that
+// credits nothing still records the period, so a delivery after a failed write mends it. A closed account credits
+// nothing: ErrComputeAccountClosed. The grant it priced is answered beside the credit.
 func ComputeMonthlyGrant(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeMonthlyGrantRequest) (*ComputeCreditAnswer, *ComputeTierGrantAnswer, error) {
-	product, ok := sidecar.ComputeStoreProductOfTier(nil, request.Tier)
+	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok || request.AmountNanoUsd < 0 {
 		return nil, nil, fmt.Errorf("%w: a grant names a tier sold, and no negative amount", ErrComputeAutoRenewArgs)
 	}
-	grant, err := ComputeTierGrant(env, ctx, request.GrantSettings, request.EnclavePrice, product)
+	period := &ComputeTierChange{
+		NetworkId: request.NetworkId, Market: model.ComputeMarketStripe, MarketRef: request.SubscriptionId, Tier: request.Tier,
+		PeriodStart: request.PeriodStart, PeriodEnd: request.PeriodEnd, State: model.ComputeTierStateActive,
+	}
+	recordPeriod := request.SubscriptionId != "" || !request.PeriodEnd.IsZero()
+	if recordPeriod {
+		if err := period.check(settings); err != nil || request.PeriodEnd.IsZero() {
+			return nil, nil, fmt.Errorf("%w: a grant's period names its subscription and a period", ErrComputeAutoRenewArgs)
+		}
+	}
+	grant, err := ComputeTierGrant(env, ctx, settings, request.GrantSettings, request.EnclavePrice, product)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -886,12 +938,38 @@ func ComputeMonthlyGrant(env operator.Env, ctx context.Context, settings *model.
 		NetworkId: request.NetworkId, Kind: model.ComputeLotKindSubscription, Market: model.ComputeMarketStripe,
 		MarketRef: request.PaymentIntentId, AmountNanoUsd: amount, PayerHash: request.PayerHash,
 	})
-	return answer, grant, err
+	if err != nil || !recordPeriod {
+		return answer, grant, err
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return nil, nil, err
+	}
+	db, err := env.Db()
+	if err != nil {
+		return nil, nil, err
+	}
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		monthly, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
+		if err != nil {
+			return err
+		}
+		if monthly != nil && monthly.Enabled && (monthly.StripeSubscriptionId == nil || *monthly.StripeSubscriptionId != request.SubscriptionId) {
+			// another plan renews: a store's, which its checkout's completion cancels this beside, or another Stripe one
+			return nil
+		}
+		return computeTierChangeInTx(env, ctx, tx, settings, period, clock.Now())
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return nil, nil, err
+	}
+	return answer, grant, nil
 }
 
 // Turns the plan of a Stripe subscription off (the webhook's customer.subscription.deleted): whoever cancelled it, it
-// grants nothing more. A subscription no row names changes nothing.
-func ComputeMonthlyEnded(env operator.Env, ctx context.Context, subscriptionId string) error {
+// grants nothing more, and its tier, where compute_tier holds it, is ended. A subscription no row names changes
+// nothing.
+func ComputeMonthlyEnded(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string) error {
 	if subscriptionId == "" {
 		return fmt.Errorf("%w: no subscription", ErrComputeAutoRenewArgs)
 	}
@@ -903,21 +981,34 @@ func ComputeMonthlyEnded(env operator.Env, ctx context.Context, subscriptionId s
 	if err != nil {
 		return err
 	}
+	now := clock.Now()
 	return db.Tx(ctx, func(tx operator.DbTx) error {
 		row, err := model.ComputeAutoRenewBySubscriptionInTx(env, ctx, tx, subscriptionId)
-		if err != nil || row == nil || !row.Enabled {
+		if err != nil || row == nil {
 			return err
 		}
-		row.Enabled = false
-		return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, clock.Now())
+		if row.Enabled {
+			row.Enabled = false
+			if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now); err != nil {
+				return err
+			}
+		}
+		return computeTierChangeInTx(env, ctx, tx, settings, &ComputeTierChange{
+			NetworkId: row.NetworkId, Market: model.ComputeMarketStripe, MarketRef: subscriptionId, State: model.ComputeTierStateEnded,
+		}, now)
 	}, operator.DbIsolationReadCommitted)
 }
 
-// Tells the billing contacts a plan's invoice was not paid (the webhook's invoice.payment_failed), once an invoice;
-// Stripe's billing retry follows, and the credits of a period are granted only once it is paid.
-func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, subscriptionId string, invoiceId string) error {
+// Tells the billing contacts a plan's invoice was not paid (the webhook's invoice.payment_failed), once an invoice, and
+// puts its tier, where compute_tier holds it, in its retry; Stripe's billing retry follows, and the credits of a period
+// are granted only once it is paid.
+func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string, invoiceId string) error {
 	if subscriptionId == "" || invoiceId == "" {
 		return fmt.Errorf("%w: no subscription or invoice", ErrComputeAutoRenewArgs)
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return err
 	}
 	db, err := env.Db()
 	if err != nil {
@@ -928,16 +1019,22 @@ func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, subscrip
 		if err != nil || row == nil {
 			return err
 		}
-		// what the failed invoice asks: the tier's one price a month
+		// what the failed invoice asks: the one price a month of the tier that renews
 		amount := int64(0)
 		if row.MonthlyCredits != nil {
-			if product, ok := computeTierProductOfCredits(*row.MonthlyCredits); ok {
+			if product, ok := computeTierProductOfCredits(settings, *row.MonthlyCredits); ok {
 				amount = product.PriceNanoUsd
 			}
 		}
-		return computeNoticeInTx(env, ctx, tx, &ComputeNotice{
+		err = computeNoticeInTx(env, ctx, tx, &ComputeNotice{
 			NetworkId: row.NetworkId, Kind: ComputeNoticeMonthlyFailed, Key: "monthly/" + row.NetworkId.String() + "/" + invoiceId, AmountNanoUsd: amount,
 		})
+		if err != nil {
+			return err
+		}
+		return computeTierChangeInTx(env, ctx, tx, settings, &ComputeTierChange{
+			NetworkId: row.NetworkId, Market: model.ComputeMarketStripe, MarketRef: subscriptionId, State: model.ComputeTierStateRetry,
+		}, clock.Now())
 	}, operator.DbIsolationReadCommitted)
 }
 
@@ -953,10 +1050,19 @@ type ComputeStoreSubscriptionReport struct {
 	// The subscription this one replaced, where the store names one: a Play replacement's linked purchase token. A row
 	// standing for it moves to this one.
 	ReplacesStoreRef string
-	// The plan's credits a month: the product that renews next.
-	Credits int64
+	// The plan that renews next, which the monthly row records.
+	NextTier sidecar.ComputeTier
 	// Whether the store bills it again.
 	Renews bool
+	// The tier the subscription's current period paid for and that period, which compute_tier records where the
+	// subscription is the network's plan; zero where the store's answer names none, which changes only the state of a
+	// period recorded before.
+	Tier        sidecar.ComputeTier
+	PeriodStart time.Time
+	PeriodEnd   time.Time
+	// The subscription's state as the store holds it: active, in its billing retry, ending at its period's end, or
+	// ended. Zero reads as active where it renews and ending where it does not.
+	State model.ComputeTierState
 }
 
 // What a store subscription's report did.
@@ -974,9 +1080,24 @@ type ComputeStoreSubscriptionAnswer struct {
 // this writes, or this reads the account it closed. A closed account records nothing.
 func ComputeMonthlyStoreReport(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, report *ComputeStoreSubscriptionReport) (*ComputeStoreSubscriptionAnswer, error) {
 	var zero operator.Id
-	if report.NetworkId == zero || !report.Market.Store() || report.StoreRef == "" || report.Credits <= 0 ||
+	next, ok := computeTierProduct(settings, report.NextTier)
+	if report.NetworkId == zero || !report.Market.Store() || report.StoreRef == "" || !ok ||
 		settings.StoreSubscriptionRefMaxByteCount < len(report.StoreRef) || settings.StoreSubscriptionRefMaxByteCount < len(report.ReplacesStoreRef) {
 		return nil, fmt.Errorf("%w: a store subscription names its network, its store, its own id of at most %d bytes and its plan", ErrComputeAutoRenewArgs, settings.StoreSubscriptionRefMaxByteCount)
+	}
+	state := report.State
+	if state == 0 {
+		state = model.ComputeTierStateEnding
+		if report.Renews {
+			state = model.ComputeTierStateActive
+		}
+	}
+	period := &ComputeTierChange{
+		NetworkId: report.NetworkId, Market: report.Market, MarketRef: report.StoreRef, Tier: report.Tier,
+		PeriodStart: report.PeriodStart, PeriodEnd: report.PeriodEnd, State: state,
+	}
+	if err := period.check(settings); err != nil {
+		return nil, err
 	}
 	clock, err := env.Clock()
 	if err != nil {
@@ -1005,12 +1126,16 @@ func ComputeMonthlyStoreReport(env operator.Env, ctx context.Context, settings *
 		if err != nil {
 			return err
 		}
-		row, decided := computeStoreReportRow(monthly, report)
+		row, decided := computeStoreReportRow(monthly, report, next.ComputeCredits)
 		*answer = *decided
 		if row == nil {
 			return nil
 		}
-		return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now)
+		if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now); err != nil {
+			return err
+		}
+		// the network's plan: its period and state are the network's tier
+		return computeTierChangeInTx(env, ctx, tx, settings, period, now)
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
@@ -1019,8 +1144,8 @@ func ComputeMonthlyStoreReport(env operator.Env, ctx context.Context, settings *
 }
 
 // What report does to the network's monthly row, monthly, nil where it has none (see the file header): the row to
-// write, nil for none, and the answer.
-func computeStoreReportRow(monthly *model.ComputeAutoRenew, report *ComputeStoreSubscriptionReport) (*model.ComputeAutoRenew, *ComputeStoreSubscriptionAnswer) {
+// write, its plan nextCredits, the compute credits of the tier that renews next; nil for none; and the answer.
+func computeStoreReportRow(monthly *model.ComputeAutoRenew, report *ComputeStoreSubscriptionReport, nextCredits int64) (*model.ComputeAutoRenew, *ComputeStoreSubscriptionAnswer) {
 	answer := &ComputeStoreSubscriptionAnswer{}
 	standsFor := monthly != nil && monthly.Market.Store() && monthly.StoreRef != nil &&
 		(*monthly.StoreRef == report.StoreRef || (report.ReplacesStoreRef != "" && *monthly.StoreRef == report.ReplacesStoreRef))
@@ -1043,7 +1168,7 @@ func computeStoreReportRow(monthly *model.ComputeAutoRenew, report *ComputeStore
 	if row == nil {
 		row = &model.ComputeAutoRenew{NetworkId: report.NetworkId, Mode: model.ComputeAutoRenewModeMonthly}
 	}
-	credits, storeRef := report.Credits, report.StoreRef
+	credits, storeRef := nextCredits, report.StoreRef
 	row.Enabled = report.Renews
 	row.Market = report.Market
 	row.MonthlyCredits = &credits

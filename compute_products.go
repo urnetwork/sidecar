@@ -24,7 +24,9 @@
 //
 // A product id is an identifier: the family's prefix, the tier's word and its period. What a product costs and grants
 // is the settings' (QD-702): a tier the settings do not list is no product, so retiring one is a settings change,
-// never a code one. A credit is one US dollar of compute balance, whichever market sold it.
+// never a code one. Server sells, credits and checks by the compute ledger's TierPlans (sidecar/controller's
+// ComputeTierProductSettings), and model's compute_store_products_test.go holds this file's defaults, the device's
+// offline list, to them. A credit is one US dollar of compute balance, whichever market sold it.
 //
 // This file builds on every leg, since the ledger's controller, which the js leg's tests link, reads the tiers; the
 // device's ComputeClient takes them from compute_products_client.go, on the legs it builds on.

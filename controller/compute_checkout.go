@@ -240,7 +240,7 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 		if request.PackCredits != 0 || request.AutoRenew != 0 || thresholdSet {
 			return fmt.Errorf("%w: a compute tier opens alone", ErrComputeCheckoutArgs)
 		}
-		if _, ok := sidecar.ComputeStoreProductOfTier(nil, request.Tier); !ok {
+		if _, ok := computeTierProduct(settings, request.Tier); !ok {
 			return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
 		}
 		return nil
