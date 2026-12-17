@@ -91,10 +91,10 @@ func harnessPrefixRequireStarts(t *testing.T, name string, earlier [][]byte, lat
 	}
 }
 
-// A guided agent on the fixture's TEE model with instructions of its own, its calls answered from script.
-func harnessPrefixAgent(t *testing.T, world *harnessModeTestWorld, instructions string) *harnessAgent {
+// A strong agent on the fixture's TEE model with instructions of its own, its calls answered from script.
+func harnessPrefixAgent(t *testing.T, world *harnessStrengthTestWorld, instructions string) *harnessAgent {
 	t.Helper()
-	started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestGuidedModel, Budget: &HarnessBudget{Id: NewId()},
+	started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestStrongModel, Budget: &HarnessBudget{Id: NewId()},
 		Instructions: instructions})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func harnessPrefixAgent(t *testing.T, world *harnessModeTestWorld, instructions 
 // each run's salt, and differ from the first message on, which opens with each agent's instructions; and a request
 // rendered after the clock and the zone moved still starts with the bytes sent before.
 func TestHarnessPrefixEachRequestStartsWithTheLast(t *testing.T) {
-	world := newHarnessModeTestWorld(t)
+	world := newHarnessStrengthTestWorld(t)
 	script := newHarnessToolsLoadScript(world)
 	world.check.tee.script = world.check.direct.script
 	clock := world.harness.clock.(*harnessTestClock)
@@ -189,11 +189,11 @@ func TestHarnessPrefixEachRequestStartsWithTheLast(t *testing.T) {
 // head, the agent's opening and any earlier summary, whose bytes stay as they were; and once the summaries pass a
 // quarter of the working budget, the next compaction folds them into one.
 func TestHarnessPrefixCompactionForksAndAppends(t *testing.T) {
-	world := newHarnessModeTestWorld(t)
+	world := newHarnessStrengthTestWorld(t)
 	script := newHarnessToolsLoadScript(world)
 	world.check.tee.script = world.check.direct.script
 	agent := harnessPrefixAgent(t, world, "Keep the build green.")
-	resolution, err := world.harness.modelEntry(t.Context(), harnessModeTestGuidedModel)
+	resolution, err := world.harness.modelEntry(t.Context(), harnessStrengthTestStrongModel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,13 +275,13 @@ func TestHarnessPrefixCompactionForksAndAppends(t *testing.T) {
 }
 
 // The release test's scripted run (entry 25 §50.4's release test, D-CACHE-7; CACHE-2 and CACHE-3 on the device): 20
-// requests of a lean run with one clearing (context_edit) and one compaction, each equal to the one before up to its
+// requests of a weak run with one clearing (context_edit) and one compaction, each equal to the one before up to its
 // last planned break. The clearing keeps every block before the result it drops; the compaction keeps the head, then
 // its summary; every other request starts with every block of the one before, the summary's fork included.
 func TestHarnessPrefixScriptedRunBreaksOnlyWherePlanned(t *testing.T) {
 	world := newHarnessContextEditWorld(t)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	ls := func(id string) [][3]string { return [][3]string{{id, "ls", `{"path":"."}`}} }
 	fetch := func(id string) [][3]string { return [][3]string{{id, "web_fetch", `{}`}} }
 

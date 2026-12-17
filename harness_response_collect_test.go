@@ -43,7 +43,7 @@ type testHarnessResponseWorld struct {
 // Sets up the real render and checked open over memory stores and local signed fixture policy.
 func newTestHarnessResponseWorld(t *testing.T) *testHarnessResponseWorld {
 	t.Helper()
-	infer, policy, _ := testInferHarnessModeCheck(t)
+	infer, policy, _ := testInferHarnessStrengthCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil
@@ -289,7 +289,7 @@ func TestHarnessCollectedResponseSeparatesRefusalEndErrorAndCancellation(t *test
 	world := newTestHarnessResponseWorld(t)
 	limit := world.infer.settings.EventPendingMaxByteCount
 	staleCall := world.prepare(t)
-	world.infer.policy.setPolicy(testInferHarnessModeReplacement(t), nil)
+	world.infer.policy.setPolicy(testInferHarnessStrengthReplacement(t), nil)
 	stale := newHarnessResponseOccurrence()
 	beforeWork := world.workSerial()
 	observed := 0

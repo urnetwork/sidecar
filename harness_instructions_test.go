@@ -720,14 +720,14 @@ func TestHarnessStandingInstructionsDaemonFollower(t *testing.T) {
 }
 
 // The person's standing instructions are theirs, not the skill (§7.4, §33.7): the rendered tool budget recheck counts
-// the skill sections alone, and a lean tools_load replay expects the person's section the run started with, no other.
+// the skill sections alone, and a weak tools_load replay expects the person's section the run started with, no other.
 func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	saltLine, err := NewInferCacheSalt(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	set := &harnessToolSet{coreSkill: "core skill", skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
-	sections := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "Person's rule.", false)
+	sections := harnessStrengthSections(HarnessStrengthStrong, saltLine, set.coreSkill, set, "Person's rule.", false)
 	now := time.UnixMilli(1_765_000_000_000)
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
 	item, err := entry.Json()
@@ -767,7 +767,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 
 	// a continuation writes the section even when it is empty, so the continued run's text is cleared, and the empty
 	// section counts nothing against the budget
-	cleared := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", true)
+	cleared := harnessStrengthSections(HarnessStrengthStrong, saltLine, set.coreSkill, set, "", true)
 	held := false
 	for _, section := range cleared {
 		if section.Name == harnessPersonInstructionsSection {
@@ -777,7 +777,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	if !held {
 		t.Fatalf("a continuation's sections: %v", cleared)
 	}
-	if fresh := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", false); len(fresh) != 2 {
+	if fresh := harnessStrengthSections(HarnessStrengthStrong, saltLine, set.coreSkill, set, "", false); len(fresh) != 2 {
 		t.Fatalf("a new run without standing instructions wrote %d sections", len(fresh))
 	}
 }
