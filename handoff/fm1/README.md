@@ -26,6 +26,8 @@ Use one worker per active lane and one batch lander. Assign ready work as capaci
 
 The JavaScript files use the Claude Workflow runtime. Pass board-progress --launch arguments to workflows/fm1-lane-v2.js. It reads live membership, requests verification separately and retries actionable gaps. A repeated unchanged result or provider interruption returns unresolved evidence for the coordinator. Resolve its cause and relaunch from the live board. Start workflows/fm1-batch-lander.js once. It detects the next free batch number and resumes outstanding claims first. A lost or malformed claim triggers a fresh queue read. A lost audit retries the read-only verification and preserves unresolved members if it cannot recover. Only a concrete discrepancy sends a batch back for correction. Empty polls keep it available until the board contains only completed and explicitly held work. Pass maxIdle for a bounded observation window. The remaining scripts cover dedicated fixes, remaining merges and ordered folds.
 
+For a missing reply, timeout or broken connection, retry the affected read. After an interrupted delivery, check the receipt and actual worktree before resuming anything that can write. An interrupted batch still goes through its original audit. Explicit cancellation stops the run.
+
 Without Workflow, give the same objectives and acceptance checks to local workers per FINALIZE2 §6.5. The coordinator watches the board and claims, inspects stalled work, resolves questions, runs tip checks and reports progress. The watch command only observes state.
 
 ## Verification and installation
