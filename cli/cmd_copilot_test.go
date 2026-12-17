@@ -3,8 +3,8 @@ package main
 // Copilot CLI through ur's own commands (mcp's hook_copilot.go and harness_install_copilot.go, the design's reading,
 // dark in this release): `ur install copilot` is refused as not in this release, naming why, before a daemon or the
 // terminal is asked and with nothing written, and on a list that holds copilot, as a live conformance run's build does,
-// shows the diff of ~/.copilot/mcp-config.json and ~/.copilot/hooks/ur.json and the mail line naming GitHub's models,
-// writes them on a yes, and refuses --project naming the user form (QD-1594); `ur hook copilot` answers preToolUse with
+// shows the diff of ~/.copilot/mcp-config.json and ~/.copilot/hooks/ur.json, then GitHub's who-reads line above its
+// question (FL-7), writes them on a yes, and refuses --project naming the user form (QD-1594); `ur hook copilot` answers preToolUse with
 // ask for ur's outward tools with no daemon, and prints nothing for any other event.
 
 import (
@@ -61,12 +61,14 @@ func TestCopilotInstallOnTheList(t *testing.T) {
 	for _, want := range []string{
 		"+++ b" + filepath.ToSlash(filepath.Join(home, ".copilot", "mcp-config.json")),
 		"+++ b" + filepath.ToSlash(filepath.Join(home, ".copilot", "hooks", "ur.json")),
-		"Copilot CLI reads the mail", "GitHub's models", `"preToolUse"`, `"tools"`,
+		`"preToolUse"`, `"tools"`,
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("on the list, the install's log lacks %q:\n%s", want, log)
 		}
 	}
+	// GitHub's line, naming another company for another company's model, after the diff and above the question (FL-7)
+	testInstallWhoReadsOrder(t, "copilot", log)
 	if _, err := os.Stat(filepath.Join(home, ".copilot")); !os.IsNotExist(err) {
 		t.Errorf("a no wrote the files: %v", err)
 	}

@@ -615,10 +615,11 @@ func TestGeminiUnreleased(t *testing.T) {
 	}
 	log := tty.written.String()
 	diffAt := strings.Index(log, "+++ b"+filepath.ToSlash(filepath.Join(home, ".gemini", "settings.json")))
-	if diffAt < 0 || !strings.Contains(log, "folder you trust") || !strings.Contains(log, "Gemini CLI reads the mail") ||
-		!strings.Contains(log, "Google's models") || !strings.Contains(log, `"BeforeTool"`) {
+	if diffAt < 0 || !strings.Contains(log, "folder you trust") || !strings.Contains(log, `"BeforeTool"`) {
 		t.Errorf("on the list, the install's log:\n%s", log)
 	}
+	// Google's line after the diff and above the question (FL-7)
+	testInstallWhoReadsOrder(t, "gemini", log)
 	if _, err := os.Stat(filepath.Join(home, ".gemini")); !os.IsNotExist(err) {
 		t.Errorf("a no wrote the settings: %v", err)
 	}
