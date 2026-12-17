@@ -19,6 +19,7 @@ import (
 // Exceptions bind one operation to a specific file and function. A second receive
 // added to the function still needs its own reason.
 var harnessWaitExceptions = map[string]string{
+	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the K-6 provider stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the K-6 stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
 	"harness_agent.go:Close:self.parkedWorkers.Wait()":                         "Join approved actions before deleting the workspace.",
@@ -66,8 +67,43 @@ func harnessWaitFindings(path string, fileSet *token.FileSet, file *ast.File) []
 			continue
 		}
 		polls := map[ast.Node]bool{}
-		ast.Inspect(fn.Body, func(node ast.Node) bool {
+		// A range over a channel contains an implicit receive. Inspect the
+		// declaration too, so this covers both parameters and local channels.
+		channels := map[string]bool{}
+		ast.Inspect(fn, func(node ast.Node) bool {
+			var expression string
 			switch typed := node.(type) {
+			case *ast.Field:
+				if _, channel := typed.Type.(*ast.ChanType); channel {
+					for _, name := range typed.Names {
+						channels[name.Name] = true
+					}
+				}
+				return true
+			case *ast.ValueSpec:
+				if _, channel := typed.Type.(*ast.ChanType); channel {
+					for _, name := range typed.Names {
+						channels[name.Name] = true
+					}
+				}
+				return true
+			case *ast.AssignStmt:
+				for i, value := range typed.Rhs {
+					call, ok := value.(*ast.CallExpr)
+					if !ok || supportLogExpressionName(call.Fun) != "make" || len(call.Args) == 0 {
+						continue
+					}
+					if _, channel := call.Args[0].(*ast.ChanType); channel {
+						channels[astExpressionText(fileSet, typed.Lhs[i])] = true
+					}
+				}
+				return true
+			case *ast.RangeStmt:
+				name := astExpressionText(fileSet, typed.X)
+				if !channels[name] {
+					return true
+				}
+				expression = "range " + name
 			case *ast.SelectStmt:
 				if slices.ContainsFunc(typed.Body.List, func(stmt ast.Stmt) bool { return stmt.(*ast.CommClause).Comm == nil }) {
 					for _, stmt := range typed.Body.List {
@@ -79,6 +115,7 @@ func harnessWaitFindings(path string, fileSet *token.FileSet, file *ast.File) []
 						}
 					}
 				}
+				return true
 			case *ast.UnaryExpr:
 				if typed.Op != token.ARROW || polls[node] {
 					return true
@@ -94,10 +131,9 @@ func harnessWaitFindings(path string, fileSet *token.FileSet, file *ast.File) []
 			default:
 				return true
 			}
-			if _, selectStatement := node.(*ast.SelectStmt); selectStatement {
-				return true
+			if expression == "" {
+				expression = astExpressionText(fileSet, node)
 			}
-			expression := astExpressionText(fileSet, node)
 			key := path + ":" + fn.Name.Name + ":" + expression
 			if harnessWaitExceptions[key] == "" {
 				findings = append(findings, fmt.Sprintf("%s:%d: %s in %s must use Harness.Wait", path, fileSet.Position(node.Pos()).Line, expression, fn.Name.Name))
@@ -135,7 +171,7 @@ func TestHarnessWaitsAreRegistered(t *testing.T) {
 	failFindings(t, "harness waits", findings)
 }
 
-// A seeded tool includes a receive in the body of a poll, a sleep and a condition wait.
+// A seeded tool includes a receive in the body of a poll, a sleep, a condition wait and two channel ranges.
 func TestHarnessWaitsCatchPlantedReceive(t *testing.T) {
 	const path = "harness_tool_seed.go"
 	source := `package sidecar
@@ -143,6 +179,10 @@ func TestHarnessWaitsCatchPlantedReceive(t *testing.T) {
 		select {case <-ch: <-ch; default:}
 		time.Sleep(delay)
 		cond.Wait()
+		for range ch {}
+		messages := make(chan int)
+		for message := range messages { use(message) }
+		for range []string{} {}
 	}`
 	files := token.NewFileSet()
 	file, err := parser.ParseFile(files, path, source, parser.SkipObjectResolution)
@@ -150,11 +190,12 @@ func TestHarnessWaitsCatchPlantedReceive(t *testing.T) {
 		t.Fatal(err)
 	}
 	findings := harnessWaitFindings(path, files, file)
-	if len(findings) != 3 {
-		t.Fatalf("expected three blocking operations: %v", findings)
+	expected := []string{"3: <-ch", "4: time.Sleep(delay)", "5: cond.Wait()", "6: range ch", "8: range messages"}
+	if len(findings) != len(expected) {
+		t.Fatalf("expected %d blocking operations: %v", len(expected), findings)
 	}
-	for i, operation := range []string{"<-ch", "time.Sleep(delay)", "cond.Wait()"} {
-		if !strings.Contains(findings[i], fmt.Sprintf("%s:%d: %s", path, i+3, operation)) {
+	for i, operation := range expected {
+		if !strings.Contains(findings[i], path+":"+operation) {
 			t.Errorf("finding: %s", findings[i])
 		}
 	}
