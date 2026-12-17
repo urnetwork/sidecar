@@ -1433,14 +1433,20 @@ func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
 	return &current, findings
 }
 
-// Fields owner decision 821 writes ahead of the named implementation tracks. The current name is empty for an
-// addition. A rename keeps the current field's number and type under test until the implementation lands.
-var testOwner821Fields = []struct {
+// A field owner decision 821 writes ahead of its implementation track: the message, the field as the fence writes it,
+// the current name (empty for an addition) and the track.
+type testOwner821Field struct {
 	message string
 	future  testFenceField
 	current string
 	track   string
-}{}
+}
+
+// Fields owner decision 821 writes ahead of the named implementation tracks. A rename keeps the current field's
+// number and type under test until the implementation lands. Every one has landed (sig-tickets' SignedSocketTicket.mac
+// last), so the list is empty; TestWireDifferencesCatchPlantedFaults puts a landed line back to show that a line left
+// here after its field is declared fails.
+var testOwner821Fields = []testOwner821Field{}
 
 // Check the future shape against the written fence first. The ordinary two-way comparison then holds the
 // current wire to the exact remaining fields, so an early declaration or any other drift still fails.
