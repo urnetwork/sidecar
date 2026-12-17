@@ -245,17 +245,26 @@ func testHarnessModeCatalog() *protocol.InferCatalogAnswer {
 // world builds its writer (newDaemonHarnessBenchWorld), with no second device.
 func newDaemonHarnessModeWorld(t *testing.T, maxTurns int) (*testUrFollowWorld, *enginenet.Engines, *sidecar.Sidecar) {
 	t.Helper()
+	return newDaemonHarnessModeWorldWith(t, func(harness *sidecar.HarnessSettings) {
+		harness.MaxTurnCount = maxTurns
+	})
+}
+
+// newDaemonHarnessModeWorld's world, its writer's Harness settings the defaults with change made to them.
+func newDaemonHarnessModeWorldWith(t *testing.T, change func(harness *sidecar.HarnessSettings)) (*testUrFollowWorld, *enginenet.Engines, *sidecar.Sidecar) {
+	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Gkm.LateDeliverJitter = time.Nanosecond
 		harness := sidecar.DefaultHarnessSettings()
-		harness.MaxTurnCount = maxTurns
+		change(harness)
 		settings.Harness = harness
-		return settings
+		return testUrHostedDaemonSettings(settings)
 	}
 	world := newTestUrFollowWorldWithTimeout(t, 1, settings, 10*urTestTimeout)
 	network := world.networks[0]
 	networkId := network.NetworkId()
+	testUrHostedTier(world, networkId)
 	engineSettings := testUrHostedEnginesSettings()
 	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, world.net, engineSettings)
@@ -273,9 +282,13 @@ func newDaemonHarnessModeWorld(t *testing.T, maxTurns int) (*testUrFollowWorld, 
 // first call carries the §7.4 prompt verbatim then the sidecar skill, with the small set's tools; the guided agent's
 // the sidecar skill alone, with the profile's whole set. Only the guided agent is reminded to plan, twice in a run,
 // and both stop at the same per-agent turn cap with max_turns. A lean agent's tools_load call loads a guided-set tool
-// that its next request declares and runs, and that a call in the same batch does not find. A signed same-name repin
+// that its next request declares and runs, and that a call in the same batch does not find. A lean agent's context_edit
+// drops a listing, and its next request carries the drop's stub beside the listing's call. A signed same-name repin
 // landing while a new lean agent's first call is admitted reaches no provider: the call is sent once, on the new pin,
 // in the mode the new policy gives, guided, with the guided prompt.
+// Every call is checked against the tools its turn offered and their schemas first (DESIGN-COMPUTE §31.5): the lean
+// agent's call to find before the load is told to load it, and a guided agent's write with no content and call to no
+// tool never run, each answered with what was wrong and the valid choices in at most 1 KiB.
 func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	if sidecar.DefaultHarnessSettings().MaxTurnCount != 100 {
 		t.Fatalf("the default turn cap is %d, not the 100 guided keeps", sidecar.DefaultHarnessSettings().MaxTurnCount)
@@ -625,8 +638,9 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded find") {
 		t.Fatalf("tools_load answered %q", loaded)
 	}
-	// the daemon's results end with the run's status line
-	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, "Tool find not found\n") {
+	// the batch was admitted against the tools its turn offered, which did not hold find yet (§31.5); the daemon's
+	// results end with the run's status line
+	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, `Use tools_load to load "find" before calling it.`+"\n") {
 		t.Fatalf("the same batch's find answered %q", early)
 	}
 	for i, call := range loads[1:] {
@@ -641,6 +655,51 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	for _, call := range path.dispatched()[len(path.dispatched())-3:] {
 		if call != (testHarnessModeDispatch{name: testHarnessModeLeanName, pin: testHarnessModeLeanPin, mode: sidecar.HarnessModeLean}) {
 			t.Fatalf("a loading call was dispatched as %+v", call)
+		}
+	}
+
+	// a lean agent trims its context at the terminal (HARNESS-MODES's runtime contracts): its model lists the workspace,
+	// then drops the listing with context_edit; the request after the edit carries the drop's stub in the listing's place,
+	// beside its call, where the request before it carried the listing itself
+	const editPrompt = "List the workspace, then trim the listing."
+	editFrom := script(
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName, UserText: editPrompt},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-1", Name: "ls", Arguments: "{}"}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "edit-1", Name: "context_edit", Arguments: `{"op":"drop","ids":["ls-1"]}`}},
+			Usage:     usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName}, Text: []string{"Trimmed."}, Usage: usage()})
+	if printed := view("editing-agent", testHarnessModeLeanName, "--plain", editPrompt); !strings.Contains(printed, "Trimmed.") {
+		t.Fatalf("the view did not show the answer:\n%s", printed)
+	}
+	edits := played(editFrom, 3)
+	// ls's own answer on the new agent's empty workspace, then the run's status line
+	const emptyListing = "(empty directory)"
+	if listing := resultOf(edits[1], "ls-1"); !strings.HasPrefix(listing, emptyListing+"\n") {
+		t.Fatalf("the request before the edit carried %q for the listing", listing)
+	}
+	if accepted := resultOf(edits[2], "edit-1"); !strings.HasPrefix(accepted, "Accepted drop of ls-1.") {
+		t.Fatalf("context_edit answered %q", accepted)
+	}
+	if stub := resultOf(edits[2], "ls-1"); !strings.HasPrefix(stub, fmt.Sprintf("[ls result, %d bytes dropped]", len(emptyListing))) ||
+		strings.Contains(stub, emptyListing) {
+		t.Fatalf("the request after the edit carried %q for the listing", stub)
+	}
+	// the listing's call stays beside its stub
+	paired := false
+	for i, message := range edits[2].Request.Messages {
+		if message.Role == sidecar.InferRoleTool && message.ToolCallId == "ls-1" && 0 < i {
+			for _, call := range edits[2].Request.Messages[i-1].ToolCalls {
+				paired = paired || call.Id == "ls-1"
+			}
+		}
+	}
+	if !paired {
+		t.Fatal("the request after the edit lost the listing's call")
+	}
+	for _, call := range path.dispatched()[len(path.dispatched())-3:] {
+		if call != (testHarnessModeDispatch{name: testHarnessModeLeanName, pin: testHarnessModeLeanPin, mode: sidecar.HarnessModeLean}) {
+			t.Fatalf("an editing call was dispatched as %+v", call)
 		}
 	}
 
@@ -674,5 +733,48 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	}
 	if !slices.Equal(sentTools, tools) {
 		t.Fatalf("the repinned call's tools: %v, want %v", sentTools, tools)
+	}
+
+	// a guided agent's calls that don't fit are answered before they run (DESIGN-COMPUTE §31.5): a write with no
+	// content and a call to a tool the agent lacks, then a listing that shows the write never ran
+	const admissionPrompt = "Write the notes."
+	refusalByteCount := sidecar.DefaultHarnessSettings().ToolRefusalByteCount
+	admissionFrom := script(
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeGuidedName, UserText: admissionPrompt},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "write-1", Name: "write", Arguments: `{"path":"notes.txt"}`},
+				{Id: "unknown-1", Name: "notes_tool", Arguments: `{}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeGuidedName},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-2", Name: "ls", Arguments: "{}"}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeGuidedName}, Text: []string{"Nothing was written."}, Usage: usage()})
+	dispatchedBefore = len(path.dispatched())
+	if printed := view("admission-agent", testHarnessModeGuidedName, "--plain", admissionPrompt); !strings.Contains(printed, "Nothing was written.") {
+		t.Fatalf("the view did not show the answer:\n%s", printed)
+	}
+	admissions := played(admissionFrom, 3)
+	// each refusal, then the run's status line
+	refusal := func(call *computetest.ScriptedCall, callId string) string {
+		t.Helper()
+		text, _, _ := strings.Cut(resultOf(call, callId), "\n")
+		if refusalByteCount < len(text) {
+			t.Fatalf("the refusal of %s is %d bytes: %q", callId, len(text), text)
+		}
+		return text
+	}
+	if text := refusal(admissions[1], "write-1"); text != `Arguments needs the required member "content".` {
+		t.Fatalf("the write with no content was answered %q", text)
+	}
+	unknown := refusal(admissions[1], "unknown-1")
+	if !strings.HasPrefix(unknown, "That tool is unavailable. Available tools: ") || !strings.Contains(unknown, `"ls"`) ||
+		strings.Contains(unknown, "notes_tool") {
+		t.Fatalf("the call to no tool was answered %q", unknown)
+	}
+	// ls's own answer on the new agent's empty workspace: the refused write left nothing
+	if listing := resultOf(admissions[2], "ls-2"); !strings.HasPrefix(listing, "(empty directory)\n") {
+		t.Fatalf("the listing after the refused write answered %q", listing)
+	}
+	for _, call := range path.dispatched()[dispatchedBefore:] {
+		if call != (testHarnessModeDispatch{name: testHarnessModeGuidedName, pin: testHarnessModeGuidedPin, mode: sidecar.HarnessModeGuided}) {
+			t.Fatalf("an admission call was dispatched as %+v", call)
+		}
 	}
 }

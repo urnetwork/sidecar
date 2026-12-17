@@ -385,7 +385,8 @@ func (self *MailVault) UpdateVaultEntry(ctx context.Context, entryId Id, change 
 		}
 		var currentCopy *protocol.VaultEntry
 		if current != nil {
-			currentCopy = proto.Clone(current).(*protocol.VaultEntry)
+			// without the passkey's private key, which merge keeps from current whatever change answers
+			currentCopy = proto.Clone(mailVaultAnswerOf(current)).(*protocol.VaultEntry)
 		}
 		changed, err := change(currentCopy)
 		if err != nil {
@@ -401,12 +402,12 @@ func (self *MailVault) UpdateVaultEntry(ctx context.Context, entryId Id, change 
 		}
 		next := self.merge(current, update)
 		if current != nil && mailVaultSameButUpdated(current, next) {
-			return current, nil
+			return mailVaultAnswerOf(current), nil
 		}
 		_, err = self.writeEntry(ctx, next, version)
 		if err == nil {
 			self.indexEntry(current, next)
-			return next, nil
+			return mailVaultAnswerOf(next), nil
 		}
 		if !mailStoreConflictOn(err, MailVaultPath(entryId)) || self.settings.WriteRetryCount <= attempt {
 			return nil, err

@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The card a registration writes names its agent's program (DESIGN-COMPUTE §29.5; PROG-M13-03 (6), (7)): a Harness
-// session's agent and the child it launches name it through the recURd skill, read on another device of the member;
+// session's agent and the child it launches name it through the sidecar skill, read on another device of the member;
 // an agent of a Harness that records no programs, and one an external harness registers through MCP, name none, and no
 // item a harness's request carried names one.
 
@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// A new session's agent and its launched child carry the session's program onto their cards through the recURd skill,
+// A new session's agent and its launched child carry the session's program onto their cards through the sidecar skill,
 // which another of the member's devices reads; an agent of a Harness that records no programs names none.
 func TestHarnessCardsNameTheirProgram(t *testing.T) {
 	env := newTestAgentToolsEnv(t)

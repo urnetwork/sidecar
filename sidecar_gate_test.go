@@ -2,8 +2,8 @@ package sidecar
 
 // CORE-M3-01: §5.4's gate. With no gate, or a nil one, every action is refused; every kind of §5.4's list reaches the
 // installed gate, and record.proto's enum holds no kind the list lacks; risk only rises; a pending answer raises
-// approval_pending; the decision and the run binding pass through unchanged; and a malformed action is refused before
-// any gate.
+// approval_pending; the decision and the run binding pass through unchanged; and a malformed action, and a kind whose
+// device policy is not read (kind 28's programs.share, PROG-M13-14), is refused before any gate.
 
 import (
 	"context"
@@ -31,6 +31,22 @@ func (self *testRecordingGate) Authorize(ctx context.Context, action *SidecarAct
 	self.actions = append(self.actions, action)
 	self.decisions = append(self.decisions, decision)
 	return self.answer
+}
+
+// Lets every kind sidecarGatePolicyKinds names pass its device policy until the test ends, for a test of what reaches
+// the gate itself; program_team_daemon_test.go reads the real policy.
+func testSidecarGatePoliciesPass(t *testing.T) {
+	t.Helper()
+	saved := sidecarGatePolicies
+	sidecarGatePolicies = map[SidecarActionKind]func(sidecar *Sidecar) error{}
+	for _, kind := range sidecarGatePolicyKinds {
+		sidecarGatePolicies[kind] = func(sidecar *Sidecar) error {
+			return nil
+		}
+	}
+	t.Cleanup(func() {
+		sidecarGatePolicies = saved
+	})
 }
 
 // A well-formed action of kind.
@@ -67,7 +83,8 @@ func TestNilGateRefuses(t *testing.T) {
 }
 
 // Every kind of record.proto's SidecarActionKind but unspecified is one of §5.4's list and reaches the installed
-// gate as it was asked; unspecified and a value past the list are refused before any gate.
+// gate as it was asked; unspecified and a value past the list are refused before any gate. A kind whose device policy
+// this sidecar has not read, having no follower, is refused before the gate, and reaches it once its policy passes.
 func TestEveryKindReachesGate(t *testing.T) {
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	gate := &testRecordingGate{}
@@ -75,6 +92,15 @@ func TestEveryKindReachesGate(t *testing.T) {
 	if len(protocol.SidecarActionKind_name)-1 != len(sidecarGateKinds) {
 		t.Fatalf("record.proto has %d kinds, the gate's list %d", len(protocol.SidecarActionKind_name)-1, len(sidecarGateKinds))
 	}
+	for _, kind := range sidecarGatePolicyKinds {
+		if err := sidecar.Authorize(t.Context(), testSidecarAction(t, kind), nil); !errors.Is(err, ErrSidecarActionPolicy) {
+			t.Errorf("kind %d with its policy unread: %v", kind, err)
+		}
+	}
+	if len(gate.actions) != 0 {
+		t.Fatalf("%d actions with their policy unread reached the gate", len(gate.actions))
+	}
+	testSidecarGatePoliciesPass(t)
 	for number := range protocol.SidecarActionKind_name {
 		if number == 0 {
 			continue
@@ -87,7 +113,7 @@ func TestEveryKindReachesGate(t *testing.T) {
 	if len(gate.actions) != len(sidecarGateKinds) {
 		t.Errorf("%d actions reached the gate", len(gate.actions))
 	}
-	for _, kind := range []SidecarActionKind{SidecarActionUnspecified, SidecarActionProgramSchedule + 1} {
+	for _, kind := range []SidecarActionKind{SidecarActionUnspecified, SidecarActionMailUnsubscribe + 1} {
 		if err := sidecar.Authorize(t.Context(), testSidecarAction(t, kind), nil); !errors.Is(err, ErrSidecarActionInvalid) {
 			t.Errorf("kind %d: %v", kind, err)
 		}

@@ -92,6 +92,8 @@ func testComputeCustodyCanaries() map[ComputeCustodyKind][]byte {
 		ComputeCustodyKindCalendarLinkSecret:     []byte("synthetic-calendar-app-password-qwer-tyui-opas"),
 		ComputeCustodyKindConnectionCredential:   []byte("1//synthetic-refresh-token-for-a-test-Zx9Kq2Lm7Np4"),
 		ComputeCustodyKindEnclaveProvisioningKey: testComputeCustodyBinary(0xA1),
+		ComputeCustodyKindRedactionKey:           testComputeCustodyBinary(0xB1),
+		ComputeCustodyKindHumanOnlyValue:         []byte("synthetic-saved-docker-hub-password-Vb7Rt3Wq"),
 	}
 }
 
@@ -261,8 +263,8 @@ func TestComputeCustodySourceFailsClosed(t *testing.T) {
 		t.Errorf("locked: %v, %d reads", err, healthy.reads-reads)
 	}
 
-	// 1 was the member's cache secret's (QD-1653): its number stays refused
-	for _, kind := range []ComputeCustodyKind{0, 1, 6, -1} {
+	// 1 was the member's cache secret's (QD-1653): its number stays refused, as does the number after the last kind
+	for _, kind := range []ComputeCustodyKind{0, 1, ComputeCustodyKindHumanOnlyValue + 1, -1} {
 		if _, err := sidecar.RegisterComputeCustody(kind, healthy); !errors.Is(err, ErrComputeCustodyRefused) {
 			t.Errorf("kind %d: %v", int(kind), err)
 		}
@@ -415,6 +417,8 @@ func TestComputeCustodyTableRows(t *testing.T) {
 		ComputeCustodyKindCalendarLinkSecret,
 		ComputeCustodyKindConnectionCredential,
 		ComputeCustodyKindEnclaveProvisioningKey,
+		ComputeCustodyKindRedactionKey,
+		ComputeCustodyKindHumanOnlyValue,
 	}
 	named := map[ComputeCustodyKind]int{}
 	for _, row := range computeCustodyTable {
@@ -431,7 +435,7 @@ func TestComputeCustodyTableRows(t *testing.T) {
 		t.Errorf("the rows name %d kinds, %d declared", len(named), len(kinds))
 	}
 	sidecar := newTestComputeCustodySidecar(t)
-	for kind := ComputeCustodyKind(-1); kind <= ComputeCustodyKindEnclaveProvisioningKey+1; kind += 1 {
+	for kind := ComputeCustodyKind(-1); kind <= ComputeCustodyKindHumanOnlyValue+1; kind += 1 {
 		_, err := sidecar.RegisterComputeCustody(kind, &testComputeCustodySource{})
 		if slices.Contains(kinds, kind) != (err == nil) {
 			t.Errorf("kind %d: %v", int(kind), err)

@@ -19,7 +19,7 @@
 // record_cost is RecordCostMode, whose zero reads as on, since a bool's zero cannot say on (SelfAdmitMode's pattern).
 // Where the head cannot be opened, each reads its closed value through ConfigTeamSettings: mail_strict off, so no mail
 // claims strict_custom_mx; record_cost off, so cost stays in the vault; record_required off, so nothing requires
-// fail-closed hooks on a head this device cannot read, and ur install-harness and ur status say it is not known.
+// fail-closed hooks on a head this device cannot read, and ur install and ur status say it is not known.
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg.
 
@@ -27,6 +27,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
@@ -62,7 +63,9 @@ func DefaultConfigServiceFormatSettings() *ConfigServiceFormatSettings {
 // default) or within the format's bounds, a scim_signer of none or a sidecar_id, and team_scopes each a binding of
 // QD-059's shape, in label order with no label twice (QD-1163); whether its bindings keep the base's is compile's
 // (configCompileTeamScopes). directory is ignored at M2, so its values are not judged, and mail_strict and
-// record_required are bools, either value good.
+// record_required are bools, either value good. implicit_tag_inventory_sha256 is none or a 32-byte commitment, and one
+// only beside implicit_tag_owners' bit, which an activation writes together (QD-1754); whether it seals the head's
+// tags file is the compile's (acl_compile_implicit_tags.go).
 func CheckServiceSettings(settings *protocol.ServiceSettings) error {
 	if settings == nil {
 		return nil
@@ -90,6 +93,14 @@ func CheckServiceSettings(settings *protocol.ServiceSettings) error {
 		}
 		if 0 < i && scopes[i-1].GetLabel() >= scope.GetLabel() {
 			return fmt.Errorf("%w: team_scopes out of label order or repeated", ErrConfigRule)
+		}
+	}
+	if sealed := settings.GetImplicitTagInventorySha256(); len(sealed) != 0 {
+		if len(sealed) != sha256.Size {
+			return fmt.Errorf("%w: an implicit_tag_inventory_sha256 of %d bytes", ErrConfigRule, len(sealed))
+		}
+		if settings.GetAuthFeatures()&uint32(AuthFeatureImplicitTagOwners) == 0 {
+			return fmt.Errorf("%w: an implicit_tag_inventory_sha256 without implicit_tag_owners", ErrConfigRule)
 		}
 	}
 	return nil
@@ -194,7 +205,7 @@ type ConfigTeamSettings struct {
 	// Per-run cost totals go to the team record as well as the vault (RECORD.md section 6.3's row 28): on unless the
 	// head turns it off (owner decision 302).
 	RecordCost bool
-	// Each member's ur install-harness writes fail-closed hooks, and the daemon's config check reads a fail-open install
+	// Each member's ur install writes fail-closed hooks, and the daemon's config check reads a fail-open install
 	// as changed (§16.7; owner decision 305): off unless the head sets it.
 	RecordRequired bool
 }

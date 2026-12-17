@@ -33,6 +33,9 @@ type harnessTestEvsRepo struct {
 	reads     []*EvsReadArgs
 	// the read's context, as the receipt gate would see it
 	readContexts []*EvsReadContext
+	// a Community store's holder away: a read or history of a path the repo does not hold answers it, as one of what
+	// the device's cache lacks does; nil for a reachable store
+	offline *EvsHolderOfflineError
 }
 
 func newHarnessTestEvsRepo(repoId Id) *harnessTestEvsRepo {
@@ -85,6 +88,9 @@ func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	file, ok := self.files[args.Path]
+	if !ok && self.offline != nil {
+		return nil, self.offline
+	}
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}
@@ -98,7 +104,11 @@ func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	self.reads = append(self.reads, args)
 	self.readContexts = append(self.readContexts, evsReadContextOf(ctx))
 	file, ok := self.files[args.Path]
+	offline := self.offline
 	self.stateLock.Unlock()
+	if !ok && offline != nil {
+		return nil, offline
+	}
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}
@@ -174,6 +184,8 @@ type harnessTestNetwork struct {
 	effects    []*harnessTestEvsEffect
 	// a credential the matcher finds, "" for none
 	secret string
+	// EvsRepoRemotes' answer, nil for a network that can tell none
+	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 }
 
 func newHarnessTestNetwork() *harnessTestNetwork {
@@ -225,6 +237,16 @@ func (self *harnessTestNetwork) RepoIds() []Id {
 	}
 	slices.SortFunc(repoIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
 	return repoIds
+}
+
+func (self *harnessTestNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+	self.stateLock.Lock()
+	remotes := self.remotes
+	self.stateLock.Unlock()
+	if remotes == nil {
+		return nil
+	}
+	return remotes(kinds)
 }
 
 func (self *harnessTestNetwork) EvsRepo(repoId Id) harnessEvsRepo {

@@ -81,17 +81,17 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_FAILED_PRECONDITION, Message: errStreamPeerKind.Error()}
 	}
 	deadline := start.Add(timeout)
-	// One open: toward a sidecar §6.4's Hello first, then StreamOpen and its answer. Answers too when the Hello it
-	// went under verified, zero toward an edge.
-	openOnce := func() (*SubprotocolStream, time.Time, error) {
-		var helloTime time.Time
+	// One open: toward a sidecar §6.4's Hello first, then StreamOpen and its answer. Answers too the serial of the Hello
+	// it went under, the one that proved this side's own session (D-PROTO-28), zero toward an edge.
+	openOnce := func() (*SubprotocolStream, uint64, error) {
+		var helloSerial uint64
 		if !edge {
 			if err := self.ensurePeerVerifiedWithin(ctx, peerId, deadline); err != nil {
-				return nil, helloTime, openFailure(err)
+				return nil, helloSerial, openFailure(err)
 			}
-			helloTime, _ = self.sessionTime(peerId)
+			helloSerial = self.standingHelloSerial(peerId)
 			if refusal := self.restrictedOpenRefusal(peerId, request.Restricted); refusal != nil {
-				return nil, helloTime, refusal
+				return nil, helloSerial, refusal
 			}
 		}
 		openCtx, cancelOpen := self.clockContextAt(ctx, deadline)
@@ -101,15 +101,15 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 		cancelOpen()
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, helloTime, openFailure(ctx.Err())
+				return nil, helloSerial, openFailure(ctx.Err())
 			}
 			if self.ctx.Err() != nil {
-				return nil, helloTime, errSubprotocolClosed
+				return nil, helloSerial, errSubprotocolClosed
 			}
 			if !self.clock.Now().Before(deadline) {
-				return nil, helloTime, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
+				return nil, helloSerial, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
 			}
-			return nil, helloTime, err
+			return nil, helloSerial, err
 		}
 		if !edge {
 			// the first stream with a peer each HeadCheckInterval starts a HeadCheck beside it
@@ -129,10 +129,10 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 			}()
 			switch phase {
 			case streamPhaseOpen:
-				return stream, helloTime, nil
+				return stream, helloSerial, nil
 			case streamPhaseDone:
 				stream.removeIfDone()
-				return nil, helloTime, streamEndError(endErr, false)
+				return nil, helloSerial, streamEndError(endErr, false)
 			}
 			select {
 			case <-changed:
@@ -140,25 +140,27 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 			case <-ctx.Done():
 				stream.resetLocal(protocol.StreamResetCode_RST_CANCELLED)
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					return nil, helloTime, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
+					return nil, helloSerial, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
 				}
-				return nil, helloTime, &SubprotocolError{Code: protocol.ErrorCode_ERR_CANCELLED}
+				return nil, helloSerial, &SubprotocolError{Code: protocol.ErrorCode_ERR_CANCELLED}
 			case <-ClockAfterAt(self.clock, deadline):
 				stream.resetLocal(protocol.StreamResetCode_RST_CANCELLED)
-				return nil, helloTime, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
+				return nil, helloSerial, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
 			case <-self.ctx.Done():
-				return nil, helloTime, errSubprotocolClosed
+				return nil, helloSerial, errSubprotocolClosed
 			}
 		}
 	}
 	// When the Hello this open went under ended while it was in flight, as it does when connect reports that the peer
-	// lost its session with this client (rpc_peer_session.go), the peer's gate held no Hello with this side either, and
-	// its INVALID is the gate's: one fresh Hello and the open again (QD-1185). An INVALID under a Hello that still
-	// stands is the listener's own answer and is returned as it is, so no listener's admission runs twice.
-	stream, helloTime, err := openOnce()
+	// lost its session with this client (rpc_peer_session.go), or when that session moved to another epoch, whose
+	// frames end its proof at both ends (D-PROTO-28, rpc_peer.go), the peer's gate held no Hello with this side either,
+	// and its INVALID is the gate's: one fresh Hello and the open again (QD-1185). An INVALID under a Hello that still
+	// stands is the listener's own answer and is returned as it is, so no listener's admission runs twice. A Hello the
+	// peer ran meanwhile proves the peer's own session and leaves this one's standing.
+	stream, helloSerial, err := openOnce()
 	var rejectErr *StreamRejectError
 	if !edge && errors.As(err, &rejectErr) && !rejectErr.Local && rejectErr.Code == protocol.StreamRejectCode_SR_INVALID {
-		if standingTime, standing := self.sessionTime(peerId); !standing || !standingTime.Equal(helloTime) {
+		if self.standingHelloSerial(peerId) != helloSerial {
 			stream, _, err = openOnce()
 		}
 	}
@@ -228,6 +230,7 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	stream.identity = identity
 	stream.clientPublicKey = clientPublicKey
 	stream.target = request.Target
+	stream.delivery = newStorageHttpDelivery(stream, request.EarlyData)
 	stream.metadata = request.Metadata
 	stream.ticket = request.Ticket
 	open := &protocol.StreamOpen{

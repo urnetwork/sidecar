@@ -61,6 +61,9 @@ const (
 	MailRemoteCallCoverage    = "coverage"
 	MailRemoteCallChanges     = "changes"
 	MailRemoteCallLookup      = "lookup"
+	// The record an alias_delete names, read fresh before this device's gate holds the act (mailRemoteCall.deleteAlias):
+	// never cached, since an approval of a removal names the record's head as it stands
+	MailRemoteCallAliasRecord = "alias_record"
 )
 
 // Whether call is a read, which the paired device caches and may answer from its cache while the receiver is away.
@@ -78,7 +81,7 @@ func mailRemoteCallIsRead(call string) bool {
 func mailRemoteCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallFlags, MailRemoteCallAliasCreate, MailRemoteCallAliasDelete, MailRemoteCallSend, MailRemoteCallChanges,
-		MailRemoteCallLookup:
+		MailRemoteCallLookup, MailRemoteCallAliasRecord:
 		return true
 	}
 	return mailRemoteCallIsRead(call) || mailRemoteAppCallKnown(call)
@@ -122,11 +125,9 @@ type MailPlace struct {
 // The code of a *MailOnReceiverError, as a tool, the sdk and the cli name it (§16.5, D-MCP-41).
 const MailOnReceiverCode = "MAIL_ON_RECEIVER"
 
-// What errors.Is matches a *MailOnReceiverError by.
-var ErrMailOnReceiver = errors.New("mail: the mail is on the receiver")
-
 // A mail call on a device whose store holds no mail repos and which is not paired with the receiver (D-MAIL-19): the
-// mail is on the receiver, whose pairing, or a store indexer, would let this device read it. Its text names the code
+// mail is on the receiver, whose pairing, or a store indexer, would let this device read it. errors.Is matches it to
+// ErrMailOnReceiver (mail_client.go), which Enable answers bare where it names no receiver. Its text names the code
 // alone, never the receiver (I-13).
 type MailOnReceiverError struct {
 	// The receiver the smtp/25/mx list shows, nil where it shows none: "another of your devices, offline".
@@ -515,7 +516,9 @@ type mailRemoteActGate struct {
 	gate MailConfigGate
 }
 
-// See MailConfigGate. A remote act of another kind than its call's is refused, nothing run.
+// See MailConfigGate. A remote act of another kind than its call's is refused, nothing run, and so is an
+// alias_delete whose action, built at this device's head, names another record than the one the paired device's gate
+// approved removing (mailRemoteAliasRecord), so the removal is of the version that was approved or none.
 func (self *mailRemoteActGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	act, remote := mailRemoteActOf(ctx)
 	if !remote {
@@ -523,6 +526,11 @@ func (self *mailRemoteActGate) Authorize(ctx context.Context, action *SidecarAct
 	}
 	if action == nil || action.Effect == nil || action.Kind != act.kind || len(act.effectKey) == 0 {
 		return fmt.Errorf("%w: a remote act of another kind", ErrMailRemoteRefused)
+	}
+	if action.Kind == SidecarActionAliasDelete && !mailRemoteAliasRecordOf(ctx).names(action.Canonical) {
+		// the record moved since the paired device's gate approved removing it, or the act names another: nothing
+		// removed, and the paired device reads the record again
+		return fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, ErrEvsPathMoved)
 	}
 	effectRef, err := action.Effect.Run(ctx, act.effectKey)
 	outcome := &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: effectRef}
@@ -541,4 +549,18 @@ func (self *mailRemoteActGate) Authorize(ctx context.Context, action *SidecarAct
 // See MailConfigGate.
 func (self *mailRemoteActGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
 	return self.gate.RegisterEffectLookup(kind, lookup)
+}
+
+// The context key an alias_delete's record rides under beside its act (mailRemoteAliasRecord).
+type mailRemoteAliasRecordContextKey struct{}
+
+// ctx carrying record, the one a paired device's alias_delete names, which only the remote route sets.
+func withMailRemoteAliasRecord(ctx context.Context, record *mailRemoteAliasRecord) context.Context {
+	return context.WithValue(ctx, mailRemoteAliasRecordContextKey{}, record)
+}
+
+// The alias_delete record ctx carries, nil for none, which names no action.
+func mailRemoteAliasRecordOf(ctx context.Context) *mailRemoteAliasRecord {
+	record, _ := ctx.Value(mailRemoteAliasRecordContextKey{}).(*mailRemoteAliasRecord)
+	return record
 }

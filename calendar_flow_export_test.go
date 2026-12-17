@@ -58,11 +58,17 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	}
 	approval.lookups[SidecarActionCalendarWrite] = component.Lookup
 	// a Sidecar of the test's: its gate raises the Sidecar's approval events, which nothing here subscribes to
-	host := &Sidecar{log: NewNoopLogger(), eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)]()}
+	host := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings(), eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)]()}
+	// the local profile reads mail and calendars only on a host whose verified admission is a member device's
+	// (MAILCAL-M14-01)
+	net := newTestConfigNet(t)
+	installTestMailCalendarAuthority(host, net, net.owner)
 	host.compute.Store(newSidecarComputeComponents(host, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(harnessMailComponentName, func(_ *Sidecar) (*HarnessMailTools, error) { return mail.tools, nil }, nil),
 		newSidecarComputeRegistration(calendarToolsComponentName, func(_ *Sidecar) (*CalendarTools, error) { return tools, nil }, nil),
 		newSidecarComputeRegistration(calendarComponentName, func(_ *Sidecar) (*CalendarComponent, error) { return component, nil }, nil),
+		// the Harness reads the person's standing instructions through the models component as each run starts
+		testHarnessModelsRegistration(t, net.owner.sidecarId, net.ownerMemberId),
 	}))
 	t.Cleanup(host.closeComputeComponents)
 	t.Cleanup(host.InstallGate(approval.gate))

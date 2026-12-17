@@ -169,13 +169,19 @@ func configHeadSigningKeyHash(path string) ([bridge.SigningKeyHashSize]byte, boo
 	return [bridge.SigningKeyHashSize]byte(decoded), true
 }
 
-// Keeps publicKey, in memory and on disk, and answers its hash. Refuses bytes of no signing key's length.
+// Keeps publicKey, in memory and on disk, and answers its hash. Refuses bytes of no signing key's length. A key memory
+// had let go of that the disk holds, read back and held to its hash, is not written again: memory keeps few keys where
+// it is a tunnel's (ForwarderSettings.SigningKeys), and each compile keeps again the keys its entries carry, which would
+// otherwise cost a durable write, two flushes, a key a compile.
 func (self *SigningKeyStore) Keep(publicKey []byte) ([bridge.SigningKeyHashSize]byte, error) {
 	if !isSigningKeyLength(publicKey) {
 		return [bridge.SigningKeyHashSize]byte{}, fmt.Errorf("%w: a key of %d bytes", ErrSigningKeyMismatch, len(publicKey))
 	}
 	keyHash := bridge.SigningKeyHash(publicKey)
 	if self.remember(keyHash, publicKey) && self.disk != nil {
+		if held, err := self.readDisk(keyHash); err == nil && held != nil {
+			return keyHash, nil
+		}
 		if err := self.writeDisk(keyHash, publicKey, false); err != nil {
 			// memory holds no key the disk failed to keep, so the next Keep or keepBatched writes it again
 			self.forget(keyHash)
@@ -185,16 +191,19 @@ func (self *SigningKeyStore) Keep(publicKey []byte) ([bridge.SigningKeyHashSize]
 	return keyHash, nil
 }
 
-// Keeps a key a caller has checked against keyHash, as Keep does but on disk whether or not memory holds it, through
-// the records' CreateBatched where they batch (signingKeyBatchRecords): the record is then durable only at the
-// caller's sync of the store, which the Forwarder makes once for all of a head's keys before it records the head
-// (keepHeadKeys; QD-1837). Also how a record that does not read is replaced.
+// Keeps a key a caller has checked against keyHash on disk, whether or not memory holds it, through the records'
+// CreateBatched where they batch (signingKeyBatchRecords): the record is then durable only at the caller's sync of the
+// store, which the Forwarder makes once for all of a head's keys before it records the head (keepHeadKeys; QD-1837).
+// Also how a record that does not read is replaced. Unlike Keep it puts no key in memory, which holds the keys
+// look-ups used: a head's 1,667 keys pass through on their way to disk, where a look-up finds each. A store with no
+// disk keeps the key in memory, its only place.
 func (self *SigningKeyStore) keepBatched(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) error {
-	self.remember(keyHash, publicKey)
 	if self.disk == nil {
+		self.remember(keyHash, publicKey)
 		return nil
 	}
 	if err := self.writeDisk(keyHash, publicKey, true); err != nil {
+		// memory holds no key the disk failed to keep, so the next look-up does not take it for kept
 		self.forget(keyHash)
 		return err
 	}

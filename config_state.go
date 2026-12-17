@@ -565,10 +565,12 @@ func configRowMember(row *bridge.SidecarRow) (Id, bool) {
 	return memberId, err == nil
 }
 
-// Whether the row is a member device: untagged and not ephemeral (§7.9's leaves row).
+// Whether the row is a member device: untagged, not ephemeral and no paired admission (§7.9's leaves row). A paired
+// device (capability bit 5) is admitted for reach alone (D-TEAM-41, D-TEAM-42), so it is no member device at any reader:
+// no signer, leaf, live_since, consent, approval, directory writer or remote search requester.
 func configRowMemberDevice(row *bridge.SidecarRow) bool {
 	_, untagged := configRowMember(row)
-	return untagged && !row.GetEphemeral()
+	return untagged && !row.GetEphemeral() && !configRowPaired(row)
 }
 
 // Whether the row carries the read_only capability (D-TEAM-24).

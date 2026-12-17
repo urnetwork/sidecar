@@ -3,13 +3,16 @@
 // Agent subkeys (§5.5, D-CORE-6, R-CORE-8, I-7; QD-159, QD-232; CORE-M6-03). An agent stays an attribution label on
 // this sidecar (agent_asserted), and from v1 each agent registration, its agent_id, may also carry an Ed25519 subkey:
 // the daemon draws it, keeps it in the network's keychain.ur and never hands it to the agent (I-7), signs sealed
-// provenance with it on the agent's behalf, and has its identity key vouch for it in an AgentCert:
+// provenance with it on the agent's behalf, and vouches for it in an AgentCert that its identity key's double signature
+// covers wherever it rides:
 //
-//	cert     Signed{purpose agent-cert, type SIGNED_AGENT_CERT, signer_id the sidecar_id} over AgentCert{sidecar_id,
-//	         agent_id, public_key, not_after_ms}, not_after at most AgentSubkeys.MaxLifetime (30 days) after its
-//	         signing. It rides inside the sealed provenance it vouches for, RECORD.md 5.3's AgentSignedBody and §11.6's
-//	         sealed push metadata, and never in a statement, a config record or anything a server stores or verifies,
-//	         so no server sees an agent id (D-CORE-6, §6.9). Sign has no path to it.
+//	cert     AgentCert{sidecar_id, agent_id, public_key, not_after_ms}, with no signature of its own (owner decision
+//	         821), not_after at most AgentSubkeys.MaxLifetime (30 days) after it was made. It rides inside the sealed
+//	         provenance it vouches for, RECORD.md 5.3's AgentSignedBody and §11.6's sealed push metadata, which the
+//	         identity key's double signature over the carrying entry covers (a record header's body_commitment, a push
+//	         statement's sealed_metadata_sha256), and never in a statement, a config record or anything a server stores
+//	         or verifies, so no server sees an agent id (D-CORE-6, §6.9). Nothing signs it alone: SIGNED_AGENT_CERT
+//	         0x1A02 is withdrawn and stays reserved, so Sign has no path to it
 //	sign     "urnetwork-sidecar-v1/" || purpose || 0x00 || message, purpose one of the provenance purposes alone,
 //	         key_id SHA-256(public_key) (§6.9's algorithm row). Sign keeps the identity key for every statement,
 //	         whatever agent it names, so a subkey signs nothing a server reads.
@@ -25,10 +28,11 @@
 //	         agent-label/<label>, beside the agent's own record, so it comes back with a restored keychain.ur and no
 //	         reader of the label can derive it. Once AgentRevoke tombstoned the id, the label's next ask draws another,
 //	         the new registration's (QD-232)
-//	read     VerifyAgentProvenance: the certificate under the identity key of the sidecar that signed the carrying
-//	         entry, naming that sidecar and the entry's agent; the entry's time before not_after and no further than
-//	         MaxLifetime before it; then the subkey's signature over the purpose and message. An absent certificate
-//	         reads agent_asserted; anything else that fails is refused, and the caller alarms (QD-159).
+//	read     VerifyAgentProvenance, once the caller has verified the carrying entry's double signature, which covers
+//	         the certificate: the certificate names the sidecar that signed that entry and the entry's agent; the
+//	         entry's time before not_after and no further than MaxLifetime before it; then the subkey's signature over
+//	         the purpose and message. An absent certificate reads agent_asserted; anything else that fails is refused,
+//	         and the caller alarms (QD-159).
 //
 // Each subkey reaches testHookSecret where it is drawn and where it is read. Not on the forwarding leg, which signs no
 // provenance: root Id, no connect type. Safe for concurrent use.
@@ -50,11 +54,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The identity key's purpose over an AgentCert (QD-159).
-const AgentCertPurpose = "agent-cert"
 
 // RECORD.md 5.3's version-2 entry body: the subkey signs log_id || entry_id || body under this purpose. Read, never
 // written: a writer seals version 3.
@@ -74,11 +74,13 @@ var agentProvenancePurposes = []string{AgentProvenancePurposeRecord, AgentProven
 const agentProvenanceSignedPrefix = "urnetwork-sidecar-v1/"
 
 // An agent's record in the core's namespace of keychain.ur: magic, version, state, and while live the subkey's seed
-// and the marshalled Signed AgentCert with its length, integers big endian.
+// and the marshalled AgentCert with its length, integers big endian. Version 2 since owner decision 821, whose
+// certificate carries no signature; a version-1 record, whose certificate was a Signed, does not decode, since nothing
+// has shipped and nothing migrates.
 const (
 	sidecarAgentRecordPrefix  = "agent/"
 	sidecarAgentRecordMagic   = "URAG"
-	sidecarAgentRecordVersion = 1
+	sidecarAgentRecordVersion = 2
 	sidecarAgentRecordLive    = 1
 	sidecarAgentRecordRevoked = 2
 )
@@ -151,7 +153,8 @@ type AgentSubkeyCert struct {
 	KeyId []byte
 	// The certificate's end: no provenance this subkey signs is dated at or past it.
 	NotAfter time.Time
-	// The marshalled Signed AgentCert, which rides inside the sealed provenance it vouches for.
+	// The marshalled AgentCert, which rides inside the sealed provenance it vouches for, under the double signature
+	// of the entry carrying it.
 	Cert []byte
 }
 
@@ -160,7 +163,7 @@ type sidecarAgentRecord struct {
 	revoked bool
 	// the subkey's Ed25519 seed, live only
 	seed []byte
-	// the marshalled Signed AgentCert, live only
+	// the marshalled AgentCert, live only
 	cert []byte
 }
 
@@ -220,12 +223,8 @@ func decodeSidecarAgentRecord(encoded []byte) (*sidecarAgentRecord, error) {
 // The certificate's fields, checked as this sidecar wrote them: its own sidecar and the agent, a 32-byte key and a
 // positive not_after.
 func parseAgentSubkeyCert(certBytes []byte, sidecarId Id, agentId Id) (*AgentSubkeyCert, error) {
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(certBytes, signed); err != nil {
-		return nil, errSidecarAgentRecordFormat
-	}
 	cert := &protocol.AgentCert{}
-	if err := proto.Unmarshal(signed.GetBody(), cert); err != nil {
+	if err := proto.Unmarshal(certBytes, cert); err != nil {
 		return nil, errSidecarAgentRecordFormat
 	}
 	if !bytes.Equal(cert.GetSidecarId(), sidecarId.Bytes()) || !bytes.Equal(cert.GetAgentId(), agentId.Bytes()) ||
@@ -310,26 +309,14 @@ func (self *Sidecar) liveAgentSubkeyWithLock(agentId Id) (*sidecarAgentRecord, *
 	return self.mintAgentSubkeyWithLock(secrets, identity, agentId, now)
 }
 
-// A new subkey for agentId under a certificate the identity key signs, written over whatever the record held. Runs
-// under agentSubkeyLock.
+// A new subkey for agentId under a new certificate, written over whatever the record held. The certificate carries no
+// signature (owner decision 821): the identity key vouches for it by the double signature over each entry that carries
+// it, so no key of the identity's is read here. Runs under agentSubkeyLock.
 func (self *Sidecar) mintAgentSubkeyWithLock(secrets SidecarSecrets, identity *SidecarIdentity, agentId Id,
 	now time.Time) (*sidecarAgentRecord, *AgentSubkeyCert, error) {
 	settings := self.settings.AgentSubkeys
-	// what the identity key may not sign on this device it does not certify either (identity_readonly.go,
-	// identity_recover.go)
-	if err := self.checkReadOnlySign(bridge.SignedType_SIGNED_AGENT_CERT, nil); err != nil {
+	if err := self.checkAgentSubkeyVouched(secrets); err != nil {
 		return nil, nil, err
-	}
-	if err := self.checkRecoveryAnchorSign(secrets, bridge.SignedType_SIGNED_AGENT_CERT, nil); err != nil {
-		return nil, nil, err
-	}
-	identityRecord, err := loadSidecarIdentity(secrets)
-	if err != nil {
-		return nil, nil, fmt.Errorf("agent subkey: %w", err)
-	}
-	defer identityRecord.keys.erase()
-	if identityRecord.identity.SidecarId != identity.SidecarId {
-		return nil, nil, fmt.Errorf("agent subkey: %w", errSidecarIdentityFormat)
 	}
 	seed, err := newSidecarKeySeed(rand.Reader, "agent_subkey", ed25519.SeedSize)
 	if err != nil {
@@ -341,28 +328,16 @@ func (self *Sidecar) mintAgentSubkeyWithLock(secrets SidecarSecrets, identity *S
 			clear(seed)
 		}
 	}()
-	// an agent subkey stays Ed25519 (§5.5), outside decision 821 and the signing seam: only the identity key that
-	// certifies it below signs through the seam
+	// an agent subkey stays Ed25519 (§5.5, §2.6's algorithms), outside decision 821 and the signing seam: its
+	// signature is read only inside an entry the identity key's double signature covers, so forging one needs that
+	// signature too
 	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	lifetime := min(settings.Lifetime, settings.MaxLifetime)
-	body, err := proto.Marshal(&protocol.AgentCert{
+	certBytes, err := proto.Marshal(&protocol.AgentCert{
 		SidecarId:  identity.SidecarId.Bytes(),
 		AgentId:    agentId.Bytes(),
 		PublicKey:  publicKey,
 		NotAfterMs: now.Add(lifetime).UnixMilli(),
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	identityKey, err := bridge.SigningKeyFromSeed(identityRecord.keys.identitySeed)
-	if err != nil {
-		return nil, nil, err
-	}
-	certBytes, err := proto.Marshal(&bridge.Signed{
-		Body:      body,
-		SignerId:  identity.SidecarId.Bytes(),
-		Signature: identityKey.Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
-		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -383,6 +358,24 @@ func (self *Sidecar) mintAgentSubkeyWithLock(secrets SidecarSecrets, identity *S
 	}
 	keep = true
 	return record, cert, nil
+}
+
+// Refuses a subkey this device could not vouch for (identity_readonly.go, identity_recover.go): its certificate stands
+// only under the double signature of an entry the identity key signs, so a read_only device, which verifiers take no
+// statement from, and one whose code-only recovery has not passed its anchor, which signs only its ReaderKey and its
+// sign-out, mint none, as when the identity key signed the certificate itself.
+func (self *Sidecar) checkAgentSubkeyVouched(secrets SidecarSecrets) error {
+	if self.signsReadOnly() {
+		return fmt.Errorf("%w: an agent subkey", ErrSidecarSignReadOnly)
+	}
+	record, err := loadSidecarRecoveryRecord(secrets)
+	if err != nil {
+		return fmt.Errorf("agent subkey: %w", err)
+	}
+	if record != nil && record.Phase != SidecarRecoveryAnchored {
+		return fmt.Errorf("%w: an agent subkey", ErrSidecarRecoveryUnanchored)
+	}
+	return nil
 }
 
 // The agent's subkey certificate, minting the subkey on the registration's first use and renewing it when under
@@ -409,7 +402,7 @@ func AgentProvenanceSignedBytes(purpose string, message []byte) []byte {
 	return append(signedBytes, message...)
 }
 
-// Whether a subkey signs under purpose: one of the provenance purposes, never a statement's or agent-cert itself.
+// Whether a subkey signs under purpose: one of the provenance purposes, never a statement's.
 func agentProvenancePurposeKnown(purpose string) bool {
 	return slices.Contains(agentProvenancePurposes, purpose)
 }
@@ -583,16 +576,17 @@ const (
 	AgentProvenanceVerified AgentProvenance = 2
 )
 
-// One provenance signature as a reader holds it, with what its carrying entry vouches for.
+// One provenance signature as a reader holds it, with what its carrying entry vouches for. The caller has verified the
+// carrying entry's double signature, which covers everything here: the certificate has no signature of its own (owner
+// decision 821).
 type AgentProvenanceCheck struct {
-	// The sidecar whose identity key signed the carrying entry, and that key as the reader pins it (§6.9).
-	SidecarId         Id
-	IdentityPublicKey []byte
+	// The sidecar whose identity key signed the carrying entry, as the caller verified it.
+	SidecarId Id
 	// The carrying entry's signed time.
 	EntryTime time.Time
 	// The agent the entry names.
 	AgentId Id
-	// What the entry seals beside it: the marshalled Signed AgentCert, empty for none, and the key id and signature.
+	// What the entry seals beside it: the marshalled AgentCert, empty for none, and the key id and signature.
 	Cert      []byte
 	KeyId     []byte
 	Signature []byte
@@ -603,10 +597,15 @@ type AgentProvenanceCheck struct {
 	Settings *SidecarAgentSubkeySettings
 }
 
-// A reader's check of an agent's provenance (QD-159): AgentProvenanceAsserted with no certificate,
-// AgentProvenanceVerified once the certificate, the entry's time and the subkey's signature all hold, and otherwise
-// an error wrapping ErrAgentProvenanceInvalid, which the caller alarms on and never attributes. A caller that holds the
-// writer revoked for compromise at or before the entry's position reads it unattributed and does not call this.
+// A reader's check of an agent's provenance (QD-159; §5.5): AgentProvenanceAsserted with no certificate,
+// AgentProvenanceVerified once the certificate names the sidecar that signed the carrying entry and the entry's agent,
+// the entry's time falls inside its life and the subkey's signature holds, in that order, and otherwise an error
+// wrapping ErrAgentProvenanceInvalid, which the caller alarms on and never attributes. The certificate carries no
+// signature (owner decision 821), so it vouches for the subkey only under the carrying entry's double signature: the
+// caller verifies that first, and calls this only for an entry whose signature covers check's bytes. A certificate in
+// the withdrawn form, a Signed around an AgentCert, reads as no AgentCert naming the entry's signer and is refused, so
+// no reader takes two forms. A caller that holds the writer revoked for compromise at or before the entry's position
+// reads it unattributed and does not call this.
 func VerifyAgentProvenance(check *AgentProvenanceCheck) (AgentProvenance, error) {
 	if check == nil || check.Settings == nil {
 		return 0, fmt.Errorf("%w: nothing to check", ErrAgentProvenanceInvalid)
@@ -620,24 +619,15 @@ func VerifyAgentProvenance(check *AgentProvenanceCheck) (AgentProvenance, error)
 	if !agentProvenancePurposeKnown(check.Purpose) {
 		return refused("not a provenance purpose")
 	}
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(check.Cert, signed); err != nil {
+	cert := &protocol.AgentCert{}
+	if err := proto.Unmarshal(check.Cert, cert); err != nil {
 		return refused("the certificate does not parse")
 	}
-	if !bytes.Equal(signed.GetSignerId(), check.SidecarId.Bytes()) || len(signed.GetKeyId()) != 0 {
-		return refused("the certificate's signer is not the entry's")
+	if check.SidecarId == (Id{}) || !bytes.Equal(cert.GetSidecarId(), check.SidecarId.Bytes()) {
+		return refused("the certificate names another sidecar than the entry's signer")
 	}
-	err := bridge.VerifySigned(signed, AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, bridge.SignedKeyAlgSigning,
-		check.IdentityPublicKey)
-	if err != nil {
-		return refused("the certificate's signature")
-	}
-	cert := &protocol.AgentCert{}
-	if err := proto.Unmarshal(signed.GetBody(), cert); err != nil {
-		return refused("the certificate's body")
-	}
-	if !bytes.Equal(cert.GetSidecarId(), check.SidecarId.Bytes()) || !bytes.Equal(cert.GetAgentId(), check.AgentId.Bytes()) {
-		return refused("the certificate names another sidecar or agent")
+	if !bytes.Equal(cert.GetAgentId(), check.AgentId.Bytes()) {
+		return refused("the certificate names another agent")
 	}
 	if len(cert.GetPublicKey()) != ed25519.PublicKeySize {
 		return refused("the certificate's key")

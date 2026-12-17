@@ -129,11 +129,12 @@ type rpcPendingKey struct {
 }
 
 // A response as a pending request gets it: the whole envelope, copied out of the worker's buffer, and
-// C15's key on the frame that completed it, which Hello's check reads.
+// C15's key on the frame that completed it and the session that opened that frame, which Hello's check reads.
 type rpcResponse struct {
 	envelope           *protocol.Envelope
 	clientPublicKey    [ed25519.PublicKeySize]byte
 	hasClientPublicKey bool
+	session            subprotocolSession
 }
 
 // One pending request's mailbox, which takes its first response.
@@ -192,6 +193,7 @@ func (self *Subprotocol) dispatchResponse(ctx context.Context, message *subproto
 		envelope:           proto.Clone(message.envelope).(*protocol.Envelope),
 		clientPublicKey:    message.clientPublicKey,
 		hasClientPublicKey: message.hasClientPublicKey,
+		session:            message.session,
 	}
 	select {
 	case pending.responses <- response:

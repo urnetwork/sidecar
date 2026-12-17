@@ -220,3 +220,11 @@ func TestSaygmBalanceRead(t *testing.T) {
 		t.Errorf("no signer: %d", balance)
 	}
 }
+
+// An explicitly reported zero is a reading. A missing amount leaves the account unreadable.
+func TestSaygmBalanceAmount(t *testing.T) {
+	testDirectBalanceAnswers(t, computeservice.ComputeProviderIdSaygm, 28, "/balance", true,
+		func(args *computeservice.ComputeProviderArgs) (computeservice.ComputeProvider, error) {
+			return computeservice.NewSaygmProviderForTest(args, computeservice.DefaultComputeSaygmSettings())
+		})
+}

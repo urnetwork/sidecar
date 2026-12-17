@@ -128,6 +128,8 @@ type Sidecar struct {
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
+	// Installed with the private RECORD guard. Close touches only stateLock.
+	recordShutdown *sidecarRecordShutdown
 	// Optional admission for an app's item-boundary pause. A forwarding host installs none.
 	workBoundary sidecarWorkBoundary
 	// raised and not yet delivered, oldest first
@@ -295,6 +297,16 @@ type SidecarEffect interface {
 	Run(ctx context.Context, effectKey []byte) (effectRef []byte, err error)
 }
 
+// An effect whose store another device may hold (owner decision 816's Community; §16.6's spend step 3): the spend
+// refuses it, retryably and before its Reserve, while that holder is unreachable, so no use is reserved for a push
+// that could only wait. EvsWriteEffect is one.
+type SidecarEffectHolder interface {
+	SidecarEffect
+	// nil while the effect's store's holder answers, or where the effect needs no other device (a hosted store, this
+	// device the holder); else an error an *EvsHolderOfflineError is in, which the refusal carries as it is.
+	HolderAway() error
+}
+
 // What a use's effect came to (§16.6's Outcome).
 type SidecarOutcome struct {
 	// done, not_done or uncertain.
@@ -423,6 +435,12 @@ const (
 	// A mailcfg version a reader passed over: a creator that is not the push's signer, a signer that may not change
 	// the record (MailConfigAlarm; reading 15).
 	SidecarMailReceiverAlarmRecord SidecarMailReceiverAlarm = "record"
+	// On Community, more than one device of the network listed on smtp/25/mx (§15.4's one receiver, D-MAIL-17): raised
+	// by a serving receiver at its re-list and by a reader, once for each other device listed, SidecarId naming it.
+	SidecarMailReceiverAlarmListed SidecarMailReceiverAlarm = "listed"
+	// On Community, internet mail a sidecar other than its store's holder received (D-MAIL-17): SidecarId the receiver
+	// that deposited it.
+	SidecarMailReceiverAlarmNotHolder SidecarMailReceiverAlarm = "not_holder"
 )
 
 // Why a dns_alarm fired.
@@ -720,7 +738,8 @@ type SidecarEvent struct {
 	// ct_alarm (D-TLS-8's CT watch). SidecarId names the attesting identity of a recent_identity alarm, and
 	// Evidence[0] is the leaf's SHA-256: the logged certificate's, or its precertificate's while only that is logged.
 	CtAlarm SidecarCtAlarm
-	// mail_receiver_alarm (D-MAIL-15, reading 8): SidecarId the receiver or the record's signer, RepoId the repo.
+	// mail_receiver_alarm (D-MAIL-15, D-MAIL-17, reading 8): SidecarId the receiver, the record's signer or, for
+	// listed, the other device listed; RepoId the repo, nil for listed.
 	MailReceiverAlarm SidecarMailReceiverAlarm
 	// upgrade_required (DESIGN-COMPUTE §16.6's hold): the authorization features the network turned on that this
 	// release lacks, which the update that ends the hold brings.

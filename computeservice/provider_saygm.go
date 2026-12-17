@@ -34,6 +34,7 @@ package computeservice
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -290,7 +291,7 @@ func (self *saygmProvider) Payment() ComputeProviderPayment {
 // SayGM's signed balance answer.
 type computeSaygmBalance struct {
 	Hotkey       string `json:"hotkey"`
-	BalanceMicro int64  `json:"balance_micro"`
+	BalanceMicro *int64 `json:"balance_micro"`
 }
 
 // See ComputeProvider: the file header's Balance row. The hotkey is K_P, as its signer holds it, which must be the
@@ -318,8 +319,13 @@ func (self *saygmProvider) Balance(ctx context.Context) (operator.NanoCents, err
 	if balance.Hotkey != hotkey.Ss58 {
 		return 0, errors.New("saygm: the balance answered is another hotkey's")
 	}
-	if balance.BalanceMicro < math.MinInt64/1000 || math.MaxInt64/1000 < balance.BalanceMicro {
+	// A zero or overdrawn balance is a reading only when one complete answer names the amount.
+	if balance.BalanceMicro == nil || !json.Valid(answer.body) {
+		return 0, errors.New("saygm: incomplete or malformed balance answer")
+	}
+	micro := *balance.BalanceMicro
+	if micro < math.MinInt64/1000 || math.MaxInt64/1000 < micro {
 		return 0, errors.New("saygm: a balance past what nano-USD holds")
 	}
-	return balance.BalanceMicro * 1000, nil
+	return micro * 1000, nil
 }

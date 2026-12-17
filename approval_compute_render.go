@@ -417,7 +417,7 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 			return
 		}
 		self.compute.Disclosure = self.text("disclosure", line)
-	case SidecarActionFetchUnlistedUrl:
+	case SidecarActionFetchUnlistedUrl, SidecarActionMailUnsubscribe:
 		host, converted := ApprovalUntrustedUrlHost(action.GetUrl())
 		switch {
 		case host == "":
@@ -513,6 +513,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("url", ""), self.named("url.host", self.named("host", "")))
 	case SidecarActionTaintedSend:
 		return self.sendMeaning()
+	case SidecarActionMailUnsubscribe:
+		return fmt.Sprintf("Unsubscribe from the list at host %s: one POST of List-Unsubscribe=One-Click to %s, through an exit of URnetwork's network, for the message this approval names; the list learns only that its address unsubscribes",
+			self.named("url.host", self.named("host", "")), self.named("url", ""))
 	case SidecarActionCalendarWrite:
 		return fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
 			self.named("calendar_name", ""), self.named("calendar_host", ""))

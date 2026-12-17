@@ -5,8 +5,10 @@
 // every error a handler or a check returns into an McpError before go-sdk sees it: one of its own, a JSON-RPC error
 // the server already made (mcp.go's newMcpError), a sidecar sentinel it maps to a constant text, or else a constant
 // "the tool failed". No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
-// a secret among them. On Community a *MailOnReceiverError, the mail on a receiver this device is not paired with,
-// answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the receiver (§16.5, D-MCP-41).
+// a secret among them. On Community an *EvsHolderOfflineError, the store's holder away, answers UNAVAILABLE, retryable,
+// EVS_HOLDER_OFFLINE, its data naming the holder (§16.5's offline row, D-MCP-36), and a *MailOnReceiverError, the mail
+// on a receiver this device is not paired with, answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the
+// receiver (§16.5, D-MCP-41).
 
 package mcp
 
@@ -46,6 +48,9 @@ type McpError struct {
 	// The requests rule's maxExpiry, ms, which the refusal of an expires past it carries in its data beside the
 	// constant text, so the agent can ask an end within it (owner decision 687). 0 for every other error.
 	MaxExpiryMillis int64
+	// The store's holder an EVS_HOLDER_OFFLINE refusal names in its data beside the constant text (§16.5's offline
+	// row, D-MCP-36): the person's own device, ids and its name. Nil for every other error.
+	Offline *McpHolderOffline
 	// The receiver a MAIL_ON_RECEIVER refusal names in its data beside the constant text (D-MCP-41). Nil for every
 	// other error.
 	Receiver *McpMailReceiver
@@ -58,19 +63,20 @@ func (self *McpError) Error() string {
 
 // The wire error go-sdk answers with.
 func (self *McpError) wire() *jsonrpc.Error {
-	if self.Drop == nil && self.MaxExpiryMillis == 0 && self.Receiver == nil {
+	if self.Drop == nil && self.MaxExpiryMillis == 0 && self.Offline == nil && self.Receiver == nil {
 		return newMcpError(self.Code, self.Message, self.Retryable)
 	}
 	errorData := McpErrorData{Retryable: self.Retryable, Drop: self.Drop, MaxExpiryMillis: self.MaxExpiryMillis}
 	var data []byte
-	if self.Receiver == nil {
+	if self.Offline == nil && self.Receiver == nil {
 		data, _ = json.Marshal(&errorData)
 	} else {
-		// McpErrorData's fields, then the receiver
+		// McpErrorData's fields, then the holder or the receiver
 		data, _ = json.Marshal(&struct {
 			McpErrorData
-			Receiver *McpMailReceiver `json:"receiver"`
-		}{McpErrorData: errorData, Receiver: self.Receiver})
+			Offline  *McpHolderOffline `json:"offline,omitempty"`
+			Receiver *McpMailReceiver  `json:"receiver,omitempty"`
+		}{McpErrorData: errorData, Offline: self.Offline, Receiver: self.Receiver})
 	}
 	return &jsonrpc.Error{Code: self.Code, Message: self.Message, Data: data}
 }
@@ -96,6 +102,10 @@ var (
 	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: run ur unlock in your own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
+	// EVS_HOLDER_OFFLINE (§16.5's offline row, D-MCP-36): on Community another device holds the network's store and
+	// cannot be reached, and the call needs it; the same call answers once it is back, never waited out here
+	errMcpHolderOffline = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the device that holds this "+
+		"network's store is offline: send the same call again once it is back", true)
 	// MAIL_ON_RECEIVER (§16.5, D-MCP-41): on Community this device's store holds no mail repos and it is not paired
 	// with the receiver, so its mail tools read and send nothing; its data names the receiver where sockets' list
 	// shows it, ids only (I-13)
@@ -109,6 +119,15 @@ var (
 	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
 		"and a send that needs an approval cannot go that way yet: nothing was sent", false)
 )
+
+// errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
+func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
+	refusal := *errMcpHolderOffline
+	if offline != nil {
+		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
+	}
+	return &refusal
+}
 
 // errMcpMailOnReceiver naming the receiver onReceiver names in its data (McpError.Receiver).
 func mcpMailOnReceiverError(onReceiver *sidecar.MailOnReceiverError) *McpError {
@@ -144,12 +163,17 @@ func mcpWireError(err error) error {
 		// the server's own, whose text is constant (mcp.go, limits.go)
 		return wire
 	}
+	if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
+		// any call that met the Community store's holder away, retryable and naming it
+		return mcpHolderOfflineError(offline).wire()
+	}
 	if onReceiver, ok := sidecar.MailOnReceiverOf(err); ok {
 		// a mail tool on a Community device that is not paired with the receiver (D-MCP-41)
 		return mcpMailOnReceiverError(onReceiver).wire()
 	}
 	if errors.Is(err, sidecar.ErrMailOnReceiver) {
-		// the receiver said it no longer holds the mail: no receiver to name
+		// the receiver said it no longer holds the mail, or mail_enable on a device whose store holds none while
+		// mail is on elsewhere (mail_client.go's Enable): no receiver to name
 		return errMcpMailOnReceiver.wire()
 	}
 	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {

@@ -54,7 +54,7 @@ func TestProgramStandingRegisteredEnrolledReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := &sidecar.ProgramStandingRequest{
-		ProgramId: program.Id, Trigger: "every weekday at 07:00", Zone: "UTC",
+		ProgramId: program.Id, Trigger: "weekly mon,tue,wed,thu,fri 07:00", Zone: "UTC",
 		RunnerSidecarId: device.sidecarId, RunnerName: "Fixture laptop",
 		RunBudgetNanoUsd: 2_000_000_000, MonthBudgetNanoUsd: 40_000_000_000,
 	}

@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -26,11 +28,11 @@ import (
 // router's (gateway_responses_test.go), as computetest.ScriptedModel plays a turn. Every model name, id and text is
 // synthetic.
 
-// The world with a claude-code grant, whose run handle's token is the world's token and caller.
+// The world with a claude grant, whose run handle's token is the world's token and caller.
 func newTestGatewayClaudeWorld(t *testing.T, change func(settings *GatewaySettings)) *testGatewayFrontWorld {
 	t.Helper()
 	world := newTestGatewayFrontWorld(t, change)
-	world.grant = world.make(&GatewayGrantsParams{Harness: "claude-code"}).Grants[0].Grant
+	world.grant = world.make(&GatewayGrantsParams{Harness: "claude"}).Grants[0].Grant
 	world.handle = &GatewayRunHandle{Process: ProcessIdentity{Pid: 4343, StartMillis: 9}}
 	token, _, err := world.network.grants.Mint(context.Background(), world.grant.GrantId, world.handle)
 	if err != nil {
@@ -588,7 +590,7 @@ func TestWebSearchSideRequestUnavailableNoCharge(t *testing.T) {
 		t.Errorf("the side request reached the router or the record: %d checks, %d calls, %d records", len(world.router.checked), len(world.router.inferred()), len(begins))
 	}
 	snapshot := world.fronts.HostedSearch().Notice().Snapshot()
-	if len(snapshot.Harnesses) != 1 || snapshot.Harnesses[0].Harness != "claude-code" || snapshot.Harnesses[0].Answered != 2 {
+	if len(snapshot.Harnesses) != 1 || snapshot.Harnesses[0].Harness != "claude" || snapshot.Harnesses[0].Answered != 2 {
 		t.Errorf("the notice: %+v", snapshot.Harnesses)
 	}
 
@@ -981,23 +983,76 @@ func TestMessagesRendererMatchesTranslation(t *testing.T) {
 // The routes are on the gateway's mux behind the token: Claude Code's POST /v1/messages?beta=true with its x-api-key,
 // and count_tokens; without a token, Anthropic's authentication_error.
 func TestMessagesRoutesThroughTheMux(t *testing.T) {
-	world := newTestGatewayClaudeWorld(t, nil)
-	world.router.script(&testGatewayTurn{text: []string{"through the mux"}})
+	// Use the real grant store and mux in memory. The listener stays closed for the whole exchange.
+	settings, clock := DefaultGatewaySettings(), newTestGatewayFrontClock()
+	router := newTestGatewayRouter(t)
+	network := &testGatewayFrontNetwork{
+		testGatewayNetwork: newTestGatewayNetwork(t, settings, clock),
+		router:             router,
+		key:                bytes.Repeat([]byte{0x5a}, gatewayKeyByteCount),
+	}
+	grant, _, err := network.grants.Make(t.Context(), &GatewayGrantArgs{Harness: "claude", AgentLabel: "claude", AgentId: NewId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := &GatewayRunHandle{Process: ProcessIdentity{Pid: 4343, StartMillis: 9}}
+	token, _, err := network.grants.Mint(t.Context(), grant.GrantId, handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewGatewayServer(&GatewayServerArgs{
+		StateDirectory: t.TempDir(),
+		Settings:       settings,
+		Clock:          clock,
+		Processes:      &testGatewayProcessTable{},
+		Listen: func(transport string, address string) (net.Listener, error) {
+			t.Errorf("unexpected gateway listener on %s %s", transport, address)
+			return nil, errors.New("in-process gateway has no listener")
+		},
+	})
+	t.Cleanup(server.Close)
+	server.SetHosts(&testGatewayHosts{networks: []GatewayHostedNetwork{{NetworkId: testNetworkId, Network: network}}})
+	binder := &testGatewaySessionBinder{
+		testGatewayBinder: &testGatewayBinder{union: &GatewayRunUnion{}},
+		runs:              network.runs,
+		sessionRunIds:     map[string]Id{},
+	}
+	server.SetRunBinder(binder)
+	server.MountFronts(&GatewayFrontsArgs{
+		Recorder: &testGatewayRecorder{order: &testGatewayOrder{}},
+		Random:   &testGatewayCounter{},
+	})
+	router.script(&testGatewayTurn{text: []string{"through the mux"}})
 	post := func(path string, body string, token string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+path, strings.NewReader(body))
 		request.Header.Set("Anthropic-Version", "2023-06-01")
+		request.Header.Set("Session-Id", "codex-session")
+		request.Header.Set("X-Claude-Code-Session-Id", "claude-session")
 		if token != "" {
 			request.Header.Set("X-Api-Key", token)
 		}
 		recorder := httptest.NewRecorder()
-		world.server.mux.ServeHTTP(recorder, request)
+		server.mux.ServeHTTP(recorder, request)
 		return recorder
 	}
-	if answer := post("/v1/messages?beta=true", testGatewayClaudeBody(true), world.token); answer.Code != http.StatusOK ||
+	if answer := post("/v1/messages?beta=true", testGatewayClaudeBody(true), token); answer.Code != http.StatusOK ||
 		!strings.Contains(answer.Body.String(), "through the mux") {
-		t.Errorf("messages: %d %s", answer.Code, answer.Body.String())
+		t.Fatalf("messages: %d %s", answer.Code, answer.Body.String())
 	}
-	if answer := post("/v1/messages/count_tokens?beta=true", testGatewayMessagesBody(`[{"role":"user","content":"x"}]`), world.token); answer.Code != http.StatusOK ||
+	runId, ok := binder.sessionRunIds["claude-session"]
+	if !ok || len(binder.sessionRunIds) != 1 {
+		t.Fatalf("bound sessions: %v", binder.sessionRunIds)
+	}
+	run, err := network.runs.Get(runId)
+	if err != nil || run.Harness != "claude" || !slices.Equal(run.SessionIds, []string{"claude-session"}) {
+		t.Fatalf("bound run: %+v, %v", run, err)
+	}
+	calls := router.inferred()
+	if len(calls) != 1 || calls[0].RunId == nil || *calls[0].RunId != runId || calls[0].Binding == nil ||
+		calls[0].Binding.GrantId != grant.GrantId || calls[0].Binding.Handle != handle.Key() {
+		t.Fatalf("router did not receive the bound Claude call: %+v", calls)
+	}
+	if answer := post("/v1/messages/count_tokens?beta=true", testGatewayMessagesBody(`[{"role":"user","content":"x"}]`), token); answer.Code != http.StatusOK ||
 		!strings.Contains(answer.Body.String(), `"input_tokens":`) {
 		t.Errorf("count_tokens: %d %s", answer.Code, answer.Body.String())
 	}

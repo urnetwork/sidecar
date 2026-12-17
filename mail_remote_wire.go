@@ -446,10 +446,57 @@ type mailRemoteAliasCreateRequest struct {
 	EffectKey []byte `json:"effect_key"`
 }
 
-// alias_delete's request.
-type mailRemoteAliasDeleteRequest struct {
+// alias_record's request: the alias a removal would name.
+type mailRemoteAliasRecordRequest struct {
 	LocalPart string `json:"local_part"`
-	EffectKey []byte `json:"effect_key"`
+}
+
+// alias_record's reply, which alias_delete's request carries back: the record as the receiver's mailcfg holds it, the
+// fields a removal's action names (CanonicalAction's repo_id, path, alias and base_version), so the paired device's
+// gate approves removing that version and the receiver removes no other (mailRemoteActGate).
+type mailRemoteAliasRecord struct {
+	RepoId      []byte `json:"repo_id"`
+	Path        string `json:"path"`
+	Alias       string `json:"alias"`
+	BaseVersion uint64 `json:"base_version"`
+}
+
+// Whether the record names what a removal's action must: its repo, path and alias.
+func (self *mailRemoteAliasRecord) complete() bool {
+	return self != nil && len(self.RepoId) == len(Id{}) && self.Path != "" && self.Alias != ""
+}
+
+// Whether stored, an action's stored bytes, is an alias_delete of exactly this record: its repo, path, alias and head.
+// A nil record names none.
+func (self *mailRemoteAliasRecord) names(stored []byte) bool {
+	if !self.complete() {
+		return false
+	}
+	parsed, err := ParseStoredCanonicalAction(stored)
+	if err != nil {
+		return false
+	}
+	action := parsed.Action
+	return SidecarActionKind(action.GetKind()) == SidecarActionAliasDelete && bytes.Equal(action.GetRepoId(), self.RepoId) &&
+		action.GetPath() == self.Path && action.GetAlias() == self.Alias && action.GetBaseVersion() == self.BaseVersion
+}
+
+// The removal's action on the paired device: the record as alias_record read it.
+func (self *mailRemoteAliasRecord) canonical() *protocol.CanonicalAction {
+	return &protocol.CanonicalAction{
+		Kind:        uint32(SidecarActionAliasDelete),
+		RepoId:      bytes.Clone(self.RepoId),
+		Path:        self.Path,
+		Alias:       self.Alias,
+		BaseVersion: self.BaseVersion,
+	}
+}
+
+// alias_delete's request: the record the paired device's gate approved removing, as alias_record read it.
+type mailRemoteAliasDeleteRequest struct {
+	LocalPart string                 `json:"local_part"`
+	Record    *mailRemoteAliasRecord `json:"record"`
+	EffectKey []byte                 `json:"effect_key"`
 }
 
 // alias_create's and alias_delete's reply: the receiver's mailcfg's effect reference for the use, which its lookup

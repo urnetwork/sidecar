@@ -101,9 +101,16 @@ type pageConnectPlatform struct {
 }
 
 var _ SidecarApiPlatform = (*pageConnectPlatform)(nil)
+var _ SidecarComputePlatform = (*pageConnectPlatform)(nil)
 
 // See SidecarApiPlatform: the browser's fetch.
 func (self *pageConnectPlatform) ApiTransport() http.RoundTripper {
+	return self.apiTransport
+}
+
+// See SidecarComputePlatform: the same fetch, so the broker is reached as api is, never by a transport of the
+// compute client's own.
+func (self *pageConnectPlatform) ComputeTransport() http.RoundTripper {
 	return self.apiTransport
 }
 
