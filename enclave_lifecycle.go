@@ -290,7 +290,7 @@ func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleT
 	if err != nil {
 		return err
 	}
-	if !card.CanStop || self.RecordStop == nil || self.RequestStop == nil {
+	if !card.CanStop || (self.RecordStop == nil && self.Sidecar == nil) || self.RequestStop == nil {
 		return ErrSidecarGateDenied
 	}
 	switch reason.Cause {
@@ -305,7 +305,15 @@ func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleT
 	default:
 		return ErrSidecarActionInvalid
 	}
-	if err := self.RecordStop(ctx, target, reason); err != nil {
+	recordStop := self.RecordStop
+	if recordStop == nil {
+		recorder, err := self.Sidecar.EnclaveRecorder(self.Store)
+		if err != nil {
+			return err
+		}
+		recordStop = recorder.Stop
+	}
+	if err := recordStop(ctx, target, reason); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -380,7 +388,7 @@ func (self *EnclaveLifecycle) change(ctx context.Context, id Id, remove bool) (*
 		Provider: file.Provider, Label: file.Label, Remove: remove,
 	}
 	if !remove {
-		if !card.CanStop || self.RequestStop == nil || self.RecordStop == nil {
+		if !card.CanStop || self.RequestStop == nil || (self.RecordStop == nil && self.Sidecar == nil) {
 			return nil, nil, ErrSidecarGateDenied
 		}
 		return review, nil, nil
