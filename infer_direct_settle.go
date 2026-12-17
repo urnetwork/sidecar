@@ -318,10 +318,14 @@ func inferDirectChargeOf(answer *protocol.InferSettleAnswer) *InferDirectCharge 
 	}
 	return &InferDirectCharge{
 		Usage: &InferUsage{
-			InputTokens:           usage.GetInputTokens(),
-			OutputTokens:          usage.GetOutputTokens(),
-			CachedTokens:          usage.GetCachedTokens(),
-			ReasoningTokens:       usage.GetReasoningTokens(),
+			InputTokens:     usage.GetInputTokens(),
+			OutputTokens:    usage.GetOutputTokens(),
+			CachedTokens:    usage.GetCachedTokens(),
+			ReasoningTokens: usage.GetReasoningTokens(),
+			// the cache writes the charge priced by lifetime (entry 25 §50.11, QD-1884), the longer one's never more
+			// than all of them
+			CacheWriteTokens:      usage.GetCacheWriteTokens(),
+			CacheWriteLongTokens:  min(usage.GetCacheWriteLongTokens(), usage.GetCacheWriteTokens()),
 			ChargeNanoUsd:         amount(answer.GetChargeNanoUsd()),
 			ProviderChargeNanoUsd: amount(answer.GetProviderChargeNanoUsd()),
 			CoveredNanoUsd:        amount(answer.GetCoveredNanoUsd()),

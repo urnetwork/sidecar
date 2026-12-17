@@ -807,6 +807,7 @@ func newClockSelectHeadCheckTransport(t *testing.T, clock Clock, rounds *atomic.
 		random:               func(n int) int { return 0 },
 		roundRequests:        make(chan struct{}, 1),
 		exchangeCount:        NewMonitorValue[uint64](0),
+		responderCount:       NewMonitorValue[int](0),
 		roundCount:           NewMonitorValue[uint64](0),
 		wakeCount:            NewMonitorValue[uint64](0),
 		peerRotations:        map[Id]*headCheckRotation{},
