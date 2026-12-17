@@ -1,0 +1,119 @@
+export const meta = {
+  name: 'fm1-lane',
+  description: 'Deliver the remaining tracks in one lane and verify each handoff against the live board.',
+  phases: [{title: 'Load'}, {title: 'Deliver'}, {title: 'Verify'}],
+}
+
+const root = '/Users/builder/urnetwork-sidecar'
+const fm = root + '/.stack/scratch/lanes/fm1'
+const lane = args.lane
+if (!/^[a-z0-9][a-z0-9-]+$/.test(lane) || (args.laneFile && args.laneFile !== fm + '/lanes/' + lane + '.json')) {
+  throw Error('Use the lane id and file from board-progress --launch')
+}
+const strings = {type: 'array', items: {type: 'string'}}
+const record = properties => ({type: 'object', properties, required: Object.keys(properties)})
+const string = {type: 'string'}
+const integer = {type: 'integer'}
+const snapshot = record({id: string, count: integer, items: {type: 'array', items: record({
+  index: integer, track: string, kind: string, tracks: strings, waitFor: strings,
+})}})
+const outcome = record({
+  status: {type: 'string', enum: ['verified', 'queued', 'waiting', 'blocked', 'committed-not-landed']},
+  summary: string, commits: strings, testsRun: string, incomplete: strings, waitingOn: strings,
+  questionFiles: strings, ownerHolds: strings, moreWork: strings,
+})
+const proof = record({status: string, evidence: string})
+const worker = {model: args.model ?? 'opus', effort: args.effort ?? 'xhigh'}
+const observer = {model: 'sonnet', effort: 'low'}
+const results = []
+const stalled = []
+const settings = {emptyLimit: args.emptyLimit ?? 3, waitMinutes: args.waitMinutes ?? 9}
+let empty = 0
+
+// A lost reply may follow a successful queue write. Inspect the board before resuming.
+async function ask(prompt, options) {
+  while (empty < settings.emptyLimit) {
+    const resume = empty ? '\nRecover the interrupted call from its actual status, handoff and working tree. Preserve its evidence.' : ''
+    const result = await agent(prompt + resume, {...options, label: options.label + (empty ? ' recovery ' + empty : '')})
+    if (result) {
+      empty = 0
+      return result
+    }
+    empty++
+    log(options.label + ' returned no result')
+  }
+  return null
+}
+
+phase('Load')
+let after = ''
+let sequence = 0
+while (true) {
+  const state = await ask(`Run ${fm}/board-progress --lane ${lane}${after} and return the JSON exactly. Read only.`,
+    {...observer, phase: 'Load', label: lane + ' board ' + sequence++, schema: snapshot})
+  if (!state) break
+  if (state.id !== lane || args.expectItems != null && args.expectItems !== state.count) {
+    throw Error('Board identity or item count changed. Refresh board-progress --launch.')
+  }
+  if (!state.items.length) break
+  const ready = state.items.filter(item => !item.waitFor.length)
+  if (!ready.length) {
+    log(lane + ' waiting for ' + [...new Set(state.items.flatMap(item => item.waitFor))].join(', '))
+    if (!settings.waitMinutes) return {lane, results, stalled, waiting: state.items}
+    after = ' --wait-minutes ' + settings.waitMinutes
+    continue
+  }
+  after = ''
+  // Resume from actual member status, even if startAt or the group's first member is stale.
+  for (const item of ready) {
+    for (const track of item.tracks) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track)) throw Error('Invalid track')
+      const label = lane + ' ' + track
+      let prior = ''
+      const seen = new Set()
+      while (true) {
+        phase('Deliver')
+        const report = await ask(`Objective
+Finish ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
+
+Deliverables
+Implement the item through its real entry points and tests. Repair failed checks and verify again. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result.
+
+Acceptance
+Meet the item's requirements and the applicable checks in LANES.md. Hand off committed work for batch landing, or prove it is already present. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.
+${prior}`, {...worker, phase: 'Deliver', label, schema: outcome})
+        if (!report) break
+        phase('Verify')
+        const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
+          {...observer, phase: 'Verify', label: label + ' verify', schema: proof})
+        if (!receipt) break
+        results.push({track, report, receipt})
+        if (['verified', 'landed', 'queued', 'claimed'].includes(receipt.status) && receipt.evidence.trim()) break
+        if (['waiting', 'blocked'].includes(report.status) && receipt.status === report.status) {
+          stalled.push({track, dependencies: report.waitingOn, holds: report.ownerHolds})
+          break
+        }
+        const key = JSON.stringify([report.commits, report.moreWork, receipt.status, receipt.evidence])
+        if (seen.has(key)) {
+          stalled.push({track, reason: 'unchanged result after correction', receipt})
+          break
+        }
+        seen.add(key)
+        prior = 'Correct the remaining problems using a different approach. Previous result: ' + JSON.stringify({report, receipt})
+      }
+      if (empty >= settings.emptyLimit) break
+    }
+    if (empty >= settings.emptyLimit) break
+  }
+  if (empty >= settings.emptyLimit) break
+  if (stalled.length) {
+    // Other ready members were processed above. Preserve the exact outstanding work for recovery.
+    const next = await ask(`Run ${fm}/board-progress --lane ${lane} and return the JSON exactly.`,
+      {...observer, phase: 'Verify', label: lane + ' reconcile', schema: snapshot})
+    if (!next) break
+    if (next.items.some(item => item.tracks.some(t => stalled.some(s => s.track === t)))) {
+      return {lane, results, stalled, waiting: next.items}
+    }
+  }
+}
+return {lane, results, stalled, interrupted: empty >= settings.emptyLimit}
