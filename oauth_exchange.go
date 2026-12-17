@@ -58,6 +58,12 @@ const (
 // An answer that may have been applied and did not arrive (see the file header).
 var errConnectTokenLost = errors.New("connect: the provider's answer was lost")
 
+// What a token request leaves by: a connection's egress session (ServiceEgressSession), or a plan's client over the
+// exit its person chose (plan_renew.go), each following no redirect.
+type connectHttpDoer interface {
+	Do(request *http.Request) (*http.Response, error)
+}
+
 // A token endpoint's answer, as read: its values copies the caller clears.
 type connectTokenAnswer struct {
 	accessToken  []byte
@@ -146,7 +152,7 @@ type connectTokenJson struct {
 
 // POSTs form to endpoint through session and reads the answer (see the file header); asked are the scopes the request
 // asked for, which stand where the answer names none.
-func connectTokenPost(ctx context.Context, session *ServiceEgressSession, endpoint string, form url.Values, asked []string, settings *OauthSettings, clock Clock) (*connectTokenAnswer, error) {
+func connectTokenPost(ctx context.Context, session connectHttpDoer, endpoint string, form url.Values, asked []string, settings *OauthSettings, clock Clock) (*connectTokenAnswer, error) {
 	requestCtx, timedOut, end := connectRequestContext(ctx, settings, clock)
 	defer end()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
