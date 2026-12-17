@@ -33,8 +33,8 @@ func TestComputeEnclaveReserveApproval(t *testing.T) {
 		keeper  bool
 		want    bool
 	}{
-		{nil, false, false, false}, {nil, true, false, true}, {nil, false, true, true},
-		{&on, false, false, true}, {&off, true, false, false}, {&off, false, true, false},
+		{choice: nil, indexer: false, keeper: false, want: false}, {choice: nil, indexer: true, keeper: false, want: true}, {choice: nil, indexer: false, keeper: true, want: true},
+		{choice: &on, indexer: false, keeper: false, want: true}, {choice: &off, indexer: true, keeper: false, want: false}, {choice: &off, indexer: false, keeper: true, want: false},
 	} {
 		action := testComputeActions(t)[SidecarActionEnclaveCreate]
 		action.Enclave.PricePerHour = 6_000_000
@@ -77,17 +77,17 @@ func TestComputeEnclaveReserveRejectsWrongQuote(t *testing.T) {
 		hourly uint64
 		amount uint64
 	}{
-		{SidecarActionEnclaveCreate, 0, 1, 720},
-		{SidecarActionEnclaveCreate, 1, 1, 719},
-		{SidecarActionEnclaveCreate, 1, 1, 721},
-		{SidecarActionEnclaveCreate, 1, 0, 0},
-		{SidecarActionEnclaveCreate, 1, math.MaxInt64, 1},
-		{SidecarActionEnclaveCreate, 1, math.MaxUint64, 720},
-		{SidecarActionEnclaveCreate, 2, 1, 720},
-		{SidecarActionEnclaveCreate, 3, 1, 0},
-		{SidecarActionEnclaveDelete, 1, 1, 720},
-		{SidecarActionEnclaveEgressDirect, 2, 1, 0},
-		{SidecarActionTaintedSend, 1, 1, 720},
+		{kind: SidecarActionEnclaveCreate, choice: 0, hourly: 1, amount: 720},
+		{kind: SidecarActionEnclaveCreate, choice: 1, hourly: 1, amount: 719},
+		{kind: SidecarActionEnclaveCreate, choice: 1, hourly: 1, amount: 721},
+		{kind: SidecarActionEnclaveCreate, choice: 1, hourly: 0, amount: 0},
+		{kind: SidecarActionEnclaveCreate, choice: 1, hourly: math.MaxInt64, amount: 1},
+		{kind: SidecarActionEnclaveCreate, choice: 1, hourly: math.MaxUint64, amount: 720},
+		{kind: SidecarActionEnclaveCreate, choice: 2, hourly: 1, amount: 720},
+		{kind: SidecarActionEnclaveCreate, choice: 3, hourly: 1, amount: 0},
+		{kind: SidecarActionEnclaveDelete, choice: 1, hourly: 1, amount: 720},
+		{kind: SidecarActionEnclaveEgressDirect, choice: 2, hourly: 1, amount: 0},
+		{kind: SidecarActionTaintedSend, choice: 1, hourly: 1, amount: 720},
 	} {
 		data := testComputeChanged(t, test.kind, func(action *protocol.CanonicalAction) {
 			action.Enclave.PricePerHour = test.hourly
@@ -108,10 +108,10 @@ func TestComputeEnclaveCathedralApprovalLabel(t *testing.T) {
 		label    string
 		valid    bool
 	}{
-		{EnclaveProviderCathedral, "", true},
-		{EnclaveProviderCathedral, "AP", true},
-		{"hippius", "", false},
-		{"hippius", "AP", true},
+		{provider: EnclaveProviderCathedral, label: "", valid: true},
+		{provider: EnclaveProviderCathedral, label: "AP", valid: true},
+		{provider: "hippius", label: "", valid: false},
+		{provider: "hippius", label: "AP", valid: true},
 	} {
 		data := testComputeChanged(t, SidecarActionEnclaveCreate, func(action *protocol.CanonicalAction) {
 			action.Enclave.Provider = test.provider

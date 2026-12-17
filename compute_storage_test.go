@@ -59,7 +59,7 @@ func TestComputeStorageBeforeHostedUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	device := testStorageCompute{client}
+	device := testStorageCompute{ComputeClient: client}
 	ctx := evsStorageWriteContext(context.Background())
 	sealed := &EvsSealedWrite{Plan: &EvsWritePlan{Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE)}, Segments: []*EvsSealedSegment{{PaddedSize: 100_000_000_000}, {PaddedSize: 100_000_000_000}}}
 	check := evsStorageCheckOf(ctx)
