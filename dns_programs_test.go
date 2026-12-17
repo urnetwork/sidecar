@@ -27,3 +27,23 @@ func TestScreenHostPassesShareHost(t *testing.T) {
 		t.Fatal("reserved an unrelated host")
 	}
 }
+
+// A complete relative host contains the hash and at most one Team
+// scope. Public zone suffixes and malformed scopes belong elsewhere.
+func TestProgramShareHostGrammar(t *testing.T) {
+	const first = "programs-xzc4wjqf"
+	for _, expected := range []string{"", "design", "north-2"} {
+		host := first
+		if expected != "" {
+			host += "." + expected
+		}
+		if label, scope, ok := ParseProgramShareHost(host); !ok || label != first || scope != expected {
+			t.Errorf("wrong parts for %q", host)
+		}
+	}
+	for _, host := range []string{"programs-x", first + ".", first + "..", first + ".design.team", first + "." + first, first + "._service", "x." + first, first + ".-scope"} {
+		if _, _, ok := ParseProgramShareHost(host); ok {
+			t.Errorf("accepted %q", host)
+		}
+	}
+}

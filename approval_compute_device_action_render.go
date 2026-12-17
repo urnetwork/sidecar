@@ -72,6 +72,8 @@ type ProgramActionSettings struct {
 	ListMaxCount int
 	// The most characters a share id may hold: 64, past QD-1514's 26.
 	ShareIdMaxCharCount int
+	// The lowercase base32 characters after the share label's programs- prefix (§29.11).
+	HostHashCharCount int
 	// The fewest whole hours an "every" trigger may name: §29.10's 1. A runner can narrow the range in
 	// ProgramSettings, never widen it.
 	TriggerEveryMinHours int
@@ -85,6 +87,7 @@ func DefaultProgramActionSettings() *ProgramActionSettings {
 		TextMaxByteCount:     4 * 1024,
 		ListMaxCount:         256,
 		ShareIdMaxCharCount:  64,
+		HostHashCharCount:    8,
 		TriggerEveryMinHours: 1,
 		TriggerEveryMaxHours: 24,
 	}
