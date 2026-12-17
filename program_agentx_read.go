@@ -532,14 +532,15 @@ type agentxGraph struct {
 
 // The spec file carries the definition fields other than name and instructions.
 type agentxAgentSpec struct {
-	Mentor   string         `json:"mentor,omitempty"`
-	Fallback string         `json:"fallback,omitempty"`
-	Test     string         `json:"test,omitempty"`
-	Model    string         `json:"model"`
-	Profile  HarnessProfile `json:"profile"`
-	Tools    []string       `json:"tools"`
-	Budget   *HarnessBudget `json:"budget"`
-	Role     string         `json:"role"`
+	PlanFirst bool           `json:"plan_first,omitempty"`
+	Mentor    string         `json:"mentor,omitempty"`
+	Fallback  string         `json:"fallback,omitempty"`
+	Test      string         `json:"test,omitempty"`
+	Model     string         `json:"model"`
+	Profile   HarnessProfile `json:"profile"`
+	Tools     []string       `json:"tools"`
+	Budget    *HarnessBudget `json:"budget"`
+	Role      string         `json:"role"`
 }
 
 // Lets the native decoder read exact integers after checking supplied budget amounts and observations are numbers.
@@ -694,7 +695,7 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
 			Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
-			Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
+			PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
 			Budget: spec.Budget, Instructions: instructions,
 		}, Role: spec.Role})
 	}

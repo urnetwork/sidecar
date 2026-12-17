@@ -75,7 +75,7 @@ func TestHarnessCompactionThresholds(t *testing.T) {
 				Summary string `json:"summary"`
 			}{}
 			event.Decode("result", &result)
-			compacted = reason == HarnessCompactionThreshold && result.Summary == "the summary of what came before"
+			compacted = reason == HarnessCompactionThreshold && strings.HasPrefix(result.Summary, "the summary of what came before\n\nThe person's words\n[result_read id ") && strings.Contains(result.Summary, "]\n"+strings.Repeat("a", 200))
 		}
 	}
 	if !compacted {
@@ -147,7 +147,7 @@ func TestHarnessManualCompactionAfterContinue(t *testing.T) {
 	end := events[len(events)-1]
 	var reason string
 	var result HarnessCompactionResult
-	if !end.Decode("reason", &reason) || reason != HarnessCompactionManual || !end.Decode("result", &result) || result.Summary != summary {
+	if !end.Decode("reason", &reason) || reason != HarnessCompactionManual || !end.Decode("result", &result) || result.Summary != summary+"\n\nThe person's words\n"+continuedPrompt {
 		t.Fatal("manual compaction did not report the summary of the continued run")
 	}
 	// With no old messages retained, the journal entry names itself as the
@@ -178,7 +178,7 @@ func TestHarnessManualCompactionAfterContinue(t *testing.T) {
 	}{
 		// each prompt opens with its situation note (harness_situation_prompt.go)
 		{label: "summary call", call: requests[2], texts: []string{"situation", firstPrompt, firstAnswer, "situation", continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
-		{label: "after compaction", call: requests[3], texts: []string{"Summary of the conversation so far:\n" + summary, "situation", nextPrompt}},
+		{label: "after compaction", call: requests[3], texts: []string{"Summary of the conversation so far:\n" + summary + "\n\nThe person's words\n" + continuedPrompt, "situation", nextPrompt}},
 	} {
 		messages := expectation.call.Messages
 		if len(messages) != len(expectation.texts)+1 || messages[0].Role != InferRoleSystem {
@@ -263,7 +263,7 @@ func TestHarnessManualCompactionKeepsNoMessages(t *testing.T) {
 			t.Fatalf("manual compaction (tool=%t): missing first kept journal entry", withTool)
 		}
 		summary, firstKept, _, ok := node.Entry.Compaction()
-		if !ok || summary != "summary" || firstKept != node.Entry.Id() {
+		if !ok || summary != "summary\n\nThe person's words\nquestion" || firstKept != node.Entry.Id() {
 			t.Fatalf("manual compaction (tool=%t): first kept entry is not the new summary", withTool)
 		}
 		requests := router.made()

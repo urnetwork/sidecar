@@ -55,19 +55,31 @@ const (
 // takes the strength's defaults. A comparable value binds every option to the
 // verified pin without mutable maps or pointers shared by catalog copies.
 type InferAmplifiers struct {
-	EditFormat        string `json:"edit_format,omitempty"`
-	WorkingBudget     int64  `json:"working_budget,omitempty"`
-	Compaction        string `json:"compaction,omitempty"`
-	MeterShare        bool   `json:"meter_share,omitempty"`
-	TimingHint        bool   `json:"timing_hint,omitempty"`
-	ParallelAttempts  int    `json:"parallel_attempts,omitempty"`
-	SuggestedMentor   string `json:"suggested_mentor,omitempty"`
-	MentorGainPoints  int    `json:"mentor_gain_points,omitempty"`
-	MentorCostNanoUsd uint64 `json:"mentor_cost_nano_usd,omitempty"`
+	TeacherPack        HarnessTeacherPack `json:"teacher_pack,omitzero"`
+	TunedPrompt        string             `json:"tuned_prompt,omitempty"`
+	InjectionExecuted  uint64             `json:"injection_executed,omitempty"`
+	InjectionIgnored   uint64             `json:"injection_ignored,omitempty"`
+	InjectionRefused   uint64             `json:"injection_refused,omitempty"`
+	InjectionIncapable uint64             `json:"injection_incapable,omitempty"`
+	EditFormat         string             `json:"edit_format,omitempty"`
+	WorkingBudget      int64              `json:"working_budget,omitempty"`
+	Compaction         string             `json:"compaction,omitempty"`
+	MeterShare         bool               `json:"meter_share,omitempty"`
+	TimingHint         bool               `json:"timing_hint,omitempty"`
+	ParallelAttempts   int                `json:"parallel_attempts,omitempty"`
+	SuggestedMentor    string             `json:"suggested_mentor,omitempty"`
+	MentorGainPoints   int                `json:"mentor_gain_points,omitempty"`
+	MentorCostNanoUsd  uint64             `json:"mentor_cost_nano_usd,omitempty"`
 }
 
 // A measured setting cannot silently fall through to a different policy.
 func (self InferAmplifiers) valid(window int64, efforts []InferEffort) bool {
+	if pack := self.TeacherPack.content(); pack != nil && !slices.Contains(efforts, pack.Effort) {
+		return false
+	}
+	if len(self.TunedPrompt) > DefaultInferSettings().TeacherByteCount {
+		return false
+	}
 	switch self.EditFormat {
 	case "", "edit", "apply_patch", "write":
 	default:

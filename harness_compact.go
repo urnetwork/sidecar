@@ -204,6 +204,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
+	summary += self.boundedIntentSections(threshold)
 	firstKept := ""
 	if branchable {
 		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)

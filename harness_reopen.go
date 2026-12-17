@@ -568,6 +568,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
+	for _, node := range originals {
+		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {
+			agent.rememberPerson(node.Entry)
+		}
+	}
 	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
 		workspace.Remove()
 		lifeCancel()

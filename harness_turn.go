@@ -87,7 +87,13 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(newMessages, self.aborted())
 		return
 	}
+	plan := self.spec.PlanFirst || self.planning.required
+	if body, ok := strings.CutPrefix(input.text, "/plan "); ok {
+		plan = true
+		input.text = body
+	}
 	message := self.userMessage(input)
+	harnessStampPerson(message, input.origin)
 	message.object.set(harnessQuestionStartsPrompt, true)
 	// text from an origin that is not trusted tainted the run before it started, and the model reads it fenced
 	untrusted, sender := !input.origin.Trusted(), ""
@@ -95,18 +101,34 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		sender = input.origin.SenderLabel()
 	}
 	// the situation note opens the prompt, before the person's words (harness_situation_prompt.go)
+	if err := self.teaching(ctx, &newMessages); err != nil {
+		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
+	if err := self.recallMemory(ctx, input.origin, message.Text(), &newMessages); err != nil {
+		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
 	self.deliverSituationNote(ctx, message, untrusted, sender, &newMessages)
 	entry, err := self.journalMessage(ctx, message, untrusted, sender)
 	if err != nil {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
+	self.rememberPerson(entry)
+	self.memory.task, _ = harnessPersonMessageOf(entry)
 	self.startQuestionPrompt(ctx, entry)
 	self.startMeter(entry.Timestamp())
 	self.startAmplifier()
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
 	newMessages = append(newMessages, message)
+	if plan {
+		if err := self.beginPlan(ctx, &newMessages); err != nil {
+			self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	self.settle(newMessages, self.turns(ctx, &newMessages, nil))
 }
 
@@ -178,6 +200,9 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		outcome.status = "none"
 	}
 	ended.SetField("check", outcome.status)
+	if end.stopReason == HarnessStopEnded && len(self.memory.saved) > 0 {
+		ended.SetField("remembered", self.memory.saved)
+	}
 	if outcome.detail != "" {
 		ended.SetField("checkDetail", outcome.detail)
 	}
@@ -218,6 +243,7 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
 		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
 		if startsPrompt {
 			message.object.set(harnessQuestionStartsPrompt, true)
@@ -228,13 +254,18 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		}
 		if startsPrompt {
 			// a follow-up opens a new prompt, so its situation note comes first (harness_situation_prompt.go)
+			if err := self.recallMemory(ctx, item.origin, message.Text(), newMessages); err != nil {
+				return err
+			}
 			self.deliverSituationNote(ctx, message, untrusted, sender, newMessages)
 		}
 		entry, err := self.journalMessage(ctx, message, untrusted, sender)
 		if err != nil {
 			return err
 		}
+		self.rememberPerson(entry)
 		if startsPrompt {
+			self.memory.task, _ = harnessPersonMessageOf(entry)
 			self.startQuestionPrompt(ctx, entry)
 			self.startAmplifier()
 		}
@@ -364,6 +395,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			if 0 < len(toolCalls) {
 				self.recordOutcomes(message, results)
+				if err := self.teacherHint(ctx, results, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				if end := self.checkLoop(ctx, message, results, newMessages); end != nil {
 					return end
 				}
@@ -371,6 +405,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.amplifier.continuations++
 				if err := self.steerAmplifier(ctx, nil, "Your answer was cut at the output token limit. Continue exactly where you stopped.", newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+				hasMoreToolCalls = true
+			}
+			if self.planning.required {
+				if end := self.reviewPlan(ctx, !hasMoreToolCalls, newMessages); end != nil {
+					return end
 				}
 				hasMoreToolCalls = true
 			}
@@ -384,6 +424,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				retry, end := self.verifyAnswer(ctx, message, newMessages)
 				if end != nil {
 					return end
+				}
+				if !retry {
+					self.finishMemory(ctx)
 				}
 				hasMoreToolCalls = retry
 			}
@@ -789,6 +832,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	}
 	self.amplifier.turn = self.turnPoint()
 	self.amplifier.policy = resolution.Entry.Amplifiers
+	self.amplifier.effort = resolution.Effort
 	entry, err := self.journalMessage(journalCtx, message, false, "")
 	if err != nil {
 		if hasTools {

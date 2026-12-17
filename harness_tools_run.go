@@ -139,6 +139,9 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		Workspace: self.workspace,
 	})
 	strong := !self.weakHarness()
+	call.planFirst = self.planning.required
+	call.guidance = &self.guidance
+	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.approvalWait = func(waiting bool) {
@@ -311,6 +314,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			result := results[i]
+			if self.planning.required && toolCall.Name == AgentToolWorkItems && result == nil {
+				result = &harnessCallResult{toolCall: toolCall, isError: true, text: errHarnessPlanning.Error(), keep: true}
+			}
 			if work, ok := tool.(*harnessWorkTool); ok && result == nil {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {

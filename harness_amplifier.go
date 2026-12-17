@@ -38,6 +38,7 @@ type harnessRepeatedCall struct {
 
 // The state of one prompt, retained across foreground pauses.
 type harnessAmplifier struct {
+	effort        InferEffort
 	policy        InferAmplifiers
 	start         *harnessTurnPoint
 	turn          *harnessTurnPoint

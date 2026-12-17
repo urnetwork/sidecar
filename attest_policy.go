@@ -672,6 +672,9 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
 	}
+	if target == reflect.TypeFor[HarnessTeacherPack]() {
+		target = reflect.TypeFor[HarnessTeacherContent]()
+	}
 	if target == reflect.TypeFor[HarnessSwitch]() {
 		target = reflect.TypeFor[bool]()
 	}

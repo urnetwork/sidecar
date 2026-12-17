@@ -38,6 +38,8 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// Restricts a prompt to reads until the person accepts the plan.
+	PlanFirst bool
 	// Registered at start (§20.5); empty takes the harness config's default.
 	Name string
 	// A canonical name (§6.3), or an alias.
@@ -187,10 +189,16 @@ type harnessAgent struct {
 	workPlanReminder agentWorkPlanReminder
 	// Owned by the active prompt, including while it is parked.
 	amplifier harnessAmplifier
+	guidance  harnessRepositoryGuidance
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
-	mentor          harnessMentor
+	// Authenticated person messages, protected by stateLock.
+	memory         harnessMemoryPrompt
+	planning       harnessPlanning
+	personMessages []harnessPersonMessage
+	personBytes    int
+	mentor         harnessMentor
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.

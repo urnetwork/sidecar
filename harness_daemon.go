@@ -84,7 +84,8 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Network string `json:"network,omitempty"`
+	PlanFirst bool   `json:"plan_first,omitempty"`
+	Network   string `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
@@ -405,6 +406,21 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	return []*DaemonMethod{
 		{
+			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessMemoryParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Edit == nil {
+					return call.Sidecar.HarnessMemory(ctx)
+				}
+				return call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+			},
+		}, {
 			Name: HarnessDaemonMethodMentor, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				if !person(ctx, call) || call.Sidecar == nil {
@@ -449,7 +465,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -487,7 +503,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+					PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err
 				}

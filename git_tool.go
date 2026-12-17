@@ -37,6 +37,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -417,5 +418,29 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}, nil
+	trust := HarnessToolTrusted
+	if result.ExitCode == 0 && call.guidance != nil && call.guidanceBytes > 0 && call.guidance.first("git:"+worktree) {
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+			info, err := fileSystem.Lstat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil || !info.Mode().IsRegular() {
+				break
+			}
+			data, err := gitReadFile(fileSystem, name, call.guidanceBytes)
+			if err != nil || !utf8.Valid(data) {
+				break
+			}
+			// A local worktree alone cannot prove the provenance of
+			// every version. Keep its instructions inside the fence.
+			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
+			}
+			trust = HarnessToolUntrusted
+			text += "\n" + name + "\n" + string(data)
+			break
+		}
+	}
+	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
 }

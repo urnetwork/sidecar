@@ -41,7 +41,7 @@ const HarnessToolResultRead = "result_read"
 const harnessResultCapMember = "resultCap"
 
 // The model's instructions for result_read, fixed by the build.
-const harnessResultReadDescription = "Reads back a tool result of this run that was too long to show whole, by the id its notice " +
+const harnessResultReadDescription = "Returns text from this run’s tool result or a message the person wrote, by the id its notice " +
 	"names: from a line (1 is the first, the default) and up to lines lines (as many as fit, the default). The text keeps " +
 	"the trust of the result it reads."
 
@@ -342,6 +342,9 @@ func (self *harnessAgent) recordedResult(id string) (string, bool, error) {
 	node := path[len(path)-1]
 	if node == nil || node.Entry == nil || node.Entry.Id() != id || node.RunId != self.run.Id() || node.AgentId != self.id {
 		return "", false, errHarnessResultReadUnknown
+	}
+	if source, ok := harnessPersonMessageOf(node.Entry); ok && !node.Untrusted && !node.untrustedAccounting {
+		return source.text, false, nil
 	}
 	message := node.Entry.Message()
 	if message == nil || message.Role() != HarnessPiRoleToolResult || (node.Tool != nil && node.Tool.KeepFalse) {
