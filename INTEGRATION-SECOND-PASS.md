@@ -655,22 +655,22 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [DEC-1](DESIGN-SECOND-PASS.md#dec-1) | Starting over retains one network until enrollment commits | **P0** | second pass, on M8 | stack (fake devices and stores) |
-| [DEC-2](DESIGN-SECOND-PASS.md#dec-2) | Account sign-out keeps the device admitted | **P0** | second pass, on M8 | stack (fake devices and repo) |
-| [DEC-3](DESIGN-SECOND-PASS.md#dec-3) | Teams alone invite and the settings screen agrees with billing | P1 | second pass, on M8 | stack (billing fixtures) |
-| [DEC-4](DESIGN-SECOND-PASS.md#dec-4) | The mailbox keeps private settings and sends only a confirmed unsubscribe | **P0** | second pass, on M9 | stack (signed mail and fake exit) |
-| [DEC-5](DESIGN-SECOND-PASS.md#dec-5) | A repo URL grants nothing and the direct-admission set cannot delegate | **P0** | second pass, on M13a | stack (git and ACL fixtures) |
-| [DEC-6](DESIGN-SECOND-PASS.md#dec-6) | The session lease identifies the current holder | **P0** | second pass, on M14 | stack (lease clock) |
-| [DEC-7](DESIGN-SECOND-PASS.md#dec-7) | Support asks again for version two and separately for record erasure | **P0** | second pass, on M13b | stack (test signer and fake support) |
-| [DEC-8](DESIGN-SECOND-PASS.md#dec-8) | Design fixtures cannot enable an unverified harness | P1 | second pass, on M3 | stack (hook fixtures) |
-| [DEC-9](DESIGN-SECOND-PASS.md#dec-9) | The Cathedral disclosure precedes any login copy | **P0** | second pass, on M14 | stack (fake rooms and indexer) |
-| [DEC-10](DESIGN-SECOND-PASS.md#dec-10) | Plan sign-in and calls obey policy on every device | **P0** | second pass, on M12a | stack (fake issuers and browser) |
-| [DEC-11](DESIGN-SECOND-PASS.md#dec-11) | An exit follows the selected device route and is recorded | P1 | second pass, on M12a | stack (fake router and relay) |
-| [DEC-12](DESIGN-SECOND-PASS.md#dec-12) | A gateway grant stays on its device and hidden reasoning stays with its provider | **P0** | second pass, on M12a | stack (scripted providers) |
-| [DEC-13](DESIGN-SECOND-PASS.md#dec-13) | The payment stop survives restart and two operators clear one incident | **P0** | second pass, on M12a | stack (simulated chain and signer) |
-| [DEC-14](DESIGN-SECOND-PASS.md#dec-14) | Load hints, release refusals and transport signing stay bounded | **P0** | second pass, on M12b | stack (test policies and sampler) |
-| [DEC-15](DESIGN-SECOND-PASS.md#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
-| [DEC-16](DESIGN-SECOND-PASS.md#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |
+| [DEC-1](INTEGRATION.md#dec-1) | Starting over retains one network until enrollment commits | **P0** | second pass, on M8 | stack (fake devices and stores) |
+| [DEC-2](INTEGRATION.md#dec-2) | Account sign-out keeps the device admitted | **P0** | second pass, on M8 | stack (fake devices and repo) |
+| [DEC-3](INTEGRATION.md#dec-3) | Teams alone invite and the settings screen agrees with billing | P1 | second pass, on M8 | stack (billing fixtures) |
+| [DEC-4](INTEGRATION.md#dec-4) | The mailbox keeps private settings and sends only a confirmed unsubscribe | **P0** | second pass, on M9 | stack (signed mail and fake exit) |
+| [DEC-5](INTEGRATION.md#dec-5) | A repo URL grants nothing and the direct-admission set cannot delegate | **P0** | second pass, on M13a | stack (git and ACL fixtures) |
+| [DEC-6](INTEGRATION.md#dec-6) | The session lease identifies the current holder | **P0** | second pass, on M14 | stack (lease clock) |
+| [DEC-7](INTEGRATION.md#dec-7) | Support asks again for version two and separately for record erasure | **P0** | second pass, on M13b | stack (test signer and fake support) |
+| [DEC-8](INTEGRATION.md#dec-8) | Design fixtures cannot enable an unverified harness | P1 | second pass, on M3 | stack (hook fixtures) |
+| [DEC-9](INTEGRATION.md#dec-9) | The Cathedral disclosure precedes any login copy | **P0** | second pass, on M14 | stack (fake rooms and indexer) |
+| [DEC-10](INTEGRATION.md#dec-10) | Plan sign-in and calls obey policy on every device | **P0** | second pass, on M12a | stack (fake issuers and browser) |
+| [DEC-11](INTEGRATION.md#dec-11) | An exit follows the selected device route and is recorded | P1 | second pass, on M12a | stack (fake router and relay) |
+| [DEC-12](INTEGRATION.md#dec-12) | A gateway grant stays on its device and hidden reasoning stays with its provider | **P0** | second pass, on M12a | stack (scripted providers) |
+| [DEC-13](INTEGRATION.md#dec-13) | The payment stop survives restart and two operators clear one incident | **P0** | second pass, on M12a | stack (simulated chain and signer) |
+| [DEC-14](INTEGRATION.md#dec-14) | Load hints, release refusals and transport signing stay bounded | **P0** | second pass, on M12b | stack (test policies and sampler) |
+| [DEC-15](INTEGRATION.md#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
+| [DEC-16](INTEGRATION.md#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |
 
 ### Entry 27. Peer identity, TLS sign-in and sharing programs
 
