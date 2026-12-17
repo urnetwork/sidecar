@@ -74,7 +74,8 @@ site, skill, sn, tests, userwireguard, version, warp, windows and xops. It also 
 `warp.json`. Go modules refer to each other through relative `replace` lines, which is why tracks keep the same layout
 (next section).
 
-Each repo has a local branch `sidecar`: that is the product of this run. `origin/main` is the upstream line. The owner
+Each repo the run changes has a local branch `sidecar`: that is the product of this run. Four repos have no
+`sidecar` branch and stay on `main`, read-only: extension, quic-go, release and version. `origin/main` is the upstream line. The owner
 had `origin/main` merged into `sidecar` on 2026-12-16 (QD-1894; section 3.3).
 
 ### 2.2 Tracks
@@ -425,7 +426,9 @@ Do these in order. Use a terminal on this Mac, in a Claude Code session started 
    cd ROOT; for r in */; do r=${r%/}; [ "$r" = vault ] && continue; [ -e "$r/.git" ] || continue; b=$(git -C $r rev-parse --abbrev-ref HEAD); s=$(git -C $r status --porcelain | head -3); [ "$b" != sidecar ] || [ -n "$s" ] && echo "$r: $b $s"; done
    ```
 
-   It should print nothing. A repo on another branch: `git -C ROOT/<repo> switch sidecar` (if it has no local changes).
+   It should print only `extension: main`, `quic-go: main`, `release: main` and `version: main`: those four have no
+   `sidecar` branch and stay on `main`, read-only. Any other repo on another branch:
+   `git -C ROOT/<repo> switch sidecar` (if it has no local changes).
    Changes in a ROOT checkout that are not yours: don't delete them. Find whose they are in RUNS.md, or ask the owner.
 5. **Progress.** Run `ROOT/.stack/scratch/lanes/fm1/board-progress`. The owner often asks "Overall progress?": answer
    with its first line (done of total, landed, verified, remaining).
