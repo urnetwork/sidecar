@@ -12,9 +12,13 @@
 //	         not woken (§7.9's unpairing ends remote mail at once)
 //	polls    NotePoll marks each paired device's remote mail call as it arrives. A device that called within
 //	         PollQuietInterval has its view open and is not woken, and a call that arrived after the newest mail it
-//	         waits for read that mail, so the wake is dropped. The receiver's route, mail_remote_server.go, comes
-//	         with storage-mail-remote and calls MailClient.notePairedMailPoll for each call; until it does, nothing
-//	         marks a call, and a paired device whose view is open is woken as a closed one is
+//	         waits for read that mail, so the wake is dropped. The receiver's route, mail_remote_server.go, calls
+//	         MailClient.notePairedMailPoll for each call that passed its peer, judge and receiver checks, before
+//	         serving it, so a refused call marks nothing
+//	woken    the paired device's side (MailClient.WakeRemote): the app's push handler, for a wake of the evs class,
+//	         has the core ask the receiver for changes once, as its mail view's poll does, dropping the remote cache's
+//	         views where the revision moved; the sdk's SidecarMailInbox.Wake then reads the inbox's state, from which
+//	         the app composes its own notification
 //	interval a device is woken at most once an Interval: the first new mail after it wakes the device at once, and
 //	         mail within it is folded into one wake at its end
 //	hint     an EVS_HEAD_CHANGED hint on the member's mailbox topic, evs:<mailbox repo>, as the owner decided on
@@ -452,20 +456,39 @@ func (self *MailClient) notePairedMail() {
 	wake.MailFiled(mailboxId)
 }
 
-// A paired device's remote mail call arrived: what the receiver's route (mail_remote_server.go, storage-mail-remote)
-// calls for each call that passed its judge, before serving it. Nothing calls it until that route lands here.
+// A paired device's remote mail call arrived: what the receiver's route (mail_remote_server.go) calls for each call
+// that passed its checks, before serving it.
 func (self *MailClient) notePairedMailPoll(sidecarId Id) {
 	if wake := self.pairedMailWake(); wake != nil {
 		wake.NotePoll(sidecarId)
 	}
 }
 
-// The client's paired wake, made at first use over its Sidecar's island and closed with the client; nil for a client
-// a host binds itself, and once closed.
-func (self *MailClient) pairedMailWake() *MailRemoteWake {
-	if self.sidecar == nil {
-		return nil
+// What a paired device's wake found (MailClient.WakeRemote).
+type MailRemoteWakeRead struct {
+	// The mail is on a receiver this device is paired with, which answered: false with a local place, which asks
+	// nothing.
+	Remote bool
+	// The receiver's mailbox moved since this client last asked, the remote cache's views dropped, so the next reads
+	// are fresh; false at a client's first ask, which has nothing to compare, as after the app's process restarted.
+	Moved bool
+}
+
+// The paired device's side of the receiver's wake (the file header's woken row): asks the receiver for changes once,
+// as the mail view's poll does every MailRemoteSettings.PollInterval, within ctx and the remote CallTimeout. A local
+// place asks nothing and reads Remote false. An unpaired place answers *MailOnReceiverError, and a receiver away
+// *EvsHolderOfflineError naming it, so the app composes nothing from a cache it could not refresh.
+func (self *MailClient) WakeRemote(ctx context.Context) (*MailRemoteWakeRead, error) {
+	_, moved, remote, err := self.askRemoteChanges(ctx)
+	if err != nil {
+		return nil, err
 	}
+	return &MailRemoteWakeRead{Remote: remote, Moved: moved}, nil
+}
+
+// The client's paired wake, made at first use over its Sidecar's island and closed with the client; nil for a client
+// a host binds itself, which makes none (a test sets its own in pairedWake), and once closed.
+func (self *MailClient) pairedMailWake() *MailRemoteWake {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed {
@@ -473,6 +496,9 @@ func (self *MailClient) pairedMailWake() *MailRemoteWake {
 	}
 	if wake, ok := self.pairedWake.(*MailRemoteWake); ok {
 		return wake
+	}
+	if self.sidecar == nil {
+		return nil
 	}
 	// it ends with the Sidecar, as the island's StorageWake does
 	ctx := self.sidecar.ctx

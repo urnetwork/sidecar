@@ -16,7 +16,8 @@
 //	        mailbox
 //	poll    WatchRemoteChanges asks the receiver's changes every MailRemoteSettings.PollInterval while the mail view
 //	        is open, and once at each foreground (mail_host.go), dropping the cache's views when its revision moves.
-//	        Nothing wakes a closed app for the receiver's mail here (storage-mail-paired-wake builds that)
+//	        A closed app is woken for the receiver's mail by the receiver's paired wake, and asks once on it
+//	        (WakeRemote, mail_remote_wake.go)
 //
 // Nothing here logs an address, a subject or the receiver (I-13).
 
@@ -552,17 +553,32 @@ func (self *MailClient) WatchRemoteChanges(ctx context.Context, wake func()) {
 // One ask of the receiver's changes: its revision, the cache's views dropped where it moved since the last ask. False
 // with a local place or the receiver away.
 func (self *MailClient) pollRemoteChanges(ctx context.Context) (uint64, bool) {
-	remote, err := self.remoteFor(ctx)
-	if err != nil || remote == nil {
+	revision, _, remote, err := self.askRemoteChanges(ctx)
+	if err != nil || !remote {
 		return 0, false
 	}
-	revision, err := remote.changes(ctx)
+	return revision, true
+}
+
+// One ask of the receiver's changes, which the poll and the paired wake (MailClient.WakeRemote) share: its revision,
+// and whether it moved since the client's last ask, the cache's views then dropped; a client's first ask has nothing
+// to compare and reads unmoved. remote false, nothing asked, with a local place; the place's or the call's error,
+// *MailOnReceiverError or *EvsHolderOfflineError among them, as remoteFor and the call answer it.
+func (self *MailClient) askRemoteChanges(ctx context.Context) (revision uint64, moved bool, remote bool, err error) {
+	call, err := self.remoteFor(ctx)
 	if err != nil {
-		return 0, false
+		return 0, false, false, err
+	}
+	if call == nil {
+		return 0, false, false, nil
+	}
+	revision, err = call.changes(ctx)
+	if err != nil {
+		return 0, false, true, err
 	}
 	state := self.remoteState()
 	state.stateLock.Lock()
-	moved := state.revisionSeen && state.revision != revision
+	moved = state.revisionSeen && state.revision != revision
 	state.revision, state.revisionSeen = revision, true
 	state.stateLock.Unlock()
 	if moved {
@@ -570,5 +586,5 @@ func (self *MailClient) pollRemoteChanges(ctx context.Context) (uint64, bool) {
 			cache.DropViews()
 		}
 	}
-	return revision, true
+	return revision, moved, true, nil
 }

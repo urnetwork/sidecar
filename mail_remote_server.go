@@ -19,6 +19,9 @@
 //	         through this device's own Send, untainted since its approval stays with the paired device (an internet
 //	         recipient answers internet_send until storage-mail-remote-send); each written into this island
 //	reply    mail_remote_wire.go's frame, a read's text as its body
+//	wake     a call that passes every check is marked for the paired wake before it is served (notePairedMailPoll,
+//	         mail_remote_wake.go): that device's view is open and the call reads what was filed before it, so the
+//	         receiver does not wake its closed app for that mail
 //	apps     the apps' calls (D-SDK-41; STORAGE-814.md T63): the burners, made under the effect key the paired device's
 //	         gate reserved (its approval its own, as an alias's is) and written into this island's mailcfg and this
 //	         member's vault; the vault and its Used at, read and written only for a paired device that is itself a
@@ -86,6 +89,9 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 			writeMailRemoteError(w, http.StatusRequestEntityTooLarge, mailRemoteCodeInvalid)
 			return
 		}
+		// the peer's view is open, and this call reads what was filed before it, so the paired wake holds off
+		// (mail_remote_wake.go); only a call that passed every check above marks it
+		self.notePairedMailPoll(peer.SidecarId)
 		payload, replyBody, err := self.serveRemote(ctx, call, body)
 		if err != nil {
 			status, code := mailRemoteServerErrorCode(err)
