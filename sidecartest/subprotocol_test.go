@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	connectprotocol "github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar"
@@ -25,10 +26,13 @@ import (
 const testSubprotocolCallType = protocol.MessageType(0x8031)
 
 // Two admitted sidecars of the Net's default network, b answering testSubprotocolCallType with its
-// request's body, each run counted.
+// request's body, each run counted. The network answers Pro's tier, whose Hello refuses a peer the state does not
+// admit: every device learns its tier at its first generation (QD-1887), and on Community it turns D-PROTO-25's
+// restricted sessions on, which rpc_restricted's tests hold.
 func newTestSubprotocolPair(t *testing.T) (*Net, *SubprotocolSidecar, *SubprotocolSidecar, *FakeAuthority, chan []byte) {
 	t.Helper()
 	net := newTestNet(t)
+	net.Fakes().Quota.SetLimits(connect.Id(net.DefaultNetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 	sidecars, authority, err := net.AddSubprotocolSidecars("laptop", "desktop")
 	if err != nil {
 		t.Fatal(err)

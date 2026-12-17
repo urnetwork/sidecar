@@ -147,6 +147,14 @@ type InferRequest struct {
 	billingAgentId *Id
 	// The rendered Harness skill sections' byte counts, excluding the cache salt and instructions.
 	harnessSkillSectionByteCounts []int
+	// Where the call's prefix is warm (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8): nil for a call that shares no
+	// prefix with another, which the router places as it would any.
+	affinity *InferAffinity
+	// The tools of Tools the model may call, in Tools' order, where the request lists more than the caller may call: a
+	// child's head carrying its parent's whole list on Messages and Responses (entry 25 §50.4 rule 9, D-CACHE-5). nil
+	// where every tool listed may be called. Responses' form sends it as allowed_tools; on every form the Harness's own
+	// tool gate refuses a call outside it (harness_cache_affinity.go).
+	allowedTools []string
 }
 
 // The agent whose balance lines and charges a call uses. Callers outside a
@@ -156,6 +164,70 @@ func (self *InferRequest) agentForBilling() *Id {
 		return self.billingAgentId
 	}
 	return self.AgentId
+}
+
+// Where a request's prefix is warm, nil for nowhere in particular.
+func (self *InferRequest) cacheAffinity() *InferAffinity {
+	return self.affinity
+}
+
+// The tools the request's model may call where it lists more, nil where it may call every one listed.
+func (self *InferRequest) callableTools() []string {
+	return self.allowedTools
+}
+
+// The calls that share one prefix (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8 to D-CACHE-10): the router keeps
+// the calls of one affinity on one model where their prefix is warm, the TEE path on the instance the first of them
+// took (D-CACHE-20), and derives the provider's routing key from its run (D-CACHE-9). Calls name one affinity when
+// they share a head and a conversation:
+//
+//	an agent's calls        every turn, each retry within §6.4's tries, a retry the failure choice takes, and each
+//	                        compaction's summary call, which is a fork of the agent's own request (D-CACHE-22)
+//	a launched child's      its root run's affinity, so a child on its parent's model reads the head its parent wrote,
+//	                        and a child on another model shares with its siblings there (the router keys by model too)
+//	a continuation's        the continued run's, whose salt and context it takes over
+//	a mentor's consults     the run's root and the mentor's own conversation, one instance for each mentor in a run
+//	                        (§50.12, D-CACHE-17); §31.10's mentor is not built yet, so no call names one
+//
+// The affinity is a placement hint and never an isolation: the cache salt is the isolation (D-ATTEST-4).
+type InferAffinity struct {
+	// The root run whose calls share the head: the run itself for a run with no parent.
+	RunId Id
+	// The conversation within the root run: empty for the agents' own, a mentor's name for its consults.
+	Conversation string
+}
+
+// The wire form a model's route speaks, which decides what a provider's cache keys on (DESIGN-SECOND-PASS.md entry
+// 25 §50.4 rule 9, §50.10).
+type InferApiForm string
+
+const (
+	// OpenAI's Chat Completions, which every route of this build speaks, and a local engine's chat template: an
+	// automatic block cache, where the tools follow the system text and a prefix is served up to its first change.
+	InferApiChatCompletions InferApiForm = "chat_completions"
+	// OpenAI's Responses: the tools come before the input, and allowed_tools narrows what may be called in-band.
+	InferApiResponses InferApiForm = "responses"
+	// Anthropic's Messages: the tools come first, and the cache keeps entries only at markers.
+	InferApiMessages InferApiForm = "messages"
+)
+
+// The form entry's route speaks: Chat Completions on every route this build has, local engines', the TEE path's and
+// the direct path's sellers alike. Entry 20's frontier routes bring Messages and Responses (cache-markers-forms
+// writes their bodies); until a route speaks one, no catalog entry reads as it.
+func inferApiFormOf(entry *InferCatalogEntry) InferApiForm {
+	return InferApiChatCompletions
+}
+
+// Whether form keeps a prefix only where every tool before it is the same, so a child that shares its parent's head
+// lists its parent's whole tool list (entry 25 §50.4 rule 9).
+func (self InferApiForm) toolsLeadThePrefix() bool {
+	return self == InferApiMessages || self == InferApiResponses
+}
+
+// Whether form changes a setting the prefix counts in-band, Messages' mid-conversation system message or Responses'
+// configuration_update item, so the change breaks no prefix (entry 25 §50.4 rule 2, D-CACHE-27).
+func (self InferApiForm) changesSettingsInBand() bool {
+	return self == InferApiMessages || self == InferApiResponses
 }
 
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a
