@@ -18,13 +18,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/picker"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
 type InferModelsFilter struct {
+	// An explicit task requests the picker alongside the ordinary listing.
+	Task string `json:"task,omitempty"`
+	All  bool   `json:"all,omitempty"`
 	// Local models alone.
 	Local bool `json:"local,omitempty"`
 	// Models in a TEE, and local ones: the person's tee_only as a filter.
@@ -102,6 +108,7 @@ type InferModelsSearchEntry struct {
 
 // The person's list of models and, where offered, search endpoints.
 type InferModelsListing struct {
+	Picker  *InferPicker        `json:"picker,omitempty"`
 	Entries []*InferModelsEntry `json:"entries"`
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
 	Recommended string `json:"recommended,omitempty"`
@@ -282,6 +289,20 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	}
 	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
+	if filter != nil && filter.Task != "" {
+		table, err := self.pickerTable()
+		if err != nil {
+			return nil, err
+		}
+		settings, err := self.InferModelsSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		listing.Picker, err = BuildInferPicker(listing, table, picker.Task(filter.Task), filter.All, settings.Picks[filter.Task])
+		if err != nil {
+			return nil, err
+		}
+	}
 	return listing, nil
 }
 
@@ -378,7 +399,8 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
-	Default string `json:"default,omitempty"`
+	Picks   map[string]string `json:"picks,omitempty"`
+	Default string            `json:"default,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
@@ -401,6 +423,7 @@ type InferModelsSettings struct {
 // The settings key holds, with read's verdict where it was read.
 func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *InferModelsSettings {
 	settings := &InferModelsSettings{
+		Picks:      maps.Clone(key.Picks),
 		Default:    key.Default,
 		Allow:      key.Allow,
 		TeeOnly:    key.TeeOnly,
@@ -438,6 +461,9 @@ func (self *InferModelEgressChange) Check() error {
 // A change to the person's models key (§16.4), ur models set's and an app's Models().SetSettings: each set field
 // changes, each nil or empty one stays.
 type InferModelsChange struct {
+	// Empty choice removes one task's pick. Omitted tasks are unchanged.
+	Picks           map[string]string `json:"picks,omitempty"`
+	AcknowledgePair bool              `json:"acknowledge_pair,omitempty"`
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
 	TeeOnly *bool   `json:"tee_only,omitempty"`
@@ -457,12 +483,25 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+	return len(self.Picks) == 0 && self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
 // Applies the change to key; CACL's writer checks the key whole after.
 func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
+	for task, id := range self.Picks {
+		if picker.Task(task).Label() == "" {
+			return ErrModelsKeyInvalid
+		}
+		if id == "" {
+			delete(key.Picks, task)
+			continue
+		}
+		if key.Picks == nil {
+			key.Picks = map[string]string{}
+		}
+		key.Picks[task] = id
+	}
 	if egress := self.Egress; egress != nil {
 		if err := egress.Check(); err != nil {
 			return err
@@ -519,6 +558,9 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChange) (*InferModelsSettings, error) {
 	if change == nil || change.Empty() {
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
+	}
+	if err := self.validateModelPicks(ctx, change); err != nil {
+		return nil, err
 	}
 	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, change.Apply)
 	if err != nil {

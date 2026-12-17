@@ -279,3 +279,29 @@ func detail(tag Tag, worker Model, mentor Model) string {
 	}
 	return line
 }
+
+// Combinations returns the approved ids for one type. A later serving may be
+// listed beside its previous measurement, but a new provider supplies no numbers.
+func (self *Table) Combinations(task Task) []Combination {
+	seen := map[string]bool{}
+	var pairs []Combination
+	add := func(id cellId) {
+		if id.Task != task || id.Combination == self.release.Baseline || seen[id.Combination] {
+			return
+		}
+		if pair, ok := ParseCombination(id.Combination); ok {
+			if pair.Worker == self.release.Baseline || pair.Mentor == self.release.Baseline {
+				return
+			}
+			pairs = append(pairs, pair)
+			seen[id.Combination] = true
+		}
+	}
+	for id := range self.projected {
+		add(id)
+	}
+	for id := range self.measured {
+		add(id)
+	}
+	return pairs
+}

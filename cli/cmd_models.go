@@ -49,11 +49,13 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/picker"
 )
 
 // ur models's forms.
-const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [--network=<net>]\n" +
-	"  ur models show <name> [--network=<net>]\n" +
+const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--task=<type>] [--all] [--json] [--network=<net>]\n" +
+	"  ur models show <name> [--task=<type>] [--json] [--network=<net>]\n" +
+	"  ur models set --task=<type> --pick=<id> [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
@@ -264,9 +266,32 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params.Local = urOptionBool(options, "--local")
 	params.Tee = urOptionBool(options, "--tee")
 	params.Provider, _ = options.String("--provider")
+	params.Task, _ = options.String("--task")
+	params.All = urOptionBool(options, "--all") || urOptionBool(options, "show")
+	if params.All && params.Task == "" {
+		params.Task = string(picker.Chat)
+	}
+	if params.Task != "" && picker.Task(params.Task).Label() == "" {
+		return errors.New("unknown model task type")
+	}
 	listing := &sidecar.InferModelsListing{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, params, false, listing); err != nil {
 		return err
+	}
+	if listing.Picker != nil && params.Task != "" {
+		id := ""
+		if urOptionBool(options, "show") {
+			id, _ = options.String("<name>")
+			if listing.Picker.Entry(id) == nil {
+				for _, entry := range listing.Entries {
+					if entry.Alias == id || slices.Contains(entry.Names, id) {
+						id = entry.Name
+						break
+					}
+				}
+			}
+		}
+		return printUrPicker(cli, listing.Picker, id, jsonOut)
 	}
 	if urOptionBool(options, "show") {
 		name, _ := options.String("<name>")
@@ -382,6 +407,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			parts = append(parts, "recommended here")
 		}
 		lines = append(lines, strings.Join(parts, "  "))
+		if entry.Kind == sidecar.InferCatalogKindLocal {
+			lines = append(lines, "    Local · free · on this device")
+		}
 		if entry.Signed && entry.HarnessStrength != "" {
 			source := "not yet measured"
 			switch {
@@ -486,6 +514,11 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		defaultModel = "none"
 	}
 	lines = append(lines, "default: "+sidecar.HarnessSanitizeLine(defaultModel))
+	for _, task := range picker.Tasks() {
+		if id := settings.Picks[string(task)]; id != "" {
+			lines = append(lines, task.Label()+" · "+sidecar.HarnessSanitizeLine(id))
+		}
+	}
 	switch {
 	case settings.Allow == nil:
 		lines = append(lines, "allow: every model")
@@ -586,6 +619,15 @@ func urModelsEgressChoiceLines(choices []sidecar.ModelEgressChoice) []string {
 // The change the set's options ask, refused where it changes nothing or an option does not read.
 func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonModelsSetParams, error) {
 	params := &sidecar.DaemonModelsSetParams{Network: network}
+	task, _ := options.String("--task")
+	id, _ := options.String("--pick")
+	if task != "" || id != "" {
+		pair, ok := picker.ParseCombination(id)
+		if !ok || picker.Task(task).Label() == "" || (task == string(picker.Chat) && pair.Mentor != "") {
+			return nil, errors.New("choose a valid model combination for the task")
+		}
+		params.Picks = map[string]string{task: id}
+	}
 	if value, err := options.String("--default"); err == nil && value != "" {
 		params.Default = &value
 	}
@@ -654,6 +696,9 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		}
 		return "off"
 	}
+	for task, id := range params.Picks {
+		change(picker.Task(task).Label(), now.Picks[task], id)
+	}
 	if params.Default != nil {
 		change("default", now.Default, *params.Default)
 	}
@@ -710,11 +755,27 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 		}
 		params.Network = now.NetworkId.String()
 	}
+	lines := urModelsSetLines(&now.InferModelsSettings, params)
+	for task, id := range params.Picks {
+		listing := &sidecar.InferModelsListing{}
+		request := &sidecar.DaemonModelsListParams{Network: params.Network, InferModelsFilter: sidecar.InferModelsFilter{Task: task, All: true}}
+		if err := callDaemon(ctx, sidecar.DaemonMethodModelsList, request, false, listing); err != nil {
+			return err
+		}
+		if listing.Picker == nil {
+			return sidecar.ErrInferPickRequired
+		}
+		row := listing.Picker.Entry(id)
+		if row == nil || row.Disabled != "" {
+			return sidecar.ErrInferPickRequired
+		}
+		lines = append(lines, urPickerDetail(row)...)
+		params.AcknowledgePair = row.Acknowledge
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	lines := urModelsSetLines(&now.InferModelsSettings, params)
 	if params.Egress != nil {
 		lines = append([]string{"network " + params.Network}, lines...)
 	}

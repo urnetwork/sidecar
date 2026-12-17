@@ -38,6 +38,9 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// The type is chosen by the person or the program, never inferred from a prompt.
+	Task   string
+	picked bool
 	// Restricts a prompt to reads until the person accepts the plan.
 	PlanFirst bool
 	// Keep a single workspace when the bench suggests concurrent attempts.
@@ -313,6 +316,10 @@ func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalo
 // NewAgent, Continue and Launch.
 func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, start *harnessAgentStart) (*harnessAgent, error) {
 	continuation := start.continuation
+	spec, err := self.resolveTask(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
 	}

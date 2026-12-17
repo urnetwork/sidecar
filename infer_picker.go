@@ -1,0 +1,351 @@
+//go:build !ios_extension && !sidecar_http
+
+// The picker applies the host's already enforced catalog and the same
+// release-weighted measurements on every surface. No prompt is an input.
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/urnetwork/sidecar/picker"
+)
+
+// A session must wait for the person's choice before starting a run.
+var ErrInferPickRequired = errors.New("Pick a model to start")
+
+// InferPickerRow is a worker and an optional mentor. Availability, disclosure and
+// effective strength come from the live catalog, never the projections file.
+type InferPickerRow struct {
+	Id          string            `json:"id"`
+	Name        string            `json:"name"`
+	Group       string            `json:"group"`
+	Worker      *InferModelsEntry `json:"worker"`
+	Mentor      *InferModelsEntry `json:"mentor,omitempty"`
+	Role        string            `json:"role,omitempty"`
+	Local       bool              `json:"local"`
+	Free        bool              `json:"free"`
+	Own         bool              `json:"own,omitempty"`
+	Privacy     string            `json:"privacy"`
+	Price       string            `json:"price"`
+	Disabled    string            `json:"disabled,omitempty"`
+	Acknowledge bool              `json:"acknowledge,omitempty"`
+	Tag         picker.Tag        `json:"tag"`
+	Rank        int               `json:"rank,omitempty"`
+	Why         string            `json:"why,omitempty"`
+}
+
+// InferPicker carries the visible list and the recommended ids, in their display order.
+type InferPicker struct {
+	Task            picker.Task       `json:"task"`
+	Title           string            `json:"title"`
+	Baseline        string            `json:"baseline,omitempty"`
+	Pick            string            `json:"pick,omitempty"`
+	Recommendations []string          `json:"recommendations"`
+	Rows            []*InferPickerRow `json:"rows"`
+}
+
+// Entry returns only a row that actually appears under the current filter.
+func (self *InferPicker) Entry(id string) *InferPickerRow {
+	for _, row := range self.Rows {
+		if row.Id == id {
+			return row
+		}
+	}
+	return nil
+}
+
+// Names and prices for one member. A plan is visible only when its own catalog adapter lists it.
+func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, price string) {
+	switch string(entry.Kind) {
+	case "local":
+		return "On this device", "on this device", "Local · free"
+	case "tee":
+		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + string(entry.Label), "per token"
+	case "plan":
+		return "Your plans", entry.Provider + " sees it", "On your " + entry.Provider + " plan"
+	case "direct":
+		return "Providers that see your work", entry.Provider + " sees it", "per token"
+	default:
+		return "In your harnesses", entry.Provider + " sees it", "in your harness"
+	}
+}
+
+// A pair belongs in the weaker member's group.
+func inferPickerGroup(group string) int {
+	switch group {
+	case "On this device":
+		return 0
+	case "In verified hardware":
+		return 1
+	case "Your plans":
+		return 2
+	case "Providers that see your work":
+		return 3
+	default:
+		return 4
+	}
+}
+
+// Compare the rounded-down displayed number first. A more private row wins a tie.
+func inferPickerCompare(a *InferPickerRow, b *InferPickerRow) int {
+	shown := func(row *InferPickerRow) float64 {
+		value, _, _ := strings.Cut(row.Tag.Display, "×")
+		number, _ := strconv.ParseFloat(value, 64)
+		return number
+	}
+	if order := cmp.Compare(shown(b), shown(a)); order != 0 {
+		return order
+	}
+	if order := cmp.Compare(inferPickerGroup(a.Group), inferPickerGroup(b.Group)); order != 0 {
+		return order
+	}
+	if order := cmp.Compare(a.Tag.Worker.NanoUsdPerPass, b.Tag.Worker.NanoUsdPerPass); order != 0 {
+		return order
+	}
+	return cmp.Compare(a.Id, b.Id)
+}
+
+// Construct a row using only identities in the catalog and approved candidate set.
+func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *InferModelsEntry, own string, tag picker.Tag) *InferPickerRow {
+	group, privacy, price := inferPickerMember(worker)
+	local := worker.Kind == InferCatalogKindLocal
+	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
+		Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
+	if mentor != nil {
+		if pair.Role == "review" {
+			row.Name += ", reviewed by " + pair.Mentor
+		} else {
+			row.Name += " with " + pair.Mentor + " as backup"
+		}
+		other, permission, cost := inferPickerMember(mentor)
+		if inferPickerGroup(other) > inferPickerGroup(group) {
+			row.Group = other
+		}
+		if row.Disabled == "" {
+			row.Disabled = mentor.Unavailable
+		}
+		row.Price += " + " + cost
+		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {
+			row.Acknowledge = true
+			if pair.Role == "review" {
+				permission = strings.ReplaceAll(permission, " sees it", " sees what it reviews")
+			}
+			row.Privacy += " · " + permission
+		}
+	}
+	if tag.Disabled {
+		row.Disabled = tag.Status
+	}
+	return row
+}
+
+// BuildInferPicker is shared by native clients and offline fixtures. Unavailable rows never
+// enter recommendations. The host's own model remains listed even when a floor refuses it.
+func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task picker.Task, all bool, selected string) (*InferPicker, error) {
+	if task == "" {
+		task = picker.Chat
+	}
+	if task.Label() == "" || listing == nil {
+		return nil, ErrModelsKeyInvalid
+	}
+	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}}
+	entries := map[string]*InferModelsEntry{}
+	pairs := map[string]picker.Combination{}
+	for _, entry := range listing.Entries {
+		if entry == nil || entry.Name == "" || entry.Kind == InferCatalogKindSearch {
+			continue
+		}
+		entries[entry.Name] = entry
+		for _, alias := range entry.Names {
+			entries[alias] = entry
+		}
+		pairs[entry.Name] = picker.Combination{Worker: entry.Name}
+	}
+	if table != nil {
+		for _, pair := range table.Combinations(task) {
+			pairs[pair.Id()] = pair
+		}
+	}
+	var ranked []*InferPickerRow
+	for id, pair := range pairs {
+		worker, mentor := entries[pair.Worker], entries[pair.Mentor]
+		if worker == nil || (pair.Mentor != "" && mentor == nil) {
+			continue
+		}
+		tag := picker.Tag{Task: task, Combination: id, Status: "No tag yet"}
+		if table != nil {
+			tag = table.Lookup(task, id)
+			view.Baseline = "Tags compare with " + tag.Baseline + " working alone"
+		}
+		row := inferPickerRow(pair, worker, mentor, listing.Recommended, tag)
+		if row.Disabled != "" && !all && !row.Own && id != selected {
+			continue
+		}
+		view.Rows = append(view.Rows, row)
+		if row.Disabled == "" && tag.Recommended && worker.Signed && (mentor == nil || mentor.Signed) {
+			ranked = append(ranked, row)
+		}
+	}
+	slices.SortFunc(ranked, inferPickerCompare)
+	for i, row := range ranked {
+		row.Rank = i + 1
+	}
+	if len(ranked) > 0 {
+		best := ranked[0]
+		best.Why = "Most work for your money and time"
+		if best.Own {
+			best.Why += " · Local · free"
+		}
+		view.Recommendations = append(view.Recommendations, best.Id)
+		var own, tee, plan *InferPickerRow
+		for _, row := range ranked {
+			if row.Own {
+				own = row
+			}
+			if tee == nil && row.Group == "In verified hardware" {
+				tee = row
+			}
+			if plan == nil && row.Group == "Your plans" {
+				plan = row
+			}
+		}
+		if own != nil && own != best {
+			own.Why = fmt.Sprintf("Most private · Local · free · stays on this device · rank %d for %s · Best %s", own.Rank, task.Label(), best.Tag.Display)
+			view.Recommendations = append(view.Recommendations, own.Id)
+		} else if own == nil && tee != nil && tee != best {
+			tee.Why = "Most private · In verified hardware"
+			view.Recommendations = append(view.Recommendations, tee.Id)
+		}
+		if plan != nil && plan != best {
+			plan.Why = "On your plans · " + plan.Price
+			view.Recommendations = append(view.Recommendations, plan.Id)
+		}
+	}
+	slices.SortFunc(view.Rows, func(a, b *InferPickerRow) int {
+		if a.Own != b.Own {
+			if a.Own {
+				return -1
+			}
+			return 1
+		}
+		if order := cmp.Compare(inferPickerGroup(a.Group), inferPickerGroup(b.Group)); order != 0 {
+			return order
+		}
+		return inferPickerCompare(a, b)
+	})
+	return view, nil
+}
+
+// Use the release's table, even when no policy is currently available.
+func (self *Sidecar) pickerTable() (*picker.Table, error) {
+	if gate, err := self.ComputePolicyGate(); err == nil && gate != nil {
+		return gate.store.PickerTable()
+	}
+	manifest, err := InferReleaseManifest(DefaultInferSettings())
+	if err != nil || manifest.ProjectionsSha256 == "" {
+		return nil, err
+	}
+	return manifest.pickerTable(inferProjectionsJson, nil)
+}
+
+// Check a person's picks against current eligibility before changing the authenticated config.
+func (self *Sidecar) validateModelPicks(ctx context.Context, change *InferModelsChange) error {
+	for task, id := range change.Picks {
+		if id == "" {
+			continue
+		}
+		listing, err := self.InferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+		if err != nil {
+			return err
+		}
+		row := listing.Picker.Entry(id)
+		if row == nil || row.Disabled != "" {
+			return ErrInferPickRequired
+		}
+		if row.Acknowledge && !change.AcknowledgePair {
+			return fmt.Errorf("%w: review the mentor's disclosure", ErrModelsKeyInvalid)
+		}
+	}
+	return nil
+}
+
+// Resolve a new member run without examining the prompt. An explicit model,
+// including a program entry, takes precedence. No paid model is chosen by rank.
+func (self *Harness) resolveTask(ctx context.Context, spec *HarnessAgentSpec) (*HarnessAgentSpec, error) {
+	if spec == nil {
+		return nil, ErrHarnessSpecInvalid
+	}
+	task := picker.Task(spec.Task)
+	if task == "" {
+		task = picker.Chat
+	}
+	if task.Label() == "" {
+		return nil, fmt.Errorf("%w: unknown task type", ErrHarnessSpecInvalid)
+	}
+	if spec.Model != "" || spec.Program != nil || spec.Parent != nil {
+		return spec, nil
+	}
+	network, ok := self.network.(*harnessSidecarNetwork)
+	if !ok || network.sidecar == nil {
+		return spec, nil
+	}
+	settings, err := network.sidecar.InferModelsSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if settings.Unreadable {
+		return nil, ErrInferPickRequired
+	}
+	listing, err := network.sidecar.InferModels(ctx, &InferModelsFilter{Task: string(task), All: true}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return inferTaskSpec(spec, settings, listing)
+}
+
+// Keep the explicit combination intact, including a saved choice of worker alone.
+func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listing *InferModelsListing) (*HarnessAgentSpec, error) {
+	task := cmp.Or(spec.Task, string(picker.Chat))
+	choice := settings.Picks[task]
+	out := *spec
+	out.Task = task
+	if choice != "" {
+		row := listing.Picker.Entry(choice)
+		pair, ok := picker.ParseCombination(choice)
+		if !ok || row == nil || row.Disabled != "" {
+			return nil, fmt.Errorf("%w: %s is unavailable", ErrInferPickRequired, choice)
+		}
+		out.picked = true
+		out.Model = pair.Worker
+		if out.Mentor == "" && out.Fallback == "" {
+			if pair.Role == "review" {
+				out.Mentor = pair.Mentor
+				out.MentorLabelAcknowledged = true
+			}
+			if pair.Role == "fallback" {
+				out.Fallback = pair.Mentor
+			}
+		}
+	} else {
+		out.Model = cmp.Or(settings.Default, listing.Recommended)
+		if out.Model == "" {
+			return nil, ErrInferPickRequired
+		}
+		for _, entry := range listing.Entries {
+			if entry.Name == out.Model || entry.Alias == out.Model || slices.Contains(entry.Names, out.Model) {
+				if entry.Unavailable != "" {
+					return nil, ErrInferPickRequired
+				}
+				return &out, nil
+			}
+		}
+		return nil, ErrInferPickRequired
+	}
+	return &out, nil
+}

@@ -38,8 +38,9 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	PlanFirst     bool `json:"plan_first,omitempty"`
-	SingleAttempt bool `json:"single_attempt,omitempty"`
+	Task          string `json:"task,omitempty"`
+	PlanFirst     bool   `json:"plan_first,omitempty"`
+	SingleAttempt bool   `json:"single_attempt,omitempty"`
 	// Person-approved options survive a restart. An imported tool command cannot supply them.
 	Mentor                  string         `json:"mentor,omitempty"`
 	MentorLabelAcknowledged bool           `json:"mentor_label_acknowledged,omitempty"`
@@ -272,7 +273,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Mentor: agent.spec.Mentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
@@ -496,7 +497,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
-	spec := &HarnessAgentSpec{Name: open.Name, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
+	spec := &HarnessAgentSpec{Name: open.Name, Task: open.Task, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
 		return nil, err

@@ -1,0 +1,190 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/picker"
+)
+
+// The immutable CN18 view sent to the frame renderer. Input replaces the
+// snapshot, so a later key cannot move a highlight already being painted.
+type urHarnessConsolePicker struct {
+	view    *sidecar.InferPicker
+	all     bool
+	index   int
+	confirm string
+}
+
+// Install a host reply only in the lifetime and pill that requested it.
+func (self *urHarnessConsoleInputView) installPicker(view *sidecar.InferPicker, all bool) {
+	self.takeover = urHarnessConsoleTakeover{pill: self.activePill}
+	selected := 0
+	for i, row := range view.Rows {
+		id := urHarnessConsoleChoiceId{subject: string(view.Task), choice: row.Id}
+		self.takeover.rows = append(self.takeover.rows, urHarnessConsoleChoice{id: id, text: urPickerRowLine(row), disabled: row.Disabled != ""})
+		if row.Id == view.Pick {
+			selected = i
+		}
+	}
+	self.takeover.rows = append(self.takeover.rows, urHarnessConsoleChoice{id: urHarnessConsoleChoiceId{subject: string(view.Task), choice: "show_all"}, text: "Show all"})
+	self.takeover.initial = self.takeover.rows[selected].id
+	self.selection = self.takeover.initial
+	self.frame.picker = &urHarnessConsolePicker{view: view, all: all, index: selected}
+}
+
+// Horizontal navigation changes the displayed type. No choice is persisted on movement.
+func (self *urHarnessConsoleInputView) pickerTask(direction int) urHarnessConsoleIntent {
+	if len(self.activeTakeoverRows()) == 0 {
+		return urHarnessConsoleIntent{}
+	}
+	tasks := picker.Tasks()
+	index := slices.Index(tasks, self.frame.picker.view.Task)
+	if index < 0 {
+		return urHarnessConsoleIntent{}
+	}
+	intent := self.request(urHarnessIntentChoose)
+	intent.target = urHarnessConsoleChoiceId{subject: "model-task", choice: string(tasks[(index+direction+len(tasks))%len(tasks)])}
+	return intent
+}
+
+// Handle Model-pill intents on the session owner's daemon connection. Enter can
+// only save a choice. Sending a prompt remains a separate gesture in prompt focus.
+func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *urCli, network string, task picker.Task, intent urHarnessConsoleIntent) error {
+	if self.lifetime == nil || self.lifetime.closed || self.lifetime != intent.lifetime || self.focus != urHarnessFocusTakeover {
+		return nil
+	}
+	all := false
+	if intent.kind == urHarnessIntentOpenPill {
+		if intent.target != self.activePill {
+			return nil
+		}
+		if task == "" {
+			task = picker.Chat
+		}
+	} else {
+		current := self.frame.picker
+		if intent.kind != urHarnessIntentChoose || current == nil || len(self.activeTakeoverRows()) == 0 {
+			return nil
+		}
+		task = current.view.Task
+		all = current.all
+		switch {
+		case intent.target.subject == "model-task":
+			task = picker.Task(intent.target.choice)
+		case intent.target != self.selection || intent.target.subject != string(task):
+			return nil
+		case intent.target.choice == "show_all":
+			all = !all
+		default:
+			row := current.view.Entry(intent.target.choice)
+			if row == nil || row.Disabled != "" {
+				return nil
+			}
+			if row.Acknowledge && current.confirm != row.Id {
+				copy := *current
+				copy.confirm = row.Id
+				self.frame.picker = &copy
+				return nil
+			}
+			params := &sidecar.DaemonModelsSetParams{Network: network, InferModelsChange: sidecar.InferModelsChange{Picks: map[string]string{string(task): row.Id}, AcknowledgePair: row.Acknowledge}}
+			if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsSet, params, true, &sidecar.InferModelsSettings{}); err != nil {
+				return err
+			}
+			self.prompt()
+			return nil
+		}
+	}
+	if task.Label() == "" {
+		return sidecar.ErrModelsKeyInvalid
+	}
+	request := &sidecar.DaemonModelsListParams{Network: network, InferModelsFilter: sidecar.InferModelsFilter{Task: string(task), All: all}}
+	listing := &sidecar.InferModelsListing{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, request, false, listing); err != nil {
+		return err
+	}
+	if listing.Picker == nil || listing.Picker.Task != task {
+		return sidecar.ErrInferPickRequired
+	}
+	self.installPicker(listing.Picker, all)
+	return nil
+}
+
+// Reserve space for the current row's check and strength. A clipped list
+// follows the highlight, with Show all as the last selectable row.
+func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
+	result := urHarnessConsoleLayout{rows: make([]string, max(0, size.rows)), cursorRow: 1, cursorColumn: 1}
+	if size.rows < 1 || size.columns < 1 {
+		return result
+	}
+	write := func(index int, line string, highlight bool) {
+		if index < 0 || index >= len(result.rows) {
+			return
+		}
+		line = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(line), max(1, size.columns-1))
+		if highlight {
+			line = "\x1b[1;36m" + line + "\x1b[0m"
+		}
+		result.rows[index] = line
+	}
+	view := self.view
+	write(0, "For  ‹ "+view.Task.Label()+" ›  ·  ← → type  ↑ ↓ select  Esc prompt", false)
+	if size.rows >= 4 {
+		write(1, view.Title+" · "+view.Baseline, false)
+	}
+	top := 1
+	if size.rows >= 4 {
+		top = 2
+	}
+	bottom := size.rows
+	if size.rows >= 5 {
+		bottom -= 2
+	}
+	selected := min(max(self.index, 0), len(view.Rows))
+	offset := max(0, selected-(bottom-top)+1)
+	for i := offset; i <= len(view.Rows) && top+i-offset < bottom; i++ {
+		line := fmt.Sprintf("Show all · %t", self.all)
+		local := false
+		if i < len(view.Rows) {
+			row := view.Rows[i]
+			line = row.Group + " · " + urPickerRowLine(row)
+			if row.Why != "" {
+				line += " · " + row.Why
+			}
+			local = row.Local
+		}
+		marker := "  "
+		if i == selected {
+			marker = "› "
+			result.cursorRow = top + i - offset + 1
+		}
+		write(top+i-offset, marker+line, local)
+	}
+	if bottom < size.rows && selected < len(view.Rows) {
+		row := view.Rows[selected]
+		detail := row.Tag.Detail
+		if row.Disabled != "" {
+			detail = row.Disabled
+		}
+		if self.confirm != "" {
+			detail = "Enter again to accept · " + row.Privacy
+		}
+		write(bottom, detail, false)
+		var sleeves []string
+		for _, member := range []*sidecar.InferModelsEntry{row.Worker, row.Mentor} {
+			if member == nil {
+				continue
+			}
+			source := "by default"
+			if member.Measured {
+				source = "measured " + member.MeasuredOn
+			}
+			sleeves = append(sleeves, string(member.HarnessStrength)+" harness · "+source)
+		}
+		write(bottom+1, strings.Join(sleeves, " | "), false)
+	}
+	return result
+}

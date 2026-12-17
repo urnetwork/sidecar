@@ -62,7 +62,7 @@ func harnessMentorFromConfig(config *MemberHarnessConfigRead) *harnessMentorSett
 // worker only within its current privacy label. Never reinterpret an existing
 // program, a launched child's identity or a caller's explicit choice.
 func (self *Harness) mentorForStart(ctx context.Context, spec *HarnessAgentSpec, worker *InferCatalogResolution, settings *harnessMentorSettings) *HarnessAgentSpec {
-	if settings == nil || spec.Mentor != "" || spec.Parent != nil || spec.Program != nil {
+	if settings == nil || spec.picked || spec.Fallback != "" || spec.Mentor != "" || spec.Parent != nil || spec.Program != nil {
 		return spec
 	}
 	owned := *spec

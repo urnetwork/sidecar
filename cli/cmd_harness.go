@@ -47,7 +47,7 @@ import (
 )
 
 // ur harness's own forms.
-const urHarnessUsage = "  ur harness [--plan] [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
+const urHarnessUsage = "  ur harness [--task=<type>] [--plan] [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
 	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
@@ -146,12 +146,13 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
+	task, _ := options.String("--task")
 	runBudget, _ := options.String("--run-budget")
 	planFirst, _ := options.Bool("--plan")
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
-	if !planFirst && !plain && !jsonOut && runBudget == "" {
+	if task == "" && !planFirst && !plain && !jsonOut && runBudget == "" {
 		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
 			return err
 		}
@@ -176,7 +177,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	agent := &sidecar.HarnessAgentReply{}
 	params := &sidecar.HarnessAgentParams{
-		Network: network, Name: name, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
+		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
 	}
 	client, err := view.openEventSession(ctx, params, agent)
 	if err != nil {

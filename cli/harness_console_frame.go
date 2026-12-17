@@ -16,6 +16,7 @@ import (
 
 // The available session and draft presentation. A cursor is a count of runes before it.
 type urHarnessConsoleFrame struct {
+	picker        *urHarnessConsolePicker
 	sessionName   string
 	contextShare  string
 	draft         string
@@ -149,6 +150,9 @@ func (self urHarnessConsoleFrame) layoutViewport(
 	scrollback *urHarnessConsoleScrollback,
 	direction int,
 ) urHarnessConsoleLayout {
+	if self.picker != nil {
+		return self.picker.layout(size)
+	}
 	if !scrollback.reading && direction >= 0 {
 		return self.layout(size, transcript)
 	}
@@ -192,6 +196,9 @@ func (self *urHarnessConsoleLayout) placeTranscript(visible []string) {
 
 // Paints the ordinary bounded tail using the console's measured regions.
 func (self urHarnessConsoleFrame) layout(size urHarnessConsoleSize, transcript string) urHarnessConsoleLayout {
+	if self.picker != nil {
+		return self.picker.layout(size)
+	}
 	result := self.layoutRegions(size)
 	if pageRows := result.transcriptRows; pageRows > 0 {
 		// Each logical line takes at least one row. Only the last ones can reach this frame.

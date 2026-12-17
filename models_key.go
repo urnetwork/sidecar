@@ -36,6 +36,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/picker"
 )
 
 // The key's name in the harness config's object.
@@ -44,6 +46,7 @@ const harnessModelsKeyName = "models"
 // The models key's fields (§16.4).
 const (
 	harnessModelsFieldDefault    = "default"
+	harnessModelsFieldPicks      = "picks"
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldSignInMail = "sign_in_mail"
@@ -93,6 +96,8 @@ type HarnessModelsAgent struct {
 // The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold,
 // mcp_mail on.
 type HarnessModelsKey struct {
+	// Canonical worker or paired ids selected explicitly, by task type.
+	Picks map[string]string
 	// The default model, a canonical name; empty for none.
 	Default string
 	// The globs every model a call runs must match one of; nil is every model, empty is none.
@@ -127,6 +132,7 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.Picks = maps.Clone(self.Picks)
 	clone.Egress = maps.Clone(self.Egress)
 	if self.McpMail != nil {
 		on := *self.McpMail
@@ -190,6 +196,13 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 	}
 	for _, member := range object.members {
 		switch member.key {
+		case harnessModelsFieldPicks:
+			if err := harnessModelsDecode(value(member), &key.Picks, "picks"); err != nil {
+				return nil, nil, err
+			}
+			if err := limits.checkPicks(key.Picks); err != nil {
+				return nil, nil, err
+			}
 		case harnessModelsFieldDefault:
 			if key.Default, err = limits.name(value(member), "default"); err != nil {
 				return nil, nil, err
@@ -263,6 +276,26 @@ func (self *harnessModelsLimits) name(value []byte, field string) (string, error
 func (self *harnessModelsLimits) checkName(name string, field string) error {
 	if _, err := InferParseModelName(name, self.infer); err != nil {
 		return fmt.Errorf("%w: %s is no canonical name: %w", ErrModelsKeyInvalid, field, err)
+	}
+	return nil
+}
+
+// A pick is scoped to a known task and names only recognized canonical model names.
+func (self *harnessModelsLimits) checkPicks(picks map[string]string) error {
+	for name, id := range picks {
+		task := picker.Task(name)
+		pair, ok := picker.ParseCombination(id)
+		if !ok || task.Label() == "" || (task == picker.Chat && pair.Mentor != "") {
+			return fmt.Errorf("%w: invalid task or combination", ErrModelsKeyInvalid)
+		}
+		if err := self.checkName(pair.Worker, "picks"); err != nil {
+			return err
+		}
+		if pair.Mentor != "" {
+			if err := self.checkName(pair.Mentor, "picks"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -403,6 +436,9 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 	if key == nil {
 		return fmt.Errorf("%w: no key", ErrModelsKeyInvalid)
 	}
+	if err := limits.checkPicks(key.Picks); err != nil {
+		return err
+	}
 	if key.Default != "" {
 		if err := limits.checkName(key.Default, "default"); err != nil {
 			return err
@@ -479,6 +515,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.Default != "" {
 		add(harnessModelsFieldDefault, harnessModelsJson(key.Default))
 	}
+	if len(key.Picks) > 0 {
+		add(harnessModelsFieldPicks, harnessModelsJson(key.Picks))
+	}
 	if key.Allow != nil {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
@@ -516,6 +555,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 	edits := []*MemberHarnessConfigEdit{}
 	set := func(value json.RawMessage, path ...string) {
 		edits = append(edits, &MemberHarnessConfigEdit{Path: append([]string{harnessModelsKeyName}, path...), Value: value})
+	}
+	if !maps.Equal(was.Picks, now.Picks) {
+		if len(now.Picks) == 0 {
+			set(nil, harnessModelsFieldPicks)
+		} else {
+			set(harnessModelsJson(now.Picks), harnessModelsFieldPicks)
+		}
 	}
 	if was.Default != now.Default {
 		if now.Default == "" {

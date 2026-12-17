@@ -84,6 +84,7 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
+	Task          string `json:"task,omitempty"`
 	SingleAttempt bool   `json:"single_attempt,omitempty"`
 	PlanFirst     bool   `json:"plan_first,omitempty"`
 	Network       string `json:"network,omitempty"`
@@ -496,7 +497,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return opened(agent, false), nil
 				}
 				model := params.Model
-				if model == "" {
+				_, member := harness.network.(*harnessSidecarNetwork)
+				if model == "" && (!member || !person(ctx, call)) {
 					catalog, err := harness.router.Catalog(ctx)
 					if err != nil {
 						return nil, err
@@ -505,7 +507,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Task: params.Task, Model: model, Profile: HarnessProfileLocal,
 					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err
