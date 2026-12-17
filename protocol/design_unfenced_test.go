@@ -577,41 +577,6 @@ message SocketRegistrationClaim {
   string app_mode = 6; bytes store_genesis = 7;
 }
 
-// sidecar/protocol/storage.proto
-// The storage family's wire (owner decisions 816 and 817; storage-plan-wire-numbers, QD-1580): 11.13.1's export manifest
-// in the shape storage-plan-manifest-shape gives it (QD-1553), the field list the design writes numbered in its order
-// with the object list's SHA-256 and count in the list's place; the status row's answer; the resume row's migrate/
-// record; and §9.9's StoreOpen kinds, whose header is a fixed layout EVS-FORMAT.md gives. What the design and the plan
-// leave open the owner's answer to storage-wire-readings takes as written (QD-1714).
-message EvsStoreManifest {
-  uint32 format = 1; bytes network_id = 2; bytes genesis_sha256 = 3; bytes export_id = 4; int64 time_ms = 5;
-  AuthPin tip = 6; repeated EvsStoreManifestRepo repos = 7; bytes objects_sha256 = 8; uint64 object_count = 9;
-}
-message EvsStoreManifestRepo { bytes repo_id = 1; RepoKind kind = 2; repeated EvsStoreManifestRef refs = 3; }
-message EvsStoreManifestRef { bytes ref_id = 1; uint64 version = 2; bytes chain = 3; }
-message EvsStoreStatus {
-  uint64 store_byte_count = 1; uint64 cap_byte_count = 2; uint64 disk_byte_count = 3; uint64 disk_free_byte_count = 4;
-  uint64 reserve_byte_count = 5; repeated EvsStoreMigration migrations = 6;
-}
-message EvsStoreMigration {
-  bytes migration_id = 1; StorageMigrationState state = 2; uint64 byte_count = 3; uint64 moved_byte_count = 4;
-}
-enum StorageMigrationState {
-  STORAGE_MIGRATION_STATE_UNSPECIFIED = 0; STORAGE_MIGRATION_PENDING = 1; STORAGE_MIGRATION_CLASH = 2;
-  STORAGE_MIGRATION_RUNNING = 3; STORAGE_MIGRATION_PAUSED = 4; STORAGE_MIGRATION_DONE = 5;
-  STORAGE_MIGRATION_FAILED = 6;
-}
-message StorageMigrateRecord {
-  bytes migration_id = 1; StorageMigrationState state = 2; repeated StorageMigrateRepo repos = 3;
-}
-message StorageMigrateRepo { bytes repo_id = 1; StorageMigrateRepoPhase phase = 2; string cursor = 3; }
-enum StorageMigrateRepoPhase {
-  STORAGE_MIGRATE_REPO_PHASE_UNSPECIFIED = 0; STORAGE_MIGRATE_REPO_INVENTORY = 1; STORAGE_MIGRATE_REPO_COPY = 2;
-  STORAGE_MIGRATE_REPO_CUT = 3; STORAGE_MIGRATE_REPO_VERIFY = 4; STORAGE_MIGRATE_REPO_FREE = 5;
-  STORAGE_MIGRATE_REPO_DONE = 6; STORAGE_MIGRATE_REPO_SKIPPED = 7; STORAGE_MIGRATE_REPO_FAILED = 8;
-}
-enum StoreOpenKind { STORE_OPEN_KIND_UNSPECIFIED = 0; STORE_OPEN_HTTP = 1; STORE_OPEN_HINTS = 2; }
-
 // sidecar/protocol/tls.proto
 // §13.7's TlsChargeBindResult statuses, which its fence writes as a comment with their numbers and no names: the
 // values as written, the names tls-signin-plan-wire-numbers' (QD-1510; tls-signin-wire), until design-records writes

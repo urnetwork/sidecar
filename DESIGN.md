@@ -9426,7 +9426,7 @@ open   a lister tries the newest K_sock, then within a rotation's 10 min overlap
 | Platform (§13-§15) | `ur/<service>`, `ur/smtpedge` | `urnetwork-edge` clients; any enrolled client, authorized by the service (§14.5), not §8 | per service |
 | Application | any other, `acme:db/primary` (blinded) | `listen`; `dial` within the network (other networks use IP, §6.4) | the listener's |
 | Share (9.9) | `share/<token>` (blinded) | `listen` by `ur share add`, `exclusive`; `dial` by `ur share get`, within the network | 9.9's share header |
-| Store (9.9; [owner decision 816](#od-816)) | `evs/store` (plaintext) | `listen` by each Community store's holder, marked `network` or `island` with its store Genesis's hash, which 9.6's listeners list shows; `dial` naming one holder, by the network's clients alone; no §8 grant at either end | 9.9's store header, then HTTP or hints |
+| Store (9.9; [owner decision 816](#od-816)) | `evs/store` (plaintext) | `listen` by each Community store's holder, under protocol `evs-store`, version 1 (QD-1714), marked `network` or `island` with its store Genesis's hash, which 9.6's listeners list shows; `dial` naming one holder, by the network's clients alone; no §8 grant at either end | 9.9's store header, then HTTP or hints |
 
 `ur/` Finds cross networks, as the names resolve to `urnetwork-edge`. `<host>` is `@` or one LDH label (`blog`, `api-dev`), as a wildcard certificate covers one label; a v1 Team scope (Q-TLS-3; owner decisions [40](#od-40), [58](#od-58)) adds `<label>.<scope>` hosts within one 63-byte segment (`smtp/`: `mx.<scope>`), and deeper names are refused. Custom domains (§12) alias such hosts. `<port>` has no leading zeros: `tls/` takes §13's 443, 8443, 8883 and 5671 ([owner decision 121](#od-121)), `smtp/` 25. Owners register `ValidateListen` (quota, certificate, port, host depth, the scope against the projection and, in a member scope, its consented devices, §8.5; [owner decision 126](#od-126); for `tls/`, a `raw` application mode only under a publish grant whose audience is `public` or `link`, §13.7) and `FirstListen`/`LastUnlisten` hooks, which stay seams with no DNS consumer: a zone's `*` and `@` address records follow its grants, never its listeners (§12.7; [owner decision 335](#od-335)).
 
@@ -9776,11 +9776,12 @@ end     a Remove, a Done for each of `uses` Reserves, or expire_millis (by timer
 
 Served uses never exceed `uses`, counted by Reserves, and no get starts, resumes or keeps streaming at or past `expire_millis`; a crash or a lost stream never frees a Reserve (burn on uncertainty), and only its own getter resumes it.
 
-**Store socket ([owner decision 816](#od-816); D-SOCK-17).** Each Community store's holder serves its storage service (§11.13.1, §5.4) on `evs/store`, a reserved name sent in plaintext, since a sidecar must reach its holder before it reads that store's config: a device joining the network store, an island's device among them once 9.6's listeners list shows that store, a recovering device that holds only its code, an agent filing its own admission, and a device pairing with an island's (§7.9's discover, join and pair rows). Every holder of the network registers it, marking in `app_mode`, `network` for the network store's holder or `island`, and in `store_genesis` the SHA-256 of its store's Signed Genesis, both of which its signed claim covers and the listeners list shows ([owner decision 816](#od-816)'s answer 23), with `max_streams` of `Storage.ListenStreamCount` (1,024) and the default weight; it registers while another sidecar may need it, a network store always and an island while it admits a sidecar besides its device, holds a live Delegation that may admit one (§7.8), is paired with another island's device or has its person's pairing open (§7.9's pair row), and unlistens at its service's stop. A dial names its holder: Find's `holder` carries that `sidecar_id`, which an admitted sidecar takes from its verified config (the subject of the `IndexerSet` carrying `store`, the running incarnation where that subject is the network's indexer enclave, or, to reach a device it is paired with, that device, which its own island admits with bit 5), an island's agent from its auth key bundle's `holder_sidecar_id` (§7.8), and a sidecar the store does not yet admit from the listeners list's entry, a hint it acts on only once the store's Signed Genesis matches the entry's `store_genesis` and passes the safety-number check or the recovery anchor (§7.9's join row; §5.6), or, for an island it pairs with, once the person has compared the pairing number on both devices (§7.9's pair row), and 9.7 keeps that listener alone. Sockets checks these Finds only as 9.10's Community rule says, both ends being the network's clients, and no §8 grant applies at either end: holding the store is the listen's authority and the store's admission the dial's. The dialer checks before OPEN that the listener's verified `sidecar_id` is the holder it named. The holder admits by 9.6's steps 1 to 5, then at step 6 reads the dialer's sidecar in its store's log at the tip: one admitted and neither parked, suspended nor revoked takes every route its grants allow, evs's guard (§11.8) taking the stream's verified peer in place of a token, so api mints nothing for a local store; any other client of the network takes only the pre-admission routes §11.13.1 lists (the log's routes, its Genesis's read and the filing of its own admission or recovery statement among them, and its member's recovery wraps), save that an island's holder gives another member device only the pairing route, `POST /evs/v1/store/pair`, and that only while its person has pairing open on it, and a device it is paired with, whose bit-5 admission is for reach alone, only that route's `unpair` and `reach` forms and, where the island's device is the network's mail receiver, its remote mail routes (§15.4's D-MAIL-22), never evs's, gkm's or the log's, while §8's D-ACL-27 and D-ACL-28 refuse another island's other sidecars (§7.9's island and pair rows). Pairing rides this socket, the pairing route and then the paired devices' reach and remote mail calls, so it lands with it ([owner decision 816](#od-816)'s answer 19). A host reaches the socket on §18.9's rungs 1 and 2, never on rung 3 or an HTTPS-only leg. Each stream opens with a header and carries one of two kinds:
+**Store socket ([owner decision 816](#od-816); D-SOCK-17).** Each Community store's holder serves its storage service (§11.13.1, §5.4) on `evs/store`, a reserved name sent in plaintext, since a sidecar must reach its holder before it reads that store's config: a device joining the network store, an island's device among them once 9.6's listeners list shows that store, a recovering device that holds only its code, an agent filing its own admission, and a device pairing with an island's (§7.9's discover, join and pair rows). Every holder of the network registers it, under protocol `evs-store`, version 1 (QD-1714), marking in `app_mode`, `network` for the network store's holder or `island`, and in `store_genesis` the SHA-256 of its store's Signed Genesis, both of which its signed claim covers and the listeners list shows ([owner decision 816](#od-816)'s answer 23), with `max_streams` of `Storage.ListenStreamCount` (1,024) and the default weight; it registers while another sidecar may need it, a network store always and an island while it admits a sidecar besides its device, holds a live Delegation that may admit one (§7.8), is paired with another island's device or has its person's pairing open (§7.9's pair row), and unlistens at its service's stop. A dial names its holder: Find's `holder` carries that `sidecar_id`, which an admitted sidecar takes from its verified config (the subject of the `IndexerSet` carrying `store`, the running incarnation where that subject is the network's indexer enclave, or, to reach a device it is paired with, that device, which its own island admits with bit 5), an island's agent from its auth key bundle's `holder_sidecar_id` (§7.8), and a sidecar the store does not yet admit from the listeners list's entry, a hint it acts on only once the store's Signed Genesis matches the entry's `store_genesis` and passes the safety-number check or the recovery anchor (§7.9's join row; §5.6), or, for an island it pairs with, once the person has compared the pairing number on both devices (§7.9's pair row), and 9.7 keeps that listener alone. Sockets checks these Finds only as 9.10's Community rule says, both ends being the network's clients, and no §8 grant applies at either end: holding the store is the listen's authority and the store's admission the dial's. The dialer checks before OPEN that the listener's verified `sidecar_id` is the holder it named. The holder admits by 9.6's steps 1 to 5, then at step 6 reads the dialer's sidecar in its store's log at the tip: one admitted and neither parked, suspended nor revoked takes every route its grants allow, evs's guard (§11.8) taking the stream's verified peer in place of a token, so api mints nothing for a local store; any other client of the network takes only the pre-admission routes §11.13.1 lists (the log's routes, its Genesis's read and the filing of its own admission or recovery statement among them, and its member's recovery wraps), save that an island's holder gives another member device only the pairing route, `POST /evs/v1/store/pair`, and that only while its person has pairing open on it, and a device it is paired with, whose bit-5 admission is for reach alone, only that route's `unpair` and `reach` forms and, where the island's device is the network's mail receiver, its remote mail routes (§15.4's D-MAIL-22), never evs's, gkm's or the log's, while §8's D-ACL-27 and D-ACL-28 refuse another island's other sidecars (§7.9's island and pair rows). Pairing rides this socket, the pairing route and then the paired devices' reach and remote mail calls, so it lands with it ([owner decision 816](#od-816)'s answer 19). A host reaches the socket on §18.9's rungs 1 and 2, never on rung 3 or an HTTPS-only leg. Each stream opens with a header and carries one of two kinds:
 
 ```text
 header  StoreOpen = version[1] = 1 ‖ kind[1], in OPEN's early data; any other version or kind resets the stream;
-        two fixed bytes, storage.proto declaring only its kinds, StoreOpenKind 1 http and 2 hints (QD-1714)
+        two fixed bytes, storage.proto declaring only its kinds, StoreOpenKind 1 http and 2 hints (QD-1714;
+        11.13.1's storage wire)
 http    kind 1: HTTP/1.1 requests and replies, kept alive, one at a time: evs's /evs/v1 routes (§11.20), gkm's
         (§10.6), §7.9's log routes (POST /network/config/delta and /projection, and the log's reads) and §11.12's
         migration routes, as the hosted services answer them; on an island, the pairing route, POST
@@ -14732,6 +14733,94 @@ delete    at the grace's end taskworker deletes every hosted object of the netwo
 **Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>` checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then offers the export in the wizard as a migration source: a whole move into a new holder, which continues its log, or a merge into a store with a log of its own. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
+
+**The storage wire** ([owner decision 816](#od-816); D-EVS-79). What a Community store's holder and the network's devices exchange, and what a store keeps beside its objects or an export beside its copies, is `sidecar/protocol/storage.proto`. Only devices and a holder's keyless storage service, on the person's own device or in the person's own cloud account, read it, so no server reads a field of it: a local store's status route is its own, an export is the person's files, the migrate/ record lives in a held store, and the stream header rides `evs/store` end to end (§9.9). Its numbers and names are the storage plan's (QD-1580), the manifest's shape QD-1553's and the rest the readings QD-1714 approved, and every one freezes with store format 1 at M2 (D-PHASE-7). It has no oneof and no map, so a value has one deterministic encoding; EVS-FORMAT.md's store chapter gives the fixed layouts beside it, §9.9's StoreOpen header and an export's object list. The migration routes' bodies, which the hosted services answer too, are evs.proto's, as 11.12's Migration rows write them.
+
+```proto
+// sidecar/protocol/storage.proto (owner decisions 816 and 817): read by devices and holders' storage services alone
+message EvsStoreManifest {              // §6 Signed, purpose store-export, by the exporting device (SignedType 0x1406):
+                                        // an export's manifest (above), written after its objects, whose signature,
+                                        // network and list `ur storage import` checks before any write
+  uint32 format = 1;                    // 1, which every later release still imports
+  bytes network_id = 2;
+  bytes genesis_sha256 = 3;             // SHA-256 of the store's Signed Genesis
+  bytes export_id = 4;                  // 16 random bytes, which the export's folder names
+  int64 time_ms = 5;                    // when the export read every ref's head, the one snapshot it copies up to
+  AuthPin tip = 6;                      // the store's authorization log then: (n, A_n)
+  repeated EvsStoreManifestRepo repos = 7; // every repo, by repo_id ascending
+  bytes objects_sha256 = 8;             // SHA-256 of the folder's objects list, which the importer streams and hashes
+  uint64 object_count = 9;              // the list's lines, one an object
+}
+message EvsStoreManifestRepo {          // one repo of an export
+  bytes repo_id = 1;
+  RepoKind kind = 2;
+  repeated EvsStoreManifestRef refs = 3; // every ref's head the export copied up to, by ref_id ascending
+}
+message EvsStoreManifestRef {
+  bytes ref_id = 1;
+  uint64 version = 2;                   // v
+  bytes chain = 3;                      // C_v
+}
+
+message EvsStoreStatus {                // GET /evs/v1/store/status (the status row, above), which any sidecar the store
+                                        // admits may ask, so a device whose store another holds shows the holder's state
+  uint64 store_byte_count = 1;          // its files' sizes, which the service sums as it writes and deletes and
+                                        // recounts nightly
+  uint64 cap_byte_count = 2;            // the holder's cap; 0: none, the store bounded by its disk alone
+  uint64 disk_byte_count = 3;           // the size of the disk holding the store
+  uint64 disk_free_byte_count = 4;      // its free bytes
+  uint64 reserve_byte_count = 5;        // Storage.ReserveByteCount: below it free, the service refuses as at the cap
+  repeated EvsStoreMigration migrations = 6; // each migration running with this store its source or destination
+}
+message EvsStoreMigration {             // one migration as a store's status shows it
+  bytes migration_id = 1;               // 16 random bytes
+  StorageMigrationState state = 2;
+  uint64 byte_count = 3;                // what it moves, by its inventory
+  uint64 moved_byte_count = 4;          // what has moved
+}
+enum StorageMigrationState {            // a migration's state, as §5.4's and §18's storage states name it
+  STORAGE_MIGRATION_STATE_UNSPECIFIED = 0;
+  STORAGE_MIGRATION_PENDING = 1;        // the bar: local content outside the current store, waiting to move
+  STORAGE_MIGRATION_CLASH = 2;          // an answer to a clash awaited
+  STORAGE_MIGRATION_RUNNING = 3;
+  STORAGE_MIGRATION_PAUSED = 4;
+  STORAGE_MIGRATION_DONE = 5;
+  STORAGE_MIGRATION_FAILED = 6;
+}
+
+message StorageMigrateRecord {          // a running migration's record in its source store's migrate/ (the layout and
+                                        // resume rows, above), which with the driver's sealed state, keeping the
+                                        // destination and reason, resumes it after a kill
+  bytes migration_id = 1;
+  StorageMigrationState state = 2;
+  repeated StorageMigrateRepo repos = 3; // every repo it moves or leaves, by repo_id ascending
+}
+message StorageMigrateRepo {            // one repo's place in its migration
+  bytes repo_id = 1;
+  StorageMigrateRepoPhase phase = 2;
+  string cursor = 3;                    // the last object key the phase finished, in the list route's order; empty: none
+}
+enum StorageMigrateRepoPhase {          // one repo's step, each a barrier site (§22.8)
+  STORAGE_MIGRATE_REPO_PHASE_UNSPECIFIED = 0;
+  STORAGE_MIGRATE_REPO_INVENTORY = 1;   // listed and sized against the destination's room
+  STORAGE_MIGRATE_REPO_COPY = 2;        // rounds copying its history while the source still takes pushes
+  STORAGE_MIGRATE_REPO_CUT = 3;         // the source moving, its last versions copying
+  STORAGE_MIGRATE_REPO_VERIFY = 4;      // the destination's objects compared with the source's list by SHA-256
+  STORAGE_MIGRATE_REPO_FREE = 5;        // active at the destination, the source moved and freeing
+  STORAGE_MIGRATE_REPO_DONE = 6;        // freed
+  STORAGE_MIGRATE_REPO_SKIPPED = 7;     // left at its source and never freed: a clash skipped, or no room
+  STORAGE_MIGRATE_REPO_FAILED = 8;      // a mismatch stopped it, naming the object, its source untouched
+}
+
+enum StoreOpenKind {                    // §9.9's StoreOpen header's kind: the header itself is a fixed layout, not
+                                        // protobuf, version u8 (1) ‖ kind u8, and any other version or kind resets
+                                        // the stream
+  STORE_OPEN_KIND_UNSPECIFIED = 0;
+  STORE_OPEN_HTTP = 1;                  // HTTP/1.1 requests and replies, kept alive, one at a time
+  STORE_OPEN_HINTS = 2;                 // the holder's PushReset parts until complete, then its PushHints, each behind
+                                        // a u32be length; the dialer writes nothing
+}
+```
 
 ### 11.14 The encrypted search index
 
