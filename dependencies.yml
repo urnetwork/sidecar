@@ -286,7 +286,7 @@ modules:
     leg: [client, engine, cli, test]
   - module: github.com/pion/transport/v5
     spdx: MIT
-    reason: through pion's stack: its dtls, whose v3.1.13 and later build on it, since the 2026-12-01 upgrade took v3.1.16 for GHSA-7c2r-jhm9-43vf, and since connect's main merge of 2026-12-16 (QD-1894) webrtc v4.2.29 and the rest of pion's set, which left transport/v4
+    reason: through pion's dtls since the 2026-12-01 upgrade to v3.1.16 for GHSA-7c2r-jhm9-43vf, and through webrtc v4.2.29 and the rest of pion's stack since connect's main merge of 2026-12-16 (QD-1894)
     leg: [client, engine, cli, test]
   - module: github.com/pion/turn/v5
     spdx: MIT
