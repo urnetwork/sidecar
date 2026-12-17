@@ -115,6 +115,9 @@ type headCheckTransport struct {
 	// exchanges finished, either way, an initiator's once its witness is asked and a responder's once
 	// its acts have run: what a test waits on, with no sleep
 	exchangeCount *MonitorValue[uint64]
+	// responder halves still running off their handlers, each from its answer until its acts have run
+	// and its witness was asked: what AwaitHeadCheckResponders joins
+	responderCount *MonitorValue[int]
 	// rounds finished
 	roundCount *MonitorValue[uint64]
 	// summonses of silent own app hosts finished, either way (rpc_headcheck_wake.go)
@@ -166,6 +169,7 @@ func (self *Subprotocol) AttachHeadCheck(env *HeadCheckEnv) (detach func(), err 
 		random:               random,
 		roundRequests:        make(chan struct{}, 1),
 		exchangeCount:        NewMonitorValue[uint64](0),
+		responderCount:       NewMonitorValue[int](0),
 		roundCount:           NewMonitorValue[uint64](0),
 		wakeCount:            NewMonitorValue[uint64](0),
 		peerRotations:        map[Id]*headCheckRotation{},
@@ -323,7 +327,16 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 	if err != nil {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
 	}
-	self.goWorker(func() {
+	ended := func() {
+		self.responderCount.Update(func(count int) int {
+			return count - 1
+		})
+	}
+	self.responderCount.Update(func(count int) int {
+		return count + 1
+	})
+	started := self.goWorker(func() {
+		defer ended()
 		defer self.exchangeCount.Update(func(count uint64) uint64 {
 			return count + 1
 		})
@@ -333,6 +346,9 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 		}
 		self.stop.witness(peerSidecarId, message, forked)
 	})
+	if !started {
+		ended()
+	}
 	return body, nil
 }
 
@@ -644,4 +660,29 @@ func (self *Subprotocol) HeadCheckNow(ctx context.Context, clientId Id) (bool, e
 		return false, err
 	}
 	return witness != nil, nil
+}
+
+// Waits until no responder half of a HeadCheck exchange runs on this dispatcher: each HeadCheck it has
+// answered has run its acts and asked whether it counts, off the handler, as the initiator's half has by
+// the time HeadCheckNow returns. A fetch's later tries, which wait on the clock in the background
+// (followFetch), are not waited for. A fixed schedule joins the responders before it moves the clock, so
+// that a responder's witness carries the time of the exchange it ends and not a later step's, with
+// HeadCheck still attached, where the detach's join ends it. nil at once when no HeadCheck is attached,
+// ctx's error if ctx ends first.
+func (self *Subprotocol) AwaitHeadCheckResponders(ctx context.Context) error {
+	transport := self.headCheck.Load()
+	if transport == nil {
+		return nil
+	}
+	for {
+		count, changed := transport.responderCount.Get()
+		if count == 0 {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }

@@ -14,6 +14,11 @@
 //
 // A message's IndexEntry crosses as its proto bytes inside the JSON, so it is the entry ingest sealed, byte for byte.
 // Every other value is the call's Go result as JSON, which the sdk's C ABI carries alike.
+//
+// The apps' calls (D-SDK-41; STORAGE-814.md T63) cross alike: a vault entry, its one-time auth and its Used at as
+// their proto bytes, the vault's readers being the mailbox owner's consented devices on both ends (the receiver checks
+// the paired device's consent at each vault and code call); a burner's creation carries the effect key the paired
+// device's gate reserved, as alias_create does.
 
 package sidecar
 
@@ -60,7 +65,62 @@ const (
 	mailRemoteCodeUncertain = "uncertain"
 	// The receiver failed for a reason it does not say.
 	mailRemoteCodeFailed = "failed"
+	// The paired device is not a consented device of the mailbox's owner: the vault and its codes are not its to read.
+	mailRemoteCodeNotConsented = "not_consented"
+	// No vault entry stands at the id named, or an ERASE took it.
+	mailRemoteCodeVaultAbsent = "vault_absent"
+	// A local burner limit refused the burner: nothing was made.
+	mailRemoteCodeBurnerLimit = "burner_limit"
+	// The use's burner was made and burned since: a use makes one burner.
+	mailRemoteCodeBurned = "burned"
+	// The group selected no longer stands at its address.
+	mailRemoteCodeGroupChanged = "group_changed"
 )
+
+// The apps' remote calls (D-SDK-41; STORAGE-814.md T63), each a route under MailRemoteRoutePrefix beside
+// mail_remote.go's: identifiers, format values both ends share.
+const (
+	MailRemoteCallBurners           = "burners"
+	MailRemoteCallBurnerCreate      = "burner_create"
+	MailRemoteCallBurn              = "burn"
+	MailRemoteCallBurnerPause       = "burner_pause"
+	MailRemoteCallVaultEntries      = "vault_entries"
+	MailRemoteCallVaultEntry        = "vault_entry"
+	MailRemoteCallVaultPut          = "vault_put"
+	MailRemoteCallVaultUpdate       = "vault_update"
+	MailRemoteCallVaultDelete       = "vault_delete"
+	MailRemoteCallUsedAt            = "used_at"
+	MailRemoteCallOneTimeCodes      = "one_time_codes"
+	MailRemoteCallGroups            = "groups"
+	MailRemoteCallGroupMemberAdd    = "group_member_add"
+	MailRemoteCallGroupMemberRemove = "group_member_remove"
+	MailRemoteCallPeople            = "people"
+)
+
+// Whether call is one of the apps' reads, which the paired device caches as mail_remote.go's reads are. The one-time
+// codes are no such read: a code is the receiver's for now, and one kept would be stale by the time it showed.
+func mailRemoteAppCallIsRead(call string) bool {
+	switch call {
+	case MailRemoteCallBurners, MailRemoteCallVaultEntries, MailRemoteCallVaultEntry, MailRemoteCallUsedAt, MailRemoteCallGroups,
+		MailRemoteCallPeople:
+		return true
+	}
+	return false
+}
+
+// Whether call is one of the apps' calls, a read or not.
+func mailRemoteAppCallKnown(call string) bool {
+	switch call {
+	case MailRemoteCallBurnerCreate, MailRemoteCallBurn, MailRemoteCallBurnerPause, MailRemoteCallVaultPut, MailRemoteCallVaultUpdate,
+		MailRemoteCallVaultDelete, MailRemoteCallOneTimeCodes, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		return true
+	}
+	return mailRemoteAppCallIsRead(call)
+}
+
+// The receiver's burner limit refused a paired device's burner: what mail_burner.go reads as ErrMailBurnerLimit, which
+// this file's legs do not all build. Nothing was made.
+var errMailRemoteBurnerLimit = errors.New("mail: the receiver's burner limit refused the burner")
 
 // A refusal's JSON.
 type mailRemoteError struct {
@@ -172,6 +232,16 @@ func mailRemoteCodeError(code string) error {
 		return fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, ErrMailRemoteRefused)
 	case mailRemoteCodeUncertain:
 		return fmt.Errorf("%w: %w", ErrMailConfigUncertain, ErrMailRemoteRefused)
+	case mailRemoteCodeNotConsented:
+		return fmt.Errorf("%w: %w", ErrMailVaultNotConsented, ErrMailRemoteRefused)
+	case mailRemoteCodeVaultAbsent:
+		return fmt.Errorf("%w: %w", ErrMailVaultEntryAbsent, ErrMailRemoteRefused)
+	case mailRemoteCodeBurnerLimit:
+		return fmt.Errorf("%w: %w", errMailRemoteBurnerLimit, ErrMailRemoteRefused)
+	case mailRemoteCodeBurned:
+		return fmt.Errorf("%w: %w", ErrMailConfigBurned, ErrMailRemoteRefused)
+	case mailRemoteCodeGroupChanged:
+		return fmt.Errorf("%w: %w", ErrMailConfigGroupChanged, ErrMailRemoteRefused)
 	}
 	return ErrMailRemoteRefused
 }
@@ -179,9 +249,18 @@ func mailRemoteCodeError(code string) error {
 // The code the receiver answers err with: the call's own refusal where it is one a paired device reads, else failed.
 func mailRemoteErrorCode(err error) (int, string) {
 	switch {
+	case errors.Is(err, ErrMailVaultNotConsented):
+		return http.StatusForbidden, mailRemoteCodeNotConsented
+	case errors.Is(err, ErrMailVaultEntryAbsent), errors.Is(err, ErrMailVaultEntryDeleted):
+		return http.StatusNotFound, mailRemoteCodeVaultAbsent
+	case errors.Is(err, ErrMailConfigBurned):
+		return http.StatusConflict, mailRemoteCodeBurned
+	case errors.Is(err, ErrMailConfigGroupChanged):
+		return http.StatusConflict, mailRemoteCodeGroupChanged
 	case errors.Is(err, ErrMailClientInvalid), errors.Is(err, ErrMailViewArgsInvalid), errors.Is(err, ErrMailRecipientInvalid),
 		errors.Is(err, ErrMailSendInvalid), errors.Is(err, ErrMailConfigInvalid), errors.Is(err, ErrMailLocalPartInvalid),
-		errors.Is(err, ErrMailLocalPartReserved):
+		errors.Is(err, ErrMailLocalPartReserved), errors.Is(err, ErrMailVaultEntryInvalid), errors.Is(err, ErrMailReposInvalid),
+		errors.Is(err, ErrMailReposAbsent), errors.Is(err, ErrMailGroupUnconfirmed):
 		return http.StatusBadRequest, mailRemoteCodeInvalid
 	case errors.Is(err, ErrMailViewEntryAbsent), errors.Is(err, ErrEvsPathAbsent):
 		return http.StatusNotFound, mailRemoteCodeAbsent
@@ -367,9 +446,11 @@ type mailRemoteAliasCreateRequest struct {
 	EffectKey []byte `json:"effect_key"`
 }
 
-// alias_record's request: the alias a removal would name.
+// alias_record's request: the alias a removal would name, and for a group's address the group repo the paired device
+// selected, which the record must still deliver to (MailClient.DeleteGroupAddress's check).
 type mailRemoteAliasRecordRequest struct {
-	LocalPart string `json:"local_part"`
+	LocalPart           string `json:"local_part"`
+	ExpectedGroupRepoId *Id    `json:"expected_group_repo_id,omitempty"`
 }
 
 // alias_record's reply, which alias_delete's request carries back: the record as the receiver's mailcfg holds it, the
@@ -413,11 +494,18 @@ func (self *mailRemoteAliasRecord) canonical() *protocol.CanonicalAction {
 	}
 }
 
-// alias_delete's request: the record the paired device's gate approved removing, as alias_record read it.
+// alias_delete's request: the record the paired device's gate approved removing, as alias_record read it, and for a
+// group's address the group repo alias_record checked, which the receiver checks again before it removes anything.
 type mailRemoteAliasDeleteRequest struct {
-	LocalPart string                 `json:"local_part"`
-	Record    *mailRemoteAliasRecord `json:"record"`
-	EffectKey []byte                 `json:"effect_key"`
+	LocalPart           string                 `json:"local_part"`
+	Record              *mailRemoteAliasRecord `json:"record"`
+	ExpectedGroupRepoId *Id                    `json:"expected_group_repo_id,omitempty"`
+	EffectKey           []byte                 `json:"effect_key"`
+}
+
+// Whether a request's expected group repo is usable: none, for an alias, or a group repo's id.
+func mailRemoteExpectedGroupValid(expectedGroupRepoId *Id) bool {
+	return expectedGroupRepoId == nil || *expectedGroupRepoId != (Id{})
 }
 
 // alias_create's and alias_delete's reply: the receiver's mailcfg's effect reference for the use, which its lookup
@@ -493,4 +581,191 @@ func mailRemoteUnjsonReply(data []byte, value any) error {
 		return fmt.Errorf("%w: JSON out of shape", ErrMailRemoteRefused)
 	}
 	return nil
+}
+
+// burner_create's request: the site, and the effect key the paired device's gate reserved for the use, under which the
+// receiver's mailcfg draws the label (MailConfig.CreateBurnerRecord), so a retry finds the burner it made.
+type mailRemoteBurnerCreateRequest struct {
+	Site      string `json:"site"`
+	EffectKey []byte `json:"effect_key"`
+}
+
+// burner_create's reply: what CreateBurner made on the receiver, the effect reference of the use, and whether its
+// vault entry went unwritten (ErrMailBurnerNoVaultEntry) or its use's burner was burned since (ErrMailConfigBurned),
+// each an answer the act ran to.
+type mailRemoteBurnerCreated struct {
+	Address      string          `json:"address"`
+	Label        string          `json:"label"`
+	EntryId      Id              `json:"entry_id"`
+	CoverageCopy string          `json:"coverage_copy,omitempty"`
+	Info         *MailBurnerInfo `json:"info,omitempty"`
+	NoVaultEntry bool            `json:"no_vault_entry,omitempty"`
+	Burned       bool            `json:"burned,omitempty"`
+	EffectRef    []byte          `json:"effect_ref"`
+}
+
+// burn's and burner_pause's request: the burner by address or label, as the paired device's caller named it.
+type mailRemoteBurnerRequest struct {
+	Burner string `json:"burner"`
+	Paused bool   `json:"paused,omitempty"`
+}
+
+// vault_entries' reply: each entry's proto bytes.
+type mailRemoteVaultEntries struct {
+	Entries [][]byte `json:"entries"`
+}
+
+// vault_entry's, vault_delete's and used_at's request.
+type mailRemoteVaultEntryRequest struct {
+	EntryId Id `json:"entry_id"`
+}
+
+// vault_entry's, vault_put's and vault_update's reply, and vault_put's request: one entry's proto bytes.
+type mailRemoteVaultEntry struct {
+	Entry []byte `json:"entry"`
+}
+
+// vault_update's request: MailVaultEntryUpdate, its one-time auth as proto bytes.
+type mailRemoteVaultUpdateRequest struct {
+	EntryId   Id        `json:"entry_id"`
+	Address   *string   `json:"address,omitempty"`
+	Title     *string   `json:"title,omitempty"`
+	Username  *string   `json:"username,omitempty"`
+	Password  *string   `json:"password,omitempty"`
+	Notes     *string   `json:"notes,omitempty"`
+	Urls      *[]string `json:"urls,omitempty"`
+	Totp      []byte    `json:"totp,omitempty"`
+	ClearTotp bool      `json:"clear_totp,omitempty"`
+}
+
+// The wire's request of update.
+func mailRemoteVaultUpdateRequestOf(update *MailVaultEntryUpdate) (*mailRemoteVaultUpdateRequest, error) {
+	request := &mailRemoteVaultUpdateRequest{
+		EntryId:   update.EntryId,
+		Address:   update.Address,
+		Title:     update.Title,
+		Username:  update.Username,
+		Password:  update.Password,
+		Notes:     update.Notes,
+		Urls:      update.Urls,
+		ClearTotp: update.ClearTotp,
+	}
+	if update.Totp != nil {
+		totpBytes, err := proto.Marshal(update.Totp)
+		if err != nil {
+			return nil, err
+		}
+		request.Totp = totpBytes
+	}
+	return request, nil
+}
+
+// The update the request names; ErrMailClientInvalid for a one-time auth that does not parse.
+func (self *mailRemoteVaultUpdateRequest) update() (*MailVaultEntryUpdate, error) {
+	update := &MailVaultEntryUpdate{
+		EntryId:   self.EntryId,
+		Address:   self.Address,
+		Title:     self.Title,
+		Username:  self.Username,
+		Password:  self.Password,
+		Notes:     self.Notes,
+		Urls:      self.Urls,
+		ClearTotp: self.ClearTotp,
+	}
+	if self.Totp != nil {
+		totp := &protocol.VaultTotp{}
+		if err := proto.Unmarshal(self.Totp, totp); err != nil {
+			return nil, fmt.Errorf("%w: a one-time auth that does not parse", ErrMailClientInvalid)
+		}
+		update.Totp = totp
+	}
+	return update, nil
+}
+
+// The wire's entries of entries.
+func mailRemoteVaultEntriesOf(entries []*protocol.VaultEntry) (*mailRemoteVaultEntries, error) {
+	wire := &mailRemoteVaultEntries{Entries: [][]byte{}}
+	for _, entry := range entries {
+		entryBytes, err := proto.Marshal(entry)
+		if err != nil {
+			return nil, err
+		}
+		wire.Entries = append(wire.Entries, entryBytes)
+	}
+	return wire, nil
+}
+
+// The entries the wire's names; ErrMailRemoteRefused for one that does not parse.
+func (self *mailRemoteVaultEntries) entries() ([]*protocol.VaultEntry, error) {
+	entries := []*protocol.VaultEntry{}
+	for _, entryBytes := range self.Entries {
+		entry := &protocol.VaultEntry{}
+		if err := proto.Unmarshal(entryBytes, entry); err != nil {
+			return nil, fmt.Errorf("%w: a vault entry that does not parse", ErrMailRemoteRefused)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// The wire's entry of entry.
+func mailRemoteVaultEntryOf(entry *protocol.VaultEntry) (*mailRemoteVaultEntry, error) {
+	entryBytes, err := proto.Marshal(entry)
+	if err != nil {
+		return nil, err
+	}
+	return &mailRemoteVaultEntry{Entry: entryBytes}, nil
+}
+
+// The entry the wire's names; ErrMailRemoteRefused for one that does not parse, and for none.
+func (self *mailRemoteVaultEntry) entry() (*protocol.VaultEntry, error) {
+	entry := &protocol.VaultEntry{}
+	if len(self.Entry) == 0 || proto.Unmarshal(self.Entry, entry) != nil {
+		return nil, fmt.Errorf("%w: a vault entry that does not parse", ErrMailRemoteRefused)
+	}
+	return entry, nil
+}
+
+// used_at's reply: each domain's proto bytes.
+type mailRemoteUsedAt struct {
+	UsedAt [][]byte `json:"used_at"`
+}
+
+// The wire's reply of usedAt.
+func mailRemoteUsedAtOf(usedAt []*protocol.VaultUsedAt) (*mailRemoteUsedAt, error) {
+	wire := &mailRemoteUsedAt{UsedAt: [][]byte{}}
+	for _, domain := range usedAt {
+		domainBytes, err := proto.Marshal(domain)
+		if err != nil {
+			return nil, err
+		}
+		wire.UsedAt = append(wire.UsedAt, domainBytes)
+	}
+	return wire, nil
+}
+
+// The domains the wire's names; ErrMailRemoteRefused for one that does not parse.
+func (self *mailRemoteUsedAt) usedAt() ([]*protocol.VaultUsedAt, error) {
+	usedAt := []*protocol.VaultUsedAt{}
+	for _, domainBytes := range self.UsedAt {
+		domain := &protocol.VaultUsedAt{}
+		if err := proto.Unmarshal(domainBytes, domain); err != nil {
+			return nil, fmt.Errorf("%w: a Used at that does not parse", ErrMailRemoteRefused)
+		}
+		usedAt = append(usedAt, domain)
+	}
+	return usedAt, nil
+}
+
+// one_time_codes' request: the codes from since on, in ms since the epoch.
+type mailRemoteCodesRequest struct {
+	SinceMillis int64 `json:"since_ms"`
+}
+
+// group_member_add's and group_member_remove's request: the group, the member, and the group's repo where the caller
+// selected one (the *ForRepo calls), nil for the address-only call.
+type mailRemoteGroupMemberRequest struct {
+	Group          string `json:"group"`
+	ExpectedRepoId *Id    `json:"expected_repo_id,omitempty"`
+	MemberId       Id     `json:"member_id"`
 }

@@ -129,6 +129,15 @@ type checkSettings struct {
 	// holds it equal to its source and rewrites it: the stale rule passes a listed file while that test exists,
 	// which every module's go test runs in make check
 	generatedFileTests map[string]string
+
+	// §2.6's Algorithms (signing_inventory_test.go; D-TRUST-14): each place a non-test file a release links uses
+	// Ed25519, P-256 or RSA-2048, keyed "<file> <algorithm>", with the §2.6 row it rests under, or the question of
+	// one §2.6 has no row for yet, and why (signing_uses_test.go). A use that matches nothing fails, so the list only
+	// shrinks.
+	curveUses map[string]curveUse
+	// §2.6's Algorithms table's rows the list names, each by a short key, as the row's Use cell reads in the design
+	// source, which TestHygieneCurveRowsAreSection26 holds it to
+	curveRows map[string]string
 }
 
 // What a module's license file says beyond its licenses' own words, read by a person.
@@ -495,6 +504,8 @@ func defaultCheckSettings() *checkSettings {
 				why:   "an address literal a ClientHello must not carry as SNI; TLS's owner may move it to documentation space",
 			},
 		},
+		curveUses: defaultCurveUses(),
+		curveRows: defaultCurveRows(),
 	}
 }
 

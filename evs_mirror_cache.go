@@ -15,6 +15,9 @@
 //	                                                them, each inline record's body cut out to inl/, the head and
 //	                                                erasure pin it was read at, and what its chain used; the name is
 //	                                                keyed (cache/key), so none shows a path
+//	  <repo>/cache/dir/<name>                       a directory's listing a List verified: its rows' names and kinds,
+//	                                                the head, erasure pin and read record it was listed at, replaced at
+//	                                                each listing; keyed as ver/'s names are
 //	  cache/index/<page>                            the index: each file's size, coarse last access and pins
 //	  cache/key                                     the key a version's name is keyed under, and the page count
 //	  cache/offline                                 the repos the person keeps offline
@@ -24,6 +27,9 @@
 //	read     ReadHead's and ReadVersion's reads that verified and reconstructed a version (evs_read.go): the version,
 //	         and every segment range and slot its reply and its later rounds carried. A version under a prefix rule,
 //	         a pending drop's, a collected one, and a provenance read whose push's record was not read are not kept
+//	list     List's verified listing of a directory at the newest head (evs_list.go): its rows as evs folds them, which a
+//	         List away from the holder answers from (evs_list_offline.go; QD-1886). A listing under a prefix rule, of
+//	         the listeners kind, or asked by version is not kept
 //	write    each segment this device uploaded, once the holder's receipt held to it (evs_upload.go): written
 //	         segments stay cached, clean, since the holder holds them
 //	queued   a queued write's content, put with the queued pin by the write queue (storage-queue) and released once
@@ -124,6 +130,7 @@ const (
 	evsCacheSlot
 	evsCacheVersion
 	evsCacheInline
+	evsCacheListing
 )
 
 // The cache's names: a repo's files under mirror/<repo>/cache/, the index and its own files under mirror/cache/.
@@ -133,6 +140,7 @@ const (
 	evsCacheSlotDirectory    = "slot/"
 	evsCacheVersionDirectory = "ver/"
 	evsCacheInlineDirectory  = "inl/"
+	evsCacheListingDirectory = "dir/"
 	evsCacheIndexDirectory   = "index/"
 	evsCacheKeyName          = "key"
 	evsCacheOfflineName      = "offline"
@@ -278,7 +286,7 @@ func decodeEvsCachePage(data []byte) ([]*evsCacheEntry, error) {
 			if entry.version, ok = uvarint(); !ok {
 				return nil, refused
 			}
-		case evsCacheSegment, evsCacheRange, evsCacheSlot, evsCacheInline:
+		case evsCacheSegment, evsCacheRange, evsCacheSlot, evsCacheInline, evsCacheListing:
 		default:
 			return nil, refused
 		}
