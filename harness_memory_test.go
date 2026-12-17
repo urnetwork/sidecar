@@ -132,3 +132,24 @@ func TestHarnessMemoryRecall(t *testing.T) {
 		t.Fatal("disabled memory was recalled")
 	}
 }
+
+// A length cap through the middle of a credential cannot preserve a fragment
+// by preventing recognition. Check the task, the failure and the repair.
+func TestHarnessMemoryRedactsBeforeClipping(t *testing.T) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &harnessMemoryStore{redactor: redactor}
+	text, start, end := expandRedactTestText(t, "stored «ghp_{alnum:36}»", 7)
+	limit := end - 4
+	note, err := store.checkedEntry(HarnessMemoryEntry{Text: text, Why: text, How: text}, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{note.Text, note.Why, note.How} {
+		if len(field) > limit || strings.Contains(field, text[start:limit]) || !strings.HasPrefix(field, "stored ") {
+			t.Fatal("memory preserved part of the credential or lost its prefix")
+		}
+	}
+}

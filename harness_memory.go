@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -42,11 +43,11 @@ func init() {
 // A prompt's recalled vault and proposals. Access runs in the owning turn,
 // including the sequential memory_note tool.
 type harnessMemoryPrompt struct {
-	vault    Id
-	task     harnessPersonMessage
-	notes    []HarnessMemoryEntry
-	saved    []HarnessMemoryEntry
-	repaired bool
+	vault   Id
+	task    harnessPersonMessage
+	notes   []HarnessMemoryEntry
+	saved   []HarnessMemoryEntry
+	failure string
 }
 
 // Proposals are staged only. A taint later in the prompt still excludes them.
@@ -211,6 +212,24 @@ func (self *harnessAgent) mayRemember() bool {
 	return self.profile == HarnessProfileLocal && self.parent == nil && !self.run.Tainted() && !self.run.readerTargets.any()
 }
 
+// Keep a compact record of the actual work. Redaction must happen before
+// shortening the text or the last credential could be cut into an unrecognizable prefix.
+func (self *harnessMemoryStore) checkedEntry(entry HarnessMemoryEntry, limit int) (HarnessMemoryEntry, error) {
+	if limit <= 0 {
+		return HarnessMemoryEntry{}, errHarnessMemoryInvalid
+	}
+	if err := self.redact(&entry); err != nil {
+		return HarnessMemoryEntry{}, err
+	}
+	for _, field := range []*string{&entry.Text, &entry.Why, &entry.How} {
+		*field = strings.ToValidUTF8((*field)[:min(len(*field), limit)], "")
+	}
+	if strings.TrimSpace(entry.Text) == "" {
+		return HarnessMemoryEntry{}, errHarnessMemoryInvalid
+	}
+	return entry, nil
+}
+
 // Never store the worker's free-form summary. A repair is identified from
 // check history. The preference source, task and evidence are redacted on write.
 func (self *harnessAgent) finishMemory(ctx context.Context) {
@@ -218,8 +237,17 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 	if !ok || self.memory.vault == (Id{}) || !self.mayRemember() {
 		return
 	}
+	store, err := source.sidecar.memoryStore()
+	if err != nil || store.place.vaultId != self.memory.vault {
+		return
+	}
 	settings := self.harness.settings
 	notes := slices.Clone(self.memory.notes)
+	for i := range notes {
+		if err := store.redact(&notes[i]); err != nil {
+			return
+		}
+	}
 	checked := self.amplifier.checks.status == "passed"
 	if len(notes) > 0 && !checked {
 		preview, _ := json.Marshal(notes)
@@ -231,23 +259,24 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 	task := self.memory.task
 	if checked && task.id != "" && settings.MemoryEvidenceByteCount > 0 {
 		kind := harnessMemorySuccess
-		if self.memory.repaired {
-			kind = harnessMemoryRepair
-		}
-		limit := settings.MemoryEvidenceByteCount
-		text := strings.ToValidUTF8(task.text[:min(len(task.text), limit)], "")
 		evidence := self.amplifier.checks.detail
+		if self.memory.failure != "" {
+			kind = harnessMemoryRepair
+			evidence = "Passed after repair. " + evidence + "\nEarlier check failed. " + self.memory.failure
+		}
 		how := fmt.Sprintf("Verified %d workspace files.", len(self.amplifier.files))
-		if self.amplifier.commands != nil && len(self.amplifier.commands) > 0 {
+		if len(self.amplifier.commands) > 0 {
 			how += fmt.Sprintf(" Ran %d commands.", len(self.amplifier.commands))
 		}
-		notes = append(notes, HarnessMemoryEntry{Id: NewId(), Run: self.run.Id(), Source: task.id, Kind: kind, Text: text, Why: strings.ToValidUTF8(evidence[:min(len(evidence), limit)], ""), How: how, TimeMillis: self.harness.clock.Now().UnixMilli()})
+		if len(self.amplifier.files) > 0 {
+			how += "\n" + strings.Join(slices.Sorted(maps.Keys(self.amplifier.files)), ", ")
+		}
+		note, err := store.checkedEntry(HarnessMemoryEntry{Id: NewId(), Run: self.run.Id(), Source: task.id, Kind: kind, Text: task.text, Why: evidence, How: how, TimeMillis: self.harness.clock.Now().UnixMilli()}, settings.MemoryEvidenceByteCount)
+		if err == nil {
+			notes = append(notes, note)
+		}
 	}
 	if len(notes) == 0 || !self.mayRemember() {
-		return
-	}
-	store, err := source.sidecar.memoryStore()
-	if err != nil {
 		return
 	}
 	if err := store.append(ctx, self.memory.vault, notes, settings); err == nil {
