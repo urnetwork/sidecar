@@ -904,6 +904,8 @@ barrier oauth_service_call.send.before oauth_service_call.go
 barrier oauth_service_call.taint.before oauth_service_call.go
 barrier oauth_strict.attempt.after oauth_strict.go
 barrier oauth_strict.present.before oauth_strict.go
+barrier plan_renew.attempt.after plan_renew.go
+barrier plan_renew.present.before plan_renew.go
 barrier posture.commit.after device/posture_apply.go
 barrier posture.commit.before device/posture_apply.go
 barrier posture.floor.after device/posture_apply.go
@@ -1368,6 +1370,7 @@ secret connect_sequence_tls_key sidecar_new_connect.go
 secret connection_credential oauth_flow.go
 secret connection_credential oauth_revoke.go
 secret connection_credential oauth_store.go
+secret connection_credential plan_store.go
 secret delegation_reader_seed config_authkey.go
 secret delegation_reader_seed identity_admission.go
 secret delegation_reader_seed record_secret_match.go
