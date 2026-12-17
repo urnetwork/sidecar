@@ -348,8 +348,8 @@ func VerifySocketTicket(received []byte, keys []*SocketTicketKey, nowMillis uint
 		Signature: signedTicket.GetSignature(),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_TICKET),
 	}
-	// The service's Ed25519 signature, which §2.6 keeps as evidence: until the lease key's MAC is built (D-SOCK-23,
-	// track sig-tickets), a ticket is still admitted on it alone.
+	// The service's Ed25519 signature, which §2.6 keeps as evidence and which admits nothing: AdmitSocketTicket
+	// checks the lease key's MAC before it (D-SOCK-23).
 	if err := bridge.VerifyTicketEvidence(signed, SocketTicketPurpose, key.PublicKey); err != nil {
 		return nil, err
 	}
