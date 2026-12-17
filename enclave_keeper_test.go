@@ -194,3 +194,89 @@ func TestEnclaveReplacedBeforeExpiry(t *testing.T) {
 		t.Fatal("expiry", card, world.effects, err)
 	}
 }
+
+// A stop keeps the cause on the device and preserves the original
+// configuration. Only a new incarnation can satisfy a person's start.
+func TestEnclaveLifecycleStopAndStart(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	ctx := t.Context()
+	card, err := world.keeper.Card(ctx, world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := EnclaveStopRecord{Cause: EnclaveStopRun, RunId: NewId(), RunName: "review", Tainted: true}
+	var recorded EnclaveStopRecord
+	stopped := false
+	lifecycle := &EnclaveLifecycle{
+		Store: world.keeper.Store, Keeper: world.keeper,
+		RecordStop: func(ctx context.Context, target EnclaveLifecycleTarget, stop EnclaveStopRecord) error {
+			recorded = stop
+			return nil
+		},
+		RequestStop: func(ctx context.Context, target EnclaveLifecycleTarget) error {
+			if target != card.Target || recorded != reason {
+				t.Fatal("stopped the wrong incarnation or failed to keep the cause")
+			}
+			stopped = true
+			return nil
+		},
+	}
+	if err := lifecycle.Stop(ctx, card.Target, SidecarActUnconfirmed, reason); err == nil || stopped || recorded.Cause != "" {
+		t.Fatal("the run stopped without confirmation")
+	}
+	other := card.Target
+	other.Incarnation++
+	if err := lifecycle.Stop(ctx, other, SidecarActConfirmed, reason); !errors.Is(err, ErrEnclaveSettingsConflict) || stopped {
+		t.Fatal("stale target", err)
+	}
+	if err := lifecycle.Stop(ctx, card.Target, SidecarActConfirmed, reason); err != nil || !stopped {
+		t.Fatal("confirmed stop", err)
+	}
+	world.facts.Stop = recorded
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+	next := card.Target
+	lifecycle.RequestStart = func(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error) {
+		return next, nil
+	}
+	if _, err := lifecycle.Start(ctx, card.Target, SidecarActConfirmed); !errors.Is(err, ErrSidecarGateDenied) {
+		t.Fatal("start before revocation", err)
+	}
+	world.facts.Revoked = true
+	if _, err := lifecycle.Start(ctx, card.Target, SidecarActConfirmed); !errors.Is(err, ErrEnclaveSettingsConflict) {
+		t.Fatal("an old identity was reused", err)
+	}
+	next.Incarnation++
+	next.SidecarId = NewId()
+	got, err := lifecycle.Start(ctx, card.Target, SidecarActConfirmed)
+	if err != nil || got != next {
+		t.Fatal("fresh incarnation", got, err)
+	}
+	read, err := lifecycle.Store.Read(ctx, world.enclaveId)
+	if err != nil || read.File == nil || read.Version != 1 {
+		t.Fatal("stop removed settings", err)
+	}
+}
+
+// The agents' stop path cannot take down a network indexer.
+func TestEnclaveLifecycleNoRunMayStopTheIndexer(t *testing.T) {
+	world := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
+	card, err := world.keeper.Card(t.Context(), world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle := &EnclaveLifecycle{
+		Store: world.keeper.Store, Keeper: world.keeper,
+		RecordStop: func(context.Context, EnclaveLifecycleTarget, EnclaveStopRecord) error {
+			t.Fatal("an indexer stop was recorded for a run")
+			return nil
+		},
+		RequestStop: func(context.Context, EnclaveLifecycleTarget) error {
+			t.Fatal("an indexer was stopped by a run")
+			return nil
+		},
+	}
+	reason := EnclaveStopRecord{Cause: EnclaveStopRun, RunId: NewId(), RunName: "build"}
+	if err := lifecycle.Stop(t.Context(), card.Target, SidecarActConfirmed, reason); !errors.Is(err, ErrSidecarActionInvalid) {
+		t.Fatal("run stop", err)
+	}
+}

@@ -37,10 +37,18 @@ type EnclaveRemovalStatus struct {
 type EnclaveLifecycle struct {
 	Sidecar *Sidecar
 	Store   *EnclaveSettingsStore
-	Status  func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
-	Revoke  func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Destroy func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Retire  func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// The same current card the person saw. Keep the cause in the local
+	// record alone. The provider receives only the exact target.
+	Keeper      *EnclaveKeeper
+	RecordStop  func(context.Context, EnclaveLifecycleTarget, EnclaveStopRecord) error
+	RequestStop func(context.Context, EnclaveLifecycleTarget) error
+	// The device's approved start through the normal kind 19 provisioning
+	// flow, which commits a new identity and incarnation before returning.
+	RequestStart func(context.Context, EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error)
+	Status       func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
+	Revoke       func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Destroy      func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Retire       func(context.Context, EnclaveLifecycleTarget, []byte) error
 }
 
 // Partial completion remains uncertain under the same effect key.
@@ -254,4 +262,73 @@ func (self *EnclaveLifecycle) LookupRemoval(ctx context.Context, canonical []byt
 		return pending, nil
 	}
 	return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: target.EnclaveId.Bytes()}, nil
+}
+
+// Refreshes the card on the acting device. A replacement cannot inherit
+// the person's confirmation for its predecessor.
+func (self *EnclaveLifecycle) confirmedCard(ctx context.Context, target EnclaveLifecycleTarget, origin SidecarActOrigin) (*EnclaveKeeperCard, error) {
+	if self == nil || self.Store == nil || self.Keeper == nil || self.Keeper.Store != self.Store || origin != SidecarActConfirmed {
+		return nil, ErrSidecarGateDenied
+	}
+	card, err := self.Keeper.Card(ctx, target.EnclaveId)
+	if err != nil {
+		return nil, err
+	}
+	if card.Target != target {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	return card, ctx.Err()
+}
+
+// The person's stop, including confirmation of a run's request. The daemon
+// observes that exact stop and signs its own revocation. No settings or
+// cards are erased here, and no run can stop the network indexer.
+func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleTarget, origin SidecarActOrigin, reason EnclaveStopRecord) error {
+	card, err := self.confirmedCard(ctx, target, origin)
+	if err != nil {
+		return err
+	}
+	if !card.CanStop || self.RecordStop == nil || self.RequestStop == nil {
+		return ErrSidecarGateDenied
+	}
+	switch reason.Cause {
+	case EnclaveStopPerson:
+		if reason != (EnclaveStopRecord{Cause: EnclaveStopPerson}) {
+			return ErrSidecarActionInvalid
+		}
+	case EnclaveStopRun:
+		if card.Indexer || reason.RunId == (Id{}) || reason.RunName == "" {
+			return ErrSidecarActionInvalid
+		}
+	default:
+		return ErrSidecarActionInvalid
+	}
+	if err := self.RecordStop(ctx, target, reason); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return self.RequestStop(ctx, target)
+}
+
+// Starting a stopped enclave is a new provisioning. A response naming
+// the old incarnation, its device, or another enclave is no success.
+func (self *EnclaveLifecycle) Start(ctx context.Context, target EnclaveLifecycleTarget, origin SidecarActOrigin) (EnclaveLifecycleTarget, error) {
+	card, err := self.confirmedCard(ctx, target, origin)
+	if err != nil {
+		return EnclaveLifecycleTarget{}, err
+	}
+	if !card.CanStart || self.RequestStart == nil {
+		return EnclaveLifecycleTarget{}, ErrSidecarGateDenied
+	}
+	next, err := self.RequestStart(ctx, target)
+	if err != nil {
+		return EnclaveLifecycleTarget{}, err
+	}
+	if next.EnclaveId != target.EnclaveId || next.Incarnation <= target.Incarnation ||
+		next.SidecarId == (Id{}) || next.SidecarId == target.SidecarId {
+		return EnclaveLifecycleTarget{}, ErrEnclaveSettingsConflict
+	}
+	return next, nil
 }

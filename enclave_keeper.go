@@ -52,8 +52,12 @@ type EnclaveKeeperObservation struct {
 // The card fields together with what the observing device may do. Silence
 // changes the card only. Billing follows the verified running interval.
 type EnclaveKeeperCard struct {
-	Target          EnclaveLifecycleTarget
-	Stop            EnclaveStopRecord
+	Target EnclaveLifecycleTarget
+	Stop   EnclaveStopRecord
+	// Person-facing controls. Unattended restarts use the narrower rules below.
+	Indexer         bool
+	CanStop         bool
+	CanStart        bool
 	Running         bool
 	Unreachable     bool
 	CatalogOut      bool
@@ -138,10 +142,15 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	canStart := authority && file.Keeper != nil && *file.Keeper == place.sidecarId
 	placed := (file.Provider == EnclaveProviderCathedral && facts.PinnedHost && bootstrap.GetCloud() == "") ||
 		(EnclaveCloudKnown(file.Provider) && bootstrap.GetCloud() == file.Provider && facts.OwnAccount)
+	card.Indexer = indexer
+	card.CanStart = authority && placed && !facts.CatalogOut && facts.Revoked &&
+		(view.State == protocol.EnclaveState_ENCLAVE_STATE_STOPPED ||
+			(view.State == protocol.EnclaveState_ENCLAVE_STATE_FAILED && facts.ProviderLost))
 	now := self.Clock.Now()
 	switch view.State {
 	case protocol.EnclaveState_ENCLAVE_STATE_RUNNING:
 		card.Running = true
+		card.CanStop = authority
 		card.Unreachable = view.Unreachable || (!facts.LastSeen.IsZero() && now.Sub(facts.LastSeen) >= settings.UnreachableAfter)
 		if facts.Expires.IsZero() || now.Before(facts.Expires.Add(-settings.ProfileExpiryNotice)) {
 			return card, nil
