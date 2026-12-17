@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -54,6 +55,8 @@ func NewTable(release Release, results *Results) (*Table, error) {
 		!validDate(release.PriceDate) || release.PriceSource == "" || !release.Rates.valid() {
 		return nil, errors.New("invalid projections release")
 	}
+	release.Models = slices.Clone(release.Models)
+	release.Projections = slices.Clone(release.Projections)
 	table := &Table{release: release, prices: map[string]Model{}, projected: map[cellId]Projection{}, measured: map[cellId]Measurement{}}
 	for _, model := range release.Models {
 		if model.Id == "" || (Combination{Worker: model.Id}).Id() == "" || table.prices[model.Id].Id != "" ||
@@ -103,6 +106,11 @@ func NewTable(release Release, results *Results) (*Table, error) {
 		}
 		table.bench = results.Bench
 		for _, cell := range results.Cells {
+			cell.Trials = slices.Clone(cell.Trials)
+			if cell.Mentor != nil {
+				mentor := *cell.Mentor
+				cell.Mentor = &mentor
+			}
 			table.measured[cellId{Task: cell.Task, Combination: cell.Combination}] = cell
 		}
 	}
@@ -173,8 +181,7 @@ func (self Tag) Visible(localDefault bool, showAll bool) bool {
 func (self *Table) stale(pair Combination, cell Measurement) bool {
 	worker := self.prices[pair.Worker]
 	mentor := self.prices[pair.Mentor]
-	return cell.Bench != self.bench || worker.Serving != cell.Worker.Serving || worker.Provider != cell.Worker.Provider ||
-		(cell.Mentor != nil && (mentor.Serving != cell.Mentor.Serving || mentor.Provider != cell.Mentor.Provider))
+	return cell.Bench != self.bench || worker.changed(cell.Worker) || (cell.Mentor != nil && mentor.changed(*cell.Mentor))
 }
 
 // Lookup never combines a measured numerator with a projected denominator.
@@ -191,8 +198,16 @@ func (self *Table) Lookup(task Task, id string) Tag {
 	measured, found := self.measured[key]
 	base, hasBase := self.measured[baseline]
 	if found && hasBase {
-		result.Worker, _ = self.measure(pair, measured)
-		result.Reference, _ = self.measure(basePair, base)
+		worker, err := self.measure(pair, measured)
+		if err != nil {
+			return result
+		}
+		reference, err := self.measure(basePair, base)
+		if err != nil {
+			return result
+		}
+		result.Worker = worker
+		result.Reference = reference
 		result.Source = measured.Bench
 		result.Measured = measured.Date
 		result.Stale = self.stale(pair, measured) || self.stale(basePair, base)
@@ -240,7 +255,7 @@ func detail(tag Tag, worker Model, mentor Model) string {
 	price := base.NanoUsdPerPass / current.NanoUsdPerPass
 	behavior := current.Behavioral / base.Behavioral
 	line := "More done for what it spends"
-	if price >= behavior {
+	if price > behavior {
 		line = "Mostly price"
 	}
 	if worker.Route == "local" && mentor.Id == "" {

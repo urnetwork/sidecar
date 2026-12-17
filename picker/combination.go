@@ -46,13 +46,22 @@ func (self Task) Label() string {
 
 // Model names an eligible catalog entry and the serving identity that invalidates a measurement.
 type Model struct {
-	Id       string `json:"id"`
-	Route    string `json:"route"`
-	Provider string `json:"provider"`
-	Family   string `json:"family,omitempty"`
-	Serving  string `json:"serving"`
-	Open     bool   `json:"open,omitempty"`
-	Price    Price  `json:"price"`
+	Id           string `json:"id"`
+	Route        string `json:"route"`
+	Provider     string `json:"provider"`
+	Family       string `json:"family,omitempty"`
+	Serving      string `json:"serving"`
+	Quantization string `json:"quantization,omitempty"`
+	Parser       string `json:"parser,omitempty"`
+	Open         bool   `json:"open,omitempty"`
+	Price        Price  `json:"price"`
+}
+
+// changed marks a measurement stale even if a provider reuses its serving id.
+func (self Model) changed(setup Setup) bool {
+	return self.Provider != setup.Provider || self.Serving != setup.Serving ||
+		(self.Quantization != "" && self.Quantization != setup.Quantization) ||
+		(self.Parser != "" && self.Parser != setup.Parser)
 }
 
 // eligible excludes managed harnesses and attached sessions.

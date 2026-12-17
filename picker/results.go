@@ -47,6 +47,7 @@ type Setup struct {
 	Provider     string `json:"provider"`
 	Serving      string `json:"serving"`
 	Quantization string `json:"quantization"`
+	Parser       string `json:"parser,omitempty"`
 	Effort       string `json:"effort"`
 	Strength     string `json:"strength"`
 }
