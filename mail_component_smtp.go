@@ -113,8 +113,10 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	consented := func() bool {
 		return run.ctx.Err() == nil && client.smtpEnabledLocally() && memberKey(client.sidecarId) != nil
 	}
+	// a downgrade's or a lapse's grace holds the hosted mailbox read-only: no p/, or/ or o/ write until the mail repos
+	// move or the network pays (mail_grace.go; D-SMTP-24)
 	host, err := NewSmtpProverHost(&SmtpProverHostArgs{
-		Prover: prover, Mailbox: mailbox, SidecarId: client.sidecarId, MailEnabled: consented,
+		Prover: prover, Mailbox: mailbox, SidecarId: client.sidecarId, MailEnabled: consented, Waits: client.mailWaits,
 		Settings: settings, Clock: clock, Log: client.log,
 	})
 	if err != nil {
@@ -145,7 +147,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	hold := NewSmtpStatusHold(settings, clock)
 	runner, err := NewSmtpOutboxRunner(&SmtpOutboxRunnerArgs{
 		Sender: sender, Mailbox: mailbox, SidecarId: client.sidecarId, MemberDeviceKey: memberKey,
-		Consented: consented, OwnCap: host.Cap, Hold: hold, Settings: settings, Clock: clock, Log: client.log,
+		Consented: consented, OwnCap: host.Cap, Hold: hold, Waits: client.mailWaits, Settings: settings, Clock: clock, Log: client.log,
 	})
 	if err != nil {
 		sender.Close()

@@ -355,6 +355,7 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 	self.toolSet = next
 	self.leafNodeId = tailId
 	self.systemNodeId = tailId
+	self.noteCacheBreakWithLock(InferCacheBreakToolLoad)
 	for _, node := range self.contextNodes {
 		// a compaction branch from before the patch takes the system in force at its node
 		node.needsToolsLoadPatch = true

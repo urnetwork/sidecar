@@ -15,6 +15,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"math/bits"
 
 	"google.golang.org/protobuf/proto"
 
@@ -165,20 +166,68 @@ type InferToolCall struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
-// What a call used: tokens in, out, read from a cache and spent reasoning, and for a remote call what the broker
-// charged, in nano-USD (§9.6).
+// What a call used (§6.4; DESIGN-SECOND-PASS.md entry 25 §50.5): all its input, of which some was read from a cache,
+// some written to one, by lifetime, and the rest fresh; its output and the reasoning within it; the label of the
+// cache miss the device saw, where it saw one; and for a remote call what the broker charged, in nano-USD (§9.6).
 type InferUsage struct {
-	InputTokens     uint64 `json:"input_tokens"`
-	OutputTokens    uint64 `json:"output_tokens"`
+	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
+	// InferMessagesUsage read each API's): reads, writes and fresh input together.
+	InputTokens  uint64 `json:"input_tokens"`
+	OutputTokens uint64 `json:"output_tokens"`
+	// The input read from a provider's cache, or a local engine's reused prefix: h's numerator (InferCacheHitRate).
 	CachedTokens    uint64 `json:"cached_tokens"`
 	ReasoningTokens uint64 `json:"reasoning_tokens"`
-	ChargeNanoUsd   uint64 `json:"charge_nano_usd,omitempty"`
+	// The input written to a provider's cache, every lifetime's (QD-1884): input the cache did not serve. A provider
+	// that caches by itself and reports no write, as Chat Completions' engines, leaves it 0 and its writes in the fresh
+	// input.
+	CacheWriteTokens uint64 `json:"cache_write_tokens,omitempty"`
+	// The part of CacheWriteTokens written at the model's longer lifetime, Messages' hour or Responses' extended
+	// retention, never more than CacheWriteTokens; the shorter lifetime's writes are the difference (QD-1884).
+	CacheWriteLongTokens uint64 `json:"cache_write_long_tokens,omitempty"`
+	ChargeNanoUsd        uint64 `json:"charge_nano_usd,omitempty"`
 	// A remote call's whole charge, the provider's usage at the catalog's prices of the model it served, of which
 	// ChargeNanoUsd is the part charged, never past the call's budget reservation (§9.7): equal to it where URnetwork
 	// covered nothing, zero where the broker gave no charge.
 	ProviderChargeNanoUsd uint64 `json:"provider_charge_nano_usd,omitempty"`
 	// What URnetwork covered of the whole charge, the "URnetwork covered $x" a direct call's usage shows (§9.7).
 	CoveredNanoUsd uint64 `json:"covered_nano_usd,omitempty"`
+	// Why the call's cache served less than its request shared with the one before, as the device labeled it
+	// (D-CACHE-23, infer_cache_miss.go); nil where it missed nothing or nothing compared it. It stays on the device.
+	CacheMiss *InferCacheMiss `json:"cache_miss,omitempty"`
+}
+
+// The input that was neither read from a cache nor written to one: all input less reads and writes, never below 0.
+func (self *InferUsage) FreshInputTokens() uint64 {
+	served := min(self.CachedTokens, self.InputTokens)
+	return self.InputTokens - served - min(self.CacheWriteTokens, self.InputTokens-served)
+}
+
+// The call's hit rate, h (InferCacheHitRate).
+func (self *InferUsage) CacheHitRate() float64 {
+	return InferCacheHitRate(self.CachedTokens, self.InputTokens)
+}
+
+// The hit rate h (entry 25 §50.5, D-CACHE-24): cache reads over all input, token-weighted, so a cache write counts as
+// input the cache did not serve, and Messages' input is its three fields summed. The one definition the meter, the
+// bench, the release gate and the fleet's share use: a run's or a model's h is its reads summed over its input
+// summed, never a mean of the calls' rates. A read past all input, which no honest provider reports, counts as all
+// of it, and no input at all reads 0.
+func InferCacheHitRate(readTokens uint64, inputTokens uint64) float64 {
+	if inputTokens == 0 {
+		return 0
+	}
+	return float64(min(readTokens, inputTokens)) / float64(inputTokens)
+}
+
+// h as a whole percent, rounded down, as the meter shows it (`cached 0.94M, 78%`): 0 to 100, exact for any count.
+func InferCacheHitPercent(readTokens uint64, inputTokens uint64) uint64 {
+	if inputTokens == 0 {
+		return 0
+	}
+	// read × 100 has its high word under 100, which is under inputTokens whenever it is nonzero, so Div64 holds
+	high, low := bits.Mul64(min(readTokens, inputTokens), 100)
+	percent, _ := bits.Div64(high, low, inputTokens)
+	return percent
 }
 
 // What an event is (§6.4).

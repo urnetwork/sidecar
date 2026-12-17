@@ -66,8 +66,11 @@ const (
 type BlobHistoryEntry struct {
 	ClusterId string
 	Actor     string
-	Op        BlobHistoryOp
-	Key       string
+	// The background work of Actor's process the request was made for (WithActorWork), or empty for what the
+	// process answers.
+	Work string
+	Op   BlobHistoryOp
+	Key  string
 	// PutIfMatch's condition.
 	IfEtag string
 	// A write: the ETag its bytes have, known before the store answers.
@@ -96,9 +99,17 @@ type BlobHistoryEntry struct {
 func (self *BlobHistoryEntry) String() string {
 	return fmt.Sprintf(
 		"[%d,%d] %s %s %s if=%s write=%s read=%s -> %s",
-		self.InvokeSeq, self.ReturnSeq, self.Actor, self.Op, self.Key,
+		self.InvokeSeq, self.ReturnSeq, self.Who(), self.Op, self.Key,
 		self.IfEtag, self.WriteEtag, self.ReadEtag, self.Outcome,
 	)
+}
+
+// Who made the request: its actor, and its work after a slash when it was the process's own, as evs1/purge.
+func (self *BlobHistoryEntry) Who() string {
+	if self.Work == "" {
+		return self.Actor
+	}
+	return self.Actor + "/" + self.Work
 }
 
 // Wraps store so every request through it is kept. Hand engines the recorder, and read the history
@@ -184,6 +195,7 @@ func (self *BlobRecorder) Count() int {
 // nothing but end writes it again.
 func (self *BlobRecorder) begin(ctx context.Context, entry *BlobHistoryEntry) {
 	entry.Actor = ActorName(ctx)
+	entry.Work = ActorWork(ctx)
 	entry.Invoked = self.clock.Now()
 	invokeSeq := func() uint64 {
 		self.stateLock.Lock()

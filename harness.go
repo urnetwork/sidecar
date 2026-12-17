@@ -99,6 +99,8 @@ type HarnessJournalNode struct {
 	recorded *sessionRecordedNode
 	// The original verified archive form, including references of restored parts.
 	archived *SessionJournaled
+	// The vault the archive form was read from.
+	archivedLogId Id
 	// The reader could not establish native Harness authorship for the node.
 	// Tool-payload trust and a run's taint are independent of this decision.
 	untrustedAccounting bool
