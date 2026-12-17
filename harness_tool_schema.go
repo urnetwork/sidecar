@@ -18,16 +18,16 @@ import (
 
 // One turn's tools, taken from its rendered request. Compiled declarations own their data and never change.
 type harnessToolAdmission struct {
-	names   []string
-	schemas map[string]*harnessToolSchema
-	mode    HarnessMode
+	names    []string
+	schemas  map[string]*harnessToolSchema
+	strength HarnessStrength
 }
 
 // The tools request offers, each by its declared schema compiled once. A name declared twice, or a schema outside the
 // vocabulary below, leaves that tool offered with no schema, so every call to it is refused. A tool_choice of none
 // offers nothing, and one naming a tool offers only that tool.
-func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessToolAdmission {
-	admission := &harnessToolAdmission{schemas: map[string]*harnessToolSchema{}, mode: mode}
+func newHarnessToolAdmission(request *InferRequest, strength HarnessStrength) *harnessToolAdmission {
+	admission := &harnessToolAdmission{schemas: map[string]*harnessToolSchema{}, strength: strength}
 	for _, tool := range request.Tools {
 		if tool == nil || tool.Name == "" || request.ToolChoice == "none" {
 			continue
@@ -53,7 +53,7 @@ func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessTo
 
 // The agent's current tools offered as one turn: the declarations a strict set captured, else each live tool's own
 // schema, in the set's order.
-func newHarnessToolSetAdmission(set *harnessToolSet, mode HarnessMode) *harnessToolAdmission {
+func newHarnessToolSetAdmission(set *harnessToolSet, strength HarnessStrength) *harnessToolAdmission {
 	request := &InferRequest{}
 	if set != nil && set.declarations != nil {
 		for _, declaration := range set.declarations {
@@ -64,7 +64,7 @@ func newHarnessToolSetAdmission(set *harnessToolSet, mode HarnessMode) *harnessT
 			request.Tools = append(request.Tools, &InferTool{Name: name, Schema: set.tools[index].Schema()})
 		}
 	}
-	return newHarnessToolAdmission(request, mode)
+	return newHarnessToolAdmission(request, strength)
 }
 
 // The schema keywords used by the native tools. Unsupported keywords and invalid declarations refuse the tool.

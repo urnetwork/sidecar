@@ -7,7 +7,7 @@
 // own that a kill ends whole, as the container's cgroup leaf is (enclave_container_linux.go). The Harness's clock is a
 // fake one the test moves, so the limit fires only once the command's output so far has been read.
 //
-// Recorded conditions: the host's /bin/bash, the Harness's settings at their defaults, guided mode (the scripted model
+// Recorded conditions: the host's /bin/bash, the Harness's settings at their defaults, strong harness (the scripted model
 // is unmeasured), no turn hooks. ENC's systemd-nspawn container, its seccomp shim and cgroup.kill, and `ur harness
 // serve` on the enclave leg are not on this path: their own tests and the enclave leg's integration runs hold them.
 

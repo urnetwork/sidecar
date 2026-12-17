@@ -413,7 +413,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	slices.Reverse(path)
 	// a context_edit branch whose last entry did not journal is not taken (harness_context_edit.go)
 	path = harnessCompleteContextEditPath(path, keyNodes)
-	path = harnessCompleteModePath(path)
+	path = harnessCompleteStrengthPath(path)
 	path = harnessCompleteToolsLoadPath(path)
 	if 0 < len(path) {
 		leafKey = path[len(path)-1].Entry.Id()
@@ -453,20 +453,23 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	// the run's own record names its model and mode, never the current policy; its next call records any change the
-	// current policy makes (harness_mode_dispatch.go)
+	// the run's own record names its model and strength independent of policy refreshes
 	model := harnessRecordedModel(path, open.Model)
 	resolution, err := self.modelEntry(ctx, model)
 	if err != nil {
 		return nil, err
 	}
-	mode := harnessRecordedMode(path)
-	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	strength := harnessRecordedStrength(path)
+	controls, err := harnessRecordedSettings(path)
+	if err != nil {
+		return nil, err
+	}
+	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
 	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
-	modePatchAt, modeSections := harnessModePatches(path, keyNodes)
+	strengthPatchAt, strengthSections := harnessStrengthPatches(path, keyNodes)
 	// the tools the run's system messages declared, and of them the ones its ceiling names: a launched child's head may
 	// list its parent's tools past its own (harness_cache_affinity.go), which its set never takes up
 	allDeclared := harnessDeclaredToolSet(self.tools, profile, path)
@@ -474,8 +477,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if 0 < len(toolCeiling) {
 		declared = allDeclared.within(toolCeiling)
 	}
-	if 0 <= modePatchAt {
-		// a run that changed mode keeps declaring every tool it declared within its ceiling
+	if 0 <= strengthPatchAt {
+		// a run that changed strength keeps declaring every tool it declared within its ceiling
 		toolSet = toolSet.union(declared)
 	}
 	// the tools tools_load declared, rebuilt from the registry under the ceiling, never taken from the record's names
@@ -537,17 +540,18 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCtx:      lifeCtx,
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
-		mode:         mode,
+		strength:     strength,
+		controls:     controls,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
 		meter:        harnessRestoreMeter(originals),
 
-		modePatchSections: modeSections,
-		toolsLoad:         toolsLoad,
+		strengthPatchSections: strengthSections,
+		toolsLoad:             toolsLoad,
 	}
-	// the head's tools past the set, which a mode change never declares again
+	// the head's tools past the set, which a change in strength never declares again
 	for _, name := range allDeclared.names {
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
@@ -584,7 +588,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			}
 			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
 				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
-				needsModePatch: i < modePatchAt, needsToolsLoadPatch: i < toolsLoadAt,
+				needsStrengthPatch: i < strengthPatchAt, needsToolsLoadPatch: i < toolsLoadAt,
 			})
 		}
 	}
@@ -648,10 +652,10 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
 }
 
-// Keeps only the path before a mode change whose last system entry did not reach the journal.
-func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
+// Keeps only the path before a change in strength whose last system entry did not reach the journal.
+func harnessCompleteStrengthPath(path []*HarnessJournalNode) []*HarnessJournalNode {
 	for i, node := range path {
-		tailId, transition := harnessModeTransitionTail(node.Entry)
+		tailId, transition := harnessStrengthTransitionTail(node.Entry)
 		if !transition {
 			continue
 		}
@@ -675,9 +679,9 @@ func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
 	return path
 }
 
-// Where on path the run's newest mode change gave its system message, -1 for none, and the sections its mode changes
-// gave, merged: a system message whose parent is a model_change is a mode change's (harness_mode_dispatch.go).
-func harnessModePatches(path []*HarnessJournalNode, keyNodes map[string]*HarnessJournalNode) (int, []*HarnessPiSection) {
+// Where on path the run's newest strength change gave its system message, -1 for none, and the sections its strength changes
+// gave, merged: a system message whose parent is a model_change is a change in strength's (harness_strength_dispatch.go).
+func harnessStrengthPatches(path []*HarnessJournalNode, keyNodes map[string]*HarnessJournalNode) (int, []*HarnessPiSection) {
 	at := -1
 	var sections []*HarnessPiSection
 	for i, node := range path {

@@ -44,6 +44,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "harness continue --enclave", owner: "CTXH-M14-01"},
 	// the catalog, local models and the person's models key (§6.3, §6.5, §16.4)
 	{form: "models --local --tee --provider", owner: "INFER-M11-08"},
+	{form: "models show", owner: "HSTR-2"},
 	{form: "models pull", owner: "INFER-M11-08"},
 	{form: "models settings", owner: "INFER-M11-08"},
 	{form: "models set --default --tee-only --sign-in-mail --allow --harness --tier", owner: "INFER-M11-08"},
