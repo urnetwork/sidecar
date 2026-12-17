@@ -93,6 +93,7 @@ func TestEnclaveTaskStartReservesNoMonth(t *testing.T) {
 	}
 }
 
+// A keeper or indexer takes the default unless the person explicitly opted out.
 func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 	for _, c := range []struct {
 		indexer, kept bool
@@ -119,6 +120,7 @@ func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 	}
 }
 
+// Missing accounting must refuse a requested month before any provider or billing effect.
 func TestEnclaveMonthCannotBeSkippedWhenTheLedgerIsMissing(t *testing.T) {
 	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
 	request.ReserveMonth = new(true)

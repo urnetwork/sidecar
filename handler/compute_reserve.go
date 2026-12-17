@@ -87,7 +87,7 @@ type ComputeReserveListAnswer struct {
 // POST /compute/reserve's body.
 type ComputeReserveChange struct {
 	EnclaveId *operator.Id `json:"enclave_id"`
-	On        bool         `json:"on"`
+	On        *bool        `json:"on"`
 }
 
 // POST /compute/reserve's answer.
@@ -167,7 +167,8 @@ func computeReserveMayChange(caller *ComputeApiCaller, facts *model.ComputeEncla
 	return facts.Indexer() && caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN)
 }
 
-// POST's handler, nil settings taking the defaults.
+// The setting is naturally idempotent per enclave. The ledger serializes a change under the network fence,
+// reuses an existing open month and returns the balance only on the first transition to off.
 func NewComputeSetReserveHandler(settings *model.ComputeLedgerSettings) ComputeApiHandler {
 	if settings == nil {
 		settings = model.DefaultComputeLedgerSettings()
@@ -176,7 +177,7 @@ func NewComputeSetReserveHandler(settings *model.ComputeLedgerSettings) ComputeA
 		change := &ComputeReserveChange{}
 		decoder := json.NewDecoder(bytes.NewReader(request.Body))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(change); err != nil || change.EnclaveId == nil || *change.EnclaveId == (operator.Id{}) {
+		if err := decoder.Decode(change); err != nil || change.On == nil || change.EnclaveId == nil || *change.EnclaveId == (operator.Id{}) {
 			return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
 		}
 		facts, err := controller.ComputeEnclaveReserveFacts(env, ctx, caller.NetworkId, *change.EnclaveId)
@@ -189,7 +190,7 @@ func NewComputeSetReserveHandler(settings *model.ComputeLedgerSettings) ComputeA
 		if !computeReserveMayChange(caller, facts) {
 			return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalRoleRequired)
 		}
-		if !change.On {
+		if !*change.On {
 			ended, err := controller.ComputeEnclaveReserveEnd(env, ctx, settings, caller.NetworkId, *change.EnclaveId)
 			if err != nil {
 				return nil, err
