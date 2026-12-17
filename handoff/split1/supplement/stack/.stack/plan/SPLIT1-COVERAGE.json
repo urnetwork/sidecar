@@ -1,0 +1,1138 @@
+{
+  "ledger_sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f",
+  "track_count": 110,
+  "family_counts": {
+    "storage": 66,
+    "sig": 44
+  },
+  "historical_archives": {
+    "storage": {
+      "path": ".stack/plan/storage-814-tracks.json",
+      "sha256": "931b0e147be2eb09a810f0b52c665552d58134d4081556e483dd27214bc8b655"
+    },
+    "signatures": {
+      "path": ".stack/plan/signatures-821-tracks.json",
+      "sha256": "6704f92e0b00b1081925ad77818bb7768ef983f031e8773d50bc0643e4c2ed5b"
+    }
+  },
+  "tracks": [
+    {
+      "track": "sig-agent-cert",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-agent-cert.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 40,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-connect",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-connect.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 23,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-fs150",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-fs150.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 44,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-headcheck",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-headcheck.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 42,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-hello-size",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-hello-size.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 24,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-kem-clients",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-kem-clients.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 32,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-kem-edges",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-kem-edges.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 33,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-kem-lb",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-kem-lb.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 34,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-kem-page",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-kem-page.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 35,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-key",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-key.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 2,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-keys-server",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-keys-server.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 13,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-keys-store",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-keys-store.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 12,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-links",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-links.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 16,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-measure",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-measure.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 1,
+      "changed_fields": [],
+      "prior_waiting": true,
+      "task_ids": []
+    },
+    {
+      "track": "sig-old-out",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-old-out.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 22,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-p384-certs",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-p384-certs.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 37,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-p384-dns",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-p384-dns.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 38,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-platform-certs",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-platform-certs.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 36,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-presence",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-presence.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 31,
+      "changed_fields": [
+        "files"
+      ],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-record-note",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-record-note.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 41,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-release",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-release.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 39,
+      "changed_fields": [
+        "body"
+      ],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-rows-bridge",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-rows-bridge.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 15,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-rows-config",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-rows-config.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 14,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-bridge",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-bridge.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 4,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-config",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-config.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 6,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-fakes",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-fakes.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 3,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-identity",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-identity.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 5,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-record",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-record.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 8,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-sdk",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-sdk.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 11,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-server",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-server.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 10,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-stores",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-stores.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 7,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-seam-wire",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-seam-wire.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 9,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-session-proof",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-session-proof.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 25,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-sizes",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-sizes.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 43,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-switch-delegation",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-switch-delegation.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 19,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-switch-forward",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-switch-forward.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 20,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-switch-identity",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-switch-identity.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 21,
+      "changed_fields": [
+        "body"
+      ],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-switch-recovery",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-switch-recovery.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 18,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-switch-share",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-switch-share.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 17,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-tickets",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-tickets.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 30,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-token-jwt",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-token-jwt.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 28,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-token-keys",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-token-keys.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 26,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-token-lb",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-token-lb.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 29,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "sig-token-verify",
+      "family": "signatures",
+      "current": ".stack/plan/split1-tracks/sig-token-verify.json",
+      "historical_plan": "plan/signatures-821-tracks.json",
+      "historical_row_number": 27,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-auth-reserve",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-auth-reserve.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 8,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-bridge-derive",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-bridge-derive.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 17,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-bridge-paired",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-bridge-paired.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 51,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-cache",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-cache.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 45,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-caps",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-caps.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 10,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-community-abuse",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-community-abuse.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 34,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-community-api",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-community-api.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 33,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-community-edge-login",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-community-edge-login.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 55,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-community-gates",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-community-gates.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 15,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-community-names",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-community-names.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 54,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-community-tls",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-community-tls.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 53,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-compute-agents",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-compute-agents.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 57,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-compute-broker",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-compute-broker.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 80,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-compute-history",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-compute-history.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 56,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-compute-programs",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-compute-programs.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 82,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-conformance",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-conformance.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 11,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": [
+        "EVS1-M2-51"
+      ]
+    },
+    {
+      "track": "storage-current-remote",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-current-remote.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 43,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-current-store",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-current-store.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 13,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-daemon-core",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-daemon-core.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 12,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-daemon-migrate",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-daemon-migrate.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 23,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-export-import",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-export-import.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 22,
+      "changed_fields": [
+        "after"
+      ],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-grace-delete",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-grace-delete.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 29,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-grace-evs",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-grace-evs.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 27,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-grace-monitor",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-grace-monitor.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 30,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-grace-pass",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-grace-pass.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 28,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-grace-team",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-grace-team.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 79,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-headcheck-community",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-headcheck-community.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 49,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-hints-wake",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-hints-wake.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 64,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-island-genesis",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-island-genesis.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 14,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-listeners-community",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-listeners-community.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 81,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-listeners-list",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-listeners-list.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 37,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-listeners-warp",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-listeners-warp.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 41,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-log-adopt-server",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-log-adopt-server.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 32,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-log-sequencer",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-log-sequencer.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 7,
+      "changed_fields": [],
+      "prior_waiting": true,
+      "task_ids": [
+        "TEAM-M2-22"
+      ]
+    },
+    {
+      "track": "storage-log-server",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-log-server.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 31,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-merge-grace",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-merge-grace.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 59,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-outbox",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-outbox.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 76,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-paired-wake",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-paired-wake.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 78,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-receiver",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-receiver.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 58,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-remote",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-remote.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 60,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-remote-apps",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-remote-apps.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 63,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mail-remote-send",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mail-remote-send.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 77,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-mcp-community",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-mcp-community.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 52,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-memory-probes",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-memory-probes.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 24,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-migrate-clash",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-migrate-clash.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 21,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-migrate-engine",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-migrate-engine.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 19,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": [
+        "EVS1-M2-52"
+      ]
+    },
+    {
+      "track": "storage-migrate-keys",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-migrate-keys.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 20,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-migrate-routes",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-migrate-routes.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 18,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-moves",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-moves.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 48,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-network-store",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-network-store.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 44,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-pair-route",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-pair-route.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 50,
+      "changed_fields": [
+        "after"
+      ],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-queue",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-queue.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 46,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": [
+        "EVS1-M5-01"
+      ]
+    },
+    {
+      "track": "storage-record-community",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-record-community.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 47,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-record-v3-read",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-record-v3-read.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 25,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-restricted-session",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-restricted-session.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 35,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-revoke-at-api",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-revoke-at-api.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 16,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-sdk",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-sdk.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 61,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-sdk-vpn",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-sdk-vpn.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 62,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-service",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-service.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 9,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-socket",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-socket.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 39,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-socket-hints",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-socket-hints.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 40,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-socket-service",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-socket-service.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 38,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-sockets-gate",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-sockets-gate.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 36,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-sockets-server",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-sockets-server.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 42,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-tier-rule-island-reruns",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-tier-rule-island-reruns.json",
+      "historical_plan": null,
+      "historical_row_number": null,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    },
+    {
+      "track": "storage-tiers-server",
+      "family": "storage",
+      "current": ".stack/plan/split1-tracks/storage-tiers-server.json",
+      "historical_plan": "plan/storage-814-tracks.json",
+      "historical_row_number": 26,
+      "changed_fields": [],
+      "prior_waiting": false,
+      "task_ids": []
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "track": "sig-kem-clients",
+  "repos": "sidecar sdk",
+  "after": "sig-connect, sig-seam-identity (step 7 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/api_transport_connect.go",
+    "sidecar/api_transport_http.go",
+    "sidecar/settings.go",
+    "sidecar/host_edge_identity.go",
+    "sidecar/sidecar_new_connect.go",
+    "sidecar/infer_compute_client.go",
+    "sidecar/attest_policy_fetch.go",
+    "sdk/api_dpop.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Between URnetwork's own ends, X25519MLKEM768 alone (§6.9, D-PROTO-29): a settings field `ServiceKeyExchange` for clients of api, gkm, sockets, dns, evs, the platform's transports and compute hosts, and connect's own settings from C24 for sessions. Refuse a certificate chain with any key weaker than RSA 2,048 bits or ECDSA P-384/P-521 (a P-256 CA key refuses). A refused connection reports UNAVAILABLE with the reason. Hosts that aren't URnetwork's keep the platform's rules. The default is the design's rule: refuse. There is no off switch, so sidecars can't be deployed against an lb that lacks the group (owner step, question sig-plan-lb-openssl). Connect's platform transports take the group list through the TLS settings they already have, and then no longer send Chrome's hello: build that part only after question sig-plan-chrome-hello is answered. Tests: a server that offers X25519 alone or a P-256 leaf or chain refuses; a host of another company connects as before."
+}
