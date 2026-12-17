@@ -161,7 +161,7 @@ func (self *harnessAgent) readerAnswer(ctx context.Context, caller *harnessAgent
 			return "", err
 		}
 		entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), caller.turnPoint().leaf, caller.harness.clock.Now(), harnessReaderMarker, raw)
-		if err := caller.appendJournalNode(ctx, entry, nil, false, ""); err != nil {
+		if err := caller.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 			return "", err
 		}
 		caller.run.readerTargets.record(hashes, caller.harness.settings.ReaderTargetCount)
