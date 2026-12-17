@@ -478,9 +478,11 @@ type HarnessInstallPlan struct {
 	scopedSeal   [sha256.Size]byte
 	scopedFiles  []*harnessFile
 	proofPreview *harnessProofPreview
-	args         *HarnessInstallArgs
-	template     *harnessTemplate
-	project      *harnessInstallProject
+	// One shared file changed after preview. Capture the insertion the writer actually applied.
+	replanned bool
+	args      *HarnessInstallArgs
+	template  *harnessTemplate
+	project   *harnessInstallProject
 	// Claude's separate gateway settings, written and removed as one sealed whole (harness_install_gateway_claude.go).
 	overlay *claudeOverlayPlan
 	Files   []*HarnessFilePlan
@@ -865,6 +867,10 @@ func (self *HarnessInstallPlan) Write() error {
 			return harnessConfigError("cannot establish first-write ownership for %s", self.args.Harness)
 		}
 	}
+	edits, err := self.prepareInstallEdits()
+	if err != nil {
+		return err
+	}
 	if self.overlay != nil {
 		if err := self.overlay.begin(); err != nil {
 			return err
@@ -893,6 +899,15 @@ func (self *HarnessInstallPlan) Write() error {
 		if err := self.writeFile(file); err != nil {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
+	}
+	if edits != nil && self.replanned {
+		edits, err = self.prepareInstallEdits()
+		if err != nil {
+			return err
+		}
+	}
+	if err := self.publishInstallEdits(edits); err != nil {
+		return err
 	}
 	if err := self.publishSkillInventory(); err != nil {
 		return err
@@ -1000,7 +1015,10 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 			return err
 		}
 		replanned.sealed = current.sealed
-		current = replanned
+		replanned.target = file.target
+		*file = *replanned
+		self.replanned = true
+		current = file
 	}
 	return errors.New("the harness kept rewriting the file: run ur install again")
 }

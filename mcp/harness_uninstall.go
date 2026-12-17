@@ -174,18 +174,8 @@ func (self *harnessOwnershipBuilder) record(home *os.Root, file *HarnessFilePlan
 		// A present file with no remaining owned insertions can have been emptied or recreated by the person.
 		created = owner.Created && (!file.Existed || !bytes.Equal(file.Before, base))
 	}
-	owner := harnessConfigOwner{Created: created, Before: sha256.Sum256(base), After: sha256.Sum256(file.After)}
-	reversible := true
-	rendered, err := harnessApplyTemplateEdits(file.file, base, template, ingest, func(content []byte, edit *harnessEdit) {
-		removed := content[edit.start:edit.end]
-		if len(bytes.Trim(removed, " \t\r\n")) != 0 || edit.text == "" {
-			// A replaced user value does not turn into an owned insertion.
-			reversible = false
-			return
-		}
-		owner.Edits = append(owner.Edits, harnessOwnedEdit{Start: edit.start, Space: string(removed), Added: edit.text})
-	})
-	if err != nil || !reversible || !bytes.Equal(rendered, file.After) {
+	owner, ok := harnessRecordConfig(file.file, created, base, file.After, template, ingest)
+	if !ok {
 		return false
 	}
 	self.recorded.Config[path] = owner
@@ -288,6 +278,9 @@ func (self harnessConfigOwner) undo(file *harnessFile, content []byte, template 
 		edit := self.Edits[i]
 		at := edit.Start
 		added := []byte(edit.Added)
+		if pair := template.telemetry; pair != nil && pair.Token != "" {
+			added = bytes.ReplaceAll(added, []byte(harnessTelemetryTokenShown), []byte(pair.Token))
+		}
 		if len(added) == 0 || len(bytes.Trim([]byte(edit.Space), " \t\r\n")) != 0 {
 			return nil, harnessConfigError("invalid harness install ownership edits")
 		}
@@ -381,6 +374,11 @@ func PlanHarnessUninstall(args *HarnessUninstallArgs) (*HarnessUninstallPlan, er
 }
 
 func planOwnedUninstall(args *HarnessUninstallArgs, state *os.Root) (*HarnessUninstallPlan, error) {
+	return previewOwnedUninstall(args, state, nil)
+}
+
+// The whole removal previews the ordinary transaction against what the gateway restoration will leave.
+func previewOwnedUninstall(args *HarnessUninstallArgs, state *os.Root, gateway *HarnessGatewayUninstallPlan) (*HarnessUninstallPlan, error) {
 	if !harnessRecordsOwnership(args.Harness, args.Home, args.StateDirectory) {
 		return nil, harnessConfigError("install ownership is unavailable for this scope")
 	}
@@ -435,6 +433,9 @@ func planOwnedUninstall(args *HarnessUninstallArgs, state *os.Root) (*HarnessUni
 	}
 	if seal.Harness != args.Harness || seal.ProjectDirectory != "" || seal.Home != filepath.Clean(args.Home) || seal.UrPath != args.UrPath {
 		return nil, harnessConfigError("harness install seal names another scope or executable")
+	}
+	if gateway != nil && seal.Gateway != nil {
+		seal = gateway.Seal
 	}
 	if seal.Gateway != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfig, ErrHarnessUninstallGateway)
@@ -495,6 +496,13 @@ func planOwnedUninstall(args *HarnessUninstallArgs, state *os.Root) (*HarnessUni
 		}
 		if !needed {
 			continue
+		}
+		if gateway != nil {
+			for _, restore := range gateway.Files {
+				if restore.Path == file.path {
+					snapshot.content = restore.After
+				}
+			}
 		}
 		after, err := owner.undo(file, snapshot.content, template, args.Ingest)
 		if err != nil {
