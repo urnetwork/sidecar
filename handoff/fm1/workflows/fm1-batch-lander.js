@@ -1,0 +1,62 @@
+export const meta = {
+  name: 'fm1-batch-lander',
+  description: 'Integrate the queue in order, qualify the combined change and verify each receipt.',
+  phases: [{title: 'Claim'}, {title: 'Batch'}, {title: 'Verify'}],
+}
+
+const root = '/Users/builder/urnetwork-sidecar'
+const fm = root + '/.stack/scratch/lanes/fm1'
+const queue = root + '/.stack/state/fm1/landq'
+const strings = {type: 'array', items: {type: 'string'}}
+const record = properties => ({type: 'object', properties, required: Object.keys(properties)})
+const claim = record({tracks: strings, next: {type: 'integer'}, error: {type: 'string'}})
+const result = record({landed: strings, dropped: strings, commits: strings, checks: {type: 'string'}, notes: {type: 'string'}})
+const validation = record({missing: strings, evidence: {type: 'string'}})
+const batches = []
+const observer = {model: 'sonnet', effort: 'low'}
+let next = args.start ?? 1
+let idle = 0
+let interrupted = 0
+const settings = {maxIdle: args.maxIdle ?? 40, recoveries: args.recoveries ?? 3}
+
+while (idle < settings.maxIdle) {
+  phase('Claim')
+  const take = await agent(`Run ${fm}/landq-batch-claim --max 30 --minutes 9 --json as the sole lander. Return its JSON exactly. If the command fails, report its error and no tracks.`,
+    {...observer, phase: 'Claim', label: 'claim ' + next + '.' + idle, schema: claim})
+  if (!take || take.error) return {batches, interrupted: true, error: take?.error || 'reconcile outstanding claims'}
+  if (!take.tracks.length) {
+    idle++
+    continue
+  }
+  idle = 0
+  const members = take.tracks
+  const batch = 'land-batch-' + Math.max(next, take.next)
+  next = Math.max(next, take.next) + 1
+  let correction = ''
+  while (true) {
+    phase('Batch')
+    const report = await agent(`Objective
+Deliver ${batch} for ${members.join(', ')} in that order. Apply ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§5,7. Reconcile actual branches, BATCH.md and ${queue} before resuming. Never repeat a completed landing or task-draft.
+
+Deliverables
+Read each claimed entry and LAND-HANDOFF.md. Check dependencies, use track-new for the union of repos, merge sc/<track> with --no-ff and rerere enabled in order and regenerate shared outputs. Keep both intents. Defer an unsatisfied dependency. Correct integration faults, recheck, and rebuild a fresh suffixed batch without any unsafe member, including its changes in earlier repos.
+
+Acceptance
+Build and vet each affected Go module in both profiles once per candidate, add root rules, wasm vet when needed, fast rules and named platform checks. Confirm track-land --merge and ancestry per repo. Record task-draft, done landed with commits, then move each claimed receipt to done/. Record the reason for a drop and requeue it, or move a repeated drop to failed/ with a reason and committed-not-landed status. Record all members, conflicts, fixes, checks, drops, commits and outcomes in ${root}/.stack/scratch/${batch}/BATCH.md, naming the final candidate.
+${correction}`, {model: args.model ?? 'opus', effort: args.effort ?? 'xhigh', phase: 'Batch', label: batch, schema: result})
+    phase('Verify')
+    const audit = await agent(`Read only. Compare ${batch}/BATCH.md under ${root}/.stack/scratch with every original member ${members.join(', ')}. For each, verify its recorded repo commits and membership via git merge-base and ${fm}/board-progress --verify, or its documented requeue or failure. Check queue locations and actual test results. List every discrepancy under missing. Evidence must identify outcomes per member.`,
+      {...observer, phase: 'Verify', label: 'verify ' + batch, schema: validation})
+    if (audit?.evidence.trim() && !audit.missing.length) {
+      batches.push({batch, members, report, evidence: audit.evidence})
+      interrupted = 0
+      break
+    }
+    const reason = JSON.stringify(audit?.missing ?? ['missing audit'])
+    if (++interrupted > settings.recoveries || correction === reason) {
+      return {batches, interrupted: true, batch, members, reason}
+    }
+    correction = reason
+  }
+}
+return {batches}
