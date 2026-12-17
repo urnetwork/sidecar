@@ -243,3 +243,20 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 		t.Fatal("opt-out did not reach kind 19", err)
 	}
 }
+
+// Publishing a config head is a broader permission than administering
+// network mail. An IT admin still cannot request the indexer role.
+func TestEnclaveLaunchRefusesItAdminIndexer(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	net := test.net
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, ItAdmins: [][]byte{net.member.Bytes()},
+	})
+	if !net.log.State().IsConfigWriter(net.sponsorDevice.sidecarId) {
+		t.Fatal("expected an IT admin config writer")
+	}
+	spec := EnclaveLaunchSpec{Name: "indexer", Shape: "cpu-1", Role: "indexer"}
+	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) || test.request != nil {
+		t.Fatal("an IT admin reached indexer approval", err)
+	}
+}
