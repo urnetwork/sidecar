@@ -78,3 +78,17 @@ func TestHarnessAmplifierMailReadback(t *testing.T) {
 		}
 	}
 }
+
+// An MCP send binds the run through the ordinary action, without a native
+// tool context. Its receipt still compares only the authorized sent copy.
+func TestHarnessAmplifierMailActionReadback(t *testing.T) {
+	world, parts, _ := newMailSendTestWorld(t)
+	run, agent := NewId(), NewId()
+	result, err := world.client.Send(t.Context(), &MailSendArgs{
+		From: testMailSendFrom, To: []string{testMailIngestRecipient}, Subject: "Test", Text: "Check the copy.",
+		Action: MailConfigActionArgs{RunId: &run, AgentId: &agent},
+	})
+	if err != nil || result == nil || result.SentCopyCheck() != "verified" || len(parts.snapshot()) != 1 {
+		t.Fatalf("missing agent copy or duplicate deposit %v", err)
+	}
+}

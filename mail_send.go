@@ -459,7 +459,19 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (result *M
 				result.sentCopyCheck = "unavailable"
 			}
 			if observe != nil {
-				observe(result.sentCopyCheck)
+				// An exact copy cannot certify a rejected or partial delivery.
+				accepted := len(result.Recipients) > 0
+				for _, recipient := range result.Recipients {
+					if recipient == nil || (recipient.Outcome != MailSendDelivered && recipient.Outcome != MailSendQueued) {
+						accepted = false
+						break
+					}
+				}
+				if accepted {
+					observe(result.sentCopyCheck)
+				} else {
+					observe("unavailable")
+				}
 			}
 		}()
 	}
