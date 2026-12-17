@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // Appendix K in code (DESIGN-COMPUTE §34.5, D-PAR-1, R-PAR-8; INTEGRATION.md's PAR-14): harness_wait_register.go is
-// what DESIGN-COMPUTE.md's Appendix K generates, and TestHarnessWaitRegisterIsCurrent fails while the two differ, so a
+// what Appendix K and its decided amendments generate, and TestHarnessWaitRegisterIsCurrent fails while the two differ, so a
 // design change that adds or changes a wait fails here until the register is written again with
 //
 //	SIDECAR_REGENERATE_WAIT_REGISTER=1 go test -run '^TestHarnessWaitRegisterIsCurrent$' .
@@ -57,6 +57,7 @@ var harnessWaitRowsAwaitingCode = map[string]string{
 	"K-122": "§43.7, §43.9", "K-123": "§43.7, §11.6", "K-124": "§43.11, §7.12", "K-125": "§43.12, §16.3",
 	"K-126": "§43.11, §43.12, §7.8", "K-127": "§43.14", "K-129": "§44.5, §44.7", "K-130": "§46.9", "K-131": "§46.7",
 	"K-132": "DESIGN §15.9.2", "K-133": "DESIGN §15.9.2, §15.10", "K-135": "DESIGN §15.9.2",
+	"K-137": "§29.10, §6.6.1", "K-138": "§6.6.1", "K-139": "§49.8", "K-140": "§50.7",
 }
 
 // One row of Appendix K as the design writes it.
@@ -92,6 +93,70 @@ func testHarnessWaitCells(line string) []string {
 	return append(cells, strings.TrimSpace(cell.String()))
 }
 
+// Until the decided amendments fold into Appendix K, apply their tables
+// in order. A replacement must quote the exact base row. The folded text
+// wins once the amendment index marks the corresponding entry folded.
+func testHarnessWaitAmendments(t *testing.T, appendix string) []string {
+	t.Helper()
+	amendments, err := os.ReadFile("DESIGN-SECOND-PASS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]int{
+		"K-136": 20, "K-4": 21, "K-5": 21, "K-7": 21, "K-137": 21, "K-138": 21, "K-139": 24, "K-140": 25,
+	}
+	folded := map[int]bool{}
+	lines := strings.Split(appendix, "\n")
+	index := map[string]int{}
+	for i, line := range lines {
+		if strings.HasPrefix(line, "| K-") {
+			index[testHarnessWaitCells(line)[0]] = i
+		}
+	}
+	quoted := map[string]bool{}
+	for _, line := range strings.Split(string(amendments), "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			continue
+		}
+		if !strings.HasPrefix(line, "| K-") {
+			if strings.HasSuffix(strings.TrimSpace(line), "| folded |") {
+				id, err := strconv.Atoi(testHarnessWaitCells(line)[0])
+				if err == nil {
+					folded[id] = true
+				}
+			}
+			continue
+		}
+		row := testHarnessWaitCells(line)[0]
+		entry, ok := entries[row]
+		if !ok {
+			t.Fatalf("an amendment to %s has no entry number in the register generator", row)
+		}
+		if folded[entry] {
+			continue
+		}
+		position, held := index[row]
+		switch {
+		case !held:
+			index[row] = len(lines)
+			lines = append(lines, line)
+		case lines[position] == line:
+			quoted[row] = true
+		case quoted[row]:
+			lines[position] = line
+			delete(quoted, row)
+		default:
+			t.Fatalf("entry %d changes %s without quoting its current row", entry, row)
+		}
+	}
+	for row := range entries {
+		if _, ok := index[row]; !ok {
+			t.Fatalf("neither Appendix K nor its amendments supply %s", row)
+		}
+	}
+	return lines
+}
+
 // Appendix K's rows from DESIGN-COMPUTE.md, in its order, refusing a row that does not read.
 func testHarnessWaitDesignRows(t *testing.T) []*testHarnessWaitDesignRow {
 	t.Helper()
@@ -109,7 +174,7 @@ func testHarnessWaitDesignRows(t *testing.T) []*testHarnessWaitDesignRow {
 	}
 	rows := []*testHarnessWaitDesignRow{}
 	seen := map[string]bool{}
-	for _, line := range strings.Split(string(appendix), "\n") {
+	for _, line := range testHarnessWaitAmendments(t, string(appendix)) {
 		if !strings.HasPrefix(line, "| K-") {
 			continue
 		}
@@ -145,7 +210,7 @@ func testHarnessWaitRegisterSource(t *testing.T, rows []*testHarnessWaitDesignRo
 	t.Helper()
 	var source strings.Builder
 	source.WriteString("//go:build !ios_extension && !sidecar_http\n\n")
-	source.WriteString("// Code generated from DESIGN-COMPUTE.md's Appendix K by TestHarnessWaitRegisterIsCurrent. DO NOT EDIT.\n\n")
+	source.WriteString("// Code generated from Appendix K and its decided amendments by TestHarnessWaitRegisterIsCurrent. DO NOT EDIT.\n\n")
 	source.WriteString("package sidecar\n\n")
 	source.WriteString("// Appendix K's rows of a run's work, by id (§34.5); its rows of cause outside, which hold the build, are left out.\n")
 	source.WriteString("var harnessWaitRegister = map[string]*harnessWaitRow{\n")
