@@ -19,6 +19,7 @@ type testPagedStorageSampler struct {
 	reads int
 }
 
+// Return the next page, failing reads past the last one.
 func (self *testPagedStorageSampler) StorageSample(ctx context.Context, after *operator.Id, limit int) ([]*controller.ComputeStorageSample, error) {
 	if len(self.pages) <= self.reads {
 		return nil, errors.New("the sample did not answer")

@@ -78,16 +78,16 @@ func TestComputeStorageDueLeadSendsEachLeadOnce(t *testing.T) {
 		want   int
 		due    bool
 	}{
-		{"at suspension", nil, suspendedAt, 0, false},
-		{"a minute before 14 days", nil, day.Add(-14*testStorageDay - time.Minute), 0, false},
-		{"at 14 days", nil, day.Add(-14 * testStorageDay), 14, true},
-		{"14 sent, at 10 days", lead(14), day.Add(-10 * testStorageDay), 0, false},
-		{"14 sent, at 7 days", lead(14), day.Add(-7 * testStorageDay), 7, true},
-		{"none sent, at 5 days", nil, day.Add(-5 * testStorageDay), 7, true},
-		{"7 sent, at 2 days", lead(7), day.Add(-2 * testStorageDay), 0, false},
-		{"7 sent, at 1 day", lead(7), day.Add(-testStorageDay), 1, true},
-		{"none sent, past the day", nil, day.Add(time.Hour), 1, true},
-		{"1 sent, past the day", lead(1), day.Add(time.Hour), 0, false},
+		{name: "at suspension", warned: nil, now: suspendedAt, want: 0, due: false},
+		{name: "a minute before 14 days", warned: nil, now: day.Add(-14*testStorageDay - time.Minute), want: 0, due: false},
+		{name: "at 14 days", warned: nil, now: day.Add(-14 * testStorageDay), want: 14, due: true},
+		{name: "14 sent, at 10 days", warned: lead(14), now: day.Add(-10 * testStorageDay), want: 0, due: false},
+		{name: "14 sent, at 7 days", warned: lead(14), now: day.Add(-7 * testStorageDay), want: 7, due: true},
+		{name: "none sent, at 5 days", warned: nil, now: day.Add(-5 * testStorageDay), want: 7, due: true},
+		{name: "7 sent, at 2 days", warned: lead(7), now: day.Add(-2 * testStorageDay), want: 0, due: false},
+		{name: "7 sent, at 1 day", warned: lead(7), now: day.Add(-testStorageDay), want: 1, due: true},
+		{name: "none sent, past the day", warned: nil, now: day.Add(time.Hour), want: 1, due: true},
+		{name: "1 sent, past the day", warned: lead(1), now: day.Add(time.Hour), want: 0, due: false},
 	} {
 		got, due := computeStorageDueLead(settings, testStorageSuspended(suspendedAt, c.warned, &sent), c.now)
 		if got != c.want || due != c.due {
@@ -110,11 +110,11 @@ func TestComputeStorageWarningDaysAndKey(t *testing.T) {
 		left time.Duration
 		want int
 	}{
-		{14 * testStorageDay, 14},
-		{14*testStorageDay - time.Hour, 14},
-		{7*testStorageDay + time.Minute, 8},
-		{time.Hour, 1},
-		{-time.Hour, 1},
+		{left: 14 * testStorageDay, want: 14},
+		{left: 14*testStorageDay - time.Hour, want: 14},
+		{left: 7*testStorageDay + time.Minute, want: 8},
+		{left: time.Hour, want: 1},
+		{left: -time.Hour, want: 1},
 	} {
 		if got := computeStorageDaysLeft(now.Add(c.left), now); got != c.want {
 			t.Errorf("%v left reads %d days, want %d", c.left, got, c.want)
