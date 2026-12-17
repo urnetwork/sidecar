@@ -924,3 +924,62 @@ message SupportMessageBody {                // support_message (M13b)
   bytes approval_id = 16;                   // a kind-27 use's
   uint32 disclosure_version = 17;           // a sent message's support:urnetwork version
 }
+
+// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (Appendix D), sealed in the person's vault and written only by
+// the daemon or sdk of their own devices: one version a change, naming the version it replaces, the newest holding.
+// §36.5 writes the fields as a list without numbers, so they take the order written, as QD-451 numbers every such
+// list and QD-1516 numbered kinds 58 to 60 (question thr-thread-record-end-check-thread-body). Nothing here reaches a
+// server but as the vault's ciphertext (D-THR-14), so no field has a §2.8 row.
+message ThreadBody {                        // thread (second pass, entry 4)
+  bytes thread_id = 1;                      // 16 bytes, the same in every version
+  bytes replaces = 2;                       // the entry id of the version this one replaces, empty on the first
+  uint32 kind = 3;                          // 1 question, 2 work, 3 problem, 4 draft
+  uint32 what = 4;                          // what it is (thread.go's ThreadWhat)
+  ThreadSource source = 5;
+  string title = 6;                         // at most 120 characters
+  string why = 7;                           // at most 300, the agent's
+  string next = 8;                          // the next step, in a few words
+  ThreadWhere where = 9;
+  int64 opened_ms = 10;
+  int64 activity_ms = 11;                   // its last activity, from which its age counts
+  int64 seen_ms = 12;                       // when a scan or an event last saw it
+  uint32 state = 13;                        // 1 open, 2 finishing, 3 finished, 4 dropped, 5 gone unmerged
+  ThreadClose close = 14;                   // at its close
+  uint32 waits_on = 15;                     // 1 the person, 2 a reviewer, 3 CI, 4 upstream
+  string default_choice = 16;               // for a question, the choice the agent takes meanwhile (§7.5)
+  bool found = 17;                          // the end check found it and the agent did not file it (§36.10)
+  bool unverified = 18;                     // the check could not decide it (§36.10)
+}
+
+message ThreadSource {
+  uint32 kind = 1;                          // 1 a run, 2 an attached session, 3 a folder the person added
+  bytes run_id = 2;
+  string session = 3;
+  string folder = 4;
+  bytes sidecar_id = 5;                     // the device
+  string harness = 6;
+  string model = 7;
+  bytes agent_id = 8;
+}
+
+message ThreadWhere {
+  string repository = 1;                    // its folder, or its ur:// path
+  string branch = 2;
+  repeated string paths = 3;                // names only, never a file's contents
+  string pull_request = 4;
+  string message = 5;                       // a question's call or message id
+  bytes oid = 6;                            // the tip, stash or HEAD it names
+  uint32 count = 7;                         // commits or changed files
+  string worktree = 8;
+  bool at_risk = 9;                         // a worktree under a temporary folder
+  int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
+  bytes fingerprint = 11;                   // SHA-256 of the uncommitted state it names (§36.9's again)
+}
+
+message ThreadClose {
+  uint32 by = 1;                            // 1 the person, 2 the agent, 3 evidence, 4 someone else, 5 a bot, 6 unknown
+  int64 at_ms = 2;
+  uint32 evidence = 3;                      // thread.go's ThreadEvidence
+  string text = 4;                          // "merged as 4f2a9c1 into main", "your answer: B"
+  string who = 5;                           // the host's name for who closed it, else empty
+}
