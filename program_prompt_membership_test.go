@@ -82,7 +82,9 @@ func testProgramPromptCapture(t *testing.T, world *testSessionJournalWorld, runI
 }
 
 // The display bound cuts a synthetic pattern before its end. Applying the rule after taking the first line loses
-// the match. Only the complete recorded user item supplies the redacted first line for this fixture.
+// the match. Only the complete recorded user item supplies the redacted first line for this fixture. Each prompt's
+// turn is the Harness's situation note (DESIGN-COMPUTE §33.8), journaled just before the person's words, then the
+// person's message and the answer.
 func TestProgramPromptDisplayBoundary(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	settings := sidecar.DefaultProgramSettings()
@@ -104,7 +106,7 @@ func TestProgramPromptDisplayBoundary(t *testing.T) {
 		t.Fatal("cannot flush the fixture journal")
 	}
 	world.open(nil)
-	rows, items, bodies := testProgramPromptCapture(t, world, runId, agentId, 6)
+	rows, items, bodies := testProgramPromptCapture(t, world, runId, agentId, 8)
 	for i, row := range early {
 		if row.EntryId != rows[i].EntryId || row.Leaf != rows[i].Leaf {
 			t.Fatal("the first prompt changed its signed prefix")
@@ -113,20 +115,24 @@ func TestProgramPromptDisplayBoundary(t *testing.T) {
 	if got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId); err != nil || got != nil {
 		t.Fatal("a legacy session gained an association without a signed Program root")
 	}
-	for _, i := range []int{2, 4} {
-		if items[i].Message() == nil || items[i].Message().Role() != sidecar.HarnessPiRoleUser ||
-			items[i+1].Message() == nil || items[i+1].Message().Role() != sidecar.HarnessPiRoleAssistant {
+	for _, i := range []int{2, 5} {
+		customType := ""
+		if items[i].Type() != sidecar.HarnessPiEntryCustomMessage ||
+			json.Unmarshal(items[i].Field("customType"), &customType) != nil || customType != "ur-harness-situation" ||
+			bodies[i].GetRedactions() != 0 ||
+			items[i+1].Message() == nil || items[i+1].Message().Role() != sidecar.HarnessPiRoleUser ||
+			items[i+2].Message() == nil || items[i+2].Message().Role() != sidecar.HarnessPiRoleAssistant {
 			t.Fatalf("unexpected turn shape at node %d", i)
 		}
 	}
-	recorded := items[2].Message().Text()
+	recorded := items[3].Message().Text()
 	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x52}, 64)))
 	if err != nil {
 		t.Fatal("cannot initialize the synthetic redactor")
 	}
 	protected, matches := redactor.RedactKind(sidecar.RecordKindSessionEntry, []byte(first))
-	if len(matches) != 1 || bodies[2].GetRedactions() != 1 || len(bodies[2].GetParts()) != 0 ||
-		recorded != string(protected) || items[4].Message().Text() != later {
+	if len(matches) != 1 || bodies[3].GetRedactions() != 1 || len(bodies[3].GetParts()) != 0 ||
+		recorded != string(protected) || items[6].Message().Text() != later {
 		t.Fatal("the signed user item did not capture the complete redacted first prompt")
 	}
 	title := sidecar.ProgramNameFromFirstPrompt(recorded, settings)

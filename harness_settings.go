@@ -244,6 +244,10 @@ type HarnessSettings struct {
 	// The largest event the page host posts whole to the page: 4 MiB, the daemon view's. A larger one is posted as a
 	// stub naming its type, agent, seq and size. Non-positive stubs every event.
 	PageEventMaxByteCount int
+
+	// The cache miss labeler's bounds (entry 25 §50.5, D-CACHE-23; harness_cache_miss.go): the provider's reporting
+	// step, its minimum prefix and the shortfall a kept prefix may show. Nil takes DefaultInferCacheMissSettings.
+	CacheMiss *InferCacheMissSettings
 }
 
 // The component's defaults, the only place one is set.
@@ -343,6 +347,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		PageRequestByteCount:   1024 * 1024,
 		PageRequestIdByteCount: 64,
 		PageEventMaxByteCount:  4 * 1024 * 1024,
+
+		CacheMiss: DefaultInferCacheMissSettings(),
 	}
 }
 

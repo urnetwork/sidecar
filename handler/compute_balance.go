@@ -7,10 +7,13 @@
 //	answer  ComputeBalanceAnswer, the device's computeBalanceAnswer (sidecar/compute_client_api.go): available,
 //	        held, the balance the states read, promo, §9.9's state by its word and the account's version, both
 //	        auto-renew modes with whether threshold is off and why, whether this caller may buy (§9.10) and whether
-//	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, and from low on the
-//	        enclaves a suspension would stop and the indexer enclave's days left; while suspended, when its hosted
-//	        store, where it holds one, may first be deleted (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22), which the
-//	        devices count down
+//	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, from low on the
+//	        enclaves a suspension would stop and the indexer enclave's days left, the hosted store's retention
+//	        reserve, null where the network has none (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
+//	        bytes and target of its last hourly recompute, and whether the balance funded it, which `ur compute
+//	        status`, T7, ST3 and the estimate before a write that adds more than 1 credit read, and the date the free
+//	        balance expires once the rule is in force (DESIGN-SECOND-PASS.md §48.7, D-TIER-39), absent before
+//	        While suspended, the route also gives the earliest deletion date for hosted storage (§48.11).
 //
 // The figures are ids and typed numbers only (I-13): no card, customer or subscription id, the payer an opaque member
 // id. Times are Unix milliseconds.
@@ -33,20 +36,32 @@ func init() {
 
 // GET /compute/balance's answer.
 type ComputeBalanceAnswer struct {
-	AvailableNanoUsd int64                 `json:"available_nano_usd"`
-	HeldNanoUsd      int64                 `json:"held_nano_usd"`
-	BalanceNanoUsd   int64                 `json:"balance_nano_usd"`
-	PromoNanoUsd     int64                 `json:"promo_nano_usd"`
-	State            string                `json:"state"`
-	Version          int64                 `json:"version"`
-	AutoRenew        *ComputeAutoRenewBody `json:"auto_renew"`
-	MayBuy           bool                  `json:"may_buy"`
-	SalesOpen        bool                  `json:"sales_open"`
-	AtRiskEnclaveIds []operator.Id         `json:"at_risk_enclave_ids"`
-	IndexerDaysLeft  *int64                `json:"indexer_days_left,omitempty"`
-	UpdateTimeMs     int64                 `json:"update_time_ms"`
+	AvailableNanoUsd int64                      `json:"available_nano_usd"`
+	HeldNanoUsd      int64                      `json:"held_nano_usd"`
+	BalanceNanoUsd   int64                      `json:"balance_nano_usd"`
+	PromoNanoUsd     int64                      `json:"promo_nano_usd"`
+	State            string                     `json:"state"`
+	Version          int64                      `json:"version"`
+	AutoRenew        *ComputeAutoRenewBody      `json:"auto_renew"`
+	MayBuy           bool                       `json:"may_buy"`
+	SalesOpen        bool                       `json:"sales_open"`
+	AtRiskEnclaveIds []operator.Id              `json:"at_risk_enclave_ids"`
+	IndexerDaysLeft  *int64                     `json:"indexer_days_left,omitempty"`
+	UpdateTimeMs     int64                      `json:"update_time_ms"`
+	StorageReserve   *ComputeStorageReserveBody `json:"storage_reserve"`
 	// Unix milliseconds; absent outside a suspension.
 	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms,omitempty"`
+	// When the free balance expires, Unix milliseconds (§48.7): T7's and `ur compute status`'s "Credits expire Dec 16,
+	// 2027"; absent while the rule is off.
+	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms,omitempty"`
+}
+
+// The balance's storage_reserve.
+type ComputeStorageReserveBody struct {
+	AmountNanoUsd int64 `json:"amount_nano_usd"`
+	HeldBytes     int64 `json:"held_bytes"`
+	TargetNanoUsd int64 `json:"target_nano_usd"`
+	Funded        bool  `json:"funded"`
 }
 
 // The answer of a balance, its auto-renew and the caller's rights.
@@ -70,6 +85,18 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 	if balance.StorageDeleteTime != nil {
 		deleteTimeMs := balance.StorageDeleteTime.UnixMilli()
 		answer.StorageDeleteTimeMs = &deleteTimeMs
+	}
+	if reserve := balance.StorageReserve; reserve != nil {
+		answer.StorageReserve = &ComputeStorageReserveBody{
+			AmountNanoUsd: max(0, reserve.AmountNanoUsd),
+			HeldBytes:     max(0, reserve.HeldBytes),
+			TargetNanoUsd: max(0, reserve.TargetNanoUsd),
+			Funded:        reserve.Funded,
+		}
+	}
+	if balance.CreditExpireTime != nil {
+		expire := balance.CreditExpireTime.UnixMilli()
+		answer.CreditExpireTimeMs = &expire
 	}
 	return answer
 }

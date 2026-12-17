@@ -77,7 +77,11 @@
 // version 6, which a publish setting either takes, so an approver that cannot render either refuses it whole
 // (D-MCP-17), as the owner's answer to tls-signin-plan-wire-numbers gives them (QD-1510). A publish setting neither
 // keeps its version. design_unfenced_test.go writes both fields until a design-records fold fences them in §16.8; a
-// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7).
+// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7). A re-file of one live
+// publication (BR5; the owner's answer to tls-signin-br5-atomic-refile-action, QD-1867) takes version 7 with
+// predecessor_grant_id = 122, the exact requested grant it replaces, and publish_generation = 123, 16 random bytes
+// naming the publication on its device, which carry no target or visitor: the GrantActivate that activates it retires
+// the predecessor in the same fold, and api sees both ids where it sees the publish (api-7, api-10).
 //
 // The verifiable log's second key (RECORD.md sections 10.1 and 10.2; owner decision 821; sig-record-note):
 // LogSettingsBody's note_mldsa_public_key = 7, the log key's ML-DSA-44 half, whose cosignature each note carries beside
@@ -922,7 +926,8 @@ type CanonicalAction struct {
 	// 10, 11, 28, 29 and 38, a share's also 40; 5 for DESIGN-COMPUTE.md's
 	// kinds 19 to 29, and for kind
 	// 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
-	// (QD-1510); approvers that do not know a version refuse it
+	// (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
+	// (QD-1867); approvers that do not know a version refuse it
 	Scope         bool   `protobuf:"varint,13,opt,name=scope,proto3" json:"scope,omitempty"` // a multi-use template (16.6)
 	RepoId        []byte `protobuf:"bytes,14,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
 	Path          string `protobuf:"bytes,15,opt,name=path,proto3" json:"path,omitempty"`
@@ -999,11 +1004,15 @@ type CanonicalAction struct {
 	Support          *SupportFields         `protobuf:"bytes,80,opt,name=support,proto3" json:"support,omitempty"`                                           // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
 	DeviceAction     *DeviceActionFields    `protobuf:"bytes,90,opt,name=device_action,json=deviceAction,proto3" json:"device_action,omitempty"`             // 28 and 29 (QD-1675): rendered whole as untrusted text
 	// A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
-	// setting either takes: unset reads as false and as off.
-	OpenRoutes    bool   `protobuf:"varint,120,opt,name=open_routes,json=openRoutes,proto3" json:"open_routes,omitempty"`    // tls_publish: some route of the endpoint's table is optional or public
-	VisitorPays   uint32 `protobuf:"varint,121,opt,name=visitor_pays,json=visitorPays,proto3" json:"visitor_pays,omitempty"` // tls_publish: AclVisitorPays' off, ask or required
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// setting either takes, or at a version-7 re-file: unset reads as false and as off.
+	OpenRoutes  bool   `protobuf:"varint,120,opt,name=open_routes,json=openRoutes,proto3" json:"open_routes,omitempty"`    // tls_publish: some route of the endpoint's table is optional or public
+	VisitorPays uint32 `protobuf:"varint,121,opt,name=visitor_pays,json=visitorPays,proto3" json:"visitor_pays,omitempty"` // tls_publish: AclVisitorPays' off, ask or required
+	// A version-7 re-file of one live publication (QD-1867): the GrantActivate that activates it retires the
+	// predecessor in the same fold, and the approval binds both.
+	PredecessorGrantId []byte `protobuf:"bytes,122,opt,name=predecessor_grant_id,json=predecessorGrantId,proto3" json:"predecessor_grant_id,omitempty"` // tls_publish at version 7: the exact 32 B requested grant it replaces
+	PublishGeneration  []byte `protobuf:"bytes,123,opt,name=publish_generation,json=publishGeneration,proto3" json:"publish_generation,omitempty"`      // tls_publish at version 7: 16 random B naming the one live publication
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *CanonicalAction) Reset() {
@@ -1440,6 +1449,20 @@ func (x *CanonicalAction) GetVisitorPays() uint32 {
 		return x.VisitorPays
 	}
 	return 0
+}
+
+func (x *CanonicalAction) GetPredecessorGrantId() []byte {
+	if x != nil {
+		return x.PredecessorGrantId
+	}
+	return nil
+}
+
+func (x *CanonicalAction) GetPublishGeneration() []byte {
+	if x != nil {
+		return x.PublishGeneration
+	}
+	return nil
 }
 
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
@@ -4346,7 +4369,7 @@ type ChangedPath struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // V: relative to the worktree
 	BeforeSha256  []byte                 `protobuf:"bytes,2,opt,name=before_sha256,json=beforeSha256,proto3" json:"before_sha256,omitempty"`
-	AfterSha256   []byte                 `protobuf:"bytes,3,opt,name=after_sha256,json=afterSha256,proto3" json:"after_sha256,omitempty"`   // §16.7's ledger; empty when absent or unknown
+	AfterSha256   []byte                 `protobuf:"bytes,3,opt,name=after_sha256,json=afterSha256,proto3" json:"after_sha256,omitempty"`   // after redaction (section 5's file hashes); empty when absent or unknown
 	Mode          uint32                 `protobuf:"varint,4,opt,name=mode,proto3" json:"mode,omitempty"`                                   // git's file mode
 	Attribution   uint32                 `protobuf:"varint,5,opt,name=attribution,proto3" json:"attribution,omitempty"`                     // 1 edit, 2 shell, 3 foreign (§16.7)
 	BlobEntryId   []byte                 `protobuf:"bytes,6,opt,name=blob_entry_id,json=blobEntryId,proto3" json:"blob_entry_id,omitempty"` // V: the blob with the after bytes; empty past §16.7's 8 MiB
@@ -6004,7 +6027,7 @@ type BlobBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Content       []byte                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"` // after redaction, <= 8 MiB (§16.7)
-	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`   // the bytes as captured, before redaction: the ledger's after_sha256
+	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`   // the bytes as sealed, after redaction: the change's after_sha256
 	Redacted      bool                   `protobuf:"varint,4,opt,name=redacted,proto3" json:"redacted,omitempty"`
 	Size          uint64                 `protobuf:"varint,5,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -8509,7 +8532,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\aversion\x18\x04 \x01(\rR\aversion\x12\x1b\n" +
 	"\tkey_index\x18\x05 \x01(\rR\bkeyIndex\x12\x1d\n" +
 	"\n" +
-	"body_apart\x18\x06 \x01(\bR\tbodyApart\"\x9a\x11\n" +
+	"body_apart\x18\x06 \x01(\bR\tbodyApart\"\xfb\x11\n" +
 	"\x0fCanonicalAction\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x1e\n" +
 	"\n" +
@@ -8579,7 +8602,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\rdevice_action\x18Z \x01(\v2%.urnetwork.sidecar.DeviceActionFieldsR\fdeviceAction\x12\x1f\n" +
 	"\vopen_routes\x18x \x01(\bR\n" +
 	"openRoutes\x12!\n" +
-	"\fvisitor_pays\x18y \x01(\rR\vvisitorPaysJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xd2\x01\n" +
+	"\fvisitor_pays\x18y \x01(\rR\vvisitorPays\x120\n" +
+	"\x14predecessor_grant_id\x18z \x01(\fR\x12predecessorGrantId\x12-\n" +
+	"\x12publish_generation\x18{ \x01(\fR\x11publishGenerationJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xd2\x01\n" +
 	"\rEnclaveFields\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12\x12\n" +

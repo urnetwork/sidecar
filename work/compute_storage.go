@@ -53,6 +53,7 @@ type computeStorageSampleTap struct {
 	samples []*controller.ComputeStorageSample
 }
 
+// Keep only successful pages for the warning pass.
 func (self *computeStorageSampleTap) StorageSample(ctx context.Context, after *operator.Id, limit int) ([]*controller.ComputeStorageSample, error) {
 	page, err := self.sampler.StorageSample(ctx, after, limit)
 	if err == nil {

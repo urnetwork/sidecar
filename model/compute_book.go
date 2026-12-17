@@ -452,7 +452,7 @@ func ComputeAccountBookInTx(env operator.Env, ctx context.Context, tx operator.D
 // compute_account's columns, in the order computeAccountScan reads them; the first charge day written as YYYY-MM-DD
 // whatever the session's date style.
 const computeAccountColumns = `network_id, settled_nano_usd, state, negative_floor_nano_usd, to_char(first_charge_day, 'YYYY-MM-DD'),
-	indexer_reserve_nano_usd, search_cap_override, version, update_time`
+	indexer_reserve_nano_usd, search_cap_override, version, update_time, credit_expire_time`
 
 func computeAccountQuery(ctx context.Context, querier operator.DbQuerier, sql string, args ...any) ([]*ComputeAccount, error) {
 	rows, err := querier.Query(ctx, sql, args...)
@@ -466,12 +466,17 @@ func computeAccountQuery(ctx context.Context, querier operator.DbQuerier, sql st
 		var state int16
 		var firstDay *string
 		err := rows.Scan(&account.NetworkId, &account.SettledNanoUsd, &state, &account.NegativeFloorNanoUsd, &firstDay,
-			&account.IndexerReserveNanoUsd, &account.SearchCapOverride, &account.Version, &account.UpdateTime)
+			&account.IndexerReserveNanoUsd, &account.SearchCapOverride, &account.Version, &account.UpdateTime,
+			&account.CreditExpireTime)
 		if err != nil {
 			return nil, err
 		}
 		account.State = ComputeAccountState(state)
 		account.UpdateTime = account.UpdateTime.UTC()
+		if account.CreditExpireTime != nil {
+			expire := account.CreditExpireTime.UTC()
+			account.CreditExpireTime = &expire
+		}
 		if firstDay != nil {
 			day, err := time.ParseInLocation(computeDayLayout, *firstDay, time.UTC)
 			if err != nil {
@@ -516,9 +521,12 @@ func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx oper
 	return account, err
 }
 
+// The projection's settled is the account's less what its open storage reserve holds (§9.7's projection as entry 23's
+// item 18 amends it: available leaves the open reserves out), so a hold never spends the reserve, and a recompute that
+// moves it raises the account's version, which the drop script's guard then takes (compute_reserve.go).
 func computeAccountProjectionReadInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.version, a.settled_nano_usd, a.negative_floor_nano_usd, a.state,
+		SELECT a.version, a.settled_nano_usd - `+computeStorageReservedSql+`, a.negative_floor_nano_usd, a.state,
 			(SELECT coalesce(sum(remaining_nano_usd), 0)::bigint FROM compute_lot
 				WHERE network_id = $1 AND kind = $2 AND reversed_time IS NULL AND expire_time > $3)
 		FROM compute_account a WHERE a.network_id = $1

@@ -18,7 +18,11 @@
 //     history does not commit it, that push never commits after;
 //   - no answer deletes anything (§11.8's cleanup row): no evs instance that answered an operation deletes an object
 //     between two checks, but for the index entries of an epoch below its ref's current one, the source copies a
-//     PATH_EPOCH's fold deletes inside its request (DESIGN-DETAILS 9.2.6).
+//     PATH_EPOCH's fold deletes inside its request (DESIGN-DETAILS 9.2.6). The instance's versionless purge is no
+//     answer (§11.13's purge row; QD-1889): a segment or a slot it deletes on the context the world marks as the
+//     instance's purge work (EvsInstanceWorkPurge, EvsTierDeps.PurgeContext) is FI-16's, FI-27's and FI-30's to
+//     judge, at the DELETE, the allowance and the newest version, and not counted here. A DELETE under any other
+//     work, or the purge's of any other key, is the instance's own and counted.
 //
 // Durable state's own unknown, a record whose push Resolve finds pending, is FI-6's to protect from reclaimers; a
 // pending push's objects are reclaimed only once it is dead, which FI-6 checks, so FI-2 holds what only the ledger
@@ -366,15 +370,24 @@ func fi2CheckAnswerDeletes(oracle *Oracle, operations []*Operation, repos []*evs
 	}
 	errs := []error{}
 	for _, entry := range oracle.Changed() {
-		if entry.Op != sidecartest.BlobHistoryDelete || !instances[entry.Actor] {
+		if entry.Op != sidecartest.BlobHistoryDelete || !instances[entry.Actor] || evsPurgeWorkDelete(entry) {
 			continue
 		}
 		if fi2SourceCopy(entry.Key, currentEpochs) {
 			continue
 		}
-		errs = append(errs, fmt.Errorf("evs instance %s, which answered operations, deleted %s on %s: no answer deletes anything (I-EVS-2)", entry.Actor, entry.Key, entry.ClusterId))
+		errs = append(errs, fmt.Errorf("evs instance %s, which answered operations, deleted %s on %s: no answer deletes anything (I-EVS-2)", entry.Who(), entry.Key, entry.ClusterId))
 	}
 	return errs
+}
+
+// Whether a request is an evs instance's versionless purge deleting what §11.13's purge deletes, a segment or a slot,
+// on the context the world marks as the instance's purge work: no answer's (see the file header).
+func evsPurgeWorkDelete(entry *sidecartest.BlobHistoryEntry) bool {
+	if entry.Op != sidecartest.BlobHistoryDelete || entry.Work != EvsInstanceWorkPurge {
+		return false
+	}
+	return strings.HasPrefix(entry.Key, "seg/") || strings.HasPrefix(entry.Key, "slot/")
 }
 
 // Whether key is an index entry of an epoch below its ref's current one: a source copy a fold deletes.

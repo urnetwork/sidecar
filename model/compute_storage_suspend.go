@@ -37,6 +37,7 @@ type ComputeStorageSuspended struct {
 
 const computeStorageSuspendedColumns = `network_id, state_time, storage_warned_lead_days, storage_warned_time`
 
+// Decode suspension times and any warning on this connection, normalizing times to utc.
 func computeStorageSuspendedQuery(ctx context.Context, querier operator.DbQuerier, sql string, args ...any) ([]*ComputeStorageSuspended, error) {
 	rows, err := querier.Query(ctx, sql, args...)
 	if err != nil {

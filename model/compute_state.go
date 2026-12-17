@@ -1,7 +1,8 @@
 // §9.9's states' reads and writes (DESIGN-COMPUTE §9.7, §9.9, D-BAL-9; BAL-M12-12), and the balance auto-renew reads
 // too (BAL-M12-11), each in the caller's transaction:
 //
-//	ComputeAccountBalanceInTx    the balance the states and auto-renew read: the account's settled less its settled
+//	ComputeAccountBalanceInTx    the balance the states and auto-renew read: the account's settled less what its open
+//	                             storage reserve holds (DESIGN-SECOND-PASS.md §48.11, §48.17) and less its settled
 //	                             operations not yet booked, holds left out (and the running enclaves' time accrued in
 //	                             their current interval, BAL-M14-01's, zero until it lands)
 //	ComputeChargesSinceInTx      what a network was charged since a time, adjustments and refunds left out: §9.9's burn
@@ -32,7 +33,9 @@ type ComputeAccountBalance struct {
 	SettledNanoUsd int64
 	// The settled operations not yet booked: their charges, a refund's negative.
 	UnsettledNanoUsd int64
-	// settled less unsettled, holds left out: what a hold, a worst case, never moves.
+	// What the network's open storage reserve holds (§48.11): settled counts it, the balance does not.
+	ReservedNanoUsd int64
+	// settled less reserved and unsettled, holds left out: what a hold, a worst case, never moves.
 	BalanceNanoUsd int64
 }
 
@@ -49,22 +52,24 @@ func ComputeAccountBalanceInTx(env operator.Env, ctx context.Context, tx operato
 	balance.SettledNanoUsd = account.SettledNanoUsd
 	// the shard's index finds the network's settled rows, which compute_settle books within seconds
 	rows, err := tx.Query(ctx, `
-		SELECT coalesce(sum((outcome->>'amount_nano_usd')::bigint), 0)::bigint FROM compute_op
-		WHERE shard = $1 AND state = $2 AND network_id = $3
-	`, ComputeOpShard(settings, networkId), int16(ComputeOpStateSettled), networkId)
+		SELECT
+			(SELECT coalesce(sum((outcome->>'amount_nano_usd')::bigint), 0)::bigint FROM compute_op
+				WHERE shard = $2 AND state = $3 AND network_id = $1),
+			`+computeStorageReservedSql+`
+	`, networkId, ComputeOpShard(settings, networkId), int16(ComputeOpStateSettled))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	if rows.Next() {
-		if err := rows.Scan(&balance.UnsettledNanoUsd); err != nil {
+		if err := rows.Scan(&balance.UnsettledNanoUsd, &balance.ReservedNanoUsd); err != nil {
 			return nil, err
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	balance.BalanceNanoUsd = balance.SettledNanoUsd - balance.UnsettledNanoUsd
+	balance.BalanceNanoUsd = balance.SettledNanoUsd - balance.ReservedNanoUsd - balance.UnsettledNanoUsd
 	return balance, nil
 }
 

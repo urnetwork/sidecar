@@ -508,9 +508,9 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Unavailable()
 		return
 	}
-	// 10: the hold
+	// 10: the hold, its input at a cache write's price where that passes the input's (entry 25 §50.11)
 	declared, err := model.ComputeWorstCase(catalogModel.GetContextWindow(), catalogModel.GetMaxOutput(),
-		catalogModel.GetInputNanoUsdPerMillion(), catalogModel.GetOutputNanoUsdPerMillion())
+		computeCatalogWorstInputPrice(catalogModel), catalogModel.GetOutputNanoUsdPerMillion())
 	if err != nil {
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
 		return

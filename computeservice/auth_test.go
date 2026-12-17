@@ -214,8 +214,11 @@ func TestComputeProjectionFeaturesReadsField3(t *testing.T) {
 	if features, ok := computeProjectionFeatures(parsed(append(other, twice...))); !ok || features != ComputeAuthFeatureComputePolicy|ComputeAuthFeatureEnclaves {
 		t.Fatalf("field 3 twice: %d %v", features, ok)
 	}
-	if computeFeaturesLacking(ComputeAuthFeatureComputePolicy|ComputeAuthFeatureEnclaves) != ComputeAuthFeatureEnclaves {
-		t.Fatal("enclaves is implemented already")
+	if computeFeaturesLacking(ComputeAuthFeatureComputePolicy|ComputeAuthFeatureEnclaves) != 0 {
+		t.Fatal("enclaves, which the root registers and a first head turns on, is held")
+	}
+	if computeFeaturesLacking(ComputeAuthFeatureEnclaves|testComputeFeatureUnimplemented) != testComputeFeatureUnimplemented {
+		t.Fatal("a feature the broker does not implement is not held")
 	}
 	for label, wire := range map[string][]byte{
 		"a field 3 of bytes": protowire.AppendBytes(protowire.AppendTag(nil, computeProjectionAuthFeaturesField, protowire.BytesType), []byte{8}),

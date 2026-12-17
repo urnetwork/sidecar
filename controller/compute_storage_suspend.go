@@ -18,10 +18,7 @@
 //	             day while the account is suspended (compute_balance.go), and asks its Owner or Billing admin to add
 //	             credit or move the data to local islands with owner decision 816's wizard
 //
-// The deletion itself, at the day once every warning went out, is not built: no job reads the day, so a suspended
-// network's hosted bytes are kept, read-only and charged to its retention reserve, until a top-up or the migration
-// wizard moves them; what it deletes for a network that keeps its compute tier and its hosted log is an open question
-// (.stack/questions/tier-storage-suspend-warnings-what-the-deletion-removes.md).
+// Only hosted content is due for deletion. The log and config repo stay (QD-1898).
 
 package controller
 
@@ -64,6 +61,7 @@ func computeStorageWarningLeads(settings *model.ComputeLedgerSettings) []int {
 	return leads
 }
 
+// Convert the configured lead in days to a duration.
 func computeStorageLeadTime(lead int) time.Duration {
 	return time.Duration(lead) * 24 * time.Hour
 }
@@ -117,6 +115,7 @@ func computeStorageDaysLeft(deleteTime time.Time, now time.Time) int {
 	return max(days, 1)
 }
 
+// Refuse invalid time and page bounds before scheduling notices.
 func computeStorageSuspendSettingsCheck(settings *model.ComputeLedgerSettings) error {
 	if settings.StorageSuspendDeleteAfter <= 0 || settings.StorageSamplePageSize <= 0 {
 		return fmt.Errorf("%w: a deletion %v after suspension and a sample page of %d", ErrComputeLedgerArgs, settings.StorageSuspendDeleteAfter, settings.StorageSamplePageSize)

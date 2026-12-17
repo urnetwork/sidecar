@@ -42,6 +42,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"first_charge_day", "day", "top_up_day", "top_up_month", "next_retry_time", "last_day", "redeem_time",
 		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time", "period_start", "period_end",
 		"storage_warned_time",
+		"credit_expire_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {

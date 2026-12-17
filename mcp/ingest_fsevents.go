@@ -164,13 +164,9 @@ func (self *Ingest) fileChanged(ctx context.Context, root string, change *Ingest
 				self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 				return
 			}
-			self.captureScanResultWithLock(ctx, run, redactor, scan)
-			body := &protocol.FileEventBody{Path: change.Path, Op: uint32(change.Op), Millis: self.clock.Now().UnixMilli()}
-			for _, scanned := range scan.Changes {
-				if scanned.Path == change.Path && scanned.After != nil {
-					body.AfterSha256 = scanned.After.Sha256
-				}
-			}
+			sealedAfters := self.captureScanResultWithLock(ctx, run, redactor, scan)
+			// the path's change row's after: the bytes as sealed, never their own hash (RECORD.md section 5)
+			body := &protocol.FileEventBody{Path: change.Path, Op: uint32(change.Op), Millis: self.clock.Now().UnixMilli(), AfterSha256: sealedAfters[change.Path]}
 			self.appendWithLock(ctx, run, &ingestEntry{
 				kind:           sidecar.RecordKindFileEvent,
 				source:         sidecar.RecordSourceObserved,
