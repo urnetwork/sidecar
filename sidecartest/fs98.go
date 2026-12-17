@@ -257,9 +257,8 @@ func (self *Fs98World) Close() {
 		<-host.done
 		host.follower.Close()
 	}
-	if api, err := self.net.Api(); err == nil {
-		api.RouteConfigDelta(self.admission.NetworkId(), nil)
-	}
+	// the route ends with the world; a tier that cannot end it has already closed with its Net
+	_ = self.net.RouteConfigLog(self.admission.NetworkId(), nil)
 	self.admission.Close()
 	os.RemoveAll(self.directory)
 }
@@ -304,14 +303,11 @@ type Fs98Host struct {
 func (self *Fs98World) AddHost(name string, memberId sidecar.Id, admitter *AdmissionDevice, capabilities uint32) *Fs98Host {
 	self.t.Helper()
 	admission := self.admission
-	api, err := self.net.Api()
-	if err != nil {
+	// what a Sidecar of this network posts goes to the tier's api, which judges it: through the FakeApi on T2, through
+	// server's route on a sidecar tier (net_sidecars.go)
+	if err := self.net.RouteConfigLog(admission.NetworkId(), admission.api); err != nil {
 		self.t.Fatal(err)
 	}
-	// what a Sidecar of this network posts goes to the tier's api, which judges it
-	api.RouteConfigDelta(admission.NetworkId(), func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
-		return admission.api.AppendStatement(ctx, admission.NetworkId(), signedBytes)
-	})
 	sidecarSettings := sidecar.DefaultSidecarSettings()
 	if 0 < self.settings.StatementTimeout {
 		sidecarSettings.StatementTimeout = self.settings.StatementTimeout

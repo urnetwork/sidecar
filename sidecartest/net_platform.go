@@ -179,3 +179,10 @@ func (self *Net) Unapplied() []string {
 func (self *Net) OnPlatform() bool {
 	return self.settings.Platform != nil
 }
+
+// The platform this Net's connect clients run on, built now if no client has built it, or what building it failed
+// with: what a sidecar tier on the same platform opens its sidecars' clients on (net_sidecars.go), so they and the
+// Net's own clients reach each other. nil with no error on a Net with no NetSettings.Platform.
+func (self *Net) Platform() (NetPlatform, error) {
+	return self.exchange.platformOrErr()
+}

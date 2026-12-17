@@ -298,6 +298,11 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		if meter := event.TurnMeter(); meter != nil {
 			self.noteWithLock(prefix, meter.Text())
 		}
+		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
+		if miss := event.CacheMiss(); miss != nil {
+			self.noteWithLock(prefix, fmt.Sprintf("cache miss: %s, %s tokens not read from the cache",
+				miss.Text(), harnessMeterTokens(miss.MissedTokens, 0)))
+		}
 	case HarnessEventAgentSpawned:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s started (%s, %s)", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "model"), harnessTerminalString(event, "where")))
