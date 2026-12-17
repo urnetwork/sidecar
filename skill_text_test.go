@@ -8,9 +8,9 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"embed"
 	"errors"
-	"fmt"
 	"os"
 	"path"
 	"slices"
@@ -58,9 +58,6 @@ func TestSkillDirectoryIsItsName(t *testing.T) {
 	if !slices.Equal(directories, embedded) {
 		t.Fatalf("skill/ holds %q, the embedded skills %q", directories, embedded)
 	}
-	if harnessSupportSkill.Name != SupportSkillName || harnessSupportSkill.Text != SupportSkillText() {
-		t.Errorf("the Harness lists the support skill as %q", harnessSupportSkill.Name)
-	}
 }
 
 func checkSkillTextBounds(t *testing.T, name, text string, settings *SkillSettings, wordsMax int) {
@@ -88,6 +85,8 @@ func checkSkillTextBounds(t *testing.T, name, text string, settings *SkillSettin
 	}
 }
 
+// Every skill of the whole set, the core in every profile with the whole inventory, holds its own word cap: the core's
+// area lines are in their area skills (QD-1869), so no profile needs a bound of its own.
 func TestSkillWordCountPerProfile(t *testing.T) {
 	settings := testAllEmbeddedSkillSettings()
 	set := SkillSet(settings)
@@ -101,16 +100,63 @@ func TestSkillWordCountPerProfile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("rendering %s for %s returned %v", skill.Name, profile, err)
 			}
-			cap := wordsMax
-			if skill.Name == SkillName && profile != SkillProfileInstalled {
-				cap = settings.Skill.TextWordCount
-			}
 			t.Logf("checking the bounds of %s for %s", skill.Name, profile)
-			checkSkillTextBounds(t, skill.Name, text, settings.Skill, cap)
+			checkSkillTextBounds(t, skill.Name, text, settings.Skill, wordsMax)
 		}
 	}
 	if _, err := SkillTextForSet("everything", set); !errors.Is(err, ErrSkillProfileUnknown) {
 		t.Fatalf("a profile that is none: %v", err)
+	}
+}
+
+// Each skill's description, as the Harness's list section names it (SidecarSkill.Description), is the one YAML reads
+// from its front matter.
+func TestSkillDescriptionsReadAsYaml(t *testing.T) {
+	for _, skill := range sidecarSkills {
+		text, _ := strings.CutPrefix(skill.source, "---\n")
+		front, _, _ := strings.Cut(text, "\n---\n")
+		var metadata struct {
+			Description string `yaml:"description"`
+		}
+		if err := yaml.Unmarshal([]byte(front), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		description, err := skill.Description()
+		if err != nil || description != metadata.Description {
+			t.Errorf("%s: description %q (%v), YAML reads %q", skill.Name, description, err, metadata.Description)
+		}
+	}
+	for _, front := range []string{
+		"name: x\ndescription: |\n  literal block",
+		"name: x\ndescription: 'quoted'",
+		"name: x\ndescription: a: b",
+		"name: x\ndescription:",
+		"name: x",
+	} {
+		planted := &SidecarSkill{Name: "planted", source: "---\n" + front + "\n---\nbody\n"}
+		if description, err := planted.Description(); !errors.Is(err, errSkillDescription) {
+			t.Errorf("%q read as %q (%v)", front, description, err)
+		}
+	}
+}
+
+// §20.9's core holds at most 800 words in every profile, its inventory of the whole set included (HARNESS-818 T29).
+func TestCoreSkillAtMost800(t *testing.T) {
+	settings := testAllEmbeddedSkillSettings()
+	if cap := settings.Skill.WordCounts[SkillName]; cap != 800 {
+		t.Fatalf("the core's cap is %d words, §20.9's is 800", cap)
+	}
+	for _, set := range [][]*SidecarSkill{nil, SkillSet(nil), SkillSet(settings)} {
+		for _, profile := range SkillProfiles() {
+			text, err := SkillTextForSet(profile, set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, body, _ := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
+			if words := skillTextWordCount(body); 800 < words {
+				t.Errorf("%s with %d skills: %d words", profile, len(set), words)
+			}
+		}
 	}
 }
 
@@ -135,14 +181,19 @@ func TestSkillFrontMatter(t *testing.T) {
 // summary into the team directory.
 func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	set := SkillSet(nil)
+	// the area lines HARNESS-818 T26, T28 and T29 moved into their area skills are in no profile
 	lines := map[string][]SkillProfile{
-		"- managing harnesses:":       {SkillProfileLocal, SkillProfileManaging},
-		"- being managed:":            {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
-		"- outbound from an enclave:": {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
-		"- who you are:":              SkillProfiles(),
-		"- inbox:":                    SkillProfiles(),
+		"- managing harnesses:": {SkillProfileLocal, SkillProfileManaging},
+		"- being managed:":      {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
+		"- who you are:":        SkillProfiles(),
+		"- inbox:":              SkillProfiles(),
+		"- disclosures:":        SkillProfiles(),
 		"- For any task with three or more steps, call work_plan": {SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging},
-		"- web search, where your tools include web_search:":      SkillProfiles(),
+		"- outbound from an enclave:":                         nil,
+		"- your member's data in an enclave":                  nil,
+		"- web search":                                        nil,
+		"- mail and calendar":                                 nil,
+		"- connected services":                                nil,
 	}
 	for line, profiles := range lines {
 		for _, profile := range SkillProfiles() {
@@ -168,10 +219,15 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range []string{"agent_register", "agent_list", "agent_find", "agent_send", "agent_broadcast", "agent_summary",
-		"agent_close", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "web_search",
-		"connections_list", "service_call", "record_query", "mail_read", "work_plan"} {
+		"agent_close", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "record_query", "work_plan"} {
 		if !strings.Contains(local+managing, tool) {
 			t.Errorf("no rendering names %s", tool)
+		}
+	}
+	// the area skills name these now, and the core names none (harness_list is no tool of this release)
+	for _, tool := range []string{"web_search", "connections_list", "service_call", "connection_request", "mail_read", "harness_list"} {
+		if strings.Contains(local+managing, tool) {
+			t.Errorf("the core still names %s", tool)
 		}
 	}
 	if !strings.Contains(local, "never copy them into the team directory") {
@@ -179,20 +235,28 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	}
 }
 
-// The prior renderings are still the inputs to existing Harness callers and installer seals.
-func TestLegacySkillTextKeepsItsBytes(t *testing.T) {
-	wantHashes := map[SkillProfile]string{
-		SkillProfileLocal:            "5a05c97e5639b3f96474b5d26c5d5130c95fc37729d99a65359b586df4508fe4",
-		SkillProfileEnclave:          "9f28a37960c1aa1e814c3e14473b776ce00a6f8fcb02ca555c6e0b61339fef7c",
-		SkillProfileManaging:         "4d6b0918ca551752ca38dcffb91a97341995cfba8e9bef515b3d4a659fbf3840",
-		SkillProfileInstalled:        "defc7cbe0959730aa8bfb717b1c49d3d3c52b65a457cdaac7ccfe8300250ca1e",
-		SkillProfileInstalledEnclave: "f251b60cea6c7d52653a029426a838dfab5ee65bd6dbb3959cc90c872bf5bb54",
-	}
+// SkillText is the core with no inventory, the Harness's first section, whose area list is skill_read's own section
+// (harness_tool_skill.go); SkillTextSha256 hashes those bytes.
+func TestSkillTextIsTheCoreWithoutInventory(t *testing.T) {
 	for _, profile := range SkillProfiles() {
-		hash, err := SkillTextSha256(profile)
-		if err != nil || fmt.Sprintf("%x", hash) != wantHashes[profile] {
-			t.Errorf("%s legacy rendering hash: %x (%v)", profile, hash, err)
+		text, err := SkillText(profile)
+		if err != nil {
+			t.Fatal(err)
 		}
+		bare, err := SkillTextForSet(profile, nil)
+		if err != nil || text != bare {
+			t.Errorf("%s: SkillText differs from the core with no inventory (%v)", profile, err)
+		}
+		if strings.Contains(text, "- Read `sidecar-") {
+			t.Errorf("%s: SkillText lists a skill", profile)
+		}
+		hash, err := SkillTextSha256(profile)
+		if err != nil || hash != sha256.Sum256([]byte(text)) {
+			t.Errorf("%s: the hash is not the rendering's (%v)", profile, err)
+		}
+	}
+	if _, err := SkillText("everything"); !errors.Is(err, ErrSkillProfileUnknown) {
+		t.Fatalf("a profile that is none: %v", err)
 	}
 }
 

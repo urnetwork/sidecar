@@ -2,11 +2,11 @@
 
 // The approvals, private network, sharing and publishing area skills (DESIGN-COMPUTE §20.9's sidecar-approvals,
 // sidecar-network, sidecar-sharing and sidecar-publish rows; DESIGN §16.6, §16.8, §17, §9, §13; DESIGN-COMPUTE §26):
-// each in the set only where the settings carry it and a tier allows it, listed in the core's inventory only then, its
-// text byte for byte its golden in every profile and within its bounds, and read by the native skill reader as the
-// trusted release body (TestHarnessReadsSelectedReachSkills, off the js leg with the dispatch helper it uses). The tools
-// each names are checked against the daemon's MCP catalog in the cli package (TestSkillReachToolsMatchTheMcpCatalog),
-// which this package cannot import.
+// each in the set by default and where the settings carry it, while a tier allows it, listed in the core's inventory
+// only then, its text byte for byte its golden in every profile and within its bounds, and read by the native skill
+// reader as the trusted release body (TestHarnessReadsSelectedReachSkills, off the js leg with the dispatch helper it
+// uses). The tools each names are checked against the daemon's MCP catalog in the cli package
+// (TestSkillReachToolsMatchTheMcpCatalog), which this package cannot import.
 
 package sidecar
 
@@ -36,8 +36,8 @@ var testSkillReachAreas = []struct {
 	},
 }
 
-// Each area is in the set only where the settings name it, a network's tiers can withhold it, and the core lists it
-// only when it is in the set.
+// Each area is in the set by default (QD-1869) and where the settings name it, a network's tiers can withhold it, and
+// the core lists it only when it is in the set.
 func TestSkillReachAreasSelection(t *testing.T) {
 	for _, area := range testSkillReachAreas {
 		legacy := DefaultSidecarSettings()
@@ -62,9 +62,9 @@ func TestSkillReachAreasSelection(t *testing.T) {
 			settings *SidecarSettings
 			selected bool
 		}{
-			{name: "no settings"},
-			{name: "default settings", settings: DefaultSidecarSettings()},
-			{name: "settings predating the set", settings: legacy},
+			{name: "no settings", selected: true},
+			{name: "default settings", settings: DefaultSidecarSettings(), selected: true},
+			{name: "settings predating the set", settings: legacy, selected: true},
 			{name: "explicit selection", settings: selected, selected: true},
 			{name: "a tier that withholds it", settings: withheld},
 			{name: "no known tier and a tier rule", settings: unknownTiers},
