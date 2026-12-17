@@ -4,8 +4,10 @@
 // remote call's system text starts with, [ur:<64 hex>], the hex of 32 random bytes. A provider's shared cache matches
 // only identical prefixes, so a prompt that starts with one run's salt never matches another caller's, whatever text the
 // two share. Each run has one salt, the same on the TEE path and the direct path: a run's own calls keep their cache
-// hits, and no two runs share any. A salt is drawn, never derived: no key, member id or run id goes into it, so nothing
-// another sidecar holds gives it.
+// hits, and no two independent runs share any. A run's children take their root run's salt, which the head they share
+// with it needs (DESIGN-SECOND-PASS.md entry 25 §50.4 rule 8 and §50.6, D-CACHE-9; harness_agent.go's
+// harnessCacheSaltLine), so a provider sees a root run and its children together, as it would anyway. A salt is drawn,
+// never derived: no key, member id or run id goes into it, so nothing another sidecar holds gives it.
 //
 //	Harness run  its salt is drawn as it starts and kept as the first line of its recorded system text, before the
 //	             sidecar skill (harness_agent.go). Every request of the run is rendered from the record, so each call
@@ -21,12 +23,21 @@
 // The line is the system text's first, never appended (§6.6). A remote path takes a call's salt by SaltRequest, which
 // gives the line apart from the request, since a provider's half writes it first (InferProviderRequestArgs).
 //
+// The routing key (entry 25 §50.6 and §50.10, D-CACHE-8, D-CACHE-9; QD-1921's reading): the per-run opaque key a
+// provider that routes on one takes, OpenAI's prompt_cache_key among them, derived from the salt alone,
+// HKDF-SHA256(salt, info "urnetwork-sidecar-v1/compute-cache-key"), in hex (InferCacheRoutingKey). It is per run,
+// shared by a root run's children exactly as the salt is, links nothing the salt does not, and needs no storage of its
+// own: a gateway run's lives in memory with its salt. It is a routing hint, never a namespace: the salt stays the
+// isolation (D-ATTEST-4), and nothing here relies on the key to keep one caller's prompts from another's cache.
+//
 // Functions here are safe for concurrent use, and so is an InferRunSalts. testHookSecret sees every salt drawn.
 
 package sidecar
 
 import (
+	"crypto/hkdf"
 	cryptorand "crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -45,8 +56,18 @@ const (
 	inferRunSaltsComponentName = "infer-run-salts"
 )
 
+// The routing key's derivation (§50.6 as QD-1921 reads it): HKDF-SHA256's info string and the key's size, which the
+// format fixes.
+const (
+	inferCacheRoutingKeyInfo      = "urnetwork-sidecar-v1/compute-cache-key"
+	inferCacheRoutingKeyByteCount = sha256.Size
+)
+
 // No salt was drawn: the random source gave too few bytes.
 var errInferCacheSalt = errors.New("no cache salt drawn")
+
+// No routing key derives from a line that is no salt's.
+var errInferCacheRoutingKey = errors.New("no cache routing key: the line is no cache salt's")
 
 // A fresh salt's line from 32 bytes of randomness. A nil reader uses crypto/rand.
 func NewInferCacheSalt(random io.Reader) (string, error) {
@@ -81,6 +102,27 @@ func InferCacheSaltCut(text string) (string, string) {
 		return "", text
 	}
 	return line, rest
+}
+
+// The routing key of the run whose salt's line is line (see the file header): the hex of
+// HKDF-SHA256(salt, info "urnetwork-sidecar-v1/compute-cache-key"), 64 characters, the same for every call that
+// carries the line and for no other. An error for a line that is no salt's, which sends no key.
+func InferCacheRoutingKey(line string) (string, error) {
+	saltLine, rest := InferCacheSaltCut(line)
+	if saltLine == "" || saltLine != line || rest != "" {
+		return "", errInferCacheRoutingKey
+	}
+	saltHex := strings.TrimSuffix(strings.TrimPrefix(saltLine, inferCacheSaltLinePrefix), inferCacheSaltLineSuffix)
+	salt, err := hex.DecodeString(saltHex)
+	if err != nil {
+		return "", errInferCacheRoutingKey
+	}
+	key, err := hkdf.Key(sha256.New, salt, nil, inferCacheRoutingKeyInfo, inferCacheRoutingKeyByteCount)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errInferCacheRoutingKey, err)
+	}
+	testHookSecret("cache_routing_key", key)
+	return hex.EncodeToString(key), nil
 }
 
 // text with line, a salt's, as its first line.

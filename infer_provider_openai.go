@@ -11,7 +11,8 @@
 //	         never sent back; tool results naming their call; the tools, tool_choice and a JSON schema as
 //	         response_format; max_tokens the call's declared maximum, as the broker holds for it (the request's own
 //	         where it is the smaller); the request's sampling; stream with its usage; the caller value in user, as
-//	         hex; and the effort's parameter as reasoning_effort where the half's table gives one. encoding/json writes
+//	         hex; the run's routing key in prompt_cache_key where the path gives one (entry 25 §50.6); and the
+//	         effort's parameter as reasoning_effort where the half's table gives one. encoding/json writes
 //	         it, so one call's args make one byte string, which the path hashes as it sends it
 //	stream   text/event-stream: an event's data lines joined, one JSON chunk or [DONE]; delta.content as text;
 //	         delta.reasoning_content, or reasoning, as reasoning; delta.tool_calls by index as a call's start, its
@@ -77,6 +78,9 @@ var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 // An image part's media type, as a data URL may carry it without breaking its form.
 var inferOpenAiMediaTypePattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
 
+// A routing key's form, InferCacheRoutingKey's hex.
+var inferOpenAiRoutingKeyPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // The bounds an OpenAI-shaped half reads a provider's answer within.
 type InferProviderOpenAiSettings struct {
 	// The longest event a stream may carry, its data lines joined, and so the longest line, in bytes: 1 MiB, well
@@ -118,6 +122,9 @@ type inferOpenAiBody struct {
 	Stream         bool                      `json:"stream"`
 	StreamOptions  *inferOpenAiStreamOptions `json:"stream_options,omitempty"`
 	User           string                    `json:"user,omitempty"`
+	// The run's routing key, where the path gives one (entry 25 §50.6, D-CACHE-8): a hint where to route the call, never
+	// a namespace; empty sends none.
+	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
 	// The provider's own reasoning parameter, from its half's table; empty sends none.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// engy's routing object, provider.zdr (Q-PROV-6); nil for a call without it.
@@ -242,6 +249,10 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		// account (§6.6)
 		return nil, newInferError(InferErrorEngineFailed, "the path gave no cache salt line")
 	}
+	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern.MatchString(args.CacheRoutingKey) {
+		// the key is the run's derived hex (InferCacheRoutingKey), never a caller's own words
+		return nil, newInferError(InferErrorEngineFailed, "the path gave a cache routing key of another form")
+	}
 	request := args.Call.Request
 	// the salt is the system text's first line, never appended (§6.6)
 	systemLines := []string{args.CacheSaltLine}
@@ -290,6 +301,7 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		Stream:          true,
 		StreamOptions:   &inferOpenAiStreamOptions{IncludeUsage: true},
 		User:            hex.EncodeToString(args.CallerValue),
+		PromptCacheKey:  args.CacheRoutingKey,
 		ReasoningEffort: args.EffortParameter,
 	}
 	for _, tool := range request.Tools {
