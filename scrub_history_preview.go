@@ -30,9 +30,11 @@ type RedactionExport struct {
 // Whether a destination could retain a copy, and the advice for a token.
 // The designation is the one held when the value was sent.
 type RedactionCaveat struct {
-	Sent   RedactionSentTo `json:"sent"`
-	Notice string          `json:"notice"`
-	Rotate bool            `json:"rotate,omitempty"`
+	// A recorded context with a marker, omission or stub may differ from what was sent.
+	Possible bool            `json:"possible,omitempty"`
+	Sent     RedactionSentTo `json:"sent"`
+	Notice   string          `json:"notice"`
+	Rotate   bool            `json:"rotate,omitempty"`
 }
 
 // Reports known exposures only. A missing record makes no assurance.
@@ -92,6 +94,12 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 		return err
 	}
 	projection := scrubHistory{RedactionList: temporary, preview: true}
+	reads := newScrubHistoryReads()
+	for i := range self.Caveats {
+		sent := &self.Caveats[i].Sent
+		sent.Provider = projection.historyName(sent.Provider)
+		sent.Model = projection.historyName(sent.Model)
+	}
 	var hits []scrubHistoryHit
 	var exports []scrubHistoryDisclosure
 	runs := map[string]bool{}
@@ -133,6 +141,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				complete = false
 				continue
 			}
+			reads.collect(entry, projection, count != 0)
 			if count == 0 {
 				continue
 			}
@@ -157,6 +166,9 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				break
 			}
 		}
+	}
+	if err := reads.appendCaveats(ctx, self, value, settings); err != nil {
+		return err
 	}
 	self.PlacesCounted = complete
 	self.PlaceCount = len(hits)
