@@ -99,3 +99,20 @@ func TestEnclaveSummaryVerifiedStatusAndPublicFields(t *testing.T) {
 		t.Fatal("invented provider status", cards, err)
 	}
 }
+
+// Match the signed approval for both sub-cent rates and whole cents.
+func TestEnclaveSummaryExactHourlyPrice(t *testing.T) {
+	for _, price := range []struct {
+		amount uint64
+		text   string
+	}{
+		{amount: 1, text: "$0.000000001"},
+		{amount: 6_000_000, text: "$0.006"},
+		{amount: 12_000_000, text: "$0.012"},
+		{amount: 4_320_000_000, text: "$4.32"},
+	} {
+		if got := EnclavePriceText(price.amount); got != price.text {
+			t.Fatalf("price %d: got %s, expected %s", price.amount, got, price.text)
+		}
+	}
+}

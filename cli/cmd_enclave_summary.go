@@ -101,7 +101,7 @@ func urEnclaveSummaryLines(card *sidecar.EnclaveSummary) []string {
 	}
 	price := "unavailable"
 	if card.HourNanoUsd > 0 {
-		price = sidecar.ComputeMoneyText(card.HourNanoUsd) + " an hour"
+		price = sidecar.EnclavePriceText(uint64(card.HourNanoUsd)) + " an hour"
 	}
 	keeper := "none"
 	if card.Keeper != nil {

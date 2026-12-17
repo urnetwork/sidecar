@@ -161,7 +161,7 @@ func enclaveLaunchEgress(mode string) (uint32, error) {
 		return uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO), nil
 	case "none":
 		return uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE), nil
-	case "direct", "tag:", "exits":
+	case "direct", "tag:":
 		return 0, ErrEnclaveSettingsInvalid
 	}
 	if !enclaveLaunchWord(mode) {

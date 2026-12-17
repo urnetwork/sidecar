@@ -53,7 +53,7 @@ func TestUrEnclaveListAndShow(t *testing.T) {
 			t.Fatal("read", code, stderr.String())
 		}
 		for _, clue := range []string{"office", "running, unreachable", "2001:db8::1", "office.example", "cpu-1",
-			sidecar.EnclaveCathedralBadge, "The operator can read mail.", sidecar.ComputeMoneyText(6_000_000)} {
+			sidecar.EnclaveCathedralBadge, "The operator can read mail.", "$0.006 an hour"} {
 			if !strings.Contains(stdout.String(), clue) {
 				t.Fatalf("%q absent from %q", clue, stdout.String())
 			}

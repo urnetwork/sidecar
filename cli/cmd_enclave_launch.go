@@ -147,10 +147,10 @@ func urEnclaveLaunchQuestion(act string, review *sidecar.EnclaveLaunchReview) st
 		fmt.Sprintf("Provider %s, shape %s, role %s, egress %s", sidecar.HarnessSanitizeLine(review.Provider),
 			sidecar.HarnessSanitizeLine(review.Shape), sidecar.HarnessSanitizeLine(review.Role), sidecar.HarnessSanitizeLine(review.Egress)),
 		label,
-		fmt.Sprintf("%s an hour", sidecar.ComputeMoneyText(review.HourNanoUsd)),
+		fmt.Sprintf("%s an hour", sidecar.EnclavePriceText(uint64(review.HourNanoUsd))),
 	}
 	if review.ReserveMonth {
-		parts = append(parts, fmt.Sprintf("Reserve %s for 30 days. Stopping returns the unused balance.", sidecar.ComputeMoneyText(int64(review.ReserveNanoUsd))))
+		parts = append(parts, fmt.Sprintf("Reserve %s for 30 days. Stopping returns the unused balance.", sidecar.EnclavePriceText(review.ReserveNanoUsd)))
 	} else {
 		parts = append(parts, "No month reserved. Charges draw from the available balance.")
 	}

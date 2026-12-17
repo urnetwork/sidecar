@@ -151,7 +151,7 @@ func TestUrEnclaveCreateAsksDisclosureOnTty(t *testing.T) {
 	if !ack || launch == nil || !launch.ReserveMonth || !strings.Contains(stdout.String(), "30 days") {
 		t.Fatal("missing acknowledgment or month", launch, ack, stdout.String())
 	}
-	for _, clue := range []string{"The operator can read the room", sidecar.EnclaveCathedralBadge, "password reset", sidecar.ComputeMoneyText(4_320_000_000), "Request approval"} {
+	for _, clue := range []string{"The operator can read the room", sidecar.EnclaveCathedralBadge, "password reset", "$0.006 an hour", "$4.32", "Request approval"} {
 		if !strings.Contains(tty.written.String(), clue) {
 			t.Fatalf("missing %q in %q", clue, tty.written.String())
 		}
