@@ -81,6 +81,165 @@ func (InferCatalogModelKind) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_infer_proto_rawDescGZIP(), []int{0}
 }
 
+// How a model's cache matches a prompt (§50.10).
+type InferCatalogCacheMode int32
+
+const (
+	// The provider says nothing of how.
+	InferCatalogCacheMode_INFER_CATALOG_CACHE_MODE_UNSPECIFIED InferCatalogCacheMode = 0
+	// It matches prefixes by itself: Chutes' and other vLLM or SGLang models, OpenAI's before GPT-5.6.
+	InferCatalogCacheMode_INFER_CATALOG_CACHE_MODE_AUTOMATIC InferCatalogCacheMode = 1
+	// It caches only at the markers a request places: Messages' cache_control, Responses' explicit breakpoints.
+	InferCatalogCacheMode_INFER_CATALOG_CACHE_MODE_MARKED InferCatalogCacheMode = 2
+)
+
+// Enum value maps for InferCatalogCacheMode.
+var (
+	InferCatalogCacheMode_name = map[int32]string{
+		0: "INFER_CATALOG_CACHE_MODE_UNSPECIFIED",
+		1: "INFER_CATALOG_CACHE_MODE_AUTOMATIC",
+		2: "INFER_CATALOG_CACHE_MODE_MARKED",
+	}
+	InferCatalogCacheMode_value = map[string]int32{
+		"INFER_CATALOG_CACHE_MODE_UNSPECIFIED": 0,
+		"INFER_CATALOG_CACHE_MODE_AUTOMATIC":   1,
+		"INFER_CATALOG_CACHE_MODE_MARKED":      2,
+	}
+)
+
+func (x InferCatalogCacheMode) Enum() *InferCatalogCacheMode {
+	p := new(InferCatalogCacheMode)
+	*p = x
+	return p
+}
+
+func (x InferCatalogCacheMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InferCatalogCacheMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_infer_proto_enumTypes[1].Descriptor()
+}
+
+func (InferCatalogCacheMode) Type() protoreflect.EnumType {
+	return &file_protocol_infer_proto_enumTypes[1]
+}
+
+func (x InferCatalogCacheMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InferCatalogCacheMode.Descriptor instead.
+func (InferCatalogCacheMode) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{1}
+}
+
+// The per-user opaque routing key a model's provider takes (§50.6): a hint where to route, never a namespace.
+type InferCatalogCacheRoutingKey int32
+
+const (
+	// It takes none.
+	InferCatalogCacheRoutingKey_INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED InferCatalogCacheRoutingKey = 0
+	// OpenAI's prompt_cache_key.
+	InferCatalogCacheRoutingKey_INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY InferCatalogCacheRoutingKey = 1
+)
+
+// Enum value maps for InferCatalogCacheRoutingKey.
+var (
+	InferCatalogCacheRoutingKey_name = map[int32]string{
+		0: "INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED",
+		1: "INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY",
+	}
+	InferCatalogCacheRoutingKey_value = map[string]int32{
+		"INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED":      0,
+		"INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY": 1,
+	}
+)
+
+func (x InferCatalogCacheRoutingKey) Enum() *InferCatalogCacheRoutingKey {
+	p := new(InferCatalogCacheRoutingKey)
+	*p = x
+	return p
+}
+
+func (x InferCatalogCacheRoutingKey) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InferCatalogCacheRoutingKey) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_infer_proto_enumTypes[2].Descriptor()
+}
+
+func (InferCatalogCacheRoutingKey) Type() protoreflect.EnumType {
+	return &file_protocol_infer_proto_enumTypes[2]
+}
+
+func (x InferCatalogCacheRoutingKey) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InferCatalogCacheRoutingKey.Descriptor instead.
+func (InferCatalogCacheRoutingKey) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{2}
+}
+
+// How a TEE seller keeps a run's calls where their prefix is warm (§50.11).
+type InferCatalogCacheAffinity int32
+
+const (
+	// Not known yet, as Partner P's answers (K-106).
+	InferCatalogCacheAffinity_INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED InferCatalogCacheAffinity = 0
+	// Neither: each call lands where the seller puts it.
+	InferCatalogCacheAffinity_INFER_CATALOG_CACHE_AFFINITY_NONE InferCatalogCacheAffinity = 1
+	// The client pins an instance it chose, as the TEE pin does on Chutes (D-CACHE-20).
+	InferCatalogCacheAffinity_INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING InferCatalogCacheAffinity = 2
+	// The server routes by a key it derives.
+	InferCatalogCacheAffinity_INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING InferCatalogCacheAffinity = 3
+)
+
+// Enum value maps for InferCatalogCacheAffinity.
+var (
+	InferCatalogCacheAffinity_name = map[int32]string{
+		0: "INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED",
+		1: "INFER_CATALOG_CACHE_AFFINITY_NONE",
+		2: "INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING",
+		3: "INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING",
+	}
+	InferCatalogCacheAffinity_value = map[string]int32{
+		"INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED":    0,
+		"INFER_CATALOG_CACHE_AFFINITY_NONE":           1,
+		"INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING": 2,
+		"INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING":  3,
+	}
+)
+
+func (x InferCatalogCacheAffinity) Enum() *InferCatalogCacheAffinity {
+	p := new(InferCatalogCacheAffinity)
+	*p = x
+	return p
+}
+
+func (x InferCatalogCacheAffinity) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InferCatalogCacheAffinity) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_infer_proto_enumTypes[3].Descriptor()
+}
+
+func (InferCatalogCacheAffinity) Type() protoreflect.EnumType {
+	return &file_protocol_infer_proto_enumTypes[3]
+}
+
+func (x InferCatalogCacheAffinity) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InferCatalogCacheAffinity.Descriptor instead.
+func (InferCatalogCacheAffinity) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{3}
+}
+
 // Where a direct call's settlement stands.
 type InferSettleState int32
 
@@ -122,11 +281,11 @@ func (x InferSettleState) String() string {
 }
 
 func (InferSettleState) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_infer_proto_enumTypes[1].Descriptor()
+	return file_protocol_infer_proto_enumTypes[4].Descriptor()
 }
 
 func (InferSettleState) Type() protoreflect.EnumType {
-	return &file_protocol_infer_proto_enumTypes[1]
+	return &file_protocol_infer_proto_enumTypes[4]
 }
 
 func (x InferSettleState) Number() protoreflect.EnumNumber {
@@ -135,7 +294,7 @@ func (x InferSettleState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferSettleState.Descriptor instead.
 func (InferSettleState) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{1}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{4}
 }
 
 // Whose challenge the evidence a device verifies for a prepared instance answers (§5.6).
@@ -174,11 +333,11 @@ func (x InferNonceAuthority) String() string {
 }
 
 func (InferNonceAuthority) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_infer_proto_enumTypes[2].Descriptor()
+	return file_protocol_infer_proto_enumTypes[5].Descriptor()
 }
 
 func (InferNonceAuthority) Type() protoreflect.EnumType {
-	return &file_protocol_infer_proto_enumTypes[2]
+	return &file_protocol_infer_proto_enumTypes[5]
 }
 
 func (x InferNonceAuthority) Number() protoreflect.EnumNumber {
@@ -187,7 +346,7 @@ func (x InferNonceAuthority) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferNonceAuthority.Descriptor instead.
 func (InferNonceAuthority) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{2}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{5}
 }
 
 // GET compute/v1/catalog's answer (§6.3): one published version of the remote catalog.
@@ -307,8 +466,11 @@ type InferCatalogModel struct {
 	Host           string                `protobuf:"bytes,19,opt,name=host,proto3" json:"host,omitempty"`
 	ReceiverHotkey string                `protobuf:"bytes,20,opt,name=receiver_hotkey,json=receiverHotkey,proto3" json:"receiver_hotkey,omitempty"`
 	Targets        []*InferCatalogTarget `protobuf:"bytes,21,rep,name=targets,proto3" json:"targets,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The model's prompt cache, per model and not per provider (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16); absent
+	// where its provider says nothing of one. Its read price is cached_input_nano_usd_per_million.
+	Cache         *InferCatalogCache `protobuf:"bytes,22,opt,name=cache,proto3" json:"cache,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InferCatalogModel) Reset() {
@@ -488,6 +650,195 @@ func (x *InferCatalogModel) GetTargets() []*InferCatalogTarget {
 	return nil
 }
 
+func (x *InferCatalogModel) GetCache() *InferCatalogCache {
+	if x != nil {
+		return x.Cache
+	}
+	return nil
+}
+
+// One lifetime a model's cache keeps an entry for, and a write's price at it.
+type InferCatalogCacheLifetime struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How long an entry lives from its last write, or its last read where a read renews it, in seconds.
+	Seconds int64 `protobuf:"varint,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// The network's price of a cache write at this lifetime, per million tokens in nano-USD: the provider's times the
+	// markup, rounded up (§9.6). Zero where the provider charges no write price, as Chutes, a write then charged as plain
+	// input.
+	WriteNanoUsdPerMillion int64 `protobuf:"varint,2,opt,name=write_nano_usd_per_million,json=writeNanoUsdPerMillion,proto3" json:"write_nano_usd_per_million,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *InferCatalogCacheLifetime) Reset() {
+	*x = InferCatalogCacheLifetime{}
+	mi := &file_protocol_infer_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InferCatalogCacheLifetime) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InferCatalogCacheLifetime) ProtoMessage() {}
+
+func (x *InferCatalogCacheLifetime) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InferCatalogCacheLifetime.ProtoReflect.Descriptor instead.
+func (*InferCatalogCacheLifetime) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *InferCatalogCacheLifetime) GetSeconds() int64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *InferCatalogCacheLifetime) GetWriteNanoUsdPerMillion() int64 {
+	if x != nil {
+		return x.WriteNanoUsdPerMillion
+	}
+	return 0
+}
+
+// A model's prompt cache (§50.11): how it matches, its minimum and step, its lifetimes and their write prices, its
+// routing key, and for a TEE seller its salt, affinity and billing facts.
+type InferCatalogCache struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Mode  InferCatalogCacheMode  `protobuf:"varint,1,opt,name=mode,proto3,enum=urnetwork.sidecar.InferCatalogCacheMode" json:"mode,omitempty"`
+	// The shortest prefix it caches, and the step its reads are reported in (128 on OpenAI's models), in tokens; 0
+	// where the provider names none.
+	MinPrefixTokens int64 `protobuf:"varint,2,opt,name=min_prefix_tokens,json=minPrefixTokens,proto3" json:"min_prefix_tokens,omitempty"`
+	StepTokens      int64 `protobuf:"varint,3,opt,name=step_tokens,json=stepTokens,proto3" json:"step_tokens,omitempty"`
+	// Its lifetimes, shortest first: the shorter one a charge's cache_write_tokens less cache_write_long_tokens, the
+	// longer one cache_write_long_tokens (QD-1884). At most two.
+	Lifetimes []*InferCatalogCacheLifetime `protobuf:"bytes,4,rep,name=lifetimes,proto3" json:"lifetimes,omitempty"`
+	// Whether a read renews an entry's lifetime.
+	ReadRenews bool                        `protobuf:"varint,5,opt,name=read_renews,json=readRenews,proto3" json:"read_renews,omitempty"`
+	RoutingKey InferCatalogCacheRoutingKey `protobuf:"varint,6,opt,name=routing_key,json=routingKey,proto3,enum=urnetwork.sidecar.InferCatalogCacheRoutingKey" json:"routing_key,omitempty"`
+	// A TEE seller's: whether its cache honors the salt that heads every remote request (D-ATTEST-4), how it keeps
+	// affinity, and whether it reports cached tokens in its usage and bills them at the cached price.
+	HonorsSalt    bool                      `protobuf:"varint,7,opt,name=honors_salt,json=honorsSalt,proto3" json:"honors_salt,omitempty"`
+	Affinity      InferCatalogCacheAffinity `protobuf:"varint,8,opt,name=affinity,proto3,enum=urnetwork.sidecar.InferCatalogCacheAffinity" json:"affinity,omitempty"`
+	ReportsCached bool                      `protobuf:"varint,9,opt,name=reports_cached,json=reportsCached,proto3" json:"reports_cached,omitempty"`
+	BillsCached   bool                      `protobuf:"varint,10,opt,name=bills_cached,json=billsCached,proto3" json:"bills_cached,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InferCatalogCache) Reset() {
+	*x = InferCatalogCache{}
+	mi := &file_protocol_infer_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InferCatalogCache) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InferCatalogCache) ProtoMessage() {}
+
+func (x *InferCatalogCache) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InferCatalogCache.ProtoReflect.Descriptor instead.
+func (*InferCatalogCache) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *InferCatalogCache) GetMode() InferCatalogCacheMode {
+	if x != nil {
+		return x.Mode
+	}
+	return InferCatalogCacheMode_INFER_CATALOG_CACHE_MODE_UNSPECIFIED
+}
+
+func (x *InferCatalogCache) GetMinPrefixTokens() int64 {
+	if x != nil {
+		return x.MinPrefixTokens
+	}
+	return 0
+}
+
+func (x *InferCatalogCache) GetStepTokens() int64 {
+	if x != nil {
+		return x.StepTokens
+	}
+	return 0
+}
+
+func (x *InferCatalogCache) GetLifetimes() []*InferCatalogCacheLifetime {
+	if x != nil {
+		return x.Lifetimes
+	}
+	return nil
+}
+
+func (x *InferCatalogCache) GetReadRenews() bool {
+	if x != nil {
+		return x.ReadRenews
+	}
+	return false
+}
+
+func (x *InferCatalogCache) GetRoutingKey() InferCatalogCacheRoutingKey {
+	if x != nil {
+		return x.RoutingKey
+	}
+	return InferCatalogCacheRoutingKey_INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED
+}
+
+func (x *InferCatalogCache) GetHonorsSalt() bool {
+	if x != nil {
+		return x.HonorsSalt
+	}
+	return false
+}
+
+func (x *InferCatalogCache) GetAffinity() InferCatalogCacheAffinity {
+	if x != nil {
+		return x.Affinity
+	}
+	return InferCatalogCacheAffinity_INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED
+}
+
+func (x *InferCatalogCache) GetReportsCached() bool {
+	if x != nil {
+		return x.ReportsCached
+	}
+	return false
+}
+
+func (x *InferCatalogCache) GetBillsCached() bool {
+	if x != nil {
+		return x.BillsCached
+	}
+	return false
+}
+
 // A method and path a direct model is called on.
 type InferCatalogTarget struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -499,7 +850,7 @@ type InferCatalogTarget struct {
 
 func (x *InferCatalogTarget) Reset() {
 	*x = InferCatalogTarget{}
-	mi := &file_protocol_infer_proto_msgTypes[2]
+	mi := &file_protocol_infer_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -511,7 +862,7 @@ func (x *InferCatalogTarget) String() string {
 func (*InferCatalogTarget) ProtoMessage() {}
 
 func (x *InferCatalogTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[2]
+	mi := &file_protocol_infer_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -524,7 +875,7 @@ func (x *InferCatalogTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferCatalogTarget.ProtoReflect.Descriptor instead.
 func (*InferCatalogTarget) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{2}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *InferCatalogTarget) GetMethod() string {
@@ -552,7 +903,7 @@ type InferCatalogSection struct {
 
 func (x *InferCatalogSection) Reset() {
 	*x = InferCatalogSection{}
-	mi := &file_protocol_infer_proto_msgTypes[3]
+	mi := &file_protocol_infer_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -564,7 +915,7 @@ func (x *InferCatalogSection) String() string {
 func (*InferCatalogSection) ProtoMessage() {}
 
 func (x *InferCatalogSection) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[3]
+	mi := &file_protocol_infer_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -577,7 +928,7 @@ func (x *InferCatalogSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferCatalogSection.ProtoReflect.Descriptor instead.
 func (*InferCatalogSection) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{3}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *InferCatalogSection) GetName() string {
@@ -621,7 +972,7 @@ type InferAuthorizeRequest struct {
 
 func (x *InferAuthorizeRequest) Reset() {
 	*x = InferAuthorizeRequest{}
-	mi := &file_protocol_infer_proto_msgTypes[4]
+	mi := &file_protocol_infer_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -633,7 +984,7 @@ func (x *InferAuthorizeRequest) String() string {
 func (*InferAuthorizeRequest) ProtoMessage() {}
 
 func (x *InferAuthorizeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[4]
+	mi := &file_protocol_infer_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -646,7 +997,7 @@ func (x *InferAuthorizeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferAuthorizeRequest.ProtoReflect.Descriptor instead.
 func (*InferAuthorizeRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{4}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *InferAuthorizeRequest) GetCatalogVersion() uint64 {
@@ -726,7 +1077,7 @@ type InferBtauthHeaders struct {
 
 func (x *InferBtauthHeaders) Reset() {
 	*x = InferBtauthHeaders{}
-	mi := &file_protocol_infer_proto_msgTypes[5]
+	mi := &file_protocol_infer_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -738,7 +1089,7 @@ func (x *InferBtauthHeaders) String() string {
 func (*InferBtauthHeaders) ProtoMessage() {}
 
 func (x *InferBtauthHeaders) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[5]
+	mi := &file_protocol_infer_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -751,7 +1102,7 @@ func (x *InferBtauthHeaders) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferBtauthHeaders.ProtoReflect.Descriptor instead.
 func (*InferBtauthHeaders) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{5}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *InferBtauthHeaders) GetVersion() string {
@@ -818,7 +1169,7 @@ type InferAuthorizeAnswer struct {
 
 func (x *InferAuthorizeAnswer) Reset() {
 	*x = InferAuthorizeAnswer{}
-	mi := &file_protocol_infer_proto_msgTypes[6]
+	mi := &file_protocol_infer_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -830,7 +1181,7 @@ func (x *InferAuthorizeAnswer) String() string {
 func (*InferAuthorizeAnswer) ProtoMessage() {}
 
 func (x *InferAuthorizeAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[6]
+	mi := &file_protocol_infer_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -843,7 +1194,7 @@ func (x *InferAuthorizeAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferAuthorizeAnswer.ProtoReflect.Descriptor instead.
 func (*InferAuthorizeAnswer) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{6}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *InferAuthorizeAnswer) GetHeaders() *InferBtauthHeaders {
@@ -920,7 +1271,7 @@ type InferSettleRequest struct {
 
 func (x *InferSettleRequest) Reset() {
 	*x = InferSettleRequest{}
-	mi := &file_protocol_infer_proto_msgTypes[7]
+	mi := &file_protocol_infer_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -932,7 +1283,7 @@ func (x *InferSettleRequest) String() string {
 func (*InferSettleRequest) ProtoMessage() {}
 
 func (x *InferSettleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[7]
+	mi := &file_protocol_infer_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -945,7 +1296,7 @@ func (x *InferSettleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferSettleRequest.ProtoReflect.Descriptor instead.
 func (*InferSettleRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{7}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *InferSettleRequest) GetModel() string {
@@ -1018,13 +1369,17 @@ type InferSettleUsage struct {
 	OutputTokens    uint64                 `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
 	CachedTokens    uint64                 `protobuf:"varint,3,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
 	ReasoningTokens uint64                 `protobuf:"varint,4,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The input written to the provider's cache, every lifetime's, and the part of it at the model's longer lifetime,
+	// never more than cache_write_tokens (entry 25 §50.11, QD-1884): each priced at its lifetime's write price.
+	CacheWriteTokens     uint64 `protobuf:"varint,5,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
+	CacheWriteLongTokens uint64 `protobuf:"varint,6,opt,name=cache_write_long_tokens,json=cacheWriteLongTokens,proto3" json:"cache_write_long_tokens,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *InferSettleUsage) Reset() {
 	*x = InferSettleUsage{}
-	mi := &file_protocol_infer_proto_msgTypes[8]
+	mi := &file_protocol_infer_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1036,7 +1391,7 @@ func (x *InferSettleUsage) String() string {
 func (*InferSettleUsage) ProtoMessage() {}
 
 func (x *InferSettleUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[8]
+	mi := &file_protocol_infer_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1049,7 +1404,7 @@ func (x *InferSettleUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferSettleUsage.ProtoReflect.Descriptor instead.
 func (*InferSettleUsage) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{8}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *InferSettleUsage) GetInputTokens() uint64 {
@@ -1080,6 +1435,20 @@ func (x *InferSettleUsage) GetReasoningTokens() uint64 {
 	return 0
 }
 
+func (x *InferSettleUsage) GetCacheWriteTokens() uint64 {
+	if x != nil {
+		return x.CacheWriteTokens
+	}
+	return 0
+}
+
+func (x *InferSettleUsage) GetCacheWriteLongTokens() uint64 {
+	if x != nil {
+		return x.CacheWriteLongTokens
+	}
+	return 0
+}
+
 // POST compute/v1/infer/settle's answer.
 type InferSettleAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1100,7 +1469,7 @@ type InferSettleAnswer struct {
 
 func (x *InferSettleAnswer) Reset() {
 	*x = InferSettleAnswer{}
-	mi := &file_protocol_infer_proto_msgTypes[9]
+	mi := &file_protocol_infer_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1112,7 +1481,7 @@ func (x *InferSettleAnswer) String() string {
 func (*InferSettleAnswer) ProtoMessage() {}
 
 func (x *InferSettleAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[9]
+	mi := &file_protocol_infer_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1125,7 +1494,7 @@ func (x *InferSettleAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferSettleAnswer.ProtoReflect.Descriptor instead.
 func (*InferSettleAnswer) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{9}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *InferSettleAnswer) GetState() InferSettleState {
@@ -1196,7 +1565,7 @@ type InferDispute struct {
 
 func (x *InferDispute) Reset() {
 	*x = InferDispute{}
-	mi := &file_protocol_infer_proto_msgTypes[10]
+	mi := &file_protocol_infer_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1208,7 +1577,7 @@ func (x *InferDispute) String() string {
 func (*InferDispute) ProtoMessage() {}
 
 func (x *InferDispute) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[10]
+	mi := &file_protocol_infer_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1221,7 +1590,7 @@ func (x *InferDispute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferDispute.ProtoReflect.Descriptor instead.
 func (*InferDispute) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{10}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *InferDispute) GetRequestId() []byte {
@@ -1261,18 +1630,21 @@ func (x *InferDispute) GetProviderUsage() *InferDisputeUsage {
 
 // One side's usage numbers.
 type InferDisputeUsage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InputTokens   uint64                 `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
-	OutputTokens  uint64                 `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	CachedTokens  uint64                 `protobuf:"varint,3,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
-	Searches      uint64                 `protobuf:"varint,4,opt,name=searches,proto3" json:"searches,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	InputTokens  uint64                 `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
+	OutputTokens uint64                 `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	CachedTokens uint64                 `protobuf:"varint,3,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	Searches     uint64                 `protobuf:"varint,4,opt,name=searches,proto3" json:"searches,omitempty"`
+	// Cache writes, every lifetime's, and the longer lifetime's part (entry 25 §50.11, QD-1884).
+	CacheWriteTokens     uint64 `protobuf:"varint,5,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
+	CacheWriteLongTokens uint64 `protobuf:"varint,6,opt,name=cache_write_long_tokens,json=cacheWriteLongTokens,proto3" json:"cache_write_long_tokens,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *InferDisputeUsage) Reset() {
 	*x = InferDisputeUsage{}
-	mi := &file_protocol_infer_proto_msgTypes[11]
+	mi := &file_protocol_infer_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1284,7 +1656,7 @@ func (x *InferDisputeUsage) String() string {
 func (*InferDisputeUsage) ProtoMessage() {}
 
 func (x *InferDisputeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[11]
+	mi := &file_protocol_infer_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1297,7 +1669,7 @@ func (x *InferDisputeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferDisputeUsage.ProtoReflect.Descriptor instead.
 func (*InferDisputeUsage) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{11}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *InferDisputeUsage) GetInputTokens() uint64 {
@@ -1328,6 +1700,20 @@ func (x *InferDisputeUsage) GetSearches() uint64 {
 	return 0
 }
 
+func (x *InferDisputeUsage) GetCacheWriteTokens() uint64 {
+	if x != nil {
+		return x.CacheWriteTokens
+	}
+	return 0
+}
+
+func (x *InferDisputeUsage) GetCacheWriteLongTokens() uint64 {
+	if x != nil {
+		return x.CacheWriteLongTokens
+	}
+	return 0
+}
+
 // POST compute/v1/infer/dispute's answer.
 type InferDisputeAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1339,7 +1725,7 @@ type InferDisputeAnswer struct {
 
 func (x *InferDisputeAnswer) Reset() {
 	*x = InferDisputeAnswer{}
-	mi := &file_protocol_infer_proto_msgTypes[12]
+	mi := &file_protocol_infer_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1351,7 +1737,7 @@ func (x *InferDisputeAnswer) String() string {
 func (*InferDisputeAnswer) ProtoMessage() {}
 
 func (x *InferDisputeAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[12]
+	mi := &file_protocol_infer_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1364,7 +1750,7 @@ func (x *InferDisputeAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferDisputeAnswer.ProtoReflect.Descriptor instead.
 func (*InferDisputeAnswer) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{12}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *InferDisputeAnswer) GetRecorded() bool {
@@ -1398,7 +1784,7 @@ type ComputeInferHeader struct {
 
 func (x *ComputeInferHeader) Reset() {
 	*x = ComputeInferHeader{}
-	mi := &file_protocol_infer_proto_msgTypes[13]
+	mi := &file_protocol_infer_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1410,7 +1796,7 @@ func (x *ComputeInferHeader) String() string {
 func (*ComputeInferHeader) ProtoMessage() {}
 
 func (x *ComputeInferHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[13]
+	mi := &file_protocol_infer_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1423,7 +1809,7 @@ func (x *ComputeInferHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeInferHeader.ProtoReflect.Descriptor instead.
 func (*ComputeInferHeader) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{13}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ComputeInferHeader) GetCatalogVersion() uint64 {
@@ -1509,7 +1895,7 @@ type InferPrepareRequest struct {
 
 func (x *InferPrepareRequest) Reset() {
 	*x = InferPrepareRequest{}
-	mi := &file_protocol_infer_proto_msgTypes[14]
+	mi := &file_protocol_infer_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1521,7 +1907,7 @@ func (x *InferPrepareRequest) String() string {
 func (*InferPrepareRequest) ProtoMessage() {}
 
 func (x *InferPrepareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[14]
+	mi := &file_protocol_infer_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1534,7 +1920,7 @@ func (x *InferPrepareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferPrepareRequest.ProtoReflect.Descriptor instead.
 func (*InferPrepareRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{14}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *InferPrepareRequest) GetCatalogVersion() uint64 {
@@ -1586,7 +1972,7 @@ type InferPrepareAnswer struct {
 
 func (x *InferPrepareAnswer) Reset() {
 	*x = InferPrepareAnswer{}
-	mi := &file_protocol_infer_proto_msgTypes[15]
+	mi := &file_protocol_infer_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1984,7 @@ func (x *InferPrepareAnswer) String() string {
 func (*InferPrepareAnswer) ProtoMessage() {}
 
 func (x *InferPrepareAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[15]
+	mi := &file_protocol_infer_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1997,7 @@ func (x *InferPrepareAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferPrepareAnswer.ProtoReflect.Descriptor instead.
 func (*InferPrepareAnswer) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{15}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *InferPrepareAnswer) GetInstances() []*InferPreparedInstance {
@@ -1652,7 +2038,7 @@ type InferPreparedInstance struct {
 
 func (x *InferPreparedInstance) Reset() {
 	*x = InferPreparedInstance{}
-	mi := &file_protocol_infer_proto_msgTypes[16]
+	mi := &file_protocol_infer_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1664,7 +2050,7 @@ func (x *InferPreparedInstance) String() string {
 func (*InferPreparedInstance) ProtoMessage() {}
 
 func (x *InferPreparedInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[16]
+	mi := &file_protocol_infer_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1677,7 +2063,7 @@ func (x *InferPreparedInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferPreparedInstance.ProtoReflect.Descriptor instead.
 func (*InferPreparedInstance) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{16}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *InferPreparedInstance) GetInstanceId() string {
@@ -1720,7 +2106,7 @@ type InferInvokeRequest struct {
 
 func (x *InferInvokeRequest) Reset() {
 	*x = InferInvokeRequest{}
-	mi := &file_protocol_infer_proto_msgTypes[17]
+	mi := &file_protocol_infer_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1732,7 +2118,7 @@ func (x *InferInvokeRequest) String() string {
 func (*InferInvokeRequest) ProtoMessage() {}
 
 func (x *InferInvokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[17]
+	mi := &file_protocol_infer_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1745,7 +2131,7 @@ func (x *InferInvokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferInvokeRequest.ProtoReflect.Descriptor instead.
 func (*InferInvokeRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{17}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *InferInvokeRequest) GetEnvelope() []byte {
@@ -1775,7 +2161,7 @@ type InferInvokeUsage struct {
 
 func (x *InferInvokeUsage) Reset() {
 	*x = InferInvokeUsage{}
-	mi := &file_protocol_infer_proto_msgTypes[18]
+	mi := &file_protocol_infer_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1787,7 +2173,7 @@ func (x *InferInvokeUsage) String() string {
 func (*InferInvokeUsage) ProtoMessage() {}
 
 func (x *InferInvokeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[18]
+	mi := &file_protocol_infer_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1800,7 +2186,7 @@ func (x *InferInvokeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferInvokeUsage.ProtoReflect.Descriptor instead.
 func (*InferInvokeUsage) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{18}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InferInvokeUsage) GetRequestId() []byte {
@@ -1848,7 +2234,7 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\fpublished_ms\x18\x02 \x01(\x03R\vpublishedMs\x12$\n" +
 	"\x0ebroker_time_ms\x18\x03 \x01(\x03R\fbrokerTimeMs\x12<\n" +
 	"\x06models\x18\x04 \x03(\v2$.urnetwork.sidecar.InferCatalogModelR\x06models\x12B\n" +
-	"\bsections\x18\x05 \x03(\v2&.urnetwork.sidecar.InferCatalogSectionR\bsections\"\xe5\x06\n" +
+	"\bsections\x18\x05 \x03(\v2&.urnetwork.sidecar.InferCatalogSectionR\bsections\"\xa1\a\n" +
 	"\x11InferCatalogModel\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12<\n" +
@@ -1874,7 +2260,27 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\x17serving_code_unmeasured\x18\x12 \x01(\bR\x15servingCodeUnmeasured\x12\x12\n" +
 	"\x04host\x18\x13 \x01(\tR\x04host\x12'\n" +
 	"\x0freceiver_hotkey\x18\x14 \x01(\tR\x0ereceiverHotkey\x12?\n" +
-	"\atargets\x18\x15 \x03(\v2%.urnetwork.sidecar.InferCatalogTargetR\atargets\"@\n" +
+	"\atargets\x18\x15 \x03(\v2%.urnetwork.sidecar.InferCatalogTargetR\atargets\x12:\n" +
+	"\x05cache\x18\x16 \x01(\v2$.urnetwork.sidecar.InferCatalogCacheR\x05cache\"q\n" +
+	"\x19InferCatalogCacheLifetime\x12\x18\n" +
+	"\aseconds\x18\x01 \x01(\x03R\aseconds\x12:\n" +
+	"\x1awrite_nano_usd_per_million\x18\x02 \x01(\x03R\x16writeNanoUsdPerMillion\"\x91\x04\n" +
+	"\x11InferCatalogCache\x12<\n" +
+	"\x04mode\x18\x01 \x01(\x0e2(.urnetwork.sidecar.InferCatalogCacheModeR\x04mode\x12*\n" +
+	"\x11min_prefix_tokens\x18\x02 \x01(\x03R\x0fminPrefixTokens\x12\x1f\n" +
+	"\vstep_tokens\x18\x03 \x01(\x03R\n" +
+	"stepTokens\x12J\n" +
+	"\tlifetimes\x18\x04 \x03(\v2,.urnetwork.sidecar.InferCatalogCacheLifetimeR\tlifetimes\x12\x1f\n" +
+	"\vread_renews\x18\x05 \x01(\bR\n" +
+	"readRenews\x12O\n" +
+	"\vrouting_key\x18\x06 \x01(\x0e2..urnetwork.sidecar.InferCatalogCacheRoutingKeyR\n" +
+	"routingKey\x12\x1f\n" +
+	"\vhonors_salt\x18\a \x01(\bR\n" +
+	"honorsSalt\x12H\n" +
+	"\baffinity\x18\b \x01(\x0e2,.urnetwork.sidecar.InferCatalogCacheAffinityR\baffinity\x12%\n" +
+	"\x0ereports_cached\x18\t \x01(\bR\rreportsCached\x12!\n" +
+	"\fbills_cached\x18\n" +
+	" \x01(\bR\vbillsCached\"@\n" +
 	"\x12InferCatalogTarget\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"=\n" +
@@ -1918,12 +2324,14 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"bodySha256\x12%\n" +
 	"\x0esettlement_tag\x18\a \x01(\fR\rsettlementTag\x12)\n" +
 	"\x10settlement_epoch\x18\b \x01(\x04R\x0fsettlementEpoch\x12\x18\n" +
-	"\areceipt\x18\t \x01(\fR\areceipt\"\xaa\x01\n" +
+	"\areceipt\x18\t \x01(\fR\areceipt\"\x8f\x02\n" +
 	"\x10InferSettleUsage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x04R\vinputTokens\x12#\n" +
 	"\routput_tokens\x18\x02 \x01(\x04R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x04R\fcachedTokens\x12)\n" +
-	"\x10reasoning_tokens\x18\x04 \x01(\x04R\x0freasoningTokens\"\xdd\x02\n" +
+	"\x10reasoning_tokens\x18\x04 \x01(\x04R\x0freasoningTokens\x12,\n" +
+	"\x12cache_write_tokens\x18\x05 \x01(\x04R\x10cacheWriteTokens\x125\n" +
+	"\x17cache_write_long_tokens\x18\x06 \x01(\x04R\x14cacheWriteLongTokens\"\xdd\x02\n" +
 	"\x11InferSettleAnswer\x129\n" +
 	"\x05state\x18\x01 \x01(\x0e2#.urnetwork.sidecar.InferSettleStateR\x05state\x129\n" +
 	"\x05usage\x18\x02 \x01(\v2#.urnetwork.sidecar.InferSettleUsageR\x05usage\x12!\n" +
@@ -1938,12 +2346,14 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x1b\n" +
 	"\tcharge_id\x18\x03 \x01(\fR\bchargeId\x12G\n" +
 	"\fdevice_usage\x18\x04 \x01(\v2$.urnetwork.sidecar.InferDisputeUsageR\vdeviceUsage\x12K\n" +
-	"\x0eprovider_usage\x18\x05 \x01(\v2$.urnetwork.sidecar.InferDisputeUsageR\rproviderUsage\"\x9c\x01\n" +
+	"\x0eprovider_usage\x18\x05 \x01(\v2$.urnetwork.sidecar.InferDisputeUsageR\rproviderUsage\"\x81\x02\n" +
 	"\x11InferDisputeUsage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x04R\vinputTokens\x12#\n" +
 	"\routput_tokens\x18\x02 \x01(\x04R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x04R\fcachedTokens\x12\x1a\n" +
-	"\bsearches\x18\x04 \x01(\x04R\bsearches\"0\n" +
+	"\bsearches\x18\x04 \x01(\x04R\bsearches\x12,\n" +
+	"\x12cache_write_tokens\x18\x05 \x01(\x04R\x10cacheWriteTokens\x125\n" +
+	"\x17cache_write_long_tokens\x18\x06 \x01(\x04R\x14cacheWriteLongTokens\"0\n" +
 	"\x12InferDisputeAnswer\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\bR\brecorded\"\xb9\x02\n" +
 	"\x12ComputeInferHeader\x12'\n" +
@@ -1987,7 +2397,19 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\x15InferCatalogModelKind\x12(\n" +
 	"$INFER_CATALOG_MODEL_KIND_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cINFER_CATALOG_MODEL_KIND_TEE\x10\x01\x12#\n" +
-	"\x1fINFER_CATALOG_MODEL_KIND_DIRECT\x10\x02*\x97\x01\n" +
+	"\x1fINFER_CATALOG_MODEL_KIND_DIRECT\x10\x02*\x8e\x01\n" +
+	"\x15InferCatalogCacheMode\x12(\n" +
+	"$INFER_CATALOG_CACHE_MODE_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"INFER_CATALOG_CACHE_MODE_AUTOMATIC\x10\x01\x12#\n" +
+	"\x1fINFER_CATALOG_CACHE_MODE_MARKED\x10\x02*\x84\x01\n" +
+	"\x1bInferCatalogCacheRoutingKey\x12/\n" +
+	"+INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED\x10\x00\x124\n" +
+	"0INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY\x10\x01*\xd1\x01\n" +
+	"\x19InferCatalogCacheAffinity\x12,\n" +
+	"(INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED\x10\x00\x12%\n" +
+	"!INFER_CATALOG_CACHE_AFFINITY_NONE\x10\x01\x12/\n" +
+	"+INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING\x10\x02\x12.\n" +
+	"*INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING\x10\x03*\x97\x01\n" +
 	"\x10InferSettleState\x12\"\n" +
 	"\x1eINFER_SETTLE_STATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aINFER_SETTLE_STATE_SETTLED\x10\x01\x12\x1f\n" +
@@ -2010,50 +2432,60 @@ func file_protocol_infer_proto_rawDescGZIP() []byte {
 	return file_protocol_infer_proto_rawDescData
 }
 
-var file_protocol_infer_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_protocol_infer_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_protocol_infer_proto_goTypes = []any{
-	(InferCatalogModelKind)(0),    // 0: urnetwork.sidecar.InferCatalogModelKind
-	(InferSettleState)(0),         // 1: urnetwork.sidecar.InferSettleState
-	(InferNonceAuthority)(0),      // 2: urnetwork.sidecar.InferNonceAuthority
-	(*InferCatalogAnswer)(nil),    // 3: urnetwork.sidecar.InferCatalogAnswer
-	(*InferCatalogModel)(nil),     // 4: urnetwork.sidecar.InferCatalogModel
-	(*InferCatalogTarget)(nil),    // 5: urnetwork.sidecar.InferCatalogTarget
-	(*InferCatalogSection)(nil),   // 6: urnetwork.sidecar.InferCatalogSection
-	(*InferAuthorizeRequest)(nil), // 7: urnetwork.sidecar.InferAuthorizeRequest
-	(*InferBtauthHeaders)(nil),    // 8: urnetwork.sidecar.InferBtauthHeaders
-	(*InferAuthorizeAnswer)(nil),  // 9: urnetwork.sidecar.InferAuthorizeAnswer
-	(*InferSettleRequest)(nil),    // 10: urnetwork.sidecar.InferSettleRequest
-	(*InferSettleUsage)(nil),      // 11: urnetwork.sidecar.InferSettleUsage
-	(*InferSettleAnswer)(nil),     // 12: urnetwork.sidecar.InferSettleAnswer
-	(*InferDispute)(nil),          // 13: urnetwork.sidecar.InferDispute
-	(*InferDisputeUsage)(nil),     // 14: urnetwork.sidecar.InferDisputeUsage
-	(*InferDisputeAnswer)(nil),    // 15: urnetwork.sidecar.InferDisputeAnswer
-	(*ComputeInferHeader)(nil),    // 16: urnetwork.sidecar.ComputeInferHeader
-	(*InferPrepareRequest)(nil),   // 17: urnetwork.sidecar.InferPrepareRequest
-	(*InferPrepareAnswer)(nil),    // 18: urnetwork.sidecar.InferPrepareAnswer
-	(*InferPreparedInstance)(nil), // 19: urnetwork.sidecar.InferPreparedInstance
-	(*InferInvokeRequest)(nil),    // 20: urnetwork.sidecar.InferInvokeRequest
-	(*InferInvokeUsage)(nil),      // 21: urnetwork.sidecar.InferInvokeUsage
+	(InferCatalogModelKind)(0),        // 0: urnetwork.sidecar.InferCatalogModelKind
+	(InferCatalogCacheMode)(0),        // 1: urnetwork.sidecar.InferCatalogCacheMode
+	(InferCatalogCacheRoutingKey)(0),  // 2: urnetwork.sidecar.InferCatalogCacheRoutingKey
+	(InferCatalogCacheAffinity)(0),    // 3: urnetwork.sidecar.InferCatalogCacheAffinity
+	(InferSettleState)(0),             // 4: urnetwork.sidecar.InferSettleState
+	(InferNonceAuthority)(0),          // 5: urnetwork.sidecar.InferNonceAuthority
+	(*InferCatalogAnswer)(nil),        // 6: urnetwork.sidecar.InferCatalogAnswer
+	(*InferCatalogModel)(nil),         // 7: urnetwork.sidecar.InferCatalogModel
+	(*InferCatalogCacheLifetime)(nil), // 8: urnetwork.sidecar.InferCatalogCacheLifetime
+	(*InferCatalogCache)(nil),         // 9: urnetwork.sidecar.InferCatalogCache
+	(*InferCatalogTarget)(nil),        // 10: urnetwork.sidecar.InferCatalogTarget
+	(*InferCatalogSection)(nil),       // 11: urnetwork.sidecar.InferCatalogSection
+	(*InferAuthorizeRequest)(nil),     // 12: urnetwork.sidecar.InferAuthorizeRequest
+	(*InferBtauthHeaders)(nil),        // 13: urnetwork.sidecar.InferBtauthHeaders
+	(*InferAuthorizeAnswer)(nil),      // 14: urnetwork.sidecar.InferAuthorizeAnswer
+	(*InferSettleRequest)(nil),        // 15: urnetwork.sidecar.InferSettleRequest
+	(*InferSettleUsage)(nil),          // 16: urnetwork.sidecar.InferSettleUsage
+	(*InferSettleAnswer)(nil),         // 17: urnetwork.sidecar.InferSettleAnswer
+	(*InferDispute)(nil),              // 18: urnetwork.sidecar.InferDispute
+	(*InferDisputeUsage)(nil),         // 19: urnetwork.sidecar.InferDisputeUsage
+	(*InferDisputeAnswer)(nil),        // 20: urnetwork.sidecar.InferDisputeAnswer
+	(*ComputeInferHeader)(nil),        // 21: urnetwork.sidecar.ComputeInferHeader
+	(*InferPrepareRequest)(nil),       // 22: urnetwork.sidecar.InferPrepareRequest
+	(*InferPrepareAnswer)(nil),        // 23: urnetwork.sidecar.InferPrepareAnswer
+	(*InferPreparedInstance)(nil),     // 24: urnetwork.sidecar.InferPreparedInstance
+	(*InferInvokeRequest)(nil),        // 25: urnetwork.sidecar.InferInvokeRequest
+	(*InferInvokeUsage)(nil),          // 26: urnetwork.sidecar.InferInvokeUsage
 }
 var file_protocol_infer_proto_depIdxs = []int32{
-	4,  // 0: urnetwork.sidecar.InferCatalogAnswer.models:type_name -> urnetwork.sidecar.InferCatalogModel
-	6,  // 1: urnetwork.sidecar.InferCatalogAnswer.sections:type_name -> urnetwork.sidecar.InferCatalogSection
+	7,  // 0: urnetwork.sidecar.InferCatalogAnswer.models:type_name -> urnetwork.sidecar.InferCatalogModel
+	11, // 1: urnetwork.sidecar.InferCatalogAnswer.sections:type_name -> urnetwork.sidecar.InferCatalogSection
 	0,  // 2: urnetwork.sidecar.InferCatalogModel.kind:type_name -> urnetwork.sidecar.InferCatalogModelKind
-	5,  // 3: urnetwork.sidecar.InferCatalogModel.targets:type_name -> urnetwork.sidecar.InferCatalogTarget
-	8,  // 4: urnetwork.sidecar.InferAuthorizeAnswer.headers:type_name -> urnetwork.sidecar.InferBtauthHeaders
-	1,  // 5: urnetwork.sidecar.InferSettleAnswer.state:type_name -> urnetwork.sidecar.InferSettleState
-	11, // 6: urnetwork.sidecar.InferSettleAnswer.usage:type_name -> urnetwork.sidecar.InferSettleUsage
-	14, // 7: urnetwork.sidecar.InferDispute.device_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
-	14, // 8: urnetwork.sidecar.InferDispute.provider_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
-	19, // 9: urnetwork.sidecar.InferPrepareAnswer.instances:type_name -> urnetwork.sidecar.InferPreparedInstance
-	2,  // 10: urnetwork.sidecar.InferPrepareAnswer.nonce_authority:type_name -> urnetwork.sidecar.InferNonceAuthority
-	11, // 11: urnetwork.sidecar.InferInvokeUsage.usage:type_name -> urnetwork.sidecar.InferSettleUsage
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	10, // 3: urnetwork.sidecar.InferCatalogModel.targets:type_name -> urnetwork.sidecar.InferCatalogTarget
+	9,  // 4: urnetwork.sidecar.InferCatalogModel.cache:type_name -> urnetwork.sidecar.InferCatalogCache
+	1,  // 5: urnetwork.sidecar.InferCatalogCache.mode:type_name -> urnetwork.sidecar.InferCatalogCacheMode
+	8,  // 6: urnetwork.sidecar.InferCatalogCache.lifetimes:type_name -> urnetwork.sidecar.InferCatalogCacheLifetime
+	2,  // 7: urnetwork.sidecar.InferCatalogCache.routing_key:type_name -> urnetwork.sidecar.InferCatalogCacheRoutingKey
+	3,  // 8: urnetwork.sidecar.InferCatalogCache.affinity:type_name -> urnetwork.sidecar.InferCatalogCacheAffinity
+	13, // 9: urnetwork.sidecar.InferAuthorizeAnswer.headers:type_name -> urnetwork.sidecar.InferBtauthHeaders
+	4,  // 10: urnetwork.sidecar.InferSettleAnswer.state:type_name -> urnetwork.sidecar.InferSettleState
+	16, // 11: urnetwork.sidecar.InferSettleAnswer.usage:type_name -> urnetwork.sidecar.InferSettleUsage
+	19, // 12: urnetwork.sidecar.InferDispute.device_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
+	19, // 13: urnetwork.sidecar.InferDispute.provider_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
+	24, // 14: urnetwork.sidecar.InferPrepareAnswer.instances:type_name -> urnetwork.sidecar.InferPreparedInstance
+	5,  // 15: urnetwork.sidecar.InferPrepareAnswer.nonce_authority:type_name -> urnetwork.sidecar.InferNonceAuthority
+	16, // 16: urnetwork.sidecar.InferInvokeUsage.usage:type_name -> urnetwork.sidecar.InferSettleUsage
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_protocol_infer_proto_init() }
@@ -2066,8 +2498,8 @@ func file_protocol_infer_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_infer_proto_rawDesc), len(file_protocol_infer_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   19,
+			NumEnums:      6,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -461,3 +461,81 @@ func TestComputePriceListSettingsAndRefusals(t *testing.T) {
 		}
 	}
 }
+
+// The frontier comparison card rides in the list (D-TIER-36): drawn from the list's own catalog version and its
+// community marks, as ComputeFrontierComparisonOf draws it, under "frontier_comparison"; a version with no publishing
+// time carries none; the card's settings follow the list's token count, and data that does not hold refuses the list.
+func TestComputePriceListCarriesTheFrontierComparison(t *testing.T) {
+	rows := testFrontierCatalogRows()
+	catalog := testFrontierCatalog(rows, testFrontierPublished())
+	list, err := ComputePriceListOf(&ComputePriceListArgs{Catalog: catalog, CommunityBuild: testFrontierCommunity(rows)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := ComputeFrontierComparisonOf(&ComputeFrontierCompareArgs{Catalog: catalog, CommunityBuild: testFrontierCommunity(rows)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listJson, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardJson, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(listJson, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["frontier_comparison"]) != string(cardJson) {
+		t.Errorf("the list's card:\n%s\nwant\n%s", fields["frontier_comparison"], cardJson)
+	}
+	if list.FrontierComparison == nil || len(list.FrontierComparison.Rows) != 2 || list.FrontierComparison.Local == nil ||
+		list.FrontierComparison.TokenCount != list.TokenCount {
+		t.Errorf("card %+v", list.FrontierComparison)
+	}
+
+	// the community marks are the list's: Qwen4 35B A3B marked a community build has no row, on the list's card too
+	marked := func(provider string, providerModelId string) bool {
+		return provider == "chutes" && providerModelId == "test/qwen4-35b-a3b-tee"
+	}
+	list, err = ComputePriceListOf(&ComputePriceListArgs{Catalog: catalog, CommunityBuild: marked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.FrontierComparison.Rows) != 1 || list.FrontierComparison.Rows[0].Name != "DeepSeek V4.1 Flash 1214" {
+		t.Errorf("rows with Qwen4 35B A3B marked: %d", len(list.FrontierComparison.Rows))
+	}
+
+	unpublished := testFrontierCatalog(rows, testFrontierPublished())
+	unpublished.PublishedMs = 0
+	list, err = ComputePriceListOf(&ComputePriceListArgs{Catalog: unpublished})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listJson, err = json.Marshal(list); err != nil || list.FrontierComparison != nil || !strings.Contains(string(listJson), `"frontier_comparison":null`) {
+		t.Errorf("an unpublished version's card: %+v %v", list.FrontierComparison, err)
+	}
+
+	data, err := ComputeFrontierReleaseData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Labs = data.Labs[:2]
+	if _, err := ComputePriceListOf(&ComputePriceListArgs{Catalog: catalog, Frontier: data}); !errors.Is(err, ErrComputePriceList) ||
+		!errors.Is(err, ErrComputeFrontierCompare) {
+		t.Errorf("two labs: %v", err)
+	}
+	for label, change := range map[string]func(*ComputePriceListSettings){
+		"no card settings":          func(s *ComputePriceListSettings) { s.Frontier = nil },
+		"another token count":       func(s *ComputePriceListSettings) { s.Frontier.TokenCount = 20_000_000 },
+		"card settings that refuse": func(s *ComputePriceListSettings) { s.Frontier.InputTokensPerOutputToken = 0 },
+	} {
+		settings := DefaultComputePriceListSettings()
+		change(settings)
+		if _, err := ComputePriceListOf(&ComputePriceListArgs{Catalog: catalog, Settings: settings}); !errors.Is(err, ErrComputePriceList) {
+			t.Errorf("%s: %v", label, err)
+		}
+	}
+}
