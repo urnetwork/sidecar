@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Where a key points (§34.6's kinds).
@@ -407,6 +408,25 @@ func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) e
 		}
 	}
 	return ctx.Err()
+}
+
+// A parked action may expire in the queue for its target or the screen.
+// Recheck the clock after acquiring the key even when the timer fired late.
+func (self *harnessKeyClaim) acquireUntil(ctx context.Context, agent *harnessAgent, expires time.Time) error {
+	if !agent.harness.clock.Now().Before(expires) {
+		return ErrHarnessWaitDeadline
+	}
+	bounded, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := ClockAfterFuncAt(agent.harness.clock, expires, cancel)
+	defer stop()
+	if err := self.acquire(bounded, agent); err != nil {
+		return err
+	}
+	if !agent.harness.clock.Now().Before(expires) {
+		return ErrHarnessWaitDeadline
+	}
+	return nil
 }
 
 // Wake all dependent calls only after the effect and its result have settled.

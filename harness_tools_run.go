@@ -103,6 +103,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	}
 	result.builtIn = spec.BuiltIn
 	call := self.newLoopCall(run, toolCall)
+	defer self.harness.parked.release(call)
 	call.approvalWait = func(waiting bool) {
 		if waiting {
 			self.toolActivity(call, harnessToolWaiting)
@@ -174,7 +175,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 	})
 	call.agent = self
 	call.parkable = func() bool {
-		return self.harness.parked.mayPark(self)
+		return self.harness.approvals != nil && self.harness.parked.reserve(call)
 	}
 	return call
 }

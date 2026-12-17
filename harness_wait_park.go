@@ -163,26 +163,47 @@ type harnessParkedCalls struct {
 	stateLock sync.Mutex
 	// by agent, then by parked id
 	agents map[Id]map[Id]*harnessParkedCall
+	// A call that saw a pending decision can still be unwinding its preflight.
+	reservations map[*HarnessCall]bool
 }
 
 // None parked.
 func newHarnessParkedCalls(harness *Harness) *harnessParkedCalls {
-	return &harnessParkedCalls{harness: harness, agents: map[Id]map[Id]*harnessParkedCall{}}
+	return &harnessParkedCalls{harness: harness, agents: map[Id]map[Id]*harnessParkedCall{}, reservations: map[*HarnessCall]bool{}}
 }
 
-// Whether agent's next call may park: parking on, approvals to watch, and fewer than ParkedCallCount parked.
-func (self *harnessParkedCalls) mayPark(agent *harnessAgent) bool {
-	return self.harness.approvals != nil && self.hasRoom(agent)
-}
-
-// Dialogs use the native broker even in a build without approvals.
-func (self *harnessParkedCalls) hasRoom(agent *harnessAgent) bool {
+// Reserve the last available place under the same lock that publishes a parked
+// call. Independent keys can wait on the person's decision at the same time.
+func (self *harnessParkedCalls) reserve(call *HarnessCall) bool {
 	if !self.harness.settings.ParkCalls {
 		return false
 	}
+	if call.resumingTier != "" {
+		return true
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return len(self.agents[agent.id]) < max(self.harness.settings.ParkedCallCount, 0)
+	if self.reservations[call] {
+		return true
+	}
+	count := len(self.agents[call.agentId])
+	for other := range self.reservations {
+		if other.agentId == call.agentId {
+			count++
+		}
+	}
+	if count >= self.harness.settings.ParkedCallCount {
+		return false
+	}
+	self.reservations[call] = true
+	return true
+}
+
+// Release a preflight that failed or returned before it could park.
+func (self *harnessParkedCalls) release(call *HarnessCall) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.reservations, call)
 }
 
 // The run's parked calls still waiting, oldest first, for its card.
@@ -244,6 +265,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, tier: call.tier,
 	}
 	self.stateLock.Lock()
+	delete(self.reservations, call)
 	if self.agents[agent.id] == nil {
 		self.agents[agent.id] = map[Id]*harnessParkedCall{}
 	}
@@ -374,7 +396,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParkedCall) bool {
 	claim := entry.agent.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
 	defer entry.agent.keyQueue.release(claim)
-	if claim.acquire(ctx, entry.agent) != nil {
+	if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
+		if ctx.Err() == nil {
+			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired before the call could run")
+		}
 		return true
 	}
 	if !self.harness.clock.Now().Before(entry.view.Expires) {
@@ -624,7 +649,7 @@ func (self *HarnessCall) parkDialog(request *HarnessUiRequest) (*HarnessUiRespon
 		if dialog.Method == HarnessUiConfirm && reflect.DeepEqual(answer.request, &dialog) {
 			return answer.response, nil
 		}
-	} else if !self.agent.harness.parked.hasRoom(self.agent) {
+	} else if !self.agent.harness.parked.reserve(self) {
 		return nil, nil
 	}
 	self.parkedDialog = &harnessParkedError{Dialog: &dialog}
@@ -648,7 +673,7 @@ func (self *harnessParkedCalls) watchDialog(ctx context.Context, entry *harnessP
 	claim := self.screen.reserve([]HarnessToolKey{{Kind: "screen", Writes: true}}, entry.view.CallId)
 	answer, err := func() (*HarnessUiResponse, error) {
 		defer self.screen.release(claim)
-		if err := claim.acquire(ctx, entry.agent); err != nil {
+		if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
 			return nil, err
 		}
 		dialog := *entry.dialog
