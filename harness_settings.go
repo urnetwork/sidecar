@@ -132,8 +132,8 @@ type HarnessSettings struct {
 	// goes on, rather than holding its agent on approval_pending. On by default for every model (§34.1); the bench
 	// turns it off for a model where results that come later cost it more than Q-AMP-1's margin (§34.12).
 	ParkCalls bool
-	// How long a parked call waits where its request names no not_after of its own (a confirmation, a disclosure, a
-	// connection request), and the longest any parked call waits: 24 hours.
+	// A confirmation, disclosure or connection request waits up to 24 hours.
+	// An approval with its own not_after uses that deadline instead.
 	ParkedCallTimeout time.Duration
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.

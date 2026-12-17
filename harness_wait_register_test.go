@@ -268,7 +268,7 @@ func TestHarnessWaitRegisterIsCurrent(t *testing.T) {
 }
 
 // The rows the root package's own files name: each "K-n" string literal of a non-test file but the register's.
-// Each HarnessWait literal's Row and Cause are checked against the register as they are read.
+// Check static fields as they are read. Wait also checks fields computed at runtime.
 func testHarnessWaitRowsNamed(t *testing.T) map[string][]string {
 	t.Helper()
 	paths, err := filepath.Glob("*.go")
@@ -279,6 +279,12 @@ func testHarnessWaitRowsNamed(t *testing.T) map[string][]string {
 	for _, cause := range []HarnessWaitCause{HarnessWaitPerson, HarnessWaitApproval, HarnessWaitJob, HarnessWaitAgent,
 		HarnessWaitProvider, HarnessWaitStore, HarnessWaitSession, HarnessWaitDevice, HarnessWaitKey, HarnessWaitHost} {
 		causes[testHarnessWaitCauseName(string(cause))] = cause
+	}
+	holds := map[string]HarnessWaitHolds{
+		"HarnessWaitHoldsCall":    HarnessWaitHoldsCall,
+		"HarnessWaitHoldsAgent":   HarnessWaitHoldsAgent,
+		"HarnessWaitHoldsRun":     HarnessWaitHoldsRun,
+		"HarnessWaitHoldsSession": HarnessWaitHoldsSession,
 	}
 	rowPattern := regexp.MustCompile(`^K-[1-9][0-9]*$`)
 	named := map[string][]string{}
@@ -314,6 +320,9 @@ func testHarnessWaitRowsNamed(t *testing.T) map[string][]string {
 				at := fileSet.Position(typed.Pos()).String()
 				var row string
 				var cause HarnessWaitCause
+				var held HarnessWaitHolds
+				var atDeadline string
+				var hasCause, hasHolds, hasDeadline, hasOn bool
 				for _, element := range typed.Elts {
 					field, ok := element.(*ast.KeyValueExpr)
 					if !ok {
@@ -328,17 +337,47 @@ func testHarnessWaitRowsNamed(t *testing.T) map[string][]string {
 							row, _ = strconv.Unquote(literal.Value)
 						}
 					case key.Name == "Cause":
+						hasCause = true
 						if constant, ok := field.Value.(*ast.Ident); ok {
 							cause = causes[constant.Name]
 						}
+					case key.Name == "Holds":
+						hasHolds = true
+						if constant, ok := field.Value.(*ast.Ident); ok {
+							held = holds[constant.Name]
+						}
+					case key.Name == "Deadline":
+						hasDeadline = true
+					case key.Name == "Default":
+						if literal, ok := field.Value.(*ast.BasicLit); ok {
+							atDeadline, _ = strconv.Unquote(literal.Value)
+						}
+					case key.Name == "On":
+						hasOn = true
 					}
 				}
-				if row == "" || cause == "" {
-					// a row or cause computed at the call: Wait itself refuses one that is not the register's
+				if !hasCause || !hasHolds || !hasOn {
+					t.Errorf("%s: a wait must name Cause, Holds and On", at)
+				}
+				if row == "" {
 					return true
 				}
-				if registered, ok := harnessWaitRegister[row]; !ok || registered.cause != cause {
-					t.Errorf("%s: a wait names %s with cause %s, which the register does not have", at, row, cause)
+				registered, ok := harnessWaitRegister[row]
+				if !ok {
+					t.Errorf("%s: no row %s", at, row)
+					return true
+				}
+				if cause != "" && registered.cause != cause {
+					t.Errorf("%s: %s has cause %s, want %s", at, row, cause, registered.cause)
+				}
+				if held != "" && !registered.allows(held) {
+					t.Errorf("%s: %s cannot hold %s", at, row, held)
+				}
+				if !hasDeadline && !registered.none && !registered.eventDeadline() {
+					t.Errorf("%s: %s needs a deadline", at, row)
+				}
+				if atDeadline != "" && atDeadline != registered.atDeadline {
+					t.Errorf("%s: %s has default %q, want %q", at, row, atDeadline, registered.atDeadline)
 				}
 			}
 			return true

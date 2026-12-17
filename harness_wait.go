@@ -348,10 +348,11 @@ func harnessWaitChecked(w *HarnessWait, observed bool) (*HarnessWait, error) {
 	if (observed && (w.AgentId == (Id{}) || w.RunId == (Id{}))) || strings.TrimSpace(w.On) == "" {
 		return nil, fmt.Errorf("%w: %s names no run, no agent or nothing it waits on", ErrHarnessWaitInvalid, w.Row)
 	}
-	checked := *w
-	if checked.Default == "" {
-		checked.Default = row.atDeadline
+	if w.Default != "" && w.Default != row.atDeadline {
+		return nil, fmt.Errorf("%w: %s has another default", ErrHarnessWaitInvalid, w.Row)
 	}
+	checked := *w
+	checked.Default = row.atDeadline
 	return &checked, nil
 }
 
