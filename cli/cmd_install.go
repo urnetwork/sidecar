@@ -39,11 +39,15 @@
 // writes, so it takes no exporter settings and loses the [otel] table an earlier install wrote (QD-835), and Cursor
 // documents no exporter setting; the install says which.
 //
-// In place of the per-install mail and calendar question the person's mcp_mail switch replaced (QD-1658, S-REACH-4;
-// CA-156), the install says in one line, once the plan stands, that the harness reads the mail and calendar items ur's
-// tools return, that where it calls its own model that model's provider reads them, naming it, and how the person keeps
-// them from every MCP harness: ur models set --mcp-mail=off, which the daemon holds every MCP session to (mcp's
-// tools_mail_switch.go). Nothing is asked, nothing of it is written into the harness's files, and nothing is sealed.
+// Who reads what the harness reads through ur is said after the diff and above the question (DESIGN-COMPUTE §47.7;
+// D-FL-4, D-FL-7; CO-115): the plan's who-reads line, naming the harness's company, and every other reader where the
+// harness runs other companies' models, from §2.8's words (mcp's harness_install_words.go), then how the person keeps
+// mail and calendars from every MCP harness, ur models set --mcp-mail=off, the switch that replaced the per-install mail
+// question (QD-1658, S-REACH-4; CA-156) and that the daemon holds every MCP session to (mcp's tools_mail_switch.go); the
+// earlier line before the diff, which named the harness's models, folds into these two (question
+// fl-install-who-reads-mail-line). Both go to standard output on every one-name install, --project and --gateway
+// included, and neither where nothing changes, since nothing is asked then. Nothing of them is written into the
+// harness's files or sealed, and they say nothing of TEE only: its line comes with D-FL-2, in the second pass.
 //
 // --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
@@ -234,7 +238,6 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	}
 	defer plan.Close()
 	cli.printf("%s", requiredNote)
-	cli.printf("%s", urInstallHarnessMailLine(harness))
 	cli.printf("%s", mcp.HarnessInstallNote(harness))
 	for _, path := range plan.KeptSkills {
 		cli.printf("leaving an edited or shared skill in place at %s\n", path)
@@ -256,6 +259,8 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		fmt.Fprint(cli.stdout, diff)
 		question = fmt.Sprintf("write these changes to %s's files and record its config seal?", harness)
 	}
+	// who reads what the harness reads through ur, after the diff and above the question (D-FL-4)
+	cli.printf("%s\n%s\n", plan.WhoReads, urInstallHarnessMailSwitchLine)
 	confirmed, err := confirmOnTty(cli, "The config seal covers the MCP entry, hooks and other harness configuration. Skill files are plain files.\n"+question)
 	if err != nil {
 		gatewayInstall.undo(ctx, cli)
@@ -333,25 +338,5 @@ func urInstallHarnessReload(ctx context.Context, cli *urCli, telemetry *mcp.Harn
 	}
 }
 
-// Each harness's name as a person reads it, and the models it calls by itself, of the harnesses this release's install
-// offers, as mcp's registry holds them (mcp.HarnessOwnModels).
-var urInstallHarnessOwnModels = func() map[string]struct{ name, provider string } {
-	models := map[string]struct{ name, provider string }{}
-	for _, harness := range mcp.HarnessNames() {
-		name, provider := mcp.HarnessOwnModels(harness)
-		models[harness] = struct{ name, provider string }{name: name, provider: provider}
-	}
-	return models
-}()
-
-// The line ur install shows of mail and calendars (the file header's mcp_mail paragraph), "" for a harness it
-// names no model of: the registry's row, so a harness a live conformance run installs before its release says it too.
-func urInstallHarnessMailLine(harness string) string {
-	name, provider := mcp.HarnessOwnModels(harness)
-	if provider == "" {
-		return ""
-	}
-	return fmt.Sprintf("%s reads the mail and calendar items ur's tools return; where it calls %s outside the ur gateway, they "+
-		"reach that provider in plaintext. To keep mail and calendars from every MCP harness, run ur models set --mcp-mail=off "+
-		"in your own terminal\n", name, provider)
-}
+// How the person keeps mail and calendars from every MCP harness, said after the who-reads line (QD-1658).
+const urInstallHarnessMailSwitchLine = "To keep mail and calendars from every MCP harness, run ur models set --mcp-mail=off in your own terminal."
