@@ -628,7 +628,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
 		return nil, refused, nil
 	}
-	self.run.bindInferRequest(request)
+	// the run's affinity, so a retry goes where the call before it went, and the tools it may call where the head
+	// lists more (harness_cache_affinity.go)
+	self.bindRequest(request)
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 

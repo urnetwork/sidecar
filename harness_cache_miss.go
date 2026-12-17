@@ -8,7 +8,8 @@
 //	clearing        a context edit took effect (applyContextEdit)
 //	tool_load       a tool load journaled the run's new tools (admitToolsLoad)
 //	model_change    the run moved to another model (changeSelection, from applyPendingModel)
-//	setting_change  a policy refresh moved the run to another mode on the same model (changeSelection)
+//	setting_change  a policy refresh moved the run to another mode on the same model, or the run changed only its
+//	                model's effort (changeSelection; harness_cache_affinity.go)
 //	redaction       none yet: the Harness rewrites no history the model sees (§37's redaction is not built here)
 //
 // A call's label rides on its usage: the assistant message's sidecarUsage member journals it in the run's record on

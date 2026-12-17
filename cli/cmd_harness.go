@@ -17,7 +17,8 @@
 // it as the person's where no harness process is among this process's ancestors and as an unknown run's otherwise,
 // which taints the run it reaches (§7.10's origin); with no terminal, lines come from stdin, unconfirmed: an unknown
 // run's. A line is a prompt while the agent is idle and a steer while it runs; /follow <text> queues a follow-up,
-// /abort ends the turn, /model <name> changes the model at the next call, /close ends the run, and /quit or the end of
+// /abort ends the turn, /model <name> shows what changing the model costs the run's cache and /model <name> again
+// changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /close ends the run, and /quit or the end of
 // input leaves the view, the run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
 // (§23.4's Seen row), /read marks the messages the summary cites read, and no other: the person's own act through the
 // daemon's mail.flags, sent confirmed (sidecar.HarnessMailMarkRead), never an agent's tool; a view whose input is not
@@ -230,6 +231,37 @@ type urHarnessView struct {
 	awaiting bool
 	// the last mail summary card this view showed that cites a message, which /read marks
 	mailSummary *sidecar.HarnessMailSummary
+	// the model whose switch this view showed the cost of, which /model of it again takes
+	pendingModel string
+}
+
+// /model's switch (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29): the first /model of a name shows what the switch
+// costs the run's cache and changes nothing; /model of the same name again takes it at the next call.
+func (self *urHarnessView) switchModel(ctx context.Context, agentId string, model string) error {
+	confirm := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		confirm := model != "" && self.pendingModel == model
+		self.pendingModel = ""
+		return confirm
+	}()
+	params := &sidecar.HarnessModelSwitchParams{Network: self.network, Agent: agentId, Model: model, Confirm: confirm}
+	reply := &sidecar.HarnessModelSwitchReply{}
+	if err := self.call(ctx, sidecar.HarnessDaemonMethodModelSwitch, params, reply); err != nil {
+		return err
+	}
+	if reply.Switched {
+		self.notice(fmt.Sprintf("The model changes to %s at the next call.", model))
+		return nil
+	}
+	if reply.Cost == nil {
+		return fmt.Errorf("the daemon did not say what switching to %s costs", model)
+	}
+	self.stateLock.Lock()
+	self.pendingModel = model
+	self.stateLock.Unlock()
+	self.notice(reply.Cost.Text() + " Type /model " + model + " again to switch.")
+	return nil
 }
 
 // Tells the person something: on the terminal through the renderer, or with --json on stderr, so stdout holds events.
@@ -513,7 +545,8 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessLeave, nil
 	case trimmed == "/help":
 		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
-			"/abort ends the turn; /model <name> changes the model; /close ends the run; /quit leaves it open"
+			"/abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
+			"/quit leaves it open"
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
 		}
@@ -544,8 +577,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	case trimmed == "/abort":
 		return urHarnessContinue, prompt(sidecar.HarnessPromptModeAbort, "")
 	case strings.HasPrefix(trimmed, "/model "):
-		params := &sidecar.HarnessAgentParams{Network: self.network, Agent: agentId, Model: strings.TrimSpace(trimmed[len("/model "):])}
-		return urHarnessContinue, self.call(ctx, sidecar.HarnessDaemonMethodAgent, params, &sidecar.HarnessAgentReply{})
+		return urHarnessContinue, self.switchModel(ctx, agentId, strings.TrimSpace(trimmed[len("/model "):]))
 	case strings.HasPrefix(trimmed, "/follow "):
 		return urHarnessContinue, prompt(sidecar.HarnessPromptModeFollowUp, strings.TrimSpace(trimmed[len("/follow "):]))
 	case strings.HasPrefix(trimmed, "/"):

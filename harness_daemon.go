@@ -26,6 +26,10 @@
 //	harness.respond_question {agent, run, response}: the person's answer to the waiting question in that run
 //	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone. The
 //	                    reply names the closed work run and can carry its final plan or clear if the view missed its events
+//	harness.model_switch {agent, model, confirm}: what switching the open agent's run to model costs its cache now
+//	                    (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29), which a person's switch shows before it
+//	                    applies; with confirm the model is taken at the next call, as harness.agent's model is, the
+//	                    person's alone
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -49,6 +53,7 @@ const (
 	HarnessDaemonMethodRespondUi       = "harness.respond_ui"
 	HarnessDaemonMethodRespondQuestion = "harness.respond_question"
 	HarnessDaemonMethodClose           = "harness.close"
+	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
 )
 
 // harness.prompt's modes.
@@ -187,6 +192,21 @@ type HarnessRespondQuestionParams struct {
 type HarnessCloseParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
+}
+
+// harness.model_switch's params.
+type HarnessModelSwitchParams struct {
+	Network string `json:"network,omitempty"`
+	Agent   string `json:"agent"`
+	Model   string `json:"model"`
+	// Takes the model at the next call; without it the reply only says what the switch costs.
+	Confirm bool `json:"confirm,omitempty"`
+}
+
+// harness.model_switch's reply: what the switch costs the run's cache, and whether it was taken.
+type HarnessModelSwitchReply struct {
+	Cost     *HarnessModelSwitchCost `json:"cost"`
+	Switched bool                    `json:"switched"`
 }
 
 // A reported run leaves a terminal work view to drain for this exact run.
@@ -663,6 +683,42 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, ErrHarnessQuestionNotPending
 				}
 				return nil, harness.AnswerQuestion(agent.Id(), params.Run, params.Response)
+			},
+		},
+		{
+			Name:    HarnessDaemonMethodModelSwitch,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &HarnessModelSwitchParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				if params.Model == "" {
+					return nil, ErrHarnessModelUnnamed
+				}
+				if params.Confirm && !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				// the cost first, read before the change, so the reply says what the person agreed to
+				cost, err := agent.ModelSwitchCost(ctx, params.Model)
+				if err != nil {
+					return nil, err
+				}
+				if !params.Confirm {
+					return &HarnessModelSwitchReply{Cost: cost}, nil
+				}
+				if err := agent.SetModel(params.Model); err != nil {
+					return nil, err
+				}
+				return &HarnessModelSwitchReply{Cost: cost, Switched: true}, nil
 			},
 		},
 		{
