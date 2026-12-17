@@ -470,9 +470,14 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 		return nil, fetchRefusal(FetchCodeUrlRefused, err, "no approval can show this URL")
 	}
 	runId, agentId := view.RunId(), call.AgentId()
+	var fills *ScrubRunFills
+	if run := call.Run(); run != nil {
+		fills = run.ScrubFills()
+	}
+	tainted := 0 < len(view.TaintReasons())
 	effect := &fetchUnlistedUrlEffect{
 		fetch: func(ctx context.Context) (*FetchedPage, error) {
-			return self.fetch(ctx, runId, agentId, arguments.Url)
+			return self.fetch(ctx, runId, agentId, arguments.Url, fills, tainted)
 		},
 		entries: self.entries,
 		ran: func(effect *fetchUnlistedUrlEffect) {
@@ -530,7 +535,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 		if self.listing(call, view, arguments.Url, true) == FetchListingOutward {
 			return nil, ErrWebFetchAskAgain
 		}
-		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url)
+		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run().ScrubFills(), 0 < len(view.TaintReasons()))
 		if err != nil {
 			return nil, err
 		}
@@ -548,7 +553,11 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: FetchRenderModel(page, render), Details: details, Trust: HarnessToolUntrusted}, nil
+	// a value filled into the URL shows as its marker, and each marker kept back says so (DESIGN-COMPUTE §37.8)
+	fills := call.Run().ScrubFills()
+	_, refusals := fills.FillUrl(arguments.Url, 0 < len(view.TaintReasons()))
+	text := harnessScrubRefusalNote(refusals) + string(fills.Unfill([]byte(FetchRenderModel(page, render))))
+	return &HarnessToolResult{Text: text, Details: fills.Unfill(details), Trust: HarnessToolUntrusted}, nil
 }
 
 // The page an O call's effect came to: done gives the page this call fetched, or the run cache's where the use was
@@ -582,7 +591,7 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 
 // One fetch of rawUrl for runId's agentId: the policy, the rates taken, the fetcher, and the page kept in the run
 // cache.
-func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string) (*FetchedPage, error) {
+func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string, fills *ScrubRunFills, tainted bool) (*FetchedPage, error) {
 	route, err := self.policy.FetchRoute()
 	if err != nil {
 		return nil, err
@@ -590,7 +599,13 @@ func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUr
 	if err := self.checkRates(runId, agentId, true); err != nil {
 		return nil, err
 	}
-	page, err := self.fetcher.Fetch(ctx, rawUrl, route)
+	// a marker's value goes only to its own service, over https, in an untainted run; the cache keeps the marker
+	// (DESIGN-COMPUTE §37.8's service row)
+	filledUrl := rawUrl
+	if fills != nil {
+		filledUrl, _ = fills.FillUrl(rawUrl, tainted)
+	}
+	page, err := self.fetcher.Fetch(ctx, filledUrl, route)
 	if err != nil {
 		return nil, err
 	}

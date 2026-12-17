@@ -1,0 +1,121 @@
+// The redaction list's and the redactor's tunables (DESIGN-COMPUTE §37.5 to §37.8, §37.12; D-SCRUB-1 to D-SCRUB-5,
+// D-SCRUB-10): how deep the redactor decodes, what the list keeps, what a card shows and where a fill may go. The
+// redaction list (scrub_list.go) takes them at construction; SidecarIngestSettings.Scrub carries a Sidecar's.
+
+package sidecar
+
+import (
+	"fmt"
+)
+
+// The redaction list's and the live check's settings.
+type ScrubSettings struct {
+	// How many encodings deep the redactor decodes before it matches: 5, as §37.5's decodes row and gitleaks and
+	// TruffleHog do. 0 decodes nothing, so only text as written is matched.
+	DecodeDepth int
+	// The shortest run of base64 or hex characters tried as an encoded form: 16, so a word or a short id is never
+	// decoded. Non-positive takes 16.
+	DecodeMinRunByteCount int
+	// The most bytes every decoding of one text may produce together, as a multiple of the text's length: 2, a bound
+	// on the work and memory one text costs; past it the rest is matched as written only. Non-positive decodes nothing.
+	DecodeByteMultiple int
+	// The share of printable characters a decoded form needs before the rules run over it: 0.85, so random bytes that
+	// decode from an id are not scanned for words; a listed value is matched in every decoded form regardless.
+	DecodePrintableFraction float64
+	// How many of a vendor token's last characters its entry keeps, for the person's Settings alone: 4 (Q-SCRUB-6).
+	LastCharacterCount int
+	// The shortest vendor token whose last characters are kept: 20 (Q-SCRUB-6).
+	LastCharacterMinByteCount int
+	// The text a card shows on each side of a value, every match in it masked: 24 B (§37.7's card row).
+	AskSurroundingByteCount int
+	// `redact`'s sample: a string under this many bytes shows a sample of its matches first: 8 (Q-SCRUB-12).
+	SampleUnderByteCount int
+	// `redact`'s sample: a string found in more places than this shows one too: 100 (Q-SCRUB-12).
+	SamplePlaceCount int
+	// A string under this many bytes is matched only where it stands alone, between characters that are no letter or
+	// digit: 4 (Q-SCRUB-12).
+	StandaloneUnderByteCount int
+	// The lines either side of a key pair's half the other half is sought in: 5 (§37.5's exact row).
+	PairLineCount int
+	// The shortest value of a secret-named variable matched exactly: 8 B, so an empty or a one-word value is never
+	// matched everywhere it happens to appear (§37.5's exact row).
+	ExactMinByteCount int
+	// The names whose values the exact kind matches, by suffix, uppercase: _TOKEN, _KEY, _SECRET and _PASSWORD
+	// (§37.5's exact row).
+	ExactVariableSuffixes []string
+	// Whether a new value is sealed as written until the person answers, as the owner chose (CO-75): false until the
+	// history rewrite (§37.9, track scrub-history-rewrite) can take a value out of what was sealed, so meanwhile a
+	// new value is sealed as its marker and still asked about, failing closed; the live check sends it as written
+	// either way, as CO-75 has it (question scrub-redactor-live-check-keep-until-answered).
+	KeepNewValuesUntilAnswered bool
+	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
+	// at seal, failing closed, and never remembered.
+	ListEntryCount int
+	// The largest list file read whole: 32 MiB, past 65,536 entries' JSON.
+	ListByteCount int64
+	// The most runs one value's entry names as where it was seen again: 16, the newest kept.
+	SeenAgainCount int
+	// The hosts each kind's fill may go to (§37.8's service row), by rule id: a fill goes over https to one of these
+	// hosts, or a subdomain of a host that starts with a dot.
+	KindServiceHosts map[string][]string
+}
+
+// The defaults, a new instance at each call.
+func DefaultScrubSettings() *ScrubSettings {
+	return &ScrubSettings{
+		DecodeDepth:                5,
+		DecodeMinRunByteCount:      16,
+		DecodeByteMultiple:         2,
+		DecodePrintableFraction:    0.85,
+		LastCharacterCount:         4,
+		LastCharacterMinByteCount:  20,
+		AskSurroundingByteCount:    24,
+		SampleUnderByteCount:       8,
+		SamplePlaceCount:           100,
+		StandaloneUnderByteCount:   4,
+		PairLineCount:              5,
+		ExactMinByteCount:          8,
+		ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
+		KeepNewValuesUntilAnswered: false,
+		ListEntryCount:             65536,
+		ListByteCount:              32 * 1024 * 1024,
+		SeenAgainCount:             16,
+		KindServiceHosts: map[string][]string{
+			"github-pat":               {"api.github.com", "github.com", "uploads.github.com"},
+			"github-fine-grained-pat":  {"api.github.com", "github.com", "uploads.github.com"},
+			"github-oauth":             {"api.github.com", "github.com"},
+			"github-app-token":         {"api.github.com", "github.com"},
+			"gitlab-pat":               {"gitlab.com"},
+			"gitlab-pat-routable":      {"gitlab.com"},
+			"aws-access-token":         {".amazonaws.com"},
+			"aws-secret-key":           {".amazonaws.com"},
+			"slack-bot-token":          {"slack.com"},
+			"slack-user-token":         {"slack.com"},
+			"stripe-access-token":      {"api.stripe.com"},
+			"openai-api-key":           {"api.openai.com"},
+			"anthropic-api-key":        {"api.anthropic.com"},
+			"npm-access-token":         {"registry.npmjs.org"},
+			"huggingface-access-token": {"huggingface.co"},
+			"digitalocean-pat":         {"api.digitalocean.com"},
+			"linear-api-key":           {"api.linear.app"},
+			"sendgrid-api-token":       {"api.sendgrid.com"},
+		},
+	}
+}
+
+// Refuses settings the list cannot work with.
+func (self *ScrubSettings) validate() error {
+	if self == nil {
+		return fmt.Errorf("%w: no scrub settings", errInvalidSettings)
+	}
+	if self.DecodeDepth < 0 || 16 < self.DecodeDepth {
+		return fmt.Errorf("%w: DecodeDepth %d is outside 0 to 16", errInvalidSettings, self.DecodeDepth)
+	}
+	if self.DecodePrintableFraction < 0 || 1 < self.DecodePrintableFraction {
+		return fmt.Errorf("%w: DecodePrintableFraction %v is outside 0 to 1", errInvalidSettings, self.DecodePrintableFraction)
+	}
+	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
+		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)
+	}
+	return nil
+}

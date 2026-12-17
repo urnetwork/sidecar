@@ -769,8 +769,9 @@ func (self *harnessRecorder) runWithLock(runId Id, agentId Id) *harnessRecordRun
 	return run
 }
 
-// text redacted by the capture's rules before it seals; where the redactor cannot be read, a marker in its place.
-func (self *harnessRecorder) redact(text string) string {
+// text redacted by the capture's rules before it seals, its new values asked in runId's card (DESIGN-COMPUTE §37.7);
+// where the redactor cannot be read, a marker in its place.
+func (self *harnessRecorder) redact(runId Id, text string) string {
 	if self.args.Redactor == nil {
 		return text
 	}
@@ -778,9 +779,12 @@ func (self *harnessRecorder) redact(text string) string {
 	if err != nil || redactor == nil {
 		return "[redacted: the redactor was not available]"
 	}
-	redacted, _ := redactor.Redact([]byte(text))
+	redacted, _ := redactor.RedactAt(&RedactWhere{RunId: &runId, Place: harnessRecordRedactPlacePrompt}, []byte(text))
 	return string(redacted)
 }
+
+// Where a prompt's new value was first met, for its card. A format value.
+const harnessRecordRedactPlacePrompt = "prompt"
 
 // Writes one entry of the run, keeping its chain positions; a write that fails is the run's gap.
 func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft) {
@@ -895,7 +899,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 	message := node.Entry.Message()
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		run.prompts = append(run.prompts, self.redact(message.Text()))
+		run.prompts = append(run.prompts, self.redact(node.RunId, message.Text()))
 		if !run.started {
 			run.started = true
 			self.writeContextWithLock(ctx, node.RunId, run, 1)

@@ -678,6 +678,8 @@ type sidecarRecords struct {
 	pinSession recordPinSession
 	// the team directory's client (RECORD-M6-13), built by Sidecar.DirectoryClient
 	directory *DirectoryClient
+	// the person's redaction list (DESIGN-COMPUTE §37.6), built by Sidecar.Redactions
+	redactions *RedactionList
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept
 	// across forNetworkWithLock, since a component's lookup is not a network's state
 	effectLookups map[SidecarActionKind]*sidecarEffectLookupEntry
@@ -743,5 +745,6 @@ func (self *sidecarRecords) forNetworkWithLock(networkId Id) {
 		self.spool = nil
 		self.record = nil
 		self.directory = nil
+		self.redactions = nil
 	}
 }
