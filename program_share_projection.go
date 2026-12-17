@@ -52,3 +52,17 @@ func (self *ProgramShareEvidence) Holds(host string) bool {
 	expected, err := ProgramShareScopedHost(label, self.Scope, self.Scoped, self.Member)
 	return err == nil && host == expected
 }
+
+// A local availability check for reviews, listings and the page host.
+// The edge independently enforces the current scope and device consent.
+func programShareHostProved(ref StorageStoreRef, member Id, host string) bool {
+	if !storageRefHosted(ref) {
+		return false
+	}
+	label, _, ok := ParseProgramShareHost(host)
+	if !ok {
+		return false
+	}
+	expected, err := ProgramCommunityShareHost(member, StorageStoreRef{Mode: StorageModeHosted}, nil)
+	return err == nil && label == expected
+}

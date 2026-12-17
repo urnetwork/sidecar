@@ -205,6 +205,9 @@ const (
 	// No device serves it: on an island with no `ur daemon` device and no enclave, such as a phone's, until a store
 	// indexer gathers it; elsewhere until one of the member's daemons or enclaves reads the store.
 	ProgramCommunityServingNone ProgramCommunityServingWarning = "none"
+	// The share stays in the vault. The edge cannot verify this member's
+	// binding to the original link yet (QD-1984).
+	ProgramCommunityServingProofRequired ProgramCommunityServingWarning = "host_verification_required"
 )
 
 // The share sheet's serving devices and its warning (§29.11's On Community paragraph; PROG-M13-15's sheet warning).
