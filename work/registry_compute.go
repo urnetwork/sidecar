@@ -11,6 +11,7 @@
 //	compute_enclave_meter     ENC    MG-C3  every 10 minutes
 //	compute_provider_prices   INFER  MG-C2  hourly
 //	compute_model_mirror      CSRV          when a manifest adds a file, once-keyed by its SHA-256 (CO-49)
+//	compute_direct_topup      GAMMA  MG-C2  hourly once installed (QD-1797)
 //	compute_provider_balance  GAMMA  MG-C2  hourly once installed (CA-152)
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
 //	compute_search_tickets    SRCH   MG-C1  every minute
@@ -63,6 +64,7 @@ const (
 	ComputeJobProviderPrices  = "compute_provider_prices"
 	ComputeJobModelMirror     = "compute_model_mirror"
 	ComputeJobProviderBalance = "compute_provider_balance"
+	ComputeJobDirectTopUp     = "compute_direct_topup"
 	// Retired by CA-152. Reserve the old task names so no later job inherits a queued request.
 	ComputeJobCanary          = "compute_canary"
 	ComputeJobGammaMint       = "compute_gamma_mint"
@@ -143,6 +145,7 @@ type ComputeJobSettings struct {
 	// intervals take the default, including settings written before the balance job was added.
 	ProviderPricesInterval  time.Duration
 	ProviderBalanceInterval time.Duration
+	DirectTopUpInterval     time.Duration
 	// Retained for callers that still set the retired jobs' intervals. They schedule nothing.
 	CanaryInterval         time.Duration
 	GammaMintInterval      time.Duration
@@ -170,6 +173,7 @@ func DefaultComputeJobSettings() *ComputeJobSettings {
 		EnclaveMeterInterval:    10 * time.Minute,
 		ProviderPricesInterval:  1 * time.Hour,
 		ProviderBalanceInterval: time.Hour,
+		DirectTopUpInterval:     time.Hour,
 		CanaryInterval:          1 * time.Hour,
 		GammaMintInterval:       5 * time.Minute,
 		GammaSpendInterval:      5 * time.Minute,
@@ -208,6 +212,14 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	daily := func(name string, owner string, group string, timeOfDay time.Duration) *ComputeJob {
 		return &ComputeJob{Name: name, Owner: owner, Group: group, Cadence: ComputeJobCadenceDaily, TimeOfDay: timeOfDay}
 	}
+	topUpInterval := settings.DirectTopUpInterval
+	if topUpInterval <= 0 {
+		topUpInterval = DefaultComputeJobSettings().DirectTopUpInterval
+	}
+	topUp := every(ComputeJobDirectTopUp, computeJobOwnerGamma, ComputeJobGroupProviders, topUpInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.DirectTopUpRun == nil {
+		topUp.Cadence = ComputeJobCadenceQueued
+	}
 	balance := every(ComputeJobProviderBalance, computeJobOwnerGamma, ComputeJobGroupProviders, balanceInterval)
 	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
 		balance.Cadence = ComputeJobCadenceQueued
@@ -226,6 +238,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobProviderPrices, computeJobOwnerInfer, ComputeJobGroupProviders, settings.ProviderPricesInterval),
 		{Name: ComputeJobModelMirror, Owner: computeJobOwnerCsrv, Cadence: ComputeJobCadenceQueued, MaxTime: mirror.CopyTimeout},
 		balance,
+		topUp,
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
@@ -308,6 +321,8 @@ type ComputeJobDeps struct {
 	ModelMirrorFetcher model.ComputeModelFetcher
 	// The hourly provider balance check and delivery. The host owns the providers and monitoring sink.
 	ProviderBalanceRun func(ctx context.Context) error
+	// The directly paid provider's balance and operator page. No transfer capability.
+	DirectTopUpRun func(ctx context.Context) error
 	// The hosted store's hourly sample compute_storage charges from (§48.11): server's quota model over
 	// network_quota_state. nil where the process holds none: compute_storage is then bound and queued-only, and a run
 	// fails and waits.

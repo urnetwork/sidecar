@@ -248,6 +248,31 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "(QD-1638); the prepaid USDC account's newest balance in its own unit, with its account and unit ids; per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
 	},
 	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "(MG-C1); compute_usdc_request",
+		list:     "(MG-C1); compute_direct_usd_request and compute_usdc_request",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "once its usage matched; per direct provider",
+		list:     "once its usage matched; per call to a provider paid directly: request id, the nano-USD held and served; per direct provider",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "charge rows 90 days; prepaid USDC",
+		list:     "charge rows 90 days; direct USD request rows 90 days after settlement or release; prepaid USDC",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "compute_payout and compute_usdc_account (MG-C2)",
+		list:     "compute_payout, compute_usdc_account and compute_direct_usd_account (MG-C2)",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "with its account and unit ids; per provider",
+		list:     "with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; per provider",
+	},
+	{
 		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
 		question: "storage-plan-renewal-handback",
 		block:    "network_acl_head; Redis {acl_<networkId>}v",

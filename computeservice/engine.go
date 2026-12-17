@@ -105,6 +105,8 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// The optional directly paid account and stop reader. Nil keeps it disabled.
+	DirectUsd *ComputeDirectUsdInstallation
 	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
 	// (broker_dispute.go).
 	DisputeLedger ComputeDisputeLedger

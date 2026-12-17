@@ -21,11 +21,11 @@ import (
 // being placed in one fails until someone says what it holds.
 var testComputeGammaColumnClasses = map[string][]string{
 	// opaque ids of the treasury's own rows
-	"id": {"entry_id", "op_id", "payment_id", "account_id", "unit_id", "request_id"},
+	"id": {"entry_id", "op_id", "payment_id", "account_id", "unit_id", "request_id", "pause_payment_id"},
 	// amounts in nano-USD, gamma units, rao or a prepaid account's own unit
-	"amount": {"amount_nano_usd", "price_nano_usd", "credited_nano_usd", "tao_rao", "gamma_units", "balance_units", "held_units", "unreflected_units", "served_units"},
+	"amount": {"amount_nano_usd", "price_nano_usd", "credited_nano_usd", "tao_rao", "gamma_units", "balance_units", "held_units", "unreflected_units", "served_units", "held_nano_usd", "served_nano_usd", "unreflected_nano_usd", "balance_nano_usd"},
 	// times and UTC days
-	"time": {"entry_time", "op_time", "paid_time", "record_time", "credited_time", "reviewed_time", "day", "balance_read_time", "reserve_time", "settle_time", "reflected_time"},
+	"time": {"entry_time", "op_time", "paid_time", "record_time", "credited_time", "reviewed_time", "day", "balance_read_time", "reserve_time", "settle_time", "reflected_time", "hold_time", "pause_time"},
 	// identifiers, enums and the chain's numbers
 	"code": {"provider", "kind", "method", "venue", "netuid", "block_number", "state"},
 	// URnetwork's accounts and the chain's hashes, public on chain
@@ -87,7 +87,7 @@ func TestGammaRowsHoldNoUser(t *testing.T) {
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if !slices.Equal(names, []string{"compute_provider_ledger", "compute_gamma_op", "compute_payout", "compute_usdc_account", "compute_usdc_request"}) {
+	if !slices.Equal(names, []string{"compute_provider_ledger", "compute_gamma_op", "compute_payout", "compute_usdc_account", "compute_usdc_request", "compute_direct_usd_account", "compute_direct_usd_request"}) {
 		t.Fatalf("GAMMA's part makes %v", names)
 	}
 	classed := map[string]string{}
