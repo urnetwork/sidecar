@@ -278,7 +278,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 			return false, nil
 		}
 	}
-	self.memory.repaired = true
+	self.memory.failure = guard.checks.detail
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
