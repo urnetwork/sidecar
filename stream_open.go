@@ -4,7 +4,8 @@
 // bytes and waits for the acceptor's answer.
 //
 // A stream to a sidecar runs only after §6.4's Hello with it (ensurePeerVerified), and takes its frames
-// only under the C15 key that Hello verified; the first stream or RPC with a peer each HeadCheckInterval
+// only under the C15 key that Hello verified, on this side's own session with the peer, at the epoch that Hello
+// proved or one a later Hello proved (stream_session.go); the first stream or RPC with a peer each HeadCheckInterval
 // starts a HeadCheck beside it (rpc_headcheck_rounds.go). A stream to an edge, as §14's to smtpedge,
 // runs no Hello, since an edge has no binding to show (stream_edge.go), and takes its frames only from a
 // Service-mode source.
@@ -159,7 +160,13 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	// peer ran meanwhile proves the peer's own session and leaves this one's standing.
 	stream, helloSerial, err := openOnce()
 	var rejectErr *StreamRejectError
-	if !edge && errors.As(err, &rejectErr) && !rejectErr.Local && rejectErr.Code == protocol.StreamRejectCode_SR_INVALID {
+	var subprotocolErr *SubprotocolError
+	switch {
+	case edge:
+	case errors.As(err, &rejectErr) && !rejectErr.Local && rejectErr.Code == protocol.StreamRejectCode_SR_INVALID,
+		// the proof of this side's own session ended between its Hello and the open, as a frame at a new epoch ends
+		// it (stream_session.go): the same once more under a fresh Hello
+		0 < helloSerial && errors.As(err, &subprotocolErr) && subprotocolErr.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
 		if self.standingHelloSerial(peerId) != helloSerial {
 			stream, _, err = openOnce()
 		}
@@ -201,11 +208,12 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	}
 	var identity *SubprotocolPeerIdentity
 	var clientPublicKey [32]byte
+	var session subprotocolSession
 	var peerInitialWindow uint32
 	if !edge {
 		// Waiting for a peer's earlier open or for a durable ID range can outlive its verified Hello.
 		var verified bool
-		identity, clientPublicKey, verified = self.peerVerifiedIdentity(peerId)
+		identity, clientPublicKey, session, verified = self.peerVerifiedOwnSession(peerId)
 		if !verified {
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED}
 		}
@@ -229,6 +237,7 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	stream.opts = self.peerLaneOpts(peerId)
 	stream.identity = identity
 	stream.clientPublicKey = clientPublicKey
+	stream.session = session
 	stream.target = request.Target
 	stream.delivery = newStorageHttpDelivery(stream, request.EarlyData)
 	stream.metadata = request.Metadata

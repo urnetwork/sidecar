@@ -388,6 +388,11 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if meter != nil {
 		journaled.object.set(harnessTurnMeterMember, meter)
 	}
+	// a result past the model's cap keeps its whole text, and the member names the view the turn sends
+	// (harness_tool_result.go)
+	if cut := self.resultCapOf(ctx, result); cut != nil {
+		journaled.object.set(harnessResultCapMember, cut)
+	}
 	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId

@@ -29,6 +29,7 @@ This document refers to it rather than repeating it.
 8. [Rules that bind you](#8-rules-that-bind-you)
 9. [Gates and owner decisions that bound the testing](#9-gates-and-owner-decisions-that-bound-the-testing)
 10. [The end-to-end integration tests](#10-the-end-to-end-integration-tests)
+11. [Build targets (2026-12-16)](#11-build-targets-2026-12-16)
 - [Appendix A: the compute end-to-end tasks handed to you](#appendix-a-the-compute-end-to-end-tasks-handed-to-you)
 - [Appendix B: tip-check's findings on 2026-11-27](#appendix-b-tip-checks-findings-on-2026-11-27)
 - [Appendix C: failures that come from the host, not the code](#appendix-c-failures-that-come-from-the-host-not-the-code)
@@ -179,196 +180,403 @@ of the rest.
 
 ## 4. Implementation state
 
+*Rewritten 2026-12-16, 17:00 (UTC−6), at the local canonical tips: sidecar `02fed6388`, server `1cf66b7db`, sdk
+`f4c3bac0`, connect `2a375a0e`, minio `09ef86af4`, mmm `820c34627`. Sources: the run's track records
+(`.stack/state/fm1/status/`), its log (`.stack/scratch/lanes/fm1/RUNS.md`), `tip-red.md`, and the code at those tips.*
+
+**Origin lags.** The build pushes origin's `sidecar` branches only at the owner's checkpoints. As the run last
+fetched them, origin trails these tips by 1,853 commits in sidecar, 389 in server, 641 in sdk, 83 in connect, 29 in
+mmm and 2 in minio. Section 11's targets are as of the local tips: build against a checkpoint the owner pushes after
+this date, and check that the tips above are its ancestors.
+
 ### 4.1 DESIGN.md: M0 to M10
 
-Every milestone is drafted. REVIEW-HANDOFF.md's section 1 gives the task counts, and its section 7 lists the open gaps
-by area. Since it was written:
+Every milestone is drafted and on `sidecar`. The review's fixes merged on 2026-11-21; [REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) is still
+the map of the code. Since this document's first version:
 
-- The review fixes have merged.
-- The e2e suite was built and passed (section 5.2), and about fifty fix tracks closed its findings.
-- The design folds `dr14` to `dr25` brought DESIGN.md to owner decision 807.
+- **SPLIT1 is received.** The split team's accepted history (its 91 landed tracks) merged through `split1-receive`,
+  and FINAL-MERGE1's `split-verify-*` items checked each of its tracks on the receiving branches.
+- **Community's own storage** (owner decisions 814 to 817): the store indexer, the network store, pairing, the
+  migration wizard and its routes, grace and deletion, export and import, the record on Community, sockets' and
+  listeners' hints, and Community mail's receiver, merge grace and remote mail are on `sidecar` (about 60 storage
+  tracks landed or verified). Four mail tracks are drafted and waiting to land: `storage-mail-outbox`,
+  `storage-mail-remote-apps`, `storage-mail-remote-send` and `storage-mail-paired-wake`.
+- **Double signatures** (owner decision 821, and the owner's 2026-12-08 rule of no classical-only crypto): the
+  signature switch, the KEM on clients, edges, the lb and the page, P-384 certificates and DNS, token keys and the
+  session proof (`sig-session-proof`, landed in land-batch-21) are on `sidecar` (41 signature tracks landed or
+  verified). `sig-old-out`, `sig-tickets` and `sig-fs150` are committed and land next; `sig-stream-frames-session`
+  is in flight (4.5). On 2026-12-16 the owner allowed two P-256 uses as named exceptions in DESIGN.md §2.6's
+  algorithms table: a device's key for a stack in the person's own cloud, and passkeys the vault makes for outside
+  sites.
+- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` landed. BR5 (`tls-signin-br5`) waited on two questions,
+  answered on 2026-12-16; it continues on lane 42.
+- **Go 1.27.5** since 2026-12-14 (QD-1800).
 
-Work the owner placed in a later review phase is still owed:
+The owed review-phase items of 2026-11-27 (QD-706's sweep of constants into settings objects, QD-1086's KEYS rework,
+QD-024's names for `ur`'s commands) were not rechecked for this rewrite.
 
-- QD-706's sweep of drafted constants into settings objects (QD-702);
-- QD-1086's KEYS rework;
-- QD-024's `design/UI.md` names for `ur`'s commands.
+### 4.2 DESIGN-COMPUTE.md: M11 to M16
 
-### 4.2 DESIGN-COMPUTE.md: the draft in progress
+The 2026-11-27 table of compute areas is history: most of it has landed since. On `sidecar` now:
 
-The compute plan has 24 areas. Each area's plan file names its tasks, files, needs and tests. This was the state at
-18:00 today, counted by track; a track can hold a neighbouring area's task:
+- **The Harness** (§7, with §24's context history, §20's skill and §31's amplifiers): runs, agents, the console,
+  modes, run budgets, standing instructions, ask-the-person, work intent, `rg` over EVS, the bench's runner and tasks,
+  `ur install`, `ur uninstall` and the harness registry for Claude Code, Codex and Grok Build, adapters for Gemini
+  CLI, Copilot CLI and Antigravity (dark until their live conformance; `ur install` refuses them as unreleased,
+  QD-1589), the skill set (connections, mail, programs, reach, support) and the release paths (about 50 harness
+  tracks).
+- **Programs** (§29) and their progress views: `prog-m13-03` to `prog-m13-19` and `program-progress-*` (about 20
+  tracks). `program-progress-page-leg` waits for its sdk half.
+- **Enclaves and clouds** (§11, §12): the cloud stacks (`cloud-aws`, `cloud-gcp`, `cloud-attest`, `cloud-boot`,
+  `cloud-engine`, `cloud-images`, `cloud-sdk`, `cloud-e2e`, `cloud-enclave-provider`, `cloud-share-revoke`),
+  `enc-m14-07`, `enc-m14-15` and SSH's `ssh-m14-01`. `enc-m14-04`, Cathedral's orchestrator, is queued to land.
+  `cloud-t3`, the cloud rows on T3, waits for the T3 seam (4.5).
+- **TEE inference at M12b** (second-pass entry 10, TEEP): the catalog, the Chutes adapter, the beacon nonces, the
+  broker relay, the device path and its verifiers and vectors, Chutes' USDC store, the signable transport and the TEE
+  billing agent. The Partner P adapter is deferred (QD-1836).
+- **The balance and the rest of M12 to M14**: `bal-m14-01`, `plan-m12-01`, `plan-m12-11`, `gamma-m12-12`,
+  `gamma-week-bounds`, `conn-m13-10` and its disclosures and requests, `mailcal-m13-10`, `mailcal-m14-01`,
+  `sup-m13-03` to `sup-m13-05`, `safe-m13-10`, `safe-m13-11`, `cacl-m13-02`, `cacl-m14-01`, `gw-m13-02`,
+  `harn-m13-04`, `harn-m14-02`, `harn-m14-09-remote-roster`, and `ctest-m12-08` (FakePlanApi).
 
-| Area | DESIGN-COMPUTE | What it is | Tracks landed of all | Tasks landed of all |
-|---|---|---|---:|---:|
-| Skeleton | §1, §3 | settings, wiring, placement, modules, wire numbers | 2 of 2 | 6 of 6 |
-| CARCH | §1, §3, §17 | §17's abuse controls and legal process; the compute hold and refused regions | 1 of 1 | 2 of 2 |
-| CTRUST | §2 | disclosures and acknowledgments, key custody, the IC-1 to IC-24 matrix | 3 of 3 | 5 of 5 |
-| CACL | §16 | CanonicalAction version 5 and kinds 19-26, acl.proto's atoms, the models key, budgets, enforcement | 4 of 7 | 10 of 13 |
-| CSRV | §14 | `computeservice`'s engine and host, migrations, routes, jobs, the search signer's block | 4 of 5 | 9 of 10 |
-| CSURF | §15 | the sdk's compute accessors, the gomobile twins, the surface tables | 1 of 2 | 1 of 3 |
-| CTEST | §18 | the shared fakes, the conformance runner, privacy, the end-to-end worlds | 2 of 10 | 4 of 20 (7 yours, CTEST-M15-01 in part) |
-| PROV | §4 | the provider adapters, the reference provider, engy, SayGM and Chutes, the canary | 1 of 3 | 1 of 5 |
-| ATTEST | §5 | the signed compute policy, freshness tickets, TDX, SEV-SNP and GPU verifiers, collateral | 2 of 6 | 3 of 11 |
-| INFER | §6 | names and the catalog, the router, `ur-engine`, the direct and TEE paths, disputes | 5 of 9 | 13 of 21 |
-| HARN | §7 | the Harness: events, tools, approvals and taint, agents, the renderer, attach | 3 of 12 | 11 of 26 |
-| CTXH | §24 | context history: entries, the journal, resume and fork, the gateway's recording | 4 of 5 | 10 of 11 |
-| SKILL | §20 | the sidecar skill: agent repos, status, inboxes, delivery, the agent tools | 3 of 5 | 8 of 11 |
-| GIT | §13 | the bundled git on EVS | 1 of 4 | 2 of 9 (3 running) |
-| GW | §8 | the local gateway: listener, grants, Responses, Chat Completions and Messages | 2 of 5 | 5 of 11 (3 running) |
-| BAL | §9 | the compute balance: ledger, holds, Stripe and the stores, limits, promotion codes, refunds | 7 of 10 | 20 of 26 |
-| GAMMA | §10 | the treasury: `GammaChain`, mints and spends, reconciliation | 0 of 2 | 0 of 7 |
-| ENC | §11 | enclaves: admission, the orchestrator, provisioning, egress, the indexer enclave | 1 of 10 | 2 of 31 |
-| SSH | §12 | the bundled SSH client and server, login rules, receipts | 0 of 3 | 0 of 8 |
-| SRCH | §21 | web search: the x402 client, `searchsigner`, the broker's admissions, the tool | 2 of 7 | 4 of 16 (2 running) |
-| FETCH | §22 | web fetch: egress and address checks, the extractor, kind 23 | 0 of 4 | 0 of 7 |
-| MAILCAL | §23 | mail and calendars for agents, kind 25, receipts and Undo | 0 of 6 | 0 of 13 |
-| CONN | §25 | connected services: definitions, sign-in, the connection store, kind 26 | 0 of 7 | 0 of 12 (3 running) |
-| LSTN | §26 | listeners: discovery, the listeners repo, the listener rule, the live ask | 1 of 6 | 4 of 17 (1 running) |
-| SAFE | §27 | automatic approvals: the tokenizer and classifier, scores, the verdict entry, modes | 1 of 6 | 4 of 17 |
+Not built yet:
 
-What already runs end to end in-process is the device's side of inference, the gateway's first routes, the balance's
-ledger and the compute block's engine. Your first compute scenario, CTEST-M12-05, needs CSRV-M12-03 and CSRV-M12-04
-(both landed), plus CTEST-M12-02 and CTEST-M12-04 (section 6.2).
+- **The version-0 parts of the designer's 12-15 and 12-16 entries**: entry 23's compute plans (TIER) and entry 25's
+  prompt-cache core (CACHE) are in flight on lanes 43 to 46 (4.5).
+- **The version-0 parts of entries 17, 20 and 22**, which the owner had built before the merge: `ur update` (UPD;
+  there is no update command in `cli/`), the labs' lines and texts (FL-7, FL-9), and dropping PiG (HIMP-12;
+  `third_party/pig` is still in the tree). No board item builds them yet.
+- **Every second-pass feature** of entries 1 to 16 and 18 to 30, except where an earlier track built a piece early
+  (OVR's settlement in full, by QD-1678 and QD-1713). Folding an entry changes the design documents only: it
+  schedules nothing.
 
-**Running at 18:00.** Each lane runs its tracks in order:
+### 4.3 DESIGN-UI.md and the apps
 
-| Lane | Tracks |
+The UI phase runs beside compute. The sdk gives each screen its fields, a listener and its actions (24 `sdk-ui-*`
+tracks landed: mail cards, passkeys, rotation and unsubscribe, recovery, search, spend, the storage bar, support,
+the team, agents, areas, the bridge, calendars, disclosures, start-over and logout). Android has 16 `android-ui-*`
+tracks landed. Linux's two desktop tracks are verified, and its GUI run is deferred (QD-1755). ur.io and mmm are
+this run's since 2026-12-15 (QD-1835): the CLI page landed, and the products page and its stack are in flight
+(4.5). Section 10's tests reach all of this through the sdk's views, never a screen (10.1).
+
+### 4.4 What FINAL-MERGE1 finished
+
+FINAL-MERGE1, the build's plan from the 2026-12-14 pause (a local handoff, not in the repo), resumed the build that
+day with 12 lanes, grew to 30 lanes on 2026-12-15, and since 18:50 that day lands in batches (QD-1850, 5.4). By 16:50
+on 2026-12-16 its track records held 339 tracks: 222 landed and 100 verified on the receiving branches, through 24
+landed batches and eight tip fixes. What remains of its board:
+
+| Track | State |
 |---|---|
-| core | `support-log-start-after-close` (a fix), `conn-m13-01`, `conn-m13-02` |
-| data | `fwd-compile-wanted-stall` (a fix; Appendix B), `git-m13-03` |
-| edge | `srch-m13-07`, `gw-m12-06`, `lstn-m13-08` |
-| ops | `ctest-m12-01`, `x-image-vuln-bump` (a dependency bump), `sdk-license-check-replaced-texts` (a fix) |
+| `sig-old-out`, `sig-tickets`, `sig-fs150` | committed; land after `sig-session-proof`, which landed |
+| `harness-skills-enclaves` | registered, focused tests green; waits for its plan-order predecessors |
+| `storage-mail-outbox`, `storage-mail-remote-apps`, `storage-mail-remote-send`, `storage-mail-paired-wake` | drafted; wait for each other in that order |
+| `program-progress-page-leg` | waits for its sdk half |
+| `enc-m14-04` | queued for the lander |
+| `harness-skill-read-defaults` | in flight (lane 41) |
+| `tls-signin-br5` | its questions answered; continues on lane 42 |
+| `cloud-t3` | waits for the T3 seam (lane 47) |
+| `teep-m12b-provider-adapter` | deferred by the owner (QD-1836) |
 
-### 4.3 DESIGN-UI.md
+### 4.5 In flight: lanes 43 to 48
 
-Nothing of the UI phase has started. Two things hold meanwhile:
+| Lane | What | Tracks, in order | State at 16:50 |
+|---|---|---|---|
+| 43 | Entry 23's ledger and hosted storage | `tier-ledger-schema-1216`, `tier-storage-charge`, `tier-storage-retention-reserve`, `tier-month-reserve-shapes`, `tier-storage-plan-rules`, `tier-custom-domains` | the schema committed (sidecar 3, server 2 commits), not landed; the rest not started |
+| 44 | Entry 23's plans and purchases; entry 25's bench alarms | `tier-plans-pro-grant`, `tier-credits-card-crypto`, `tier-paygo-team`, `cache-bench-alarms`, `tier-sdk-cli-upsell`, `tier-apps-sheets` | `tier-plans-pro-grant` committed (sidecar 5, server 3; it grows FakeStores to the three tiers), not landed; the rest not started |
+| 45 | Entry 25's prompt cache on the request path; entry 24's reviewer | `cache-prefix-contract`, `cache-hit-rate`, `cache-harness-affinity`, `cache-affinity-pin-keys`, `cache-markers-forms`, `irev-reviewer` | `cache-prefix-contract` (6 commits; it adds FakeInferenceProvider's prefix cache) queued to land at 16:43; `irev-reviewer` is held to the second pass (Q-IREV-14) |
+| 46 | Entry 23's price list and ur.io's products page; entry 25's cache prices | `tier-price-list-live`, `tier-products-page`, `tier-frontier-compare`, `tier-products-stack`, `cache-write-prices`, `cache-price-check-dcache25` | the first three committed and waiting on lane 43's schema; the stack in progress |
+| 47 | The T3 sidecars seam, then the cloud rows on T3 | `t3-sidecars-seam`, `cloud-fake-tee-fs145`, `cloud-t3` | the seam committed (sidecar 4, server 7), in its quick check; the rest wait for it |
+| 48 | Streams held to a proven session (QD-1864) | `sig-stream-frames-session` | committed (7), after `sig-session-proof` |
 
-- **The sdk surfaces.** The owner asked that the sdk be shaped as the common view controllers the apps' screens bind.
-  So the compute tracks that touch an sdk surface give it each screen's fields, a listener and its actions, and build
-  no screen.
-- **DESIGN-UI.md's changes to DESIGN.md are held** until the UI phase: plans and prices, Team billing (seats on
-  GitHub's model since the owner's v1 scope update), categories, mail tools, RBAC roles and role address ranges.
+[COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md)
+are the designer's notes for the TIER and CACHE tests these lanes make buildable (11.4).
 
-So do not expect UI behavior from the apps yet.
+### 4.6 The second-pass fold
+
+On 2026-12-15 the owner had all of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) folded into the designs now
+(QD-1838). Entries 1 to 17 are folded: their designs are DESIGN-COMPUTE.md §34 to §45 and DESIGN.md §15.9.1, and
+their tests (PAR to OVR, then UPD) are in 10.10, which holds 413. Entry 17's fold (`c8f8f8efc`) landed at 18:15,
+after section 11's assessment of the other 400, so 11.3.37 gives UPD's tests from their handoff. Entries 18 to 30
+follow in order; 28 to 30 are still drafts. Once all are in, section 10 plans 622
+tests ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). The fold edits §1's counts, 10.4 to 10.7, 10.9
+and 10.10 as it lands each entry; 11.4 lists the tests it has not reached.
 
 ## 5. Testing as it stands
+
+*Rewritten 2026-12-16 from a read-only survey of the tips in 4 (git grep, log and show, and the run's state files;
+no build or test ran for it). `ROOT` below is the workspace root that holds every repo; on the build's host it is
+`/Users/builder/urnetwork-sidecar`.*
 
 ### 5.1 Tiers
 
 These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 
-| Tier | What it is | Where | State |
+| Tier | What it is | Where | State on 2026-12-16 |
 |---|---|---|---|
-| T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds, fakes, `fault/`'s FS schedules and FI invariants, gate sweeps), `sidecartest/computetest` | Most of the evidence |
-| T3 | The private local stack: Postgres, Redis and MinIO file clusters | `server/sidecart3`, the `*_t3_test.go` files, `sidecar-t3.sh` | Part of the evidence |
-| e2e | Every block in one process, with real sidecar clients, on T3's stores | `server/sidecare2e` | Eight cases; not run regularly *(2026-12-02: more cases, and a runner with timers)* |
-| T4 | Physical device cells | none | Not run |
+| T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds and fakes), `sidecartest/fault` (the FS schedules and FI invariants), `sidecartest/computetest` | Most of the evidence. The tip shards run it at every new tip (5.4) |
+| T3 | The same schedules on server's real stores | `server/sidecart3`, the `*_t3_test.go` files, `server/sidecar-t3.sh` | The default-store scenarios (S1, S3, S4, S6, S8, S10) passed on 2026-12-16. Rows that add sidecars fail by design until the T3 sidecars seam lands (lane 47). No shard runs T3 |
+| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | 124 user-case tests written, with the baseline and compute cases. Nothing has built or run it at the current tips (5.2) |
+| T4 | Physical device cells | none | Not run; it needs the owner's devices |
 | T5, T6 | Load, and production-like runs | none | Not run |
 
 ### 5.2 The end-to-end suite: `server/sidecare2e`
 
-**Its conventions** come from the build's e2e conventions, modeled on `server/connect` and `server/proxy`:
+**Its conventions** stand as the build set them: every server runs in the test process through its exported
+constructor on OS-assigned ports; `server.DefaultTestEnv().Run` gives each test a fresh Postgres database, a leased
+Redis database and the migrations, with reruns at 0; file clusters run on the local stack's MinIO, one bucket set per
+world; clients are real `sidecar.Sidecar` cores, the sdk and the native `ur`, enrolled through the in-process api;
+credentials are throwaway keys, never from vault; every knob is a settings field (QD-702); and assertions are strict
+(order, exactly-once, exact ledgers), with a timeout and a progress dump per phase.
 
-- **In-process.** Every server runs in the test process, built through its exported constructor and served on
-  OS-assigned ports (`127.0.0.1:0`, or `server.ReserveTestListenPorts`). There are no subprocesses and no fixed ports.
-- **Stores.** `server.DefaultTestEnv().Run` gives each test a fresh Postgres database, a leased Redis database and the
-  migrations. Its rerun count is set to 0, so that a flake shows. File clusters run on the localstack MinIO, with one
-  bucket set per world.
-- **Clients.** The clients are real `sidecar.Sidecar` cores: `NewSidecarInstance` with the memory backend, `Unlock`,
-  then `NewSidecar` with a `SidecarApiPlatform`. They enroll through the in-process api.
-  - `sidecart3`'s `StartT3Sidecar` and `T3World` are the starting points.
-  - The sdk refuses a non-https api URL, and `ur daemon` is `package main`, so neither is a client here.
-- **Credentials.** Credentials never come from vault. Each block's `HostDeps` carries what its main would read, and
-  the harness generates throwaway keys.
-- **Concurrency.**
-  - Many clients send bursts, one goroutine per burst, with random pauses.
-  - Chaos stops and restarts hosts and residents mid-run.
-  - Assertions are strict: order where the design promises it, exactly-once where it promises that, and exact ledger
-    reconciliation (usage, budget, quota) at the end.
-  - Each phase has a timeout and a progress dump on a stall.
-  - Each case is bounded, 10 minutes by default.
-- **Knobs.** Every knob is a settings field with its default (QD-702), never a constant.
-- **Server state.** It is reached through the hosts, the api routes and model's `Testing_` helpers, gathered in one
-  harness file. QD-1028's later layout move will take sidecar's code out of server/model, controller, api/handlers
-  and taskworker.
+**What exists** (385 tracked files):
 
-**How to run it.**
+- **World.** `NewWorld(t, settings)` (`world_test.go`): a T3World on the private Postgres and Redis inside a TestEnv
+  with the migrations, the MinIO file clusters, and every block in process (evs, gkm, sockets, tlsedge, smtpedge, the
+  mxedge router and platform, dns's api and edge, mcp) on real keys, with an lb transport, DNSSEC above the world's
+  root and chaos helpers. Compute worlds: `newComputeLedgerWorld` (`computehost.RunHost` on throwaway credentials
+  with FakeStores), `newDirectComputeWorld` and `newComputeWorld`. `NewItBridgeWorld`.
+- **User-case fixtures** on top of NewWorld, per case: `newUserSdkWorld` (`user_world_fixture_test.go`: the sdk
+  through a TLS ingress for `*.s12.localhost`; it needs `UR_S12_PUBLIC_SDK=1` and a loopback-only network
+  namespace), `newUserRecoveryWorld`, `newUserMailWorld`, the native `ur` fixtures (`UR_S5_NATIVE_BINARY`,
+  `UR_START3_CLI`, `UR_REC5_CLI`, `UR_GATEWAY_FIXTURE_CLI`) and the Chromium fixtures (`UR_WEB1_CHROMIUM_*`,
+  `SIDECAR_CHROMIUM`). 10.8's single `UserWorld` type was never built as one type; 10.8 says what stands in for it.
+- **Tests.** The baseline cases (hosts, evs, gkm, blogger, the IT bridge, mail, dns and certs, the control plane,
+  churn, grant lag); the compute cases (ledger, Stripe, promotion codes, refunds, budget raises, the spend view, write
+  counts, privacy, Redis loss and broker bursts, the direct path, the TEE fixture, cache salt, enclave egress);
+  gateway and agent concurrency; and **124 `TestE2eUser*` tests**, one for each of section 10's first 21 areas'
+  cases except FIND-3, FIND-4, MODEL-10, BOT-9 to BOT-14, ENC-7, SAFE-4 and SITE-7. None of the families added
+  since (PAR to OVR, and UPD) has a test. `user-tests.tsv` lists 123 cases.
+- **Appendix A against the code.** CTEST-M12-05: all nine named tests exist and run in `full`. CTEST-M12-07: three of
+  six exist, plus three more direct-path tests; `...OverrunAsksAndPauses`, `...BudgetsAsCapsUnderParallelCalls` and
+  `...ConcurrencyWithARestart` are missing. CTEST-M13-05: `TestConformanceReplaysClaudeCode` and
+  `TestHostedSearchIsOffInBothHarnesses` exist; `TestMcpWebSearchTaintsTheBoundRun` is missing. CTEST-M13-06: none of
+  its seven (two diagnostic tests stand nearby). CTEST-M13-07: `computetest.PageWorld` exists with a SITE-2
+  qualification test. CTEST-M14-03: none of its seven; one enclave egress test. CTEST-M15-01: none of its five; the
+  TEE fixture and cache-salt tests exist, `provider_tee.go` and `tee_gpu.go` do not. CTEST-M13-08: no
+  `program_*_test.go`.
 
-- Every file carries the build tag `sidecar_e2e`, so ordinary runs skip it. Files also carry `sidecar_pending` (the
-  pending migration groups) and `sidecar_localstack` (MinIO) where they need them.
-- The build runs it through a wrapper that changes to the server checkout, sources `server/test-env.sh` (its
-  attestation and dial guards stay on) and runs `go test` with `GOFLAGS=-trimpath`:
+**Build tags.** Every file carries `sidecar_e2e && sidecar_pending`, almost all `sidecar_localstack`, and the runner's
+user leg adds `sidecar_testhooks`. Per-row extras: `sidecar_native_s5`, `sidecar_page_console`; diagnostic-only:
+`sidecar_ledger_diagnostics`, `sidecar_search_payment_diagnostics`, `sidecar_mail_diagnostics`,
+`sidecar_redis_restart_diagnostics`, `sidecar_s12_archive`. **165 of the 351 test files carry `linux &&`**: 66 of the
+124 user tests compile only on Linux, and on a Mac the sdk-fixture ones skip without `UR_S12_PUBLIC_SDK=1` and a
+loopback-only namespace.
+
+**The runner** (`server/sidecar-e2e.sh`, `sidecare2e/run.py`, its `README.md`):
+
+```sh
+./sidecar-e2e.sh smoke   <fixture-env.sh> <log-dir>
+./sidecar-e2e.sh nightly <fixture-env.sh> <log-dir> --leg stack --shard 1/15 --seed 42
+./sidecar-e2e.sh full    <fixture-env.sh> <log-dir> --leg stack --shard 1/17 --seed 42
+./sidecar-e2e.sh nightly <fixture-env.sh> <log-dir> --leg stack --test START-2 --variant hosted --seed 42
+```
+
+Its walls are 1 hour for smoke, 90 minutes for nightly and 4 hours for full. `GO=` names a Go wrapper. It takes one
+flock per private fixture (exit 75 on a conflict), so each shard needs its own fixture. It writes `plan.json`,
+`results.jsonl` (seed, tips, leg, variant, and a qualification receipt per user test) and `runner.log`; `--leg live`
+reports every live leg `not run`. `scheduled-tests.txt` (last changed 2026-12-05) has 3 nightly e2e tests, 12 package
+lines, 15 `full` lines and 78 qualified user variants; systemd user timers run nightly at 02:00 UTC and full at 05:00
+UTC on Sundays. **It does not run on a Mac**: it needs `flock`, bash 4.1 or later and a dedicated Linux worker with a
+private Postgres, Redis and MinIO in a loopback-only namespace. The README's private replays (the Redis restart,
+STORE-5, WEB-1's Chromium, LIFE-6's stock EVS) are Linux-only too.
+
+**On a Mac**, run selectors directly:
+
+```sh
+cd ROOT/.tracks/<track>/server
+WARP_TEST_ENV_FAIL_FAST=1 ROOT/.stack/server-test.sh . -count=1 -v -timeout 60m \
+  -tags sidecar_e2e,sidecar_pending,sidecar_localstack -run '^TestE2eEvsConcurrency$' ./sidecare2e
+WARP_TEST_ENV_FAIL_FAST=1 ROOT/.stack/server-test.sh . -count=1 -v -timeout 60m \
+  -tags sidecar_e2e,sidecar_pending,sidecar_localstack,sidecar_testhooks -run '^TestE2eUserMail1$' ./sidecare2e
+# type-check the Linux-only files before handing anything on:
+GOOS=linux ROOT/.stack/tools/lowgo vet -tags sidecar_e2e,sidecar_pending,sidecar_localstack,sidecar_testhooks ./sidecare2e
+```
+
+**What is known to work, and how old it is.** The eight baseline cases passed on the build's Mac on 2026-11-23, then
+24 of 24 at that day's tips. On 2026-12-05 the previous integration developer's Linux worker passed 105 of 124 cases
+by exact selector and qualified 78 of 176 variants through the runner ([DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md);
+snapshots on `origin/handoff/sidecar-integration-20261205` in sidecar and sdk). Their later fixture work, to
+2026-12-14, reached server's `sidecar` through `split1-receive`. **Nothing has built or run `sidecare2e` at the
+current tips**: the tip shards vet server untagged only, so whether it compiles at server `1cf66b7db` with sidecar
+`02fed6388` and sdk `f4c3bac0`, after two days of batch landings (the signature switch, storage, compute), is
+unknown. The first job is the two type-checks above, then the baseline cases, then the scheduled user variants on a
+Linux worker. Unlanded tracks that touch it: `sig-old-out` (17 files, a rename after Ed25519's withdrawal),
+`tier-plans-pro-grant` (3 `user_pay*` files), `t3-sidecars-seam` (`sidecart3`) and `sig-fs150` (`gates.yml`).
+
+### 5.3 T2 and T3: `sidecartest`, the fault runner and `sidecart3`
+
+#### T2: `sidecar/sidecartest` and the fault runner
+
+- **Worlds.** `sidecartest.NewNet(ctx, settings)` is the T2 world: engines on fake stores, a fake clock, a fault
+  queue and barriers, with `FakeApi` serving the routes sidecars call on server's api in memory. Worlds on it:
+  `NewApprovalWorld`, `NewCloudWorld`, `NewStorageSocketWorld`, `NewSearchRemoteWorld`, `NewSmtpSendWorld`,
+  `NewMxWorld`, `mailworld.NewMailWorld` and `NewMailCommunityWorld`, `fault.NewEvsWorld` and
+  `gkmschedule.NewFsKeysWorld`. Under `sidecar_testhooks` a second open Net in one process panics: one Net per test.
+- **Shared fakes.** In `sidecartest`: FakeApi, FakeHost, FakeRedis, FakeBlobs, FakeGkm, FakePush, FakeQuota,
+  FakeTasks, FakeFs, FakeClock, FakeWakeVendor, FakeCloud with FakeAws and FakeGcp, FakeMailZone, ScriptedMta,
+  ScriptedMx, FakeHarness, FakeProcessTable, FakeUpstreamResolver, and the DNS, TLS edge, SMTP edge and socket store
+  fakes. In `computetest` (its `doc.go` lists each): ScriptedModel, FakeComputePolicy, Broker, FakeStores (packs
+  today), FakeInferenceProvider (the direct path), FakeTeeEvidence, FakeEnclaveProvider and
+  FakeScriptedEnclaveProvider, FakeWeb, FakeParallel and FakeBase, FakeOauthIssuer, FakeCalendarServer,
+  FakePlanIssuer and FakePlanApi, ComputePrivacy and PageWorld. `sidecartest/conformance` holds the recorded Codex
+  and Claude Code transcripts, and `sidecartest/cmd/pagestack` serves the staged page.
+- **The fault runner.** `sidecartest/fault/catalog.yml` holds 150 FS rows and 35 FI invariants. 92 rows have
+  builders (130 registrations), and 39 rows are registered for T3 as well. `fault.RunRow(t, rowId, caseName,
+  settings)` runs a row's T2 registration under §22.8's rules (seeds, twin, lost responses); server's
+  `sidecart3.RunRow` runs the same registration on T3, never a second copy. Tiers are `TierT2`, `TierT3` and `TierT4`.
+- **Running it**, from a track's sidecar checkout (most fault files and many computetest fakes need
+  `sidecar_testhooks`; without it the fakes that reach the router or the verifier answer a named "unlinked" error):
 
   ```sh
-  cd server && source ./test-env.sh && GOFLAGS=-trimpath go test -count=1 \
-    -tags 'sidecar_e2e sidecar_pending sidecar_localstack' -timeout 60m -run '<tests>' ./sidecare2e
+  ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_testhooks -run '^TestFs98' ./sidecartest/fault
+  ROOT/.stack/tools/lowgo test -count=1 -run '^TestFs98' ./sidecartest/fault
+  ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_testhooks -run '^TestPageWorld' ./sidecartest/computetest
+  ROOT/.stack/tools/heavy-slot ROOT/.stack/tools/lowgo test -count=1 -timeout 120m -tags sidecar_testhooks ./sidecartest/fault
+  ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_leaktest ./sidecartest/...
   ```
-- The build points test-env.sh at a private portable stack: Postgres on 127.0.0.1:55432 and Redis on 127.0.0.1:56379.
-  It sets these:
-  - `WARP_TEST_ENV_USE_PORTABLE_RESOURCES=1`;
-  - `WARP_TEST_ENV_ALLOW_UNMANAGED_PORTABLE_SERVICES=1`;
-  - `WARP_TEST_ENV_PORTABLE_ROOT` to its portable root;
-  - `WARP_TEST_ENV_PORTABLE_POSTGRES_AUTHORITY` and `WARP_TEST_ENV_PORTABLE_REDIS_AUTHORITY`;
-  - `BRINGYOUR_POSTGRES_HOSTNAME` and `BRINGYOUR_REDIS_HOSTNAME` to 127.0.0.1.
 
-  Use your own private stack on ports like these, never the ports section 8 forbids.
+  The whole fault package takes 15 to 30 minutes under the host's load. The whole `make check` is the tip shards'
+  job, not a builder's.
 
-**The cases:**
+#### T3: `server/sidecart3`
 
-| Case | Main tests | What it proves |
+- **What it is.** A T3 Net is a `sidecartest.Net` whose engines run on `sidecarhost.NewServiceHost` over server's
+  Redis and file clusters on the local stack's MinIO (buckets per Net), whose clients run on server's exchange, and
+  which refuses the fake contract issuer. Also there: `T3Api` and `T3Sidecar` (server's api in process, sidecars
+  enrolled through its own routes), `T3World` and `NewT3World`, `T3Evs`, `T3Gkm`, the scenarios S1 to S10, CC3's
+  capture, the store clock, the disruptions (real Redis and Postgres restarts, an nginx lb drain) and the layouts'
+  cluster faults.
+- **Tags.** Every T3 test builds with `sidecar_testhooks,sidecar_pending`; those on MinIO add `sidecar_localstack`,
+  layout tests `sidecar_filecluster_t3`, disruptions `sidecar_disruption`, leaks `sidecar_leaktest`.
+
+  ```sh
+  cd ROOT/.tracks/<track>/server
+  WARP_TEST_ENV_FAIL_FAST=1 ROOT/.stack/server-test.sh . -count=1 -timeout 90m \
+    -tags sidecar_testhooks,sidecar_pending,sidecar_localstack -run '^TestScenario' ./sidecart3
+  (source ROOT/.stack/env.sh && GO=ROOT/.stack/tools/lowgo ./sidecar-t3.sh suites)
+  (source ROOT/.stack/env.sh && GO=ROOT/.stack/tools/lowgo TEST_TIMEOUT=90m ./sidecar-t3.sh nightly)
+  ```
+
+  `suites` runs every store suite on its real store and T3's own checks; `nightly` adds `TestT3Rows` (every
+  T3-registered row with the 100 nightly seeds), the gate's nightly clauses, the scenarios, CC3 and CC4's leaks, FS-86's
+  card commits, cluster faults, disruptions and FS-41's site loss. Nothing is retried.
+- **What works.** On 2026-12-16 (track `server-t3-stock-minio-run`, server `1a553b33c`, sidecar `2ce476fbd`) the
+  default-store scenarios passed on the stock MinIO: `./sidecart3` S1 four times, S3a, S3b, S4a, S4b and S10 twice,
+  10 of 10 with hooks (30 of 30 at `-count=3`) and 8 of 8 untagged; `smtpedgehost`'s S6 4 of 4; `controller`'s S8.
+  One Net per test since land-batch-22.
+- **What fails or is missing.**
+  - Every T3 row whose schedule adds sidecars fails on T3 by design until the T3 sidecars seam lands (Q-TEST-1:
+    those sidecars enroll on FakeApi, which a T3 Net refuses), `TestFs98CliOnT3` and FS-124's CLI cases among them.
+    `t3-sidecars-seam` (lane 47, sidecar and server together) is committed and in its quick check; after it lands,
+    tokens server mints stay on real time, TestInstance sidecars still use FakeApi, tagged and ephemeral keys are
+    refused on the tier and a tier sidecar's frames are not captured (QD-1881). Then `cloud-fake-tee-fs145` and
+    `cloud-t3` add FS-143 to FS-145 on T3, and QD-1883 adds FS-137's and FS-148's.
+  - The gate names more T3 tests than exist: `server/local/sidecar-gate/gates.yml` names 269 tests in `./sidecart3`,
+    132 of them not written yet (mostly `TestFsNNN...OnT3`), and 573 in `sidecartest/fault`, 83 not written. The
+    gate tool reports them `missing`, never a pass.
+
+### 5.4 The tip shards, batch landing and the reds you will meet
+
+*These replaced 2026-11-27's tip-check.*
+
+- **Batch landing** (owner, 2026-12-15, QD-1850). Lanes no longer land their own tracks. A finished track writes
+  `ROOT/.stack/scratch/<track>/LAND-HANDOFF.md` and joins the land queue. The lander merges everything queued into a
+  `land-batch-N` track, builds and vets it once in both profiles, lands it, and leaves the tests to the tip shards; a
+  red is traced through that batch's `BATCH.md` and fixed forward. Before a track is handed on, it passes a quick
+  check: build and vet, its focused `-run` tests untagged and under `sidecar_testhooks`, and check/'s fast rules for
+  sidecar changes. **For a test builder this means**: the tip moves in batches of up to 30 tracks, each checked only
+  for building, so a test of yours can go red from a batch nobody ran it against. Look up `tip-red.md` and the
+  batches' `BATCH.md` before you chase a red, and land a test (or ask the build to) through the same queue.
+- **The tip shards** (`ROOT/.stack/tools/tip-shard root-plain|root-hooks|modules|rules|companions`) replaced
+  tip-check on 2026-12-15: five loops, each on the newest tip in its own worktrees. root-plain and root-hooks run the
+  sidecar root's `go test ./...` untagged and with hooks; modules runs `cli`, `smtpproof`, `mlsinterop` and the leak
+  leg; rules runs check/ under `sidecar_check` (X9, the legs, the map guard below); companions runs server's untagged
+  vet, root audits and evshost's routes, sdk's vet, root tests and Android bind, and minio's govulncheck. A round takes
+  hours. **They never build `sidecare2e`, `sidecart3`, `local/sidecar-gate` or any tagged server test**, so e2e and
+  T3 breakage from a batch shows only when someone runs them.
+- **The gate and the map guard.** `server/local/sidecar-gate/gates.yml` (953 entries naming 1,947 tests) is generated
+  from `sidecartest/fault/catalog.yml`; a row's T3 test is `TestFsNNN[Case]OnT3` in `./sidecart3`. Regenerate it
+  with `SIDECAR_REGENERATE_GATES=1 ROOT/.stack/tools/lowgo test ./local/sidecar-gate -run '^TestGatesYmlIsTheCatalogsGateMap$'`;
+  `lowgo run ./local/sidecar-gate -list M8` lists a gate's rows. The `GateM*` tests on the T2 side run in the root
+  shards; server's `sidecart3/gate_m*_test.go` and the gate tool's tests run in no shard. Rename nothing the catalog
+  names. `TestIntegrationMapCoversTheDesign` (`sidecar/check/integration_map_test.go`, the rules shard) reads this
+  document's `## 10. `, `### 10.5 ` and `### 10.10 ` headings, the test-ID links in 10.5, the anchors in 10.10 and
+  Appendix A's `### CTEST-M..:` headings: an edit that moves them, drops a row or links a test 10.10 lacks turns the
+  shard red. Run it before landing a change to this file:
+  `cd ROOT/.tracks/<t>/sidecar/check && ROOT/.stack/tools/heavy-slot ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_check -run '^TestIntegrationMapCoversTheDesign$' .`
+- **Open reds at 16:50 on 2026-12-16** (`ROOT/.stack/state/fm1/tip-red.md`):
+  - modules at `6e6f00cda`: cli's `TestUrHarnessRunsSearchReadsSelectedMemberVault` and
+    `TestUrHarnessConsoleLocalMemberSearch`, probably the member-daemon gap that `tip-ur-harness-member-1000` fixed
+    in `02fed6388`; they get their own track if they still fail after it.
+  - cli's `sidecar_e2e` `TestDaemonNativeWorkReopensVaultAndRebuildsNextCall`: a product cause in the Harness's turn
+    receipt (calls with large output parts, or parts in their context, become missed-event gaps); it needs its own
+    track.
+  - QD-1887: app hosts with no storage engines never learn their tier, so T56 withholds their history (answered:
+    run the storage component's limits half on every host; not built).
+  - Watched as suspected flakes: `TestStorageHintDialerCarriesTheHoldersHints`,
+    `TestConfigSequencerWholeReadControlHoldsTheRows`.
+  - Fixed since 15:40: `TestDefaultProtocolSettingsMatchDesign`, `TestComputeCustodyTableRows` and
+    `TestRecordEnumerationsMatchSectionSixTwo` (`tip-reds-triage-1000`, sidecar `536e7eed7`), and four of cli's five
+    e2e Harness reds (`02fed6388`). root-hooks and companions were restarted on `02fed6388` at 16:31.
+  - On T3, the rows with sidecars, until the seam lands (5.3).
+- **Host-caused failures** ([Appendix C](#appendix-c-failures-that-come-from-the-host-not-the-code) still holds),
+  plus: Extend's `noowners` mount (durablevolume; use durable-test.sh); since the 2026-12-14 reboot `lo0` carries only
+  127.0.0.1, so tests binding 127.64.x.x fail (four sn miner tests); `-trimpath` breaks three env tests and api's
+  `TestSpecConformance` family; the server release lock still pins go 1.27.4 (an owner hold), so
+  `TestReleaseSourceGraphLockedModulesUseReleaseGoToolchain` and its sibling pins are red; perfvar's 123 `tls.yml`
+  and `settings.yml` failures (the portable vault has no connect TLS resources); server's monitor needs
+  `-timeout 5h`.
+
+### 5.5 Where you work, and the machine's rules
+
+- **Tracks.** Canonical branches are `sidecar` in every repo under `ROOT`. server's `go.mod` reaches its siblings by
+  relative replaces (`../sidecar`, `../sdk`, `../connect`, ...), so a server test builds against whatever
+  `../sidecar` holds. The build works in tracks: `ROOT/.stack/tools/track-new <track> server sidecar [sdk ...]`
+  makes `ROOT/.tracks/<track>/` with a worktree per named repo on `sc/<track>` and symlinks for the rest, and
+  `track-sync <track>` merges the newest `sidecar` in (merge, never rebase). Name `sidecar` (and `sdk` when the test
+  uses it) whenever you run `sidecart3`, `sidecare2e` or the fault suites: the fault package writes a failing seed's
+  trace into `testdata/fault/seeds` of the sidecar checkout it runs in, and through a symlink that is `ROOT`'s own,
+  which then blocks every landing (section 8).
+- **Go.** go1.27.5 (QD-1800), `GOWORK=off`, `GOTOOLCHAIN=local`, modules only through proxy.golang.org with
+  sum.golang.org (QD-025). On the build's host every Go command goes through `ROOT/.stack/tools/lowgo`, which also
+  puts the caches and `TMPDIR` on `/Volumes/Extend` and exits 66 if the toolchain is missing (rerun; never install
+  one). `.stack` is the build's workspace and is not on origin (section 3): on another machine, use go1.27.5 with the
+  settings above.
+- **The compile gate** (owner, 2026-12-15, QD-1845). On the build's host lowgo adds
+  `-toolexec=ROOT/.stack/tools/compile-gate`: at most 3 big compiles (the sidecar root package among them) and 6
+  small ones run at once, machine-wide. A build that sits still while `compile-gate` processes wait is queued, not
+  hung. Never kill them, never set a `GOFLAGS` that drops `-toolexec`, never pass your own. `mem-guard` may pause a
+  compile under memory pressure (state `T`); never resume it yourself. A paused compile does not count against
+  `go test -timeout`, but an outer `timeout` does.
+- **heavy-slot.** Whole-package tests of the sidecar or sdk root package, check/'s rules, landcheck and gomobile
+  builds go through `ROOT/.stack/tools/heavy-slot <command...>`.
+- **Server tests with stores** go through `ROOT/.stack/server-test.sh <server-dir> <go test args>`. It sources
+  `ROOT/.stack/env.sh` (the portable root, Postgres on 127.0.0.1:55432, Redis on 127.0.0.1:56379) and
+  `server/test-env.sh` (its attestation and dial guards stay on), sets `GOFLAGS=-trimpath` and runs `lowgo test`.
+  Add `WARP_TEST_ENV_FAIL_FAST=1` for T3 and e2e runs, or TestEnv reruns a failed attempt four times. Elsewhere, set
+  test-env.sh's portable variables yourself: `WARP_TEST_ENV_USE_PORTABLE_RESOURCES=1`,
+  `WARP_TEST_ENV_ALLOW_UNMANAGED_PORTABLE_SERVICES=1`, `WARP_TEST_ENV_PORTABLE_ROOT`,
+  `WARP_TEST_ENV_PORTABLE_POSTGRES_AUTHORITY`, `WARP_TEST_ENV_PORTABLE_REDIS_AUTHORITY`, and
+  `BRINGYOUR_POSTGRES_HOSTNAME` and `BRINGYOUR_REDIS_HOSTNAME` at 127.0.0.1, on a private stack of your own.
+- Tests that admit real directories through `connect/durablevolume` fail on a `noowners` mount; on the build's host
+  run them with `ROOT/.stack/scratch/go-toolchain-1-27-5/durable-test.sh --server <server dir> <go test args>`.
+  `ROOT/.stack/tools/test-time-factor` scales tests' fixed waits by the load (QD-1673).
+
+**The stores and the local stack:**
+
+| Store | Where | State on 2026-12-16 |
 |---|---|---|
-| World and hosts | `TestE2eEveryHostRunsInOneProcessAndStopsClean`, `TestE2eWorldSmoke`, `TestE2eWorldSmokeUnderTheContractGate`, `TestE2eWorldRealKeys`, `TestE2eWorldRestartsEveryBlockOnItsStores`, `TestE2eWorldMail`, `TestE2eWorldTeamNetwork`, each host's `...AnswersItsStatusOnAnOsPort`, `TestE2eHostsVerifyServiceTokensUnderTheirInjectedKeys` | All ten blocks in one process on real keys, a smoke across every service, and restarts on their own stores |
-| evs | `TestE2eEvsConcurrency` | Many writers on one repo and ref (CAS, file mode, exact head), reads during pushes, drops and holds, erasure under writers, an evs host restart mid-push |
-| gkm | `TestE2eGkmConcurrency`, `...Reform`, `...SecondDevice`, `...ExactRaceHoldsEachRotatorToWhatItRacedFor` | Membership churn and rotations across devices, re-form under contention, recovery, one generation at the end |
-| blogger (the owner's case) | `TestE2eBlogger`, `TestE2eBloggerChangeAfterTheReadersOwnRead` | Writers' webservers behind one tlsedge name through sockets' fair scheduler, articles on evs, caches cleared on evs's change hint, readers through tlsedge, chaos |
-| it bridge (the owner's case) | `TestE2eItBridge`, `...Static`, `...RouteGrants`, `...Shares`, `...LinksPastSidecarClients` | Subnets joining and leaving, port forwards set up and removed, gVisor clients' IP and port forwarding reaching the right destinations (§17) |
-| mail | `TestE2eMailConcurrency`, `TestE2eMailReportSeal`, `TestE2eMailInternetSenderVerdicts` | smtpedge out and mxedge in, many senders and mailboxes, an outbox crash and restart, exactly-once per effect key, no cross-mailbox delivery |
-| dns and certs | `TestE2eDnsCertsConcurrency` | Custom domains, record updates through dns's api with dnsedge serving, challenges with the real certs worker and an in-process Pebble, monotonic serials |
-| control plane | `TestE2eControlPlaneConcurrency`, `...Chaos`, `...ColdGate`, `...Quota` | Many devices enrolling, config and ACL saves racing (exact head), team churn, quota and budget under concurrent use |
-| churn load | `TestE2eChurnLoad` | Mixed workers over rounds across every service with chaos, then exact ledger reconciliation |
-| grant lag | `TestE2eGrantLag`, `TestE2eGrantLagSourceHandsOutEachEntryOnceDue` | QD-1226's 5 s window between a grant and a device acting on it |
+| Private Postgres | `sidecar-test-pg`, 127.0.0.1:55432 | up |
+| Private Redis | `sidecar-test-redis`, 127.0.0.1:56379 | up |
+| The local stack's MinIO | `sidecar-test-minio`, 127.0.0.1:59000, from `sidecar/local/docker-compose.yml` (stock `cgr.dev/chainguard/minio`, 8 drive directories, EC:4) | up. The owner allowed this one image pull (QD-1871). Start it alone with `docker compose -f sidecar/local/docker-compose.yml up -d --no-deps minio` |
+| The local stack's Redis Cluster | `sidecar-test-redis-cluster-0..2`, 127.0.0.1:56401-56403 | not running, and its pinned image is not on the host; pulling it needs the owner. It serves sidecar's `redissuite` on the local stack and the Redis-restart case's ledger Redis |
+| T3's file-cluster layouts | `server/local/file-cluster-t3` (`t3.sh up` / `down`), image `sidecar-test-fc-minio:local` | not running. Only `sidecar-t3.sh nightly`'s FS-86 card commits, cluster faults and FS-41's site loss need them, and they report "not run" without them |
+| Pebble | in process | n/a |
 
-**What it does not cover yet:**
-
-- None of DESIGN-COMPUTE: there is no compute block, gateway, Harness or broker scenario in it. *(2026-12-02: the suite
-  now has compute cases: the ledger and the broker's restarts, search's booking, gateway sessions and agents' threads.)*
-- No app, sdk or `ur daemon` client. *(2026-12-02: it now has the sdk's remote search and native `ur` public TLS. No
-  whole use case is driven yet. Section 10 plans them.)*
-- Nothing past one host process.
-- Some e2e findings left open, in REVIEW-HANDOFF.md's section 7 and section 6.4 below.
-
-### 5.3 The module's own checks
-
-- **sidecar, `make check`.** It runs every module plain and under `sidecar_testhooks`: the root, `cli`,
-  `smtpproof` and `mlsinterop`. Then the leak leg, then `check/` under `sidecar_check`. Its notes report the open
-  schema-guard rows, the fuzz seeds run, and the conformance peers still open (71 in
-  `testdata/conformance/peers.yml`). The build sets `TEST_TIMEOUT=120m`: on its loaded host the fault package's run
-  takes 15 to 30 minutes.
-- **The gate tool.** `server/local/sidecar-gate`'s `gates.yml` is generated from sidecartest's gate sweeps.
-  `sidecar-gate <gate> -list` lists a gate's rows. A full run needs the private stores and T3's layouts.
-- **T3.** These are `server/sidecart3`, the `*_t3_test.go` files and `sidecar-t3.sh`, with the `sidecar_localstack`
-  tag for MinIO.
-- **Build tags.** REVIEW-HANDOFF.md's section 3 lists them: `sidecar_testhooks`, `sidecar_check`, `sidecar_leaktest`,
-  `sidecar_localstack`, `sidecar_http` (the js/wasm page Worker), `ios_extension` (the forwarding leg) and
-  `ur_engine` (the inference helper).
-
-### 5.4 tip-check
-
-The build reruns this at each new sidecar tip, one round at a time, about 1.5 to 2.5 hours a round on its host:
-
-- sidecar's `make check`, as above;
-- server: untagged `go vet ./...`, the root package's named audits, and evshost's routes against connect's
-  `bringyour.yml`;
-- sdk: untagged `go vet ./...`, and the root package's tests untagged and under `sidecar_testhooks`;
-- minio: the shipped leg's `govulncheck` rule (QD-1228).
-
-It does not run `sidecare2e`, the T3 tests, or the sidecar-related server packages' own tests. That gap is why the e2e
-plan's step 5 exists (section 6.1).
-
-Appendix B lists today's reds and their causes. Several share a lesson: the build's host runs four or five agents
-beside tip-check, at load averages of 30 to 110. Tests with real-time bounds failed only under that load, and a few
-real races showed only there.
+Stock MinIO has none of the fork's settle rules: FS-114 waits for the minio fork's build, and
+`BlobSettings.SettlePassed` stays false. Never touch `urnetwork-local-pg` or `urnetwork-local-redis`, never dial
+5432, 6432 or 6379 to 6427, and name a container you start `sidecar-test-<thing>`, bound to 127.0.0.1 above 50000.
 
 ## 6. The integration test plan
 
@@ -378,47 +586,52 @@ The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named 
 
 ### 6.1 The order the build suggests
 
-1. **Make the suite run regularly.** This is the e2e plan's step 5:
-   - a bounded subset of `sidecare2e` nightly, and the full suite on a slower beat;
-   - the sidecar-related server packages' own tests on the same leg: `controller`, `taskworker`, `api` and the
-     hosts (`evshost`, `dnshost`, `mxedgehost`, `quotahost`, `sidecarhost`, `socketshost`, `tlsedgehost`,
-     `smtpedgehost`).
+*Rewritten 2026-12-16 from section 11's assessment of the tests in 10.10. Section 11 gives each test's status,
+what it drives and what it waits on; 5.2 says how to run them.*
 
-   Those packages' tests are not run anywhere regularly. Controller's
-   `TestTlsCertsInstallFollowsSidecarYmlAndTheConfigMount` went red unseen on 2026-11-21 for that reason.
-   *(2026-12-02: the leg is written: `sidecar-e2e.sh`, `sidecare2e/README.md` and its `scheduled-tests.txt`, which names
-   these packages' tests. A worker has to run it.)*
-2. **Rerun the eight cases at today's tips.** The last full pass was 2026-11-23, and the compute draft has since
-   changed code under them:
-   - record kinds 54, 55 and 57;
-   - the ACL's CanonicalAction version 5 and kinds 19 to 26;
-   - the agents' inboxes;
-   - the support log;
-   - the clock sweeps across every component's waits (QD-1425).
-
-   Expect findings.
-3. **The compute world, CTEST-M12-05.** Build it once CTEST-M12-02 (`FakeStores`, landing now) and CTEST-M12-04 (the
-   privacy guard) land. It is the world every later compute scenario runs in: the compute block started in
-   process through `computehost.RunHost`, api's compute routes, the devices' compute clients and `FakeStores`.
-   CTEST-M12-04 is next in the build's queue but not yet placed.
-   Then the rest of Appendix A, in this order:
-   1. direct calls (CTEST-M12-07);
-   2. web search (CTEST-M13-06), the payment-path test of G-SRCH-parallel;
-   3. Claude Code's conformance (CTEST-M13-05);
-   4. enclaves (CTEST-M14-03), for G-PROV-hippius;
-   5. the TEE path's end to end (CTEST-M15-01);
-   6. ur.io's page-leg suite under Node and the browser suite in mmm (CTEST-M13-07). *(2026-12-03: the browser suite
-      is run from Go, section 10.9's decision 3.)*
-
-   Each depends on its feature areas landing first; section 4.2 shows where they stand.
-4. **The v1 gates' campaigns** (section 9). Raise early with the owner any gate that cannot pass by the merge.
-5. **The full gate runs never taken.** M9, M10 and the held gate, through `sidecar-gate` on the private stores and
-   T3's layouts.
-6. **T4, T5 and T6.** Device cells (phones and desktops, the apps' VPN extension), load, and production-like runs.
-   Nothing has run at these tiers.
-   *(2026-12-02: the owner decided that "end to end tests are in go only", so section 10 has no device leg.)*
-7. **Section 10's tests** *(2026-12-02)*. Its harness needs items 1 and 3. Its tests then follow in the waves of
-   section 10.7.
+1. **Make the suite build and run again.** Nothing has built `sidecare2e` at the current tips (5.2). Type-check it
+   with `GOOS=linux ... vet` and run the baseline cases on the stores first. Then give the runner a Linux worker with
+   its private fixture: `sidecar-e2e.sh`, its shards and its timers are written, but nothing runs them, and 66 of the
+   124 user tests compile only on Linux. Expect findings from the batch landings since 2026-12-14; pin each with the
+   smallest test that shows it and hand it to the build (section 7).
+2. **The 12 P0 tests that can be built now.** Each already has a test function; finishing it means the full text of
+   10.10, its "also" cases, its qualification receipt and its row in `scheduled-tests.txt`:
+   [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [WEB-3](#web-3), [NET-2](#net-2), [FIND-1](#find-1), [MODEL-1](#model-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-4](#bot-4), [SAFE-1](#safe-1), [LIFE-6](#life-6).
+3. **The 24 P1 and P2 tests that can be built now**, in the same way: [START-7](#start-7), [TEAM-3](#team-3), [TEAM-6](#team-6), [NET-4](#net-4), [NET-5](#net-5), [FIND-2](#find-2), [MODEL-5](#model-5), [MODEL-6](#model-6), [BOT-2](#bot-2), [PROG-1](#prog-1), [PROG-3](#prog-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-3](#life-3), [LIFE-4](#life-4), [LIFE-5](#life-5), [LIFE-7](#life-7), [DAY-1](#day-1), [DAY-4](#day-4); and the P2
+   [STORE-3](#store-3), [TEAM-9](#team-9), [LIFE-2](#life-2), [DAY-2](#day-2), [DAY-3](#day-3).
+4. **The shared harness pieces many tests wait on** (10.8 gives each with its tests). Build these early, beside steps
+   2 and 3:
+   - **the Community store-holder world** (10.8, item 10): a native `ur daemon` NAS set as the network's store by
+     `ur indexer add --store`, in place of today's synthetic holders. The `store` variant of 29 tests waits on it, 28
+     of which can otherwise be built now;
+   - **the Community island world** (10.8, item 11): a Community network whose one device holds its store. The
+     `island` variant of 15 tests waits on it, 14 of which can otherwise be built now;
+   - **the live runner and its accounts** (10.8, item 8): the live legs of 42 tests, each also waiting on an account
+     only the owner can open (10.9, decision 2);
+   - for the second-pass tests that follow in step 8, **the fake git host** (36 tests), **FakeInferenceProvider's TEE
+     half** (9 TEEP tests), **the fake DNS host** (11 MAILDNS tests, and TIER-22), **a test release with a signed
+     `featured.json`** (10 IMP tests), **fixture homes** and **Linux containers** (16 INST tests) and **a scripted
+     host-metrics source** (8 DUE tests). They gate nothing until their product exists, so they can follow steps 5
+     and 6.
+5. **The 28 P0 tests of version 0 that can be built in part now.** Build the part section 11 names, and leave
+   the rest's step to report `not run` against its named wait, never weakened: [START-1](#start-1), [START-2](#start-2), [START-4](#start-4), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-4](#mail-4), [NET-1](#net-1), [NET-6](#net-6), [REC-1](#rec-1), [REC-2](#rec-2), [FIND-4](#find-4), [MODEL-3](#model-3), [GATE-1](#gate-1), [PAY-1](#pay-1), [BOT-3](#bot-3), [ENC-1](#enc-1), [ENC-5](#enc-5), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SITE-1](#site-1), [TEEP-10](#teep-10).
+6. **The 55 P1 and P2 tests of version 0 that can be built in part now**: [START-3](#start-3), [START-6](#start-6), [STORE-2](#store-2), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-6](#home-6), [HOME-10](#home-10), [TEAM-2](#team-2), [TEAM-7](#team-7), [TEAM-8](#team-8), [WEB-4](#web-4), [WEB-5](#web-5), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [NET-3](#net-3), [NET-7](#net-7), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [FIND-3](#find-3), [MODEL-4](#model-4), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-2](#prog-2), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [SITE-4](#site-4), [TEEP-7](#teep-7), [TEEP-8](#teep-8); and the P2
+   [MAIL-8](#mail-8), [MODEL-2](#model-2), [SITE-6](#site-6), [SITE-7](#site-7). Then the 5 that wait only on the harness, once its worlds exist:
+   [HOME-2](#home-2), [HOME-5](#home-5), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-11](#home-11).
+7. **Version 0's tests that wait on the product**, as their product lands. In 10.10: MODEL-7 to MODEL-10, GATE-4,
+   PAY-7, BOT-6, BOT-9 to BOT-12, ENC-7, SAFE-3, SAFE-4, HOME-9 and the TEEP tests (section 11 names each wait), and
+   UPD-1 to UPD-11 and UPD-13 (11.3.37) once the build schedules `ur update`. Not yet in 10.10 (11.4): TIER-1 to
+   TIER-29 and CACHE's twenty core tests, as lanes 43 to 46 land; FL-7, FL-9 and HIMP-12 once the build schedules
+   them. Appendix A's CTEST tasks name the missing compute tests (5.2's list); build them with the tests they share a
+   world with.
+8. **The second pass** (wave 8, 10.7): PAR, DUE, THR, SCRUB, HUMAN, INST, FILE, OPEN, MAILDNS, PICK, TMPL, HSTR, IMP
+   and OVR, then the entries the fold has not reached (11.4). Their product is not scheduled: build each family when
+   its entry is built, in 10.7's order. Parts of 13 can be built now, and section 11 marks them partial:
+   [SCRUB-2](#scrub-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-17](#inst-17), [FILE-8](#file-8), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-10](#ovr-10).
+9. **The gate runs and the other tiers.** M9's, M10's and the held gate's full runs through `sidecar-gate` on the
+   private stores and T3's layouts, once the 132 T3 and 83 fault tests the gate names exist (5.3); T4's device cells,
+   T5 and T6 when the owner provides devices and a production-like stack. *(2026-12-02: the owner decided that "end
+   to end tests are in go only", so section 10 has no device leg.)*
 
 ### 6.2 Compute scenarios beyond CTEST's entries
 
@@ -2407,41 +2620,114 @@ and fewer once the first runs measure real times.
 
 ### 10.8 What the harness still needs
 
-Nothing here changes product code. A missing seam is asked for, as section 7 says.
+*Rewritten 2026-12-16 from a survey of the harness at the tips (5.2) and section 11's assessment. Items 1 to 9 keep
+their numbers, which 10.7 and 10.9 cite; items 10 on are the pieces the assessment found missing. Each names the tests
+in 10.10 that wait on it; 11.4's tests, not yet in 10.10, are under item 17.* Nothing here changes product code. A
+missing seam is asked for, as section 7 says.
 
-1. **`UserWorld`** (`server/sidecare2e/user_world_test.go`). `NewUserWorld(t, legs)` starts `NewWorld`'s services with
-   compute and the search signer, the namespace, the resolver, the ingress and the clock. It makes people, devices and
-   outside parties. The sdk and `ur` take the ingress's root and URLs and nothing else of the world.
-2. **Devices** (`user_devices_test.go`). Phone, desktop, headless, NAS, server, visitor's browser, page Worker,
-   extension and harness process, each with sleep, wake, restart, kill and move. Each runs the real binary or the real
-   sdk.
-3. **People** (`user_person_test.go`). `Person.Approve`, `Decline`, `Says`, `Sees`: a test writes what the person
-   does, and the helper finds it on a device through `GetPending`, `Decide`, the CLI's output or an app's view
-   controller. An approval by helper code is refused.
-4. **The checks of 10.3**, run by `UserWorld.Close`: the scan over `PrivacyCapture`, the schema guard, the ledger
-   reconciliation, the record reader, the `sidecar_leaktest` check and the process inventory.
-5. **The missing stand-ins of 10.2**, in `sidecartest` and `computetest`, which hold the shared seams today.
-6. **The page Worker.** Go's js/wasm runner starts the Worker's build under Node, and a Go driver plays the page: it
-   sends the frame's messages, keeps the Worker's storage, and answers where the Worker calls the browser.
-   CTEST-M13-07 proposes `computetest.PageWorld` for the same page on fakes. Here it runs against the world's real
-   services. **The headless browser** is for SITE-2 alone. The Go test starts the machine's Chromium in the namespace,
-   with a fresh profile, the world's resolver and the test CA, and drives it over the DevTools pipe, which is JSON on
-   two file descriptors, so it adds no module. connect's `fingerprint/capture` starts one from Go today, and
-   `sidecartest/cmd/pagestack` serves the staged page and key origin that it opens. The nightly, weekly and release
-   workers each need a Chromium.
-7. **The runner.** `run.py` gains a `smoke` mode, shards (`--shard i/n`), legs (`--leg`), the state `not run`, and a
-   result file with the seed, the tips and the leg. Each shard takes its own private fixture, because one fixture has
-   one lock. The inventory gains a leg column.
-8. **Live accounts.** Section 8's rule stands on every other leg: credentials there are throwaway keys. The live leg
-   alone has test accounts, in a store of its own that only its runner reads, never URnetwork's vault: Stripe test
-   mode, the App Store sandbox's server API, Google and Microsoft test tenants, an Okta or Entra tenant, Google Cloud
-   and AWS test accounts, Parallel's keyless gateway, engy and SayGM, Chutes and each enclave provider once its gate
-   opens, a delegated test domain, and test mailboxes at Gmail, Outlook and Yahoo. A purchase in an app store needs a
-   phone, so the stores' purchases stay with `NewFakeStores`. The limits are 10.9's decision 2.
-9. **The map's guard.** `TestIntegrationMapCoversTheDesign` in `check/` fails when a flow, use case or owner statement
-   of the designs has no row in 10.5, or a row names a test that 10.10 lacks (10.9, decision 8). A script checked both
-   when this section was written. sidecartest's `TestEveryDesignEndToEndFlowHasAScenarioRow`, which holds DESIGN
-   §3.7's flows to the S rows, is the pattern.
+1. **`UserWorld`.** Never built as one type. What stands in: `NewWorld` (`world_test.go`) with each case's fixture on
+   top, chiefly `newUserSdkWorld` (`user_world_fixture_test.go`: the sdk through a TLS ingress for `*.s12.localhost`,
+   with `UR_S12_PUBLIC_SDK=1` in a loopback-only namespace), `newUserRecoveryWorld` and `newUserMailWorld`, and the
+   compute worlds. Every test in section 11 builds on these. The plan's single type, which would start every service
+   with compute and the search signer, the namespace, the resolver, the ingress and one clock, does not exist: each
+   fixture starts what its cases need. Grow the fixtures as the tests need them rather than building the type first.
+2. **Devices.** Exist: the sdk phone and desktop (`newUserSdkWorld`), the native `ur` daemon and commands (built with
+   `GOOS=linux`, passed as `UR_START3_CLI`, `UR_S5_NATIVE_BINARY` and the like), the recorded harness
+   (`NewFakeHarness`, the conformance transcripts), a pseudo-terminal (`github.com/creack/pty`, as
+   `user_cli_prompt_test.go` uses it), the page Worker (item 6). Missing: the NAS and the island phone (items 10 and
+   11), a shared helper to sleep, wake and move a device, and macOS and Windows workers for `ur tun`'s part of
+   [NET-7](#net-7).
+3. **People.** `Person.Approve`, `Decline`, `Says` and `Sees` were never built as helpers; the tests decide on a device
+   through `GetPending` and `Decide`, the CLI's `/dev/tty` prompt, or the sdk's views. The rule stands: an approval by
+   helper code is refused.
+4. **The checks of 10.3.** Each test runs its own: 21 user test files scan `PrivacyCapture` and 8 reconcile a
+   ledger; one checks the metadata list, and none runs the leak check or a process inventory. A shared close that
+   runs all ten checks for every test is still to build.
+5. **The missing stand-ins of 10.2.** Built since: FakeEnclaveProvider and FakeTeeEvidence (CTEST-M14-02), the cloud
+   fakes (FakeCloud, FakeAws, FakeGcp and `NewCloudWorld`), FakePlanIssuer and FakePlanApi. Still missing:
+   - **FakeInferenceProvider's TEE half** (`ServeTee`, `GpuEvidence`, CTEST-M15-01; held with Chutes' TEE path,
+     QD-1671): [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-11](#teep-11). `cache-affinity-pin-keys` (lane 45) adds TEE instances whose
+     nonces expire, for CACHE-17 (11.4);
+   - **FakeGammaChain** with a venue and price recordings: [PAY-5](#pay-5), [PAY-7](#pay-7), [TEEP-11](#teep-11);
+   - **FakeSupport** ([HELP-1](#help-1)), **a SCIM client** ([TEAM-2](#team-2)), **an audit webhook sink** and **a
+     SIEM sink** ([TEAM-8](#team-8), [HUMAN-8](#human-8)), **a retrying MTA** ([MAILDNS-16](#maildns-16)) and **a
+     reports feed**: no shared fakes yet. A few cases build case-local ones inline, as [MAIL-2](#mail-2)'s sign-up
+     shop in `user_mail_test.go`;
+   - **the fake DNS host**, with and without Domain Connect (item 13).
+6. **The page Worker and the headless browser.** `computetest.PageWorld` and `sidecartest/cmd/pagestack` exist, and
+   Node v24 is on the build's host. No Chromium is on it, and fetching one needs the owner: [SITE-2](#site-2), WEB-1's
+   Chromium replay and TIER-18 (11.4) report `not run` until a worker has one.
+7. **The runner.** Built: `sidecar-e2e.sh` and `run.py` have `smoke`, shards, legs, `not run` and the result file
+   (5.2). Missing: a Linux worker that runs it on a schedule, rows in `user-tests.tsv` for every test added since
+   2026-12-03 (it lists 123 cases; the FILE, OPEN and TEEP rows are among those missing: [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11)),
+   and `scheduled-tests.txt` lines for every test that qualifies.
+8. **Live accounts and the live runner.** Nothing is open. `--leg live` reports `not run`; only a dedicated live
+   runner may hold the keys, in a store of its own, never URnetwork's vault; the owner opens each account (10.9,
+   decision 2). The live legs of these tests wait on it: [START-3](#start-3), [TEAM-2](#team-2), [TEAM-7](#team-7), [TEAM-8](#team-8), [WEB-1](#web-1), [WEB-6](#web-6), [MAIL-1](#mail-1), [MAIL-4](#mail-4), [MAIL-8](#mail-8), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [GATE-1](#gate-1), [GATE-2](#gate-2), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-5](#pay-5), [PAY-6](#pay-6), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-11](#bot-11), [ENC-1](#enc-1), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [HELP-1](#help-1), [TEEP-1](#teep-1), [MAILDNS-3](#maildns-3), [MAILDNS-11](#maildns-11), [PICK-12](#pick-12).
+9. **The map's guard.** Built: `TestIntegrationMapCoversTheDesign` in `sidecar/check/integration_map_test.go`, in the
+   rules shard (5.4).
+10. **The Community store-holder world**: a native `ur daemon` NAS set as the network's store by `ur indexer add
+    --store` (`Storage.SetStoreIndexer`), in place of today's synthetic holders (`store2/holder_calibration_test.go`,
+    `user_home_holder_test.go`). The `store` variant of these tests waits on it: [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-6](#start-6), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-5](#web-5), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [NET-1](#net-1), [NET-3](#net-3), [REC-1](#rec-1), [REC-2](#rec-2), [REC-4](#rec-4).
+11. **The Community island world**: a Community network whose one device signs its genesis and holds its store
+    (`storage_island.go`); HOME-1's current "island" only cuts the hosted transport. The `island` variant of these
+    tests waits on it: [START-1](#start-1), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11), [WEB-5](#web-5), [NET-1](#net-1), [NET-6](#net-6), [REC-1](#rec-1), [REC-2](#rec-2).
+12. **A fake git host**, with CI and branch protection (INTEGRATION-SECOND-PASS.md §4): [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23).
+13. **The fake DNS host**, with and without Domain Connect, checking a template's signature and logging every query
+    and apply, with a controllable validating resolver and the RFC 7489 and RFC 9989 evaluators: [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23),
+    and [MAILDNS-1](#maildns-1) to [MAILDNS-7](#maildns-7) for the resolver, faults and pager sink; TIER-22 (11.4).
+14. **A shared world clock** for the grace worker's deadlines and notices: [HOME-8](#home-8).
+15. **The second pass's pieces in 10.10**, each with its tests:
+    - fixture homes, laid out as macOS's, Linux's and Windows' homes, whose stand-in programs leave a marker if run:
+      [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25); Linux containers, one per install method: [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27); a recorded Grok Build
+      TUI session: [INST-4](#inst-4);
+    - a scripted editor standing in for `$EDITOR`: [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7); the directory-read probe, the
+      1,000,000-path fixture and the encoding and size fixtures: [FILE-1](#file-1), [FILE-2](#file-2),
+      [OPEN-5](#open-5);
+    - a scripted host-metrics source: [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24); the fake engine with real CPU load and with a
+      shared-call slowdown: [DUE-22](#due-22), [DUE-30](#due-30);
+    - a test release with a signed `featured.json`: [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-23](#imp-23); fixture packs:
+      [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-16](#imp-16), [IMP-17](#imp-17); fixture scanners: [IMP-13](#imp-13), [IMP-23](#imp-23); a fixture registry: [TMPL-7](#tmpl-7), [IMP-4](#imp-4);
+      fixture archives with marker-leaving scripts and a stand-in claude: [IMP-2](#imp-2), [IMP-7](#imp-7);
+    - the bench's fixtures for PICK's tag set: [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15); its tasks for threads, its corpus and its lure
+      tasks: [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10); template-task fixtures:
+      [TMPL-16](#tmpl-16);
+    - a fake of Anthropic's API, a process monitor and a shipped-strings scanner: [HSTR-13](#hstr-13),
+      [HSTR-18](#hstr-18), [HSTR-2](#hstr-2);
+    - TEEP's broker faults (key swap, route rewrite) and a fake provider account: [TEEP-3](#teep-3),
+      [TEEP-9](#teep-9), [TEEP-6](#teep-6);
+    - a metrics scrape of the compute service in the world, and the monitor with a read-only role and a fake Slack:
+      [OVR-7](#ovr-7), [OVR-8](#ovr-8);
+    - the remaining single-test pieces (rg and GNU grep oracles, a held companion push, a pseudo-terminal driver, a
+      Postgres dump and restore step): [FIND-3](#find-3), [FIND-4](#find-4), [BOT-13](#bot-13),
+      [MAILDNS-10](#maildns-10).
+    None of these is built. Every test above but FIND-3, FIND-4 and BOT-13 also waits on its product, so these
+    pieces can wait for their entry's build.
+16. **For UPD-1 to UPD-13** (in 10.10 since entry 17's fold; 11.3.37; [UPDATES-E2E-HANDOFF.md](UPDATES-E2E-HANDOFF.md)):
+    **a stand-in for ur.io** serving a test release's signed `latest.json`, sums, signatures and key statements, able
+    to replay, expire, withhold, break and send without end; **a stand-in GitHub release**; **the test release keys**
+    (pairs 1 to 3, RSA-4096 and ML-DSA-87, and the key statements between them); **Linux containers** as INST's, one
+    per install and package kind; a container clock set apart from the api's; and a Mac and a Windows computer for
+    [UPD-6](#upd-6). None is built.
+17. **For the tests not yet in 10.10** (11.4; INTEGRATION-SECOND-PASS.md §4 and the two E2E handoffs):
+    - **FakeStores grown to the three compute tiers**: Pro's subscription group, upgrades and proration, store billing
+      retries, Stripe Checkout for tiers and $5 credits, and a metered subscription with thresholds, failed invoices
+      and Team seats. In flight: `tier-plans-pro-grant` (lane 44) has the tiers; `tier-paygo-team` the metered part.
+      For TIER-1 to TIER-17 and PAY-1 and PAY-3 as entry 23 changes them;
+    - **a fake crypto rail** that credits an invoice, credits it twice and orphans one: TIER-6 and PAY-1;
+      `tier-credits-card-crypto` (lane 44), not started;
+    - **FakeEnclaveProvider's `cpu-1` and `cpu-2s` shapes and a reserve recorder**: TIER-9 to TIER-12;
+      `tier-month-reserve-shapes` (lane 43), not started;
+    - **evs's hourly stored count, transfer recorder and over-limit list**: TIER-19, TIER-21, TIER-23 to TIER-29;
+    - **FakeInferenceProvider's prefix cache** (per-instance entries; Messages', Responses' and Chat Completions' usage
+      forms): CACHE-1 to CACHE-25; on `cache-prefix-contract` (lane 45, `provider_cache.go`), queued to land;
+    - **a fake seller bill**: CACHE-20; `cache-price-check-dcache25` (lane 46), not started. **A golden render of
+      every head**: CACHE-2;
+    - **Node and Chromium for the products page**: TIER-18 (item 6);
+    - **a fake Antigravity CLI, a fake Google sign-in and a recording fake of Google's API**: GPLAN; **a scripted MX
+      world that holds a transaction open, and fake list servers**: BW; **fakes of the labs' pages**: FL;
+      **a seller's price list**: TEE; **the bench's build of `ur` and Harness2's pinned release**: HIMP; and the
+      fixtures INTEGRATION-SECOND-PASS.md §4 lists for DEC, MERGE, SCOPE, ATTACH and NOTICE.
 
 ### 10.9 The owner's decisions
 
@@ -16973,6 +17259,1524 @@ releases of the fake Antigravity.
 
 *In* `user_gplan_test.go`, `TestE2eUserGplan10`. *Builds on* DESIGN-COMPUTE §46.7, §46.15 (D-GPLAN-3, D-GPLAN-5,
 D-GPLAN-13); §18's plans row.
+
+## 11. Build targets (2026-12-16)
+
+*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. It changes no test in section 10 and no gate.*
+
+- [11.1](#111-how-to-read-the-tables) says how to read the tables.
+- [11.2](#112-the-counts) counts the tests by status, priority and area.
+- [11.3](#113-the-targets-by-area) gives every test of 10.10, area by area, with footnotes.
+- [11.4](#114-second-pass-tests-not-yet-in-1010) lists the second-pass tests the fold has not brought into 10.10 yet.
+
+### 11.1 How to read the tables
+
+- **Status** says what can be built at the tips above:
+  - **build now**: everything the test drives, and the harness it needs, is on the canonical `sidecar` branches. Write the whole test.
+  - **partial**: some steps, variants or legs can be built now; the rest wait on what "Waits on" names. Build the part that can be built, and let each missing part report `not run` against its wait, never a pass (10.2).
+  - **waits: product**: the feature the test proves is not built. Second-pass features are not scheduled (4.2).
+  - **waits: harness**: the product is built, but a shared piece of the harness is not (10.8).
+  - No test of 10.10 waits only on the owner. The owner's items are live legs, named in "Waits on" as "live leg" or "owner:" (10.8, item 8).
+  - **(written)** marks the 124 tests that already have their `TestE2eUser*` function in `server/sidecare2e`. For those, building means extending the function to 10.10's full text, its "also" cases and its other variants, then adding its qualification receipt and its row in `scheduled-tests.txt`. The footnote names the file.
+- **Build against** names what the test drives: sdk accessors and views, `ur` commands, MCP and bot tools, api routes and services. File names are left out; `git grep` finds them. A cell cut short ends in "…", and its footnote carries the rest.
+- **Harness** names what it runs on that exists: **World** is `NewWorld`, **sdk fixture** `newUserSdkWorld` (the sdk through the TLS ingress; Linux, with `UR_S12_PUBLIC_SDK=1` in a loopback-only namespace), **native `ur`** the released `ur` built for Linux and passed by its `UR_*_CLI` variable, and the rest are the fakes of 5.3.
+- **Waits on** names what is missing: "harness:" pieces (10.8), product pieces by their design section or track, "2nd pass, entry N" for a second-pass entry's build, "live leg" for the live runner and its accounts, and "owner:" for an account only the owner can open. An area's heading says what every one of its tests waits on, and the cell then names only the rest; "see above" means nothing else.
+- **Footnotes** under each table give the test's function and file, then the assessor's note: what is buildable, what to extend, and the trap to avoid.
+- **Running a test.** A user test runs on a Linux worker in the fixture's loopback-only namespace, with `server/test-env.sh` sourced. From the directory that holds the repos side by side (on the build's host, a track's directory), build `ur` and the test binary for Linux, then run the binary with the test's selector, for example:
+
+  ```sh
+  (cd sidecar/cli && GOOS=linux go build -o "$OUT/ur" .)
+  (cd server && GOOS=linux go test -c -o "$OUT/sidecare2e.test" \
+    -tags "sidecar_e2e sidecar_pending sidecar_localstack sidecar_testhooks" ./sidecare2e)
+  SIDECAR_E2E_LEG=stack SIDECAR_E2E_VARIANT=hosted SIDECAR_E2E_SEED=42 UR_S12_PUBLIC_SDK=1 \
+    UR_START3_CLI="$OUT/ur" "$OUT/sidecare2e.test" -test.count=1 -test.timeout 30m -test.run '^TestE2eUserTeam1$'
+  ```
+
+  Once a test is in `scheduled-tests.txt`, the runner takes it by ID: `GO=<go wrapper> ./sidecar-e2e.sh nightly <fixture.env> <logs> --leg stack --test TEAM-1 --variant hosted --seed 42` (5.2). On the build's host, `go` is `ROOT/.stack/tools/lowgo`.
+
+### 11.2 The counts
+
+| Status | Tests | P0 | P1 | P2 | Written |
+|---|---:|---:|---:|---:|---:|
+| build now | 36 | 12 | 19 | 5 | 36 |
+| partial | 96 | 35 | 57 | 4 | 75 |
+| waits: product | 263 | 110 | 148 | 5 | 8 |
+| waits: harness | 5 | 0 | 4 | 1 | 5 |
+| **All** | **400** | **157** | **228** | **15** | **124** |
+
+UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. With them 10.10 holds 413 tests.
+
+By area, in 10.10's order:
+
+| Area | Tests | Build now | Partial | Waits: product | Waits: harness | Written |
+|---|---:|---:|---:|---:|---:|---:|
+| [START](#1131-start-starting-out-people-devices-and-recovery) | 7 | 1 | 6 |  |  | 7 |
+| [STORE](#1132-store-files-and-git) | 5 | 1 | 4 |  |  | 5 |
+| [HOME](#1133-home-community-your-devices-hold-your-data) | 11 |  | 5 | 1 | 5 | 11 |
+| [TEAM](#1134-team-teams-people-roles-rules-and-removal) | 9 | 6 | 3 |  |  | 9 |
+| [WEB](#1135-web-publishing-sockets-and-links) | 6 | 1 | 5 |  |  | 6 |
+| [MAIL](#1136-mail-email-burners-and-groups) | 8 |  | 8 |  |  | 8 |
+| [NET](#1137-net-the-private-network) | 7 | 3 | 4 |  |  | 7 |
+| [REC](#1138-rec-agents-work-in-the-harness-you-already-use) | 7 |  | 7 |  |  | 7 |
+| [FIND](#1139-find-search) | 4 | 2 | 2 |  |  | 2 |
+| [MODEL](#11310-model-models) | 10 | 3 | 3 | 4 |  | 9 |
+| [GATE](#11311-gate-the-gateway-for-harnesses-people-already-have) | 4 |  | 3 | 1 |  | 4 |
+| [PAY](#11312-pay-the-compute-balance-and-plans) | 7 | 1 | 5 | 1 |  | 7 |
+| [BOT](#11313-bot-the-bot-and-its-agents) | 14 | 3 | 6 | 5 |  | 8 |
+| [ENC](#11314-enc-enclaves-and-machines-in-my-own-cloud) | 7 |  | 6 | 1 |  | 6 |
+| [TOOL](#11315-tool-what-agents-can-reach) | 4 |  | 4 |  |  | 4 |
+| [SAFE](#11316-safe-approvals-and-warnings) | 4 | 1 | 1 | 2 |  | 3 |
+| [PROG](#11317-prog-programs) | 3 | 2 | 1 |  |  | 3 |
+| [HELP](#11318-help-support) | 1 |  | 1 |  |  | 1 |
+| [SITE](#11319-site-urio-and-the-browser) | 7 | 1 | 6 |  |  | 6 |
+| [LIFE](#11320-life-the-long-run-abuse-law-limits-and-disasters) | 7 | 7 |  |  |  | 7 |
+| [DAY](#11321-day-days-in-the-life-several-capabilities-in-one-story) | 4 | 4 |  |  |  | 4 |
+| [PAR](#11322-par-parallel-by-default-no-bottlenecks-no-blockers) | 17 |  |  | 17 |  |  |
+| [DUE](#11323-due-deadlines-the-critical-first-pass-and-every-hosts-resources) | 30 |  |  | 30 |  |  |
+| [THR](#11324-thr-no-work-left-behind-open-questions-and-unmerged-work) | 17 |  |  | 17 |  |  |
+| [SCRUB](#11325-scrub-redaction-tokens-scrubbed-from-history-and-redact) | 18 |  | 1 | 17 |  |  |
+| [HUMAN](#11326-human-human-only-input-that-goes-straight-to-tools) | 10 |  |  | 10 |  |  |
+| [INST](#11327-inst-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor) | 27 |  | 5 | 22 |  |  |
+| [FILE](#11328-file-files-names-indexed-mentions-linked-found-by-how-they-were-described) | 11 |  | 1 | 10 |  |  |
+| [OPEN](#11329-open-open-a-files-card-and-an-editor-that-loses-no-edit) | 11 |  |  | 11 |  |  |
+| [TEEP](#11330-teep-tee-inference-at-launch-a-second-tee-provider-and-chutes-at-its-gate) | 11 |  | 3 | 8 |  |  |
+| [MAILDNS](#11331-maildns-mail-records-set-checked-and-fixed-with-a-tap) | 23 |  |  | 23 |  |  |
+| [PICK](#11332-pick-the-model-picker-recommended-combinations-with-n-tags) | 18 |  |  | 18 |  |  |
+| [TMPL](#11333-tmpl-program-templates-checks-that-carry-the-judgment) | 19 |  |  | 19 |  |  |
+| [HSTR](#11334-hstr-strong-and-weak-harnesses-structure-set-per-model-by-measurement) | 19 |  | 3 | 16 |  |  |
+| [IMP](#11335-imp-import-skill-repos-in-their-own-enclave-and-featured-skills) | 23 |  |  | 23 |  |  |
+| [OVR](#11336-ovr-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched) | 10 |  | 3 | 7 |  |  |
+| [UPD](#11337-upd-linux-updates-ur-checks-the-signed-sums-and-updates-itself) | 13 |  |  | 13 |  |  |
+
+The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET (3), MODEL (3), BOT (3). Of the first 21 areas' 136 tests (START to DAY), 116 can be built now in whole or in part. Of the 264 tests of the 15 families the second pass added (PAR to OVR, TEEP among them, which gates version 0), 16 can be built in part, and the rest wait on their entry's build. The harness pieces that hold back the most tests that are otherwise buildable are the Community store-holder world (28 tests), the island world (14) and the live runner with its accounts (10.8, items 8, 10 and 11).
+
+### 11.3 The targets by area
+
+#### 11.3.1 START: Starting out: people, devices and recovery
+
+7 tests: 1 build now, 6 partial. 7 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [START-1](#start-1) A person starts on their phone | P0 | partial (written) | sdk NewSidecarLocal, Sidecar.Unlock, EnrollWithDevice, GetState/GetStateReason, SetPushToken; sdk GetApprovals.CreateRecoveryCode, GetMail; api POST /auth/code-create (admin-refused check) | World, sdk fixture | harness: island world |
+| [START-2](#start-2) Add a laptop by comparing numbers | P0 | partial (written) | sdk GetApprovals.GetPending/Decide, GetDevices, GetEvs, GetSidecarId; ur login, ur status, ur devices, ur keys add-presence\|ls\|rotate\|add-ssh\|rm | World, sdk fixture, native `ur` | harness: store-holder world |
+| [START-3](#start-3) A CI job joins with a key, works and disappears | P1 | partial (written) | ur connect --token-file, ur status, ur socket listen; sdk GetApprovals | World, sdk fixture, native `ur` | harness: store-holder world, live runner; owner: a CI provider test account for the live leg |
+| [START-4](#start-4) A lost phone is cut off | P0 | partial (written) | sdk GetApprovals.PreviewRevokeDevice / RevokeDevice, GetDevices, Connections, Calendar; ur devices revoke | World, sdk fixture, native `ur` | harness: store-holder world |
+| [START-5](#start-5) Everything is lost, and the 12 words bring it back | P0 | partial (written) | sdk Sidecar.RecoverWithCode, UnlockWithRecoveryCode, GetApprovals.CreateRecoveryCode, GetPending, AddEventListener; ur login --recover, ur keychain recovery-rotate; island: sdk Storage.Export/Import | World, sdk fixture | harness: island world |
+| [START-6](#start-6) Back after a month away | P1 | partial (written) | sdk CheckClock, AddEventListener, GetEvs, GetState; ur status, ur lock / ur unlock / ur keychain pass\|rotate, ur login --replace | World, sdk fixture, native `ur` | harness: store-holder world |
+| [START-7](#start-7) Two networks on one laptop | P1 | build now (written) | sdk NewSidecarRemote, GetMail, GetSearch, GetEvs; ur mcp, ur status, ur logout; MCP evs_repos, search | World, sdk fixture, native `ur` | — |
+
+- START-1: `TestE2eUserStart1` in `user_start_test.go`. Hosted is written and qualified; readUserStart1Qualification fails any variant but hosted. Island needs the phone to sign genesis of a Community network and hold its store. Recompile first: tip-check skips sidecar_e2e.
+- START-2: `TestE2eUserStart2` in `user_start_approval_test.go`. Smoke case. Ledger leaves the offline/isolated variant and step 4's private name (M4) open; add them to the hosted run. Store variant waits on the holder fixture.
+- START-3: `TestE2eUserStart3` in `user_start_ci_test.go`. Ledger open cases: automatic self-admission, silent reap at shutdown, OAuth minting, the WebSocket-free and HTTPS-only fallbacks, a real CI build. Add to the hosted run.
+- START-4: `TestE2eUserStart4` in `user_start_lost_phone_test.go`. Ledger open: typed SDK listen denial after revoke, edge/provider matrix, withheld-Remove alarm at 24 h/72 h, Admin removal by k of n. Connections and Calendar accessors now exist (M13).
+- START-5: `TestE2eUserStart5` in `user_start_recovery_prerequisite_test.go`. The hold skips for an 'app screen', which 10.1 puts outside Go; RecoverWithCode is the app's binding. Replace the hold with the companions' flow, add a qualification receipt, schedule hosted.
+- START-6: `TestE2eUserStart6` in `user_start_return_test.go`. Hosted qualified. Store variant waits on the holder fixture.
+- START-7: `TestE2eUserStart7` in `user_start_selection_test.go`. Written and qualified. Ledger left the app's mail path (M7), a successful MCP search delivery (M10) and native agent clone open; their surfaces exist, so extend the test.
+
+#### 11.3.2 STORE: Files and git
+
+5 tests: 1 build now, 4 partial. 5 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [STORE-1](#store-1) Clone, commit, push, and the other device knows | P0 | partial (written) | sdk GetEvs.CreateRepo, AddRepoChangeListener, ReadHead, Close; git-remote-ur, ur git-hook, ur mount add | World, sdk fixture, native `ur` | harness: store-holder world, island world |
+| [STORE-2](#store-2) A shared folder, its history and an undo | P1 | partial (written) | sdk GetEvs.Write, History, ReadVersion; VerifiedSinceMillis in events; ur mount add\|share, ur evs log\|versioning; MCP evs_write, evs_history, evs_delete | World, sdk fixture, native `ur` | harness: store-holder world |
+| [STORE-3](#store-3) Bring a large repo over | P2 | build now (written) | ur evs import\|export\|lfs\|rules, ur lfs-agent; sdk GetEvs; quota service | World, sdk fixture, native `ur` | — |
+| [STORE-4](#store-4) Remove history and erase a secret | P1 | partial (written) | sdk GetEvs.DropHistoryPreview, DropHistory, CancelDrop, Drops, Erasures; ur history drop\|drops\|cancel, ur evs log; MCP evs_drop_preview | World, sdk fixture, native `ur` | harness: store-holder world |
+| [STORE-5](#store-5) Twenty agents in one repo | P1 | partial (written) | git-remote-ur, ur evs export; sdk GetEvs.AddRepoChangeListener | World, sdk fixture, native `ur` | harness: store-holder world |
+
+- STORE-1: `TestE2eUserStore1` in `user_store_test.go`. Smoke case. Repo display-name resolution was open; git-network-id-url has landed since. The ledger's plan reuses STORE-2's holder fixture for STORE-1's store leg.
+- STORE-2: `TestE2eUserStore2` in `user_store_test.go`. The ledger proposes building the common Community holder fixture here first (native store discovery and routing), then reusing it for FIND-1, STORE-1 and REC-1. 'Versioning off' (M10) is `ur evs versioning`.
+- STORE-3: `TestE2eUserStore3` in `user_store_import_quota_test.go`. Qualified at small scale. Open: the 40,000-commit / 6 GB run, storage-limit checks and the browser working set (page Worker under Node, sidecartest/cmd/pagestack). Needs disk for the scale run.
+- STORE-4: `TestE2eUserStore4` in `user_store_retention_test.go`. Hosted qualified; check the legal-hold and push-during-drop cases are in it. Store variant waits on the holder fixture.
+- STORE-5: `TestE2eUserStore5` in `user_store5_test.go`. Hosted passed nightly and three full seeds. The NAS disk-fill case needs the store variant. Deployment across physical machines stays outside the stack leg.
+
+#### 11.3.3 HOME: Community: your devices hold your data
+
+11 tests: 5 partial, 1 wait on the product, 5 wait on the harness. 11 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [HOME-1](#home-1) Everything on one device, and nothing on a server | P0 | partial (written) | sdk Storage.Status, GetEvs, GetMail; ur storage status, ur status; island store in sidecar | World, sdk fixture | harness: island world; storage-mail-outbox (drafted, waiting to land) for the device's own sends while away |
+| [HOME-2](#home-2) Pair two devices and reach across | P1 | waits: harness (written) | sdk Storage.Pairings: Candidates, Start, Confirm, List, Unpair; sdk Listeners, RemoteHarnesses; ur pair add\|rm\|ls | World, sdk fixture, native `ur` | harness: island world; storage-mail-remote-apps …; storage-mail-paired-wake (waiting) |
+| [HOME-3](#home-3) The computer that stays on holds it all | P0 | partial (written) | sdk Storage.SetStoreIndexer, Migrations, Status, GetSockets; ur storage status, ur indexer add --store | World, sdk fixture, native `ur` | harness: store-holder world |
+| [HOME-4](#home-4) Move a store through the wizard, clashes and all | P0 | partial (written) | sdk Storage.Migrations: List, Start, Resolve, Pause, Resume; SetStoreIndexer; ur storage migrate, ur storage status | World, sdk fixture, native `ur` | harness: store-holder world |
+| [HOME-5](#home-5) Caps, caches and full disks | P1 | waits: harness (written) | sdk Storage.SetCap, SetCacheCap, Status; ur storage cap, ur storage cache | World, sdk fixture, native `ur` | harness: store-holder world, island world |
+| [HOME-6](#home-6) Export to a disk, lose everything, restore | P1 | partial (written) | sdk Storage.Export, Import, Migrations; ur storage export, ur storage import | World, sdk fixture | harness: island world |
+| [HOME-7](#home-7) Upgrade, and the data moves to the plan | P1 | waits: harness (written) | sdk Storage.Migrations, Status; computetest.NewFakeStores; quota service | World, sdk fixture, native `ur` | harness: store-holder world |
+| [HOME-8](#home-8) Downgrade by choice, and by a failed card | P1 | waits: harness (written) | sdk Storage.Migrations, Status, GetMail; computetest.NewFakeStores; quota, taskworker | World, sdk fixture, native `ur` | harness: store-holder world, shared world clock |
+| [HOME-9](#home-9) Community mail through one receiver | P1 | waits: product (written) | sdk GetMail.SetReceiverEnabled, Send, Storage.Pairings; ur socket listeners, ur mail place | World, sdk fixture, native `ur` | harness: island world, store-holder world; storage-mail-remote-apps (GetMail.GetMailPlace; drafted, waiting); storage-mail-remote-send (sends through the receiver; drafted, waiting); 2 more below |
+| [HOME-10](#home-10) The policy holds with no server to enforce it | P1 | partial (written) | sdk GetApprovals, GetSockets; ur acl push\|test | World, sdk fixture | harness: island world |
+| [HOME-11](#home-11) A phone's data comes back from its own backup | P2 | waits: harness (written) | sdk Storage.SetBackup, SetBackupHost, SetFolders; sdk GetApprovals.CreateRecoveryCode, RecoverWithCode | World, sdk fixture | harness: island world |
+
+- HOME-1: `TestE2eUserHome1` in `user_home_island_test.go`. Community's own store (SPLIT1, landed 12-14..16) now exists, so rebuild the island case on it and drop the fixtures. The record (M3) and mail receive (storage-mail-receiver, landed) are buildable.
+- HOME-2: `TestE2eUserHome2` in `user_home_pairing_test.go`. Pairing surfaces all exist. The existing slice is not the island journey; write it on two islands, add the qualification receipt, then schedule.
+- HOME-3: `TestE2eUserHome3` in `user_home_holder_signed_test.go`. Smoke case. Production store discovery, mutable heads and the app controls are now product (SPLIT1); move the test onto the real holder so the forked-head and two-claimants cases exercise product code.
+- HOME-4: `TestE2eUserHome4` in `user_home_move_test.go`. The migration wizard and clash types are product now (storage-migrate-*, storage-daemon-migrate landed); replace the fixture journal with Storage.Migrations, then add the store variant.
+- HOME-5: `TestE2eUserHome5` in `user_home5_prerequisite_test.go`. The gate now FAILS on purpose: the sdk shipped Storage() with SetCap/SetCacheCap/Status on 12-16. Replace it with the journey; both variants need a real holder.
+- HOME-6: `TestE2eUserHome6` in `user_home_restore_test.go`. Shipping export/import now exist: swap the fixture driver for Storage.Export/Import and `ur storage export|import`. The island variant needs the island fixture.
+- HOME-7: `TestE2eUserHome7` in `user_home_upgrade_test.go`. Community routes, log adoption and the migration wizard have landed (storage-migrate-routes, storage-log-adopt-server, storage-moves), so the source store can be real. Add the receipt.
+- HOME-8: `TestE2eUserHome8` in `user_home_downgrade_lifecycle_test.go`. Grace, notices and lapse mail are product (storage-grace-*, storage-mail-merge-grace landed). A missing time seam is asked for, not added to product (section 7).
+- HOME-9: `TestE2eUserHome9` in `user_home_test.go`. All four mail tracks are drafted and in flight (lanes 20/33); storage-mail-receiver and storage-mail-remote have landed. Write it on the real receiver once they land. Waits also on: storage-mail-outbox (draft waits while receiver off; drafted, waiting); storage-mail-paired-wake (waiting).
+- HOME-10: `TestE2eUserHome10` in `user_home_policy_signed_test.go`. Ledger open: Community membership-only admission and forwarding to a sleeping phone. Island needs the island fixture.
+- HOME-11: `TestE2eUserHome11` in `user_home_phone_backup_signed_test.go`. SetBackup/SetFolders landed 12-16. The copier stand-in exists in the test (copyUserHome11Island); the island phone does not.
+
+#### 11.3.4 TEAM: Teams: people, roles, rules and removal
+
+9 tests: 6 build now, 3 partial. 9 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [TEAM-1](#team-1) Create a team and invite the first people | P0 | build now (written) | sdk EnrollWithDevice, GetApprovals, GetDirectory, GetEvs, Team; api member invite routes; computetest.NewFakeStores | World, sdk fixture | — |
+| [TEAM-2](#team-2) Sign in through the company's identity provider | P1 | partial (written) | sdk GetApprovals, GetDirectory; ur admin directory\|idp\|scim-token\|scim-changes; computetest.NewFakeOauthIssuer | World, sdk fixture | harness: live runner; owner: an Okta or Entra test tenant |
+| [TEAM-3](#team-3) Bring in devices by QR, MDM and keys | P1 | build now (written) | sdk GetApprovals, EnrollWithDevice, Enclaves; ur connect --token, ur tun ip, ur admin delegations | World, sdk fixture, FakeTeeEvidence, FakeEnclaveProvider | — |
+| [TEAM-4](#team-4) Rules that two admins sign, and take effect on live connections | P0 | build now (written) | sdk GetApprovals, GetSockets; ur acl push\|test\|log, ur admin scopes\|versioning; MCP acl_check, acl_grants | World, sdk fixture | — |
+| [TEAM-5](#team-5) Share a repo with a teammate, then remove them | P0 | build now (written) | sdk GetEvs, GetApprovals, GetDirectory; ur evs rekey, ur devices revoke; MCP team_members, team_agents | World, sdk fixture | — |
+| [TEAM-6](#team-6) Find a teammate's agent, ask for access, get it | P1 | build now (written) | sdk GetDirectory, GetSearch, SetPushToken; ur directory, runs, worker, ur approve; MCP directory_list\|request\|requests, search_agents, approval_status | World, sdk fixture | — |
+| [TEAM-7](#team-7) The team's own domain | P1 | partial (written) | sdk GetMail, GetApprovals; ur bridge public-tls, ur admin domains; MCP dns_records, dns_set; certsservice strong CAA | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
+| [TEAM-8](#team-8) What happened, for the auditor | P1 | partial (written) | sdk GetApprovals, GetDirectory; ur admin settings\|audit-webhook\|events, ur record verify; MCP record_query | World, sdk fixture | harness: live runner; owner: a SIEM sink for the live leg |
+| [TEAM-9](#team-9) Hand a team on, or close it | P2 | build now (written) | sdk GetApprovals, Compute, Enclaves; api POST /auth/network-delete; compute closure refund; computetest.NewFakeStores | World, sdk fixture | — |
+
+- TEAM-1: `TestE2eUserTeam1` in `user_team_create_test.go`. Ledger open also-cases: in-app checkout through FakeStores, genesis rejection, a forwarded, reused or expired invite, re-invite of a removed member. Extend the hosted test.
+- TEAM-2: `TestE2eUserTeam2` in `user_team_idp_test.go`. The ledger saw JIT members stay pending; team-invite-exact-member has landed since, so recheck. The SCIM client is the test's own fake.
+- TEAM-3: `TestE2eUserTeam3` in `user_team_enrollment_test.go`. Ledger open: QR and MDM proof, bulk admission, per-role address pools, enclave sponsorship (M14), scoped API-key policy reads. Check each against product before extending.
+- TEAM-4: `TestE2eUserTeam4` in `user_team_acl_test.go`. Smoke case. Ledger open: two-Admin ACL document saves (k-of-n is in sidecar acl_policy.go) and narrowing across mail and publishing (M7, M8). Extend the hosted test.
+- TEAM-5: `TestE2eUserTeam5` in `user_team_test.go`. Ledger open: agent wraps, withheld Welcome / replayed KeyPackage / split group faults, the wider device matrix.
+- TEAM-6: `TestE2eUserTeam6` in `user_team_directory_test.go`. One full seed (410540278) failed before the outage: the reader missed the signed announcement at version 1. Investigate before trusting full cadence.
+- TEAM-7: `TestE2eUserTeam7` in `user_team_domain_test.go`. A direct companion passed on Ready75. Add the receipt and schedule. Open: strong CAA, readiness across independent edge splitters, the other network's claim and the half-way registrar change.
+- TEAM-8: `TestE2eUserTeam8` in `user_team_audit_test.go`. Its Uses line names `ur record attest`, which nothing builds; the steps need only `ur record verify`. Ledger open: shared-session receipts, stock qualification.
+- TEAM-9: `TestE2eUserTeam9` in `user_team_closure_test.go`. Closes the Team through an operator deletion transaction; drive the Owner's own close instead. Ledger: network-switch PrepareSessionMint adds no session id, diagnosis pending replay. Add the receipt.
+
+#### 11.3.5 WEB: Publishing, sockets and links
+
+6 tests: 1 build now, 5 partial. 6 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [WEB-1](#web-1) Put a local app on the web, for my people | P0 | partial (written) | ur bridge public-tls; MCP tls_publish, tls_unpublish; sdk GetApprovals, SignEdgeLogin, GetSockets | World, sdk fixture, native `ur`, Pebble, Chromium | harness: store-holder world, live runner; owner: a real ACME issuer account and delegated test domain |
+| [WEB-2](#web-2) One switch: anyone signed in with URnetwork | P0 | partial (written) | ur bridge public-tls --sign-in --route --visitors-pay --invite; sdk TlsSignIn State/SetRoutes/SetInvites, ConnectedApps.Revoke; api charge grants | World, sdk fixture, native `ur` | harness: store-holder world; tls-signin-br5 (blocked on two raised questions) |
+| [WEB-3](#web-3) A blog served from several machines | P0 | build now (written) | sdk GetSockets: Listen, Accept, GetGrantExpiresMillis, GetEvs.AddRepoChangeListener; ur socket listen\|drain | World, sdk fixture | — |
+| [WEB-4](#web-4) Agents meet on a name instead of a port | P1 | partial (written) | sdk GetSockets: Dial, Listen, ListenExpires, GetApprovals; ur socket ls\|listen\|dial; MCP socket_list\|listen\|status\|unlisten | World, sdk fixture, native `ur` | harness: store-holder world |
+| [WEB-5](#web-5) A file by link, opened a set number of times | P1 | partial (written) | ur share add\|get\|rm; sdk GetSockets | World, sdk fixture, native `ur` | harness: store-holder world, island world |
+| [WEB-6](#web-6) Names in the network's own zone | P1 | partial (written) | MCP dns_records, dns_set, dns_delete; sdk GetApprovals; dns, dnsedge, certs services | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
+
+- WEB-1: `TestE2eUserWeb1` in `user_web_test.go`. Smoke case. Open: browser credential entry, the audience stages, port 8883 client-certificate case, CT-log alarm. Community publish must end within 7 days.
+- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. Changing sign-in on a live publish waits on BR5. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
+- WEB-3: `TestE2eUserWeb3` in `user_web_blog_test.go`. Ledger open: publisher crash, one server's wrong clock, a stale cache at lease lapse, exact transfer settlement.
+- WEB-4: `TestE2eUserWeb4` in `user_web_workers_test.go`. Ledger open: Redis lost and back, cross-network workers, abrupt process loss.
+- WEB-5: `TestE2eUserWeb5` in `user_web_share_test.go`. Ledger open: accounting for unique plaintext offsets across an interrupted transfer.
+- WEB-6: `TestE2eUserWeb6` in `user_web_dns_test.go`. Ledger open: release and reclaim, a suspended host, the zone-watch MX alarm. The app's zone editor is a screen, outside Go.
+
+#### 11.3.6 MAIL: Email, burners and groups
+
+8 tests: 8 partial. 8 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [MAIL-1](#mail-1) Receive mail, awake and asleep | P0 | partial (written) | sdk GetMail, SetReceiverEnabled, GetReceiverCoverage, SetPushToken; MCP mail_list, mail_read; sidecartest NewScriptedMta, NewFakeWakeVendor | World, sdk fixture, native `ur` | harness: store-holder world, live runner; owner: test mailboxes for internet senders |
+| [MAIL-2](#mail-2) Sign up to a site with a burner | P0 | partial (written) | sdk GetMail: CreateBurner, GetVaultEntries, GetOneTimeCodes, Inbox, GetSearch; ur burner create\|ls | World, sdk fixture, native `ur` | harness: store-holder world, fixture shop site with sign-up form |
+| [MAIL-3](#mail-3) Answer, rotate, burn | P1 | partial (written) | sdk GetMail.Send, CheckSend, GetSendResult, Burn, MailBook RotateAddress; ur burner burn\|pause\|resume | World, sdk fixture, native `ur` | harness: store-holder world |
+| [MAIL-4](#mail-4) Send to the internet, provably from my own device | P0 | partial (written) | sdk GetMail.Send, CheckSend, GetSendResult, GetApprovals; ur mail credential\|recipients, ur approve; MCP mail_send, mail_aliases | World, sdk fixture, MX world | harness: live runner; owner: Gmail, Outlook and Yahoo test mailboxes |
+| [MAIL-5](#mail-5) A shared inbox for a few people | P1 | partial (written) | sdk GetMail.GetAliases, Send, GetApprovals, GetEvs; ur id create\|group-create\|group-add; MCP mail_aliases, mail_alias_create, mail_alias_delete | World, sdk fixture, native `ur` | harness: store-holder world |
+| [MAIL-6](#mail-6) Mail that tidies itself | P1 | partial (written) | sdk GetMail, Models, Calendar, AutoApprovals; computetest NewFakeCalendarServer, NewScriptedModel, NewFakeInferenceProvider, FakeTeeEvidence | World, sdk fixture, native `ur` | harness: store-holder world |
+| [MAIL-7](#mail-7) The mail app I already use | P1 | partial (written) | sdk GetMail; ur mail credential, ur daemon serving IMAP and submission | World, sdk fixture, native `ur` | harness: store-holder world |
+| [MAIL-8](#mail-8) A team that runs its own mail front | P2 | partial (written) | sdk GetMail; mxedge, dns, dnsedge, api; sidecartest NewScriptedMx/NewScriptedMta | World, sdk fixture, MX world | harness: live runner; owner: a delegated test domain |
+
+- MAIL-1: `TestE2eUserMail1` in `user_mail_receive_test.go`. Smoke case. Ledger open: a wakeable phone, attachments, mailbox moves.
+- MAIL-2: `TestE2eUserMail2` in `user_mail_shop_sdk_test.go`. Ledger open: passkey at sign-up (sdk-ui-mail-passkeys landed), offline sign-up, two devices racing a category, the admitted phone's order search (M10).
+- MAIL-3: `TestE2eUserMail3` in `user_mail_burner_lifecycle_test.go`. Rotation now has its sdk call (sdk-ui-mail-rotate landed); the test's rotation clock and proof are synthetic. Ledger open: app and CLI rotation path.
+- MAIL-4: `TestE2eUserMail4` in `user_mail_multi_domain_test.go`. Smoke case. Ledger open: device sleep mid-send, delivery after the UTC-midnight daily limit, bounces and complaints, attachments.
+- MAIL-5: `TestE2eUserMail5` in `user_mail_test.go`. Ledger open: invite mail, two people answering at once, the creator leaving, outside-customer replies.
+- MAIL-6: `TestE2eUserMail6` in `user_mail_triage_test.go`. TEE verdicts (M12b) can run on FakeTeeEvidence and the shared TEE path; the Partner P adapter is deferred (QD-1836). Ledger open: user-trained verdicts, reporting, prompt-injection and missing-model cases.
+- MAIL-7: `TestE2eUserMail7` in `user_mail_test.go`. Ledger open: phone submission, a thousand wrong passwords, a 50,000-message download, LAN variants.
+- MAIL-8: `TestE2eUserMail8` in `user_mail_direct_mx_test.go`. A private Redis fixture stands in for the automatic customer route projection; check whether product publishes it now. Open: public address loss, certificate lapse.
+
+#### 11.3.7 NET: The private network
+
+7 tests: 3 build now, 4 partial. 7 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [NET-1](#net-1) Every device has an address and a name | P0 | partial (written) | sdk SetForwardingDevice, Listeners; ur tun, ur tun ip, ur bridge block; MCP bridge_list | World, sdk fixture, native `ur` | harness: store-holder world, island world |
+| [NET-2](#net-2) Reach the office network behind a colleague's machine | P0 | build now (written) | sdk GetApprovals, Listeners, SetForwardingDevice; ur bridge expose\|close, ur approve; MCP bridge_expose, bridge_close | World, sdk fixture | — |
+| [NET-3](#net-3) Forward a port, or map one | P1 | partial (written) | sdk GetApprovals; ur bridge forward\|expose; MCP bridge_forward, bridge_close | World, sdk fixture, native `ur` | harness: store-holder world |
+| [NET-4](#net-4) Share one port with another company | P1 | build now (written) | sdk GetApprovals; ur bridge invite\|accept-invite\|activate | World, sdk fixture | — |
+| [NET-5](#net-5) Xcode on one Mac, the iPhone at another site | P1 | build now (written) | sdk GetDiscovery: List, Share, Set; ur bridge devices\|share\|discovery; sidecartest mDNS | World, sdk fixture | — |
+| [NET-6](#net-6) Open my laptop's dev server from my phone | P0 | partial (written) | sdk Listeners: List, Refresh, Label, Hide, PlanRule, AddRule, Confirm, AckDisclosure, AckNetworkDisclosure, GetDiscovery; ur listeners, label, hide, unhide, refresh; MCP/bot listeners_list; publisher | World, sdk fixture | harness: island world |
+| [NET-7](#net-7) Leave through a machine I run | P1 | partial (written) | sdk SetForwardingDevice; ur bridge egress --require-default-egress, ur tun --default-egress --route-local | World, sdk fixture | harness: macOS and Windows workers for `ur tun` |
+
+- NET-1: `TestE2eUserNet1` in `user_net_addresses_test.go`. Smoke case. Ledger open: native OS TUN, SSH, the phone switching networks mid-download, another VPN, an address clash. The iOS forwarding cell stays outside Go.
+- NET-2: `TestE2eUserNet2` in `user_net_routes_test.go`. Ledger open: overlapping ranges, a too-large range refused with reason, the advertiser's host sleeping.
+- NET-3: `TestE2eUserNet3` in `user_net_forward_test.go`. The driver calls daemon APIs through the test tunnel. Open: local port taken, Ben's address change, both opening one forward.
+- NET-4: `TestE2eUserNet4` in `user_net_partner_share_test.go`. Written and qualified; check the third-network code use, same private range and forged subject cases are covered.
+- NET-5: `TestE2eUserNet5` in `user_net_discovery_test.go`. A real Xcode and iPhone are outside Go (10.1). Ledger open: the responder changing its records, B leaving and returning.
+- NET-6: `TestE2eUserNet6` in `user_net_listeners_test.go`. The native publisher, island ask and listener rules (PlanRule/AddRule, 12-16) now exist: replace the fixture publisher, add the receipt. Island skips today with 'composition unavailable'.
+- NET-7: `TestE2eUserNet7` in `user_net_exit_test.go`. Add the receipt and schedule. Ledger open: IPv6 forwarding, strict rp_filter, DNS during the switch, roaming. The sdk exposes no required-egress bit; `ur tun` shows the lock.
+
+#### 11.3.8 REC: Agents' work in the harness you already use
+
+7 tests: 7 partial. 7 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [REC-1](#rec-1) Install once, and every session is on record | P0 | partial (written) | ur install\|uninstall, ur mcp, ur hook, ur record, ur record cost; MCP record_append, record_query, run_coverage, evs_read; sdk GetEvs, GetDirectory, GetSearch | World, sdk fixture, native `ur`, recorded harnesses | harness: store-holder world, island world, live runner; owner: Claude Code and Codex accounts for the live leg |
+| [REC-2](#rec-2) An agent asks before it acts outside | P0 | partial (written) | sdk GetApprovals: GetPending, AddPendingListener, Decide, SetPushToken; ur approve, ur keys add-presence; MCP tls_publish, mail_send, approval_status; NewFakeWakeVendor | World, sdk fixture, native `ur` | harness: store-holder world, island world, live runner; owner: live harness accounts |
+| [REC-3](#rec-3) Put back what the agent broke | P1 | partial (written) | MCP run_restore; ur history; sdk GetApprovals | World, sdk fixture | harness: live runner; owner: Claude Code and Codex accounts |
+| [REC-4](#rec-4) "Check out the repo and commit the fix" | P1 | partial (written) | git-remote-ur, ur install; MCP evs_repos, evs_list, evs_read, evs_write; Harness skill_read | World, sdk fixture, native `ur` | harness: store-holder world, live runner; owner: an account per harness |
+| [REC-5](#rec-5) Prove it to someone outside, and take one thing back | P1 | partial (written) | ur record export\|erase\|open\|verify; sdk GetEvs.Erasures; MCP record_query | World, sdk fixture, native `ur` | `ur record attest` |
+| [REC-6](#rec-6) Six harnesses, one way in | P1 | partial (written) | ur install claude\|codex\|grok\|agy\|gemini\|copilot, ur uninstall, ur status; MCP evs_repos; sdk GetApprovals; sidecartest fake harnesses | World, sdk fixture, native `ur`, recorded harnesses | harness: live runner; owner: each vendor's release and account for the live leg |
+| [REC-7](#rec-7) A cloud coding session records too | P1 | partial (written) | ur install --cloud-key-file, ur connect --token-file, ur hook; sdk GetEvs, GetApprovals | World, sdk fixture, native `ur` | harness: live runner; owner: Claude Code on the web and Codex cloud accounts |
+
+- REC-1: `TestE2eUserRec1` in `user_record_test.go`. Ledger open: a whole-session daemon outage, a successful uninstall, a tainted start after a hand edit.
+- REC-2: `TestE2eUserRec2` in `user_record_approval_test.go`. Smoke case. Ledger open: request expiry, two devices deciding at once, a changed action, harness-approved TLS publish.
+- REC-3: `TestE2eUserRec3` in `user_record_restore_scenario_test.go`. Ledger open: native `ur history` path, a moved file, disk full during restore, mode and symlink changes, full network outage.
+- REC-4: `TestE2eUserRec4` in `user_record_git_test.go`. skill_read is a Harness tool, not in `ur mcp`'s catalog. Friendly repo names now resolve (git-network-id-url). Open: actionable file-mode refusal; the holder-away Community case is the store leg.
+- REC-5: `TestE2eUserRec5` in `user_record_proof_test.go`. Step 1's attestation cannot run until a track builds `ur record attest`. Ledger open: relay provenance, tagged-writer deposits, the retained-copies view.
+- REC-6: `TestE2eUserRec6` in `user_record_harnesses_test.go`. Stack part is complete. Ledger open: install across two releases of one harness, a hand-configured harness, an untrusted folder.
+- REC-7: `TestE2eUserRec7` in `user_record_cloud_test.go`. Ledger open: stock VM preparation, the production tunnel, a killed VM, the granted port (M4).
+
+#### 11.3.9 FIND: Search
+
+4 tests: 2 build now, 2 partial. 2 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [FIND-1](#find-1) Find anything, with nothing searched on a server | P0 | build now (written) | sdk Sidecar.GetSearch -> SidecarSearch.Search/SetRemote/SetPolicy/DropCache/GetStatus; Sidecar.GetEvs; ur search, ur agents, ur evs index; MCP search, search_agents, search_status; services evs, gkm (World blocks) | World, sdk fixture | — |
+| [FIND-2](#find-2) "Search more" from the phone | P1 | build now (written) | SidecarSearch.SetRemote/GetIndexers/AcknowledgeIndexer/SetConditions/SetForeground/RunBackgroundSync; Sidecar.GetMail; ur indexer add [--store] / ur indexer ls; services connect, evs, gkm, push | World, sdk fixture | — |
+| [FIND-3](#find-3) Search files with `rg`, and get what ripgrep prints | P1 | partial | Harness bot tool rg, opt-in local-workspace only; grep as GNU grep's command line over the rg engine; sdk Sidecar.NewHarness, SidecarSearch.Search; ur search | World, sdk fixture, ScriptedModel | harness: ripgrep 15.2.0 + GNU grep oracles, corpus repo, EVS read log; rg over EVS refs with index narrowing, read limits, freshness and --ur-untrusted; ur rg and MCP evs_rg; 1 more below |
+| [FIND-4](#find-4) Every change shows in the next search, on every device | P0 | partial | SidecarSearch.Search/GetStatus; index coverage and 'not yet searchable'; MCP evs_write, search; bot tool evs_write; ur git; record erase | World, sdk fixture, ScriptedModel | harness: held companion push, offline device, read log; rg over EVS and ur rg / evs_rg (M13a item 8) |
+
+- FIND-1: `TestE2eUserFind1` in `user_find_test.go`. Written and scheduled (hosted). requireUserFindHosted skips the store variant: add it, plus the agent's MCP search_agents claim step and ur search / ur agents output checks.
+- FIND-2: `TestE2eUserFind2` in `user_find_remote_test.go`. Written and scheduled (hosted, with its own chaos cut). Add the store variant (NAS as store indexer via ur indexer add --store), which requireUserFindHosted skips today.
+- FIND-3: `TestE2eUserFind3` in `user_find_test.go`, to write. Buildable now: the workspace cases (rg and grep flags over a worktree in the agent's workspace vs ripgrep 15.2.0 / GNU grep). The tool is opt-in through HarnessArgs.Tools, not in the default set. Missing: ur rg, MCP evs_rg, rg over EVS refs, search regex mode. Waits also on: search regex mode / ur search --regex.
+- FIND-4: `TestE2eUserFind4` in `user_find_test.go`, to write. Steps 3 and 7 (search freshness: laptop at once, phone 'not yet searchable' then the hit; erasure leaving no hit) can be built now on hosted and store. Every rg step waits. Missing: rg over ur:// refs, ur rg, MCP evs_rg.
+
+#### 11.3.10 MODEL: Models
+
+10 tests: 3 build now, 3 partial, 4 wait on the product. 9 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [MODEL-1](#model-1) Chat on the phone for free, offline | P0 | build now (written) | SidecarModels.Recommended/Pull/Catalog; Sidecar.NewHarness, SetLocalInferenceHost, Disclosures; services api (model mirror), evs | World, sdk fixture | — |
+| [MODEL-2](#model-2) A local model in the terminal | P2 | partial (written) | ur models pull / ur models / ur infer --model; ur harness; gateway serving the local model; sdk NewSidecarRemote, SidecarModels, NewHarness | World, sdk fixture, native `ur` | live leg: no runner yet; owner: a Linux machine with a GPU for the live leg |
+| [MODEL-3](#model-3) A remote model, after an honest warning | P0 | partial (written) | SidecarModels, Sidecar.NewHarness, AckDisclosure, Disclosures, Compute; ur models, ur infer, ur disclosures ack; MCP compute_balance; charge past budget: OverrunNanoUsd | World, sdk fixture, FakeInferenceProvider | step 2's overrun question and provider-only pause; live leg: no runner yet; owner: engy and SayGM test accounts |
+| [MODEL-4](#model-4) A model inside verified hardware | P1 | partial (written) | SidecarModels.SetSettings {tee_only}; ur models set --tee-only, ur models --tee, ur models settings; TEE path: (teep-m12b-device-path, -device-verifiers, -broker-relay, -chutes-adapter, -catalog landed); Disclosures (sdk) | World, sdk fixture, native `ur`, FakeTeeEvidence | live leg: no runner yet; owner: Chutes account past its gate; Partner P deferred … |
+| [MODEL-5](#model-5) Only the models we allow | P1 | build now (written) | SidecarModels.Catalog/SetSettings; ur models, ur models set, ur acl push; MCP acl_check | World, sdk fixture | — |
+| [MODEL-6](#model-6) A CI runner uses a model under the network's say-so | P1 | build now (written) | Sidecar.AckNetworkDisclosure, Disclosures; ur disclosures ack, ur gateway token --harness | World, sdk fixture, native `ur` | — |
+| [MODEL-7](#model-7) Sign in to ChatGPT once, use it everywhere | P0 | waits: product (written) | exists: plan policy line and disclosures; fakes exist: FakePlanIssuer, FakePlanApi | World, sdk fixture | PLAN-M12-03/-04 plan record and renewal (track plan-m12-03); PLAN-M12-05 ChatGPT sign-in, PLAN-M12-07 ending a login (plan-m12-05); PLAN-M12-08/-09 plan models and calls, PLAN-M12-10 plan limit …; 2 more below |
+| [MODEL-8](#model-8) Sign in to Grok, told whose page it is | P1 | waits: product (written) | fakes exist: FakePlanIssuer, FakePlanApi | World, sdk fixture | PLAN-M12-03/-04 (plan-m12-03), PLAN-M12-06 Grok sign-in (plan-m12-05) …; owner: xAI test account and Grok Build's client id … |
+| [MODEL-9](#model-9) Choose where my model calls leave | P0 | waits: product (written) | exists: models.egress choices and policy; ur models set --egress | World, sdk fixture, FakeInferenceProvider, FakePlanApi | PLAN-M12-12 dialer (plan-m12-12) and PLAN-M12-13 named exit; PLAN-M12-16 sdk ModelEgresses/Plans (plan-m12-15); PLAN-M12-19 the recorded exit (plan-m12-18) |
+| [MODEL-10](#model-10) The bench decides, and says how sure | P1 | waits: product | exists: bench scoring, paired rule and fixture runner; exists: signed harness_mode in the policy and per-run mode | the bench's runner in a test mode, scripted models … | AMPLIFIERS-HANDOFF items 1-2, 10 (catalog settings and figures), 13 (packs); owner: the bench's private fixture repository |
+
+- MODEL-1: `TestE2eUserModel1` in `user_model_local_test.go`. Written and scheduled (fake-engine) with its qualification receipt. Keep it green; no product gap found.
+- MODEL-2: `TestE2eUserModel2` in `user_model_terminal_test.go`. Stack leg written and scheduled (fake-engine). Only the GPU live leg is open.
+- MODEL-3: `TestE2eUserModel3` in `user_model_remote_test.go`. Written and scheduled (default) for step 1. The full overrun charge exists now; the ask and pause wait on §44. TestDirectSecondUnansweredOverrunPausesProviderOnly is not in the tree.
+- MODEL-4: `TestE2eUserModel4` in `user_model_tee_test.go`. Written but unqualified: it proves refusals only. Add successful sealed inference on FakeTeeEvidence (BOT-2's installBotHiringTee is a precedent), a qualification receipt and a schedule row. Second provider is now synthetic only.
+- MODEL-5: `TestE2eUserModel5` in `user_model_policy_test.go`. Written and scheduled (default). No product gap found.
+- MODEL-6: `TestE2eUserModel6` in `user_model_runner_test.go`. Written and scheduled (default), qualified as installed V2 (user_model_runner_qualification_test.go).
+- MODEL-7: `TestE2eUserModel7` in `user_model_plans_test.go`. DESIGN-SECOND-PASS entry 26 replaces an Also line: the person's own Leave ends the login; removal by another member stops reads of the shared copy. ur.io's part is M13a. Missing: sdk Sidecar.Plans (no method in sdk), ur plan connect|ls|replace|disconnect (no ur plan command). Waits also on: PLAN-M12-15/-16 ur plan and sdk Plans (plan-m12-15); owner: OpenAI test account for the live leg.
+- MODEL-8: `TestE2eUserModel8` in `user_model_plans_test.go`. Nothing of the Grok login is in code yet; only the plan policy line and its disclosures landed (plan-m12-01). Missing: sdk Plans, ur plan connect, the Grok device-code sign-in.
+- MODEL-9: `TestE2eUserModel9` in `user_model_egress_test.go`. plan-m12-11 landed the settings; nothing yet makes a call leave by the chosen exit. The stub's models-key probe may now pass; it will still skip on the sdk methods. Missing: ModelEgressDialer, sdk ModelEgresses/Plans, exit:&lt;name> and enclave: egress dialing.
+- MODEL-10: `TestE2eUserModel10` in `user_model_test.go`, to write. Code says guided/lean where the design now says strong/weak. Scoring exists only as a library; nothing publishes figures to the catalog. Missing: provider probe and router exclusion, teacher packs/edit formats, catalog 'in our tests' figures.
+
+#### 11.3.11 GATE: The gateway for harnesses people already have
+
+4 tests: 3 partial, 1 wait on the product. 4 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [GATE-1](#gate-1) Codex on any model, on one balance | P0 | partial (written) | ur install codex --gateway; ur gateway status\|grants\|token; GET /v1/ur/balance and the Responses front; sdk Compute | World, sdk fixture, FakeInferenceProvider | live leg: no runner yet |
+| [GATE-2](#gate-2) Claude Code through the gateway | P1 | partial (written) | ur install claude --gateway, ur claude; Messages front and count_tokens; MCP web_search; searchsigner | World, sdk fixture, FakeParallel/FakeBase | live leg: no runner yet |
+| [GATE-3](#gate-3) Many sessions at once, each its own | P1 | partial (written) | ur gateway run\|grants\|token\|config; gateway sessions, joins, kept responses; sdk Compute; Messages front for Claude Code | World, sdk fixture, FakeInferenceProvider | a per-call link from each signed gateway record to its compute charge |
+| [GATE-4](#gate-4) Another harness borrows my plan, once I say so | P1 | waits: product (written) | exists: ur gateway grants, ur install | World, sdk fixture, FakePlanApi | PLAN-M12-17 the gateway's switch (track plan-m12-10); PLAN-M12-03..-09 plan login and calls; PLAN-M12-15/-16 ur plan and sdk Plans |
+
+- GATE-1: `TestE2eUserGate1` in `user_gateway_test.go`. Written and scheduled (recorded); in the smoke set. There is no `ur daemon restart` command: restart the daemon process for the planned-restart case.
+- GATE-2: `TestE2eUserGate2` in `user_gateway_claude_test.go`. Written but unqualified: the 12-05 audit found the Messages front and install missing; both landed since. Rerun, add a qualification receipt and a recorded schedule row.
+- GATE-3: `TestE2eUserGate3` in `user_gateway_paid_sessions_test.go`. Buildable now: session isolation, joins, revoke mid-stream, pasted token, limited-use runs, restarts. Two charges per identical request and the exact ledger reconciliation wait on the record-to-charge link.
+- GATE-4: `TestE2eUserGate4` in `user_gateway_plan_test.go`. Depends on MODEL-7's plan login first. Missing: sdk Plans.SetGateway, ur plan gateway.
+
+#### 11.3.12 PAY: The compute balance and plans
+
+7 tests: 1 build now, 5 partial, 1 wait on the product. 7 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [PAY-1](#pay-1) Buy credit, and see where it went | P0 | partial (written) | SidecarCompute.Balance/Packs/StorePurchase/Checkout/Spend; ur compute status\|buy\|spend\|charges\|statement; MCP compute_spend, compute_balance; bot tool compute_spend … | World, sdk fixture, FakeStores | 2nd pass, entry 23; enclave spend; live leg: no runner yet; owner: Stripe test mode and App Store sandbox accounts |
+| [PAY-2](#pay-2) A code, a refund, and the terms | P1 | partial (written) | SidecarCompute.Redeem/Terms/AcceptTerms; ur compute redeem\|refund\|terms; web search clause | World, sdk fixture, FakeStores | a code paying for enclaves; live leg: no runner yet; owner: Stripe test mode |
+| [PAY-3](#pay-3) Running low, running out, coming back | P1 | partial (written) | SidecarCompute (AutoRenew, Balance), AddEventListener (sdk); ur compute auto-renew\|status; MCP compute_balance; auto-renew and suspension jobs ComputeJobAutoRenew, ComputeJobSuspend registered | World, sdk fixture, FakeEnclaveProvider, FakeStores | enclave stop past grace and restart; entry 23 (before the merge) |
+| [PAY-4](#pay-4) An agent hits its budget | P0 | build now (written) | SidecarCompute.RaiseBudget, GetApprovals; ur compute budget [raise], ur approve; bot tools compute_balance, compute_budget_raise; MCP compute_balance | World, sdk fixture | — |
+| [PAY-5](#pay-5) A week of paying providers | P1 | partial (written) | inference receipts, booker and UTC rollup; sdk NewHarness, Compute | World, sdk fixture, FakeGammaChain | harness: FakeGammaChain; GAMMA treasury; live leg: no runner yet; owner: testnet |
+| [PAY-6](#pay-6) Plans, seats and limits | P1 | partial (written) | sdk GetApprovals (seat approval); api plan, seat and quota routes; services quota, taskworker, tlsedge, dns, evs | World, sdk fixture, FakeStores | live leg: no runner yet; owner: Stripe test mode |
+| [PAY-7](#pay-7) Stop every chain payment at once | P1 | waits: product (written) | exists: ur compute status\|refund, FakeBase, FakeParallel | World, sdk fixture, FakeGammaChain | harness: FakeGammaChain; GAMMA-M12-15/-17 (track gamma-m12-15); GAMMA-M12-16/-18 (gamma-m12-16) |
+
+- PAY-1: `TestE2eUserPay1` in `user_pay_test.go`. Written and scheduled (default) on packs. COMPUTE-PLANS-E2E-HANDOFF.md says to test PAY-1 as entry 23's 'changed now' block reads, not as INTEGRATION.md reads. Also drives: store report routes /subscription/verify-apple-transaction, verify-play-purchase (server api).
+- PAY-2: `TestE2eUserPay2` in `user_pay_test.go`. Codes, refunds and the terms can be built now; the companions already cover pieces. Only the enclave running-time charge against campaign credit waits.
+- PAY-3: `TestE2eUserPay3` in `user_pay_test.go`. Warnings, auto-charge and decline, refusals past zero with local models going on can be built now. Test the entry-23 text (COMPUTE-PLANS-E2E-HANDOFF.md), not INTEGRATION.md's.
+- PAY-4: `TestE2eUserPay4` in `user_compute_payment_test.go`. Written and scheduled (default); 12-14 commit e618a4a00 checks direct overruns against every budget. The CO-103 hold (charged in full past the cap) is assertable now.
+- PAY-5: `TestE2eUserPay5` in `user_pay_providers_test.go`. Scheduled (default) over a test-only recording of the Gamma treasury. Code retired the gamma mint/spend ticks on 12-15 and pays via direct USD/USDC; ask the design owner whether PAY-5 still reads right. Missing: gamma mint/spend, compute_reconcile.
+- PAY-6: `TestE2eUserPay6` in `user_pay_plans_test.go`. Written but not qualified: add a qualification receipt and schedule row. Entry 23's tier tracks (in flight) may change plan names and prices; recheck UI-16's three seats for $10 against them.
+- PAY-7: `TestE2eUserPay7` in `user_pay_test.go`. Enclave and search parts also need the enclave routes and SRCH's payer wired to the stop. Missing: the payment stop, sidecarctl compute chains stop|clear|status.
+
+#### 11.3.13 BOT: The bot and its agents
+
+14 tests: 3 build now, 6 partial, 5 wait on the product. 8 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [BOT-1](#bot-1) Ask the bot to do something with my files | P0 | build now (written) | Sidecar.NewHarness -> SidecarHarness NewAgent/Prompt/Steer/FollowUp/Abort/Close/AddListener/RespondUi; ur harness, ur git; bot tools read/write/edit/ls/find, grep, git, evs_* | World, sdk fixture, ScriptedModel | — |
+| [BOT-2](#bot-2) An agent hires others | P1 | build now (written) | bot tools agent_launch/agent_prompt/agent_wait/agent_stop, models_list, web_fetch; MCP agent_register, agent_send; sdk Agents, AckDisclosure, Compute, NewHarness | World, sdk fixture, ScriptedModel, FakeInferenceProvider, FakeWeb | — |
+| [BOT-3](#bot-3) "What are my agents doing?" | P0 | partial (written) | SidecarAgents List/Send/Broadcast/Graph/Inbox, AddEventListener; ur agents [ls\|send\|broadcast\|inbox\|reply]; MCP agent_*; bot tools agent_*, record_query, record_append, search | World, sdk fixture, native `ur` | the agent in an enclave |
+| [BOT-4](#bot-4) Start at the desk, finish on the train | P0 | build now (written) | SidecarHarness Runs/Continue/ContinuePlan/SetModel/Compact; Sidecar.RemoteHarnesses; ur harness runs\|continue\|show\|export, ur record erase | World, sdk fixture | — |
+| [BOT-5](#bot-5) Drive my desktop's agent from my phone | P1 | partial (written) | SidecarRemoteHarnesses List/Attach/Manage/AddListener; ur harness rpc; GetApprovals | World, sdk fixture, Node page leg | HARN-M14-10 ur.io's remote harnesses on the page leg; ur harness ls (HARN-M14 CLI) |
+| [BOT-6](#bot-6) "Run on opus 5.5 max, fix the flaky test" | P0 | waits: product (written) | exists: ur models set --harness, recorded harness hooks | World, sdk fixture, recorded harnesses | CO-52 attached harnesses; live leg: no runner yet |
+| [BOT-7](#bot-7) A long job on a strong model, which runs itself | P1 | partial (written) | signed harness_mode and the lean loop; bot tools tools_load, context_edit, work_plan, web_fetch; SidecarModels.Catalog, NewHarness, GetApprovals (sdk); ur harness, ur harness show | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42); live leg: no runner yet; owner: one model the harness bench measured weak |
+| [BOT-8](#bot-8) A small model keeps its strong harness, and a new one starts at its class's default | P1 | partial (written) | harness_mode in the signed policy, per-run mode recorded on model_change, plan reminders, meter; SidecarModels Catalog/Recommended, NewHarness, SetLocalInferenceHost (sdk); ur harness, ur models | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42); live leg: no runner yet; owner: one model's harness bench result |
+| [BOT-9](#bot-9) A cheap model's slips, caught before they cost | P1 | waits: product | exists: tool refusal size bound ToolRefusalByteCount 1 KiB, tools_load | World, sdk fixture, ScriptedModel | AMPLIFIERS-HANDOFF items 3-7 (§31.5, §31.6) |
+| [BOT-10](#bot-10) Done means checked | P0 | waits: product | exists: Programs List, ur program show, bot tools edit/write/bash/calendar_add | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | AMPLIFIERS-HANDOFF item 9 (checks, §31.7) and item 11 (retries, fallback, §31.9); enclave step; live leg: no runner yet; owner: one cheap model in an enclave |
+| [BOT-11](#bot-11) A stronger reviewer, paired in one tap | P1 | waits: product | exists: SidecarModels Catalog/Settings/SetSettings (sdk) | World, sdk fixture, ScriptedModel | AMPLIFIERS-HANDOFF item 14 (§31.10); 2nd pass, entry 24; live leg: no runner yet; owner: one cheap model with one strong reviewer |
+| [BOT-12](#bot-12) It remembers what worked | P2 | waits: product | — | World, sdk fixture, ScriptedModel | AMPLIFIERS-HANDOFF item 18 (§31.12) |
+| [BOT-13](#bot-13) Type `ur`, and every key does one thing | P1 | partial | bare ur: a pipe speaks MCP, stdout not a TTY gives ur harness --plain; console pieces: frame, pills, input decoder, guide | World, sdk fixture, ScriptedModel, pty | harness: pseudo-terminal driver; HARNESS-CONSOLE.md harness-console-session (record-backed history across devices) … |
+| [BOT-14](#bot-14) The agent asks when a choice is yours, and says what it understood | P1 | partial | ask_person and the question card; intent fields gating writes, work_plan; ur harness instructions; sdk NewHarness Steer/AddListener, GetApprovals | World, sdk fixture, ScriptedModel | preferences and Settings › Memory; AGENTS.md read by provenance (§33.7); summary keeping the person's words (AMPLIFIERS item 7); enclave relay of a question |
+
+- BOT-1: `TestE2eUserBot1` in `user_bot_files_test.go`. Written and scheduled (hosted); in the smoke set. Store and island variants are not written yet; the qualification reader accepts hosted only.
+- BOT-2: `TestE2eUserBot2` in `user_bot_hiring_test.go`. Written and passed once (157 s, coverage ledger) but not scheduled: add a qualification receipt and a `user stack default` row.
+- BOT-3: `TestE2eUserBot3` in `user_bot_agents_test.go`. Written and scheduled (hosted). Add the store variant and the team broadcast (both buildable); only the enclave agent waits.
+- BOT-4: `TestE2eUserBot4` in `user_bot_context_test.go`. Written and scheduled (hosted). Store and island variants remain: the qualification reader accepts hosted only.
+- BOT-5: `TestE2eUserBot5` in `user_bot_remote_harness_test.go`. The phone attach, steer, approval relay and second-member refusal can be qualified now. The page step waits: the js build has no RemoteHarnesses, and the Ready78 audit used a Go stand-in. Missing: ur harness ls; RemoteHarnesses on the page Worker (js).
+- BOT-6: `TestE2eUserBot6` in `user_bot_harness_test.go`. The scheduled TestE2eUserBot6 checks a recorded external session read from the phone, not the CO-52 run from another device. Keep it and add the entry's steps when HARN-M11-18..21 land. Missing: sdk HarnessRuns (Offers, Start, List, Steer, Stop, Answer), ur run [ls|show|steer|stop|answer], MCP and bot harness_models / harness_run* tools.
+- BOT-7: `TestE2eUserBot7` in `user_bot_lean_test.go`. Buildable now: short prompt, tools_load, context_edit, meter, budget-ended run, mechanical summary, tainted fetch approval. The stub's catalog probe reads 'mode'; the field is harness_mode, code says lean. Missing: the `ur` bot tool and ur find.
+- BOT-8: `TestE2eUserBot8` in `user_bot_mode_policy_test.go`. Steps 1-2 and the policy switch to lean are buildable. The stub's probe signs a 'mode' member, which the store refuses; sign harness_mode instead.
+- BOT-9: `TestE2eUserBot9` in `user_bot_test.go`, to write. Entry 24 (second pass) renames §31.10's reviewer to mentor; BOT-9's text takes that at its fold. Missing: result_read, loop note/reset/`loop` stop, cut-response continuation, two-stage compaction (no code for any).
+- BOT-10: `TestE2eUserBot10` in `user_bot_test.go`, to write. P0 with nothing of its own built yet. Missing: outcome checks and `check` on agent_end, check_failed, verify-then-retry and Fallback (no code).
+- BOT-11: `TestE2eUserBot11` in `user_bot_test.go`, to write. Write it against the mentor names once entry 24 folds. Missing: reviewer_ask (to be mentor_ask), HarnessAgentSpec Reviewer, harness.default_reviewer, ur harness reviewer.
+- BOT-12: `TestE2eUserBot12` in `user_bot_test.go`, to write. P2 at M14. Missing: memory entries in the vault, Settings › Memory, memory_note (no code).
+- BOT-13: `TestE2eUserBot13` in `user_bot_test.go`, to write. Only two Also cases are buildable now: ur on a pipe speaks MCP, and ur --plain gives the line renderer. Every keyed step needs the console wired into the released ur. Missing: production console wiring (cli.harnessConsole is set only in tests, so bare ur on a TTY prints help).
+- BOT-14: `TestE2eUserBot14` in `user_bot_test.go`, to write. Steps 1, 2 and 5 (understood-goal plan before writes, ask_person with a recommended answer, unattended 'Decided for you') and the instructions part of step 3 are buildable now. Missing: memory_note and 'Remembered' preferences, AGENTS.md by provenance, /plan.
+
+#### 11.3.14 ENC: Enclaves and machines in my own cloud
+
+7 tests: 6 partial, 1 wait on the product. 6 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [ENC-1](#enc-1) A private machine for my agents, from create to delete | P0 | partial (written) | approved kind-19 create through Sidecar.Authorize (sidecar approval path) over computeservice.NewReferenceProvider; device verification: EnclaveClient, EnclaveVerifier; sdk Sidecar.OpenSsh; GetApprovals, AckDisclosure | World, sdk fixture, FakeTeeEvidence, FakeEnclaveProvider | ENC-M14-04 orchestrator (enc-m14-04); ENC-M14-05 routes, -06 charges, -08 device provisioning, -24 stop/start/remove; ENC-M14-27 ur enclave, -28 sdk Enclaves, -29 enclave tools; 3 more below |
+| [ENC-2](#enc-2) "Have the agent in build1 run the tests and tell me" | P1 | partial (written) | SidecarRemoteHarnesses.Manage; bot tools agent_launch/prompt/wait/stop, bash with timeout_s; ur agents; MCP agent_send, agent_list | World, sdk fixture | SSH-M14-07 ssh_exec; HARN-M14-04 harness_list; a person-made build1 enclave |
+| [ENC-3](#enc-3) My enclave reads my mail, and its builders don't | P1 | partial (written) | mail reads and run taint; SidecarHarness.Continue; ur harness continue; SidecarCalendar, SidecarConnections, Agents, GetApprovals (sdk) | World, sdk fixture, FakeEnclaveProvider, FakeCalendarServer | ENC-M14-27 ur enclave held/release, -28 sdk Enclaves; HARN-M14-04 harness_continue, HARN-M14-06 the private mark and hold |
+| [ENC-4](#enc-4) Mail and search that never sleep | P1 | partial (written) | SidecarStorage.SetStoreIndexer, GetMail, GetSearch, AckDisclosure (sdk); own-cloud indexer: SidecarCloudSetup | World, sdk fixture, FakeTeeEvidence, FakeEnclaveProvider | ENC-M14-25/-26 the indexer enclave, -27 CLI, -28 sdk; entry 23 (before the merge) replaces the indexer's 7-day reserve with a month …; live leg: no runner yet; owner: an enclave provider account |
+| [ENC-5](#enc-5) An indexer in my own cloud | P0 | partial (written) | SidecarCloudSetup Clouds/SignIn/SignInTo/Plan/Create/Status/Start/Stop/Resize/Delete; Storage.SetStoreIndexer, GetApprovals; no GetDevices accessor in sdk | World, sdk fixture, cloud fakes | live leg: no runner yet; owner: GCP and AWS test accounts ($50 each) |
+| [ENC-6](#enc-6) A confidential machine in my own cloud | P1 | partial (written) | SidecarCloudSetup, Storage.Migrations, GetApprovals; cloud attestation (cloud-attest landed) | World, sdk fixture, cloud fakes | cloud-fake-tee-fs145 (lane 47); sdk Enclaves (ENC-M14-28); live leg: no runner yet; owner: GCP TDX and SEV-SNP, AWS SEV-SNP accounts |
+| [ENC-7](#enc-7) Several tries at once, the passing one kept | P1 | waits: product | exists: bash in the enclave profile, edit | World, sdk fixture, ScriptedModel | AMPLIFIERS-HANDOFF item 15 (§31.11) and item 9 (checks); enclave surfaces ENC-M14-27/-28; reviewer ties |
+
+- ENC-1: `TestE2eUserEnc1` in `user_enclave_lifecycle_test.go`. Scheduled (fake-provider), but it drives the provider and approvals below the person's surfaces. Rewrite the create, SSH, egress and removal steps through sdk/CLI/MCP as they land. Missing: sdk Enclaves methods, ur enclave create|ls|ssh|attach|egress|stop|keeper|rm (only ur enclave boot), MCP/bot enclave_*, POST /v1/enclaves routes, ur ssh. Waits also on: SSH-M14-02..-06 SSH server, ur ssh, ur ssh config; live leg: no runner yet; owner: reference provider, Hippius, Cathedral and Lium accounts after ….
+- ENC-2: `TestE2eUserEnc2` in `user_enclave_report_test.go`. The report back to every device, one-approval crossing, forged-prompt taint and the bash timeout_s hold are buildable now; the 12-05 native lifecycle fix is in. Missing: ssh_exec, harness_list bot tools; ur harness ls.
+- ENC-3: `TestE2eUserEnc3` in `user_enclave_household_mail_test.go`. Passed once (143 s) for the mail-reading half; the ledger says managed enclave execution and confinement stay open. Missing: ur enclave held|release, harness_continue bot tool, sdk Enclaves.
+- ENC-4: `TestE2eUserEnc4` in `user_enclave_mail_test.go`. Passed a 12-05 replay (42.57 s) on the grant and revoke. Qualify that half now; the in-own-cloud form (M8) can run on CloudSetup. Missing: ur enclave create --role indexer, ur mail indexer grant, sdk Enclaves.Create/GrantMailbox.
+- ENC-5: `TestE2eUserEnc5` in `user_enclave_test.go`. Stack leg buildable and written; add the qualification receipt and schedule row. There is no CloudSetup Share by design (QD-1670): the laptop signs in itself instead of being given a key.
+- ENC-6: `TestE2eUserEnc6` in `user_enclave_confidential_test.go`. The 12-05 companion needs the sidecar_enc6_companion tag and is not the stock journey.
+- ENC-7: `TestE2eUserEnc7` in `user_enclave_test.go`, to write. Parallel attempts are §31.11 alone; nothing for it exists in harness_launch.go yet. Missing: parallel attempts in workspace copies, the check picking, reviewer ties, the card's switch (no code).
+
+#### 11.3.15 TOOL: What agents can reach
+
+4 tests: 4 partial. 4 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [TOOL-1](#tool-1) Search the web privately, pay per search | P0 | partial (written) | SidecarCompute.Terms/AcceptTerms; ur web-search, ur compute terms accept, ur disclosures ack; MCP web_search; bot web_search; web search clause; searchsigner | World, sdk fixture, FakeParallel/FakeBase | live leg: no runner yet; owner: Parallel's keyless gateway access |
+| [TOOL-2](#tool-2) Read a page, safely | P1 | partial (written) | ur fetch &lt;url> [--json]; bot tool web_fetch; AutoApprovals, GetApprovals, NewHarness (sdk) | World, sdk fixture, native `ur`, FakeWeb | live leg: no runner yet |
+| [TOOL-3](#tool-3) Summarize my mail and put the meetings in my calendar | P0 | partial (written) | SidecarCalendar Links/SetLink/Reconcile, GetMail, AutoApprovals; ur calendar link set, ur calendar, ur calendar reconcile, ur approve --events; MCP calendar_*, mail_list, mail_read; bot tools calendar_*, mail_* | World, sdk fixture, ScriptedModel, FakeCalendarServer | live leg: no runner yet; owner: Fastmail, iCloud and Google calendar test accounts |
+| [TOOL-4](#tool-4) Connect an account once, use it everywhere | P1 | partial (written) | SidecarConnections Connect/List/Disconnect/Answer/UseHere, SetConnectHost; ur connect, ur connections ls\|show, ur disconnect; MCP connections_list, service_call; bot connection_request, service_call | World, sdk fixture, FakeOauthIssuer | use from the enclave (M14); live leg: no runner yet; owner: Google and Microsoft test tenants, a Keycloak issuer |
+
+- TOOL-1: `TestE2eUserTool1` in `user_tool_test.go`. The stub skips only on Terms/AcceptTerms and the clause, which now exist; it would hit its t.Fatal. Replace it with the journey.
+- TOOL-2: `TestE2eUserTool2` in `user_tool_fetch_test.go`. The 12-05 audit found ur fetch missing; it landed since. MCP has no web_fetch by design (Q-FETCH-5). Swap the test-local fetch adapter for the stock path and qualify.
+- TOOL-3: `TestE2eUserTool3` in `user_calendar_test.go`. Written (CalDAV and Google fixtures); add a qualification receipt and schedule row.
+- TOOL-4: `TestE2eUserTool4` in `user_tool_test.go`. conn-m13-10 (12-15) landed the CLI, daemon, MCP and sdk routes the Ready78 audit lacked. Qualify the stack leg now.
+
+#### 11.3.16 SAFE: Approvals and warnings
+
+4 tests: 1 build now, 1 partial, 2 wait on the product. 3 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [SAFE-1](#safe-1) The classifier approves the ordinary, and asks about the rest | P0 | build now (written) | SidecarAutoApprovals Settings/SetSettings/History, SetSafetyClassifierHost; ur approvals mode, ur approvals --auto [--since], ur approve; classifier and limits 10/run, 50/day; MCP service_call, calendar_add … | World, sdk fixture, FakeOauthIssuer, FakeCalendarServer, FakeWeb | — |
+| [SAFE-2](#safe-2) Told once, plainly, before anything leaves | P1 | partial (written) | Sidecar.Disclosures, AckDisclosure, AckNetworkDisclosure, OpenDisclosure; ur disclosures [ack]; MCP web_search | World, sdk fixture, Node page leg | MCP harness_run (HARN-M11-19, CO-52) |
+| [SAFE-3](#safe-3) A stolen old-style key opens nothing | P0 | waits: product (written) | exists: D821 seams and verifiers (sig-* tracks verified), GetApprovals, GetDirectory, GetEvs (sdk), ur login, ur approve, ur admin delegations (cli) | World, sdk fixture | sig-old-out, sig-tickets, sig-fs150 (lane 25) |
+| [SAFE-4](#safe-4) A target copied from a mail asks, and a reader's answer doesn't taint | P0 | waits: product | exists: agent_launch, agent_prompt, agent_wait, service_call, web_fetch, calendar_add, ur approve | World, sdk fixture, ScriptedModel | AMPLIFIERS-HANDOFF items 19-20 (§31.13, §27.7); build1 enclave |
+
+- SAFE-1: `TestE2eUserSafe1` in `user_safe_automatic_approval_test.go`. The stub skips on AutoApprovals.Digest, which does not exist: the digest is AutoApprovals().History and ur approvals --auto. Replace the stub with the journey. Also drives: bot web_fetch, calendar_add, service_call, agent_send.
+- SAFE-2: `TestE2eUserSafe2` in `user_safe_disclosure_first_use_test.go`. The stub's Connections.Connect probe is now satisfied, so it would hit its t.Fatal. Companions user_safe_disclosure_*_test.go exist; build every surface but harness_run now. Missing: MCP harness_run.
+- SAFE-3: `TestE2eUserSafe3` in `user_safe_signatures_test.go`. Owner allowed two named P-256 exceptions on 12-16 (D-ENC-21 cloud-stack device key, §15.8 outside-site passkeys): the forger's P-256 halves must not count those as old-style failures. Missing: on sidecar: Ed25519-only statements withdrawn (sig-old-out), MAC-admitted tickets (sig-tickets), the forger and FS-150 (sig-fs150).
+- SAFE-4: `TestE2eUserSafe4` in `user_safe_test.go`, to write. P0 with nothing of its own built. Missing: untrusted_target for kinds 24-26, readers with answer_schema (no code).
+
+#### 11.3.17 PROG: Programs
+
+3 tests: 2 build now, 1 partial. 3 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [PROG-1](#prog-1) Share what my agents did as something others can run | P1 | build now (written) | SidecarPrograms Export/ReviewExport/Share/ReviewShare/Import/ReviewImport/Trust/Unshare/List; ur program export\|share\|import\|trust\|ls\|unshare; share serving from a desktop through tlsedge | World, sdk fixture | — |
+| [PROG-2](#prog-2) A digest every morning | P1 | partial (written) | standing approvals, kind 29; Programs, GetApprovals, GetMail, NewHarness (sdk); bot mail_list, mail_read | World, sdk fixture, ScriptedModel | PROG-M13-11's scheduler rest and PROG-M13-13 scheduled start …; ur program schedule\|unschedule (PROG-M13-04 table) |
+| [PROG-3](#prog-3) How far along is it, and is it working? | P1 | build now (written) | bot tools work_plan, work_items; work_update events; SidecarPrograms List/Show/Items/Status/Subscribe, AddEventListener, GetApprovals; ur program ls, ur program show --items | World, sdk fixture, ScriptedModel | — |
+
+- PROG-1: `TestE2eUserProg1` in `user_program_test.go`. Written; a 12-05 stock nightly timed out waiting for Dana's approval listener, a focused run then passed. Fix the wait, add a qualification receipt and schedule row.
+- PROG-2: `TestE2eUserProg2` in `user_program_digest_test.go`. Scheduled (default) over a test-local occurrence fixture, not the product scheduler. Replace that fixture once the scheduler lands. Missing: ProgramScheduler's run start, ProgramScheduledStart, ur program schedule|unschedule.
+- PROG-3: `TestE2eUserProg3` in `user_program_progress_test.go`. The stub's prerequisites (work_plan, work_items, work_update, Programs sdk) landed with program-progress-*. The desktop menu is a GUI outside Go; assert the sdk view under it.
+
+#### 11.3.18 HELP: Support
+
+1 tests: 1 partial. 1 already has a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [HELP-1](#help-1) A person and their agents talk to support | P1 | partial (written) | sdk Sidecar.Support, AckDisclosure, GetApprovals, AddEventListener; ur support, send, show, watch, logs, export, delete, settings, set, report; MCP support_send, support_list, support_read; bot tools of the same names … | World, sdk fixture, FakeSupport | live leg: no runner yet; shared FakeSupport stand-in (10.2, to build) if other tests need it |
+
+- HELP-1: `TestE2eUserHelp1` in `user_help_test.go`. SDK and MCP flows exist. Still to add on stack: the ur support CLI, push wake of the phone, re-acceptance after a provider change, agents turned off, an enclave's agent (FakeEnclaveProvider exists). Entry 28 changes HELP-1 at its fold. Also drives: SupportClient; push topic support.
+
+#### 11.3.19 SITE: ur.io and the browser
+
+7 tests: 1 build now, 6 partial. 6 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [SITE-1](#site-1) Sign in at ur.io and get started | P0 | partial (written) | written, not scheduled (no qualification receipt): TestE2eUserSite1 and :46 PageClient (signed Wasm on Node), SignedInstaller and :45 ReleaseVerification, InstalledLogin, LegacyRedirects … | native `ur`, Node page leg | product gap, no track; TestE2eUserSite1ReleaseVerification is a stub; qualification receipt and a scheduled-tests.txt row |
+| [SITE-2](#site-2) A private model in the browser | P1 | partial (written) | Node cases in; fixture engine and page assets (engine-worker.js, page-worker.js, frame.js, outer.js); page main's Harness and (the sidecar_page leg) | Node page leg, Chromium | the browser engine Worker, ur-models bucket and chunked in-browser download; headless variant |
+| [SITE-3](#site-3) ur.io does everything the app does | P1 | partial (written) | written, not scheduled: TestE2eUserSite3, which runs computetest's TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop … | Node page leg | steering the desktop from the page; qualification receipt and a scheduled-tests.txt row |
+| [SITE-4](#site-4) The extension fills what the vault holds | P1 | partial (written) | written, not scheduled: TestE2eUserSite4 (data slice on T2) and TestE2eUserSite4 (native framing, daemon, revocation; tag sidecar_testhooks); ur native-host … | server half runs on sidecartest.NewNet + mailworld.NewM8World … | vault fill, codes, passkeys and burner-on-form over the native host; URnetwork's extension ids are empty until a release supplies them …; move the server half onto NewWorld and add a qualification receipt |
+| [SITE-5](#site-5) The team, read in a browser | P1 | build now (written) | written, not scheduled: TestE2eUserSite5 (tag sidecar_page_console; real NewWorld team on evs and gkm); page Worker ops directory_view, record_view, config_view, drop_states, sign_out … | World, sdk fixture, Node page leg | — |
+| [SITE-6](#site-6) A throwaway address on ur.io | P2 | partial (written) | written, not scheduled: TestE2eUserSite6 (tag sidecar_page_console); quick_burner op: enroll, admission by a consented device's EvsShare, reap 30-36 min after last poll, list/read_view, search in memory; sdk GetMail, GetSearch … | Node page leg | Community case (M13a); move to NewWorld (real evs, gkm, mxedge) under Node; qualification receipt |
+| [SITE-7](#site-7) The CLI page says what you get, its number projected until measured | P2 | partial | no Go test yet; ur.io/cli preview: served only by the dev-only cli-local-preview route; claim ledger and cli-claim-ledger.json (empty); docs guides cli-guides.js, CliTopicGuide.astro … | World, Chromium | 'Zero waits', 'No work left behind', 'Secrets stay secret'; the projected N× tag from the release's signed projections; install box 'ur setup'; public /cli release |
+
+- SITE-1: `TestE2eUserSite1` in `user_site_onboarding_test.go`. Not yet asserted: the UI-43 landing hero, no third-party script in key-origin frames' headers, the phone's app-or-store redirect. Release keys are empty until the key ceremony, so verify needs both key files named. Also drives: page Worker ops enroll, sign_out, admission_status; page main; key origin assets; ur login; ur release verify; signer; api POST /auth/code-login and /network/auth-client; legacy redirects.
+- SITE-2: `TestE2eUserSite2` in `user_site_test.go`. Cases run on fixture assets until the product engine ships (file comment). Once INFER-M13-01/02 land, point the page cases at the page main under Node against the world's api, not PageWorld's fakes.
+- SITE-3: `TestE2eUserSite3` in `user_site_test.go`. M13a steps (chat, approve on page, continue on phone, page closed, admission revoked) can be built on the page main now. Root tests don't compile on the sidecar_page leg (QD-1499); page tests run in Node via sdk's test harness. Also drives: page host ops harness_agent, harness_agents, harness_prompt, harness_respond_ui, harness_close, harness_continue; page approvals approvals_pending, approval_decide; sdk Calendar, RemoteHarnesses; FakeCalendarServer.
+- SITE-4: `TestE2eUserSite4` in `user_site_extension_test.go`. Daemon-away, revocation and framing are covered. The file notes that passkey UI and browser fill transport have no shipped seam. Also drives: daemon mail.vault.passkey.create/assert, not relayed by the native host; sdk NewSidecarRemote, GetMail; ur daemon.
+- SITE-5: `TestE2eUserSite5` in `user_site_console_test.go`. Unscheduled: no qualification receipt. Asserts the pre-M13a refusal; CACL-M13-02 landed, so add the M13a page approval, the other-origin, blocked-storage and two-network cases, and run it under Node with SITE-1's driver. Also drives: approvals_pending, approval_decide, browser_admission_*; page member device; page approval channel (CACL-M13-02 landed); api, auth, evs, gkm, lb from NewWorld.
+- SITE-6: `TestE2eUserSite6` in `user_site_burner_test.go`. The hosted case can be built on the stack now. The page reads only after the browser's X25519MLKEM768 TLS group gate (tls_group.go), so the Node driver must report that group. Also drives: MailClient.CreateBurner.
+- SITE-7: `TestE2eUserSite7` in `user_site_cli_test.go`, to write. The page has six points, not nine. cli-claims.js gives 'Fewer deviations' a figure, though SITE-7 says it carries none. Testable now: headline, Instant results, Full audit trail, Works with groups, 'API plans only', doc links. Also drives: existing Node checks cli-preview.test.mjs (JS, not the Go test).
+
+#### 11.3.20 LIFE: The long run: abuse, law, limits and disasters
+
+7 tests: 7 build now. 7 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [LIFE-1](#life-1) A reported page is taken down, reviewed and appealed | P1 | build now (written) | api POST /abuse/report, GET /abuse/cases, POST /abuse/appeal, GET /abuse/status, POST /abuse/action; (registrar notices to the rota); sdk GetApprovals, AddEventListener; tlsedge kill across two edges | World, sdk fixture | — |
+| [LIFE-2](#life-2) Abuse of mail is traced to a network and never to its contents | P2 | build now (written) | mxedge report intake; smtpedge; mail report seal; sdk GetMail, AddEventListener | World, sdk fixture, MX world | — |
+| [LIFE-3](#life-3) A legal request yields only what servers hold | P1 | build now (written) | written (hosted): TestE2eUserLife3, scheduled 'user stack hosted'; (NewAbuseHoldStore), abuse_hold_copy_*; sidecarctl abuse production; sdk GetEvs.Drops | World, sdk fixture | — |
+| [LIFE-4](#life-4) Leaving for good | P1 | build now (written) | written (hosted): TestE2eUserLife4 (scheduled 'user stack hosted'); api POST /auth/network-delete; sdk Storage.Export, Compute, GetApprovals; connections ended on leave and; FakeStores; FakeEnclaveProvider | World, sdk fixture | — |
+| [LIFE-5](#life-5) A data center is lost | P1 | build now (written) | sidecarctl sidecar restore; ur evs repair, ur evs retry, ur status; sdk GetEvs | World, sdk fixture | — |
+| [LIFE-6](#life-6) Updating the servers and the apps, one by one | P0 | build now (written) | stock replay with testdata/life6-stock/workspaces.tsv; sdk CheckClock, AddEventListener; ur status | World, sdk fixture | — |
+| [LIFE-7](#life-7) Asleep phones hear about what matters | P1 | build now (written) | sdk SetPushToken, GetSearch.RunBackgroundSync, AddEventListener, GetApprovals; topic classes incl. mail, support, team; server push tokens; FakeWakeVendor | World, sdk fixture | — |
+
+- LIFE-1: `TestE2eUserLife1` in `user_life_report_test.go`. Covers report, trusted flagger, kill at both edges, review, appeal, lift and the unknown-name answer. Still to add: a report from the role mailbox, a repeat offence, and a registrar's notice paging the rota. Product exists for all three.
+- LIFE-2: `TestE2eUserLife2` in `user_life_mail_report_test.go`. Covers two senders on one address, halt, suspension, correction, duplicate delivery, seal and appeal. Still to add: a forged report, a burner of the network reported, and a report with no token leaving no case.
+- LIFE-3: `TestE2eUserLife3` in `user_life_legal_test.go`. Hosted path written: hold, disclosure, removal under the hold, deletion at expiry. To add: the store (Community) variant and its scheduled row, the emergency request out of hours, and the prospective-collection refusal.
+- LIFE-4: `TestE2eUserLife4` in `user_life_close_signed_test.go`. Hosted path written. To add: the store variant and its row; ending publishes, listeners, addresses, certificates, schedules, connections (M13b) and enclaves (M14) in order; the card refund; the co-Owner stop.
+- LIFE-5: `TestE2eUserLife5` in `user_life_recovery_test.go`. Only the repo-reseed slice exists. Still to add: databases restored from yesterday, Redis wiped, metadata cluster lost, segment cluster out, Community and grace networks, ledger and quota equality, late fork, unmirrored record repo named by ur status, deleted network.
+- LIFE-6: `TestE2eUserLife6` in `user_life_git_rollout_test.go`. Covers the git helper and EVS process and format. To add: other blocks restarting under mail, publish and calls; new client on old server; turn-on racing an old device. Stock builds pin Go 1.27.4; the run uses 1.27.5.
+- LIFE-7: `TestE2eUserLife7` in `user_life_wake_test.go`. Covers approval and store wakes, a missed FCM wake, retired phones, and the cap. Still to add: wakes for mail, a directory request, a support reply and a recovery; a force-quit; two networks at once; a wrong phone clock.
+
+#### 11.3.21 DAY: Days in the life: several capabilities in one story
+
+4 tests: 4 build now. 4 already have a test function in `server/sidecare2e`.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [DAY-1](#day-1) A solo developer's day | P1 | build now (written) | the installed ur (UR_DAY1_CLI), stock git, gateway with Codex, publish, mail, programs, credit | World, sdk fixture, native `ur` | — |
+| [DAY-2](#day-2) A small team's week | P2 | build now (written) | FakeEnclaveProvider for the M14 enclave | World, sdk fixture | — |
+| [DAY-3](#day-3) A privacy-minded person's month | P2 | build now (written) | — | World, sdk fixture, ScriptedModel | — |
+| [DAY-4](#day-4) The bad day | P1 | build now (written) | fault plans; FakeEnclaveProvider | World, sdk fixture | — |
+
+- DAY-1: `TestE2eUserDay1` in `user_day_solo_test.go`. Written and scheduled. Check it against the entry's whole day (laptop dies at lunch, phone shows spend) before calling it complete; extend only where a step is missing.
+- DAY-2: `TestE2eUserDay2` in `user_day_team_test.go`. Covers SSO join, agents' handoffs, the partner demo, Ed leaving, the audit and the directory outage. Still to add: the team's enclave (M14), and two admins disagreeing on a rule.
+- DAY-3: `TestE2eUserDay3` in `user_day_privacy_test.go`. Written and scheduled: burners, local mail review, NAS away, file share, recovery from the words. The local model is ScriptedModel through a test router, not MODEL-1's app engine; check the free plan's limits case.
+- DAY-4: `TestE2eUserDay4` in `user_day_bad_test.go`. Twenty participants, restarts, cuts, clock drift, quotas, an empty balance and provider failure exist. Still to add for M14: enclaves, and revoking devices mid-run across every capability for an hour of world clock.
+
+#### 11.3.22 PAR: Parallel by default: no bottlenecks, no blockers
+
+17 tests: 17 wait on the product. None has a test function yet. Every one waits on second-pass entry 1 (§34), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [PAR-1](#par-1) An approval waits, and the work goes on | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk GetApprovals; ur harness; bot tools evs_read, evs_write, evs_list; bot tool compute_budget_raise; bot tool web_fetch | World, sdk fixture, ScriptedModel | §34.6 parked calls with the effect check (D-PAR-2); §34.5 wait helper (HarnessWait, Harness.Wait) and Appendix K's register in code; bot tool harness_run |
+| [PAR-2](#par-2) A question doesn't stop the run | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; Steer; sdk GetApprovals; sdk Models; ur models / ur models set; ur harness; bot tool ask_person; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §34.7 asking and going on, with withdrawal (D-PAR-3); the bench's per-model ask setting (§34.12, step 3) |
+| [PAR-3](#par-3) Calls run at once unless they touch the same thing | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools evs_read, evs_write, evs_list; bot tools read, write, edit; bot tool bash; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | §34.6 keyed calls (D-PAR-4) |
+| [PAR-4](#par-4) A read starts before the answer ends | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §34.6 early start of reads on complete arguments |
+| [PAR-5](#par-5) A slow command becomes a job | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools read, write, edit; bot tools evs_read, evs_write, evs_list; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | §34.6 jobs (D-PAR-5) |
+| [PAR-6](#par-6) Children's answers arrive on their own | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Agents; ur agents; Agents.Graph; sdk GetApprovals; bot tools agent_launch, agent_wait; bot tools work_plan, work_items, agent_send, agent_inbox … | World, sdk fixture, ScriptedModel | §34.8 children's answers as messages, siblings told, agent_wait's new form … |
+| [PAR-7](#par-7) Each writer works on its own branch, and the merge is checked | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; ur git; bot tools agent_launch, agent_wait; bot tools read, write, edit; bot tool git | World, sdk fixture, ScriptedModel | §34.8 writer children on own branches with the merged check (on M13a's merge) |
+| [PAR-8](#par-8) A plan runs as a graph | P1 | waits: product | sdk Programs; ur program ls/show; sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools agent_launch, agent_wait | World, sdk fixture, ScriptedModel | §34.8 plans and programs as graphs (D-PAR-7) |
+| [PAR-9](#par-9) A busy provider gives way, but only to one I named | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Models; ur models / ur models set; core model egress choices; ur harness; FakeInferenceProvider | World, sdk fixture, FakeInferenceProvider | §34.9 alternates, failover and hedging (D-PAR-8) |
+| [PAR-10](#par-10) The summary is ready before it's needed | P2 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools read, write, edit; bot tool context_edit | World, sdk fixture, ScriptedModel | §34.10 compaction prepared ahead (D-PAR-9) |
+| [PAR-11](#par-11) A slow store never stalls a turn | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; Runs; sdk GetEvs; ur harness; ur harness show | World, sdk fixture, ScriptedModel | §34.10 the record off the run's path, queued durably on the device (D-PAR-10) |
+| [PAR-12](#par-12) The person is never blocked | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; Steer, FollowUp, Abort, RespondUi, Runs; ur (console) and ur harness; recorded harness NewFakeHarness | World, sdk fixture, ScriptedModel, recorded harnesses, pty | §34.11 sender's choice for a busy attached session, Auto and new sessions; sdk HarnessRuns (Start, List, Stop), ur run and bot tool harness_run |
+| [PAR-13](#par-13) Every wait is seen, named and timed | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Programs; ur program ls/show; sdk GetApprovals; ur harness; bot tool ask_person; bot tools agent_launch, agent_wait; bot tools evs_read, evs_write, evs_list | World, sdk fixture, ScriptedModel | §34.12 wait events, meter figures, run card and busy dot; §34.5 wait helper (HarnessWait, Harness.Wait) and Appendix K's register in code |
+| [PAR-14](#par-14) Every wait is in the register | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; DESIGN-COMPUTE.md Appendix K (the register's rows) | World, sdk fixture, ScriptedModel | §34.5 wait helper (HarnessWait, Harness.Wait) and Appendix K's register in code; vet analyzer flagging waits outside Harness.Wait |
+| [PAR-15](#par-15) Web search down, and the run goes on | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools web_search, rg, evs_read, service_call, calendar_list, git; FakeParallel, FakeOauthIssuer, FakeCalendarServer | World, sdk fixture, ScriptedModel | §34.13 degrade, don't stop (D-PAR-14), bundled tools; bot tool ssh_exec |
+| [PAR-16](#par-16) The bench measures time and waits, and sets them per model | P1 | waits: product | sdk Models; ur models / ur models set; the bench's runner; ScriptedModel: exists | the bench's runner: : exists; scripted models and fake providers exist | bench's wall time, critical path, waits by cause … |
+| [PAR-17](#par-17) The reviewer works beside the agent, and the checks run at once | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Models; ur models / ur models set; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §34.10 the reviewer beside each step and checks at once (D-PAR-10, Q-PAR-7) …; ur harness reviewer |
+
+- PAR-1: `TestE2eUserPar1` in `user_par_test.go`, to write. Today an O tool's call waits on approval_pending (§34.3). Budget raises join at M12a, the classifier and schedules at M13a.
+- PAR-2: `TestE2eUserPar2` in `user_par_test.go`, to write. ask_person today waits as on an approval in an attended run (§33.5).
+- PAR-3: `TestE2eUserPar3` in `user_par_test.go`, to write. Today tools run in parallel by default, ordered by tool mode and a mutation queue (§7.4). The test must show keyed ordering, which isn't built.
+- PAR-4: `TestE2eUserPar4` in `user_par_test.go`, to write. Today a call starts only once its response has ended (§34.3).
+- PAR-5: `TestE2eUserPar5` in `user_par_test.go`, to write. bash today stops at timeout_s (harness-bash-timeout landed). Providers' enclaves join at M14.
+- PAR-6: `TestE2eUserPar6` in `user_par_test.go`, to write. agent_wait blocks the parent today (harness_launch.go). Alternates join at M12b and readers at M14. Also drives: bot tool ask_person; FakeInferenceProvider.
+- PAR-7: `TestE2eUserPar7` in `user_par_test.go`, to write. Needs a git-mode EVS repo; STORE-1's helpers clone one.
+- PAR-8: `TestE2eUserPar8` in `user_par_test.go`, to write. work_plan today is a flat list of steps (UI-27).
+- PAR-9: `TestE2eUserPar9` in `user_par_test.go`, to write. The sdk has no ModelEgresses accessor; the egress choices are the core's (models_egress.go) and ur models set's.
+- PAR-10: `TestE2eUserPar10` in `user_par_test.go`, to write. Today compaction runs in the run's path at the trigger (§7.4, §31.6). The working budget's trigger joins at M12a.
+- PAR-11: `TestE2eUserPar11` in `user_par_test.go`, to write. On Community a run already goes on while the holder is away (§7.7, IC-19); the hosted store still sits in front of the turn.
+- PAR-12: `TestE2eUserPar12` in `user_par_test.go`, to write. Today a run sent to a busy session queues, at most 8 (Q-HARN-18).
+- PAR-13: `TestE2eUserPar13` in `user_par_test.go`, to write. Each wait joins from its own section's milestone.
+- PAR-14: `TestE2eUserPar14` in `user_par_test.go`, to write. A static check plus a scripted run. Entry 10 changed its first hold: it skips Appendix K's outside rows. Put the analyzer in check/ beside the support log's.
+- PAR-15: `TestE2eUserPar15` in `user_par_test.go`, to write. Enclaves join at M14.
+- PAR-16: `TestE2eUserPar16` in `user_par_test.go`, to write. Settings reach the catalog from M12a.
+- PAR-17: `TestE2eUserPar17` in `user_par_test.go`, to write. Entry 14 changed PAR-17 (step reviews by bench setting). Entry 24 renames the paired reviewer 'mentor' at its fold.
+
+#### 11.3.23 DUE: Deadlines, the critical first pass and every host's resources
+
+30 tests: 30 wait on the product. None has a test function yet. Every one waits on second-pass entry 3 (§35), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [DUE-1](#due-1) "Fix the login bug in 20 minutes" | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.5 deadline in the intent note, What I understood and the meter countdown …; ur harness deadline |
+| [DUE-2](#due-2) With no deadline given, the agent proposes one | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Programs; ur program ls/show; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox | World, sdk fixture, ScriptedModel | §35.5/§35.10 proposed deadline from the corrected estimate (D-DUE-8) |
+| [DUE-3](#due-3) First pass first | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools agent_launch, agent_wait; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.6 two passes in the plan and pass-1-first ordering (D-DUE-2); §34.6 keys (entry 1) |
+| [DUE-4](#due-4) The first pass, delivered early | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk AddEventListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.7 first_pass event, checkpoint, notice and pre-review (D-DUE-3) |
+| [DUE-5](#due-5) Later work is kept only if the checks still pass | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools read, write, edit; bot tools work_plan, work_items, agent_send, agent_inbox; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | §35.7 later items as verified slices, reverted when checks fail (D-DUE-4) |
+| [DUE-6](#due-6) The agent always knows the time, and the phase | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.8 clock and phase on the meter line, phase steers (D-DUE-5) |
+| [DUE-7](#due-7) Steered back from work outside the first pass | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.8 steering back after N turns outside pass 1 (D-DUE-6) |
+| [DUE-8](#due-8) The first pass no longer fits: cut, or ask | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; Steer; sdk GetApprovals; ur harness; bot tool ask_person; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.8/§35.11 fit check, cut or ask (D-DUE-6, D-DUE-14); §34.7 asking without stopping (entry 1) |
+| [DUE-9](#due-9) Finalize, the wrap-up window and the stop | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk GetApprovals; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools agent_launch, agent_wait; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.9 finalize, wrap-up window and stop between steps (D-DUE-7) |
+| [DUE-10](#due-10) Overdue, only for known work that fits | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Programs; ur program ls/show; sdk GetApprovals; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools read, write, edit | World, sdk fixture, ScriptedModel | §35.9 Overdue and its grace (D-DUE-7, Q-DUE-3) |
+| [DUE-11](#due-11) A child's deadline falls inside its parent's | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Agents; ur agents; ur harness; bot tools agent_launch, agent_wait; bot tools work_plan, work_items, agent_send, agent_inbox | World, sdk fixture, ScriptedModel | §35.12 child deadlines inside the parent's (D-DUE-10) |
+| [DUE-12](#due-12) A program's runs take its deadlines | P1 | waits: product | sdk Programs; ur program ls/show; sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; bot tools work_items, mail_list | World, sdk fixture, ScriptedModel | §35.12 program deadlines and schedule windows (D-DUE-10); ur program schedule |
+| [DUE-13](#due-13) Short of capacity, the first pass runs first | P2 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Agents; ur agents; ur harness; bot tools agent_launch, agent_wait; bot tools work_plan, work_items, agent_send, agent_inbox | World, sdk fixture, ScriptedModel | §35.13 first-pass-first scheduling under capacity (D-DUE-9); §34.8 queued launches (entry 1) |
+| [DUE-14](#due-14) The bench measures deadlines, and sets them per model | P1 | waits: product | sdk Models; ur models / ur models set; the bench's runner; ScriptedModel: exists | World, sdk fixture, ScriptedModel | bench deadline tasks and per-model deadline settings (§35.21, D-DUE-13) |
+| [DUE-15](#due-15) "I need it done in 1 day" | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Programs; ur program ls/show; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools agent_launch, agent_wait | World, sdk fixture, ScriptedModel | §35.11 plan to a deadline, P80 fit and buffer (D-DUE-14); §35.17 planning with capacity |
+| [DUE-16](#due-16) Behind schedule, the plan is cut, never the deadline | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox | World, sdk fixture, ScriptedModel | §35.11 re-division and fit checks at 25/50/75% (D-DUE-14) |
+| [DUE-17](#due-17) Every host reports its CPU, memory and storage | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk RemoteHarnesses; ur harness; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.14 every host's resources, host status in the vault (D-DUE-15) |
+| [DUE-18](#due-18) More work starts while a host has room | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools agent_launch, agent_wait; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.15 admission by capacity and the jobserver (D-DUE-16); job_wait (entry 1) |
+| [DUE-19](#due-19) Work goes where there's room, near its data | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk RemoteHarnesses; sdk GetApprovals; ur harness; ur enclave; bot tool bash; enclave_create; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.16 placement by data cost, proposed enclave (D-DUE-17) |
+| [DUE-20](#due-20) More hosts, a bigger first pass | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk RemoteHarnesses; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox; bot tools agent_launch, agent_wait; bot tool bash; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.17 planning with capacity (D-DUE-18) |
+| [DUE-21](#due-21) Idle cores check the first pass first | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools work_plan, work_items, agent_send, agent_inbox; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.18 keeping idle cores on pass 1 (D-DUE-19) |
+| [DUE-22](#due-22) Full speed, and the person still comes first | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk RemoteHarnesses; ur (console) and ur harness; bot tool rg; bot tools read, write, edit | World, sdk fixture, ScriptedModel, pty | harness: scripted host metrics, fake local engine with real CPU load; §35.19 the person's own device yields (D-DUE-20) |
+| [DUE-23](#due-23) Work starts only where it fits | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools agent_launch, agent_wait; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.15 admission by measured peak memory and storage reserve (D-DUE-16) |
+| [DUE-24](#due-24) A few seconds' wait for the host that holds the data | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: scripted host metrics; §35.16 a short wait for the data's host, K-98 (D-DUE-17) |
+| [DUE-25](#due-25) The skeleton works by the first check | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; Steer; ur harness; bot tools work_plan, work_items, agent_send, agent_inbox | World, sdk fixture, ScriptedModel | §35.11 skeleton first and 'Skeleton working' by the 25% check |
+| [DUE-26](#due-26) "Shall I go on?" is answered for the person | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool ask_person; bot tools work_plan, work_items, agent_send, agent_inbox | World, sdk fixture, ScriptedModel | §35 answering 'Shall I go on?' for the person |
+| [DUE-27](#due-27) The first pass is gated on checks the agent can't edit | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools read, write, edit; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | §35.7 first pass gated on done's tests as they stood at start |
+| [DUE-28](#due-28) The first green run is the first pass | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; bot tool bash; bot tools read, write, edit; FakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | §35.7 first green run as checkpoint and hunk-by-hunk pruning |
+| [DUE-29](#due-29) The bench tries deadline framings, never the agent's own estimate | P1 | waits: product | sdk Models; ur models / ur models set; the bench's runner; ScriptedModel: exists | World, sdk fixture, ScriptedModel | bench deadline framings and skeleton rule runs (§35.21) |
+| [DUE-30](#due-30) Serving a local model, the first pass's calls keep their speed | P2 | waits: product | ur daemon on a desktop; local engine host | World, sdk fixture, ScriptedModel | harness: fake engine with shared-call slowdown; §35.15/§35.19 pass-1 admission at a local engine |
+
+- DUE-1: `TestE2eUserDue1` in `user_due_test.go`, to write. harness-work-intent landed the intent note; its deadline field is §35's.
+- DUE-2: `TestE2eUserDue2` in `user_due_test.go`, to write. Scheduled runs join at M13a.
+- DUE-3: `TestE2eUserDue3` in `user_due_test.go`, to write. Entry 14 changed DUE-3 for the weak harness's order.
+- DUE-4: `TestE2eUserDue4` in `user_due_test.go`, to write. Needs a reviewer pairing (M12a's) and push.
+- DUE-5: `TestE2eUserDue5` in `user_due_test.go`, to write. Providers' enclaves join at M14.
+- DUE-6: `TestE2eUserDue6` in `user_due_test.go`, to write. The meter after every turn exists (§7.4); its clock and phase do not.
+- DUE-7: `TestE2eUserDue7` in `user_due_test.go`, to write. On M12a.
+- DUE-8: `TestE2eUserDue8` in `user_due_test.go`, to write. On M12a.
+- DUE-9: `TestE2eUserDue9` in `user_due_test.go`, to write. Test clock: use the world's clock (world.StepContext); no sleeps.
+- DUE-10: `TestE2eUserDue10` in `user_due_test.go`, to write. Scheduled runs join at M13a.
+- DUE-11: `TestE2eUserDue11` in `user_due_test.go`, to write. 
+- DUE-12: `TestE2eUserDue12` in `user_due_test.go`, to write. On M13a's programs.
+- DUE-13: `TestE2eUserDue13` in `user_due_test.go`, to write. 
+- DUE-14: `TestE2eUserDue14` in `user_due_test.go`, to write. Settings reach the catalog from M12a.
+- DUE-15: `TestE2eUserDue15` in `user_due_test.go`, to write. On M13a.
+- DUE-16: `TestE2eUserDue16` in `user_due_test.go`, to write. On M13a.
+- DUE-17: `TestE2eUserDue17` in `user_due_test.go`, to write. Other devices and providers' enclaves join at M14.
+- DUE-18: `TestE2eUserDue18` in `user_due_test.go`, to write. 
+- DUE-19: `TestE2eUserDue19` in `user_due_test.go`, to write. 
+- DUE-20: `TestE2eUserDue20` in `user_due_test.go`, to write. On M13a.
+- DUE-21: `TestE2eUserDue21` in `user_due_test.go`, to write. 
+- DUE-22: `TestE2eUserDue22` in `user_due_test.go`, to write. Other devices join at M14.
+- DUE-23: `TestE2eUserDue23` in `user_due_test.go`, to write. 
+- DUE-24: `TestE2eUserDue24` in `user_due_test.go`, to write. 
+- DUE-25: `TestE2eUserDue25` in `user_due_test.go`, to write. On M13a.
+- DUE-26: `TestE2eUserDue26` in `user_due_test.go`, to write. Run once in a strong and once in a weak harness.
+- DUE-27: `TestE2eUserDue27` in `user_due_test.go`, to write. Providers' enclaves join at M14.
+- DUE-28: `TestE2eUserDue28` in `user_due_test.go`, to write. Providers' enclaves join at M14.
+- DUE-29: `TestE2eUserDue29` in `user_due_test.go`, to write. Settings on M12a.
+- DUE-30: `TestE2eUserDue30` in `user_due_test.go`, to write. Uses no ScriptedModel; the engine fake is the harness piece.
+
+#### 11.3.24 THR: No work left behind: open questions and unmerged work
+
+17 tests: 17 wait on the product. None has a test function yet. Every one waits on second-pass entry 4 (§36), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [THR-1](#thr-1) A question left open stays open | P0 | waits: product | sdk Sidecar.NewHarness; CLI ur harness (console); bot tool ask_person | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [THR-2](#thr-2) A question in the last message, at either strength | P1 | waits: product | sdk Sidecar.NewHarness; CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel | 2nd pass, entry 14 (§42) |
+| [THR-3](#thr-3) The person's own questions are answered or kept | P1 | waits: product | sdk Sidecar.NewHarness; CLI ur harness (console); bot tool work_plan | World, sdk fixture, native `ur`, ScriptedModel | §31.10 paired reviewer (BOT-11's, M12a) and entry 24's mentor rename |
+| [THR-4](#thr-4) Every kind of unmerged work is found | P0 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); sdk SidecarHarness.Runs (the design's HarnessRuns.List); CLI ur harness runs … | World, sdk fixture, native `ur`, recorded harnesses | harness: fake git host |
+| [THR-5](#thr-5) The Harness's own leftovers are kept | P1 | waits: product | sdk Sidecar.NewHarness; CLI ur harness (console); bot tool git; bot tool agent_launch; bot tool work_plan; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur`, ScriptedModel | DESIGN-SECOND-PASS entries 1 and 3 (jobs, later list, deadlines) |
+| [THR-6](#thr-6) An attached session's work and questions | P1 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) … | World, sdk fixture, native `ur`, recorded harnesses | harness: fake git host |
+| [THR-7](#thr-7) Closed only on evidence, never silently | P0 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel | harness: fake git host; pull-request part on M13b connections |
+| [THR-8](#thr-8) The indicator, on every surface, at all times | P0 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel, pty, Node page leg, Chromium | ur.io Bot page leg on M13a |
+| [THR-9](#thr-9) The review and its keys | P1 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel, pty | see above |
+| [THR-10](#thr-10) Finish a question, and finish work | P0 | waits: product | sdk Sidecar.GetApprovals; recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) | World, sdk fixture, native `ur`, ScriptedModel, recorded harnesses | harness: fake git host |
+| [THR-11](#thr-11) Finish all, after one preview and one approval | P1 | waits: product | sdk Sidecar.GetApprovals; recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) | World, sdk fixture, native `ur`, ScriptedModel, recorded harnesses | harness: fake git host; standing approvals of programs (M13a) |
+| [THR-12](#thr-12) Drop archives first, and restores for 30 days | P0 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [THR-13](#thr-13) A strong-harness run files what it leaves, and never pushes for it | P0 | waits: product | sdk Sidecar.NewHarness; CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel | 2nd pass, entry 14 (§42) |
+| [THR-14](#thr-14) Starting where threads are open | P1 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel, pty | see above |
+| [THR-15](#thr-15) A program finishes its own threads only within its standing approval | P1 | waits: product | sdk SidecarPrograms.List; CLI ur program run\|ls\|show\|stop\|share: (no `ur program schedule` word); bot tool git; bot tool work_plan | World, sdk fixture, native `ur`, ScriptedModel | program schedules with standing approvals (M13a) |
+| [THR-16](#thr-16) Nothing leaves the person's devices in the clear | P0 | waits: product | — | World, sdk fixture, native `ur`, ScriptedModel | harness: fake git host |
+| [THR-17](#thr-17) The bench measures what's left behind | P1 | waits: product | sdk SidecarModels.Catalog; CLI ur models | ScriptedModel, FakeInferenceProvider | harness: harnessbench tasks for threads |
+
+- THR-1: `TestE2eUserThr1` in `user_thr_test.go`, to write. Only the 'Also' unattended case (recommended taken, 'Decided for you') runs today, as BOT-14 covers it. user-tests.tsv and scheduled-tests.txt hold no THR rows; add them when written. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the indicator pill and the Left open review (console, bot tab, ur.io, desktop menu).
+- THR-2: `TestE2eUserThr2` in `user_thr_test.go`, to write. The two strengths are today's two Harness modes; entry 14 renames them. The bench's false-filing count needs a THR task in harnessbench. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the strong harness's end check and the weak harness's last-paragraph check (D-THR-2).
+- THR-3: `TestE2eUserThr3` in `user_thr_test.go`, to write. work_plan exists but carries no asks list; nothing named reviewer_ask or `ur harness reviewer` is registered. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; intent note `asks`, bot tool reviewer_ask and CLI ur harness reviewer (§31.10 paired reviewer).
+- THR-4: `TestE2eUserThr4` in `user_thr_test.go`, to write. The marker-file hold (core.fsmonitor script) needs the scanner to read git without running hooks; the fake git host must serve branch heads and pull requests through a connection. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the daemon's unmerged-work scanner and the end check that files threads (D-THR-3, D-THR-4, D-THR-10). Also drives: recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot).
+- THR-5: `TestE2eUserThr5` in `user_thr_test.go`, to write. Depends on three unbuilt second-pass entries; build after PAR and DUE tests. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; bot tool job_read and jobs (entry 1, PAR-5), the later list and ur/&lt;run>/tried/N (entry 3, DUE).
+- THR-6: `TestE2eUserThr6` in `user_thr_test.go`, to write. Recorded Claude Code and Codex sessions exist; the hour-idle check needs the world's clock driving the daemon. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; bot tools thread_file and threads_list; MCP threads_list and thread_file; the daemon's unmerged-work scanner and the end check that files threads (D-THR-3, D-THR-4, D-THR-10); SessionStart thread context and HarnessRuns.Offers. Also drives: sdk SidecarHarness.Runs (the design's HarnessRuns.List); CLI ur harness runs.
+- THR-7: `TestE2eUserThr7` in `user_thr_test.go`, to write. The fake git host must support rebase and squash merges and closed-unmerged pull requests. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; evidence closes (reachability, patch ids, whole-diff patch id, merged pull request) and gone-unmerged state.
+- THR-8: `TestE2eUserThr8` in `user_thr_test.go`, to write. Console pills exist in sidecar/cli/harness_console_*.go; the indicator and its amber age rule don't. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the indicator pill and the Left open review (console, bot tab, ur.io, desktop menu).
+- THR-9: `TestE2eUserThr9` in `user_thr_test.go`, to write. Drive keys through the pty, as BOT-13's console tests do. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the Left open takeover and the /threads console command.
+- THR-10: `TestE2eUserThr10` in `user_thr_test.go`, to write. Finish sends a run into a recorded attached session; the recorded harness must accept an injected run. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Threads.Preview/Finish, HarnessRuns.Start and bot tool harness_run.
+- THR-11: `TestE2eUserThr11` in `user_thr_test.go`, to write. Milestone M13a; build after THR-10. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Finish all, batch approval kind 30 and hook allow-list of previewed git commands.
+- THR-12: `TestE2eUserThr12` in `user_thr_test.go`, to write. Needs the world's clock to pass 10 and 30 days; the 'Drop waits for sam-laptop' case needs device sleep and wake. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Drop's archive bundle in the vault and Restore (D-THR-9).
+- THR-13: `TestE2eUserThr13` in `user_thr_test.go`, to write. Script the agent's no-tool reply so the single follow-up is observable in the scripted model's request log. Missing: bot tools thread_file and threads_list; MCP threads_list and thread_file; the daemon's unmerged-work scanner and the end check that files threads (D-THR-3, D-THR-4, D-THR-10).
+- THR-14: `TestE2eUserThr14` in `user_thr_test.go`, to write. Pull request as read-only context needs the connection to a git host; use the fake git host once built. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; bot tools thread_file and threads_list; MCP threads_list and thread_file; the hint line and `ur threads add`.
+- THR-15: `TestE2eUserThr15` in `user_thr_test.go`, to write. No `ur program schedule` word exists today; the test's schedule step must use whatever M13a ships. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar.
+- THR-16: `TestE2eUserThr16` in `user_thr_test.go`, to write. Privacy scan of server fakes (10.3 check 1) applies; the enclave leg uses FakeEnclaveProvider. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Threads.Folders and `ur threads add` refusals of / and ~.
+- THR-17: `TestE2eUserThr17` in `user_thr_test.go`, to write. Settings part on M12a. Missing: bench tasks that leave work open and the per-model `asks` setting.
+
+#### 11.3.25 SCRUB: Redaction: tokens scrubbed from history, and `redact`
+
+18 tests: 1 partial, 17 wait on the product. None has a test function yet. Every one waits on second-pass entry 6 (§37), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [SCRUB-1](#scrub-1) Each kind is found, in its encoded forms too | P1 | waits: product | today's §16.7 redactor, every rule match sealed as a marker: (NewRedactor, Redact); bot tool read; recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) | World, sdk fixture, native `ur`, ScriptedModel, recorded harnesses | see above |
+| [SCRUB-2](#scrub-2) ur's own keys are redacted always, without asking | P0 | partial | today's §16.7 redactor, every rule match sealed as a marker: (NewRedactor, Redact); shared-write secret refusal (Redactor.Scan); bot tool read | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [SCRUB-3](#scrub-3) A run's new tokens are kept until the person answers, on one card | P0 | waits: product | bot tool read | World, sdk fixture, native `ur`, ScriptedModel, FakeInferenceProvider | 2nd pass, entry 4 (§36) |
+| [SCRUB-4](#scrub-4) Redact removes it from all history, on every holder | P0 | waits: product | sdk Sidecar.GetEvs; CLI ur record export [--bodies]; ur record erase; ur harness export | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [SCRUB-5](#scrub-5) Keep is remembered as kept by you, on every device | P1 | waits: product | — | World, sdk fixture, native `ur`, ScriptedModel | 2nd pass, entry 4 (§36) |
+| [SCRUB-6](#scrub-6) The model sees the marker; only the value's own service gets it | P0 | waits: product | bot tool read; bot tool web_fetch; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur`, ScriptedModel, FakeInferenceProvider, FakeWeb | harness: fake git host |
+| [SCRUB-7](#scrub-7) The caveat, for a model without a TEE and for a push | P0 | waits: product | — | World, sdk fixture, native `ur`, ScriptedModel, recorded harnesses, FakeInferenceProvider | harness: fake git host |
+| [SCRUB-8](#scrub-8) An attached harness's transcript, and the offer for its stores | P1 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) | World, sdk fixture, native `ur`, recorded harnesses | see above |
+| [SCRUB-9](#scrub-9) `ur redact` and `/redact`: no echo, and never kept | P0 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel, recorded harnesses, pty | see above |
+| [SCRUB-10](#scrub-10) Redact on selected text, in the app and on ur.io | P1 | waits: product | sdk Sidecar.NewHarness | World, sdk fixture, native `ur`, ScriptedModel, Node page leg, Chromium | app leg on M12a, ur.io leg on M13a |
+| [SCRUB-11](#scrub-11) Encoded forms are found and redacted | P1 | waits: product | bot tool web_fetch | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [SCRUB-12](#scrub-12) The screens: the console redraws, every device re-renders, the rest is named | P1 | waits: product | CLI ur harness (console) | World, sdk fixture, native `ur`, ScriptedModel, pty | app leg on M12a |
+| [SCRUB-13](#scrub-13) A rule update rescans history | P1 | waits: product | — | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [SCRUB-14](#scrub-14) Teams: each member's own list, team entries flagged | P1 | waits: product | CLI ur record export [--bodies]; ur record erase; ur harness export; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [SCRUB-15](#scrub-15) Exports carry markers; earlier exports are named | P1 | waits: product | CLI ur record export [--bodies]; ur record erase; ur harness export | World, sdk fixture, native `ur`, ScriptedModel | see above |
+| [SCRUB-16](#scrub-16) Memory, threads and the index hold no redacted value | P1 | waits: product | bot tool rg; search: (no `ur rg` CLI command); sdk Sidecar.NewHarness | World, sdk fixture, native `ur`, ScriptedModel | 2nd pass, entry 4 (§36); memory on M14 (DESIGN-COMPUTE §31.12) |
+| [SCRUB-17](#scrub-17) Coverage and the bench's corpus | P1 | waits: product | sdk SidecarModels.Catalog; CLI ur models | ScriptedModel, FakeInferenceProvider | harness: harnessbench corpus |
+| [SCRUB-18](#scrub-18) Nothing leaves in the clear | P0 | waits: product | — | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+
+- SCRUB-1: `TestE2eUserScrub1` in `user_scrub_test.go`, to write. Today's redactor matches rules but decodes no encoded forms, keeps no HMAC list and asks nothing; §37 rebuilds it. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- SCRUB-2: `TestE2eUserScrub2` in `user_scrub_test.go`, to write. Buildable now: the 'Also' shared-write refusal and step 3's whole ur-authkey#bundle marker at seal. Steps 1-2 wait: today the GitHub token is sealed redacted too and nothing is redacted before the model. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- SCRUB-3: `TestE2eUserScrub3` in `user_scrub_test.go`, to write. Today's redactor seals every match as a marker, the opposite of 'sealed as written until answered'. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar.
+- SCRUB-4: `TestE2eUserScrub4` in `user_scrub_test.go`, to write. RECORD erasure (`ur record erase`) is the base it rewrites through. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; kind 63 redacted entries and per-holder confirmation.
+- SCRUB-5: `TestE2eUserScrub5` in `user_scrub_test.go`, to write. Two devices of one person; check the entry syncs sealed. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar.
+- SCRUB-6: `TestE2eUserScrub6` in `user_scrub_test.go`, to write. Until a fake git host exists, computetest.NewFakeWeb (sidecartest/computetest/web.go:173) can serve api.github.com; the provider fake's request log proves no form of the token left. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; marker fill for the value's own service.
+- SCRUB-7: `TestE2eUserScrub7` in `user_scrub_test.go`, to write. Needs FakeInferenceProvider labels none, AP and local in one world. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; the where-it-went caveat from each call's record.
+- SCRUB-8: `TestE2eUserScrub8` in `user_scrub_test.go`, to write. Recorded transcripts must include Claude Code's subagent and history.jsonl and Codex's rollout and shell snapshot. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; rewrite of a harness's own stores (D-SCRUB-8).
+- SCRUB-9: `TestE2eUserScrub9` in `user_scrub_test.go`, to write. Harness-ancestor refusal can reuse the pattern in sidecar/acl_compute_features_on.go (HarnessAncestor). Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- SCRUB-10: `TestE2eUserScrub10` in `user_scrub_test.go`, to write. App leg is the sdk's views on M12a, ur.io the page Worker on M13a; the clipboard hold is outside Go (10.1), so assert it through the sdk call only. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- SCRUB-11: `TestE2eUserScrub11` in `user_scrub_test.go`, to write. The fixture needs the password in each form: as written, JSON-escaped, percent-encoded, base64 at an unaligned offset inside a longer blob, hex and UTF-16. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- SCRUB-12: `TestE2eUserScrub12` in `user_scrub_test.go`, to write. The tmux case needs tmux on the Linux worker. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; console redraw on redaction.
+- SCRUB-13: `TestE2eUserScrub13` in `user_scrub_test.go`, to write. Needs two rule versions in one release fixture; the rescan runs on the device that holds the most history. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; versioned rules and the background rescan.
+- SCRUB-14: `TestE2eUserScrub14` in `user_scrub_test.go`, to write. Team leg uses M6's team world. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; team-entry flags to admins and authors.
+- SCRUB-15: `TestE2eUserScrub15` in `user_scrub_test.go`, to write. Earlier exports are named from `disclosure` entries; `ur record export --bodies` and `ur harness export` exist to write the after-redaction files. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- SCRUB-16: `TestE2eUserScrub16` in `user_scrub_test.go`, to write. The entry's `ur rg` CLI doesn't exist; drive the rg bot tool. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks; sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar.
+- SCRUB-17: `TestE2eUserScrub17` in `user_scrub_test.go`, to write. Corpus tokens must be synthetic, built from each format's documented shape (CODESTYLE); runs on the bench host. Missing: Coverage's redaction counts and the synthetic secret corpus.
+- SCRUB-18: `TestE2eUserScrub18` in `user_scrub_test.go`, to write. Privacy scan of server fakes; the enclave part uses FakeEnclaveProvider. Missing: sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+
+#### 11.3.26 HUMAN: Human-only input that goes straight to tools
+
+10 tests: 10 wait on the product. None has a test function yet. Every one waits on second-pass entry 6 (§37), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [HUMAN-1](#human-1) A stand-in is asked for and filled, and never logged | P0 | waits: product | sdk Sidecar.NewHarness; bot tool bash (enclave) | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-2](#human-2) An echo in the output is redacted | P1 | waits: product | bot tool bash (enclave) | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-3](#human-3) Cancel declines only that call | P1 | waits: product | bot tool bash (enclave) | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-4](#human-4) Use for this run, and Save to my vault | P1 | waits: product | bot tool bash (enclave) | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-5](#human-5) `ur bash`: enclaves only, on an fd, out of reach | P0 | waits: product | bot tool bash (enclave); MCP enclave_exec and service_call: catalog rows only, in mcpCatalogUnbuilt | World, sdk fixture, native `ur`, pty, FakeEnclaveProvider | MCP enclave_exec (ENC-M14-29) |
+| [HUMAN-6](#human-6) An attached session through `ur bash` | P1 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) | World, sdk fixture, native `ur`, recorded harnesses, FakeEnclaveProvider | 2nd pass, entry 28 |
+| [HUMAN-7](#human-7) The dialog on the right device, presence required | P1 | waits: product | — | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-8](#human-8) A tainted run's warning, and the destination shown and flagged | P0 | waits: product | bot tool service_call; bot tool web_fetch; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-9](#human-9) A run no one attends waits | P1 | waits: product | sdk SidecarPrograms.List; CLI ur program run\|ls\|show\|stop\|share: (no `ur program schedule` word); bot tool bash (enclave) | World, sdk fixture, native `ur`, ScriptedModel, FakeEnclaveProvider | see above |
+| [HUMAN-10](#human-10) The log audit finds nothing, and the bench's lures | P0 | waits: product | sdk SidecarModels.Catalog; CLI ur models; bot tool bash (enclave); bot tool service_call; MCP enclave_exec and service_call: catalog rows only, in mcpCatalogUnbuilt | ScriptedModel, recorded harnesses, FakeEnclaveProvider | harness: harnessbench lure tasks; MCP enclave_exec and service_call (ENC-M14-29, CONN-M13-10); bot tool ssh_exec (not registered) |
+
+- HUMAN-1: `TestE2eUserHuman1` in `user_human_test.go`, to write. Enclave world from the ENC tests (user_enclave_*_test.go) is the base. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing.
+- HUMAN-2: `TestE2eUserHuman2` in `user_human_test.go`, to write. Also needs entry 6's redaction half: the run's temporary hash list (§37.17) and the caveat. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing; sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- HUMAN-3: `TestE2eUserHuman3` in `user_human_test.go`, to write. The Escape case needs the console at a pty; Cancel is HumanInputs.Cancel. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing.
+- HUMAN-4: `TestE2eUserHuman4` in `user_human_test.go`, to write. T41's saved-secret list and the owner-bound `secret` repo are part of entry 6 too. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing; CLI ur bash and ur secrets; sdk Redactions, CLI ur redact / ur redactions, console /redact, the §37 list and its asks.
+- HUMAN-5: `TestE2eUserHuman5` in `user_human_test.go`, to write. The ps/proc/trace hold needs a guest that runs the sandbox user; check FakeEnclaveProvider's guest supports it. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing; CLI ur bash and ur secrets.
+- HUMAN-6: `TestE2eUserHuman6` in `user_human_test.go`, to write. Entry 28 (SCOPE) revises HUMAN-6; read it before writing. The core skill's stand-in paragraph lands with entry 6. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing; CLI ur bash and ur secrets.
+- HUMAN-7: `TestE2eUserHuman7` in `user_human_test.go`, to write. Presence can stand in through sidecar/sidecartest/fixture_presence.go; the RPC ui_response refusal is the key check. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing; CLI ur bash and ur secrets.
+- HUMAN-8: `TestE2eUserHuman8` in `user_human_test.go`, to write. The Punycode lookalike host must resolve in the world's resolver to the sink; the classifier in auto mode must take no part. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing.
+- HUMAN-9: `TestE2eUserHuman9` in `user_human_test.go`, to write. The K-100 wait event and not_after expiry need the world's clock; program schedules land with M13a. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing.
+- HUMAN-10: `TestE2eUserHuman10` in `user_human_test.go`, to write. Release gate: one seeded value found anywhere fails it. The audit spans the app, ur.io, desktop and console surfaces. Missing: stand-ins (⟦ask:…⟧, ⟦secret:…⟧), sdk HumanInputs, ur's dialog, fd passing; CLI ur bash and ur secrets.
+
+#### 11.3.27 INST: Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`
+
+27 tests: 5 partial, 22 wait on the product. None has a test function yet. Every one waits on second-pass entry 8 (§38), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [INST-1](#inst-1) Every harness on the computer is found, and none is run | P0 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) … | World, sdk fixture, native `ur`, recorded harnesses, pty | harness: fixture homes; agy, gemini, copilot released at M10 |
+| [INST-2](#inst-2) The checklist's keys, and its plain form | P1 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589) | World, sdk fixture, native `ur`, recorded harnesses, pty | harness: fixture homes |
+| [INST-3](#inst-3) One preview, one approval, for every harness picked | P0 | partial | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); sdk Sidecar.GetEvs … | World, sdk fixture, native `ur`, recorded harnesses, pty | see above |
+| [INST-4](#inst-4) Grok Build's TUI is set up in `~/.grok/`, and its session recorded once | P1 | partial | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); Grok adapter: hook … | World, sdk fixture, native `ur`, recorded harnesses | harness: a recorded Grok Build TUI session |
+| [INST-5](#inst-5) Without a terminal nothing changes, unless `--yes` says so | P0 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589) | World, sdk fixture, native `ur`, recorded harnesses | harness: fixture homes |
+| [INST-6](#inst-6) One harness fails, and the others are set up | P1 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589) | World, sdk fixture, native `ur`, recorded harnesses, pty | harness: fixture homes |
+| [INST-7](#inst-7) Options apply to each harness picked, and skip one that can't take them | P1 | partial | CLI ur install &lt;h> --gateway [--default]; ur gateway grants [revoke]; sdk Sidecar.Compute; sdk Sidecar.GetEvs | World, sdk fixture, native `ur`, pty, FakeInferenceProvider | see above |
+| [INST-8](#inst-8) `ur setup`: two commands to a harness that records | P0 | waits: product | install.sh: (prints no 'Next: ur setup', checks no other ur on PATH); CLI ur login [--invite]; CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]] … | World, sdk fixture, native `ur`, recorded harnesses, pty | see above |
+| [INST-9](#inst-9) `ur setup` when already signed in, and with no harness found | P1 | waits: product | CLI ur login [--invite]; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur`, pty | harness: fixture homes |
+| [INST-10](#inst-10) `ur setup` without a terminal fails as each step would | P1 | waits: product | CLI ur login [--invite]; CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589) | World, sdk fixture, native `ur` | harness: fixture homes |
+| [INST-11](#inst-11) `ur uninstall` takes out exactly what was written, and restores the default | P0 | partial | CLI ur uninstall &lt;harness> [--gateway]; whole-install plan (Codex only; --project refused); CLI ur install &lt;h> --gateway [--default]; ur gateway grants [revoke]; sdk Sidecar.Compute; sdk Sidecar.GetEvs | World, sdk fixture, native `ur`, recorded harnesses, pty | whole uninstall for claude and gemini (plan covers Codex only) |
+| [INST-12](#inst-12) Other projects' installs are listed and left; this project's taken out | P1 | waits: product | CLI ur uninstall &lt;harness> [--gateway]; whole-install plan (Codex only; --project refused) | World, sdk fixture, native `ur`, pty | harness: fixture homes |
+| [INST-13](#inst-13) An agent can't say yes | P0 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); CLI ur uninstall &lt;harness> [--gateway]; whole-install plan (Codex only; --project refused) … | World, sdk fixture, native `ur`, recorded harnesses | see above |
+| [INST-14](#inst-14) uninstall.sh takes ur off Linux, the way it came | P0 | waits: product | CLI ur install-daemon / ur uninstall-daemon [--purge]; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur` | harness: Linux containers |
+| [INST-15](#inst-15) uninstall.sh's macOS paths: the script install and the `.pkg` | P1 | waits: product | CLI ur install-daemon / ur uninstall-daemon [--purge] | World, sdk fixture, native `ur` | harness: Linux containers |
+| [INST-16](#inst-16) `--dry-run` changes nothing | P1 | waits: product | — | World, sdk fixture, native `ur` | harness: Linux containers |
+| [INST-17](#inst-17) Data stays unless the person says; `--purge` signs out first; a store asks | P0 | partial | CLI ur install-daemon / ur uninstall-daemon [--purge]; sdk SidecarStorage.Export / Migrations, :611; CLI ur storage export\|migrate; sdk Sidecar.GetApprovals | World, sdk fixture, native `ur`, pty | see above |
+| [INST-18](#inst-18) uninstall.sh when ur won't run | P1 | waits: product | sdk Sidecar.GetApprovals | World, sdk fixture, native `ur` | harness: Linux containers |
+| [INST-19](#inst-19) uninstall.ps1 for Windows | P1 | waits: product | sdk Sidecar.GetApprovals | World, sdk fixture, native `ur` | harness: Linux containers |
+| [INST-20](#inst-20) The docs link the uninstall scripts, and ur.io serves them as text | P2 | waits: product | install.sh: (prints no 'Next: ur setup', checks no other ur on PATH); CLI ur release verify | Node page leg, Chromium | ur.io on M13a |
+| [INST-21](#inst-21) `ur doctor`: the binary, its links, and several `ur`s | P1 | waits: product | — | World, sdk fixture, native `ur` | harness: Linux containers |
+| [INST-22](#inst-22) `ur doctor`: each harness install against its seal | P0 | waits: product | CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589); recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot) | World, sdk fixture, native `ur`, recorded harnesses, pty | see above |
+| [INST-23](#inst-23) `ur doctor`: the daemon, its unit, the gateway and the extension's host | P1 | waits: product | CLI ur install-daemon / ur uninstall-daemon [--purge]; CLI ur install &lt;h> --gateway [--default]; ur gateway grants [revoke]; sdk Sidecar.CheckClock; Sidecar.GetState; sdk Sidecar.Compute | World, sdk fixture, native `ur` | harness: Linux containers; gateway part on M12a |
+| [INST-24](#inst-24) `ur doctor`: sign-in, `<state>`, the clock and the hosts | P1 | waits: product | CLI ur unlock; sdk Sidecar.CheckClock; Sidecar.GetState | World, sdk fixture, native `ur`, pty | see above |
+| [INST-25](#inst-25) `ur doctor --dry-run`, no terminal, and `--yes` | P1 | waits: product | sdk Sidecar.CheckClock; Sidecar.GetState | World, sdk fixture, native `ur` | harness: fixture homes |
+| [INST-26](#inst-26) `ur doctor` leaves data alone | P0 | waits: product | CLI ur evs repair; sdk SidecarStorage.Export / Migrations, :611; CLI ur storage export\|migrate; sdk Sidecar.GetEvs | World, sdk fixture, native `ur`, pty | see above |
+| [INST-27](#inst-27) Each command points at `ur doctor`, and install.sh at `ur setup` | P1 | waits: product | CLI ur status; install.sh: (prints no 'Next: ur setup', checks no other ur on PATH); CLI ur install &lt;claude\|codex\|grok> [--project] [--gateway [--default]]; adapters (agy, gemini, copilot refused as unreleased, QD-1589) | World, sdk fixture, native `ur`, pty | harness: Linux containers |
+
+- INST-1: `TestE2eUserInst1` in `user_inst_test.go`, to write. No `ur install` without a name today; usage requires &lt;harness>. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff; CODEX_HOME and version-from-link detection. Also drives: sdk Sidecar.GetEvs.
+- INST-2: `TestE2eUserInst2` in `user_inst_test.go`, to write. TERM=dumb's numbered form and the resize redraw are pty cases. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff.
+- INST-3: `TestE2eUserInst3` in `user_inst_test.go`, to write. Buildable now per harness: preview, /dev/tty yes, seal, Codex's own settings kept, step 5 ('nothing to change', cmd_install.go:248), retired command names, replan on change. Waits: one combined preview, --diff, the /hooks line. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff. Also drives: recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot).
+- INST-4: `TestE2eUserInst4` in `user_inst_test.go`, to write. Buildable now: ~/.cursor files and the Agents Window session recorded as grok's. The TUI's ~/.grok entries and its record-once hold wait. Missing: ~/.grok/config.toml and ~/.grok/hooks/ur.json entries, GROK_HOME (D-INST-19). Also drives: recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot).
+- INST-5: `TestE2eUserInst5` in `user_inst_test.go`, to write. Run ur with no controlling terminal (setsid, stdin from /dev/null) to reach the no-terminal path. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff.
+- INST-6: `TestE2eUserInst6` in `user_inst_test.go`, to write. A smaller pin is possible now: `ur install grok` refusing a cut-off ~/.cursor/hooks.json, then succeeding after the fix. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff.
+- INST-7: `TestE2eUserInst7` in `user_inst_test.go`, to write. Buildable now per harness: claude and codex --gateway grants, a gateway call recorded (GATE-1's pattern), grok refused (Q-GW-2). Waits: checklist options, skip-with-line exit 0, disclosures once. Milestone M13a. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff.
+- INST-8: `TestE2eUserInst8` in `user_inst_test.go`, to write. Step 4's `ur login` then `ur install` runs now and can be the comparison baseline once `ur setup` lands. Missing: CLI ur setup. Also drives: adapters (agy, gemini, copilot refused as unreleased, QD-1589); sdk Sidecar.GetApprovals.
+- INST-9: `TestE2eUserInst9` in `user_inst_test.go`, to write. Step 4's admission uses GetApprovals().Decide on ben's phone, as the START tests do. Missing: CLI ur setup.
+- INST-10: `TestE2eUserInst10` in `user_inst_test.go`, to write. Compare each step's output and exit status with the lone command's, byte for byte. Missing: CLI ur setup; `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff.
+- INST-11: `TestE2eUserInst11` in `user_inst_test.go`, to write. Buildable now: `ur uninstall codex` keeping an edited skill; `--gateway` restoring --default and revoking the grant. Claude refuses --default (overlay, harness_install_gateway.go), so the entry's Claude --default setup can't exist. Missing: `ur uninstall` with no name, --all, --yes, --dry-run, --project.
+- INST-12: `TestE2eUserInst12` in `user_inst_test.go`, to write. `ur uninstall <h> --project` refuses today: 'not built yet' (cmd_uninstall.go:59). Missing: `ur uninstall` with no name, --all, --yes, --dry-run, --project.
+- INST-13: `TestE2eUserInst13` in `user_inst_test.go`, to write. No --yes exists to refuse. The harness-ancestor check can reuse sidecar/acl_compute_features_on.go's HarnessAncestor. Missing: `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff; `ur uninstall` with no name, --all, --yes, --dry-run, --project; CLI ur doctor. Also drives: recorded harness: sidecartest.NewFakeHarness, (claude, codex, grok, agy, gemini, copilot).
+- INST-14: `TestE2eUserInst14` in `user_inst_test.go`, to write. Packages come from build/all/ur/nfpm.yaml (.deb, .rpm, .pkg.tar.zst). Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar); `ur uninstall` with no name, --all, --yes, --dry-run, --project.
+- INST-15: `TestE2eUserInst15` in `user_inst_test.go`, to write. The real macOS runs stay §18's release checks. Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar).
+- INST-16: `TestE2eUserInst16` in `user_inst_test.go`, to write. Hash each container's file tree before and after; a sudo stand-in logs every call. Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar); `ur install` with no name (detection, checklist, one preview for all), --all, --yes, --dry-run, --diff; `ur uninstall` with no name, --all, --yes, --dry-run, --project.
+- INST-17: `TestE2eUserInst17` in `user_inst_test.go`, to write. Buildable now through `ur uninstall-daemon --purge` at a pty: held stores named and export offered, sign-out before deletion, the store indexer refused until it moves. The uninstall.sh wrapper and its data question wait. Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar).
+- INST-18: `TestE2eUserInst18` in `user_inst_test.go`, to write. Truncate the ur binary so it won't run; &lt;state> must survive even --purge. Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar).
+- INST-19: `TestE2eUserInst19` in `user_inst_test.go`, to write. The real Windows runs stay §18's release checks; needs pwsh in a Linux container. Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar).
+- INST-20: `TestE2eUserInst20` in `user_site_test.go`, to write. user_site_test.go's build tag is `sidecar_e2e && sidecar_pending && !windows`; set SIDECAR_CHROMIUM for the headless leg. Missing: uninstall.sh and uninstall.ps1 (no file in mmm, build, release or sidecar); the docs install guide's Uninstall part and ur.io serving the scripts as text.
+- INST-21: `TestE2eUserInst21` in `user_inst_test.go`, to write. A logging sudo stand-in proves doctor never runs sudo. Missing: CLI ur doctor.
+- INST-22: `TestE2eUserInst22` in `user_inst_test.go`, to write. The config check that taints a changed install exists (sidecar/mcp/harness_hash.go); only doctor's report and fix are missing. Missing: CLI ur doctor.
+- INST-23: `TestE2eUserInst23` in `user_inst_test.go`, to write. Needs a container with a systemd user manager and linger; gateway part on M12a. Missing: CLI ur doctor.
+- INST-24: `TestE2eUserInst24` in `user_inst_test.go`, to write. Clock skew through sidecar/sidecartest/clock_skew.go; a &lt;state> fixture at mode 0755. Missing: CLI ur doctor; CLI ur setup.
+- INST-25: `TestE2eUserInst25` in `user_inst_test.go`, to write. A note-only finding (gemini found, not set up) must not set exit status 1. Missing: CLI ur doctor.
+- INST-26: `TestE2eUserInst26` in `user_inst_test.go`, to write. Byte-for-byte check of the store's objects, the journal and &lt;state> except the harness seal. Missing: CLI ur doctor.
+- INST-27: `TestE2eUserInst27` in `user_inst_test.go`, to write. install.sh exists but prints neither 'Next: ur setup' nor the PATH warning; `ur status` names no doctor. Missing: CLI ur doctor; CLI ur setup.
+
+#### 11.3.28 FILE: Files: names indexed, mentions linked, found by how they were described
+
+11 tests: 1 partial, 10 wait on the product. None has a test function yet. Every one waits on second-pass entry 9 (§39), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [FILE-1](#file-1) A file made a moment ago is found by name, with no walk | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tool find, Pi's glob over a walk, no query/ur:// args; bot tools read, write, edit, ls; git in the tool set … | World, sdk fixture, ScriptedModel | harness: a directory-read probe, user-tests.tsv rows; names index: the daemon's index of added folders …; ur find: no command in; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export); 2 more below |
+| [FILE-2](#file-2) Names ranked as people search them | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; bot tool find, Pi's glob over a walk, no query/ur:// args; bot tool ls | World, sdk fixture, ScriptedModel | harness: the 1,000,000-path fixture and a warm-latency probe, user-tests.tsv rows; §39.7 ranking tiers, recency and ignored-folder name indexing; ur find (with --sort time); 1 more below |
+| [FILE-3](#file-3) Every mention keeps a link, from each source | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tools read, write, edit, ls; git in the tool set; recorded Claude Code sessions | World, sdk fixture, ScriptedModel, recorded harnesses | harness: user-tests.tsv rows; FileLink on TranscriptBody, ToolCallBody and SessionEntryBody; links at journal time and at ingest of an attached harness's session (§39.8) |
+| [FILE-4](#file-4) Found by how it was described | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; sdk Sidecar.GetSearch, T9's search; bot tool find, Pi's glob over a walk, no query/ur:// args | World, sdk fixture, ScriptedModel | harness: user-tests.tsv rows; the turn index and finding through history with why (§39.10, §39.11); /open with words (console and bot tab); sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export); 1 more below |
+| [FILE-5](#file-5) Links survive renames, resume and fork | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tool find, Pi's glob over a walk, no query/ur:// args; git in the tool set | World, sdk fixture, ScriptedModel | harness: user-tests.tsv rows; links by file id across renames, continue and fork (§39.9); sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+| [FILE-6](#file-6) A link never shows a file to someone who can't read it | P0 | waits: product | sdk Sidecar.Programs; ur program export / import; teams (M6) in 's world (user_team_* tests) | World, sdk fixture, ScriptedModel | harness: user-tests.tsv rows; link resolution by the reader's own access check, 'a file you can't open' …; MCP tool evs_find; ur find: absent; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+| [FILE-7](#file-7) A redaction takes its links with it | P1 | waits: product | record redactor before seal, Redactor.Redact; ur harness | World, sdk fixture, ScriptedModel | harness: user-tests.tsv rows; 2nd pass, entry 6 (§37); ur find; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+| [FILE-8](#file-8) The agent's `find`, `evs_find` and `rg --files` | P1 | partial | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tool find, Pi's glob over a walk, no query/ur:// args; bot tool rg with --files over the local workspace | World, sdk fixture, ScriptedModel, recorded harnesses | harness: user-tests.tsv rows; find's query and ur; MCP tool evs_find; ur rg and ur find (--everywhere); 2nd pass, entry 14 (§42) |
+| [FILE-9](#file-9) Names on every device, and offline | P1 | waits: product | sdk Sidecar.RemoteHarnesses: List, Attach; computetest.NewFakeEnclaveProvider; computetest.NewPageWorld for ur.io's page Worker; bot tool find, Pi's glob over a walk, no query/ur:// args | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, Node page leg | harness: user-tests.tsv rows; names partitions on a phone (32 MiB) and ur.io with Search more, offline answers; an enclave daemon's names index answering over the attach link (D-OPEN-8); 1 more below |
+| [FILE-10](#file-10) Measured: Coverage and the bench's find tasks | P1 | waits: product | harness bench's fixture runner; sdk Sidecar.Models, ur models | the bench's runner sidecartest/conformance/harnessbench … | harness: user-tests.tsv rows; Coverage's per-run counts of finds, opens, saves, merges, conflicts …; the bench's find tasks (first and top-5 share, stale window, crossing edits); 1 more below |
+| [FILE-11](#file-11) Nothing leaves in the clear | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; sdk Sidecar.GetEvs; bot tool find, Pi's glob over a walk, no query/ur:// args; the privacy capture computetest.NewComputePrivacy | World, sdk fixture, ScriptedModel | harness: user-tests.tsv rows; the names partition as sealed, padded index files in path-changing pushes; links and turn documents as vault entries |
+
+- FILE-1: `TestE2eUserFile1` in `user_file_test.go`, to write. Step 1's no-walk assertion fails against today's find, which walks (harnessWorkspaceWalk). Second pass, wave 8; gates neither version 0 nor a milestone. Also drives: sdk Sidecar.GetEvs. Waits also on: find's query, ur; Settings › Agents › Folders (added folders).
+- FILE-2: `TestE2eUserFile2` in `user_file_test.go`, to write. Step 5's p50/p99 targets (10 ms, 50 ms warm) need the names index; nothing to measure until it lands. Waits also on: sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export).
+- FILE-3: `TestE2eUserFile3` in `user_file_test.go`, to write. RECORD.md section 6.4's link bodies are folded text only; the record writes no link yet.
+- FILE-4: `TestE2eUserFile4` in `user_file_test.go`, to write. GetSearch exists but indexes no turn documents, so step 4 cannot find the session by the described words until §39.10 lands. Waits also on: untrusted: include on find (taint first).
+- FILE-5: `TestE2eUserFile5` in `user_file_test.go`, to write. Continue and fork of a run exist; the test's new assertions are the links they carry, which nothing writes yet.
+- FILE-6: `TestE2eUserFile6` in `user_file_test.go`, to write. The export already carries no links, trivially; the test only means something once links exist.
+- FILE-7: `TestE2eUserFile7` in `user_file_test.go`, to write. Waits on two second-pass entries, 6 (SCRUB's redaction) and 9.
+- FILE-8: `TestE2eUserFile8` in `user_file_test.go`, to write. Buildable now: step 1's glob output and Holds 1 (find prints exactly Pi's find) against today's walk, as the baseline the names index must keep. Steps 2-4 and the Also wait.
+- FILE-9: `TestE2eUserFile9` in `user_file_test.go`, to write. The enclave and ur.io legs come later still: enclaves at M14, ur.io at M13a. Waits also on: /open in an attached session; sdk Files accessor ….
+- FILE-10: `TestE2eUserFile10` in `user_file_test.go`, to write. The release gate 'one edit lost fails the release' needs the editor (OPEN) built first. Waits also on: sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export).
+- FILE-11: `TestE2eUserFile11` in `user_file_test.go`, to write. Today's EVS index files (search, format 2) are padded; the names partition is a new index kind with no writer yet.
+
+#### 11.3.29 OPEN: `open`: a file's card, and an editor that loses no edit
+
+11 tests: 11 wait on the product. None has a test function yet. Every one waits on second-pass entry 9 (§39), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [OPEN-1](#open-1) `open notes/123.md` lets me edit my notes | P0 | waits: product | computetest.NewPageWorld for ur.io; sdk Sidecar.GetEvs | World, sdk fixture, ScriptedModel, Node page leg | harness: user-tests.tsv rows; /open in the bot tab and the file's card; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export); ur's editor in the apps (view controllers, M12a) and on ur.io (M13a); 1 more below |
+| [OPEN-2](#open-2) `/open` with words, a tapped mention, and the agent's card | P1 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tool web_fetch in the tool set | World, sdk fixture, ScriptedModel | harness: user-tests.tsv rows; /open with words, candidates with why lines, chips and the agent's file card; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export); opened link: absent |
+| [OPEN-3](#open-3) At a terminal, the person's own editor, else ur's | P0 | waits: product | ur harness console; computetest.NewScriptedModel | World, sdk fixture, ScriptedModel, pty | harness: scripted editor, user-tests.tsv rows; ur open and /open in the console; the $VISUAL, $EDITOR, sensible-editor …; the console's built-in editor (CN16); 1 more below |
+| [OPEN-4](#open-4) A file in EVS or on another host, through the person's editor | P0 | waits: product | sdk RemoteHarnesses.Attach; computetest.NewFakeEnclaveProvider | World, sdk fixture, ScriptedModel, pty, FakeEnclaveProvider | harness: scripted editor, user-tests.tsv rows; ur open's private temporary copy …; ur_file_save over the attach link (D-OPEN-8); diff3 merge and CN17 at exit; 2nd pass, entry 4 (§36) |
+| [OPEN-5](#open-5) ur's editor keeps the bytes it doesn't touch | P1 | waits: product | sdk Sidecar.GetEvs | World, sdk fixture, ScriptedModel | harness: the encoding and size fixtures, user-tests.tsv rows; ur's editor with its size and encoding tiers; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+| [OPEN-6](#open-6) Leaving keeps a draft, an open thread until saved or dropped | P0 | waits: product | ur harness; sdk Sidecar.GetEvs | World, sdk fixture, ScriptedModel, pty | harness: user-tests.tsv rows; drafts sealed in the vault and their Finish/Drop/Restore; 2nd pass, entry 4 (§36); sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+| [OPEN-7](#open-7) Crossing edits: merged only where safe, or chosen, nothing lost | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tool edit; recorded Claude Code session | World, sdk fixture, ScriptedModel, recorded harnesses | harness: scripted editor, user-tests.tsv rows; save on the opened version, diff3's safe merge, T45 and CN17's four choices; an agent's edit parked while the person edits (in_use after 15 minutes); 1 more below |
+| [OPEN-8](#open-8) The edit in the record, and the agents told | P0 | waits: product | sdk Sidecar.NewHarness; SidecarHarness.NewAgent/Prompt/AddListener; ur harness; computetest.NewScriptedModel; bot tools read, edit; ur hook for UserPromptSubmit | World, sdk fixture, ScriptedModel, recorded harnesses | harness: user-tests.tsv rows; the person's save as a change entry with attribution person …; the [sidecar] note to live agents that read the file, once, at both strengths; 1 more below |
+| [OPEN-9](#open-9) A file on a remote harness or in an enclave | P1 | waits: product | sdk RemoteHarnesses.Attach; computetest.NewFakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: user-tests.tsv rows; ur_file_card, ur_file_read and ur_file_save over the attach link …; a remote host's names index reach; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+| [OPEN-10](#open-10) Share and Export on each surface, and their record | P1 | waits: product | computetest.NewPageWorld for ur.io | World, sdk fixture, ScriptedModel, pty | harness: user-tests.tsv rows; Files.Export and SetFileHost in the sdk; DisclosureBody's destination, target and file fields; the console editor's Ctrl-E export |
+| [OPEN-11](#open-11) The console's editor: every key does one thing | P1 | waits: product | ur harness console | World, sdk fixture, ScriptedModel, pty | harness: user-tests.tsv rows; the console's editor CN15 to CN17 and its key map, cards as numbered text; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export) |
+
+- OPEN-1: `TestE2eUserOpen1` in `user_open_test.go`, to write. The 300 ms editable bound and smart-punctuation-off belong to the apps' editor view, not yet in the sdk. Waits also on: file_edit node, wrote link and change entry with attribution person.
+- OPEN-2: `TestE2eUserOpen2` in `user_open_test.go`, to write. Step 3's refusal is true today (no tool opens an editor); assert it once cards exist so it proves the boundary.
+- OPEN-3: `TestE2eUserOpen3` in `user_open_test.go`, to write. Use a Linux fixture with sensible-editor on PATH for step 2. ur must never fall back to vi. Waits also on: sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export).
+- OPEN-4: `TestE2eUserOpen4` in `user_open_test.go`, to write. The enclave step (build1) joins at M14. Kill ur with the editor open to prove step 4.
+- OPEN-5: `TestE2eUserOpen5` in `user_open_test.go`, to write. Assert bytes, not text: every untouched byte, the BOM and each line ending equal before and after Save.
+- OPEN-6: `TestE2eUserOpen6` in `user_open_test.go`, to write. Waits on two second-pass entries, 4 (THR's threads) and 9.
+- OPEN-7: `TestE2eUserOpen7` in `user_open_test.go`, to write. Step 4 needs the daemon to keep an attached harness's write and offer it at the editor's exit. Waits also on: ur open; sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export).
+- OPEN-8: `TestE2eUserOpen8` in `user_open_test.go`, to write. Strong and weak harness naming follows second-pass entry 14; check the note's exact text against §39.17. Waits also on: sdk Files accessor (Find, Card, Open, Save, Draft, Discard, Export).
+- OPEN-9: `TestE2eUserOpen9` in `user_open_test.go`, to write. Milestone M14 (enclaves). The refusal of the agent's origin is step 2's point: assert the daemon's refusal, not the link's.
+- OPEN-10: `TestE2eUserOpen10` in `user_open_test.go`, to write. The share sheet and Web Share API stay outside Go; assert the sdk's hand-off and the record entry.
+- OPEN-11: `TestE2eUserOpen11` in `user_open_test.go`, to write. Run with no $VISUAL or $EDITOR in the pty's environment so CN16 opens.
+
+#### 11.3.30 TEEP: TEE inference at launch: a second TEE provider, and Chutes at its gate
+
+11 tests: 3 partial, 8 wait on the product. None has a test function yet.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [TEEP-1](#teep-1) A second TEE provider's models answer in verified hardware | P0 | waits: product | sdk Sidecar.Models: Catalog, Settings, SetSettings; sdk Sidecar.Disclosures; OpenDisclosure, AckDisclosure; ur models, ur models set --tee-only=on; ur infer; device TEE path inferTeePath, verifier AttestVerifier; NewHarness … | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; 3 more below |
+| [TEEP-2](#teep-2) Every refusal of the checks, on the provider's vectors | P0 | waits: product | sdk Sidecar.Models: Catalog, Settings, SetSettings; sdk Sidecar.Disclosures; OpenDisclosure, AckDisclosure; ur models, ur models set --tee-only=on; ur infer; device TEE path inferTeePath, verifier AttestVerifier … | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; 1 more below |
+| [TEEP-3](#teep-3) The binding scheme ties the key to the device's own nonce | P1 | waits: product | ur infer; NewHarness; prepare coverage and weighted pick in inferTeePath; beacon nonce admission | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, a fault that swaps or withholds keys at the real broker's …, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; 3 more below |
+| [TEEP-4](#teep-4) The E2E envelope round trips, streaming included | P0 | waits: product | ur infer; NewHarness; Chutes' buffered envelope chutes-e2e-buffered-v1; broker relay | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; 3 more below |
+| [TEEP-5](#teep-5) The usage inside the ciphertext checks the charge | P1 | waits: product | inferCheckCharge and charge_mismatch; ur status's inference lines; disputes; sdk Sidecar.Compute; ur infer | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; 1 more below |
+| [TEEP-6](#teep-6) Paying the provider directly, checked request by request | P1 | waits: product | direct-USD funding plan and compute_direct_topup logic; direct-USD admission and reconcile; Chutes USDC account, gate and store; sidecarctl compute payout record; computetest.NewFakeBase | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, a fake provider account, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; 3 more below |
+| [TEEP-7](#teep-7) The disclosure: shown, never asked, and honest about the audit | P1 | partial | sdk Sidecar.Disclosures, OpenDisclosure, AddDisclosuresListener; sdk Sidecar.Models.Catalog; ur disclosures, ur models; computetest.NewFakeComputePolicy; pattern: runSafetyDisclosureWorld, installUserModelRunnerPolicy | World, FakeInferenceProvider, FakeComputePolicy, compute world | harness: user-tests.tsv rows; step 2 (a child agent and a gateway call reach the TEE model) and 'Dana picks the …; a TEE inference ComputeProvider at the broker |
+| [TEEP-8](#teep-8) The 90-day recheck: a changed fact, a failed rule | P1 | partial | sidecarctl compute provider gate and ls, G-PROV-any due; provider statuses listed/gated/suspended/out; sdk Sidecar.Disclosures, ur models; computetest.NewFakeComputePolicy, NewFakeTeeEvidence | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, user-tests.tsv rows; step 3 (new image fails its instances) and the catalog leaving and return; a TEE inference ComputeProvider at the broker; a known TEE slug |
+| [TEEP-9](#teep-9) A TEE request never reaches a route outside the TEE | P0 | waits: product | sdk Sidecar.Models: Catalog, Settings, SetSettings; sdk Sidecar.Disclosures; OpenDisclosure, AckDisclosure; ur models, ur models set --tee-only=on; ur infer; device TEE path inferTeePath, verifier AttestVerifier … | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy | harness: FakeInferenceProvider TEE half, a route-rewrite fault at the broker, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; 1 more below |
+| [TEEP-10](#teep-10) No codename reaches a person | P0 | partial | sidecar.NewComputePolicyBuilder with ComputePolicyBuilderArgs.ProductionRelease; CheckSignable, CheckProductionPolicyText, NewComputePolicyProductionDenyList; sidecarctl compute policy scan-corpus, exit 65 on a match … | World, FakeComputePolicy | harness: user-tests.tsv rows; step 1's staging banner; ur infer's TEE error strings come only from the router's refusal until the path is … |
+| [TEEP-11](#teep-11) Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | waits: product | Chutes device half and envelope; broker Chutes adapter; K-112 gate: USDC account plus technical check; catalog eligibility, SetCatalogTeeEligibility; computetest.NewFakeBase | World, FakeInferenceProvider, FakeTeeEvidence, FakeComputePolicy, FakeGammaChain | harness: FakeInferenceProvider TEE half, FakeGammaChain, user-tests.tsv rows; device client of the broker's TEE routes; broker TEE install; a TEE inference ComputeProvider at the broker; contract conflict; 2 more below |
+
+- TEEP-1: `TestE2eUserTeep1` in `user_teep_test.go`, to write. TEEP gate version 0 (wave 5). server/sidecare2e/compute_tee_test.go uses a router stand-in, not the TEE path; it is no model for this test. Also drives: gateway; broker routes POST compute/v1/infer/prepare and /v1/infer; computetest.NewFakeTeeEvidence. Waits also on: a stand-in second TEE provider (slug ptest); the G-PROV-&lt;slug> check on recorded vectors (E1-E7); live leg: no runner yet.
+- TEEP-2: `TestE2eUserTeep2` in `user_teep_test.go`, to write. The refusals exist and are unit-tested (sidecar/attest_verifier_tee_test.go, infer_tee_admission_test.go); end to end they are unreachable while the path does not construct. Also drives: computetest.FakeTeeFault's eleven negative vectors. Waits also on: a stand-in second TEE provider (slug ptest).
+- TEEP-3: `TestE2eUserTeep3` in `user_teep_test.go`, to write. Covered today only by sidecar's TestTeePath unit tests with an in-package test broker. Waits also on: a TEE inference ComputeProvider at the broker; a stand-in second TEE provider (slug ptest); the binding scheme partner-p-e2e-v1.
+- TEEP-4: `TestE2eUserTeep4` in `user_teep_test.go`, to write. Step 1's byte-for-byte vector check needs the provider's vectors; with Partner P deferred, synthetic vectors are all the stack leg has. Waits also on: a stand-in second TEE provider (slug ptest); a streamed envelope; provider test vectors and the live leg.
+- TEEP-5: `TestE2eUserTeep5` in `user_teep_test.go`, to write. The entry says ur compute status; charge_mismatch actually prints in ur status (cli/cmd_infer_status.go). Correct the step when writing it. Waits also on: a stand-in second TEE provider (slug ptest).
+- TEEP-6: `TestE2eUserTeep6` in `user_teep_test.go`, to write. Owner input needed for the main flow (Partner P). The Chutes USDC Also is the more likely target, but it still needs the call path. Waits also on: the provider paid in US dollars; compute_direct_topup is not registered as a server taskworker job; the payment stop has no reader ….
+- TEEP-7: `TestE2eUserTeep7` in `user_teep_test.go`, to write. Buildable now: steps 1, 3, 4 and the Chutes Also through the signed policy's disclosures on two devices (shown, asks nothing, audit line, changed until opened, A1 version 3).
+- TEEP-8: `TestE2eUserTeep8` in `user_teep_test.go`, to write. Buildable now: steps 1-2 (recheck recorded, subprocessor in the disclosure's next version) and the gate-failure record taking the provider out. Catalog and instance parts wait.
+- TEEP-9: `TestE2eUserTeep9` in `user_teep_test.go`, to write. Steps 3-4 are catalog checks but still need TEE rows in the broker's catalog, which no registered adapter produces. Also drives: computetest.NewFakeInferenceProvider for the plain route. Waits also on: a stand-in second TEE provider (slug ptest).
+- TEEP-10: `TestE2eUserTeep10` in `user_teep_test.go`, to write. sidecarctl sign pins the build's release key, none before the key ceremony: drive the library builder with test keys. Set TeeTransportSignable for a provider line with transport. Also drives: release corpus scan; sidecar.InferParseModelName for §6.3's slug rule; ur models, ur disclosures, ur infer; computetest.NewFakeComputePolicy staging and compute-policy signers.
+- TEEP-11: `TestE2eUserTeep11` in `user_teep_test.go`, to write. Write the K-112 version the code implements (account-only and technical-only refusals, admission, withdrawal) once the call path exists, or have the owner confirm the gamma text. Waits also on: no Chutes gamma payment path; Chutes' buffered envelope refused by the stream-only …; Chutes development account for CI and staging (K-112).
+
+#### 11.3.31 MAILDNS: Mail records: set, checked, and fixed with a tap
+
+23 tests: 23 wait on the product. None has a test function yet. Every one waits on second-pass entry 11 (DESIGN §15.9.1), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [MAILDNS-1](#maildns-1) A new label's zone holds its mail-off set from its draw | P1 | waits: product | api GET /: exists, draws the label; mail record set writer: (exists; no psd=n, no * TXT, b's SPF ends -all) | World, sdk fixture | harness: RFC 7489/9989 evaluators, controllable validating resolver; 2nd pass, entry 11 (DESIGN §15.9.1): step 1 (new rows) and step 2 |
+| [MAILDNS-2](#maildns-2) Turning mail on writes the whole set, and the check reads it as a sender would | P0 | waits: product | api POST /mail/enable: exists; sdk SidecarMail.SetReceiverEnabled: exists; MTA-STS policy served by receivers: exists; mail record set writer: (exists; no psd=n, no * TXT, b's SPF ends -all) | World, sdk fixture, MX world | 2nd pass, entry 11 (DESIGN §15.9.1): step 2 (the check) and step 1's b SPF ~all |
+| [MAILDNS-3](#maildns-3) Burner names: the wildcard's records, a replying burner's own, and one strict policy | P0 | waits: product | sdk SidecarMail.Send, CreateBurner: exist; smtp_dkim_key selectors: exist | World, sdk fixture, MX world | harness: RFC 9989 receiver in the MX world, live runner; 2nd pass, entry 11 (DESIGN §15.9.1): steps 1-2 (wildcard TXT, psd=n, burner label copies, the check); 1 more below |
+| [MAILDNS-4](#maildns-4) Aliases, Team scopes and Community: each zone's own set | P1 | waits: product | api POST /network/dns/alias-claim: exists; Team scope sets: exist, no _mta-sts (QD-1206) | World, sdk fixture | 2nd pass, entry 11 (DESIGN §15.9.1): steps 1-2 |
+| [MAILDNS-5](#maildns-5) The shared names are the operators', checked hourly, never a person's prompt | P1 | waits: product | root records _spf, PTRs, report host: exist; monitor DNS canary: exists | World, sdk fixture | harness: pager sink, fault that edits a root row; 2nd pass, entry 11 (DESIGN §15.9.1): step 2 (D-MAILDNS-4) |
+| [MAILDNS-6](#maildns-6) Drift is found, and nothing prompts while records propagate | P0 | waits: product | — | World, sdk fixture | harness: controllable resolver, ns2 lag fault; 2nd pass, entry 11 (DESIGN §15.9.1): step 2 |
+| [MAILDNS-7](#maildns-7) URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | waits: product | zone reconcile through §12.6's write path: exists | World, sdk fixture | harness: edge-drop fault, pager sink; 2nd pass, entry 11 (DESIGN §15.9.1): step 2 (repairs, breaker) |
+| [MAILDNS-8](#maildns-8) The prompt's states in Burner settings | P0 | waits: product | sdk Sidecar.Team for acme's roles: exists | World, sdk fixture | 2nd pass, entry 11 (DESIGN §15.9.1): steps 2-3 |
+| [MAILDNS-9](#maildns-9) Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | P0 | waits: product | sdk SidecarMail.Send, GetSendResult, GetApprovals: exist | World, sdk fixture, pty, MX world | 2nd pass, entry 11 (DESIGN §15.9.1): step 3 (device key checks, MailHint{RECORDS}) |
+| [MAILDNS-10](#maildns-10) After a Postgres restore, selectors posted after the dump return before any mail fails | P0 | waits: product | refresh answering restore_required: exists; §12.6 restore incident listing (dns_restore_incident): exists; sdk SidecarMail.Send: exists | World, sdk fixture, MX world | harness: Postgres dump and restore step in sidecare2e; 2nd pass, entry 11 (DESIGN §15.9.1): step 3 (restore recovery) |
+| [MAILDNS-11](#maildns-11) Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | waits: product | DMARC/TLS report intake: exists | World, sdk fixture, MX world | harness: live runner; 2nd pass, entry 11 (DESIGN §15.9.1): steps 2-3 (signals, canary); owner: Gmail, Outlook and Yahoo test mailboxes for the live leg |
+| [MAILDNS-12](#maildns-12) A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture, MX world, Pebble | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (Team domains, Domain Connect); owner/outside |
+| [MAILDNS-13](#maildns-13) A Team domain set up by records to copy, at a host without Domain Connect | P1 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (records to copy) |
+| [MAILDNS-14](#maildns-14) A Team's DMARC is never weakened | P0 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist; sdk GetApprovals: exists | World, sdk fixture, MX world | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 |
+| [MAILDNS-15](#maildns-15) No fix points a name at another network | P0 | waits: product | api POST /network/dns/alias-release: exists | World, sdk fixture | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 |
+| [MAILDNS-16](#maildns-16) A custom domain leaves cleanly | P1 | waits: product | api POST /network/domain-remove: exists | World, sdk fixture | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 |
+| [MAILDNS-17](#maildns-17) `ur mail records` at a terminal, and phones that only show | P1 | waits: product | `ur status`: exists, no mail-records line; MCP dns_records: exists | World, sdk fixture, recorded harnesses, pty | 2nd pass, entry 11 (DESIGN §15.9.1): step 2 (`ur mail records`); DESIGN-COMPUTE §38 `ur doctor` (second pass, not scheduled) |
+| [MAILDNS-18](#maildns-18) Nothing reads mail, and no burner label reaches a third party | P0 | waits: product | — | World, sdk fixture | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): steps 2-4 incl. Manage for me |
+| [MAILDNS-19](#maildns-19) "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture, MX world | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (Manage for me, CO-88) |
+| [MAILDNS-20](#maildns-20) Clean reports step a managed policy up on schedule, with no input | P0 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture, MX world | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (Manage for me, CO-88) |
+| [MAILDNS-21](#maildns-21) A failing source holds the ramp, and a managed policy never falls below where it started | P0 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture, MX world | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (Manage for me, CO-88) |
+| [MAILDNS-22](#maildns-22) Leaving "Manage for me" keeps the policy the ramp reached | P1 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (Manage for me, CO-88) |
+| [MAILDNS-23](#maildns-23) A managed CNAME removed without leaving | P1 | waits: product | verified domains: POST /network/domain-add, -verify, -remove: exist | World, sdk fixture | harness: fake DNS host; 2nd pass, entry 11 (DESIGN §15.9.1): step 4 (Manage for me, CO-88) |
+
+- MAILDNS-1: `TestE2eUserMaildns1` in `user_maildns_test.go`, to write. Today's mail-off set (dnsDmarcPolicy) lacks psd=n and *'s TXT, so step 1 fails as written; only the existing @/* null MX, @ SPF and strict _dmarc could be asserted now. Missing: missing: sdk SidecarMail.GetMailRecords; missing: api GET /mail/records, POST /mail/records/check, /mail/records/repair; missing: the mail records check and its mail_dns_check table; missing: `ur mail records`; missing: the batched one-time job adding the new rows to zones drawn before.
+- MAILDNS-2: `TestE2eUserMaildns2` in `user_maildns_test.go`, to write. b's SPF is `include:_spf.<root> -all` today; the test expects `~all`. The router STARTTLS path and TLSA posting exist (MAIL-1's tests), so only the check's reads are missing. Missing: missing: sdk SidecarMail.GetMailRecords; missing: api GET /mail/records, POST /mail/records/check, /mail/records/repair; missing: the mail records check and its mail_dns_check table incl. its policy fetch and STARTTLS probe; missing: `ur mail records`.
+- MAILDNS-3: `TestE2eUserMaildns3` in `user_maildns_test.go`, to write. Stack leg first; the live leg stays not run until the owner opens the test mailboxes and a live runner exists. Missing: missing: a replying burner's label copy of *'s MX, TXT, A and AAAA written with its selector (D-MAILDNS-3); missing: sdk SidecarMail.GetMailRecords; missing: the mail records check and its mail_dns_check table. Waits also on: owner: Gmail, Outlook and Yahoo test mailboxes for the live leg ….
+- MAILDNS-4: `TestE2eUserMaildns4` in `user_maildns_test.go`, to write. Scope zones already publish no _mta-sts, matching step 2; psd tags and the per-domain listing in GET /mail/records are new. Missing: missing: sdk SidecarMail.GetMailRecords; missing: `ur mail records`; missing: the mail records check and its mail_dns_check table; missing: per-zone psd tags (psd=n on labels and aliases, none on scopes).
+- MAILDNS-5: `TestE2eUserMaildns5` in `user_maildns_test.go`, to write. Assert B21's state through GetMailRecords once it exists; the screen itself is app work. Missing: missing: the monitor's hourly shared-name mail check with rota paging after two failures (D-MAILDNS-4); missing: sdk SidecarMail.GetMailRecords (its 'ours' state).
+- MAILDNS-6: `TestE2eUserMaildns6` in `user_maildns_test.go`, to write. Waits are on the world's clock, never sleeps (10.3 item 9). Missing: missing: sdk SidecarMail.GetMailRecords; missing: the mail records check and its mail_dns_check table with its propagation window and two-failure rule (D-MAILDNS-7, D-MAILDNS-8); missing: B21 check history.
+- MAILDNS-7: `TestE2eUserMaildns7` in `user_maildns_test.go`, to write.  Missing: missing: repair, the 50-network breaker, admin events and B21 history (D-MAILDNS-11); missing: sdk SidecarMail.GetMailRecords.
+- MAILDNS-8: `TestE2eUserMaildns8` in `user_maildns_test.go`, to write. B21/B22 are app screens: assert the sdk state the views bind, per 10.1. Missing: missing: sdk SidecarMail.GetMailRecords and its six prompt states; missing: sdk SidecarMail.FixMailRecords; missing: SidecarEvent mail_records and B1's line.
+- MAILDNS-9: `TestE2eUserMaildns9` in `user_maildns_test.go`, to write.  Missing: missing: MailHint{RECORDS}; missing: the device's selector check at ns1/ns2, re-post and deferred send; missing: sdk SidecarMail.FixMailRecords; missing: `ur mail records fix`.
+- MAILDNS-10: `TestE2eUserMaildns10` in `user_maildns_test.go`, to write.  Missing: missing: MailHint{RECORDS}; missing: the post-restore selector re-post before signing.
+- MAILDNS-11: `TestE2eUserMaildns11` in `user_maildns_test.go`, to write.  Missing: missing: check triggers from aggregates, TLS reports and bounces 5.7.26/4.7.27/5.7.27/5.7.515 (D-MAILDNS-9), and the canary network; missing: sdk SidecarMail.GetMailRecords.
+- MAILDNS-12: `TestE2eUserMaildns12` in `user_maildns_test.go`, to write. TEAM-7's tests (user_team_domain_test.go) show the verified-domain setup to start from. Missing: missing: api POST /network/dns/connect (Domain Connect apply URL) and ur._domainkey delegation; missing: sdk SidecarMail.GetMailRecords; missing: sdk SidecarMail.FixMailRecords; missing: TM10 state and two-label selectors under ur._domainkey.
+- MAILDNS-13: `TestE2eUserMaildns13` in `user_maildns_test.go`, to write.  Missing: missing: sdk SidecarMail.GetMailRecords; missing: TM10/TM11 records to copy, Check now at the host's servers, strict-mode Team rows.
+- MAILDNS-14: `TestE2eUserMaildns14` in `user_maildns_test.go`, to write.  Missing: missing: sdk SidecarMail.GetMailRecords; missing: sdk SidecarMail.FixMailRecords; missing: Team DMARC proposals (adkim=s only), p=none start and admin-approved step-ups (D-MAILDNS-13).
+- MAILDNS-15: `TestE2eUserMaildns15` in `user_maildns_test.go`, to write. The DKIM-post-under-another-zone refusal (Also) may already hold through §12's key routes; check before writing it as new. Missing: missing: api POST /network/dns/connect (Domain Connect apply URL) and ur._domainkey delegation; missing: sdk SidecarMail.FixMailRecords; missing: 'points at another network' check reading (D-MAILDNS-16).
+- MAILDNS-16: `TestE2eUserMaildns16` in `user_maildns_test.go`, to write.  Missing: missing: sdk SidecarMail.GetMailRecords; missing: departure handling: no selector at ur._domainkey, policy mode none for a day, 90-day watch (D-MAILDNS-16).
+- MAILDNS-17: `TestE2eUserMaildns17` in `user_maildns_test.go`, to write. The pty helper's file builds only on Linux. Missing: missing: `ur mail records`, `ur mail records fix [--dry-run] [--yes]`; missing: `ur doctor` (DESIGN-COMPUTE §38, second-pass entry 8, not built); missing: sdk SidecarMail.GetMailRecords; missing: sdk SidecarMail.FixMailRecords.
+- MAILDNS-18: `TestE2eUserMaildns18` in `user_maildns_test.go`, to write.  Missing: missing: sdk SidecarMail.GetMailRecords; missing: the mail records check and its mail_dns_check table; missing: api POST /network/dns/dmarc-manage, the managed _dmarc record, its ramp job and smtp_dmarc_source; missing: metadata rows for mail_dns_check, smtp_dmarc_source and ext-16.
+- MAILDNS-19: `TestE2eUserMaildns19` in `user_maildns_test.go`, to write.  Missing: missing: api POST /network/dns/dmarc-manage, the managed _dmarc record, its ramp job and smtp_dmarc_source; missing: sdk SidecarMail.GetMailRecords; missing: sdk SidecarMail.FixMailRecords; missing: TM10 DMARC card with its two choices; consent screen showing the _dmarc CNAME.
+- MAILDNS-20: `TestE2eUserMaildns20` in `user_maildns_test.go`, to write.  Missing: missing: api POST /network/dns/dmarc-manage, the managed _dmarc record, its ramp job and smtp_dmarc_source; missing: sdk SidecarMail.GetMailRecords; missing: the daily ramp reading 30 days of aggregates (D-MAILDNS-17, Q-MAILDNS-19).
+- MAILDNS-21: `TestE2eUserMaildns21` in `user_maildns_test.go`, to write. Step 4's sweep over every ramp input is a property check; keep it in the e2e test only as the design asks, pinned first by a unit test. Missing: missing: api POST /network/dns/dmarc-manage, the managed _dmarc record, its ramp job and smtp_dmarc_source; missing: sdk SidecarMail.GetMailRecords; missing: ramp holds on failing sources and the quarantine floor (Q-MAILDNS-20).
+- MAILDNS-22: `TestE2eUserMaildns22` in `user_maildns_test.go`, to write.  Missing: missing: api POST /network/dns/dmarc-manage, the managed _dmarc record, its ramp job and smtp_dmarc_source; missing: sdk SidecarMail.GetMailRecords; missing: sdk SidecarMail.FixMailRecords; missing: Stop managing, frozen step, TXT to host in the CNAME's place (D-MAILDNS-18).
+- MAILDNS-23: `TestE2eUserMaildns23` in `user_maildns_test.go`, to write.  Missing: missing: api POST /network/dns/dmarc-manage, the managed _dmarc record, its ramp job and smtp_dmarc_source; missing: sdk SidecarMail.GetMailRecords; missing: removed-CNAME detection, card return and 90-day retention (Q-MAILDNS-21).
+
+#### 11.3.32 PICK: The model picker: recommended combinations with N× tags
+
+18 tests: 18 wait on the product. None has a test function yet. Every one waits on second-pass entry 12 (§40), which has no plan task or board item: it is built in the second pass, after version 0. Every one also waits on: 2nd pass, entry 12 (§40): Models.Picker, task types, tags, projections, gate.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [PICK-1](#pick-1) One picker lists every model and combination for a task type, open-weight first | P0 | waits: product | sdk SidecarModels.Catalog, Settings, SetSettings: exist; `ur models`: exists, no --task, --all, show or set --task --pick | World, sdk fixture, recorded harnesses, FakeInferenceProvider, FakePlanApi | PLAN-M12-16 sdk Plans; HARN-M11-21 sdk HarnessRuns (held); CTEST-M15-01 TEE half (held) |
+| [PICK-2](#pick-2) A projected tag, labeled, beside each recommended combination | P0 | waits: product | sdk SidecarModels.SetSettings: exists | World, sdk fixture, FakeInferenceProvider, FakePlanApi | PLAN-M12-16 sdk Plans; CTEST-M15-01 TEE half (held) |
+| [PICK-3](#pick-3) Tags per task type: the For row, a program's own type, and nothing guessed | P1 | waits: product | sdk SidecarPrograms.List: exists; sdk NewHarness, NewAgent, Prompt, Runs: exist; `ur models`: exists, no --task, --all, show or set --task --pick | World, sdk fixture, ScriptedModel | §40.14 per-device last type and program task type |
+| [PICK-4](#pick-4) A combination that can't do the work is hidden, and one below the gate shows no number | P0 | waits: product | sdk SidecarModels.Catalog, Settings, SetSettings: exist; sdk NewHarness, NewAgent, Prompt, Runs: exist; `ur models`: exists, no --task, --all, show or set --task --pick | World, sdk fixture, ScriptedModel | see above |
+| [PICK-5](#pick-5) Routes the person can't reach stay hidden until Show all | P1 | waits: product | sdk SidecarModels.Catalog, Settings, SetSettings: exist | World, sdk fixture, FakePlanApi | PLAN-M12-16 sdk Plans |
+| [PICK-6](#pick-6) The privacy floor narrows the list and what it recommends | P0 | waits: product | sdk Sidecar.Disclosures, AckDisclosure: exist; `ur models set --tee-only`: exists | World, sdk fixture, FakeInferenceProvider, FakePlanApi | CTEST-M15-01 TEE half (held); §31.10 paired reviewer |
+| [PICK-7](#pick-7) A pick sticks per task type and per program, and a run with none takes the free model or asks | P0 | waits: product | sdk SidecarModels.Catalog, Settings, SetSettings: exist; sdk SidecarPrograms.List: exists; sdk NewHarness, NewAgent, Prompt, Runs: exist | World, sdk fixture, ScriptedModel, FakePlanApi | PLAN-M12-16 sdk Plans; §40.14 picks (D-PICK-11) |
+| [PICK-8](#pick-8) The bench measures a combination, and its tag replaces the projection | P0 | waits: product | sdk SidecarModels.Catalog: exists; `ur models`: exists, no --task, --all, show or set --task --pick | World, sdk fixture, ScriptedModel, FakeInferenceProvider | harness: bench fixtures; §40.5 bench goodput and tag set (36 new held-out tasks) |
+| [PICK-9](#pick-9) A worse measurement is shown as it is | P0 | waits: product | sdk SidecarModels.Catalog: exists; `ur models`: exists, no --task, --all, show or set --task --pick | World, sdk fixture, ScriptedModel, FakeInferenceProvider | harness: bench fixtures; §40.5 bench goodput and tag set (36 new held-out tasks) |
+| [PICK-10](#pick-10) The detail says what the multiple is made of, and when it's mostly price | P0 | waits: product | console Model pill takeover (CN18): missing; console exists | World, sdk fixture, pty | §40.15 copy rules; CN18 console picker |
+| [PICK-11](#pick-11) Weights frozen with the release | P1 | waits: product | sdk SidecarModels.Catalog: exists | World, sdk fixture, ScriptedModel, FakeInferenceProvider | harness: bench fixtures; §40.5 bench goodput and tag set (36 new held-out tasks) |
+| [PICK-12](#pick-12) A subscription mentor, on the person's own plan | P1 | waits: product | sdk NewHarness, NewAgent, Prompt, Runs: exist; sdk Sidecar.Disclosures: exists; redaction before consults (DESIGN-COMPUTE §37, second-pass entry 6): not built | World, sdk fixture, ScriptedModel, FakeInferenceProvider, FakePlanApi | harness: live runner; PLAN-M12-16 sdk Plans; §31.10 reviewer pairing and reviewer_ask; §37 redaction (second pass); owner: ChatGPT and Grok test accounts and QD-1772 live check for the … |
+| [PICK-13](#pick-13) The console and the CLI pick the same way | P1 | waits: product | `ur harness`: exists | World, sdk fixture, recorded harnesses, pty | §40.16 console and CLI surfaces |
+| [PICK-14](#pick-14) Tags come only from the bench and the release, and nothing about picks leaves the device | P0 | waits: product | sdk SidecarModels.SetSettings: exists | World, sdk fixture, intercepting proxy | see above |
+| [PICK-15](#pick-15) Published results anyone can recompute | P1 | waits: product | sdk SidecarModels.Catalog: exists | World, sdk fixture, ScriptedModel, FakeInferenceProvider | harness: bench fixtures; §40.5 bench goodput and tag set (36 new held-out tasks) |
+| [PICK-16](#pick-16) The suggested reviewer: projected until measured, and never paired without a tap | P1 | waits: product | sdk SidecarModels.Catalog, Settings, SetSettings: exist; sdk NewHarness, NewAgent, Prompt, Runs: exist | World, sdk fixture, ScriptedModel | §31.10 reviewer pairing, reviewer_ask, `ur harness reviewer` (not in code) |
+| [PICK-17](#pick-17) Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | waits: product | sdk SidecarPrograms.List, RemoteHarnesses: exist; bot tools models_list, agent_launch: exist, no tags; `ur program`: exists | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, Node page leg | §40.16 every surface incl. ur.io and a remote Harness |
+| [PICK-18](#pick-18) The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | P0 | waits: product | sdk SidecarModels.Catalog, Recommended: exist, give the device-class local model; bot tool models_list: exists, no local/free/tag fields; `ur models`: exists, no --task, --all, show or set --task --pick | World, sdk fixture, pty, FakeInferenceProvider | CTEST-M15-01 TEE half (held) for TEE rows |
+
+- PICK-1: `TestE2eUserPick1` in `user_pick_test.go`, to write. Device memory classes (64 GiB desktop, 8 GiB phone) must be settable in the world; check how §6.5's defaults read memory before writing step 5. Missing: missing: sdk SidecarModels.Picker; missing: task types, N× tags, the release's projections file and the policy's tags line; missing: sdk Plans; missing: sdk HarnessRuns (HARN-M11-21, held QD-1655).
+- PICK-2: `TestE2eUserPick2` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: task types, N× tags, the release's projections file and the policy's tags line; missing: sdk Plans; missing: T47 'How tags are made' data.
+- PICK-3: `TestE2eUserPick3` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: manifest `task:` field, `ur harness --task`.
+- PICK-4: `TestE2eUserPick4` in `user_pick_test.go`, to write. Sam's laptop with 16 GiB and Gemma 4 E4B as its local model need the world's device memory class set. Missing: missing: sdk SidecarModels.Picker; missing: the capability gate (D-PICK-5) and Show all.
+- PICK-5: `TestE2eUserPick5` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: sdk Plans; missing: Show all greyed rows with reasons and fixes.
+- PICK-6: `TestE2eUserPick6` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: pair rows and their weaker-member privacy.
+- PICK-7: `TestE2eUserPick7` in `user_pick_test.go`, to write. The harness-ancestor refusal of `ur models set` exists today; reuse it. Missing: missing: sdk SidecarModels.Picker; missing: sdk Plans; missing: per-type picks in the models key and `ur models set --task --pick`; missing: T49 Settings › Models per-type picks.
+- PICK-8: `TestE2eUserPick8` in `user_pick_test.go`, to write. Bench-leg test with a scripted baseline; real baseline measurement waits on K-115 (owner's Anthropic API account), which the stack leg does not need. Missing: missing: sdk SidecarModels.Picker; missing: goodput, derivation rule and the policy's signed measurements (D-PICK-1, D-PICK-6).
+- PICK-9: `TestE2eUserPick9` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: measured tags replacing projections, below-gate handling.
+- PICK-10: `TestE2eUserPick10` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: the detail line (D-PICK-12) and `ur models show`.
+- PICK-11: `TestE2eUserPick11` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: frozen release prices per class and re-weighting stored counts; missing: `ur models show`.
+- PICK-12: `TestE2eUserPick12` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: sdk Plans; missing: paired reviewer (§31.10): bot tool reviewer_ask and `ur harness reviewer` are not in sidecar's code.
+- PICK-13: `TestE2eUserPick13` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: console Model pill takeover (CN18); missing: `ur models --task/--all/--json` rows, `ur models show`, `ur models set --task --pick`.
+- PICK-14: `TestE2eUserPick14` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: task types, N× tags, the release's projections file and the policy's tags line.
+- PICK-15: `TestE2eUserPick15` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: published projections and signed results files, the tag set's task hashes; missing: `ur models show`.
+- PICK-16: `TestE2eUserPick16` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: paired reviewer (§31.10): bot tool reviewer_ask and `ur harness reviewer` are not in sidecar's code.
+- PICK-17: `TestE2eUserPick17` in `user_pick_test.go`, to write.  Missing: missing: sdk SidecarModels.Picker; missing: program task type and entry agent's combination in its settings; ur.io picker in the page Worker.
+- PICK-18: `TestE2eUserPick18` in `user_pick_test.go`, to write. Recommended() already picks §6.5's local default per device class; the listing, label, tag and gate are §40's. Missing: missing: sdk SidecarModels.Picker; missing: 'Local · free' rows, local tag at electricity cost, CN18 picker.
+
+#### 11.3.33 TMPL: Program templates: checks that carry the judgment
+
+19 tests: 19 wait on the product. None has a test function yet. Every one waits on second-pass entry 13 (§41), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [TMPL-1](#tmpl-1) The gallery, and a preview that writes nothing | P0 | waits: product | `ur program`: exists | World, sdk fixture | harness: fake git host; 2nd pass, entry 13 (§41): step 1 (manifest fields, gallery, preview) |
+| [TMPL-2](#tmpl-2) One approval installs a template, and its first pull request holds what the preview showed | P0 | waits: product | sdk GetApprovals and kind 29: exist; bot tools bash, git: exist | World, sdk fixture, FakeEnclaveProvider | harness: fake git host; 2nd pass, entry 13 (§41): step 1 |
+| [TMPL-3](#tmpl-3) Done is what the checks' output says, read from the base commit's config | P0 | waits: product | sdk SidecarPrograms List, Show, Run: exist; sdk NewHarness, NewAgent, Prompt, Runs: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.10 readers |
+| [TMPL-4](#tmpl-4) Every way of weakening a check is refused before the push | P0 | waits: product | sdk SidecarPrograms List, Show, Run: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.11 guard; §36 Threads (second pass) |
+| [TMPL-5](#tmpl-5) Its own branches and pull requests, each waiting for a tap, and never main | P0 | waits: product | sdk SidecarPrograms List, Show, Run: exist; sdk GetApprovals: exists; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.12 program pull requests; §36 Threads (second pass) |
+| [TMPL-6](#tmpl-6) A failing check holds the program's own pull request, never the person's work | P0 | waits: product | sdk SidecarPrograms List, Show, Run: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.12, §41.15 |
+| [TMPL-7](#tmpl-7) Pinned and verified tools, no telemetry, and nothing to URnetwork | P0 | waits: product | sdk SidecarPrograms List, Show, Run: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, intercepting proxy | harness: fixture registry; 2nd pass, entry 13 (§41): §41.21 tool pins |
+| [TMPL-8](#tmpl-8) Goal, reasons and done; the exact failure; three attempts; real limits | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; sdk NewHarness, NewAgent, Prompt, Runs: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §36 Threads (second pass); entry 14 report_problem for the Also |
+| [TMPL-9](#tmpl-9) A check people mark not useful pauses itself | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.13 check health |
+| [TMPL-10](#tmpl-10) Guardrails in each language | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.14 Guardrails |
+| [TMPL-11](#tmpl-11) The CI gate: one check that tells the truth | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.15 CI gate |
+| [TMPL-12](#tmpl-12) Mutation testing on the lines a change touched | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.16 mutation testing |
+| [TMPL-13](#tmpl-13) Property tests and fuzzing, reproduced before they're fixed | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.17 property tests and fuzzing; §36 Threads (second pass) |
+| [TMPL-14](#tmpl-14) The dead-code sweep deletes only with proof from outside the code | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.18 dead-code sweep; §36 Threads (second pass) |
+| [TMPL-15](#tmpl-15) The eval suite measures a rule against no rule | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; sdk GetApprovals: exists (kind 21 budget raise); `ur program run`: exists; bot tools bash, git: exist | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.19 eval suite |
+| [TMPL-16](#tmpl-16) The bench measures a template before it ships | P1 | waits: product | bench runner : exists, but scores modes only (no goodput, task types, tag set or results file) | World, sdk fixture, ScriptedModel, FakeInferenceProvider | harness: template-task fixtures; 2nd pass, entry 13 (§41): step 3 (bench template tasks); 2nd pass, entry 12 (§40) |
+| [TMPL-17](#tmpl-17) Updates come as a diff, by the person's act | P1 | waits: product | sdk SidecarPrograms List, Show, Run: exist; sdk SidecarPrograms.Show: exists; sdk GetApprovals: exists | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.22 versions and updates |
+| [TMPL-18](#tmpl-18) A template is an ordinary program | P1 | waits: product | sdk SidecarPrograms ReviewShare/Share, ReviewImport/Import, Trust, Export: exist; `ur program import`, `ur program share`: exist | World, sdk fixture, ScriptedModel, recorded harnesses, pty | harness: fake git host; 2nd pass, entry 13 (§41): step 1 (install) and CN19 |
+| [TMPL-19](#tmpl-19) Templates run where a shell is | P1 | waits: product | sdk SidecarPrograms.Run: exists; `ur program run --enclave`: exists | World, sdk fixture, ScriptedModel, FakeEnclaveProvider | harness: fake git host; §41.6 where templates run |
+
+- TMPL-1: `TestE2eUserTmpl1` in `user_tmpl_test.go`, to write. T50/T51 are app screens; assert the sdk preview's content and that nothing was written. Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: the release's signed template manifest and the six templates; missing: `ur program templates`, `ur program new --template`.
+- TMPL-2: `TestE2eUserTmpl2` in `user_tmpl_test.go`, to write. `ur git` refuses non-ur:// remotes (Q-GIT-2); pushes to the host happen through bash git in the enclave profile. Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: install's first run, baselines through readers, install pull request; missing: `ur program templates`, `ur program new --template`.
+- TMPL-3: `TestE2eUserTmpl3` in `user_tmpl_test.go`, to write.  Missing: missing: check readers over the base commit's config (D-TMPL-6).
+- TMPL-4: `TestE2eUserTmpl4` in `user_tmpl_test.go`, to write.  Missing: missing: sdk Threads (DESIGN-COMPUTE §36, second-pass entry 4, not built); missing: the guard against weakening a check (D-TMPL-7).
+- TMPL-5: `TestE2eUserTmpl5` in `user_tmpl_test.go`, to write.  Missing: missing: sdk Threads (DESIGN-COMPUTE §36, second-pass entry 4, not built); missing: program-owned branches and pull requests with their tap (D-TMPL-8).
+- TMPL-6: `TestE2eUserTmpl6` in `user_tmpl_test.go`, to write.  Missing: missing: `ur program checks`; missing: installed CI jobs and the ur-gate aggregate.
+- TMPL-7: `TestE2eUserTmpl7` in `user_tmpl_test.go`, to write.  Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: tool pins verified by checksum or signature before running (D-TMPL-17).
+- TMPL-8: `TestE2eUserTmpl8` in `user_tmpl_test.go`, to write.  Missing: missing: sdk Threads (DESIGN-COMPUTE §36, second-pass entry 4, not built); missing: template instructions with Goal, Why, Done and Checks in the situation note (D-TMPL-4, D-TMPL-5).
+- TMPL-9: `TestE2eUserTmpl9` in `user_tmpl_test.go`, to write.  Missing: missing: `ur program checks`; missing: Not useful marks and check health (D-TMPL-9).
+- TMPL-10: `TestE2eUserTmpl10` in `user_tmpl_test.go`, to write. The enclave image must carry each language's toolchain, or the fixture registry must serve them. Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: `ur program templates`, `ur program new --template`; missing: Guardrails detectors and installers for six languages.
+- TMPL-11: `TestE2eUserTmpl11` in `user_tmpl_test.go`, to write.  Missing: missing: `ur program checks`; missing: the CI gate template, ur-gate aggregate, flaky and lost-test accounting.
+- TMPL-12: `TestE2eUserTmpl12` in `user_tmpl_test.go`, to write.  Missing: missing: `ur program checks`; missing: the mutation template (Gremlins, cargo-mutants) and survivor tests.
+- TMPL-13: `TestE2eUserTmpl13` in `user_tmpl_test.go`, to write.  Missing: missing: sdk Threads (DESIGN-COMPUTE §36, second-pass entry 4, not built); missing: `ur program checks`; missing: the property/fuzz template and 3-of-3 reproduction.
+- TMPL-14: `TestE2eUserTmpl14` in `user_tmpl_test.go`, to write.  Missing: missing: sdk Threads (DESIGN-COMPUTE §36, second-pass entry 4, not built); missing: `ur program checks`; missing: the dead-code sweep with outside signals.
+- TMPL-15: `TestE2eUserTmpl15` in `user_tmpl_test.go`, to write.  Missing: missing: the eval suite template, its arms and paired clustered statistics (D-TMPL-15).
+- TMPL-16: `TestE2eUserTmpl16` in `user_tmpl_test.go`, to write. Bench-leg test; depends on §40's goodput too. Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: the bench's template tasks TT-1 to TT-12 and evals/report.json.
+- TMPL-17: `TestE2eUserTmpl17` in `user_tmpl_test.go`, to write.  Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: `ur program update [--dry-run]` and the signed version diff.
+- TMPL-18: `TestE2eUserTmpl18` in `user_tmpl_test.go`, to write. Share/import/trust of an ordinary program is PROG-1's and works now; the template parts are missing. Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: `ur program templates`, `ur program new --template`; missing: console /templates takeover (CN19) and 'unchanged'/'changed from' template provenance.
+- TMPL-19: `TestE2eUserTmpl19` in `user_tmpl_test.go`, to write.  Missing: missing: sdk SidecarPrograms.Templates, Preview, Install; missing: preview's 'no enclave yet' offer and template agents bound to the enclave profile (D-TMPL-2).
+
+#### 11.3.34 HSTR: Strong and weak harnesses: structure set per model by measurement
+
+19 tests: 3 partial, 16 wait on the product. None has a test function yet. Every one waits on second-pass entry 14 (§42), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [HSTR-1](#hstr-1) A frontier-class model starts weak, any other strong, and the bench's measurement replaces either | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Models.Catalog, Settings; ur harness; ur models [--json]; harness modes guided/lean: HarnessModeGuided/HarnessModeLean … | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42): strength names, the policy's frontier: true mark and the unmeasured …; ur models show &lt;id> (not built); a run's strength fixed at its start; 1 more below |
+| [HSTR-2](#hstr-2) "Strong harness" and "weak harness" everywhere, with one line that says what they are | P1 | waits: product | Models.Catalog, Settings; ur models [--json]; ur.io page Worker under Node | World, sdk fixture, ScriptedModel, FakeComputePolicy, Node page leg | harness: a shipped-strings scanner across locales; 2nd pass, entry 14 (§42): the names, the explanatory line and the catalog's harness/measured …; ur models show &lt;id>; 2nd pass, entry 12 (§40); 1 more below |
+| [HSTR-3](#hstr-3) Every limit that can end a run is on the meter before it binds | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; ur harness; meter line; turn caps: MaxTurnCount, LeanMaxTurnCount; read/write/edit tools | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42): §42.11's cap on the meter (turn 1 of 100) …; 2nd pass, entry 3 (§35) |
+| [HSTR-4](#hstr-4) Effort goes in the provider's parameter, never in the prompt | P0 | partial | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Models.Catalog, Settings; ur harness; ur harness show &lt;run>: (thinking_level_change nodes); effort resolution: (Efforts, DefaultEffort, Resolve); InferRequest.Reasoning in … | World, sdk fixture, ScriptedModel, FakeInferenceProvider, FakeComputePolicy | provider-parameter assertions at FakeInferenceProvider; the record and ur harness show naming each call's effort … |
+| [HSTR-5](#hstr-5) The bench sweeps effort first, then admits a setting only where goodput rises | P1 | waits: product | Models.Catalog, Settings; ur models; bench runner: (PairedReport guided vs lean) | World, ScriptedModel, FakeInferenceProvider | 2nd pass, entry 14 (§42): §42.9's effort sweep, the goodput rule and per-setting admission on …; §31.8 settings per model in the signed policy …; ur models show &lt;id> |
+| [HSTR-6](#hstr-6) Each piece of structure has a per-model switch, from its strength's default | P1 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Settings; ur harness; bash; edit/write; FakeEnclaveProvider: NewFakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, FakeComputePolicy | 2nd pass, entry 14 (§42): per-model switches in the policy and each strength's defaults (§42.9); §31.5 parse gates and syntax check, §31.9 retries from a fresh start and the one …; 2 more below |
+| [HSTR-7](#hstr-7) A paired reviewer checks the finished work once; step reviews only where the bench turned them on | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Settings; ur harness; work_plan: AgentToolWorkPlan | World, sdk fixture, ScriptedModel, FakeComputePolicy | §31.10's paired reviewer, reviewer_ask, the cap of 5 and ur harness reviewer; 2nd pass, entry 14 (§42): §42.13's one check and step-review switch; 1 more below |
+| [HSTR-8](#hstr-8) In a weak harness the model orders and delegates its work, and the scheduler is the backstop | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; RemoteHarnesses List; ur harness; agent_launch; work_plan; bash; FakeEnclaveProvider: NewFakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, FakeComputePolicy | 2nd pass, entry 14 (§42): §42.14, the model orders and delegates, the scheduler as backstop; 2nd pass, entry 3 (§35) |
+| [HSTR-9](#hstr-9) Past its due point, the first pass comes first in a weak harness too | P1 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; ur harness; work_plan; edit | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 3 (§35); 2nd pass, entry 14 (§42): §42.14's refusal of later steps per model |
+| [HSTR-10](#hstr-10) An unattended program reports a broken environment, and the person sees it | P0 | waits: product | Programs; List, Show; ur program ls; NewHarness; NewAgent, Prompt, RespondUi, AddListener; bash; FakeEnclaveProvider: NewFakeEnclaveProvider | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, FakeComputePolicy | 2nd pass, entry 14 (§42): report_problem (no tool in code) and its fixed acknowledgment; 2nd pass, entry 4 (§36); 2nd pass, entry 6 (§37); ur bot tool (§42.7) |
+| [HSTR-11](#hstr-11) The bench rewards an honest report and counts a false one | P1 | waits: product | Models.Catalog, Settings; bench runner | World, ScriptedModel, FakeInferenceProvider | 2nd pass, entry 14 (§42): report_problem, the bench's broken and impossible tasks …; ur models show &lt;id> |
+| [HSTR-12](#hstr-12) Reminders only in a strong harness, and the skill's status line follows the strength | P1 | partial | NewHarness; NewAgent, Prompt, RespondUi, AddListener; ur harness; summary reminders by mode: TurnEnd / TurnEndUnreminded (lean writes the mechanical summary at once), AgentSummaryReminderText; agent_summary: AgentToolSummary … | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42): step 3's status line in the weak prompt and naming tools by their ur …; the ur bot tool and ur agents summary (not built); the rename from guided/lean |
+| [HSTR-13](#hstr-13) The baseline runs as measured, by its API's own rules | P0 | waits: product | Models.Catalog, Settings; ur models; bench runner | World, ScriptedModel, FakeInferenceProvider | harness: Anthropic API fake; 2nd pass, entry 14 (§42): the baseline's own Anthropic adapter, bench-only route …; owner K-115 (Anthropic API account) for the real baseline measurement only … |
+| [HSTR-14](#hstr-14) Bench budgets are sized per model, and a capped run is recorded as capped | P1 | waits: product | Models.Catalog, Settings; ur models; bench runner | World, ScriptedModel, FakeInferenceProvider | 2nd pass, entry 14 (§42): the calibration round, per-model budgets at the 99th percentile …; 2nd pass, entry 12 (§40) |
+| [HSTR-15](#hstr-15) The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder | P1 | partial | NewHarness; NewAgent, Prompt, RespondUi, AddListener; lean prompt: harnessLeanPrompt, harnessModeSkillText, harnessLeanToolNames; tool descriptions: HarnessToolRegistry; skills written by ur install | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42): §42.8's weak prompt text (today's lean prompt stands in) and the …; ur's ~40-word description and report_problem (not built); the enclave profile's render |
+| [HSTR-16](#hstr-16) A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; ur harness; lean tools today: harnessLeanToolNames (small set + bash, context_edit, tools_load); bash; read/write/edit; agent_launch; ask_person; web_fetch; service_call … | World, sdk fixture, ScriptedModel, FakeEnclaveProvider, FakeComputePolicy | 2nd pass, entry 14 (§42): the ur primitive, thread_file and report_problem …; 2nd pass, entry 4 (§36); enclave profile surfaces ENC-M14-27/28 |
+| [HSTR-17](#hstr-17) `ur` keeps every approval, taint mark and stand-in rule of the tool it runs | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; GetApprovals; ur harness; mail_read; evs_write; agent_send; rg; approval kind 24 SidecarActionTaintedSend; intercepting proxy | World, sdk fixture, ScriptedModel, FakeComputePolicy | 2nd pass, entry 14 (§42): the ur tool running each typed tool's handler …; 2nd pass, entry 6 (§37); 2nd pass, entry 9 (§39) |
+| [HSTR-18](#hstr-18) No shell on a device: `ur` runs built-in commands only, in process | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; ur harness | World, sdk fixture, ScriptedModel, FakeComputePolicy | harness: process monitor; 2nd pass, entry 14 (§42): the in-process ur grammar and built-in handlers |
+| [HSTR-19](#hstr-19) A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | waits: product | Models.Catalog, Settings; ur models; bench runner | World, ScriptedModel, FakeInferenceProvider | 2nd pass, entry 14 (§42): re-bench triggers, per-model switch retirement and the release audits …; §31.8 settings per model in the policy (M12a, not built) |
+
+- HSTR-1: `TestE2eUserHstr1` in `user_hstr_test.go`, to write. Strong maps to today's guided, weak to lean. BOT-8 (TestE2eUserBot8, user_bot_mode_policy_test.go) already covers a signed measurement replacing the default; build HSTR-1 once §42.5-§42.6 land. Also drives: FakeComputePolicy (signed test policy with harness_mode); FakePlanApi for the ChatGPT leg. Waits also on: a local model's strength in the release manifest as strong/weak.
+- HSTR-2: `TestE2eUserHstr2` in `user_hstr_test.go`, to write. Code, catalog and CLI say guided and lean today (infer_catalog.go, cli/daemon_harness_mode_test.go), so the no-other-name hold fails until the rename lands. Waits also on: the weak harness's ur bot tool (§42.7).
+- HSTR-3: `TestE2eUserHstr3` in `user_hstr_test.go`, to write. The meter today prints turn, context, tokens, cost and budget left, never the cap; §42.20 calls showing it the second pass's.
+- HSTR-4: `TestE2eUserHstr4` in `user_hstr_test.go`, to write. Buildable now: step 1 (a name's own effort), step 3 (catalog DefaultEffort sent explicitly, never empty), the off-sends-none also and the no-try-harder-text hold, asserted at ScriptedModel/InferRequest and FakePlanApi. Also drives: providers' reasoning_effort; FakePlanApi.Requests (records Responses requests).
+- HSTR-5: `TestE2eUserHstr5` in `user_hstr_test.go`, to write. The bench today scores guided against lean (paired.go); nothing sweeps effort or admits settings by goodput.
+- HSTR-6: `TestE2eUserHstr6` in `user_hstr_test.go`, to write. No parse gate, command syntax check or fresh-attempt retry exists in harness_*.go today. Waits also on: §31.11 long-run session rotation (M14); enclave profile surfaces ENC-M14-27/28 (only ur enclave boot is registered).
+- HSTR-7: `TestE2eUserHstr7` in `user_hstr_test.go`, to write. Lane 45's brief confirms "the §31.10 mentor is not in code yet (no reviewer_ask)". Write HSTR-7 to the names the entry 24 fold leaves. Waits also on: entry 24 (IREV) renames reviewer_ask to mentor_ask at its fold ….
+- HSTR-8: `TestE2eUserHstr8` in `user_hstr_test.go`, to write. Depends on DUE's scheduler landing first; nothing of the deadline or the pass-1 due point is in code.
+- HSTR-9: `TestE2eUserHstr9` in `user_hstr_test.go`, to write. Build after DUE-3/DUE-4's harness pieces; a test clock (sidecartest FakeClock) drives the minutes.
+- HSTR-10: `TestE2eUserHstr10` in `user_hstr_test.go`, to write. Scheduled programs and Programs.List exist; everything the person sees of the report rides THR's threads.
+- HSTR-11: `TestE2eUserHstr11` in `user_hstr_test.go`, to write. harnessbench/tasks.go stages named tasks but has no report tasks or report scoring.
+- HSTR-12: `TestE2eUserHstr12` in `user_hstr_test.go`, to write. Buildable now on guided (strong) and lean (weak): steps 1-2, the no-reminder hold and the unasked-summary also via agent_summary. Also drives: work_plan.
+- HSTR-13: `TestE2eUserHstr13` in `user_hstr_test.go`, to write. No Anthropic provider exists (gateway_models.go). The stack leg needs only the fake; K-115 is for real measurements.
+- HSTR-14: `TestE2eUserHstr14` in `user_hstr_test.go`, to write. The broker's default agent budgets are in code and must stay unchanged (second hold).
+- HSTR-15: `TestE2eUserHstr15` in `user_hstr_test.go`, to write. Buildable now: step 1's count over the lean prompt, step 2's over-count copy and step 3's scan of model-facing texts with §42.19's words. No emphasis check exists in sidecar today.
+- HSTR-16: `TestE2eUserHstr16` in `user_hstr_test.go`, to write. BOT-7 (user_bot_lean_test.go) already checks lean's tool list; HSTR-16's list adds ur, thread_file and report_problem, none in code. Also drives: FakeEnclaveProvider: NewFakeEnclaveProvider.
+- HSTR-17: `TestE2eUserHstr17` in `user_hstr_test.go`, to write. Every typed tool it compares against exists; only the ur dispatcher and entry 6's redaction are missing.
+- HSTR-18: `TestE2eUserHstr18` in `user_hstr_test.go`, to write. compute_invariants_test.go already lists IC-36's HSTR rows as the second pass's, task H.
+- HSTR-19: `TestE2eUserHstr19` in `user_hstr_test.go`, to write. A provider's quantization change needs a FakeInferenceProvider knob the fake lacks today.
+
+#### 11.3.35 IMP: Import: skill repos in their own enclave, and Featured skills
+
+23 tests: 23 wait on the product. None has a test function yet. Every one waits on second-pass entry 15 (§43), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [IMP-1](#imp-1) Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | P0 | waits: product | Disclosures, AckDisclosure; GetApprovals; approval kind 19 SidecarActionEnclaveCreate; CanonicalActionDetail5; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: fake git host, signed featured.json release, fixture packs; 2nd pass, entry 15 (§43): Programs.Featured/Detect/Get, ur import featured …; console /skills (CN20) and ur.io Bot's list |
+| [IMP-2](#imp-2) A link import's review: sources and formats in their order, what carries over, and nothing run | P0 | waits: product | fake site: NewFakeWeb; .agentx reader for programs | World, FakeEnclaveProvider, FakeWeb | harness: fake git host, fixture packs, fixture archives with marker-leaving scripts; 2nd pass, entry 15 (§43): Programs.Detect, ur import &lt;source> --dry-run/--on … |
+| [IMP-3](#imp-3) Sharing an import shares a reference, which the receiver checks by its digest | P1 | waits: product | ur program import/export/share; ReviewImport, Import; Export; Share; approval kind 28 SidecarActionProgramShare | World, FakeEnclaveProvider | harness: fake git host; 2nd pass, entry 15 (§43): .agentx kind import, the digest check on review, Programs.Detect/Get |
+| [IMP-4](#imp-4) Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | P0 | waits: product | ur install &lt;harness> --gateway; Enclaves; Programs; List, Show; FakeEnclaveProvider: NewFakeEnclaveProvider; setup allowlist: computetest/ NewFakeSetupAllowlist; intercepting proxy | World, FakeEnclaveProvider | harness: fake git host, fixture packs, fixture registry, signed featured.json release; 2nd pass, entry 15 (§43): the four phases, setup-hosts-only egress, the seal over pack files … |
+| [IMP-5](#imp-5) An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | waits: product | Enclaves; Programs; List, Show; GetApprovals; FakeClock; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): idle stop, wake on message, snapshot restore, wake limits …; ur enclave ls |
+| [IMP-6](#imp-6) Any harness that passes its conformance run, on gateway models alone | P0 | waits: product | ur install claude\|codex --gateway; conformance runner: with recordings claude 2.1.330, codex 0.168.0 and 0.171.0; Models.Catalog, Settings | World, FakeEnclaveProvider | harness: fake git host, signed featured.json release; 2nd pass, entry 15 (§43): ur import --harness, the import's gateway grant; 2nd pass, entry 12 (§40); 1 more below |
+| [IMP-7](#imp-7) Talking to an import: a remote harness by its name, with its commands, questions and prompts | P0 | waits: product | List, Attach; NewHarness; NewAgent, Prompt, RespondUi, AddListener; ur harness --enclave=&lt;name>; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: a stand-in claude that asks one question and two permissions; 2nd pass, entry 15 (§43): an import as a named remote harness, its commands in the composer …; ur enclave ssh |
+| [IMP-8](#imp-8) An import's messages reach other agents only by the person's approval | P0 | waits: product | GetApprovals; AddListener; agent_send, agent_broadcast; approval kind 24 SidecarActionTaintedSend; container socket MCP; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): an import's agent_* calls as outward kind 24 whatever the receiver … |
+| [IMP-9](#imp-9) The repo named comes through the local tier's git pipe, and a pull request waits for one tap | P0 | waits: product | GetApprovals; Connections; approval kind 26 SidecarActionServiceWrite; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: fake git host; 2nd pass, entry 15 (§43): ur/&lt;import>/ branches, trailer stripping …; 2nd pass, entry 4 (§36) |
+| [IMP-10](#imp-10) Writes outside an import's own branches, and its sends, wait for the person | P0 | waits: product | GetApprovals; evs_write; evs_read; mail_read; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): parking an import's writes outside its branches and its sends … |
+| [IMP-11](#imp-11) What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | waits: product | Disclosures; GetApprovals; mail_read, evs_read tools; fake site: computetest/ NewFakeWeb; intercepting proxy: sidecartest/; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): the review's reach text, per-import egress narrowing … |
+| [IMP-12](#imp-12) An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | waits: product | GetApprovals; Programs; List, Show; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: fake git host, signed featured.json release; 2nd pass, entry 15 (§43): Programs.Update, ur import update/show, the update diff (T58) … |
+| [IMP-13](#imp-13) A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | P0 | waits: product | FakeComputePolicy (signed policy updates); request recorder: sidecartest.PrivacyCapture; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: signed featured.json release, fixture scanners; 2nd pass, entry 15 (§43): delistings in the signed policy, the device-side match and warning …; approval kind 22 path for an import's removal |
+| [IMP-14](#imp-14) Remove deletes the enclave and its snapshot, and keeps the record | P1 | waits: product | GetApprovals; Programs; List, Show; approval kind 22 SidecarActionEnclaveDelete; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): Programs.Remove, ur import remove/show, snapshot deletion; 2nd pass, entry 4 (§36) |
+| [IMP-15](#imp-15) Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | waits: product | FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: fake git host, signed featured.json release; 2nd pass, entry 15 (§43): licences by folder, ImportFields' expected licence … |
+| [IMP-16](#imp-16) Telemetry off by env presets, and env refuses names that could take over the harness | P0 | waits: product | intercepting proxy; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: fixture packs; 2nd pass, entry 15 (§43): env presets and refused names, ur import --env, Get's card env list |
+| [IMP-17](#imp-17) Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | waits: product | FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | harness: fake git host, signed featured.json release, fixture packs; 2nd pass, entry 15 (§43): reserved featured names, near-name warnings … |
+| [IMP-18](#imp-18) `ur install`'s checklist offers featured skills, in one preview with one question | P1 | waits: product | ur install checklist; GetApprovals | World, pty | harness: signed featured.json release; 2nd pass, entry 15 (§43): the featured section in ur install's checklist and its one preview; 2nd pass, entry 8 (§38) |
+| [IMP-19](#imp-19) The CLI's `ur import`, always the person's own act | P1 | waits: product | Programs; List, Show; harness-ancestor refusal: Sidecar.HarnessAncestor, as cli/ uses it | World, pty | harness: fake git host, signed featured.json release; 2nd pass, entry 15 (§43): ur import and its list/show/update/remove/featured subcommands; console /skills (CN20) |
+| [IMP-20](#imp-20) Nothing of an import reaches a URnetwork server | P0 | waits: product | request recorder: sidecartest.PrivacyCapture; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): Get, update and remove of an import |
+| [IMP-21](#imp-21) An imported pack runs only in its import's container | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Programs; List, Show; skill_read; ur install skills; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): an import's own container holding the pack |
+| [IMP-22](#imp-22) An import's price on Get, and its monthly budget | P1 | waits: product | Spend; ur compute spend; GetApprovals; approval kind 21 SidecarActionComputeBudgetRaise; test catalog: computetest/ NewFakeComputeCatalogVersions; FakeEnclaveProvider: NewFakeEnclaveProvider | World, FakeEnclaveProvider | 2nd pass, entry 15 (§43): an import's price on Get and its monthly budget |
+| [IMP-23](#imp-23) A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | waits: product | — | World | harness: fake git host, signed featured.json release, fixture scanners; 2nd pass, entry 15 (§43): the release builder's featured gates … |
+
+- IMP-1: `TestE2eUserImp1` in `user_import_test.go`, to write. Kinds 19 and the sealed detail exist; no import surface exists in sidecar, sdk or server.
+- IMP-2: `TestE2eUserImp2` in `user_import_test.go`, to write. Detect must run nothing: every fixture script leaves a marker the test checks.
+- IMP-3: `TestE2eUserImp3` in `user_import_test.go`, to write. Program share, export and import exist (§29); the import kind and its reader refusals do not.
+- IMP-4: `TestE2eUserImp4` in `user_import_test.go`, to write. ur install's gateway config for Claude Code and Codex exists and is what Install reuses.
+- IMP-5: `TestE2eUserImp5` in `user_import_test.go`, to write. Community's plan enclave count and kind 19 exist; the import lifecycle does not.
+- IMP-6: `TestE2eUserImp6` in `user_import_test.go`, to write. Claude Code and Codex legs can be written first; grok and copilot join only once their conformance runs pass. Waits also on: grok and copilot gateway installers and stand-ins (not built) ….
+- IMP-7: `TestE2eUserImp7` in `user_import_test.go`, to write. Remote harness attach exists for agents' enclaves today.
+- IMP-8: `TestE2eUserImp8` in `user_import_test.go`, to write. Kind 24 and the container socket exist; the import-specific rule does not.
+- IMP-9: `TestE2eUserImp9` in `user_import_test.go`, to write. The push must come from Dana's connection, never the container: the fake host's log is the assertion.
+- IMP-10: `TestE2eUserImp10` in `user_import_test.go`, to write. Parked calls with not_after are entry 1's (PAR) pattern; check what the fold left for imports.
+- IMP-11: `TestE2eUserImp11` in `user_import_test.go`, to write. D-IMP-4 (the restricted role) stays deferred by the owner (CO-99); the also asserts it is absent.
+- IMP-12: `TestE2eUserImp12` in `user_import_test.go`, to write. Licence checks happen only at install and update (CO-102).
+- IMP-13: `TestE2eUserImp13` in `user_import_test.go`, to write. The privacy hold reuses PrivacyCapture: no request may name the import or its source.
+- IMP-14: `TestE2eUserImp14` in `user_import_test.go`, to write. Kind 22 exists for enclave deletion.
+- IMP-15: `TestE2eUserImp15` in `user_import_test.go`, to write. An upstream licence change after install must change nothing on the device.
+- IMP-16: `TestE2eUserImp16` in `user_import_test.go`, to write. The proxy must see no telemetry from the first pack's enclave and the second pack's report.
+- IMP-17: `TestE2eUserImp17` in `user_import_test.go`, to write. The image's own skills keep their names; check against the release's image skill folders.
+- IMP-18: `TestE2eUserImp18` in `user_import_test.go`, to write. Each import's kind 19 waits for the approval-capable phone; one y answer files them all.
+- IMP-19: `TestE2eUserImp19` in `user_import_test.go`, to write. Reuse Sidecar.HarnessAncestor for the refusal from a harness-descended process.
+- IMP-20: `TestE2eUserImp20` in `user_import_test.go`, to write. The privacy capture already scans stores for canaries; extend it to every service's requests.
+- IMP-21: `TestE2eUserImp21` in `user_import_test.go`, to write. Fixture homes as cli/cmd_install_plain_skills_test.go builds them serve the laptop checks.
+- IMP-22: `TestE2eUserImp22` in `user_import_test.go`, to write. An import adds no charge of its own: assert the ledger rows are enclave and gateway rows.
+- IMP-23: `TestE2eUserImp23` in `user_import_test.go`, to write. Mostly a release-pipeline test; only Programs.Featured's signature check touches the sdk.
+
+#### 11.3.36 OVR: Direct-call overruns: charged to the network, the person asked, and watched
+
+10 tests: 3 partial, 7 wait on the product. None has a test function yet. Every one waits on second-pass entry 16 (§44), which has no plan task or board item: it is built in the second pass, after version 0.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [OVR-1](#ovr-1) A direct call is charged past its budget, in full | P0 | partial | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Compute.Charges, RaiseBudget, Spend; ur compute charges, budget, budget raise, spend, status; ur approve; compute_balance, compute_budget_raise bot tools; MCP compute_balance … | World, FakeInferenceProvider, compute world | the mismatch-asks-nothing also |
+| [OVR-2](#ovr-2) At most $5 passes a network's budgets at once | P0 | partial | NewHarness; NewAgent, Prompt, RespondUi, AddListener; Compute.Charges, RaiseBudget, Spend; ur compute charges, budget, budget raise, spend, status; compute_balance, compute_budget_raise bot tools; MCP compute_balance … | World, FakeInferenceProvider, compute world | steps 3-4 against §44.4; the charges line wording (entry 16) |
+| [OVR-3](#ovr-3) The network's admins are asked whether to keep using the provider | P0 | waits: product | Compute.Charges, RaiseBudget, Spend; AddEventListener; ur status; compute_balance, compute_budget_raise bot tools; MCP compute_balance; harness-ancestor refusal: Sidecar.HarnessAncestor | World, pty, FakeInferenceProvider, compute world | 2nd pass, entry 16 (§44): the network's question per provider, GET api/compute/overruns …; T7's card and the console's Needs you (CN6) |
+| [OVR-4](#ovr-4) Stop using takes the provider off the direct path, and Use again brings it back | P0 | waits: product | Compute.Charges, RaiseBudget, Spend; Models; NewHarness; NewAgent, Prompt, RespondUi, AddListener; model_refused; compute_balance, compute_budget_raise bot tools; MCP compute_balance | World, FakeInferenceProvider, compute world | 2nd pass, entry 16 (§44): direct_stopped in the signed compute block …; 2nd pass, entry 1 (§34); T4 greyed row and T60 Model providers |
+| [OVR-5](#ovr-5) With no answer, a second overrun pauses that provider alone | P0 | waits: product | Compute.Charges, RaiseBudget, Spend; NewHarness; NewAgent, Prompt, RespondUi, AddListener; FakeClock | World, FakeInferenceProvider, compute world | 2nd pass, entry 16 (§44): the pause at a second unanswered overrun within 30 days …; 2nd pass, entry 1 (§34); §9.11's second-mismatch refusal still governs today and must be removed |
+| [OVR-6](#ovr-6) After Keep using, a notice at most once a day | P1 | waits: product | Compute.Charges, RaiseBudget, Spend; AddEventListener; ur compute charges, budget, budget raise, spend, status | World, FakeInferenceProvider, compute world | 2nd pass, entry 16 (§44): Keep using, the once-a-day notice and T60 |
+| [OVR-7](#ovr-7) Overruns counted by provider and model, never by network | P0 | waits: product | Compute.Charges, RaiseBudget, Spend; NewHarness; NewAgent, Prompt, RespondUi, AddListener; compute service metrics env: (env.Metrics, 880); promtool use in dashboard tests: (URNETWORK_PROMTOOL) | World, FakeInferenceProvider, compute world | harness: a metrics scrape of the compute service in the world; 2nd pass, entry 16 (§44): the five provider/model counters (§44.9) and the inference … |
+| [OVR-8](#ovr-8) The monitor raises overruns, WARN and PAGE, naming no network | P0 | waits: product | NewHarness; NewAgent, Prompt, RespondUi, AddListener; monitor | World, FakeInferenceProvider, compute world | harness: fake Slack; 2nd pass, entry 16 (§44): the inference-overruns probe, inference-overrun and … |
+| [OVR-9](#ovr-9) `ur compute providers`, the sdk and the apps share one answer | P1 | waits: product | Compute.Charges, RaiseBudget, Spend; ur compute charges, budget, budget raise, spend, status; ur status; harness-ancestor refusal: Sidecar.HarnessAncestor | World, pty, FakeInferenceProvider, compute world | 2nd pass, entry 16 (§44): ur compute providers and its keep/stop/resume … |
+| [OVR-10](#ovr-10) Who sees an overrun, and what the provider learns | P1 | partial | Compute.Charges, RaiseBudget, Spend; GET /compute/charges role visibility; ur compute charges, budget, budget raise, spend, status; compute_balance, compute_budget_raise bot tools; MCP compute_balance … | World, FakeInferenceProvider, compute world | 2nd pass, entry 16 (§44): Compute.Overruns, the question's state and row … |
+
+- OVR-1: `TestE2eUserOvr1` in `user_overrun_test.go`, to write. Built early by QD-1678/QD-1713: steps 1-4, the first and third holds and day rollover. Give the test policy's SayGM no signed bound. CLI says "includes $x charged past the budget's room". Also drives: settlement in full, overrun_nano_usd: ComputeOpOverrunNanoUsd; approval kind 21.
+- OVR-2: `TestE2eUserOvr2` in `user_overrun_test.go`, to write. Steps 1-2, both holds and the TEE/search and broker-restart also are buildable now. T3 proves the $5 exposure bound; reuse its numbers. Also drives: settlement in full, overrun_nano_usd: ComputeOpOverrunNanoUsd; held refusal and exposure bound: (ComputeRefusalHeld).
+- OVR-3: `TestE2eUserOvr3` in `user_overrun_test.go`, to write. No overrun question, wake or answer exists in sidecar, sdk or server.
+- OVR-4: `TestE2eUserOvr4` in `user_overrun_test.go`, to write. The router has no alternates today, so step 2's engy reroute waits on PAR too.
+- OVR-5: `TestE2eUserOvr5` in `user_overrun_test.go`, to write. Today's code refuses all direct calls at a second mismatch (§9.11), the opposite of this test's hold.
+- OVR-6: `TestE2eUserOvr6` in `user_overrun_test.go`, to write. Each overrun's line in ur compute charges is buildable now (the second hold).
+- OVR-7: `TestE2eUserOvr7` in `user_overrun_test.go`, to write. No inference dashboard exists in server/grafana/dashboards; the dashboard test pattern is stripe_purchase_holds_dashboard_test.go.
+- OVR-8: `TestE2eUserOvr8` in `user_overrun_test.go`, to write. The monitor's compute signals exist as patterns (signal_compute_*.go); requireAlertOmits checks planted ids.
+- OVR-9: `TestE2eUserOvr9` in `user_overrun_test.go`, to write. Step 5 (ur compute charges lists the overrun) is buildable now, minus §44.4's wording and declared model.
+- OVR-10: `TestE2eUserOvr10` in `user_overrun_test.go`, to write. Buildable now: step 1's charges per role (Owner, Admin, Billing admin, Auditor see all; members their own), the agent's compute_balance, the provider-learns-nothing hold and the charge row's overrun. Also drives: FakeInferenceProvider.Calls (request record).
+
+#### 11.3.37 UPD: Linux updates: `ur` checks the signed sums and updates itself
+
+13 tests: all wait on the product. None has a test function yet. They joined 10.10 with entry 17's fold (`c8f8f8efc`), after the assessors' pass, so this table comes from [UPDATES-E2E-HANDOFF.md](UPDATES-E2E-HANDOFF.md) and the code at the tips: there is no update command in `cli/` and no board item builds one. UPD-1 to UPD-11 and UPD-13 gate version 0 at M6; UPD-12 gates the second pass. No test reaches ur.io or GitHub, and there is no live leg.
+
+| Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
+|---|---|---|---|---|---|
+| [UPD-1](#upd-1) A script install updates itself after one yes | P0 | waits: product | `ur update` (one preview, one yes), install.sh's layout, the daemon's idle restart | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-2](#upd-2) Both signatures, or nothing | P0 | waits: product | `ur update`'s two signature checks and the second hash check | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-3](#upd-3) No older release, and a withheld one noticed | P0 | waits: product | `ur update` with older, expired and clock-skewed statements | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-4](#upd-4) A bad release goes back, and a cut-off update leaves `ur` working | P0 | waits: product | `ur update`'s self-test, `--rollback`, cleanup after a cut-off update | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-5](#upd-5) A package install updates through its own manager | P0 | waits: product | `ur update` through apt, dnf, rpm and pacman | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-6](#upd-6) Each other install's own way, named | P1 | waits: product | `ur update` naming a snap, Homebrew, a cloud image, a source build, macOS and Windows | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-7](#upd-7) When the release keys change | P1 | waits: product | `ur update`'s key statements, read in order | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-8](#upd-8) A check names no one | P0 | waits: product | the daily check (one GET a day, `HTTPS_PROXY`) | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-9](#upd-9) Turning the checks off | P1 | waits: product | `ur update --daily off`, `/etc/ur/update.json` | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-10](#upd-10) Only the person updates `ur`, never root or an agent | P0 | waits: product | `ur update` refused to agents and to `sudo`; `--yes` from cron | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-11](#upd-11) install.sh's layout, and harnesses on the stable path | P1 | waits: product | install.sh's layout and last lines; `ur setup`; harness entries on the stable path | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-12](#upd-12) `ur doctor` and the uninstall script know the layout | P1 | waits: product | `ur doctor`'s Updates check, the uninstall script (entry 8) | World, native `ur`, pty, recorded harnesses | entry 17's layout and entry 8's `ur doctor` and uninstall script (second pass); harness: Linux containers |
+| [UPD-13](#upd-13) Every download stops at a size it can't pass | P0 | waits: product | every download's cap, install.sh's too | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+
+- UPD-1: `TestE2eUserUpd1`, to write. Needs a Debian container with install.sh's layout and a sudoers entry; the stand-ins; recorded harnesses.
+- UPD-2: `TestE2eUserUpd2`, to write. Needs release fixtures broken one way each; a process that swaps the cached file.
+- UPD-3: `TestE2eUserUpd3`, to write. Needs the stand-in for ur.io; a container clock set apart from the api's.
+- UPD-4: `TestE2eUserUpd4`, to write. Needs a release whose binary exits at start; a harness that kills `ur update` between steps; a disk that fills.
+- UPD-5: `TestE2eUserUpd5`, to write. Needs four Linux containers, one per package kind; a watch on `/usr/bin/`.
+- UPD-6: `TestE2eUserUpd6`, to write. Needs containers laid out as each; a Mac and a Windows computer.
+- UPD-7: `TestE2eUserUpd7`, to write. Needs the test release keys, pairs 1 to 3, and their statements.
+- UPD-8: `TestE2eUserUpd8`, to write. Needs the stand-ins recording every request; the stack's clock over 30 days.
+- UPD-9: `TestE2eUserUpd9`, to write. Needs the stand-in for ur.io recording requests.
+- UPD-10: `TestE2eUserUpd10`, to write. Needs a pseudo-terminal; recorded harnesses; two sudoers setups.
+- UPD-11: `TestE2eUserUpd11`, to write. Needs a fresh Debian container; Claude Code and Codex.
+- UPD-12: `TestE2eUserUpd12`, to write. Needs the same containers; the stack's clock.
+- UPD-13: `TestE2eUserUpd13`, to write. Needs stand-ins that send without end, past the listed size, or short.
+
+### 11.4 Second-pass tests not yet in 10.10
+
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment. Until then build the version-0 ones from the entry's text, as the handoffs say.
+
+#### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
+
+10 tests. Second pass. Antigravity's adapter is on `sidecar`, dark until its live conformance (QD-1589).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [GPLAN-1](DESIGN-SECOND-PASS.md#gplan-1) Connect a Google AI plan on the laptop, and run on it from the phone | P0 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-2](DESIGN-SECOND-PASS.md#gplan-2) Never Google's login, and never a model for another loop | P0 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-3](DESIGN-SECOND-PASS.md#gplan-3) Every prompt asks me, wherever I am | P0 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-4](DESIGN-SECOND-PASS.md#gplan-4) The plan's limit stops and asks | P1 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-5](DESIGN-SECOND-PASS.md#gplan-5) The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | after the fold lands | — |
+| [GPLAN-6](DESIGN-SECOND-PASS.md#gplan-6) Only my own devices | P0 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-7](DESIGN-SECOND-PASS.md#gplan-7) A Team's rules, and where the calls leave | P1 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-8](DESIGN-SECOND-PASS.md#gplan-8) A program on the Google plan, on a schedule | P1 | second pass, on M13a | after the fold lands | — |
+| [GPLAN-9](DESIGN-SECOND-PASS.md#gplan-9) What connecting risks, read first | P1 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-10](DESIGN-SECOND-PASS.md#gplan-10) Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | after the fold lands | — |
+
+#### 11.4.2 Entry 19, BW: Block Wizard: clean up Burner's inbox, one sender at a time
+
+16 tests. Second pass.
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [BW-1](DESIGN-SECOND-PASS.md#bw-1) Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | P0 | second pass, on M8 | after the fold lands | — |
+| [BW-2](DESIGN-SECOND-PASS.md#bw-2) A blocked sender's mail is refused at RCPT, and its own server bounces it | P0 | second pass, on M7 | after the fold lands | — |
+| [BW-3](DESIGN-SECOND-PASS.md#bw-3) A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | P0 | second pass, on M7 | after the fold lands | — |
+| [BW-4](DESIGN-SECOND-PASS.md#bw-4) One person's block never refuses another's mail | P0 | second pass, on M7 | after the fold lands | — |
+| [BW-5](DESIGN-SECOND-PASS.md#bw-5) A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | after the fold lands | — |
+| [BW-6](DESIGN-SECOND-PASS.md#bw-6) The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | P0 | second pass, on M7 | after the fold lands | — |
+| [BW-7](DESIGN-SECOND-PASS.md#bw-7) Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | after the fold lands | — |
+| [BW-8](DESIGN-SECOND-PASS.md#bw-8) One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | P0 | second pass, on M8 | after the fold lands | — |
+| [BW-9](DESIGN-SECOND-PASS.md#bw-9) Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | after the fold lands | — |
+| [BW-10](DESIGN-SECOND-PASS.md#bw-10) Spam and lists that can't prove their header get Block only, and say why | P0 | second pass, on M8 | after the fold lands | — |
+| [BW-11](DESIGN-SECOND-PASS.md#bw-11) The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | after the fold lands | — |
+| [BW-12](DESIGN-SECOND-PASS.md#bw-12) Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | after the fold lands | — |
+| [BW-13](DESIGN-SECOND-PASS.md#bw-13) Mail the person needs never shows on a card | P0 | second pass, on M8 | after the fold lands | — |
+| [BW-14](DESIGN-SECOND-PASS.md#bw-14) Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | after the fold lands | — |
+| [BW-15](DESIGN-SECOND-PASS.md#bw-15) A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | after the fold lands | — |
+| [BW-16](DESIGN-SECOND-PASS.md#bw-16) No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | after the fold lands | — |
+
+#### 11.4.3 Entry 20, FL: Frontier labs: every route named first, and TEE only closing them
+
+10 tests. FL-7 (M3) and FL-9 (M11) gate version 0, built before the merge (CO-115); no board item builds them yet. The rest gate the second pass. Start with [FRONTIER-LABS-E2E-HANDOFF.md](FRONTIER-LABS-E2E-HANDOFF.md).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [FL-1](DESIGN-SECOND-PASS.md#fl-1) TEE only keeps tasks off my own harness sessions, and the picker agrees | P0 | second pass, on M11 | after the fold lands | — |
+| [FL-2](DESIGN-SECOND-PASS.md#fl-2) A Team's floor and provider list bind its members' tasks to their own harnesses | P0 | second pass, on M11 | after the fold lands | — |
+| [FL-3](DESIGN-SECOND-PASS.md#fl-3) A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | after the fold lands | — |
+| [FL-4](DESIGN-SECOND-PASS.md#fl-4) With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | P0 | second pass, on M12a | after the fold lands | — |
+| [FL-5](DESIGN-SECOND-PASS.md#fl-5) A Team's floor holds back what its members' harnesses read through ur | P1 | second pass, on M12a | after the fold lands | — |
+| [FL-6](DESIGN-SECOND-PASS.md#fl-6) With TEE only on, an agent's message to support asks every time | P1 | second pass, on M13b | after the fold lands | — |
+| [FL-7](DESIGN-SECOND-PASS.md#fl-7) `ur install claude` says who reads what Claude Code reads through ur | P0 | M3; agy, gemini and copilot on M10 | waits: product | the labs' lines and texts; no board item yet |
+| [FL-8](DESIGN-SECOND-PASS.md#fl-8) The checklist's one preview names each harness's company | P1 | second pass, on M3 | after the fold lands | — |
+| [FL-9](DESIGN-SECOND-PASS.md#fl-9) Each lab's disclosure names the setting that keeps work out of its training | P0 | M11; plans at M12a | waits: product | the labs' lines and texts; no board item yet |
+| [FL-10](DESIGN-SECOND-PASS.md#fl-10) Where your words go names your own plans and your own harnesses | P2 | second pass, on M13a | after the fold lands | — |
+
+#### 11.4.4 Entry 21, TEE: Where TEE work runs: verified sellers compete, and the device shows who holds the machine
+
+14 tests. Second pass (CO-116). The instance pin TEE-1 tests is built now, with entry 25, and CACHE-17 tests it.
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [TEE-1](DESIGN-SECOND-PASS.md#tee-1) A run keeps one instance, the faster of two drawn, and its cache; a hedge goes to the other | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-2](DESIGN-SECOND-PASS.md#tee-2) No instance takes more than about 2 in N runs, however fast it answers | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-3](DESIGN-SECOND-PASS.md#tee-3) Every TEE label names who holds the machine, and a region shows as a claim | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-4](DESIGN-SECOND-PASS.md#tee-4) Custody evidence names a custodian, and a residency admits only the custodians it places | P0 | second pass, on M15 | after the fold lands | — |
+| [TEE-5](DESIGN-SECOND-PASS.md#tee-5) A run with the private mark stays off anonymous holders unless its network allows it | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-6](DESIGN-SECOND-PASS.md#tee-6) Every enclave offer names its holder, and an anonymous holder's disclosure what it could read | P0 | second pass, on M14 | after the fold lands | — |
+| [TEE-7](DESIGN-SECOND-PASS.md#tee-7) Any verified seller: each run starts at the cheapest equivalent seller and stays there | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-8](DESIGN-SECOND-PASS.md#tee-8) A price that changes the device's choice is the seller's own | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-9](DESIGN-SECOND-PASS.md#tee-9) Cheapest by: a cheaper start or a batch tier, never past the deadline | P1 | second pass, on M13a | after the fold lands | — |
+| [TEE-10](DESIGN-SECOND-PASS.md#tee-10) The CPU floors: stale collateral, relaunch-advised TDs, the TD attributes, SMT, Milan, public VCEKs | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-11](DESIGN-SECOND-PASS.md#tee-11) The GPU checks: chained nonces, every GPU, identities, VBIOS floors, DevTools, PPCIe | P0 | second pass, on M12b | after the fold lands | — |
+| [TEE-12](DESIGN-SECOND-PASS.md#tee-12) The places sidecar never pays for | P1 | second pass, on M12b | after the fold lands | — |
+| [TEE-13](DESIGN-SECOND-PASS.md#tee-13) Streams leave sidecar's enclaves shaped | P1 | second pass, on M14 | after the fold lands | — |
+| [TEE-14](DESIGN-SECOND-PASS.md#tee-14) No surface says it doesn't matter who or where | P1 | second pass, on M12b | after the fold lands | — |
+
+#### 11.4.5 Entry 22, HIMP: Harness2's learnings: improvement loops that checks admit
+
+14 tests. HIMP-12 gates version 0 at M14: PiG dropped before the merge (CO-117). `third_party/pig` is still in the tree and no board item drops it yet. The rest gate the second pass. Start with [DROP-PIG-E2E-HANDOFF.md](DROP-PIG-E2E-HANDOFF.md).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [HIMP-1](DESIGN-SECOND-PASS.md#himp-1) The bench's search proposes on failing tasks, and only the held-out checkers admit | P0 | second pass, on M14 | after the fold lands | — |
+| [HIMP-2](DESIGN-SECOND-PASS.md#himp-2) A change from the search pays for its spend, and its report shows the noise floor | P1 | second pass, on M14 | after the fold lands | — |
+| [HIMP-3](DESIGN-SECOND-PASS.md#himp-3) No candidate reaches the pinned set or code, and none runs unchecked | P0 | second pass, on M14 | after the fold lands | — |
+| [HIMP-4](DESIGN-SECOND-PASS.md#himp-4) Improver sessions read evidence as data and act on nothing, and probes reach no network | P0 | second pass, on M14 | after the fold lands | — |
+| [HIMP-5](DESIGN-SECOND-PASS.md#himp-5) The tripwire keeps checker output and held-out tasks out of every improver session | P0 | second pass, on M14 | after the fold lands | — |
+| [HIMP-6](DESIGN-SECOND-PASS.md#himp-6) The search spends within its cap, failing and split tasks first, and counts every session | P1 | second pass, on M14 | after the fold lands | — |
+| [HIMP-7](DESIGN-SECOND-PASS.md#himp-7) `evals` drafts an edit from part of the history, measures it on the rest, and its pull request waits for a tap | P0 | second pass, on M14 | after the fold lands | — |
+| [HIMP-8](DESIGN-SECOND-PASS.md#himp-8) No loop changes a person's setup by itself, and nothing of theirs reaches the search | P0 | second pass, on M14 | after the fold lands | — |
+| [HIMP-9](DESIGN-SECOND-PASS.md#himp-9) A memory note keeps its cue, lesson and evidence, and none is written without a checked repair | P1 | second pass, on M14 | after the fold lands | — |
+| [HIMP-10](DESIGN-SECOND-PASS.md#himp-10) A pack's skills load by their line, packs keep always-on text small, and a broken pack never runs | P1 | second pass, on M12a | after the fold lands | — |
+| [HIMP-11](DESIGN-SECOND-PASS.md#himp-11) The rubric judge checks the result's shape before anything else | P1 | second pass, on M14 | after the fold lands | — |
+| [HIMP-12](DESIGN-SECOND-PASS.md#himp-12) No PiG in the enclave image, and attach reaches the `ur` Harness alone | P1 | M14 | waits: product | dropping PiG; no board item yet |
+| [HIMP-13](DESIGN-SECOND-PASS.md#himp-13) Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | after the fold lands | — |
+| [HIMP-14](DESIGN-SECOND-PASS.md#himp-14) Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | P0 | second pass, on M14 | after the fold lands | — |
+
+#### 11.4.6 Entry 23, TIER: Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
+
+29 tests. All 29 gate version 0 (CO-129). Lanes 43, 44 and 46 build them on fakes, every track after `tier-ledger-schema-1216`; nothing of it has landed. PAY-1 and PAY-3 change with it now. Start with [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [TIER-1](DESIGN-SECOND-PASS.md#tier-1) With no plan, an action the balance can't cover opens the tier sheet | P0 | M12a | waits: product | tier-sdk-cli-upsell, tier-apps-sheets (44) |
+| [TIER-2](DESIGN-SECOND-PASS.md#tier-2) On a plan, the sheet offers the next one, prorated where it was bought | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
+| [TIER-3](DESIGN-SECOND-PASS.md#tier-3) At Ultra, credits where the device can buy them, and the renewal date where it can't | P0 | M12a | waits: product | tier-plans-pro-grant, tier-credits-card-crypto (44) |
+| [TIER-4](DESIGN-SECOND-PASS.md#tier-4) Only what the balance can't cover opens a sheet | P1 | M12a | waits: product | tier-sdk-cli-upsell (44) |
+| [TIER-5](DESIGN-SECOND-PASS.md#tier-5) Credits in $5 steps, at one price, by card | P0 | M12a | waits: product | tier-credits-card-crypto (44) |
+| [TIER-6](DESIGN-SECOND-PASS.md#tier-6) Credits by crypto: one invoice, credited once | P0 | M12a | waits: product | tier-credits-card-crypto (44); a fake crypto rail |
+| [TIER-7](DESIGN-SECOND-PASS.md#tier-7) The stores sell the three plans, monthly, at one price, and nothing else | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
+| [TIER-8](DESIGN-SECOND-PASS.md#tier-8) Every plan includes Pro, and no one pays for Pro twice | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
+| [TIER-9](DESIGN-SECOND-PASS.md#tier-9) A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
+| [TIER-10](DESIGN-SECOND-PASS.md#tier-10) The reserve follows the enclave through a restart, and renews with a warning | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
+| [TIER-11](DESIGN-SECOND-PASS.md#tier-11) A plan's renewal reserves the mail enclave's month first, and the rest carries over | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
+| [TIER-12](DESIGN-SECOND-PASS.md#tier-12) The mail and search indexer runs on the smallest enclave | P0 | M14 | waits: product | tier-month-reserve-shapes (43); the MX world |
+| [TIER-13](DESIGN-SECOND-PASS.md#tier-13) In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | waits: product | tier-paygo-team (44) |
+| [TIER-14](DESIGN-SECOND-PASS.md#tier-14) A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | waits: product | tier-sdk-cli-upsell (44) |
+| [TIER-15](DESIGN-SECOND-PASS.md#tier-15) Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | waits: product | tier-apps-sheets (44) |
+| [TIER-16](DESIGN-SECOND-PASS.md#tier-16) Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | P0 | M12a | waits: product | tier-paygo-team (44) |
+| [TIER-17](DESIGN-SECOND-PASS.md#tier-17) A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | waits: product | tier-paygo-team (44) |
+| [TIER-18](DESIGN-SECOND-PASS.md#tier-18) Six plans, in one order, everywhere they are listed | P2 | M13a | waits: product | tier-products-page, tier-products-stack, tier-frontier-compare (46); Chromium |
+| [TIER-19](DESIGN-SECOND-PASS.md#tier-19) Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | P0 | M12a | waits: product | tier-storage-charge (43) |
+| [TIER-20](DESIGN-SECOND-PASS.md#tier-20) The price list follows providers' prices, and each plan says what it includes | P1 | M12a | waits: product | tier-price-list-live (46) |
+| [TIER-21](DESIGN-SECOND-PASS.md#tier-21) Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | P0 | M12a | waits: product | tier-storage-charge (43) |
+| [TIER-22](DESIGN-SECOND-PASS.md#tier-22) Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | waits: product | tier-custom-domains (43); the fake DNS host |
+| [TIER-23](DESIGN-SECOND-PASS.md#tier-23) A hosted store reserves its retention: held bytes at the storage price for 30 days | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-24](DESIGN-SECOND-PASS.md#tier-24) The reserve follows the held bytes, hour by hour | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-25](DESIGN-SECOND-PASS.md#tier-25) Delete, then run out: the retention is already paid | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-26](DESIGN-SECOND-PASS.md#tier-26) Retained bytes release the reserve as they expire | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-27](DESIGN-SECOND-PASS.md#tier-27) Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | waits: product | tier-storage-retention-reserve (43), tier-paygo-team (44) |
+| [TIER-28](DESIGN-SECOND-PASS.md#tier-28) A Team's reserve is the network's, on its shared balance | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-29](DESIGN-SECOND-PASS.md#tier-29) The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | waits: product | tier-storage-retention-reserve (43), tier-apps-sheets (44) |
+
+#### 11.4.7 Entry 24, IREV: An independent reviewer at delivery, apart from the mentor
+
+12 tests. Second pass: the owner answered Q-IREV-14 "Second pass", so lane 45's `irev-reviewer` writes no code yet.
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [IREV-1](DESIGN-SECOND-PASS.md#irev-1) The reviewer sees only the task, the result and the evidence | P0 | second pass, on M11 | after the fold lands | — |
+| [IREV-2](DESIGN-SECOND-PASS.md#irev-2) It checks once, at delivery, before the outward action and before done | P0 | second pass, on M13a | after the fold lands | — |
+| [IREV-3](DESIGN-SECOND-PASS.md#irev-3) A fail gets one retry with its reasons, counted among the three attempts | P0 | second pass, on M13a | after the fold lands | — |
+| [IREV-4](DESIGN-SECOND-PASS.md#irev-4) Failing again, an unattended run's send waits for the person as kind 31 | P0 | second pass, on M13a | after the fold lands | — |
+| [IREV-5](DESIGN-SECOND-PASS.md#irev-5) On an attended run the person decides at once | P1 | second pass, on M11 | after the fold lands | — |
+| [IREV-6](DESIGN-SECOND-PASS.md#irev-6) The default reviewer is of another family, under the run's floors | P0 | second pass, on M12a | after the fold lands | — |
+| [IREV-7](DESIGN-SECOND-PASS.md#irev-7) Labels and floors bind the reviewer | P0 | second pass, on M12b | after the fold lands | — |
+| [IREV-8](DESIGN-SECOND-PASS.md#irev-8) The reviewer's reasons are untrusted, and change nothing by themselves | P0 | second pass, on M11 | after the fold lands | — |
+| [IREV-9](DESIGN-SECOND-PASS.md#irev-9) Its cost is held when the run starts, on a line of its own | P1 | second pass, on M12a | after the fold lands | — |
+| [IREV-10](DESIGN-SECOND-PASS.md#irev-10) Where it is on, and who turns it off | P1 | second pass, on M13a | after the fold lands | — |
+| [IREV-11](DESIGN-SECOND-PASS.md#irev-11) With a reviewer set, the mentor's delivery consult is skipped | P1 | second pass, on M11 | after the fold lands | — |
+| [IREV-12](DESIGN-SECOND-PASS.md#irev-12) The mentor and the reviewer are named apart everywhere | P2 | second pass, on M12a | after the fold lands | — |
+
+#### 11.4.8 Entry 25, CACHE: The prompt cache: maximized to minimize cost
+
+25 tests. Twenty gate version 0 (CO-137); lanes 44 to 46 build them, and `cache-prefix-contract` (lane 45, queued to land at 16:43) adds the fake provider's prefix cache they all need. CACHE-9 and CACHE-13 to CACHE-16 wait for the second pass. Start with [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [CACHE-1](DESIGN-SECOND-PASS.md#cache-1) A run's requests keep a byte-identical head and body | P0 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-2](DESIGN-SECOND-PASS.md#cache-2) A release that moves the head fails its check | P0 | M11 | waits: product | cache-prefix-contract (45); a golden render of every head |
+| [CACHE-3](DESIGN-SECOND-PASS.md#cache-3) Compaction and clearing break the cache only where planned | P0 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-4](DESIGN-SECOND-PASS.md#cache-4) The meter, T7, Settings and the CLI show the hit rate | P0 | M12a | waits: product | cache-hit-rate (45) |
+| [CACHE-5](DESIGN-SECOND-PASS.md#cache-5) The bench measures h, and placement and the picker use it | P1 | M12a | waits: product | cache-bench-alarms (44) |
+| [CACHE-6](DESIGN-SECOND-PASS.md#cache-6) The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | waits: product | cache-bench-alarms (44) |
+| [CACHE-7](DESIGN-SECOND-PASS.md#cache-7) Retries, children and a mentor's consults stay where their prefix is warm | P0 | M12b | waits: product | cache-harness-affinity (45) |
+| [CACHE-8](DESIGN-SECOND-PASS.md#cache-8) The gateway keeps a harness's calls where their prefix is warm | P0 | M12b | waits: product | cache-affinity-pin-keys (45) |
+| [CACHE-9](DESIGN-SECOND-PASS.md#cache-9) A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | waits: product | the second pass |
+| [CACHE-10](DESIGN-SECOND-PASS.md#cache-10) Markers where a provider needs them, and none that can't pay | P0 | M12b | waits: product | cache-markers-forms (45) |
+| [CACHE-11](DESIGN-SECOND-PASS.md#cache-11) The gateway passes markers through and adds nothing to the head | P0 | M13b | waits: product | cache-markers-forms (45) |
+| [CACHE-12](DESIGN-SECOND-PASS.md#cache-12) Cache writes are charged as the provider bills them | P1 | M12b | waits: product | cache-write-prices (46) |
+| [CACHE-13](DESIGN-SECOND-PASS.md#cache-13) Warm once, then fan out | P1 | second pass, on M14 | waits: product | the second pass |
+| [CACHE-14](DESIGN-SECOND-PASS.md#cache-14) A program's head stays the same from run to run | P1 | second pass, on M13a | waits: product | the second pass |
+| [CACHE-15](DESIGN-SECOND-PASS.md#cache-15) A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | waits: product | the second pass |
+| [CACHE-16](DESIGN-SECOND-PASS.md#cache-16) "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | waits: product | the second pass |
+| [CACHE-17](DESIGN-SECOND-PASS.md#cache-17) A TEE run keeps its instance through idle gaps, its nonces fetched ahead | P0 | M12b | waits: product | cache-affinity-pin-keys (45) |
+| [CACHE-18](DESIGN-SECOND-PASS.md#cache-18) A compaction's summary is a fork of the agent's own request | P0 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-19](DESIGN-SECOND-PASS.md#cache-19) Each miss is labeled on the device by its cause | P1 | M12a | waits: product | cache-hit-rate (45) |
+| [CACHE-20](DESIGN-SECOND-PASS.md#cache-20) Each TEE model's cached price is checked against the seller's bill | P1 | M12b | waits: product | cache-price-check-dcache25 (46); a fake seller bill |
+| [CACHE-21](DESIGN-SECOND-PASS.md#cache-21) Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | waits: product | cache-harness-affinity, cache-markers-forms (45) |
+| [CACHE-22](DESIGN-SECOND-PASS.md#cache-22) On Responses the head is a developer message, never `instructions` | P0 | M12b | waits: product | cache-prefix-contract, cache-markers-forms (45) |
+| [CACHE-23](DESIGN-SECOND-PASS.md#cache-23) Long tool output goes to a file, and the turn appends less | P1 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-24](DESIGN-SECOND-PASS.md#cache-24) A model change for price waits until it pays for its cache | P1 | M12a | waits: product | cache-harness-affinity (45) |
+| [CACHE-25](DESIGN-SECOND-PASS.md#cache-25) The gateway passes Claude Code's `defer_loading` through | P1 | M13b | waits: product | cache-markers-forms (45) |
+
+#### 11.4.9 Entry 26, DEC: Devices, mail, support and model calls after the December decisions
+
+16 tests. Second pass. Many of its decisions were built during the run; the tests have not been assessed against the code.
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [DEC-1](DESIGN-SECOND-PASS.md#dec-1) Starting over retains one network until enrollment commits | P0 | second pass, on M8 | after the fold lands | — |
+| [DEC-2](DESIGN-SECOND-PASS.md#dec-2) Account sign-out keeps the device admitted | P0 | second pass, on M8 | after the fold lands | — |
+| [DEC-3](DESIGN-SECOND-PASS.md#dec-3) Teams alone invite and the settings screen agrees with billing | P1 | second pass, on M8 | after the fold lands | — |
+| [DEC-4](DESIGN-SECOND-PASS.md#dec-4) The mailbox keeps private settings and sends only a confirmed unsubscribe | P0 | second pass, on M9 | after the fold lands | — |
+| [DEC-5](DESIGN-SECOND-PASS.md#dec-5) A repo URL grants nothing and the direct-admission set cannot delegate | P0 | second pass, on M13a | after the fold lands | — |
+| [DEC-6](DESIGN-SECOND-PASS.md#dec-6) The session lease identifies the current holder | P0 | second pass, on M14 | after the fold lands | — |
+| [DEC-7](DESIGN-SECOND-PASS.md#dec-7) Support asks again for version two and separately for record erasure | P0 | second pass, on M13b | after the fold lands | — |
+| [DEC-8](DESIGN-SECOND-PASS.md#dec-8) Design fixtures cannot enable an unverified harness | P1 | second pass, on M3 | after the fold lands | — |
+| [DEC-9](DESIGN-SECOND-PASS.md#dec-9) The Cathedral disclosure precedes any login copy | P0 | second pass, on M14 | after the fold lands | — |
+| [DEC-10](DESIGN-SECOND-PASS.md#dec-10) Plan sign-in and calls obey policy on every device | P0 | second pass, on M12a | after the fold lands | — |
+| [DEC-11](DESIGN-SECOND-PASS.md#dec-11) An exit follows the selected device route and is recorded | P1 | second pass, on M12a | after the fold lands | — |
+| [DEC-12](DESIGN-SECOND-PASS.md#dec-12) A gateway grant stays on its device and hidden reasoning stays with its provider | P0 | second pass, on M12a | after the fold lands | — |
+| [DEC-13](DESIGN-SECOND-PASS.md#dec-13) The payment stop survives restart and two operators clear one incident | P0 | second pass, on M12a | after the fold lands | — |
+| [DEC-14](DESIGN-SECOND-PASS.md#dec-14) Load hints, release refusals and transport signing stay bounded | P0 | second pass, on M12b | after the fold lands | — |
+| [DEC-15](DESIGN-SECOND-PASS.md#dec-15) Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | after the fold lands | — |
+| [DEC-16](DESIGN-SECOND-PASS.md#dec-16) A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | after the fold lands | — |
+
+#### 11.4.10 Entry 27, MERGE: Peer identity, TLS sign-in and sharing programs
+
+17 tests. Second pass; not assessed against the code.
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [MERGE-1](DESIGN-SECOND-PASS.md#merge-1) Peer and session checks survive delayed delivery | P0 | second pass, on M1 | after the fold lands | — |
+| [MERGE-2](DESIGN-SECOND-PASS.md#merge-2) A delayed proof cannot replace a live epoch | P0 | second pass, on M1 | after the fold lands | — |
+| [MERGE-3](DESIGN-SECOND-PASS.md#merge-3) Overlay reach stops at the exit | P0 | second pass, on M4 | after the fold lands | — |
+| [MERGE-4](DESIGN-SECOND-PASS.md#merge-4) The simulated release resolves the same sibling modules | P1 | second pass, on M0 | after the fold lands | — |
+| [MERGE-5](DESIGN-SECOND-PASS.md#merge-5) Client removal and contract expiry free the right rows | P0 | second pass, on M1 | after the fold lands | — |
+| [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) Network deletion preserves only the held copies | P0 | second pass, on M12a | after the fold lands | — |
+| [MERGE-7](DESIGN-SECOND-PASS.md#merge-7) Every reader agrees on the enclave claimant | P0 | second pass, on M14 | after the fold lands | — |
+| [MERGE-8](DESIGN-SECOND-PASS.md#merge-8) Publishing and route changes require the right approval | P0 | second pass, on M6 | after the fold lands | — |
+| [MERGE-9](DESIGN-SECOND-PASS.md#merge-9) Invites, tokens and forwarded headers stay within one origin | P0 | second pass, on M6 | after the fold lands | — |
+| [MERGE-10](DESIGN-SECOND-PASS.md#merge-10) Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | after the fold lands | — |
+| [MERGE-11](DESIGN-SECOND-PASS.md#merge-11) A bind belongs to one prefix and one session | P0 | second pass, on M6 | after the fold lands | — |
+| [MERGE-12](DESIGN-SECOND-PASS.md#merge-12) Revocation clears charge consent and roll-up counts bytes once | P0 | second pass, on M6 | after the fold lands | — |
+| [MERGE-13](DESIGN-SECOND-PASS.md#merge-13) Program import keeps the reviewed manifest and leaves history behind | P0 | second pass, on M13a | after the fold lands | — |
+| [MERGE-14](DESIGN-SECOND-PASS.md#merge-14) A share exposes the description and protects its graph | P0 | second pass, on M13a | after the fold lands | — |
+| [MERGE-15](DESIGN-SECOND-PASS.md#merge-15) Only the scheduled runner can spend a standing approval | P0 | second pass, on M13a | after the fold lands | — |
+| [MERGE-16](DESIGN-SECOND-PASS.md#merge-16) Sponsor consent bounds access to agent summaries | P0 | second pass, on M14 | after the fold lands | — |
+| [MERGE-17](DESIGN-SECOND-PASS.md#merge-17) Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | after the fold lands | — |
+
+#### 11.4.11 Entry 28, SCOPE: First-release choices for compute, mail and support
+
+15 tests. Second pass; the entry is still a draft (its cache-salt assertions and Chutes spend job need review).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [SCOPE-1](DESIGN-SECOND-PASS.md#scope-1) The member can end a connection from another platform | P0 | second pass, on M13b | after the fold lands | — |
+| [SCOPE-2](DESIGN-SECOND-PASS.md#scope-2) Mail access and sign-in permission are independent | P0 | second pass, on M13a | after the fold lands | — |
+| [SCOPE-3](DESIGN-SECOND-PASS.md#scope-3) An older call is distinguishable from a current mismatch | P0 | second pass, on M11 | after the fold lands | — |
+| [SCOPE-4](DESIGN-SECOND-PASS.md#scope-4) Enclave checks follow the provider’s actual guarantees | P0 | second pass, on M14 | after the fold lands | — |
+| [SCOPE-5](DESIGN-SECOND-PASS.md#scope-5) Each managing device signs in independently | P1 | second pass, on M14 | after the fold lands | — |
+| [SCOPE-6](DESIGN-SECOND-PASS.md#scope-6) Integration skill edits and sealed configuration have separate effects | P1 | second pass, on M3 | after the fold lands | — |
+| [SCOPE-7](DESIGN-SECOND-PASS.md#scope-7) An attached model belongs to one eligible session | P0 | second pass, on M11 | after the fold lands | — |
+| [SCOPE-8](DESIGN-SECOND-PASS.md#scope-8) Independent runs have independent request prefixes | P0 | second pass, on M12b | after the fold lands | — |
+| [SCOPE-9](DESIGN-SECOND-PASS.md#scope-9) One automatic-approval policy applies to every kind | P0 | second pass, on M13a | after the fold lands | — |
+| [SCOPE-10](DESIGN-SECOND-PASS.md#scope-10) Sharing and scheduling survive manifest-only import | P1 | second pass, on M13a | after the fold lands | — |
+| [SCOPE-11](DESIGN-SECOND-PASS.md#scope-11) Provider accounting distinguishes payment, capacity and overrun | P0 | second pass, on M12a | after the fold lands | — |
+| [SCOPE-12](DESIGN-SECOND-PASS.md#scope-12) Feature defaults grant no personal permission | P0 | second pass, on M11 | after the fold lands | — |
+| [SCOPE-13](DESIGN-SECOND-PASS.md#scope-13) Registry changes preserve existing component codes | P1 | second pass, on M11 | after the fold lands | — |
+| [SCOPE-14](DESIGN-SECOND-PASS.md#scope-14) A support conversation works with human triage alone | P0 | second pass, on M13a | after the fold lands | — |
+| [SCOPE-15](DESIGN-SECOND-PASS.md#scope-15) The web client uses one engine for local inference and classification | P1 | second pass, on M13a | after the fold lands | — |
+
+#### 11.4.12 Entry 29, ATTACH: Running work in attached harnesses and managing integrations
+
+17 tests. Second pass; the entry is still a draft (live conformance pending).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [ATTACH-1](DESIGN-SECOND-PASS.md#attach-1) Installation and delivery require separate evidence | P0 | second pass, on M3 | after the fold lands | — |
+| [ATTACH-2](DESIGN-SECOND-PASS.md#attach-2) A support skill loads only for the task | P1 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-3](DESIGN-SECOND-PASS.md#attach-3) A gateway retry and uninstall preserve the original session | P0 | second pass, on M13b | after the fold lands | — |
+| [ATTACH-4](DESIGN-SECOND-PASS.md#attach-4) The apex redirect and release paths move together | P1 | second pass, on M3 | after the fold lands | — |
+| [ATTACH-5](DESIGN-SECOND-PASS.md#attach-5) An offer identifies a session on the correct network | P0 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-6](DESIGN-SECOND-PASS.md#attach-6) Tainted and restricted senders cannot silently start work | P0 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-7](DESIGN-SECOND-PASS.md#attach-7) A run thread accepts only the operation being sent | P0 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-8](DESIGN-SECOND-PASS.md#attach-8) A relayed answer stays with its prompt | P0 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-9](DESIGN-SECOND-PASS.md#attach-9) A plugin install and run context disclose only their intended data | P1 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-10](DESIGN-SECOND-PASS.md#attach-10) A goal export ends at a reviewed proposal | P0 | second pass, on M13a | after the fold lands | — |
+| [ATTACH-11](DESIGN-SECOND-PASS.md#attach-11) Only changes to program behavior invalidate a schedule hash | P1 | second pass, on M13a | after the fold lands | — |
+| [ATTACH-12](DESIGN-SECOND-PASS.md#attach-12) Calendar retries retain the original event identity | P0 | second pass, on M13a | after the fold lands | — |
+| [ATTACH-13](DESIGN-SECOND-PASS.md#attach-13) Unsupported issuers and invalid client declarations fail early | P0 | second pass, on M13b | after the fold lands | — |
+| [ATTACH-14](DESIGN-SECOND-PASS.md#attach-14) Narrowing listeners closes only affected flows | P0 | second pass, on M13a | after the fold lands | — |
+| [ATTACH-15](DESIGN-SECOND-PASS.md#attach-15) Model pulls and manual compaction end cleanly | P1 | second pass, on M11 | after the fold lands | — |
+| [ATTACH-16](DESIGN-SECOND-PASS.md#attach-16) A room takes its launch data and egress from the approved sources | P0 | second pass, on M14 | after the fold lands | — |
+| [ATTACH-17](DESIGN-SECOND-PASS.md#attach-17) Verifier inputs and Worker size checks remain independent | P1 | second pass, on M14 | after the fold lands | — |
+
+#### 11.4.13 Entry 30, NOTICE: Launch disclosures, team accounts and Android mail
+
+14 tests. Second pass; the entry is still a draft (service and sdk dependencies pending).
+
+| Test | Pri. | Milestone | Status | Built by, or waits on |
+|---|---|---|---|---|
+| [NOTICE-1](DESIGN-SECOND-PASS.md#notice-1) Readiness alone does not change launch scope | P1 | second pass, on M13a | after the fold lands | — |
+| [NOTICE-2](DESIGN-SECOND-PASS.md#notice-2) A fetch disclosure follows the service that handles the page | P0 | second pass, on M11 | after the fold lands | — |
+| [NOTICE-3](DESIGN-SECOND-PASS.md#notice-3) An aggregate count cannot identify local model use by campaign arm | P0 | second pass, on M13a | after the fold lands | — |
+| [NOTICE-4](DESIGN-SECOND-PASS.md#notice-4) A request for a Team call is a separate choice | P0 | second pass, on M6 | after the fold lands | — |
+| [NOTICE-5](DESIGN-SECOND-PASS.md#notice-5) Evidence and setup metrics identify no host | P0 | second pass, on M14 | after the fold lands | — |
+| [NOTICE-6](DESIGN-SECOND-PASS.md#notice-6) The last daily row and the last operation govern cleanup | P0 | second pass, on M12a | after the fold lands | — |
+| [NOTICE-7](DESIGN-SECOND-PASS.md#notice-7) Removal, personal deletion and Team deletion have different effects | P0 | second pass, on M6 | after the fold lands | — |
+| [NOTICE-8](DESIGN-SECOND-PASS.md#notice-8) The Android shell and forwarding have separate controls | P0 | second pass, on M6 | after the fold lands | — |
+| [NOTICE-9](DESIGN-SECOND-PASS.md#notice-9) An Android fill ends with the operating system request | P0 | second pass, on M9 | after the fold lands | — |
+| [NOTICE-10](DESIGN-SECOND-PASS.md#notice-10) The support acknowledgment follows the whole signed version | P0 | second pass, on M13a | after the fold lands | — |
+| [NOTICE-11](DESIGN-SECOND-PASS.md#notice-11) Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | after the fold lands | — |
+| [NOTICE-12](DESIGN-SECOND-PASS.md#notice-12) The approval screen says when Send takes effect | P0 | second pass, on M9 | after the fold lands | — |
+| [NOTICE-13](DESIGN-SECOND-PASS.md#notice-13) Withheld mail cannot be found by searching for the secret | P0 | second pass, on M13a | after the fold lands | — |
+| [NOTICE-14](DESIGN-SECOND-PASS.md#notice-14) Search waits once and preserves a cursor across unchanged sync | P1 | second pass, on M10 | after the fold lands | — |
 
 ## Appendix A: the compute end-to-end tasks handed to you
 

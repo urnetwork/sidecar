@@ -387,6 +387,15 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 			item = &marked
 		}
 		parts := sessionHarnessParts(message.Blocks(), item, true)
+		// a result past the model's cap: its view, then the Harness's notice (harness_tool_result.go)
+		if cut := harnessResultCapRead(message); cut != nil {
+			if shown, notice, ok := cut.view(message.Text(), entry.Id()); ok {
+				parts = sessionHarnessParts([]*HarnessPiBlock{NewHarnessPiTextBlock(shown)}, item, true)
+				if !untrustedWriter {
+					parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + notice})
+				}
+			}
+		}
 		if !untrustedWriter {
 			if meter := message.TurnMeter(); meter != nil {
 				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})

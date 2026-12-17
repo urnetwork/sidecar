@@ -6,7 +6,8 @@
 //     their charges inserted ON CONFLICT DO NOTHING RETURNING, and only the rows returned booked, so a charge
 //     delivered twice meets its (start_time, charge_id) and adds one debit in all; the lots drawn in §9.4's order into
 //     compute_charge_lot; compute_account's settled, version, update_time and first_charge_day; each charge added to
-//     its compute_charge_day and compute_charge_total rows in key order; and every row moved to applied.
+//     its compute_charge_day and compute_charge_total rows in key order, its cache writes' lifetimes summed in their
+//     cache_write_tokens (§50.11); and every row moved to applied.
 //  3. Per network, under its fence again: one drop script, which drops the booked operations' unsettled charges and
 //     sets settled from the committed account where its version is newer. Delete the booked rows, or record the
 //     acknowledgement on the rows kept for a search, refund or adjustment (§9.7).
@@ -16,8 +17,11 @@
 // its charges in the committed account, and the drop script's version guard preserves that account. A batch's networks'
 // fences are taken in network order, so two batches never wait on each other in a cycle.
 //
-// The draws (§9.4): a charge draws unexpired promotions by nearest expiry, then subscription grants, then purchases,
-// oldest first, then adjustment lots, a web search passing over promotions (§9.11); what no lot covers, the overrun,
+// The draws (§9.4): a charge draws unexpired promotions by nearest expiry, then subscription grants, a compute tier's
+// month's grant among them, then purchases, oldest first, then adjustment lots, then pay-as-you-go blocks, last since a
+// block is credited before its invoice is paid (DESIGN-SECOND-PASS.md §48.9, §48.11's "the month's grant first, then
+// purchased credits, then a pay-as-you-go block"), the lots arriving in that order from ComputeLotsForDrawInTx, a web
+// search passing over promotions (§9.11); what no lot covers, the overrun,
 // stays in the account's negative settled and is drawn from the next lot credited (BAL-M12-07). A refund, a negative
 // charge of the kind it returns, gives its amount back to the lots its charge drew, in reverse draw order, as negative
 // draws: nothing to a reversed lot, and a promotion past its expiry forfeits its part, which lapses as expiry does

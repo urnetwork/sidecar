@@ -9,9 +9,9 @@
 //	binary    claude, found on PATH by name (owner decision 818 names each harness by its executable), started directly,
 //	          never through a shell, with this process's stdin, stdout and stderr; ur exits with its exit code once it
 //	          ends, a signal's end as 1
-//	env       this process's environment without mcp.ClaudeGatewayLaunchEnvironmentNames: what the overlay's env sets,
-//	          and the credential, provider and model switches that would take Claude Code's calls past the overlay's
-//	          apiKeyHelper and base URL
+//	env       this process's environment, read through ur's one seam for it (urEnviron), reading no variable by name,
+//	          without mcp.ClaudeGatewayLaunchEnvironmentNames: what the overlay's env sets, and the credential, provider
+//	          and model switches that would take Claude Code's calls past the overlay's apiKeyHelper and base URL
 //	binding   nothing more here: Claude Code runs the overlay's apiKeyHelper, `ur gateway token --harness claude`, whose
 //	          process ancestry binds each hour's token to this claude, and its session header binds each call to the
 //	          run its hooks report (§8.9)
@@ -25,7 +25,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -89,7 +88,7 @@ func urClaude(ctx context.Context, cli *urCli, args []string) error {
 		return fmt.Errorf("Claude Code's %s is not on PATH: %w", urClaudeExecutable, err)
 	}
 	argv := append([]string{"--settings", mcp.ClaudeGatewaySettingsPath(home)}, args...)
-	child, err := urClaudeStart(cli, path, argv, urClaudeEnvironment(os.Environ()))
+	child, err := urClaudeStart(cli, path, argv, urClaudeEnvironment(urEnviron()))
 	if err != nil {
 		return fmt.Errorf("%s did not start: %w", urClaudeExecutable, err)
 	}
