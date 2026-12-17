@@ -72,6 +72,11 @@ func (self *copilotInstallAdapter) projectSettingsFiles(cwd string) []*harnessFi
 	return nil
 }
 
+// DESIGN-COMPUTE §2.8's fills for copilot, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *copilotInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Copilot CLI", vendor: "GitHub", readers: "GitHub, and for another company's model, that company"}
+}
+
 // --project is refused until §16.7 names Copilot CLI's project files (QD-1594).
 func (self *copilotInstallAdapter) projectRefusal() error {
 	return fmt.Errorf("%w: Copilot CLI takes a user install only, `ur install copilot` without --project: §16.7 names no "+
