@@ -144,6 +144,7 @@ type TaskRecord struct {
 // Session and probe calls are protocol spend, apart from the paired measurement reserved in Plan.
 // A change in this report is a candidate for comparison. The report does not authorize a release.
 type Report struct {
+	Pass            string
 	Plan            *harnessbench.ImprovementPlan
 	Tasks           []*TaskRecord
 	Sessions        int
@@ -173,7 +174,7 @@ func (self *Pass) Run(ctx context.Context, fixtures []Fixture) (*Report, error) 
 	if err != nil {
 		return nil, err
 	}
-	report := &Report{Plan: plan}
+	report := &Report{Pass: self.Id, Plan: plan}
 	enclaves := map[string]bool{}
 	var probes []harnessbench.ImprovementProbe
 	for index, task := range plan.Tasks {

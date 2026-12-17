@@ -13,10 +13,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/conformance/harnessbench"
 )
 
-// HIMP-1. The release measurement consumes only the adopted, attributed change, with every run
-// signed independently. Its checkers, not the successful probe, make the release decision.
-func TestSearchMeasuresTheComposedManifest(t *testing.T) {
-	pass, executor := newTestPass(t, []Proposal{testProposal("Read carefully."), {}, testProposal("Read carefully.")})
+// The same twenty reserved tasks and authority serve the regular search and the offline comparison.
+func testEvaluation(t *testing.T, pass *Pass, cheaper bool) (Evaluation, *int) {
+	t.Helper()
 	pass.Prices.CapNanoUsd = 1_000_000_000_000
 	pass.Prices.RunNanoUsd = 5_000_000_000
 	eval := Evaluation{Provenance: harnessbench.Provenance{HarnessVersion: "r1", Model: "provider-model-off", ModelVersion: "r1", FixtureVersion: "f1", Milestone: harnessbench.MilestoneM13b, Billing: harnessbench.BillingMetered}}
@@ -66,7 +65,10 @@ func TestSearchMeasuresTheComposedManifest(t *testing.T) {
 			t.Fatal("incorrect signed manifest")
 		}
 		observed, err := record(ctx, trial.Request)
-		if trial.Candidate {
+		if cheaper && trial.Candidate {
+			observed.SpentNanoUsd /= 2
+			*observed.Run.ChargeNanoUsd = observed.SpentNanoUsd
+		} else if trial.Candidate {
 			// The probe helped but the extra spend on held-out tasks hurts goodput.
 			observed.SpentNanoUsd *= 2
 			*observed.Run.ChargeNanoUsd = observed.SpentNanoUsd
@@ -77,9 +79,17 @@ func TestSearchMeasuresTheComposedManifest(t *testing.T) {
 		}
 		return observed, err
 	}
+	return eval, &calls
+}
+
+// HIMP-1. The release measurement consumes only the adopted, attributed change, with every run
+// signed independently. Its checkers, not the successful probe, make the release decision.
+func TestSearchMeasuresTheComposedManifest(t *testing.T) {
+	pass, executor := newTestPass(t, []Proposal{testProposal("Read carefully."), {}, testProposal("Read carefully.")})
+	eval, calls := testEvaluation(t, pass, false)
 	report, err := pass.Evaluate(t.Context(), []Fixture{testFixture("HB-6")}, eval)
-	if err != nil || calls != 120 || report.Measurement == nil || report.Measurement.Admission == nil || report.Measurement.Admission.Decision.Enabled || len(report.Change.Edits) != 1 {
-		t.Fatalf("measurement after %d trials: %v", calls, err)
+	if err != nil || *calls != 120 || report.Measurement == nil || report.Measurement.Admission == nil || report.Measurement.Admission.Decision.Enabled || len(report.Change.Edits) != 1 {
+		t.Fatalf("measurement after %d trials: %v", *calls, err)
 	}
 	for _, session := range executor.sessions {
 		if strings.Contains(session.Evidence, "unseen-") {
