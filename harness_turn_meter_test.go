@@ -239,7 +239,7 @@ func TestHarnessTurnMeterSettlesOnLastResultInCallOrder(t *testing.T) {
 	calls, _ := world.record.ofKind(RecordKindModelCall)
 	next := harnessRecordBody(t, calls[1], &protocol.ModelCallBody{}).GetContext()
 	hash, err := SessionRequestSha256Of(requests[1])
-	if err != nil || next.GetRenderer() != SessionRendererHarness2 || !next.GetExact() || !bytes.Equal(next.GetRequestSha256(), hash[:]) {
+	if err != nil || next.GetRenderer() != SessionRendererHarness3 || !next.GetExact() || !bytes.Equal(next.GetRequestSha256(), hash[:]) {
 		t.Fatalf("the model request differs from the recorded request: %v, %v", next, err)
 	}
 	nodes := harnessMeterRecordedNodes(t, world)
@@ -586,4 +586,44 @@ func harnessMeterRecordedNodes(t *testing.T, world *harnessRecordTestWorld) harn
 			Entry: entry, Untrusted: untrusted, Sender: sender, Marks: HarnessMark(body.GetMarks()), recordSequence: refs[i].Seq})
 	}
 	return nodes
+}
+
+// The meter a call's request carries shows the run's cached share under this release's renderer, harness-3, and not
+// under harness-2, which replays calls recorded before the share, so such a call rebuilds to the hash it was sent with
+// (entry 25 §50.5, Q-CACHE-1; QD-1631: a change to what a renderer renders is a new renderer id).
+func TestHarnessMeterShareRendersOnlyUnderHarnessThree(t *testing.T) {
+	meter := &HarnessTurnMeter{Turn: 3, ContextWindow: 32_000, RunInputTokens: 20_000, RunCachedTokens: 15_999,
+		RunOutputTokens: 900, Billing: harnessMeterLocal}
+	message := NewHarnessPiToolResultMessage("call_1", "read", nil, nil, false, 0)
+	message.object.set(harnessTurnMeterMember, meter)
+	item, err := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", testHarnessTime, message).Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := func(meterShare bool) string {
+		t.Helper()
+		message, err := sessionHarnessMessage(&SessionRenderItem{Item: item}, false, meterShare)
+		if err != nil || message == nil {
+			t.Fatalf("the result did not render: %v", err)
+		}
+		return message.Text()
+	}
+	if got := rendered(true); !strings.Contains(got, "| in 20K (cached 16K, 79%) out 900 |") {
+		t.Fatalf("harness-3's meter: %q", got)
+	}
+	if got := rendered(false); !strings.Contains(got, "| in 20K (cached 16K) out 900 |") {
+		t.Fatalf("harness-2's meter: %q", got)
+	}
+	harness3, err := SessionRendererOf(SessionRendererHarness3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness2, err := SessionRendererOf(SessionRendererHarness2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (sessionHarnessRenderer{}).Id() != SessionRendererHarness3 || harness3.Id() != SessionRendererHarness3 ||
+		harness2.Id() != SessionRendererHarness2 || sessionRendererHarnessWorkParts != SessionRendererHarness3 {
+		t.Fatal("this release does not render by harness-3, or does not hold harness-2")
+	}
 }

@@ -3,13 +3,13 @@
 // Recording a Harness run (DESIGN-COMPUTE §7.7, §24.4-§24.6, §6.8, §21.6, D-HARN-3, R-HARN-8, R-CTXH-1, IC-19;
 // HARN-M11-08): a Harness run is recorded natively in sidecar (DESIGN §16.7 and Appendix D).
 //
-//	journal   harnessSessionJournal is the Harness's HarnessContextJournal over CTXH's SessionJournal and the harness-2
+//	journal   harnessSessionJournal is the Harness's HarnessContextJournal over CTXH's SessionJournal and the harness-3
 //	          renderer: each node the loop journals becomes a session_entry of its run (SessionNodeOfHarness), its tool
 //	          result kept in the form its tool's registration gives (§24.9: a built-in's keep: false a stub, web
-//	          search's among them, whose stub is SRCH's), durable before Journal returns; each request is harness-2's
+//	          search's among them, whose stub is SRCH's), durable before Journal returns; each request is harness-3's
 //	          render of the run's path from the input node to its root, as the loop journaled it, so what is sent is
 //	          what the record rebuilds wherever no redaction or stub marks a node, and the call's CallContext names
-//	          its input and system nodes, harness-2, the params and the request_sha256 of the path as recorded
+//	          its input and system nodes, harness-3, the params and the request_sha256 of the path as recorded
 //	recorder  harnessRecorder writes the run's own entries beside them, observing the Harness's events in their
 //	          order: a stage-1 context at the run's first prompt (harness ur, its version, the agent's label,
 //	          the model, the title) and a stage-2 at each model change, carrying the run's prompts (RECORD.md section
@@ -78,7 +78,7 @@ type harnessSessionRun struct {
 	call     *protocol.CallContext
 }
 
-// The Harness's context journal over CTXH's session journal and harness-2.
+// The Harness's context journal over CTXH's session journal and harness-3.
 type harnessSessionJournal struct {
 	store    func() (harnessSessionStore, error)
 	renderer SessionRenderer
@@ -91,11 +91,11 @@ type harnessSessionJournal struct {
 
 var _ HarnessContextJournal = (*harnessSessionJournal)(nil)
 
-// A journal over the store store answers at use, rendering with harness-2.
+// A journal over the store store answers at use, rendering with harness-3.
 func newHarnessSessionJournal(store func() (harnessSessionStore, error)) *harnessSessionJournal {
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
-		// every build holds harness-2
+		// every build holds harness-3
 		panic(err)
 	}
 	return &harnessSessionJournal{store: store, renderer: renderer, runs: map[Id]*harnessSessionRun{}}
@@ -388,8 +388,8 @@ func harnessRenderParams(args *HarnessRenderArgs, untrustedResults []Id) ([]byte
 	return CanonicalJson(encoded)
 }
 
-// The request for a call: harness-2's render of the run's path as the loop journaled it, with the call's params; and
-// the call's context, kept for its model_call: its nodes, harness-2, the params and the hash of the path as recorded.
+// The request for a call: harness-3's render of the run's path as the loop journaled it, with the call's params; and
+// the call's context, kept for its model_call: its nodes, harness-3, the params and the hash of the path as recorded.
 func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRenderArgs) (*InferRequest, error) {
 	return self.renderTurn(args, nil)
 }

@@ -104,6 +104,12 @@ func harnessToolEventHasAccounting(event *HarnessEvent) bool {
 // The line read by the model and shown in the terminal. All words come from
 // this formatter. The record supplies only the counters and enum values.
 func (self *HarnessTurnMeter) Text() string {
+	return self.text(true)
+}
+
+// The line, with the run's cached share where share, as this release writes it, and without it as calls recorded
+// before the share (session_render_harness.go's harness-2) read it.
+func (self *HarnessTurnMeter) text(share bool) string {
 	contextText := "?"
 	if self.ContextTokens != nil {
 		contextText = harnessMeterTokens(*self.ContextTokens, harnessMeterTokenUnit(self.ContextWindow))
@@ -127,10 +133,13 @@ func (self *HarnessTurnMeter) Text() string {
 		elapsed = fmt.Sprintf("%d min", seconds/60)
 	}
 	// the run's cached input and its share of all input so far, the run's h rounded down (entry 25 §50.5, Q-CACHE-1)
-	return fmt.Sprintf(harnessMeterLinePrefix+"%d | context %s of %s | in %s (cached %s, %d%%) out %s | %s%s | %s",
+	cached := harnessMeterTokens(self.RunCachedTokens, inputUnit)
+	if share {
+		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
+	}
+	return fmt.Sprintf(harnessMeterLinePrefix+"%d | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
 		self.Turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
-		harnessMeterTokens(self.RunInputTokens, inputUnit), harnessMeterTokens(self.RunCachedTokens, inputUnit),
-		InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens),
+		harnessMeterTokens(self.RunInputTokens, inputUnit), cached,
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
 }
 
