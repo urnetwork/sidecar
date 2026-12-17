@@ -1,0 +1,2925 @@
+{
+  "packet": "SPLIT1 public gate and planning supplement",
+  "handoff_recorded_at": "2026-12-05T17:11:10-06:00",
+  "ledger_sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f",
+  "track_count": 110,
+  "family_counts": {
+    "storage": 66,
+    "sig": 44
+  },
+  "files": [
+    {
+      "path": ".stack/BRIEF.md",
+      "sha256": "15d9e815b2850a8f62cf4304f33d1d874c505cd6553bcea465d244e319874074",
+      "size": 1275,
+      "executable": false,
+      "treatment": "SPLIT1 and public gate scope excerpt",
+      "sources": [
+        {
+          "path": ".stack/BRIEF.md",
+          "sha256": "ab917e78e2b0f6575b30d54fd6fa95cc72467e6258e65215a27ebee8ae40d1ac"
+        },
+        {
+          "path": ".stack/SPLIT1.md",
+          "sha256": "b7d7bf283be08fa2f50f2872ae1fa92c5cafdabaf4de145331840417798330a1"
+        }
+      ]
+    },
+    {
+      "path": ".stack/GATES.md",
+      "sha256": "33d62684fee1177824a79d183bdf19cde46db2915b9a40736da7b4054ceaf105",
+      "size": 4515,
+      "executable": false,
+      "treatment": "gate and dependency guide",
+      "sources": [
+        {
+          "path": ".stack/tools/landcheck",
+          "sha256": "95c09f0f0df8189c91eb007d8c62f1f80152a1b67a4538654625d0984b808454"
+        },
+        {
+          "path": ".stack/tools/tip-check",
+          "sha256": "fb3b6d2dc176226a912b22cec594593b0df31b1d32f7528d9befc23ebe8d12a9"
+        },
+        {
+          "path": ".stack/tools/lowgo",
+          "sha256": "0bd8f37854421ecc6d12764ced56dcdf68225834455c6f8e9872366d08dee484"
+        },
+        {
+          "path": ".stack/tools/test-time-factor",
+          "sha256": "c8166521b6db924b9a345beccf8a8ee442c260c563ee8e84240f43171e004a26"
+        },
+        {
+          "path": ".stack/tools/track-new",
+          "sha256": "4518479e58fa5e582eb7eb7b6dba5150f9e8982b10567edf39c1511fe2002b71"
+        },
+        {
+          "path": ".stack/tools/track-sync",
+          "sha256": "cff9d3d493a5a49a38a514d86d317f935573684f75ecdcdcf2c13be7a4788e9c"
+        },
+        {
+          "path": ".stack/tools/track-land",
+          "sha256": "c1147c085d54dea2160108b0e579c5840262a396d3d6f7b748a2ebcb91346298"
+        },
+        {
+          "path": ".stack/server-test.sh",
+          "sha256": "e2461e8270f3fcc29083a63f1b37940fa47ef08ba90b9f72a89016130363e33f"
+        },
+        {
+          "path": ".stack/env.sh",
+          "sha256": "cddfab7b6770ff0f7859e45840440825c2463bda4670362f33cef9d4f64f5c0a"
+        },
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/HANDOFF2.md",
+      "sha256": "a38a7e8abcaf2302c1e794584bd86f42f50f3da07509a82cc6f7f8aec00dce81",
+      "size": 632,
+      "executable": false,
+      "treatment": "SPLIT1 scope excerpt",
+      "sources": [
+        {
+          "path": ".stack/HANDOFF2.md",
+          "sha256": "cd3f8d4ba6f3780e2df69756816e10e9c6ca90e799e288bf9fc6b780947e18a0"
+        },
+        {
+          "path": ".stack/SPLIT1.md",
+          "sha256": "b7d7bf283be08fa2f50f2872ae1fa92c5cafdabaf4de145331840417798330a1"
+        }
+      ]
+    },
+    {
+      "path": ".stack/RUNTIME-DEPENDENCIES.json",
+      "sha256": "0c5ff3d8ceb511ad550c13025b4e00a20729fede91cda086177f40e6718c6c19",
+      "size": 6266,
+      "executable": false,
+      "treatment": "pinned module graph inventory",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/tools/landcheck",
+          "sha256": "95c09f0f0df8189c91eb007d8c62f1f80152a1b67a4538654625d0984b808454"
+        },
+        {
+          "path": ".stack/tools/tip-check",
+          "sha256": "fb3b6d2dc176226a912b22cec594593b0df31b1d32f7528d9befc23ebe8d12a9"
+        }
+      ]
+    },
+    {
+      "path": ".stack/SPLIT1.md",
+      "sha256": "b7d7bf283be08fa2f50f2872ae1fa92c5cafdabaf4de145331840417798330a1",
+      "size": 21119,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/SPLIT1.md",
+          "sha256": "b7d7bf283be08fa2f50f2872ae1fa92c5cafdabaf4de145331840417798330a1"
+        }
+      ]
+    },
+    {
+      "path": ".stack/archive/split1/holds/PROVENANCE.json",
+      "sha256": "7eee4f4133e63567426af0b674f6bfd0b0b964247f8bd37cb98e7b2ed8a50f74",
+      "size": 5687,
+      "executable": false,
+      "treatment": "historical source digests",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/state/split1-before/codex-resume-waiting.json",
+          "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/README.md",
+          "sha256": "15d5dd40a77f653a727b52be7ba6b9505057c338caaa00f465c9289656ae4445"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/source-pins.json",
+          "sha256": "5ea289f82e020269606b5211f82198f03ab53cefd8f44a3f7fb207c153561ad3"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/SHA256SUMS",
+          "sha256": "6dc41227fbb0f34980e2048460dbdda269d9d61cadb05da38927754d1705392a"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/README.md",
+          "sha256": "68019d0f76a53c512fb478a05b85d004b6b883874159ab1651af0ce8542a7324"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/state-interlock.md",
+          "sha256": "c4d55da53cac25eb2007395473a6e2c0dae9441bf78196f523907b183f91cf5d"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/state-pins.json",
+          "sha256": "0a5de8bf23615174ff43a055e7892cd338c89c4ae1a25e4bd42184ac8444e23b"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/stock-compatibility.json",
+          "sha256": "26c7e817ad54ae3ac4fbafaa7e5a0322bb4571cd505e9052f78e6b97bb3e0f28"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/terminal.json",
+          "sha256": "4da7b401843a8ca89f1f3726dd2751f5412b39d37f74aecb60e755d1de9d4d5f"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/SHA256SUMS",
+          "sha256": "b0ffad4a5826b50105007082e1bad005d240ba5fb4cafedb71dcd489602b5f92"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-source-7afc27cf/qualification-handoff.json",
+          "sha256": "f3df01feb72fedc357cc71322a77189741bd1c09df9d00f2d6cea219f037d071"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/bounded-framing-intake-c0781d98/witness-terminal.json",
+          "sha256": "f7a17f1f32b43ac735be660698cb3b3a0546a507a793665f3fd72ff52c7e84dd"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/bounded-framing-intake-c0781d98/signature-owner-status.json",
+          "sha256": "a0081ebb0313c9e59f53c2c7b581967e0331c7ac92289c508c3bf2305ab56b5d"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/source-backed-replay-intake-c0781d98/review.md",
+          "sha256": "29a1a07630e5b6408956aaafdb02e722ee16abf0cd720b25e3c75859650bccef"
+        },
+        {
+          "path": ".stack/scratch/c91ec856-corrected-union/candidate.json",
+          "sha256": "379938c1af3543642aa585e67cc4a9fd7650116a1b3a6f22e6005054f0bda3fc"
+        },
+        {
+          "path": ".stack/scratch/c91ec856-corrected-union/composition-proof.json",
+          "sha256": "2fee92786209ad45aa53ac06d7fd19404a21077a369fd4efbe89deecf3842b0d"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/d2a0cab8-source.md",
+          "sha256": "06147b38a249298a4a38c00d8fae45958afd3f59701f6770f3c12b001bc2b517"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/native-d2a0cab8/status.txt",
+          "sha256": "ed163d69a09ddc0ffcbdf126a42d5745a93449fa7a39354788e948b7ac795c04"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/node-d2a0cab8-direct/final-summary.json",
+          "sha256": "23e7c98b7f7870b7205254720f6b0fc844e45c71547b1044f9ad13dd91ad5e10"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/compile-platforms-d2a0cab8/summary.json",
+          "sha256": "0e671697bf5c686a12b1966c03ef4fd615c0cee9250b4c87100ad858cdf9eb1c"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/compile-platforms-d2a0cab8/postrun-process-audit.json",
+          "sha256": "db7caf98cd29fb1a4f7b00872d4a8d5e4d95d88507bddb85d488d86a716f75a3"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/status.txt",
+          "sha256": "e93176b9cdf866ef0c78d24b2eae43327a3a79c44849a0a5e00140124cbfe5a6"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/retry/status.txt",
+          "sha256": "e93176b9cdf866ef0c78d24b2eae43327a3a79c44849a0a5e00140124cbfe5a6"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/firefox/status.txt",
+          "sha256": "0545ef0171f1d0c2bbabe9710ed997347dda47723955ae164deb2b60e03eebfb"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/chrome-scoped-unix/summary.json",
+          "sha256": "ef73a84b80f507e918cdce00b63f948ba1fdd077397370ed3fc4d71da6823c64"
+        }
+      ]
+    },
+    {
+      "path": ".stack/archive/split1/holds/README.md",
+      "sha256": "856f6c24e9f47e861f8aeba36be015a22e7d3bf3f9e487a4b14244658ee9dfd3",
+      "size": 578,
+      "executable": false,
+      "treatment": "historical hold index",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/state/split1-before/codex-resume-waiting.json",
+          "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+        }
+      ]
+    },
+    {
+      "path": ".stack/archive/split1/holds/prior-waiting.json",
+      "sha256": "8be2776e21185c10f9730b1720898420bba0bcb38b626173c40a1fbfe0b4a975",
+      "size": 936,
+      "executable": false,
+      "treatment": "exact selected historical waiting records",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/state/split1-before/codex-resume-waiting.json",
+          "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+        }
+      ]
+    },
+    {
+      "path": ".stack/archive/split1/holds/sig-measure.md",
+      "sha256": "6c261bc8f3aa5acd178108ac739f6daf9fe3b4e15f4440637f12d2a8e79122d8",
+      "size": 1086,
+      "executable": false,
+      "treatment": "public-safe historical hold summary",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/state/split1-before/codex-resume-waiting.json",
+          "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/d2a0cab8-source.md",
+          "sha256": "06147b38a249298a4a38c00d8fae45958afd3f59701f6770f3c12b001bc2b517"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/native-d2a0cab8/status.txt",
+          "sha256": "ed163d69a09ddc0ffcbdf126a42d5745a93449fa7a39354788e948b7ac795c04"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/node-d2a0cab8-direct/final-summary.json",
+          "sha256": "23e7c98b7f7870b7205254720f6b0fc844e45c71547b1044f9ad13dd91ad5e10"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/compile-platforms-d2a0cab8/summary.json",
+          "sha256": "0e671697bf5c686a12b1966c03ef4fd615c0cee9250b4c87100ad858cdf9eb1c"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/compile-platforms-d2a0cab8/postrun-process-audit.json",
+          "sha256": "db7caf98cd29fb1a4f7b00872d4a8d5e4d95d88507bddb85d488d86a716f75a3"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/status.txt",
+          "sha256": "e93176b9cdf866ef0c78d24b2eae43327a3a79c44849a0a5e00140124cbfe5a6"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/retry/status.txt",
+          "sha256": "e93176b9cdf866ef0c78d24b2eae43327a3a79c44849a0a5e00140124cbfe5a6"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/firefox/status.txt",
+          "sha256": "0545ef0171f1d0c2bbabe9710ed997347dda47723955ae164deb2b60e03eebfb"
+        },
+        {
+          "path": ".stack/scratch/sig-measure/browser-d2a0cab8/chrome-scoped-unix/summary.json",
+          "sha256": "ef73a84b80f507e918cdce00b63f948ba1fdd077397370ed3fc4d71da6823c64"
+        }
+      ]
+    },
+    {
+      "path": ".stack/archive/split1/holds/storage-log-sequencer.md",
+      "sha256": "84289037a2610470ec0a072b110b632e26f7caafa1e6c8af094cd002a128fa05",
+      "size": 1287,
+      "executable": false,
+      "treatment": "public-safe historical hold summary",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/state/split1-before/codex-resume-waiting.json",
+          "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/README.md",
+          "sha256": "15d5dd40a77f653a727b52be7ba6b9505057c338caaa00f465c9289656ae4445"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/source-pins.json",
+          "sha256": "5ea289f82e020269606b5211f82198f03ab53cefd8f44a3f7fb207c153561ad3"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/SHA256SUMS",
+          "sha256": "6dc41227fbb0f34980e2048460dbdda269d9d61cadb05da38927754d1705392a"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/README.md",
+          "sha256": "68019d0f76a53c512fb478a05b85d004b6b883874159ab1651af0ce8542a7324"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/state-interlock.md",
+          "sha256": "c4d55da53cac25eb2007395473a6e2c0dae9441bf78196f523907b183f91cf5d"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/state-pins.json",
+          "sha256": "0a5de8bf23615174ff43a055e7892cd338c89c4ae1a25e4bd42184ac8444e23b"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/stock-compatibility.json",
+          "sha256": "26c7e817ad54ae3ac4fbafaa7e5a0322bb4571cd505e9052f78e6b97bb3e0f28"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/terminal.json",
+          "sha256": "4da7b401843a8ca89f1f3726dd2751f5412b39d37f74aecb60e755d1de9d4d5f"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/SHA256SUMS",
+          "sha256": "b0ffad4a5826b50105007082e1bad005d240ba5fb4cafedb71dcd489602b5f92"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/signed-transcript-source-7afc27cf/qualification-handoff.json",
+          "sha256": "f3df01feb72fedc357cc71322a77189741bd1c09df9d00f2d6cea219f037d071"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/bounded-framing-intake-c0781d98/witness-terminal.json",
+          "sha256": "f7a17f1f32b43ac735be660698cb3b3a0546a507a793665f3fd72ff52c7e84dd"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/bounded-framing-intake-c0781d98/signature-owner-status.json",
+          "sha256": "a0081ebb0313c9e59f53c2c7b581967e0331c7ac92289c508c3bf2305ab56b5d"
+        },
+        {
+          "path": ".stack/scratch/storage-log-sequencer/source-backed-replay-intake-c0781d98/review.md",
+          "sha256": "29a1a07630e5b6408956aaafdb02e722ee16abf0cd720b25e3c75859650bccef"
+        },
+        {
+          "path": ".stack/scratch/c91ec856-corrected-union/candidate.json",
+          "sha256": "379938c1af3543642aa585e67cc4a9fd7650116a1b3a6f22e6005054f0bda3fc"
+        },
+        {
+          "path": ".stack/scratch/c91ec856-corrected-union/composition-proof.json",
+          "sha256": "2fee92786209ad45aa53ac06d7fd19404a21077a369fd4efbe89deecf3842b0d"
+        }
+      ]
+    },
+    {
+      "path": ".stack/briefs/handoffs/handoff-2026-12-01-storage-islands.md",
+      "sha256": "87444a7126ae5945e7dbc58ca2cd882e2aad81c59d7b5cf2fb47ff03c236bab9",
+      "size": 4788,
+      "executable": false,
+      "treatment": "scope excerpt",
+      "sources": [
+        {
+          "path": ".stack/briefs/handoffs/handoff-2026-12-01-storage-islands.md",
+          "sha256": "d616bf1092c221fef9736aa3bbdf4d1a5761a52a4e5b32680df9fb6f4db411a2"
+        }
+      ]
+    },
+    {
+      "path": ".stack/briefs/handoffs/handoff-2026-12-03-signatures-plans.md",
+      "sha256": "9faae8b809705cc34209efdeff717e8289e91244f6d911586df6d539c25f50c2",
+      "size": 2121,
+      "executable": false,
+      "treatment": "signature-only historical excerpt",
+      "sources": [
+        {
+          "path": ".stack/briefs/handoffs/handoff-2026-12-03-signatures-plans.md",
+          "sha256": "d84691ca8b49c699a20a7fe907085892475b938badb856e734ad03af8c6e0665"
+        }
+      ]
+    },
+    {
+      "path": ".stack/decisions/RESOLUTIONS.md",
+      "sha256": "fad134dff9e3ef8b5975ab6eec7d4070fd75b9057ec19e6dba9be10caf2e8d08",
+      "size": 28722,
+      "executable": false,
+      "treatment": "scope excerpt",
+      "sources": [
+        {
+          "path": ".stack/decisions/RESOLUTIONS.md",
+          "sha256": "ac0d0490adaf238b559b80ec0d99758adfae92cbe9ad0097042d68b85d8fd145"
+        }
+      ]
+    },
+    {
+      "path": ".stack/env.example.sh",
+      "sha256": "9a020c2d55e625179c50dfe5db21c97c44a9e7fec7a6abc6192e2a0173f17b88",
+      "size": 713,
+      "executable": false,
+      "treatment": "template with caller-supplied private values",
+      "sources": [
+        {
+          "path": ".stack/env.sh",
+          "sha256": "cddfab7b6770ff0f7859e45840440825c2463bda4670362f33cef9d4f64f5c0a"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/SIGNATURES-821.md",
+      "sha256": "94d568c8bc9b05e1a02c0754e42a5745b7f529d8f2863cf87e9ce7b6861b4e3a",
+      "size": 15091,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/plan/SIGNATURES-821.md",
+          "sha256": "94d568c8bc9b05e1a02c0754e42a5745b7f529d8f2863cf87e9ce7b6861b4e3a"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/SPLIT1-COVERAGE.json",
+      "sha256": "e85cb73f6e3d546ca55d82d034a7fdccae0a12b89c6ac881bb76c8f74c344bad",
+      "size": 35961,
+      "executable": false,
+      "treatment": "coverage and historical row comparison",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/plan/storage-814-tracks.json",
+          "sha256": "931b0e147be2eb09a810f0b52c665552d58134d4081556e483dd27214bc8b655"
+        },
+        {
+          "path": ".stack/plan/signatures-821-tracks.json",
+          "sha256": "6704f92e0b00b1081925ad77818bb7768ef983f031e8773d50bc0643e4c2ed5b"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/SPLIT1-TASK-IDS.json",
+      "sha256": "7eb8d18095e39bd1969b2e6e809c85995e10e3b59910145189259aabb1bbd5d8",
+      "size": 1632,
+      "executable": false,
+      "treatment": "scoped task mappings and legacy coverage",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/plan/DAG.json",
+          "sha256": "f26248917ff011e6f1cd4010aa4e5b44f2e77b2d363547c51b8ed9e6551c39a7"
+        },
+        {
+          "path": ".stack/plan/TEAM.json",
+          "sha256": "d84955701ec4fae2dea6dca9ff5c2448d7bfbf6ce1760e4d16fd0789ba8cecef"
+        },
+        {
+          "path": ".stack/plan/EVS1.json",
+          "sha256": "3c1801e41d22ab2fc8b7691a4688375a650a4c2786e016329362d22c002bbbff"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/STORAGE-814.md",
+      "sha256": "9903d52bcc94512079e45352bc7c2886add5f6293843eac22f8f5a51495a1fc0",
+      "size": 227525,
+      "executable": false,
+      "treatment": "scope excerpt and path normalization",
+      "sources": [
+        {
+          "path": ".stack/plan/STORAGE-814.md",
+          "sha256": "de5c83e281c3466e41f3a013476d42423c4104657666526e68c93ec7ab057ccb"
+        },
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/signatures-821-tracks.json",
+      "sha256": "e44b6df5a3d89151b602c00af57b57b53b410d28946d210c6bb214f53d6abc88",
+      "size": 115888,
+      "executable": false,
+      "treatment": "selected ledger records",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/plan/signatures-821-tracks.json",
+          "sha256": "6704f92e0b00b1081925ad77818bb7768ef983f031e8773d50bc0643e4c2ed5b"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/simplify/APPLY.md",
+      "sha256": "1c3788c18ef049e23c1a03b428bf3beba80d69e2ec80aaeba29356fee5a4245e",
+      "size": 401,
+      "executable": false,
+      "treatment": "scope excerpt",
+      "sources": [
+        {
+          "path": ".stack/plan/simplify/APPLY.md",
+          "sha256": "e00d537a511abbe2777a21f8345f28dcd601c0aa83948739027f9a309c269bf3"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-agent-cert.json",
+      "sha256": "57e98d71fa6d045165ac56d6d4f1b8786a6dc6c8bebf51773fee01dc053da44f",
+      "size": 1654,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-connect.json",
+      "sha256": "ce932bdffaf9d8979dca7d0f079ee88baf1a598276d26fbe65164b56291f9683",
+      "size": 2039,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-fs150.json",
+      "sha256": "a39304793669bee830ca9530445365bea4d225e3340fceb034754f5d552f5d87",
+      "size": 2225,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-headcheck.json",
+      "sha256": "724b8d93110df2faa46f282996064380420045e157bb591ca9230ba9d763852d",
+      "size": 1462,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-hello-size.json",
+      "sha256": "9b2a966813346bd923e0d6a456939394ff98131491295e5e07a6eefe9aa39d87",
+      "size": 1645,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-kem-clients.json",
+      "sha256": "8c440087254cdc9d6691bbc6dd9a0760db411a92a3a46afe166deb029d195608",
+      "size": 2291,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-kem-edges.json",
+      "sha256": "43a4d76915cde336cb6f65751bc8995ff283872c6d1d7a28b43b1dd3a2229a84",
+      "size": 1313,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-kem-lb.json",
+      "sha256": "5df7362fdcb3af8a6f3d0e443bd973dac76b3920c38bf592283453b52605f0d7",
+      "size": 1670,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-kem-page.json",
+      "sha256": "0dd9f5a385f9169663e7eccfab9f53b6a5e04754e22a2e32b6c080720bca773c",
+      "size": 1366,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-key.json",
+      "sha256": "234b3d3b2484a64782ba3a12027149fb9e9307c02940e87b1aabc9ce33049e84",
+      "size": 2708,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-keys-server.json",
+      "sha256": "078e2584fd8566ed41160ec459f988b036a883c47eeecdb9f9dcd9ef7ccded34",
+      "size": 1804,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-keys-store.json",
+      "sha256": "31ad7a0639109fb4919523181e8e528337ae4ec1bcdb960821c7c6ee95107983",
+      "size": 1947,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-links.json",
+      "sha256": "fba2260f99d44fe8cd9ab3db7fc416593fbf25ac0cd2073293ba32925afc3dc3",
+      "size": 1783,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-measure.json",
+      "sha256": "db24a1e5a71f5321d5fdd0201376c1250c12713a6d6f731d3fee34422b2790f0",
+      "size": 2554,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-old-out.json",
+      "sha256": "c7085e89e8d4e74c25fa257d86bb7d61e366727173dbb455e759f4d4f1d7c307",
+      "size": 1507,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-p384-certs.json",
+      "sha256": "8ffe63569a47fa0bd4639bfd27b8d777e8200c5b74e7c9f7ac729b89628820a8",
+      "size": 1799,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-p384-dns.json",
+      "sha256": "fd7fb0c96c0d1158f4e9a1282bc0403a4ac1e0852afb2f1ce9e1b2f2511d78a5",
+      "size": 1611,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-platform-certs.json",
+      "sha256": "2e4a41e226f61f993c9d42a48ba9ccb1685c26f9258681c2dd04985402c8465c",
+      "size": 1626,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-presence.json",
+      "sha256": "59592a4d742fb41322b120ce877c37a906c5d3e17dca64154ce58a1edbc2010f",
+      "size": 2092,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-record-note.json",
+      "sha256": "7a16307f79e2156b22895f266e9e560674c1345255ae4563119e06d3d2f12284",
+      "size": 1539,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-release.json",
+      "sha256": "e0dc05d997bb91a4c52e086c364969e648acbfc42a6b42eb3b2986700dc09b13",
+      "size": 1918,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-rows-bridge.json",
+      "sha256": "a53f7888a333e9b016793ac0de598da38d98bd5532a03e8342c9b2d8437b37c0",
+      "size": 2116,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-rows-config.json",
+      "sha256": "05c09357188656151cb71c928447b6f95f540a54f1a2c5f6f7f999360e10043e",
+      "size": 2143,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-bridge.json",
+      "sha256": "5a95a241d457e72e5834411c260201086abcdfa15d0c815763861e7f14c47e40",
+      "size": 6099,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-config.json",
+      "sha256": "b3f51f81876400bee72f3d43c8eccf863c22133c1f52bf3852144aef4a69c5c4",
+      "size": 5093,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-fakes.json",
+      "sha256": "42fc70851c47e48cc60d5dfb0539b4c68e6ce11e9fdf005e604636eec55b73da",
+      "size": 7499,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-identity.json",
+      "sha256": "7a82a9698e9ae8c1e62004cfea3dea2c91f106525472c5586978cd8ba31cb39c",
+      "size": 5513,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-record.json",
+      "sha256": "d5be9df129e69d650375405e1335d2d91da8d224f9e0edfe6de73140e3b9867c",
+      "size": 5743,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-sdk.json",
+      "sha256": "3e510c9700e4f2b950c5a0177f2bab3631b1ee171b50553872141791613f8efe",
+      "size": 2682,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-server.json",
+      "sha256": "34cf985eef33b18b164ff824bde438ec86b2bbf52ab88108cfd7335004edc359",
+      "size": 4154,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-stores.json",
+      "sha256": "b39f6c60fd81299edb75f31d62036044ce2ee4ba542748cb479391bd763daf2f",
+      "size": 5805,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-seam-wire.json",
+      "sha256": "348a2e87714f6857c5e2e640d386c8e6a794ae069cd48246dcfd6f04203ce82b",
+      "size": 5690,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-session-proof.json",
+      "sha256": "32fbe360fc32f6aaf5ca80dac414efb5ae9e0af12da967a144c14dc7c349c23e",
+      "size": 2028,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-sizes.json",
+      "sha256": "b291a18cad725dcea711b83eec44f03090b20396bbf04e8f406a08737584f550",
+      "size": 1703,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-switch-delegation.json",
+      "sha256": "969127d66af20dc9635981a1787d482377703a27a4c90479b3a08733fd446355",
+      "size": 1441,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-switch-forward.json",
+      "sha256": "2640ec35a6e5d4538db2f911d34871a8ffbb169975e6c7652fac5a955e2337cf",
+      "size": 1789,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-switch-identity.json",
+      "sha256": "2c1bc47c2a19e1244c329bd88358a91097827837c8b0b0d31adc758c905bf49a",
+      "size": 2824,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-switch-recovery.json",
+      "sha256": "c4d49848dc038d816409682ebec3101a8281919d62f411dbd836baf5aaa5ce4f",
+      "size": 1664,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-switch-share.json",
+      "sha256": "410d1d38adaf09360fbd61ba0631e4af425d6dfd6e05acf50631f1de8577c55a",
+      "size": 1687,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-tickets.json",
+      "sha256": "89779e5ea2d03d31955076d74a905bb90bf95a6f315707940ff5124dd2af46d9",
+      "size": 2224,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-token-jwt.json",
+      "sha256": "c0704cde15cc8054a42ac53c97a0485d3ea43e9526c86bcc35a7b574c6e265d0",
+      "size": 1549,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-token-keys.json",
+      "sha256": "60013b4f9f3b13cd1a16d4e52390d68e1b08c2a59c136cb7a5dcbb9bc8fe384a",
+      "size": 2214,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-token-lb.json",
+      "sha256": "d5d4b4db49444ba8f94418d08656baaab09a445eb0ab34102ce13cfd30bf1d63",
+      "size": 1353,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/sig-token-verify.json",
+      "sha256": "1a563d2cc8d65a1ee0d32f93ee4cf5ed805ed09039a5e293e698ca1dae9e6bd5",
+      "size": 1777,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-auth-reserve.json",
+      "sha256": "3c30086dd91bd4b4ef7bbf77460e1e882f8437d57f44b64166a722aad98a189a",
+      "size": 6177,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-bridge-derive.json",
+      "sha256": "50fc93fc7b2e0909b37728c300212bc02cb5dfbf2bddbea381908019edd96f3c",
+      "size": 6525,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-bridge-paired.json",
+      "sha256": "161144582d62f86384156032032d5dcf4d8335e872f465f1b4656f865ef11f0c",
+      "size": 4323,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-cache.json",
+      "sha256": "04e9c4561689a0b3881550b1ec99d20d9ac9201a04cbf895335103a43830f6d0",
+      "size": 4860,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-caps.json",
+      "sha256": "d099c578fd238fcdd5c3a238069c2e6dee4d6b11b570cf5024c5a1e070481236",
+      "size": 4672,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-community-abuse.json",
+      "sha256": "2911216e2d1c48a122507cf9bdf8c8ea33029c1a5528fd5fd11fc0e1e2ea9f62",
+      "size": 3882,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-community-api.json",
+      "sha256": "17c3d1637a8ef14255c5c7ecc186c0909e842cf805f49da246b4f2021898c11b",
+      "size": 5792,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-community-edge-login.json",
+      "sha256": "e4accdc6f9dd422c3e800e90b121ce83968f44fa4a2e4a59c7d2f829d0a42954",
+      "size": 3807,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-community-gates.json",
+      "sha256": "c8b36a223b5183ae23375562ff93ecd18aeab3bb6630c4fc2a1406488362a6c8",
+      "size": 4979,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-community-names.json",
+      "sha256": "dc0d4dd827455d215648b6af731d0ff1eabaf26c89c925ab85da29c624dd0fb9",
+      "size": 4406,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-community-tls.json",
+      "sha256": "8307244e5b9e320f834199ae6e74a997bcee75a5888b13739b7ce1eb8aca0ed3",
+      "size": 5041,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-compute-agents.json",
+      "sha256": "ca9233c367dfe59e5a15e9ad82ff21bf0fbb1a45351135bfe23ec6729871ba22",
+      "size": 3657,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-compute-broker.json",
+      "sha256": "4b5a14ca5d2e860b57f729d6c971214e252319a3d40ce2b6bfcfc83af7cb3a22",
+      "size": 4955,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-compute-history.json",
+      "sha256": "70f190669dffcba4d0f70e09033c654c29c1f44721bc0e6330a10645adc853ed",
+      "size": 4243,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-compute-programs.json",
+      "sha256": "ccaf9e357cd0697b967edff9c91d080c950869e6cc4f3655b31ab7764ca610c2",
+      "size": 3697,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-conformance.json",
+      "sha256": "19c0f4cfec61f668b3504208e387418b4edae93616c16f06aa66acd61e90281b",
+      "size": 4936,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-current-remote.json",
+      "sha256": "93136669cb587866d99812b7cc66170407e77d897101c61a3bf67b2e7144e351",
+      "size": 4617,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-current-store.json",
+      "sha256": "f22848b70bf503732fcdd6f54c8873f55a93765a5d9595fb81f78e8c7236975b",
+      "size": 6108,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-daemon-core.json",
+      "sha256": "b8eda6772e3c8094d7d454fd2ab2f4265a239ee76f74424009c728e3d7744141",
+      "size": 7498,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-daemon-migrate.json",
+      "sha256": "0350405bb4f623fb582799abcfa69af7d3794b1cd05236be365ec84a90cd3e56",
+      "size": 5046,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-export-import.json",
+      "sha256": "dbf54c0aeabc1a94dc6ab73bb3e492d2d3158a2469f12131ed65ab7fb9a9effa",
+      "size": 5716,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-grace-delete.json",
+      "sha256": "23424c0de4d11eb6da2d0352d08dab0980ee6cfb5a936657a4d73cfc13e7f650",
+      "size": 6218,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-grace-evs.json",
+      "sha256": "746cf3169cf739528fbd1ba3d97431f26c513dfceaa8edacf9fc39a9bf0c54e8",
+      "size": 5466,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-grace-monitor.json",
+      "sha256": "dbeb6c62dc95847a999881b9bfe371c7b387d4a6371b4cb9cd150cc133602167",
+      "size": 4324,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-grace-pass.json",
+      "sha256": "5b4b7164dfbe52adda901905066d994475118a08ab109d775d9446d74eff1cf9",
+      "size": 8780,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-grace-team.json",
+      "sha256": "b9f02d9739fff953ab5c14ccb1e654c8bec40b49fb2130cb0a0ea34ba144e365",
+      "size": 3707,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-headcheck-community.json",
+      "sha256": "600d0fa6b025daf7b749afbc14e8276762bc133d8857c8928b4cf666cbc4075f",
+      "size": 4564,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-hints-wake.json",
+      "sha256": "198fb9718ec533a0783a8049c9b95274f9f5643e9964281c2549c62461d8a7fb",
+      "size": 5531,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-island-genesis.json",
+      "sha256": "5d56b8ac9a74448dc54d6b2f06e0e7f9ff5ee0a7574000dfba0bd6f6a9fa6986",
+      "size": 4998,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-listeners-community.json",
+      "sha256": "dd3f48c42d765f1553115ad836ad2610a828625f4d1e2bebfa1d7947f25eb612",
+      "size": 5019,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-listeners-list.json",
+      "sha256": "e5e7875e620c9d41d413753273667e01a300276338e707446b740a012b40dcdc",
+      "size": 6633,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-listeners-warp.json",
+      "sha256": "03255097dcdc98540487b9c685ddb18b03095a26bcc912c1c52df5b3279d8ffd",
+      "size": 3681,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-log-adopt-server.json",
+      "sha256": "bbcaa2a443fec716f36929742b7ab7e4704107fa41f20f60a11f2d6ddf39a8ff",
+      "size": 6050,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-log-sequencer.json",
+      "sha256": "434a34b30ff5b1d2ae23689b8598d4a461f0566f6f6471e11a2130c6f7f2e573",
+      "size": 8588,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-log-server.json",
+      "sha256": "39374208715bcbf774a97080c90b762bac409b71c917cc053162f3743f014e0b",
+      "size": 5167,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-merge-grace.json",
+      "sha256": "f1249372eafd120d7697ad097207ba14cda8b9cfc89815b27822579e790ded56",
+      "size": 4936,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-outbox.json",
+      "sha256": "e7c921ac6f8b5fd763eaf2c83a8114504835c2520bbf6ad91cfac38f0b5da598",
+      "size": 4751,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-paired-wake.json",
+      "sha256": "a383617df2244d2f215c18f15f28210590fa4166b392a5f6cd6fd2f79cab267e",
+      "size": 3608,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-receiver.json",
+      "sha256": "437860c2379f9b61f175b02da3cc037bac75a32b58757787ca8da7e87fb85d8c",
+      "size": 6762,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-remote-apps.json",
+      "sha256": "08d320abec8a5467a65ce99b7c126b54de483db1ed7ceb366d87f5d73f26368b",
+      "size": 4606,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-remote-send.json",
+      "sha256": "e0b16703696204df9172ba9191fa01aee8a4919428c77998002101c1131f789f",
+      "size": 5222,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mail-remote.json",
+      "sha256": "6529c042023d0e064f712a6234d4e0bb4cc36dbef2c946392dd0dbba3c305ec9",
+      "size": 6327,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-mcp-community.json",
+      "sha256": "6e1b9228c669fe54da860b2f519b9c1e8b47555e6bb2247418d02dcfc6edb059",
+      "size": 5915,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-memory-probes.json",
+      "sha256": "2d7c882868ec9f9a2ac3dfeffffd13b238531b6c2a4b35cead1f3930ba40520b",
+      "size": 3959,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-migrate-clash.json",
+      "sha256": "e124d0e79db40ddafcd6aa05878bb9851b61f263ea6bc7fa0e4e94e1de91ca76",
+      "size": 5370,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-migrate-engine.json",
+      "sha256": "ccc3af6d4042f605ef2e69ddc2bdae1121c9fd9586641c5b0667cd057ff04241",
+      "size": 7826,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-migrate-keys.json",
+      "sha256": "f91c6bd733c6d3cf75a88d9d32a7808a2ce9c6310682025afd03072a5f7f7af7",
+      "size": 5594,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-migrate-routes.json",
+      "sha256": "e58d6666f6fe7927d88295ba073eb8928ff3b14395eed9d680a813200d5b6899",
+      "size": 6227,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-moves.json",
+      "sha256": "deda6a4176ee80efcbc2b1684e3ef310f8de5430f8809350a0e9fbcd9f9fa176",
+      "size": 6025,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-network-store.json",
+      "sha256": "213ebde4801205921701e9c3df1450d7944217e3e43986ae42b46ce3f2de31da",
+      "size": 5476,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-pair-route.json",
+      "sha256": "fbd387dd5b19c916756bb8fcabe33b66396335a1270a1248900c12aa10c39a8e",
+      "size": 7210,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-queue.json",
+      "sha256": "f3acab365be265ec15bd225f26639174b418b16f7d8c51a4dc8dfd212807b704",
+      "size": 6310,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-record-community.json",
+      "sha256": "0ff2b90e9cd8f84d91a9c0cf901f7bbbc040b0e7314b3059e94432b5c043c935",
+      "size": 5031,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-record-v3-read.json",
+      "sha256": "f19be887466eb2822375c02d227a063cea3b440be9af6b6e38a72d94de4c5e02",
+      "size": 5024,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-restricted-session.json",
+      "sha256": "01cb08cc230e492e643df55b3d89be27853de3102cad4f902742ff5df137cdbb",
+      "size": 4961,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-revoke-at-api.json",
+      "sha256": "23903789a1e1ca783d6fa9a385bcaa3e9d82d5ec68137e013668bab007563dcd",
+      "size": 4133,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-sdk-vpn.json",
+      "sha256": "9a4b9cccaf6bc089f1b949a5afc648a3b0151378eb8f623b8a68e5c631cdbe1b",
+      "size": 4837,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-sdk.json",
+      "sha256": "ee617adc29d9f883076e5923beb630dff10c1d0fcaf167f28e17bfe17d370421",
+      "size": 6536,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-service.json",
+      "sha256": "71037f0f3dec14b8ffec8cc955493d920cf6803d79a30073269168cfe5f533b9",
+      "size": 8168,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-socket-hints.json",
+      "sha256": "76135328a32a1630047ed312fe0a15bd079024a1406b847a8a13049b8e91602e",
+      "size": 4641,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-socket-service.json",
+      "sha256": "d4fa05667ccefd2c3fa3aa5cfe5daa4b31f313393dfbecb96f4d0c1b9a92e194",
+      "size": 4982,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-socket.json",
+      "sha256": "2244e32b5894c05fd0ecf6c311938d75a1638e18c7b760d2d450464ad60bd851",
+      "size": 7291,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-sockets-gate.json",
+      "sha256": "7b0fa987e70a05515f50129381402aeb27cd4a38ca9d0290ebc9b2a8112fad92",
+      "size": 4499,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-sockets-server.json",
+      "sha256": "2ae55b6c6e9a9a33a04f0770f6793b4f67c32f0bbcaa8bcf7c32e75eb180d7ea",
+      "size": 4528,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-tier-rule-island-reruns.json",
+      "sha256": "188b50969c3376d1f91cc914467792bb3a56b1844b76b25df45f2e160f9402d7",
+      "size": 760,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/split1-tracks/storage-tiers-server.json",
+      "sha256": "9860421d746660a1e004618c1a31404112e7327523a3dd846d3ff70f90e2615b",
+      "size": 9042,
+      "executable": false,
+      "treatment": "exact ledger record",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/plan/storage-814-tracks.json",
+      "sha256": "a9bd64ee01c296458d18eb3870fb0159aecdd11de8bea93b330515e867f48fb3",
+      "size": 357141,
+      "executable": false,
+      "treatment": "selected ledger records",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/plan/storage-814-tracks.json",
+          "sha256": "931b0e147be2eb09a810f0b52c665552d58134d4081556e483dd27214bc8b655"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/owner-build-gates-1202.md",
+      "sha256": "cb51c4a29adddc7f387acd214e21ed453e56fb323a306a278e978e212588dcd6",
+      "size": 1154,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/owner-build-gates-1202.md",
+          "sha256": "cb51c4a29adddc7f387acd214e21ed453e56fb323a306a278e978e212588dcd6"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-chrome-hello.md",
+      "sha256": "7df8625ca186a481d68f15d4d8ab4fbbf227e76edb4c2676c9f2f5353e2907ee",
+      "size": 1522,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-chrome-hello.md",
+          "sha256": "7df8625ca186a481d68f15d4d8ab4fbbf227e76edb4c2676c9f2f5353e2907ee"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-delegation-row-key.md",
+      "sha256": "d15f0611c4a5c1f6f17912fd9df7559fce48ab56701cb293e2a76e5fccde799e",
+      "size": 1718,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-delegation-row-key.md",
+          "sha256": "d15f0611c4a5c1f6f17912fd9df7559fce48ab56701cb293e2a76e5fccde799e"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-device-key-source.md",
+      "sha256": "d16a83894678b3ee8d2984778acda63b64705f0b7e7d58181a2fee2b9b4b7724",
+      "size": 1899,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-device-key-source.md",
+          "sha256": "d16a83894678b3ee8d2984778acda63b64705f0b7e7d58181a2fee2b9b4b7724"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-enclave-identity-key.md",
+      "sha256": "6425246b9d42f8e775aab9e973b5645f5cf07cf6a9f240c2dea9f00283b1b9d0",
+      "size": 2348,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-enclave-identity-key.md",
+          "sha256": "6425246b9d42f8e775aab9e973b5645f5cf07cf6a9f240c2dea9f00283b1b9d0"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-key-lookup-scope.md",
+      "sha256": "9b2de68fd731f41a37cf669d556c2c533a54f4230e116d886e05a087d65b7596",
+      "size": 1485,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-key-lookup-scope.md",
+          "sha256": "9b2de68fd731f41a37cf669d556c2c533a54f4230e116d886e05a087d65b7596"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-lb-openssl.md",
+      "sha256": "850a35cd89d33ac53198f212532a10deea40c24aeec30fa5dbc84532fef9c0fc",
+      "size": 1372,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-lb-openssl.md",
+          "sha256": "850a35cd89d33ac53198f212532a10deea40c24aeec30fa5dbc84532fef9c0fc"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-mls-dark.md",
+      "sha256": "5358f4990fb61b44947401bac66cf56f99cd6f63ee2a451b918392ab5a7b7cd4",
+      "size": 1381,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-mls-dark.md",
+          "sha256": "5358f4990fb61b44947401bac66cf56f99cd6f63ee2a451b918392ab5a7b7cd4"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-proof-session.md",
+      "sha256": "0ab2e7ef41d01b58b5a385685d8735621a86f0e469cd7972b2dd89d18252bc1f",
+      "size": 1770,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-proof-session.md",
+          "sha256": "0ab2e7ef41d01b58b5a385685d8735621a86f0e469cd7972b2dd89d18252bc1f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-safe3-owner.md",
+      "sha256": "006cbc3294e0573e15346d789df30e364abefa34b66e68c2eee9c6d057a71bf5",
+      "size": 1115,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-safe3-owner.md",
+          "sha256": "006cbc3294e0573e15346d789df30e364abefa34b66e68c2eee9c6d057a71bf5"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-safety-number-input.md",
+      "sha256": "7c83e60248858a71358f800ebdf9f0d6fde7db282fbd439408e6831427639b4e",
+      "size": 1735,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-safety-number-input.md",
+          "sha256": "7c83e60248858a71358f800ebdf9f0d6fde7db282fbd439408e6831427639b4e"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-share-pin-name.md",
+      "sha256": "a00a1fa2d318588c2fca5acbf7686fe9342efe18246bf63a9a3b574370d039be",
+      "size": 1213,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-share-pin-name.md",
+          "sha256": "a00a1fa2d318588c2fca5acbf7686fe9342efe18246bf63a9a3b574370d039be"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-too-slow-limit.md",
+      "sha256": "0b133cf6d1fa1193315cc09d5207690f8a8aab0fa6c7c12f2bb92d895bba6ef6",
+      "size": 1754,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-too-slow-limit.md",
+          "sha256": "0b133cf6d1fa1193315cc09d5207690f8a8aab0fa6c7c12f2bb92d895bba6ef6"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/sig-plan-visitor-token.md",
+      "sha256": "8aa1795f75e1e7ea107e0a829031f7a501ba5580119054e53b2e7268f867057c",
+      "size": 1695,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/sig-plan-visitor-token.md",
+          "sha256": "8aa1795f75e1e7ea107e0a829031f7a501ba5580119054e53b2e7268f867057c"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/simplify-d-bridge-30.md",
+      "sha256": "b94ac439e8d345e507fb2469485cdb88da908c48e9dbf3d5cb3115d88ebaceea",
+      "size": 516,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/simplify-d-bridge-30.md",
+          "sha256": "b94ac439e8d345e507fb2469485cdb88da908c48e9dbf3d5cb3115d88ebaceea"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/simplify-d-mail-22.md",
+      "sha256": "622a1a027f23291184f76b6d45795501c1a0a1868e8f856cd364739b35db65ff",
+      "size": 543,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/simplify-d-mail-22.md",
+          "sha256": "622a1a027f23291184f76b6d45795501c1a0a1868e8f856cd364739b35db65ff"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/simplify-d-quota-18.md",
+      "sha256": "7756a9e3b28e36f74d63f29af509aa05ae9fe4fb1df99b117151af5c83925d92",
+      "size": 528,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/simplify-d-quota-18.md",
+          "sha256": "7756a9e3b28e36f74d63f29af509aa05ae9fe4fb1df99b117151af5c83925d92"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/simplify-d-team-42-removal.md",
+      "sha256": "8b9c8aa14896576a55abe192b9f843f072587470d6aac8d7875cff49467658c6",
+      "size": 560,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/simplify-d-team-42-removal.md",
+          "sha256": "8b9c8aa14896576a55abe192b9f843f072587470d6aac8d7875cff49467658c6"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/simplify-mail-paired-wakes.md",
+      "sha256": "2c6503d167022e306c633d7c09c698f33ad288a71c0c85802b8327385b60ac7c",
+      "size": 406,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/simplify-mail-paired-wakes.md",
+          "sha256": "2c6503d167022e306c633d7c09c698f33ad288a71c0c85802b8327385b60ac7c"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/simplify-s-gov-3.md",
+      "sha256": "7b6d9a57892148ada36edd7454ac10bdd6b9a2f1619da09a87bea59d5da61613",
+      "size": 397,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/simplify-s-gov-3.md",
+          "sha256": "7b6d9a57892148ada36edd7454ac10bdd6b9a2f1619da09a87bea59d5da61613"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-fault-catalog-tier-rule-reruns.md",
+      "sha256": "0df815a4bc0c329b715e2983e6c33db61c553de3fcba338831d059132e86a958",
+      "size": 2692,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-fault-catalog-tier-rule-reruns.md",
+          "sha256": "0df815a4bc0c329b715e2983e6c33db61c553de3fcba338831d059132e86a958"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-cap-status-code.md",
+      "sha256": "c83c083df986d606c56b896f61669cb537b48815f75d3d2b58012964c9f0cea8",
+      "size": 1444,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-cap-status-code.md",
+          "sha256": "c83c083df986d606c56b896f61669cb537b48815f75d3d2b58012964c9f0cea8"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-compute-budget-raise.md",
+      "sha256": "80b2bb65499e6e813e24b0092cfd2e6f53688e8b9fd88e8c5159014bc1caaa53",
+      "size": 1133,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-compute-budget-raise.md",
+          "sha256": "80b2bb65499e6e813e24b0092cfd2e6f53688e8b9fd88e8c5159014bc1caaa53"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-decision-numbers.md",
+      "sha256": "d74504c65621aead58d1e3138981c7b3a57b949ccebebce75dcf15f2920cacbb",
+      "size": 4357,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-decision-numbers.md",
+          "sha256": "d74504c65621aead58d1e3138981c7b3a57b949ccebebce75dcf15f2920cacbb"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-gates-in-grace.md",
+      "sha256": "5f7e80d20e7127452d18877e2de7bcd960a6fbb96e53413ee89e6e6298eb7fcb",
+      "size": 1467,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-gates-in-grace.md",
+          "sha256": "5f7e80d20e7127452d18877e2de7bcd960a6fbb96e53413ee89e6e6298eb7fcb"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-gkm-migrate-route.md",
+      "sha256": "e12e00cf49748c3fe883ae977055ae7774acb96e9d9666f06ab96d3e299841a1",
+      "size": 1358,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-gkm-migrate-route.md",
+          "sha256": "e12e00cf49748c3fe883ae977055ae7774acb96e9d9666f06ab96d3e299841a1"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-grace-deposit-uploads.md",
+      "sha256": "5bdffb33ec08aa25a309fb20a64f277f8cecefe6da0abdf3efaaef8ec8eed9dd",
+      "size": 1199,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-grace-deposit-uploads.md",
+          "sha256": "5bdffb33ec08aa25a309fb20a64f277f8cecefe6da0abdf3efaaef8ec8eed9dd"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-grace-detection.md",
+      "sha256": "5efd7517a22cacad5df037baf6b8805a685c9dea27ae60313b0a910b61150fb6",
+      "size": 1855,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-grace-detection.md",
+          "sha256": "5efd7517a22cacad5df037baf6b8805a685c9dea27ae60313b0a910b61150fb6"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-holder-clock.md",
+      "sha256": "79753786871460264022d63b4005363b9de0a6255d35929ca96157bdd35d5b03",
+      "size": 1905,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-holder-clock.md",
+          "sha256": "79753786871460264022d63b4005363b9de0a6255d35929ca96157bdd35d5b03"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-indexerset-field-numbers.md",
+      "sha256": "3a3a1a2d7f60cae532019727fd26a0267190654123d9a39f9517116bfaf5025d",
+      "size": 3276,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-indexerset-field-numbers.md",
+          "sha256": "3a3a1a2d7f60cae532019727fd26a0267190654123d9a39f9517116bfaf5025d"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-mail-merge-label.md",
+      "sha256": "08845d04b5a9a70ae5e9c950522383e3af32d6ba18da8d9e4e8e7c475b4a977f",
+      "size": 1110,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-mail-merge-label.md",
+          "sha256": "08845d04b5a9a70ae5e9c950522383e3af32d6ba18da8d9e4e8e7c475b4a977f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-manifest-shape.md",
+      "sha256": "7c1924481342b2729aed34e7094917fe38a58b68e66504d9e51974b0eb829f22",
+      "size": 1902,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-manifest-shape.md",
+          "sha256": "7c1924481342b2729aed34e7094917fe38a58b68e66504d9e51974b0eb829f22"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-mcp-queued-base.md",
+      "sha256": "6513aa20131ce677c270d9e67f4f52aba68715da5640dac0c273d91a83bde38c",
+      "size": 883,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-mcp-queued-base.md",
+          "sha256": "6513aa20131ce677c270d9e67f4f52aba68715da5640dac0c273d91a83bde38c"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-merge-unverified-statements.md",
+      "sha256": "1afa5ca5828de3487d63109575bf4f19d05ee098c3d0d823003d43e71d2212c6",
+      "size": 1529,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-merge-unverified-statements.md",
+          "sha256": "1afa5ca5828de3487d63109575bf4f19d05ee098c3d0d823003d43e71d2212c6"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-metadata-rows.md",
+      "sha256": "9e99e38aa29bcdca8dbcfb8c784eb5c502d7f3b356eaa1a7466d00b8fa400fc8",
+      "size": 1982,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-metadata-rows.md",
+          "sha256": "9e99e38aa29bcdca8dbcfb8c784eb5c502d7f3b356eaa1a7466d00b8fa400fc8"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-migration-driver.md",
+      "sha256": "29b534e457d81a537bdb29b9e9323ae577cbb6a2b79c1af41f9a302660f39407",
+      "size": 1986,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-migration-driver.md",
+          "sha256": "29b534e457d81a537bdb29b9e9323ae577cbb6a2b79c1af41f9a302660f39407"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-migration-object-list.md",
+      "sha256": "4ded6740d71119b1aa52868baa8edc90508be1ac83a2a0616e7691d97c63daa8",
+      "size": 1155,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-migration-object-list.md",
+          "sha256": "4ded6740d71119b1aa52868baa8edc90508be1ac83a2a0616e7691d97c63daa8"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-moved-tombstones.md",
+      "sha256": "67d7afb4dc12e1ec30279338d86707f5e1574a1e711a2d74dc2b3098bfbe1957",
+      "size": 1452,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-moved-tombstones.md",
+          "sha256": "67d7afb4dc12e1ec30279338d86707f5e1574a1e711a2d74dc2b3098bfbe1957"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-pair-tagged-client.md",
+      "sha256": "770193e7358e97aa2d0f307f7c8a248be4b205c7f33b2595f35355a81614cab5",
+      "size": 1359,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-pair-tagged-client.md",
+          "sha256": "770193e7358e97aa2d0f307f7c8a248be4b205c7f33b2595f35355a81614cab5"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-paired-row-reason.md",
+      "sha256": "624a3cdb9d049b5128a30716e292d29d3a70a1771d74f24a7e5f45dfe3740c91",
+      "size": 1812,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-paired-row-reason.md",
+          "sha256": "624a3cdb9d049b5128a30716e292d29d3a70a1771d74f24a7e5f45dfe3740c91"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-phasing.md",
+      "sha256": "8be4ad11c843602ae5950e3641c039d80c8a6cc5abe44c2a1cd55c5dc7068d07",
+      "size": 1999,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-phasing.md",
+          "sha256": "8be4ad11c843602ae5950e3641c039d80c8a6cc5abe44c2a1cd55c5dc7068d07"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-phone-backup-seam.md",
+      "sha256": "ff0a708a93fffa3ebc299b2a95734a22953747aad30c71e9cd805bec9a66dad9",
+      "size": 1380,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-phone-backup-seam.md",
+          "sha256": "ff0a708a93fffa3ebc299b2a95734a22953747aad30c71e9cd805bec9a66dad9"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-queued-revoke-expiry.md",
+      "sha256": "3d3374226a8c0e66b4f36f4588a59a0e2e4ff7f8a3ca80dcd97c5a8bed0d0476",
+      "size": 1161,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-queued-revoke-expiry.md",
+          "sha256": "3d3374226a8c0e66b4f36f4588a59a0e2e4ff7f8a3ca80dcd97c5a8bed0d0476"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-receiver-rows.md",
+      "sha256": "8f330b7ddce7e39a0b66707c707ff3f99b1e39099a5fb536b8e692bcff1042bb",
+      "size": 1360,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-receiver-rows.md",
+          "sha256": "8f330b7ddce7e39a0b66707c707ff3f99b1e39099a5fb536b8e692bcff1042bb"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-record-stream-check.md",
+      "sha256": "176828e95f8c151f9b61a34ef2461d213daca36748a432cf2fa619b70d502943",
+      "size": 1539,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-record-stream-check.md",
+          "sha256": "176828e95f8c151f9b61a34ef2461d213daca36748a432cf2fa619b70d502943"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-remote-mail-subject.md",
+      "sha256": "97c42ab95252c094d6805fb88ed9f4c6f9df8442aa7cdf475e53e7cf020872dd",
+      "size": 1042,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-remote-mail-subject.md",
+          "sha256": "97c42ab95252c094d6805fb88ed9f4c6f9df8442aa7cdf475e53e7cf020872dd"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-remove-client-signed.md",
+      "sha256": "d2259b46111965583f7103773111d863c3b4328b3e7e7302180fd6f68be6dfb3",
+      "size": 1733,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-remove-client-signed.md",
+          "sha256": "d2259b46111965583f7103773111d863c3b4328b3e7e7302180fd6f68be6dfb3"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-renewal-handback.md",
+      "sha256": "0c1ad320f5e2abd03673ff3451b7a18dbe5b23787177d2e4b3c40c1e80aaa12d",
+      "size": 1737,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-renewal-handback.md",
+          "sha256": "0c1ad320f5e2abd03673ff3451b7a18dbe5b23787177d2e4b3c40c1e80aaa12d"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-same-id-readmission.md",
+      "sha256": "17b1fb399c04a5470939415614c0cee6dd3e63e6a718fa1c03677ee69771c931",
+      "size": 1679,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-same-id-readmission.md",
+          "sha256": "17b1fb399c04a5470939415614c0cee6dd3e63e6a718fa1c03677ee69771c931"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-sidecar-hint-route.md",
+      "sha256": "b54bda5a6a7ac5e4855cb70cf48c477190e2902756953478589376318411668a",
+      "size": 1333,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-sidecar-hint-route.md",
+          "sha256": "b54bda5a6a7ac5e4855cb70cf48c477190e2902756953478589376318411668a"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-skipped-repos.md",
+      "sha256": "a98bbb1f3b451e475ad23cc8e4a0cc935e212cbfd8b50e3feb3a4a7ca3526e21",
+      "size": 1368,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-skipped-repos.md",
+          "sha256": "a98bbb1f3b451e475ad23cc8e4a0cc935e212cbfd8b50e3feb3a4a7ca3526e21"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-spent-direct-path.md",
+      "sha256": "a5549802e263d1ba3a5c796512298e10635f3de58a0b1a79304e5822c18249be",
+      "size": 1203,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-spent-direct-path.md",
+          "sha256": "a5549802e263d1ba3a5c796512298e10635f3de58a0b1a79304e5822c18249be"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-store-layout-files.md",
+      "sha256": "9ffb1c324449655440b64fd6ded26c8ecdcedfd2d17dbcbef9e6cc03810ce879",
+      "size": 1734,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-store-layout-files.md",
+          "sha256": "9ffb1c324449655440b64fd6ded26c8ecdcedfd2d17dbcbef9e6cc03810ce879"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-task-ids.md",
+      "sha256": "82440c89e7e425ee82431bc89c15b45188780e3bb2309f69d896b50337dc8696",
+      "size": 2401,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-task-ids.md",
+          "sha256": "82440c89e7e425ee82431bc89c15b45188780e3bb2309f69d896b50337dc8696"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-tls-grant-expiry.md",
+      "sha256": "472be4139352fca627a9b4640b2d0f8c0eff8fadbef703496b5bb84a26876a35",
+      "size": 1278,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-tls-grant-expiry.md",
+          "sha256": "472be4139352fca627a9b4640b2d0f8c0eff8fadbef703496b5bb84a26876a35"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-unpair-in-turn.md",
+      "sha256": "17daae5bfe02ef98673953f37ec4e427e22f7b1b239b7afe3c8f7191cb88e907",
+      "size": 1642,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-unpair-in-turn.md",
+          "sha256": "17daae5bfe02ef98673953f37ec4e427e22f7b1b239b7afe3c8f7191cb88e907"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-upgrade-before-adoption.md",
+      "sha256": "703a1cab8481806ae404d4bcd4079caac5c2fe7eb5c583db6cbfd1eeb998823b",
+      "size": 1439,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-upgrade-before-adoption.md",
+          "sha256": "703a1cab8481806ae404d4bcd4079caac5c2fe7eb5c583db6cbfd1eeb998823b"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-vpn-community-handoff.md",
+      "sha256": "aaa21f07c4ba886a6373f4c95ebcf59e1fc1bb5667786026d44dcf28469b6eba",
+      "size": 1361,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-vpn-community-handoff.md",
+          "sha256": "aaa21f07c4ba886a6373f4c95ebcf59e1fc1bb5667786026d44dcf28469b6eba"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-wire-numbers.md",
+      "sha256": "59cfa115caaef838ab3bd267a48483456aa2a6c1f0398c61ce791d63fbfc2239",
+      "size": 2050,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-wire-numbers.md",
+          "sha256": "59cfa115caaef838ab3bd267a48483456aa2a6c1f0398c61ce791d63fbfc2239"
+        }
+      ]
+    },
+    {
+      "path": ".stack/questions/storage-plan-wizard-hosted-room.md",
+      "sha256": "acea0326019b596d5c893df29c878d5a55fc36c90f8891e4619bb7b268448298",
+      "size": 1063,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/questions/storage-plan-wizard-hosted-room.md",
+          "sha256": "acea0326019b596d5c893df29c878d5a55fc36c90f8891e4619bb7b268448298"
+        }
+      ]
+    },
+    {
+      "path": ".stack/server-test.sh",
+      "sha256": "94233f107cb1b432f8385c4edaba3eac747984620d16a929a7fdd2547c28e755",
+      "size": 673,
+      "executable": true,
+      "treatment": "relocatable gate source",
+      "sources": [
+        {
+          "path": ".stack/server-test.sh",
+          "sha256": "e2461e8270f3fcc29083a63f1b37940fa47ef08ba90b9f72a89016130363e33f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/state/split1-tracks.json",
+      "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f",
+      "size": 473482,
+      "executable": false,
+      "treatment": "byte-for-byte",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/landcheck",
+      "sha256": "4962e6fd440f7cfd5591f1495346f78aba09d1f47d7cfa814dfe46dd0f11598a",
+      "size": 10353,
+      "executable": true,
+      "treatment": "relocatable gate source with scoped comments",
+      "sources": [
+        {
+          "path": ".stack/tools/landcheck",
+          "sha256": "95c09f0f0df8189c91eb007d8c62f1f80152a1b67a4538654625d0984b808454"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/lowgo",
+      "sha256": "12124ae7b7e9cfeb7e6c857b1f2e60abbb6295c8f0aa6045f81cc9e2ef90c30a",
+      "size": 2482,
+      "executable": true,
+      "treatment": "relocatable gate source",
+      "sources": [
+        {
+          "path": ".stack/tools/lowgo",
+          "sha256": "0bd8f37854421ecc6d12764ced56dcdf68225834455c6f8e9872366d08dee484"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/test-time-factor",
+      "sha256": "d45b2221ff9d25dda3dea7c395b418770dac2c00b2020a7a44acebfa9f6a3bae",
+      "size": 1715,
+      "executable": true,
+      "treatment": "gate source with scoped comments",
+      "sources": [
+        {
+          "path": ".stack/tools/test-time-factor",
+          "sha256": "c8166521b6db924b9a345beccf8a8ee442c260c563ee8e84240f43171e004a26"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/tip-check",
+      "sha256": "b749c88cca6574e1ac383fc6db078a21c321c70a78bbf6f793fb1c12f37c2afa",
+      "size": 6009,
+      "executable": true,
+      "treatment": "relocatable gate source with snapshot preflight, lock setup and scoped comments",
+      "sources": [
+        {
+          "path": ".stack/tools/tip-check",
+          "sha256": "fb3b6d2dc176226a912b22cec594593b0df31b1d32f7528d9befc23ebe8d12a9"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/track-land",
+      "sha256": "90ee3924a6e04eccda6583a6279e82255d6a250510aaea44ad19b64f88403344",
+      "size": 4449,
+      "executable": true,
+      "treatment": "relocatable gate source",
+      "sources": [
+        {
+          "path": ".stack/tools/track-land",
+          "sha256": "c1147c085d54dea2160108b0e579c5840262a396d3d6f7b748a2ebcb91346298"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/track-new",
+      "sha256": "07a64b0e1d563379554bdc46376fc8715ea22258eecd694f606cbbd48df931c6",
+      "size": 1378,
+      "executable": true,
+      "treatment": "relocatable gate source",
+      "sources": [
+        {
+          "path": ".stack/tools/track-new",
+          "sha256": "4518479e58fa5e582eb7eb7b6dba5150f9e8982b10567edf39c1511fe2002b71"
+        }
+      ]
+    },
+    {
+      "path": ".stack/tools/track-sync",
+      "sha256": "778da99f090685d810fa08285593c1d186ceef5161b8629658d0705d63ede82a",
+      "size": 1276,
+      "executable": true,
+      "treatment": "relocatable gate source",
+      "sources": [
+        {
+          "path": ".stack/tools/track-sync",
+          "sha256": "cff9d3d493a5a49a38a514d86d317f935573684f75ecdcdcf2c13be7a4788e9c"
+        }
+      ]
+    },
+    {
+      "path": "README.md",
+      "sha256": "44af6010a6c344515c8e48f08456057298c7c90991c022c10d41d7549dceb922",
+      "size": 2597,
+      "executable": false,
+      "treatment": "supplement verification and install",
+      "sources": [
+        {
+          "path": ".stack/state/split1-tracks.json",
+          "sha256": "7b1bdcbcc08de7b8cae329729815730353436f2f60386b30e0f2fd3ee4b5131f"
+        },
+        {
+          "path": ".stack/SPLIT1.md",
+          "sha256": "b7d7bf283be08fa2f50f2872ae1fa92c5cafdabaf4de145331840417798330a1"
+        }
+      ]
+    }
+  ]
+}

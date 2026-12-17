@@ -651,8 +651,10 @@ func TestSpentReadStreamsALargeFramedReplyAtTheRate(t *testing.T) {
 	if err := fixture.usage.Drain(fixture.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := fixture.host.Quota.TransferUsed(fixture.networkId, sidecar.QuotaMeterEvs) - priorTransfer; got != int64(len(bodyBytes))+replyByteCount {
-		t.Fatalf("transfer %d, want the request's %d and the reply's %d", got, len(bodyBytes), replyByteCount)
+	record := fixture.transfers.last(t)
+	requireTransferRecord(t, record, fixture.networkId, int64(len(bodyBytes)), replyByteCount)
+	if got := fixture.host.Quota.TransferUsed(fixture.networkId, sidecar.QuotaMeterEvs) - priorTransfer; got != record.ByteCount() {
+		t.Fatalf("transfer %d, want the request's %d and the reply's %d with their heads, %d", got, len(bodyBytes), replyByteCount, record.ByteCount())
 	}
 }
 

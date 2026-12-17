@@ -31,14 +31,16 @@ func TestDaemonTlsMethodsAreNetworkMethods(t *testing.T) {
 	names := []string{}
 	for _, method := range DaemonTlsMethods() {
 		names = append(names, method.Name)
-		// each acts on one network; the publish's approval is the gate's, and the rules alone are a person's act
-		// (D-CORE-13), so only their two methods run from a confirmed control call alone
-		confirm := method.Name == DaemonMethodTlsSetRoutes || method.Name == DaemonMethodTlsSetInvites
+		// each acts on one network; the publish's approval is the gate's, and the rules and BR5's sign-in change are a
+		// person's act (D-CORE-13), so only their methods run from a confirmed control call alone
+		confirm := method.Name == DaemonMethodTlsSetRoutes || method.Name == DaemonMethodTlsSetInvites ||
+			method.Name == DaemonMethodTlsSetSignIn || method.Name == DaemonMethodTlsChargesEnded
 		if !method.Network || method.Confirm != confirm || method.Handler == nil {
 			t.Errorf("%s: %+v", method.Name, method)
 		}
 	}
-	if !slices.Equal(names, []string{"tls.publish", "tls.unpublish", "tls.status", "tls.sign_in_state", "tls.set_routes", "tls.set_invites"}) {
+	if !slices.Equal(names, []string{"tls.publish", "tls.unpublish", "tls.status", "tls.sign_in_state", "tls.set_routes", "tls.set_invites",
+		"tls.set_sign_in", "tls.charges_ended"}) {
 		t.Errorf("methods %v", names)
 	}
 }
@@ -61,6 +63,17 @@ func TestDaemonTlsMethodsOnASidecarWithNoTlsComponent(t *testing.T) {
 	if _, err := daemonTlsMethod(t, DaemonMethodTlsUnpublish).Handler(t.Context(), call(`{"host":"blog"}`)); !errors.Is(err, ErrTlsComponentAbsent) {
 		t.Errorf("unpublish: %v", err)
 	}
+	if _, err := daemonTlsMethod(t, DaemonMethodTlsSetSignIn).Handler(t.Context(), call(`{"name":"tls/443/blog","audience":"members"}`)); !errors.Is(err, ErrTlsComponentAbsent) {
+		t.Errorf("set_sign_in: %v", err)
+	}
+	if _, err := daemonTlsMethod(t, DaemonMethodTlsChargesEnded).Handler(t.Context(), call(`{"name":"tls/443/blog","grant_id":"00"}`)); !errors.Is(err, ErrTlsComponentAbsent) {
+		t.Errorf("charges_ended: %v", err)
+	}
+	for _, params := range []string{`{"name":"blog","audience":"members"}`, `{"name":"tls/22/blog","audience":"members"}`} {
+		if _, err := daemonTlsMethod(t, DaemonMethodTlsSetSignIn).Handler(t.Context(), call(params)); !errors.Is(err, ErrTlsPublishInvalid) {
+			t.Errorf("set_sign_in %s: %v", params, err)
+		}
+	}
 	reply, err := daemonTlsMethod(t, DaemonMethodTlsStatus).Handler(t.Context(), call(``))
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +84,7 @@ func TestDaemonTlsMethodsOnASidecarWithNoTlsComponent(t *testing.T) {
 	}
 	// params a method does not know are refused, and the refusal names nothing they held
 	for _, name := range []string{DaemonMethodTlsPublish, DaemonMethodTlsUnpublish, DaemonMethodTlsStatus, DaemonMethodTlsSignInState,
-		DaemonMethodTlsSetRoutes, DaemonMethodTlsSetInvites} {
+		DaemonMethodTlsSetRoutes, DaemonMethodTlsSetInvites, DaemonMethodTlsSetSignIn, DaemonMethodTlsChargesEnded} {
 		_, err := daemonTlsMethod(t, name).Handler(t.Context(), call(`{"host":"blog","key":"a-secret-value"}`))
 		if !errors.Is(err, errDaemonSocketParams) || strings.Contains(err.Error(), "a-secret-value") {
 			t.Errorf("%s with an unknown param: %v", name, err)
