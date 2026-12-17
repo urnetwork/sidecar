@@ -290,7 +290,7 @@ func (self *Harness) RunWaits(runId Id) *HarnessRunWaits {
 }
 
 // Checks w against its row, filling its default from the row where it names none.
-func harnessWaitChecked(w *HarnessWait) (*HarnessWait, error) {
+func harnessWaitChecked(w *HarnessWait, observed bool) (*HarnessWait, error) {
 	if w == nil {
 		return nil, ErrHarnessWaitInvalid
 	}
@@ -306,7 +306,7 @@ func harnessWaitChecked(w *HarnessWait) (*HarnessWait, error) {
 	default:
 		return nil, fmt.Errorf("%w: %s holds %q", ErrHarnessWaitInvalid, w.Row, w.Holds)
 	}
-	if w.AgentId == (Id{}) || strings.TrimSpace(w.On) == "" {
+	if observed && (w.AgentId == (Id{}) || w.RunId == (Id{})) || strings.TrimSpace(w.On) == "" {
 		return nil, fmt.Errorf("%w: %s names no agent or nothing it waits on", ErrHarnessWaitInvalid, w.Row)
 	}
 	checked := *w
@@ -320,7 +320,7 @@ func harnessWaitChecked(w *HarnessWait) (*HarnessWait, error) {
 // and at w.Deadline atDeadline's answer, its row's default having run, or ErrHarnessWaitDeadline where atDeadline is
 // nil. Refused with ErrHarnessWaitInvalid, before any wait, where w names no row of the register or not its cause.
 func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan struct{}, atDeadline func() error) error {
-	checked, err := harnessWaitChecked(w)
+	checked, err := harnessWaitChecked(w, self.waits != nil)
 	if err != nil {
 		return err
 	}

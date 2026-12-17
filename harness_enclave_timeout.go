@@ -103,14 +103,14 @@ type harnessEnclaveProcessOutcome struct {
 	stderrTruncated bool
 }
 
-// One command's signals and streams. The waiter closes stop, once. The owner dates and sends one completion on the
-// waiter's clock once the process has ended and stopped writing to both streams; the mailbox has room for it even when
-// the waiter has already left.
+// One command's signals and streams. The waiter closes stop once. The owner publishes
+// one completion on the waiter's clock, after both streams stop writing.
 type harnessEnclaveProcess struct {
-	stop      chan struct{}
-	completed chan harnessEnclaveProcessCompletion
-	stdout    harnessEnclaveStream
-	stderr    harnessEnclaveStream
+	stop       chan struct{}
+	completed  chan struct{}
+	completion harnessEnclaveProcessCompletion
+	stdout     harnessEnclaveStream
+	stderr     harnessEnclaveStream
 }
 
 // A command's signals, and its two streams, each kept to BashStreamByteCount.
@@ -118,7 +118,7 @@ func newHarnessEnclaveProcess(settings *HarnessSettings) *harnessEnclaveProcess 
 	byteCount := int(min(max(0, settings.BashStreamByteCount), int64(math.MaxInt)))
 	return &harnessEnclaveProcess{
 		stop:      make(chan struct{}),
-		completed: make(chan harnessEnclaveProcessCompletion, 1),
+		completed: make(chan struct{}),
 		stdout:    harnessEnclaveStream{byteCount: byteCount},
 		stderr:    harnessEnclaveStream{byteCount: byteCount},
 	}
@@ -141,21 +141,20 @@ func (self *harnessEnclaveProcess) own(process EnclaveContainerProcess, clock Cl
 	}()
 	select {
 	case done := <-exited:
-		self.completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: done.code, err: done.err}
+		self.publish(harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: done.code, err: done.err})
 		return
 	case <-self.stop:
 	}
 	killErr := process.Kill()
 	done := <-exited
-	self.completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: done.code, stopped: true,
-		err: killErr}
+	self.publish(harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: done.code, stopped: true,
+		err: killErr})
 }
 
-// Arms a cancellable clock signal for an absolute limit.
-func harnessEnclaveProcessTimer(clock Clock, limit time.Time) (<-chan struct{}, func() bool) {
-	fired := make(chan struct{})
-	stop := ClockAfterFuncAt(clock, limit, func() { close(fired) })
-	return fired, stop
+// Publish exactly once. The owner never waits for a caller that has already left.
+func (self *harnessEnclaveProcess) publish(completion harnessEnclaveProcessCompletion) {
+	self.completion = completion
+	close(self.completed)
 }
 
 // Publishes bytes only once the owner has finished writing and confirmed cleanup.
@@ -193,33 +192,39 @@ func (self *harnessEnclaveProcess) wait(ctx context.Context, clock Clock, timeou
 	}
 	clock = clockOrReal(clock)
 	limit := clock.Now().Add(timeout)
-	deadline, stopDeadline := harnessEnclaveProcessTimer(clock, limit)
-	defer stopDeadline()
-	select {
-	case completed, ok := <-self.completed:
-		return self.outcome(completed, ok, nil, completed.finishedAt.After(limit))
-	case <-ctx.Done():
-	case <-deadline:
+	owner := &Harness{clock: clock}
+	wait := &HarnessWait{Row: "K-22", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall,
+		On: "the command to finish", Deadline: limit}
+	if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
+		wait.AgentId = call.AgentId()
+		wait.RunId = call.Run().Id()
+		wait.CallId = call.ToolCallId()
+		if call.agent != nil {
+			owner = call.agent.harness
+		}
 	}
+	// A published completion wins even when cancellation and the limit race.
+	err := owner.Wait(ctx, wait, self.completed, nil)
 	select {
-	case completed, ok := <-self.completed:
-		return self.outcome(completed, ok, nil, completed.finishedAt.After(limit))
+	case <-self.completed:
+		return self.outcome(self.completion, true, nil, self.completion.finishedAt.After(limit))
 	default:
 	}
 	interrupted := ctx.Err()
+	if errors.Is(err, ErrHarnessWaitInvalid) {
+		interrupted = err
+	}
 	cleanupLimit := clock.Now().Add(cleanupTimeout)
 	close(self.stop)
-	cleanup, stopCleanup := harnessEnclaveProcessTimer(clock, cleanupLimit)
-	defer stopCleanup()
+	wait.On = "the stopped command and its streams to close"
+	wait.Deadline = cleanupLimit
+	owner.Wait(context.WithoutCancel(ctx), wait, self.completed, nil)
 	var completed harnessEnclaveProcessCompletion
 	var received bool
 	select {
-	case completed, received = <-self.completed:
-	case <-cleanup:
-		select {
-		case completed, received = <-self.completed:
-		default:
-		}
+	case <-self.completed:
+		completed, received = self.completion, true
+	default:
 	}
 	if received && completed.finishedAt.After(cleanupLimit) {
 		return nil, errors.Join(interrupted, errHarnessEnclaveProcessIncomplete, completed.err)
