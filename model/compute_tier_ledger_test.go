@@ -67,8 +67,9 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	if index["compute_paygo"] != len(steps)-1 {
-		t.Errorf("compute_paygo is not BAL's last step")
+	// entry 23's 2026-12-16 amendment follows it (tier-credit-expiry)
+	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"] != len(steps)-1 {
+		t.Errorf("compute_paygo and then credit expiry's column are not BAL's last steps")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {

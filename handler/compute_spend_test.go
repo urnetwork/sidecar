@@ -597,6 +597,8 @@ func TestComputeSpendMemberByteBudgetPreservesLegacyAndAuthorization(t *testing.
 // The balance, a page of charges and a statement equal their goldens, which the device's parser reads.
 func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 	days := int64(3)
+	// a year after a credit added on Dec 16, 2026 (DESIGN-SECOND-PASS.md §48.7)
+	creditExpire := time.Date(2027, time.December, 16, 13, 30, 0, 0, time.UTC)
 	balance := &controller.ComputeBalanceState{
 		AvailableNanoUsd: 4_920_000_000,
 		HeldNanoUsd:      2_580_000_000,
@@ -608,7 +610,8 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		AtRiskEnclaveIds: []operator.Id{testComputeReadId(0x2e)},
 		IndexerDaysLeft:  &days,
 		// 120 GB held: 5.92 credits set aside for retention (§48.11, TIER-29)
-		StorageReserve: &controller.ComputeStorageReserveState{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+		StorageReserve:   &controller.ComputeStorageReserveState{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+		CreditExpireTime: &creditExpire,
 	}
 	payer := testComputeReadId(0x0a)
 	autoRenew := &controller.ComputeAutoRenewState{
