@@ -2,8 +2,11 @@
 
 // ur.io's programs page host (PROG-M13-19; DESIGN-COMPUTE §29.6, §29.9, §29.10, §29.11): its leg's refusals, a runner
 // that is ur.io's page and a share served from it, natively, and a dropped file read in memory through PROG-M13-07's
-// reader under the same limits, imported and trusted through the page's requests. The binding's route under Node, the
-// list and a run in the page's Harness and the export's Blob, is the sdk's (js/cmd/sidecarwasm/programs_js_test.go).
+// reader under the same limits, imported and trusted through the page's requests; and the page's live status
+// (program-progress-page-leg; DESIGN-UI.md "Program progress and activity"): the native list's v1 object byte for byte,
+// subscriptions coalesced at most twice a second, the page's authorization online and offline, and no live progress on
+// a share host. The binding's route under Node, the list and a run in the page's Harness, the export's Blob and the
+// status posts through the Worker's event function, is the sdk's (js/cmd/sidecarwasm/programs_js_test.go).
 
 package sidecar
 
@@ -11,10 +14,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"go/build/constraint"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -428,4 +433,598 @@ func TestProgramsPageRequestShapes(t *testing.T) {
 	if reply := testProgramPageDecode(t, encoded); reply.Ok || archive != nil {
 		t.Fatalf("a closed host's export: %+v, %d bytes", reply, len(archive))
 	}
+}
+
+// The frame's port as a test hears it: every message posted, in order.
+type testProgramPagePort struct {
+	posted chan []byte
+}
+
+func newTestProgramPagePort() *testProgramPagePort {
+	return &testProgramPagePort{posted: make(chan []byte, 64)}
+}
+
+// Keeps message; never blocks while the test reads in step.
+func (self *testProgramPagePort) Post(message []byte) {
+	self.posted <- message
+}
+
+// The next message posted, with its status's own JSON, failing past a guard.
+func (self *testProgramPagePort) next(t *testing.T) (*ProgramPageStatusMessage, json.RawMessage) {
+	t.Helper()
+	select {
+	case posted := <-self.posted:
+		message := &ProgramPageStatusMessage{}
+		raw := &struct {
+			Status json.RawMessage `json:"status"`
+		}{}
+		if err := json.Unmarshal(posted, message); err != nil || json.Unmarshal(posted, raw) != nil {
+			t.Fatalf("the message %s: %v", posted, err)
+		}
+		if message.Kind != ProgramPageStatusMessageKind {
+			t.Fatalf("the message's kind: %s", posted)
+		}
+		return message, raw.Status
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("nothing was posted")
+		return nil, nil
+	}
+}
+
+// Fails where anything was posted since the last read.
+func (self *testProgramPagePort) quiet(t *testing.T, label string) {
+	t.Helper()
+	select {
+	case posted := <-self.posted:
+		t.Fatalf("%s: posted %s", label, posted)
+	default:
+	}
+}
+
+// One wait a subscription began, and the channel that ends it.
+type testProgramPageWait struct {
+	d    time.Duration
+	fire chan time.Time
+}
+
+// A subscription's waits and clock, driven by the test: each wait is heard with its length and ends when the test
+// fires it, and the clock moves only when the test moves it.
+type testProgramPageClock struct {
+	waits chan testProgramPageWait
+
+	stateLock sync.Mutex
+	now       time.Time
+}
+
+func newTestProgramPageClock(now time.Time) *testProgramPageClock {
+	return &testProgramPageClock{waits: make(chan testProgramPageWait, 16), now: now}
+}
+
+func (self *testProgramPageClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *testProgramPageClock) advance(d time.Duration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = self.now.Add(d)
+}
+
+func (self *testProgramPageClock) After(d time.Duration) <-chan time.Time {
+	fire := make(chan time.Time, 1)
+	self.waits <- testProgramPageWait{d: d, fire: fire}
+	return fire
+}
+
+// The next wait a subscription began, which proves the read before it done; failing where it is not d long.
+func (self *testProgramPageClock) next(t *testing.T, d time.Duration) testProgramPageWait {
+	t.Helper()
+	select {
+	case wait := <-self.waits:
+		if wait.d != d {
+			t.Fatalf("the subscription waited %v, want %v", wait.d, d)
+		}
+		return wait
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the subscription never waited")
+		return testProgramPageWait{}
+	}
+}
+
+// The feeds the page host's subscriptions opened, each woken by the test and heard ending.
+type testProgramPageFeeds struct {
+	stateLock sync.Mutex
+	changed   []func()
+	ended     chan int
+}
+
+func newTestProgramPageFeeds() *testProgramPageFeeds {
+	return &testProgramPageFeeds{ended: make(chan int, 16)}
+}
+
+// Sidecar.WatchProgramStatus's shape: the feed's number is its order of opening.
+func (self *testProgramPageFeeds) watch(changed func()) (func(), error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	index := len(self.changed)
+	self.changed = append(self.changed, changed)
+	return func() { self.ended <- index }, nil
+}
+
+// Wakes feed index, as a program record or a Harness event would.
+func (self *testProgramPageFeeds) wake(index int) {
+	self.stateLock.Lock()
+	changed := self.changed[index]
+	self.stateLock.Unlock()
+	changed()
+}
+
+// Fails unless feed index is heard ending.
+func (self *testProgramPageFeeds) awaitEnded(t *testing.T, index int) {
+	t.Helper()
+	select {
+	case ended := <-self.ended:
+		if ended != index {
+			t.Fatalf("feed %d ended, want %d", ended, index)
+		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatalf("feed %d never ended", index)
+	}
+}
+
+// The page's authorization as a test sets it.
+type testProgramPageAuthorization struct {
+	stateLock sync.Mutex
+	err       error
+	checks    int
+}
+
+func (self *testProgramPageAuthorization) check() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.checks += 1
+	return self.err
+}
+
+func (self *testProgramPageAuthorization) set(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+// The page asks the same v1 status object the sdk's Programs().Status and ur daemon's program.status answer: the
+// program's, byte for byte the native list's JSON with exactly DESIGN-UI.md's keys, and with no program every
+// program's view; an unknown program is not_found, a malformed one invalid, and without the agents' cards the page
+// is told unavailable, never an idle status.
+func TestProgramsPageStatusMatchesNative(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Nightly review", "entry", "tester")
+	other := world.program("Support mail", "entry")
+	desk2 := NewId()
+	entry := world.card("entry", program.Id, desk2, "desk2", AgentStateWaiting, time.Minute, time.Hour)
+	entry.Work = world.statusWork("Review tonight's changes", AgentWorkDone, AgentWorkFailed, AgentWorkDoing, AgentWorkTodo)
+	tester := world.card("tester", program.Id, desk2, "desk2", AgentStateWorking, time.Minute, 30*time.Minute)
+	tester.Parent, tester.Activity = "entry", "running go test"
+	world.card("entry", other.Id, desk2, "desk2", AgentStateIdle, time.Minute, time.Hour)
+	list := world.list(t)
+	authorization := &testProgramPageAuthorization{}
+	host, err := NewProgramPageHost(&ProgramPageHostArgs{List: func() (*ProgramList, error) { return list, nil },
+		Authorized: authorization.check})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	native, err := list.Status(t.Context(), program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testProgramStatusKeys(t, native)
+	nativeJson, err := json.Marshal(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"p1","op":"program_status","program":"`+program.Id.String()+`"}`)))
+	if !reply.Ok || reply.Id != "p1" || !bytes.Equal(reply.Programs, nativeJson) {
+		t.Fatalf("the page's status %+v\n%s\nwant %s", reply, reply.Programs, nativeJson)
+	}
+	paged := &ProgramStatus{}
+	if err := json.Unmarshal(reply.Programs, paged); err != nil || paged.Busy != AgentStateWorking || paged.Progress.Total != 4 {
+		t.Fatalf("the page's status reads back as %+v, %v", paged, err)
+	}
+	nativeView, err := list.Statuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeViewJson, err := json.Marshal(nativeView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply = testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"p2","op":"program_status"}`)))
+	if !reply.Ok || !bytes.Equal(reply.Programs, nativeViewJson) || len(nativeView.Programs) != 2 {
+		t.Fatalf("every program's status %+v\n%s\nwant %s", reply, reply.Programs, nativeViewJson)
+	}
+	for _, refused := range []struct {
+		request string
+		code    string
+	}{
+		{request: `{"id":"p3","op":"program_status","program":"` + NewId().String() + `"}`, code: "not_found"},
+		{request: `{"id":"p3","op":"program_status","program":"not-an-id"}`, code: "invalid"},
+		{request: `{"id":"p3","op":"program_status","program":"` + program.Id.String() + `","part":"all"}`, code: "invalid"},
+	} {
+		if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(refused.request))); reply.Ok ||
+			reply.Code != refused.code || reply.Id != "p3" {
+			t.Errorf("%s: %+v", refused.request, reply)
+		}
+	}
+	world.agentsErr = errors.New("agents repo unreachable")
+	for _, request := range []string{`{"id":"p4","op":"program_status","program":"` + program.Id.String() + `"}`, `{"id":"p4","op":"program_status"}`} {
+		if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(request))); reply.Ok || reply.Code != "unavailable" ||
+			len(reply.Programs) != 0 {
+			t.Errorf("a status without the cards, %s: %+v", request, reply)
+		}
+	}
+	if !ProgramPageOperation(ProgramPageOpStatus) || !ProgramPageOperation(ProgramPageOpSubscribe) ||
+		!ProgramPageOperation(ProgramPageOpUnsubscribe) {
+		t.Fatal("the page host does not name its status operations")
+	}
+}
+
+// A subscription posts each status as it stands, the native list's JSON byte for byte; a wake within
+// PageStatusMinInterval of its last read waits out the rest before it reads again, so a burst of changes is one post;
+// a wake after it reads at once; a working run's last_active moving alone, and a read that fails, post nothing;
+// following every program posts each one's object on its own; and unsubscribing and closing end the subscription and
+// its feed, nothing posted after.
+func TestProgramsPageSubscribeCoalescesAtMostTwiceASecond(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Support mail", "entry")
+	other := world.program("Weekly report", "entry")
+	desk2 := NewId()
+	entry := world.card("entry", program.Id, desk2, "desk2", AgentStateWorking, time.Minute, time.Hour)
+	entry.Work = world.statusWork("Answer this week's mail", AgentWorkDone, AgentWorkDoing)
+	world.card("entry", other.Id, desk2, "desk2", AgentStateIdle, time.Minute, time.Hour)
+	list := world.list(t)
+	settings := DefaultProgramSettings()
+	if settings.PageStatusMinInterval != 500*time.Millisecond || settings.PageStatusCheckInterval != 5*time.Second {
+		t.Fatalf("the page's intervals %v and %v", settings.PageStatusMinInterval, settings.PageStatusCheckInterval)
+	}
+	clock := newTestProgramPageClock(world.now)
+	feeds := newTestProgramPageFeeds()
+	port := newTestProgramPagePort()
+	host, err := NewProgramPageHost(&ProgramPageHostArgs{List: func() (*ProgramList, error) { return list, nil },
+		Authorized: func() error { return nil }, Watch: feeds.watch, Port: port, Now: clock.Now, After: clock.After})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	nativeJson := func() []byte {
+		t.Helper()
+		status, err := list.Status(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	reply := testProgramPageDecode(t, host.HandleJson(t.Context(),
+		[]byte(`{"id":"s1","op":"program_subscribe","subscription":"follow-1","program":"`+program.Id.String()+`"}`)))
+	subscribed := &ProgramPageSubscribed{}
+	if !reply.Ok || json.Unmarshal(reply.Programs, subscribed) != nil || subscribed.Subscription != "follow-1" {
+		t.Fatalf("program_subscribe: %+v %s", reply, reply.Programs)
+	}
+	message, status := port.next(t)
+	if message.Subscription != "follow-1" || message.Ended || !bytes.Equal(status, nativeJson()) {
+		t.Fatalf("the first post %+v\n%s\nwant %s", message, status, nativeJson())
+	}
+	clock.next(t, settings.PageStatusCheckInterval)
+
+	// two changes and two wakes at once: the read waits out the least interval, then posts the latest state once
+	entry.State = AgentStateWaiting
+	feeds.wake(0)
+	throttle := clock.next(t, settings.PageStatusMinInterval)
+	port.quiet(t, "within the least interval")
+	entry.Work = world.statusWork("Answer this week's mail", AgentWorkDone, AgentWorkDone)
+	feeds.wake(0)
+	clock.advance(settings.PageStatusMinInterval)
+	throttle.fire <- time.Time{}
+	message, status = port.next(t)
+	if message.Status == nil || message.Status.Busy != AgentStateWaiting || message.Status.Progress.Done != 2 ||
+		!bytes.Equal(status, nativeJson()) {
+		t.Fatalf("after the burst: %+v %s", message, status)
+	}
+	// the second wake stood while the read waited, so the loop wakes at once and, within the least interval of its
+	// read, waits out the rest, then reads with nothing to post
+	clock.next(t, settings.PageStatusCheckInterval)
+	clock.next(t, settings.PageStatusMinInterval).fire <- time.Time{}
+	clock.next(t, settings.PageStatusCheckInterval)
+	port.quiet(t, "the stale wake")
+
+	// a wake past the least interval reads at once
+	clock.advance(time.Second)
+	entry.State = AgentStateWorking
+	feeds.wake(0)
+	if message, _ := port.next(t); message.Status == nil || message.Status.Busy != AgentStateWorking {
+		t.Fatalf("after a late wake: %+v", message)
+	}
+	clock.next(t, settings.PageStatusCheckInterval)
+
+	// a working run's last active moving alone is no change
+	clock.advance(time.Second)
+	entry.StatusTime = world.now.Add(-30 * time.Second)
+	feeds.wake(0)
+	clock.next(t, settings.PageStatusCheckInterval)
+	port.quiet(t, "a time-only change")
+
+	// a read that fails posts nothing, and the timed read after it finds the change
+	clock.advance(time.Second)
+	world.agentsErr = errors.New("agents repo unreachable")
+	feeds.wake(0)
+	check := clock.next(t, settings.PageStatusCheckInterval)
+	port.quiet(t, "a failed read")
+	world.agentsErr = nil
+	entry.State = AgentStateIdle
+	clock.advance(settings.PageStatusCheckInterval)
+	check.fire <- time.Time{}
+	if message, _ := port.next(t); message.Status == nil || message.Status.Busy != AgentStateIdle {
+		t.Fatalf("the timed read: %+v", message)
+	}
+	clock.next(t, settings.PageStatusCheckInterval)
+
+	// unsubscribing ends the subscription and its feed, and its id is free again
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"u1","op":"program_unsubscribe","subscription":"follow-1"}`))); !reply.Ok {
+		t.Fatalf("program_unsubscribe: %+v", reply)
+	}
+	feeds.awaitEnded(t, 0)
+	port.quiet(t, "after unsubscribing")
+
+	// following every program posts each program's object on its own
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"s2","op":"program_subscribe","subscription":"follow-1"}`))); !reply.Ok {
+		t.Fatalf("a subscription of every program: %+v", reply)
+	}
+	seen := map[Id]bool{}
+	for range 2 {
+		message, _ := port.next(t)
+		if message.Subscription != "follow-1" || message.Status == nil {
+			t.Fatalf("every program's post: %+v", message)
+		}
+		seen[message.Status.Program] = true
+	}
+	if !seen[program.Id] || !seen[other.Id] {
+		t.Fatalf("every program's posts named %v", seen)
+	}
+	clock.next(t, settings.PageStatusCheckInterval)
+
+	// the page host's close ends it and its feed, with nothing more posted
+	host.Close()
+	feeds.awaitEnded(t, 1)
+	port.quiet(t, "after close")
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"s3","op":"program_subscribe","subscription":"follow-2"}`))); reply.Ok ||
+		reply.Code != "unavailable" {
+		t.Fatalf("a subscription after close: %+v", reply)
+	}
+}
+
+// The page reads its own programs' status only while it stands authorized: unset or failing, the page's check refuses
+// program_status and program_subscribe (not_authorized) with nothing read; offline, with other devices' status files
+// stale, the page still answers what it holds under its standing authorization, the dot offline rather than idle; a
+// check that fails between the read and the answer, or before a subscription's read or post, gives the page nothing of
+// it, and the subscription is retired with its last message saying why, its feed ended, its id gone.
+func TestProgramsPageStatusNeedsAuthorizationOnlineAndOffline(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Support mail", "entry")
+	desk2 := NewId()
+	// the page is offline: desk2's last status is older than StatusStaleAfter
+	world.card("entry", program.Id, desk2, "desk2", AgentStateWorking, 20*time.Minute, time.Hour)
+	authorization := &testProgramPageAuthorization{}
+	// the agents' read calls revoke where set, as a sign-out during a read would
+	revokeDuringRead := false
+	sources := &ProgramListSources{
+		Definitions: func(ctx context.Context) ([]*ProgramVersion, error) { return world.versions, nil },
+		Agents: func(ctx context.Context) ([]*ProgramListAgent, error) {
+			if revokeDuringRead {
+				authorization.set(errors.New("signed out"))
+			}
+			return world.agents, nil
+		},
+		LocalAgents: func() ([]*ProgramLocalAgent, error) { return nil, nil },
+		Tagged:      func() bool { return false },
+		SidecarId:   world.self,
+		Now:         func() time.Time { return world.now },
+	}
+	list, err := NewProgramList(sources, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusRequest := `{"id":"a1","op":"program_status","program":"` + program.Id.String() + `"}`
+	subscribeRequest := `{"id":"a2","op":"program_subscribe","subscription":"follow-1","program":"` + program.Id.String() + `"}`
+
+	// no check at all refuses
+	port := newTestProgramPagePort()
+	unset, err := NewProgramPageHost(&ProgramPageHostArgs{List: func() (*ProgramList, error) { return list, nil }, Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []string{statusRequest, subscribeRequest} {
+		if reply := testProgramPageDecode(t, unset.HandleJson(t.Context(), []byte(request))); reply.Ok || reply.Code != "refused" ||
+			reply.Reason != ProgramPageReasonNotAuthorized || len(reply.Programs) != 0 {
+			t.Errorf("no authorization, %s: %+v", request, reply)
+		}
+	}
+	unset.Close()
+
+	clock := newTestProgramPageClock(world.now)
+	feeds := newTestProgramPageFeeds()
+	host, err := NewProgramPageHost(&ProgramPageHostArgs{List: func() (*ProgramList, error) { return list, nil },
+		Authorized: authorization.check, Watch: feeds.watch, Port: port, Now: clock.Now, After: clock.After})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	// before admission, or after consent was withdrawn, the check fails and nothing is read
+	authorization.set(errors.New("not admitted"))
+	for _, request := range []string{statusRequest, subscribeRequest} {
+		if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(request))); reply.Ok ||
+			reply.Reason != ProgramPageReasonNotAuthorized {
+			t.Errorf("not admitted, %s: %+v", request, reply)
+		}
+	}
+	port.quiet(t, "while not admitted")
+
+	// offline under a standing authorization: the stale status reads as unreachable
+	authorization.set(nil)
+	reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(statusRequest)))
+	offline := &ProgramStatus{}
+	if !reply.Ok || json.Unmarshal(reply.Programs, offline) != nil || offline.Busy != AgentStateOffline || offline.DevicesOffline != 1 {
+		t.Fatalf("offline: %+v %s", reply, reply.Programs)
+	}
+
+	// a check that fails between the read and the answer gives the page nothing
+	revokeDuringRead = true
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(statusRequest))); reply.Ok ||
+		reply.Reason != ProgramPageReasonNotAuthorized || len(reply.Programs) != 0 {
+		t.Fatalf("revoked during the read: %+v", reply)
+	}
+	revokeDuringRead = false
+
+	// a subscription loses its authorization before a read: retired, its last message saying why
+	authorization.set(nil)
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(subscribeRequest))); !reply.Ok {
+		t.Fatalf("program_subscribe: %+v", reply)
+	}
+	if message, _ := port.next(t); message.Status == nil || message.Status.Busy != AgentStateOffline {
+		t.Fatalf("the first post: %+v", message)
+	}
+	clock.next(t, DefaultProgramSettings().PageStatusCheckInterval)
+	authorization.set(errors.New("signed out"))
+	feeds.wake(0)
+	clock.next(t, DefaultProgramSettings().PageStatusMinInterval).fire <- time.Time{}
+	message, status := port.next(t)
+	if !message.Ended || message.Subscription != "follow-1" || message.Code != "refused" ||
+		message.Reason != ProgramPageReasonNotAuthorized || message.Status != nil || len(status) != 0 {
+		t.Fatalf("the retired subscription's last message: %+v", message)
+	}
+	feeds.awaitEnded(t, 0)
+	port.quiet(t, "after the retirement")
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"a3","op":"program_unsubscribe","subscription":"follow-1"}`))); reply.Ok ||
+		reply.Code != "not_found" || reply.Reason != ProgramPageReasonSubscriptionNotFound {
+		t.Fatalf("the retired subscription's id: %+v", reply)
+	}
+
+	// a subscription whose authorization fails during its read posts nothing of it
+	authorization.set(nil)
+	revokeDuringRead = true
+	if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(subscribeRequest))); !reply.Ok {
+		t.Fatalf("a new subscription: %+v", reply)
+	}
+	message, status = port.next(t)
+	if !message.Ended || message.Reason != ProgramPageReasonNotAuthorized || len(status) != 0 {
+		t.Fatalf("revoked during the subscription's read: %+v", message)
+	}
+	feeds.awaitEnded(t, 1)
+	port.quiet(t, "after the read's revocation")
+}
+
+// A share host shows no live progress (DESIGN-COMPUTE §29.11; .stack/plan/PROGRAM-PROGRESS.md: a share's page is its
+// frozen declaration, live status stays on the member's own devices): the files that serve a share read no status and
+// open no status feed, and the page host's status operations stand behind the page's own authorization, which a share's
+// visitor never has.
+func TestProgramsPageShareHostShowsNoLiveProgress(t *testing.T) {
+	for _, file := range []string{"program_share_serve.go", "program_share_page.go", "program_share_graph.go"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, live := range []string{"ProgramStatus", ".Status(", ".Statuses(", "WatchProgramStatus", "ProgramPageOpStatus",
+			"ProgramPageOpSubscribe", "program_status", "program_subscribe", "HarnessWorkUpdate", "WorkProgress("} {
+			if strings.Contains(string(data), live) {
+				t.Errorf("%s reads live progress: %s", file, live)
+			}
+		}
+	}
+	host, err := NewProgramPageHost(&ProgramPageHostArgs{List: func() (*ProgramList, error) { return newTestProgramListWorld().list(t), nil },
+		Port: newTestProgramPagePort()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	for _, request := range []string{`{"id":"v1","op":"program_status"}`, `{"id":"v2","op":"program_subscribe","subscription":"share-visitor"}`} {
+		if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(request))); reply.Ok ||
+			reply.Reason != ProgramPageReasonNotAuthorized {
+			t.Errorf("a page with no authorization, %s: %+v", request, reply)
+		}
+	}
+}
+
+// The subscriptions' rules: the page names each by an id of the page Worker's letters, which no other of its
+// subscriptions holds; past PageSubscriptionMaxCount, or with no port or a zero interval, it is refused; an id it does
+// not hold is not_found; a field the operation does not read is refused unread.
+func TestProgramsPageSubscriptionShapes(t *testing.T) {
+	world := newTestProgramListWorld()
+	world.program("Support mail", "entry")
+	list := world.list(t)
+	settings := DefaultProgramSettings()
+	settings.PageSubscriptionMaxCount = 2
+	clock := newTestProgramPageClock(world.now)
+	port := newTestProgramPagePort()
+	args := &ProgramPageHostArgs{List: func() (*ProgramList, error) { return list, nil }, Authorized: func() error { return nil },
+		Port: port, Settings: settings, Now: clock.Now, After: clock.After}
+	host, err := NewProgramPageHost(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	for _, subscription := range []string{"a", "b"} {
+		if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(`{"id":"s","op":"program_subscribe","subscription":"`+subscription+`"}`))); !reply.Ok {
+			t.Fatalf("subscription %s: %+v", subscription, reply)
+		}
+		port.next(t)
+		clock.next(t, settings.PageStatusCheckInterval)
+	}
+	for _, refused := range []struct {
+		request string
+		code    string
+		reason  string
+	}{
+		{request: `{"id":"r1","op":"program_subscribe","subscription":"a"}`, code: "refused", reason: ProgramPageReasonSubscriptionExists},
+		{request: `{"id":"r1","op":"program_subscribe","subscription":"c"}`, code: "refused", reason: ProgramPageReasonSubscriptionsFull},
+		{request: `{"id":"r1","op":"program_subscribe"}`, code: "invalid"},
+		{request: `{"id":"r1","op":"program_subscribe","subscription":"a b"}`, code: "invalid"},
+		{request: `{"id":"r1","op":"program_subscribe","subscription":"` + strings.Repeat("x", 65) + `"}`, code: "invalid"},
+		{request: `{"id":"r1","op":"program_subscribe","subscription":"d","program":"not-an-id"}`, code: "invalid"},
+		{request: `{"id":"r1","op":"program_subscribe","subscription":"d","search":"x"}`, code: "invalid"},
+		{request: `{"id":"r1","op":"program_unsubscribe","subscription":"zz"}`, code: "not_found", reason: ProgramPageReasonSubscriptionNotFound},
+		{request: `{"id":"r1","op":"program_unsubscribe"}`, code: "invalid"},
+		{request: `{"id":"r1","op":"program_unsubscribe","subscription":"a","program":"` + NewId().String() + `"}`, code: "invalid"},
+	} {
+		if reply := testProgramPageDecode(t, host.HandleJson(t.Context(), []byte(refused.request))); reply.Ok || reply.Id != "r1" ||
+			reply.Code != refused.code || reply.Reason != refused.reason {
+			t.Errorf("%s: %+v", refused.request, reply)
+		}
+	}
+	port.quiet(t, "after the refusals")
+	for _, change := range []func(args *ProgramPageHostArgs, settings *ProgramSettings){
+		func(args *ProgramPageHostArgs, settings *ProgramSettings) { args.Port = nil },
+		func(args *ProgramPageHostArgs, settings *ProgramSettings) { settings.PageStatusMinInterval = 0 },
+		func(args *ProgramPageHostArgs, settings *ProgramSettings) { settings.PageStatusCheckInterval = 0 },
+	} {
+		changedArgs := *args
+		changedSettings := *settings
+		changedArgs.Settings = &changedSettings
+		change(&changedArgs, &changedSettings)
+		other, err := NewProgramPageHost(&changedArgs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply := testProgramPageDecode(t, other.HandleJson(t.Context(), []byte(`{"id":"z1","op":"program_subscribe","subscription":"z"}`))); reply.Ok ||
+			reply.Code != "unavailable" {
+			t.Errorf("a host that cannot post or space its reads: %+v", reply)
+		}
+		other.Close()
+	}
+	port.quiet(t, "the refused hosts")
 }
