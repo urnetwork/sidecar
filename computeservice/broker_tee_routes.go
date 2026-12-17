@@ -277,6 +277,9 @@ func computeInferUsageData(tee computeTeeRequest, charge *computeTeeCharge) ([]b
 			OutputTokens:    charge.usage.OutputTokens,
 			CachedTokens:    charge.usage.CachedInputTokens,
 			ReasoningTokens: charge.usage.ReasoningTokens,
+			// a seller that reports writes, charged as input where it prices none (entry 25 §50.11); Chutes reports none
+			CacheWriteTokens:     charge.usage.CacheWriteTokens,
+			CacheWriteLongTokens: min(charge.usage.CacheWriteLongTokens, charge.usage.CacheWriteTokens),
 		},
 		ChargeNanoUsd:  charge.chargeNanoUsd,
 		CatalogVersion: tee.catalogVersion,

@@ -244,6 +244,12 @@ type InferSettings struct {
 	// remote models a reachable broker answers, while a call on a device that cannot reach it waits that long once and
 	// lists the local models, the fetch going on in the background. Non-positive waits for none.
 	RemoteCatalogFirstFetchWait time.Duration
+	// The most lifetimes one model's cache lists in the catalog (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16;
+	// infer_catalog_cache.go): 2, a shorter and a longer, the two a charge's units keep apart (QD-1884) and the most any
+	// provider sold on 2026-12-15 (Messages' 5 minutes and hour, Responses' in-memory and extended retention). A format
+	// limit both ends read: the broker's build holds itself to it, and an entry listing more is left out. Non-positive
+	// lists no model that names a lifetime.
+	RemoteCatalogCacheLifetimeMaxCount int
 
 	// §6.6's direct path (INFER-M12-03; infer_direct.go, infer_direct_send.go). The largest request body the path sends,
 	// in bytes: 32 MiB, the gateway's bound on a request (§8.7). A larger one is refused context_length before anything
@@ -400,6 +406,7 @@ func DefaultInferSettings() *InferSettings {
 		RemoteCatalogMaxAge:                   10 * time.Minute,
 		RemoteCatalogFailureRetryInterval:     1 * time.Minute,
 		RemoteCatalogFirstFetchWait:           5 * time.Second,
+		RemoteCatalogCacheLifetimeMaxCount:    2,
 		DirectBodyMaxByteCount:                32 * 1024 * 1024,
 		DirectUploadMaxDuration:               8 * time.Second,
 		DirectNonceMaxAge:                     10 * time.Second,
