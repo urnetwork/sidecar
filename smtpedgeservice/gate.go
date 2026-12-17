@@ -102,9 +102,7 @@ type SmtpGateFacts struct {
 	// its part and cuts the connection; until then it names none, and every custom domain's envelope is
 	// b.<net>.<root>, as the sender's bounce address is.
 	StrictDomains []string
-	// When a network that has left the team tier stops sending From its verified domains: its downgrade
-	// time plus §20.7's 14 days (owner decision 420). Zero while it has left no tier, so off the team tier it
-	// sends From none of them.
+	// Legacy field in older feeds. Since D-TIER-26 a downgrade never withholds verified mail.
 	CustomDomainWithholdTime time.Time
 	// Names a reviewer allowed this network (ABUSE-M5-08's screen_allow), which turn a review into an
 	// allow.
