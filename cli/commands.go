@@ -147,6 +147,8 @@ type urSettings struct {
 	// A cloud VM's first start under ur daemon --cloud-boot: its metadata read's bounds and the serial port its boot
 	// record goes to (cloud_boot.go).
 	CloudBoot *cloudBootSettings
+	// ur update's caps, times and paths (cmd_update.go).
+	Update *urUpdateSettings
 }
 
 // The defaults, a fresh value each call.
@@ -176,6 +178,7 @@ func defaultUrSettings() *urSettings {
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),
+		Update:            defaultUrUpdateSettings(),
 	}
 }
 
@@ -234,6 +237,8 @@ type urCli struct {
 	// the working directory and pid a hello names
 	cwd func() (string, error)
 	pid int
+	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
+	updateHost *urUpdateHost
 }
 
 // This process's ur.
@@ -263,6 +268,7 @@ func newUrCli() *urCli {
 		getenv:           os.Getenv,
 		cwd:              os.Getwd,
 		pid:              os.Getpid(),
+		updateHost:       newUrUpdateHost(),
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }

@@ -287,6 +287,9 @@ type ComputeBalance struct {
 	IndexerDaysLeft *int64 `json:"indexer_days_left"`
 	// The settlement time the figures are exact to.
 	UpdateTime time.Time `json:"update_time"`
+	// When the free balance expires, a year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): T7's
+	// and `ur compute status`'s "Credits expire Dec 16, 2027". nil while the rule is not in force.
+	CreditExpireTime *time.Time `json:"credit_expire_time,omitempty"`
 }
 
 // §9.8's two modes, as the balance and auto-renew routes answer them.
@@ -615,6 +618,8 @@ type computeBalanceAnswer struct {
 	AtRiskEnclaveIds []Id                    `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                  `json:"indexer_days_left"`
 	UpdateTimeMs     *int64                  `json:"update_time_ms"`
+	// Absent while the rule is not in force (§48.7).
+	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms"`
 }
 
 // The auto-renew routes' body, as the balance route nests it.
@@ -733,6 +738,9 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if answer.IndexerDaysLeft != nil && *answer.IndexerDaysLeft < 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a negative count of the indexer's days")
 	}
+	if answer.CreditExpireTimeMs != nil && *answer.CreditExpireTimeMs <= 0 {
+		return nil, computeReplyError(computeBalanceRoute, "a credit expiry that is no time")
+	}
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
 	}
@@ -756,6 +764,10 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	}
 	if balance.AtRiskEnclaveIds == nil {
 		balance.AtRiskEnclaveIds = []Id{}
+	}
+	if answer.CreditExpireTimeMs != nil {
+		expire := computeTimeOf(*answer.CreditExpireTimeMs)
+		balance.CreditExpireTime = &expire
 	}
 	return balance, nil
 }
