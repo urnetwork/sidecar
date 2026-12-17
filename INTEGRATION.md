@@ -2890,6 +2890,22 @@ itself (10.1).
 | Cloud setup | CL10 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | Account | A2 | *not a test: the leaderboard, as today* |
 
+**December decisions and merge checks.** These cases use synthetic fixtures. They add no live permissions.
+
+| Surface | Tests |
+|---|---|
+| Device recovery, account sign-out and Team settings | [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-3](#dec-3) |
+| Burner mail, repository names and admission | [DEC-4](#dec-4), [DEC-5](#dec-5) |
+| Harness leases, support and attached hooks | [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-8](#dec-8) |
+| Cathedral, plan access, exits and the gateway | [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-11](#dec-11), [DEC-12](#dec-12) |
+| Chain payments and provider checks | [DEC-13](#dec-13), [DEC-14](#dec-14) |
+| Plan removal and recorded mode changes | [DEC-15](#dec-15), [DEC-16](#dec-16) |
+| Connect peers, sessions, exits and release modules | [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-4](#merge-4) |
+| Client removal, deletion holds and enclave claims | [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7) |
+| TLS publication, visitor sign-in and charges | [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-10](#merge-10), [MERGE-11](#merge-11), [MERGE-12](#merge-12) |
+| Programs, scheduling and agent summaries | [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16) |
+| Listener visibility and listing filters | [MERGE-17](#merge-17) |
+
 ### 10.7 Order, cadence and gates
 
 **Priorities.**
@@ -2967,7 +2983,7 @@ and fewer once the first runs measure real times.
 
 *Rewritten 2026-12-16 from a survey of the harness at the tips (5.2) and section 11's assessment. Items 1 to 9 keep
 their numbers, which 10.7 and 10.9 cite; items 10 on are the pieces the assessment found missing. Each names the tests
-in 10.10 that wait on it; 11.4's tests, not yet in 10.10, are under item 17.* Nothing here changes product code. A
+in 10.10 that wait on it; 11.4’s later additions are under item 17.* Nothing here changes product code. A
 missing seam is asked for, as section 7 says.
 
 1. **`UserWorld`.** Never built as one type. What stands in: `NewWorld` (`world_test.go`) with each case's fixture on
@@ -3054,7 +3070,7 @@ missing seam is asked for, as section 7 says.
     (pairs 1 to 3, RSA-4096 and ML-DSA-87, and the key statements between them); **Linux containers** as INST's, one
     per install and package kind; a container clock set apart from the api's; and a Mac and a Windows computer for
     [UPD-6](#upd-6). None is built.
-17. **For the tests not yet in 10.10** (11.4; INTEGRATION-SECOND-PASS.md §4 and the two E2E handoffs):
+17. **For the tests added after assessment** (11.4; INTEGRATION-SECOND-PASS.md §4 and the two E2E handoffs):
     - **FakeStores grown to the three compute tiers**: Pro's subscription group, upgrades and proration, store billing
       retries, Stripe Checkout for tiers and $5 credits, and a metered subscription with thresholds, failed invoices
       and Team seats. In flight: `tier-plans-pro-grant` (lane 44) has the tiers; `tier-paygo-team` the metered part.
@@ -22906,9 +22922,11 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 - UPD-12: `TestE2eUserUpd12`, to write. Needs the same containers; the stack's clock.
 - UPD-13: `TestE2eUserUpd13`, to write. Needs stand-ins that send without end, past the listed size, or short.
 
-### 11.4 Second-pass tests not yet in 10.10
+<a id="114-second-pass-tests-not-yet-in-1010"></a>
 
-These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 27 stay in 11.4.1 to 11.4.10 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
+### 11.4 Second-pass targets added after assessment
+
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries added after the assessment (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its definition in 10.10 or, until folded, to its entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 27 stay in 11.4.1 to 11.4.10 until then. Build the version-0 tests from their definitions in 10.10.
 
 #### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
 
@@ -23011,7 +23029,7 @@ These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries th
 
 #### 11.4.6 Entry 23, TIER: Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
 
-29 tests. All 29 gate version 0 (CO-129). Lanes 43, 44 and 46 build them on fakes, every track after `tier-ledger-schema-1216`; nothing of it has landed. PAY-1 and PAY-3 change with it now. Start with [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md).
+30 tests. All 30 gate version 0 (CO-129). TIER-30 joined the plan after this assessment (CO-140). Lanes 43, 44 and 46 build them on fakes, every track after `tier-ledger-schema-1216`; nothing of it has landed. PAY-1 and PAY-3 change with it now. Start with [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md).
 
 | Test | Pri. | Milestone | Status | Built by, or waits on |
 |---|---|---|---|---|
@@ -23044,6 +23062,7 @@ These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries th
 | [TIER-27](#tier-27) Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | waits: product | tier-storage-retention-reserve (43), tier-paygo-team (44) |
 | [TIER-28](#tier-28) A Team's reserve is the network's, on its shared balance | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
 | [TIER-29](#tier-29) The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | waits: product | tier-storage-retention-reserve (43), tier-apps-sheets (44) |
+| [TIER-30](#tier-30) Credits last a year from the last credit added, and reserves are kept | P0 | M12a | not assessed | entry 23, pending review against a new tip |
 
 #### 11.4.7 Entry 24, IREV: An independent reviewer at delivery, apart from the mentor
 
