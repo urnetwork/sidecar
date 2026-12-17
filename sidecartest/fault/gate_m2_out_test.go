@@ -242,8 +242,35 @@ func TestGateM2ItemsSayWhatTheExitShows(t *testing.T) {
 			t.Errorf("%q waits on %q, not on hardware", prefix, row.External)
 		}
 	}
-	if row := find("the MLS legs of FS-15, FS-20, FS-24 and FS-104"); row.External == "" || 0 < len(row.Tests) {
-		t.Errorf("the MLS item reads %+v", row)
+	// FS-15, FS-20, FS-24 and FS-104 run on v0's deliveries (QD-1086): no item holds them open, and each is a case
+	// whose T2 test, and its clauses', M2 runs by the convention
+	for _, item := range order {
+		if strings.Contains(item, "MLS legs") {
+			t.Errorf("M2 holds the MLS legs open: %q", item)
+		}
+	}
+	for _, want := range [][]string{
+		{"FS-15", "TestFs15", "TestFs15RemovalOffline", "TestFs15KillsBetweenWrites", "TestFs15StaleTip"},
+		{"FS-20", "TestFs20", "TestFs20Kf1Kills"},
+		{"FS-24", "TestFs24", "TestFs24RotationGroupHint"},
+		{"FS-104", "TestFs104", "TestFs104TrailingClock"},
+	} {
+		names := []string{}
+		for _, row := range GateRows(catalog, "M2") {
+			if row.Row != want[0] || row.Case != "" {
+				continue
+			}
+			for _, test := range row.Tests {
+				if test.Repo == "sidecar" {
+					names = append(names, test.Names...)
+				}
+			}
+		}
+		for _, name := range want[1:] {
+			if !slices.Contains(names, name) {
+				t.Errorf("M2's %s runs %v, not %s", want[0], names, name)
+			}
+		}
 	}
 	if !strings.HasPrefix(order[0], "§22.8's rules on every row") {
 		t.Errorf("M2's first item is %q", order[0])
