@@ -11685,7 +11685,10 @@ integers  big-endian throughout
 enums     ref_kind 1 shared, 2 owned, 3 deposit, 4 erasure; EvsEntryVersion.kind and EvsName.kind 1 file, 2
           directory; a record's kind 1 checkpoint, 2 diff, 3 chunk; a batch record's type 1 push, 2 part, 3 seal,
           4 reseed; repo/'s kind acl.proto's RepoKind, general 1 to secret 9, and its state 1 keying, 2 active, 3
-          deleted, 4 shredding, 5 shredded
+          deleted, 4 shredding, 5 shredded, a migration's 6 arriving, 7 moving and 8 moved (11.12's Migration;
+          QD-1580), a merge's hidden copy 9 merge arriving and 10 merge sealed (QD-1555) and a whole arrival's 11
+          whole arriving and 12 whole sealed (11.13.1's boundary row); a moved repo's destination mode
+          EvsStoreMode 1 hosted, 2 network, 3 island
 codes     EvsRefusal.code is an EvsRefusalCode, each with a fixed status: 1 SCOPE 403, 2 TIME_STALE 409, 3
           REPO_KEYING 409, 4 REPO_DELETED 409, 5 QUOTA_PAYMENT 402, 6 QUOTA_LIMIT 403, 7 CLUSTER_FULL 507, 8
           GATE_CLOSED 412, 9 INDEX_EPOCH 409, 10 MAP_PARTS 409, 11 EPOCH_SOURCES_FULL 412, 12 PATH_EPOCH_DUE 412, 13
@@ -11696,7 +11699,15 @@ codes     EvsRefusal.code is an EvsRefusalCode, each with a fixed status: 1 SCOP
           a 200 carries a code;
           QUOTA_LIMIT is 403 and never 429, since a 429 refuses nothing (11.8)
 objects   proto3: EvsRepoObject {repo_id 1, kind 2, owner_member_id 3, state 4, state_ms 5, state_signer 6,
-          deletion_id 7, format 8, sealed_name 9, network_id 10}; EvsRepoPlacement {cluster_id 1,
+          deletion_id 7, format 8, sealed_name 9, network_id 10, migration_id 11, moved_to 12 (11.12's
+          Migration; QD-1580), and 11.13.1's cross-log and whole-move fields: migration_source_genesis 13, the
+          source Genesis's SHA-256, in the two cross-log arrival states alone; migration_witness_update 14, a
+          staged witness replacement's ref id, SHA-256 and prior ETag; moved_gkm_floor 15, the last carried
+          generation; migration_witness_revision 16, changed at each whole arrival's registration;
+          migration_group_forms 17, the frozen source's GroupForm count and digest once bound;
+          migration_activation_receipt 18, an active cross-log arrival's migration id and expectation, Genesis,
+          GroupForm and signed boundary digests; and migration_source_cut 19, a cross-log source cut's random
+          identity (QD-1555)}; EvsRepoPlacement {cluster_id 1,
           creator_sidecar_id 2}; EvsSlotObject {keys 1} with EvsSlotKey {key_index 1, generation 2, wrapped 3}, an
           erased key leaving the list and no index shifting; EvsIndexEntry {versions 1, names 2, names_through 3,
           marker 4, drop_mark 5}, with 11.7's leaf places (owner decisions 200, 233)
@@ -13645,7 +13656,10 @@ files      every file from both: each source path's newest version written into 
 git        the source's branches and tags imported beside the destination's (ur evs import, oids kept), a
            same-named branch with a different history coming over as <branch>-<device>, refnames taking no spaces
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
-           into the destination's repo and ingested there (§15.7), one already present by message id skipped
+           into the destination's repo and ingested there (§15.7), one already present by message id skipped; the
+           deposit carries the source repo's IndexEntry in MailDeposit.merged, since the message's evidence names
+           another receiver and its trailer was consumed, and ingest keeps that entry's id, time and labels,
+           marking the message merged (IndexEntry.merged; QD-1552)
 mailcfg    the source's addresses and per-use addresses join the destination's, one both hold keeping the
            destination's record, as mailcfg's records are created only if absent (§15.7)
 vault      the member's one vault: every entry from both, in time order, each source entry, a deposit not yet
@@ -14561,7 +14575,8 @@ copy      per repo, the source's committed history in version order through the 
           in the destination's log first (§7.9's merge row); the source keeps serving and taking
           pushes while rounds copy what is new, and a cut-over moves its repo/ to moving, refusing pushes, while the
           last versions copy, so a write the source took mid-run moves before the source frees the repo
-verify    the destination checks every object as a re-seed does, statements by signature, chain and version, segments
+verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a
+          merge's by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments
           by content id and slots by the version naming them, and the engine compares each with the source repo's
           object list (11.12's list route) by SHA-256; only once every object of a repo verifies does the
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
@@ -14572,8 +14587,12 @@ resume    each migration's state, its id and each repo's phase and cursor, lives
           at the inventory, each object's copy, verification and free, and each clash's resolution; the wizard shows
           progress, pauses and resumes (`ur storage migrate`; §18's Migrations())
 boundary  a merged repo's history keeps its statements, chains and signatures, their auth pins in the source's log,
-          and the destination takes them with no pin judged; at the cut-over the driver signs per ref an EvsMoved
-          (11.6) naming the moved head, as a repo admin in the destination, which keeps it at reseed/<repo>/<ref> and
+          and the destination takes them with no pin judged, even where a sidecar it does not admit signed them, in
+          migration mode, which still checks their hash chains and the rules no right excuses, the copy staying
+          hidden, merge arriving and then merge sealed (repo/'s states 9 and 10), until activation, which requires
+          each ref's EvsMoved, so readers see none of it before (QD-1555); at the cut-over the driver signs per ref
+          an EvsMoved (11.6) naming the moved head, as a repo admin in the destination, which keeps it at
+          reseed/<repo>/<ref> and
           serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
@@ -17914,7 +17933,9 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
                         dmarc, arc, checks_incomplete, evidence_unavailable}, tls_label: validated|
                         opportunistic|member_signed, tls_basis{rule: requiretls|operator,
                         operator_id, list_version, strict_custom_mx}, spam_score (per thousand),
-                        one_time_code}; auth_results and tls_basis from the deposit's
+                        one_time_code, merged (carried from another store by a merge, its
+                        labels the source's; 11.12's mail row, QD-1552)}; auth_results and
+                        tls_basis from the deposit's
                         MailAuthEvidence (15.5); the snippet from the text parts, HTML and charsets
                         read as §11.14's extractor 1 reads them, so it says what search indexes
                         (owner decision 441)
@@ -17986,7 +18007,7 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
 
 A group repo is a `general` repo whose `RepoCreate` marks it an inbox: `group`, or `admin` for the network's admin address, which only a config writer creates, once a network. Rotators give a marked repo a drop key and writers use §11.6's per-message slot rule for it (§8.5, §8.8, D-KEYS-17), and `ur id group-create` files, beside the marker, `RepoGrant{role: deposit}` to `tag:mail` in a team network, and to `autogroup:member` on a personal network, so every consented device of the member deposits, its receiver among them: a grant to the member would give way to `group-add`'s reader grant to that same member, the access log keeping one grant row per subject in a repo, while `autogroup:member` names exactly the sidecars a grant to the member would, its untagged, non-ephemeral devices; should the network become a Team, every member's untagged devices may deposit into the older groups, deposit alone, until an admin revokes the grant ([owner decision 710](#od-710)). **Group mail** is deposited once, into the group repo, and members' devices add `r/` references to their own mailboxes, so storage counts once (§20); a group has at most 100 members (§20.4). Only the group repo's admins (§8.8: its creating device and those a repo admin or config writer adds) erase its messages and shred its trash; members' devices then drop their `r/` references.
 
-**Deposit** (§11.12): a body under a random key, HPKE-wrapped (X-Wing) in a slot to the drop key of the repo's newest signed GenRotate, which the receiver accepts only under D-KEYS-17's depositor rule. The body is the message's bytes, then `MailDeposit{version, ingress, evidence, mail_from, require_tls, recipients, tls_version, tls_suite, receiver_sidecar_id}`, then u32be of its length (15.5's session): a trailer under the deposit's object key, whose slot CONSUME and ERASE destroy, so it needs no K_dep (§11.6), STREAM's final flag authenticating the tail, and a reader takes it by a ranged read before the body. `ingress` and `evidence` are 15.5's, `mail_from` MAIL's reverse path as received (bytes, empty for `<>`), `require_tls` its REQUIRETLS flag, `recipients` this repo's alone, at most 100, `tls_version` and `tls_suite` the session's IANA numbers, and `receiver_sidecar_id` the depositing receiver, which ingest holds to the deposit push's signer; a same-network deposit sets `version`, `mail_from` and `recipients` only, its signature being the deposit's EvsPush signer (15.8). evs, on Community the holder's storage service, sees the repo id, size, time, depositor and slot.
+**Deposit** (§11.12): a body under a random key, HPKE-wrapped (X-Wing) in a slot to the drop key of the repo's newest signed GenRotate, which the receiver accepts only under D-KEYS-17's depositor rule. The body is the message's bytes, then `MailDeposit{version, ingress, evidence, mail_from, require_tls, recipients, tls_version, tls_suite, receiver_sidecar_id, merged}`, then u32be of its length (15.5's session): a trailer under the deposit's object key, whose slot CONSUME and ERASE destroy, so it needs no K_dep (§11.6), STREAM's final flag authenticating the tail, and a reader takes it by a ranged read before the body. `ingress` and `evidence` are 15.5's, `mail_from` MAIL's reverse path as received (bytes, empty for `<>`), `require_tls` its REQUIRETLS flag, `recipients` this repo's alone, at most 100, `tls_version` and `tls_suite` the session's IANA numbers, and `receiver_sidecar_id` the depositing receiver, which ingest holds to the deposit push's signer; `merged`, a merge's alone (11.12's mail row), is the source repo's IndexEntry of the message, whose id, time and labels ingest keeps, marking it merged, only where the push's signer reads and writes the repo at its pin, else dropping it with an alarm (QD-1552); a same-network deposit sets `version`, `mail_from` and `recipients` only, its signature being the deposit's EvsPush signer (15.8). evs, on Community the holder's storage service, sees the repo id, size, time, depositor and slot.
 
 **Ingest.** On a §11 hint, any reader takes the deposits in order; classes each depositor at its deposit push's pin: in an owner-bound repo a reader that does not write deposits only §16.8's receipts, which mail leaves alone, while in a general inbox, a group's among them, a depositor holding deposit or write deposits mail even while it reads, and a read_only sidecar there none (owner decisions [704](#od-704), [711](#od-711)); a deposit pinned before what the ingesting device retains is not judged at its pin but classed at the installed state, whose repo kind and sidecar row no later state changes, and one whose depositor holds no right there stands unjudged, with no alarm and no retry, never refused at a state it was not made at nor taken from a depositor with no right now, while ingest holds every deposit's signer to its ref's depositor, consuming one another sidecar signed with the depositor alarm (§11.12; [owner decision 712](#od-712)); checks that `MailAuthEvidence` names the message's hash and the signing receiver; scores and labels the message from it (15.5), never from later DNS, showing any re-check apart (D-MAIL-14); adds `Authentication-Results` and `Received`; writes `m/`, `i/` and, where the search index is on, the message's index delta in one push on the repo's file-mode ref, which lands by path ([owner decision 141](#od-141)); records §16.8's reach receipt ([owner decision 25](#od-25)); and consumes the deposit ref. The deposit id is the message id, so racing readers converge; slot ids are 16 random bytes drawn per statement, never derived from a deposit, message or entry id (§11.6): a deposit rebuilt for a newer drop key after 412 GATE_CLOSED, or an ingest re-sealed under a newer generation, draws new ones, and only a retry of the same statement keeps them. An admin's erasure, of one message or a batch such as the trash shred, first commits, in a format-2 mailbox, a CUT on the mailbox's ref that lists them in its erasure set, so no index push built before it publishes them and searches mask them at once (§11.12, §11.14), and an ERASE of their bodies' keys and any unconsumed deposit's slot, which re-key nothing and so go at once even at the storage limit; it then re-checkpoints each `i/` segment holding them once, without them, into one record under a fresh key, and, where the search index is on, rewrites in place each index file holding their postings (§11.14), by a CLOSURE push bound to its ERASE, one pair per part (Limits), which evs takes even at the storage limit (§11.13), since §11.12's closure bound admits a merged record that padding rounds up a step past the replaced records' sum; each such ERASE destroys the old chains' keys and the rewritten index files' old slot keys (§11.12), and a device whose `i/` write meets such a CLOSURE's 409 re-applies its change without the erased messages; on its hint, every reader and mirror deletes its cached keys, slot copies and every decrypted copy (its decrypted local copies of mail and its index and search caches; §5.9) and refuses those keys, and a daemon serving IMAP expunges the messages; copies an IMAP client or agent already took stay beyond recall (§2.18). Attachments stay inside messages, as content-addressed extraction would leak equality.
 
