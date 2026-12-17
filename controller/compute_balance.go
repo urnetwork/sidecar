@@ -11,6 +11,9 @@
 //	storage     the hosted store's retention reserve (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	            bytes its last hourly recompute covered and its target then, and whether the balance funded it; nil for
 //	            a network whose hosted store never held bytes on credits. available and balance leave it out
+//	expires     the date the free balance lapses, a year after the last credit added, or a lifetime past the
+//	            terms' effective time for credit added before them (DESIGN-SECOND-PASS.md §48.7, D-TIER-39); none
+//	            while the rule is off or the network has no account
 //
 // From low on, §9.9's notice also names the enclaves a suspension would stop and the days the network's indexer
 // enclave's reserve and grace leave, which ENC's rates give (ComputeEnclaveRates); none registered names none.
@@ -48,6 +51,8 @@ type ComputeBalanceState struct {
 	IndexerDaysLeft  *int64
 	// The hosted store's retention reserve; nil where the network has none.
 	StorageReserve *ComputeStorageReserveState
+	// When the free balance expires (§48.7); nil while the rule is off or the network has no account.
+	CreditExpireTime *time.Time
 }
 
 // A network's storage retention reserve as the balance route answers it (§48.11, §48.18): T7's "Reserved for storage
@@ -117,6 +122,7 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
+			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
 		}
 		return nil
 	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
