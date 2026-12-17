@@ -9464,7 +9464,8 @@ type SocketRegistration struct {
     Draining   bool        `json:"draining"`    // no new tickets; issued ones accepted
     Inflight   int         `json:"inflight"`    // load report
     StoreGenesis []byte    `json:"store_genesis"` // evs/store: SHA-256 of its store's Signed Genesis, 32 B (9.9;
-                                                 // owner decision 816's answer 23); other names: empty
+                                                 // owner decision 816's answer 23); other names: empty, left
+                                                 // out of the JSON (QD-1714)
     Claim      []byte      `json:"claim"`       // §6 Signed by the identity key, purpose socket-registration, over
                                                  // (network_id, name or token path, listen_id, protocol, app_mode,
                                                  // store_genesis); Find returns it with tickets for the dialer's
@@ -9778,7 +9779,8 @@ Served uses never exceed `uses`, counted by Reserves, and no get starts, resumes
 **Store socket ([owner decision 816](#od-816); D-SOCK-17).** Each Community store's holder serves its storage service (§11.13.1, §5.4) on `evs/store`, a reserved name sent in plaintext, since a sidecar must reach its holder before it reads that store's config: a device joining the network store, an island's device among them once 9.6's listeners list shows that store, a recovering device that holds only its code, an agent filing its own admission, and a device pairing with an island's (§7.9's discover, join and pair rows). Every holder of the network registers it, marking in `app_mode`, `network` for the network store's holder or `island`, and in `store_genesis` the SHA-256 of its store's Signed Genesis, both of which its signed claim covers and the listeners list shows ([owner decision 816](#od-816)'s answer 23), with `max_streams` of `Storage.ListenStreamCount` (1,024) and the default weight; it registers while another sidecar may need it, a network store always and an island while it admits a sidecar besides its device, holds a live Delegation that may admit one (§7.8), is paired with another island's device or has its person's pairing open (§7.9's pair row), and unlistens at its service's stop. A dial names its holder: Find's `holder` carries that `sidecar_id`, which an admitted sidecar takes from its verified config (the subject of the `IndexerSet` carrying `store`, the running incarnation where that subject is the network's indexer enclave, or, to reach a device it is paired with, that device, which its own island admits with bit 5), an island's agent from its auth key bundle's `holder_sidecar_id` (§7.8), and a sidecar the store does not yet admit from the listeners list's entry, a hint it acts on only once the store's Signed Genesis matches the entry's `store_genesis` and passes the safety-number check or the recovery anchor (§7.9's join row; §5.6), or, for an island it pairs with, once the person has compared the pairing number on both devices (§7.9's pair row), and 9.7 keeps that listener alone. Sockets checks these Finds only as 9.10's Community rule says, both ends being the network's clients, and no §8 grant applies at either end: holding the store is the listen's authority and the store's admission the dial's. The dialer checks before OPEN that the listener's verified `sidecar_id` is the holder it named. The holder admits by 9.6's steps 1 to 5, then at step 6 reads the dialer's sidecar in its store's log at the tip: one admitted and neither parked, suspended nor revoked takes every route its grants allow, evs's guard (§11.8) taking the stream's verified peer in place of a token, so api mints nothing for a local store; any other client of the network takes only the pre-admission routes §11.13.1 lists (the log's routes, its Genesis's read and the filing of its own admission or recovery statement among them, and its member's recovery wraps), save that an island's holder gives another member device only the pairing route, `POST /evs/v1/store/pair`, and that only while its person has pairing open on it, and a device it is paired with, whose bit-5 admission is for reach alone, only that route's `unpair` and `reach` forms and, where the island's device is the network's mail receiver, its remote mail routes (§15.4's D-MAIL-22), never evs's, gkm's or the log's, while §8's D-ACL-27 and D-ACL-28 refuse another island's other sidecars (§7.9's island and pair rows). Pairing rides this socket, the pairing route and then the paired devices' reach and remote mail calls, so it lands with it ([owner decision 816](#od-816)'s answer 19). A host reaches the socket on §18.9's rungs 1 and 2, never on rung 3 or an HTTPS-only leg. Each stream opens with a header and carries one of two kinds:
 
 ```text
-header  StoreOpen = version[1] = 1 ‖ kind[1], in OPEN's early data; any other version or kind resets the stream
+header  StoreOpen = version[1] = 1 ‖ kind[1], in OPEN's early data; any other version or kind resets the stream;
+        two fixed bytes, storage.proto declaring only its kinds, StoreOpenKind 1 http and 2 hints (QD-1714)
 http    kind 1: HTTP/1.1 requests and replies, kept alive, one at a time: evs's /evs/v1 routes (§11.20), gkm's
         (§10.6), §7.9's log routes (POST /network/config/delta and /projection, and the log's reads) and §11.12's
         migration routes, as the hosted services answer them; on an island, the pairing route, POST
@@ -11713,8 +11715,10 @@ codes     EvsRefusal.code is an EvsRefusalCode, each with a fixed status: 1 SCOP
           DIRECTORY_FULL 409, 14 SEGMENT_GONE 409, 15 VERSIONING 409, 16 SLOT_UNKNOWN 409, 17 SLOT_STALE 409, 18
           NOTHING_TO_ERASE 409, 19 DROPPED 409, 20 DROP_PATH 409, 21 DROP_CONSENT 409, 22 DROP_STATE 409, 23
           DROP_BOUNDARY 409, 24 DROP_LIST 409, 25 FORMAT_UNSUPPORTED 409, the rest as EVS-FORMAT.md numbers them,
-          final 76 REPO_PLACED 409 and 137 UNAUTHENTICATED 401 among them (owner decision 411), so every answer but
-          a 200 carries a code;
+          final 76 REPO_PLACED 409 and 137 UNAUTHENTICATED 401 among them (owner decision 411), with 11.12's
+          Migration's 77 MOVED 409, final, the source's tombstone for good, and 138 MOVING 409, which refuses
+          nothing, so the write queue's same statement, sent on after an abort, is judged anew (QD-1714), so every
+          answer but a 200 carries a code;
           QUOTA_LIMIT is 403 and never 429, since a 429 refuses nothing (11.8)
 objects   proto3: EvsRepoObject {repo_id 1, kind 2, owner_member_id 3, state 4, state_ms 5, state_signer 6,
           deletion_id 7, format 8, sealed_name 9, network_id 10, migration_id 11, moved_to 12 (11.12's
@@ -13656,12 +13660,18 @@ place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): 
           a grace, turns back to arriving by If-Match, and the whole history copies (QD-1559)
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
-          under that migration; 11.13.1's copy row gives the order and the mode
+          under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
+          seven fields and moved (8), a Signed EvsReseed riding alone in statement as /reseed takes one, and the
+          migration riding ?migration= as the place row's does (QD-1714)
 list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
           by logical key in the mirror layout's names (stmt, rec, seg, slot, pmap, reseed), each with its size and
-          its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares
+          its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares,
+          in pages of EvsListedObject {key, byte_count, sha256}, ascending by key, after the next page's key and
+          empty on the last, as the store row's pages are (QD-1714)
 cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving | moved | active}: the cut-over,
-          the completion once the destination answers the repo active, or an abort back to active from moving
+          the completion once the destination answers the repo active, or an abort back to active from moving;
+          EvsMoveRequest also takes moved_to (3), the destination's mode, which a move to moved keeps and every
+          route's 409 MOVED names (QD-1714)
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
           to 1,000 of the store's object keys with their sizes and SHA-256, and GET /evs/v1/store/object/<key>, one
           object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export);
@@ -14404,7 +14414,8 @@ runs      `ur daemon` runs the service for its island or as the store indexer, a
           storage, which the browser may clear, as the storage screen says
 status    GET /evs/v1/store/status, which any sidecar the store admits may ask, answers the store's bytes and cap,
           its disk's size and free bytes, the reserve, and each migration running, so a device whose store another
-          holds shows the holder's state (§18's Storage().Status)
+          holds shows the holder's state (§18's Storage().Status): EvsStoreStatus, its free bytes
+          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714)
 ```
 
 **Islands, the network store and holders** (D-EVS-73):
@@ -14624,10 +14635,13 @@ verify    the destination checks every object as a re-seed does, statements by s
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
           that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
-          record and the driver's sealed state, every destination write is create-once with equal bytes counted as
-          done, and a rerun lists what the destination holds, so a kill anywhere resumes, §22.8's barriers sitting
-          at the inventory, each object's copy, verification and free, and each clash's resolution; the wizard shows
-          progress, pauses and resumes (`ur storage migrate`; §18's Migrations())
+          record, a StorageMigrateRecord of the id, its state (§5.4's and §18's six) and each repo's phase,
+          inventory, copy, cut, verify, free, done, skipped or failed, with its cursor, the last object key the
+          phase finished, and the driver's sealed state, which keeps the destination and reason (QD-1714); every
+          destination write is create-once with equal bytes counted as done, and a rerun lists what the destination
+          holds, so a kill anywhere resumes, §22.8's barriers sitting at the inventory, each object's copy,
+          verification and free, and each clash's resolution; the wizard shows progress, pauses and resumes
+          (`ur storage migrate`; §18's Migrations())
 boundary  a merged repo's history keeps its statements, chains and signatures, their auth pins in the source's log,
           and the destination takes them with no pin judged, even where a sidecar it does not admit signed them, in
           migration mode, which still checks their hash chains and the rules no right excuses, the copy staying
@@ -14715,7 +14729,7 @@ delete    at the grace's end taskworker deletes every hosted object of the netwo
           freed when its destination verified it, so only unmoved content waits for the day
 ```
 
-**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}, which the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>` checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then offers the export in the wizard as a migration source: a whole move into a new holder, which continues its log, or a merge into a store with a log of its own. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
+**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>` checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then offers the export in the wizard as a migration source: a whole move into a new holder, which continues its log, or a merge into a store with a log of its own. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
 
