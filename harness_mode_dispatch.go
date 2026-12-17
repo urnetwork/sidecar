@@ -146,10 +146,10 @@ func (self *harnessAgent) alignSelection(ctx context.Context, selection *InferCa
 func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferCatalogResolution, previous string, changedBy string) error {
 	settings := self.harness.settings
 	mode := self.harness.selectionMode(selection)
-	current, toolSet, saltLine := func() (HarnessMode, *harnessToolSet, string) {
+	current, toolSet, saltLine, headExtra := func() (HarnessMode, *harnessToolSet, string, []string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.mode.effective(), self.toolSet, self.saltLine
+		return self.mode.effective(), self.toolSet, self.saltLine, self.headExtra
 	}()
 	skillText, err := self.harness.skill.Text(self.profile)
 	if err != nil {
@@ -172,7 +172,8 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 			}
 		}
 		for i, name := range next.names {
-			if !slices.Contains(toolSet.names, name) {
+			// a tool the head already lists beyond the set, a child's parent's (harness_cache_affinity.go), is declared once
+			if !slices.Contains(toolSet.names, name) && !slices.Contains(headExtra, name) {
 				tool := next.tools[i]
 				added = append(added, &HarnessPiTool{Name: name, Description: tool.Description(), Parameters: tool.Schema()})
 			}
@@ -193,9 +194,10 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	modelChange := &HarnessPiModelChange{Provider: selection.Entry.Provider, ModelId: selection.Name,
 		PreviousModelId: previous, ChangedBy: changedBy}
 	now := self.harness.clock.Now()
-	// the next call's prefix moves here: another model's cache, or the new mode's system text and tools
+	// the next call's prefix moves here: another model's cache, or the new mode's system text and tools, or the same
+	// model's effort, a setting the prefix counts that this build's forms change only by a break (D-CACHE-27)
 	cacheBreak := InferCacheBreakModelChange
-	if previous == selection.Name {
+	if previous == selection.Name || self.effortChangeOnly(ctx, previous, selection) {
 		cacheBreak = InferCacheBreakSettingChange
 	}
 	if mode == current {
