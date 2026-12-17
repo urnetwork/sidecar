@@ -394,8 +394,7 @@ func newTestAdminTierNet(t *testing.T) *Net {
 	return net
 }
 
-// An admin command run through the Net goes to a tier that runs them, and its answer comes back; a tier that runs
-// none, and T2's FakeApi, give no runner and no error, so a world keeps to NewAuthKey there.
+// An admin command run through the Net goes to a tier that runs them, and its answer or refusal comes back.
 func TestNetAdminCommandsGoThroughATierThatRunsThem(t *testing.T) {
 	net := newTestAdminTierNet(t)
 	networkId := sidecar.NewId()
@@ -424,13 +423,20 @@ func TestNetAdminCommandsGoThroughATierThatRunsThem(t *testing.T) {
 	if events := tier.(*testAdminSidecarTier).Events(); !slices.Equal(events, want) {
 		t.Errorf("the tier saw %v, want %v", events, want)
 	}
+}
 
-	plain := newTestTierNet(t)
-	if runner, err := plain.AdminCommands(t.Context(), networkId); runner != nil || err != nil {
+// A tier that runs no admin command gives no runner and no error, so a world keeps to NewAuthKey there.
+func TestNetAdminCommandsAreNoneOnATierThatRunsNone(t *testing.T) {
+	net := newTestTierNet(t)
+	if runner, err := net.AdminCommands(t.Context(), sidecar.NewId()); runner != nil || err != nil {
 		t.Errorf("a tier that runs no admin command gave %v, %v", runner, err)
 	}
-	t2 := newTestNet(t)
-	if runner, err := t2.AdminCommands(t.Context(), networkId); runner != nil || err != nil {
+}
+
+// T2's FakeApi runs no admin command: no runner and no error, so a world keeps to NewAuthKey there.
+func TestNetAdminCommandsAreNoneOnT2(t *testing.T) {
+	net := newTestNet(t)
+	if runner, err := net.AdminCommands(t.Context(), sidecar.NewId()); runner != nil || err != nil {
 		t.Errorf("T2 gave %v, %v", runner, err)
 	}
 }
