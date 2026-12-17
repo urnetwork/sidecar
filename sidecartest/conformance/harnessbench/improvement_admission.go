@@ -73,18 +73,14 @@ func (self *ModelCalibration) CompareImprovement(ctx context.Context, change [sh
 	if self == nil || self.selectedEffort == "" || change == ([sha256.Size]byte{}) || len(tasks) != config.heldOutTaskCount || len(pairs) != len(tasks)*config.admissionRounds {
 		return nil, errors.New("incomplete improvement comparison")
 	}
-	expected := map[string]expectedTask{}
+	expected, err := self.improvementLimits(tasks)
+	if err != nil {
+		return nil, err
+	}
 	positions := map[string]int{}
 	rows := make([]settingTask, len(tasks))
 	for index, task := range tasks {
-		_, known := expected[task.TaskId]
-		_, used := self.profiles[task.TaskId]
-		_, tier := self.settings.TaskTiers[taskSize(task.Tier)]
-		if !hasPin(task.TaskId) || known || used || !tier || task.Profile != ProfileLocal && task.Profile != ProfileEnclave {
-			return nil, errors.New("invalid or previously exposed reserve task")
-		}
 		positions[task.TaskId] = index
-		expected[task.TaskId] = expectedTask{limit: self.settings.runLimit(taskSize(task.Tier), self.pins.Billing), requiredProfile: task.Profile}
 		rows[index] = settingTask{off: make([]CalibrationObservation, config.admissionRounds), on: make([]CalibrationObservation, config.admissionRounds)}
 	}
 	seen := maps.Clone(self.runIds)
@@ -141,4 +137,20 @@ func (self *ModelCalibration) CompareImprovement(ctx context.Context, change [sh
 		report.NoParallelReason = ""
 	}
 	return report, nil
+}
+
+// Resolve all run limits before the first held-out trial. This is also the check for previously
+// collected pairs, so replay cannot substitute a training task or switch deployment profiles.
+func (self *ModelCalibration) improvementLimits(tasks []ImprovementReserve) (map[string]expectedTask, error) {
+	expected := map[string]expectedTask{}
+	for _, task := range tasks {
+		_, known := expected[task.TaskId]
+		_, used := self.profiles[task.TaskId]
+		_, tier := self.settings.TaskTiers[taskSize(task.Tier)]
+		if !hasPin(task.TaskId) || known || used || !tier || task.Profile != ProfileLocal && task.Profile != ProfileEnclave {
+			return nil, errors.New("invalid or previously exposed reserve task")
+		}
+		expected[task.TaskId] = expectedTask{limit: self.settings.runLimit(taskSize(task.Tier), self.pins.Billing), requiredProfile: task.Profile}
+	}
+	return expected, nil
 }

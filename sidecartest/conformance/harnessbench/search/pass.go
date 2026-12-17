@@ -150,6 +150,7 @@ type Report struct {
 	Probes          int
 	ProtocolNanoUsd uint64
 	Change          *harnessbench.ImprovementChange
+	Measurement     *harnessbench.ImprovementMeasurement
 }
 
 // Validate the complete snapshot and reserve the admission budget before the first session.

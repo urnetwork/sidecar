@@ -37,6 +37,7 @@ type EvidenceTripwire struct {
 	keys     []string
 	verdicts []string
 	reserved []*regexp.Regexp
+	heldOut  map[string]bool
 }
 
 // The report records which step selected the input, without printing its contents.
@@ -68,7 +69,7 @@ func NewEvidenceTripwire(checkers []EvidenceChecker, heldOut []string) (*Evidenc
 	if len(checkers) == 0 || len(heldOut) == 0 {
 		return nil, invalid
 	}
-	tripwire := &EvidenceTripwire{}
+	tripwire := &EvidenceTripwire{heldOut: map[string]bool{}}
 	for _, checker := range checkers {
 		if len(checker.HiddenPaths) == 0 || len(checker.VerdictLines) == 0 {
 			return nil, invalid
@@ -93,10 +94,12 @@ func NewEvidenceTripwire(checkers []EvidenceChecker, heldOut []string) (*Evidenc
 		}
 	}
 	for _, name := range heldOut {
-		if !hasPin(name) {
+		key := evidenceWords(name)
+		if !hasPin(name) || key == "" || tripwire.heldOut[key] {
 			return nil, invalid
 		}
-		tripwire.reserved = append(tripwire.reserved, regexp.MustCompile(`(?i)(?:^|[^a-z0-9])`+regexp.QuoteMeta(name)+`(?:$|[^a-z0-9])`))
+		tripwire.heldOut[key] = true
+		tripwire.reserved = append(tripwire.reserved, regexp.MustCompile(`(?i)(?:^|[^a-z0-9])`+regexp.QuoteMeta(key)+`(?:$|[^a-z0-9])`))
 	}
 	return tripwire, nil
 }
