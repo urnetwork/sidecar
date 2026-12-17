@@ -23,6 +23,9 @@
 //	paygo     pay as you go's $5 block below 5 credits, invoiced at $50 (at most $50 until the first invoice is
 //	          paid), under a $200 cap by default (§48.9)
 //	storage   a GB a month of hosted storage, 0.05: the owner's set price (CO-126), not a provider's (§48.11)
+//	frontier  the "Compared with frontier models" card under the list (D-TIER-36; compute_frontier_compare.go), drawn
+//	          from the same catalog version, its community marks and the release's data file, where the version has
+//	          a publishing time to take the labs' prices at; a version without one carries no card
 //
 // The blend is display alone (D-TIER-37, Q-TIER-37 open with its recommendation built): charges stay on the input and
 // cached tokens a call uses, at the model's own prices, as the catalog version it was admitted under lists them. No
@@ -56,6 +59,8 @@ type ComputePriceListSettings struct {
 	// The tokens each model price on the list is for: 10 million (CO-127, "Private models, per 10 million tokens").
 	// A positive whole number of millions, the catalog's price unit.
 	TokenCount int64
+	// What the frontier comparison card under the list is drawn by: its prices for the list's TokenCount tokens.
+	Frontier *ComputeFrontierCompareSettings
 	// A model's expected cache use until the bench measures it, in basis points: 9000, the "90% projected" §48.12
 	// shows. Within 0 to 10,000.
 	ProjectedCacheUseBasisPoints int64
@@ -72,6 +77,7 @@ type ComputePriceListSettings struct {
 func DefaultComputePriceListSettings() *ComputePriceListSettings {
 	return &ComputePriceListSettings{
 		TokenCount:                   10_000_000,
+		Frontier:                     DefaultComputeFrontierCompareSettings(),
 		ProjectedCacheUseBasisPoints: 9_000,
 		BlendStepNanoUsd:             10_000_000,
 		Day:                          24 * time.Hour,
@@ -90,6 +96,11 @@ func (self *ComputePriceListSettings) Validate() error {
 		return fmt.Errorf("%w: the blend's step is positive", ErrComputePriceList)
 	case self.Day < time.Hour || self.Day%time.Hour != 0 || self.Month < time.Hour || self.Month%time.Hour != 0:
 		return fmt.Errorf("%w: a day and a month are whole hours", ErrComputePriceList)
+	case self.Frontier == nil || self.Frontier.TokenCount != self.TokenCount:
+		return fmt.Errorf("%w: the frontier comparison's settings, for the list's token count", ErrComputePriceList)
+	}
+	if err := self.Frontier.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrComputePriceList, err)
 	}
 	return nil
 }
@@ -122,6 +133,8 @@ type ComputePriceList struct {
 	Paygo *ComputePriceListPaygo `json:"paygo"`
 	// Hosted storage's price for a GB (10^9 bytes) a month, in nano-USD: the owner's set price.
 	StorageGbMonthNanoUsd int64 `json:"storage_gb_month_nano_usd"`
+	// The "Compared with frontier models" card under the list; nil where the catalog version has no publishing time.
+	FrontierComparison *ComputeFrontierComparison `json:"frontier_comparison"`
 }
 
 // One compute tier on the list (§48.5): monthly only, at one price everywhere (D-TIER-1).
@@ -218,6 +231,8 @@ type ComputePriceListArgs struct {
 	CacheUse func(provider string, model string) (int64, bool)
 	// Whether a model is a community build. nil marks none.
 	CommunityBuild func(provider string, providerModelId string) bool
+	// The frontier comparison card's data. nil: the release's data file (ComputeFrontierReleaseData).
+	Frontier *ComputeFrontierData
 	// The markup, the hour's step, and the plans', credits', pay as you go's and storage's figures. nil:
 	// DefaultComputeLedgerSettings.
 	Ledger *ComputeLedgerSettings
@@ -226,7 +241,8 @@ type ComputePriceListArgs struct {
 }
 
 // The price list of args' catalog version (see the file header). An error where there is no version, or the
-// settings or the ledger cannot price; a model or offer with a price the format cannot hold is left out.
+// settings or the ledger cannot price, or the frontier comparison's data does not hold; a model or offer with a price
+// the format cannot hold is left out.
 func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	if args == nil || args.Catalog == nil {
 		return nil, fmt.Errorf("%w: no catalog version", ErrComputePriceList)
@@ -274,6 +290,19 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		Credits:               credits,
 		Paygo:                 paygo,
 		StorageGbMonthNanoUsd: ledger.StorageGbMonthNanoUsd,
+	}
+	if 0 < args.Catalog.GetPublishedMs() {
+		// the labs' prices are taken as of the version's publishing, so a version without that time draws no card
+		frontier, err := ComputeFrontierComparisonOf(&ComputeFrontierCompareArgs{
+			Catalog:        args.Catalog,
+			CommunityBuild: args.CommunityBuild,
+			Data:           args.Frontier,
+			Settings:       settings.Frontier,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrComputePriceList, err)
+		}
+		list.FrontierComparison = frontier
 	}
 	return list, nil
 }

@@ -66,20 +66,27 @@ func (self *ComputeEngine) disputeLedger() ComputeDisputeLedger {
 	return &envComputeDisputeLedger{env: self.Env(), settings: self.brokerSettings().ledger()}
 }
 
-// A usage's numbers as the ledger's units, false where one is past int64.
+// A usage's numbers as the ledger's units, false where one is past int64 or its longer-lived cache writes pass its
+// writes.
 func computeDisputeUnits(usage *protocol.InferDisputeUsage) (model.ComputeUnits, bool) {
-	counts := []uint64{usage.GetInputTokens(), usage.GetOutputTokens(), usage.GetCachedTokens(), usage.GetSearches()}
+	counts := []uint64{usage.GetInputTokens(), usage.GetOutputTokens(), usage.GetCachedTokens(), usage.GetSearches(),
+		usage.GetCacheWriteTokens(), usage.GetCacheWriteLongTokens()}
 	for _, count := range counts {
 		if math.MaxInt64 < count {
 			return model.ComputeUnits{}, false
 		}
 	}
-	return model.ComputeUnits{
+	units := model.ComputeUnits{
 		InputTokens:  int64(usage.GetInputTokens()),
 		OutputTokens: int64(usage.GetOutputTokens()),
 		CachedTokens: int64(usage.GetCachedTokens()),
-		Searches:     int64(usage.GetSearches()),
-	}, true
+		// cache writes by lifetime (DESIGN-SECOND-PASS.md entry 25 §50.11, QD-1884)
+		CacheWriteTokens:     int64(usage.GetCacheWriteTokens()),
+		CacheWriteLongTokens: int64(usage.GetCacheWriteLongTokens()),
+		Searches:             int64(usage.GetSearches()),
+	}
+	// more longer-lived writes than writes is no usage
+	return units, units.Valid()
 }
 
 // The request whole as BAL takes it, or invalid naming request.
