@@ -94,7 +94,7 @@ const ComputeDisclosureIdLocal = "inference:local"
 // still holding one is an unfilled form, which no surface shows.
 var computeDisclosureFormPlaceholders = []string{
 	"<provider>", "<inside>", "<cloud>", "<account>", "<label>", "<service>", "<revocation>", "<retention>",
-	"<binary>", "<harness>", "<vendor>", "<readers>",
+	"<binary>", "<harness>", "<vendor>", "<readers>", "<training>",
 }
 
 // The refusals' codes, as surfaces and the sdk name them.

@@ -781,6 +781,7 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 		"an unfilled harness": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "Runs on your <harness> session." },
 		"an unfilled vendor":  func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your plan with <vendor> applies." },
 		"an unfilled readers": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your task goes to <readers>." },
+		"missing training":    func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your setting applies. <training>" },
 	}
 	for name, change := range cases {
 		policy := testDisclosurePolicy(t)
