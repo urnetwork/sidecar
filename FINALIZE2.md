@@ -694,12 +694,9 @@ from one item; don't run `go test ./...` in the sidecar repo yourself (the shard
 
 **disk-keeper** (always running) handles the routine:
 
-- it deletes build-cache entries not used for 75-120 minutes, by free space (Go refreshes an entry's time only once it
-  is an hour old, so it never cuts closer than 75 minutes);
-- it deletes Go work directories that killed commands left behind, and finished TLC runs' state;
-- under 80 GB free, it removes the worktrees of landed tracks.
-
-Its rules were made safe after it once deleted live evidence: don't loosen them.
+- It trims build caches according to each volume's available space. Extend keeps a day of cache entries while more than 1 TB is free.
+- It checks the process list and open files before removing abandoned Go work directories or completed TLC state. The [liveness check](handoff/fm1/keeper-in-use.sh) protects queued compilers even before they open files. Keep directories when inspection fails.
+- Worktree pruning is separate. Preserve all evidence, including scratch files and unlanded work.
 
 **Safe cleanup, by hand, when a disk is low:**
 
