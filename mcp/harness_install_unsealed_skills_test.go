@@ -262,10 +262,16 @@ func testCoreAndGitSettings() *sidecar.SidecarSettings {
 // A complete Core and Git user install under disposable home and state directories.
 func testReleaseInstall(t *testing.T) (*HarnessInstallArgs, string, *HarnessInstallPlan) {
 	t.Helper()
+	return testReleaseInstallWithSettings(t, testCoreAndGitSettings())
+}
+
+// The selected Codex install and the path shared with other Git skill readers.
+func testReleaseInstallWithSettings(t *testing.T, settings *sidecar.SidecarSettings) (*HarnessInstallArgs, string, *HarnessInstallPlan) {
+	t.Helper()
 	home := testHarnessHome(t, codexHookHarness)
 	args := testHarnessArgs(codexHookHarness, home, t.TempDir())
-	args.SetSkills(testCoreAndGitSettings())
-	return args, filepath.Join(home, ".agents", "skills", sidecar.SkillGitName, "SKILL.md"), testInstallHarness(t, args)
+	args.SetSkills(settings)
+	return args, testRefreshSkillPath(home, sidecar.SkillGitName), testInstallHarness(t, args)
 }
 
 // A tier change withholding Git, with no file changes yet.
