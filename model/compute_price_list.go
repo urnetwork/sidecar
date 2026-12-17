@@ -16,15 +16,23 @@
 //	          BlendStepNanoUsd, a cent per 10 million; the raw input, cached price and h, and whether h is measured,
 //	          beside it for the tap that expands them; the list ordered by blended input
 //	search    a web search's price from the same version's search section
+//	plans     the compute tiers in §48.4's order, each one's price a month and the compute credits its month's grant
+//	          holds, from ComputeLedgerSettings' TierPlans (§48.5); the network plans, Community, Pro and Team, are the
+//	          tiers route's own rows, since their prices are the network's subscription's, not the ledger's
+//	credits   a card purchase's $5 steps from $5 to $500, and a crypto invoice's $5 to $100 (§48.7, §48.8)
+//	paygo     pay as you go's $5 block below 5 credits, invoiced at $50 (at most $50 until the first invoice is
+//	          paid), under a $200 cap by default (§48.9)
+//	storage   a GB a month of hosted storage, 0.05: the owner's set price (CO-126), not a provider's (§48.11)
 //
 // The blend is display alone (D-TIER-37, Q-TIER-37 open with its recommendation built): charges stay on the input and
 // cached tokens a call uses, at the model's own prices, as the catalog version it was admitted under lists them. No
 // line here, or anywhere the list is drawn, says cached input costs a tenth of input: each model's cached price is the
 // catalog's, which D-CACHE-25's check later moves to the seller's billed one.
 //
-// Money is int64 nano-USD (D-BAL-2), never a float, and every product is taken in 128 bits. The plans' prices and
-// grants and storage's price join the list from ComputeLedgerSettings once that settings object carries them
-// (tier-ledger-schema-1216); until then the list holds what credits buy from the catalog alone.
+// Money is int64 nano-USD (D-BAL-2), never a float, and every product is taken in 128 bits. The plans', credits', pay
+// as you go's and storage's figures are ComputeLedgerSettings' own, the ones the ledger charges and grants by, so the
+// list cannot show one price and the ledger take another; a ledger whose figures cannot be shown refuses the list
+// rather than show a plan wrong.
 
 package model
 
@@ -106,6 +114,51 @@ type ComputePriceList struct {
 	Models []*ComputePriceListModel `json:"models"`
 	// A web search's price, in nano-USD; 0 where the catalog version lists no search.
 	SearchNanoUsd int64 `json:"search_nano_usd"`
+	// The compute tiers, in §48.4's order: Compute Mini, Compute Pro, Compute Ultra.
+	Plans []*ComputePriceListPlan `json:"plans"`
+	// What a purchase of credits may be, by card and by crypto.
+	Credits *ComputePriceListCredits `json:"credits"`
+	// Pay as you go's block, billing and cap.
+	Paygo *ComputePriceListPaygo `json:"paygo"`
+	// Hosted storage's price for a GB (10^9 bytes) a month, in nano-USD: the owner's set price.
+	StorageGbMonthNanoUsd int64 `json:"storage_gb_month_nano_usd"`
+}
+
+// One compute tier on the list (§48.5): monthly only, at one price everywhere (D-TIER-1).
+type ComputePriceListPlan struct {
+	// The tier's word, as §48.17 and `ur compute plan` name it: mini, pro or ultra.
+	Tier string `json:"tier"`
+	// Its price a month, in nano-USD.
+	MonthNanoUsd int64 `json:"month_nano_usd"`
+	// The compute credits each month's grant holds beside the mail enclave's month (D-TIER-12): plan contents are
+	// shown in compute credits, never in dollars (CO-127).
+	ComputeCredits int64 `json:"compute_credits"`
+}
+
+// What a purchase of credits may be (§48.7, §48.8), in nano-USD. One credit is one US dollar of compute.
+type ComputePriceListCredits struct {
+	// A purchase is a whole number of steps: $5.
+	StepNanoUsd int64 `json:"step_nano_usd"`
+	// By card: $5 to $500 a purchase.
+	CardMinNanoUsd int64 `json:"card_min_nano_usd"`
+	CardMaxNanoUsd int64 `json:"card_max_nano_usd"`
+	// By crypto: $5 to $100 an invoice, the rail's own limit.
+	CryptoMinNanoUsd int64 `json:"crypto_min_nano_usd"`
+	CryptoMaxNanoUsd int64 `json:"crypto_max_nano_usd"`
+}
+
+// Pay as you go's figures (§48.9), in nano-USD.
+type ComputePriceListPaygo struct {
+	// A block of BlockNanoUsd is added when the balance, holds left out, falls below ThresholdNanoUsd: $5 below 5
+	// credits.
+	ThresholdNanoUsd int64 `json:"threshold_nano_usd"`
+	BlockNanoUsd     int64 `json:"block_nano_usd"`
+	// The period's blocks are invoiced monthly, or once they reach BillAtNanoUsd ($50); until the network's first
+	// pay-as-you-go invoice is paid, at most FirstBillAtMaxNanoUsd ($50).
+	BillAtNanoUsd         int64 `json:"bill_at_nano_usd"`
+	FirstBillAtMaxNanoUsd int64 `json:"first_bill_at_max_nano_usd"`
+	// The month's cap a payer starts with: $200.
+	CapNanoUsd int64 `json:"cap_nano_usd"`
 }
 
 // One enclave shape on the list.
@@ -165,7 +218,8 @@ type ComputePriceListArgs struct {
 	CacheUse func(provider string, model string) (int64, bool)
 	// Whether a model is a community build. nil marks none.
 	CommunityBuild func(provider string, providerModelId string) bool
-	// The markup and the hour's step. nil: DefaultComputeLedgerSettings.
+	// The markup, the hour's step, and the plans', credits', pay as you go's and storage's figures. nil:
+	// DefaultComputeLedgerSettings.
 	Ledger *ComputeLedgerSettings
 	// nil: DefaultComputePriceListSettings.
 	Settings *ComputePriceListSettings
@@ -191,6 +245,21 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	if ledger.MarkupNumerator <= 0 || ledger.MarkupDenominator <= 0 || ledger.HourPriceStepNanoUsd <= 0 {
 		return nil, fmt.Errorf("%w: the markup and the hour's step are positive", ErrComputePriceList)
 	}
+	plans, err := computePriceListPlans(ledger)
+	if err != nil {
+		return nil, err
+	}
+	credits, err := computePriceListCredits(ledger)
+	if err != nil {
+		return nil, err
+	}
+	paygo, err := computePriceListPaygo(ledger)
+	if err != nil {
+		return nil, err
+	}
+	if ledger.StorageGbMonthNanoUsd <= 0 {
+		return nil, fmt.Errorf("%w: storage's price is positive", ErrComputePriceList)
+	}
 	list := &ComputePriceList{
 		CatalogVersion:    args.Catalog.GetVersion(),
 		PublishedTimeMs:   args.Catalog.GetPublishedMs(),
@@ -200,8 +269,86 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		Enclaves:          computePriceListEnclaves(args.Shapes, ledger, settings),
 		Models:            computePriceListModels(args, settings),
 		SearchNanoUsd:     max(0, args.SearchNanoUsd),
+
+		Plans:                 plans,
+		Credits:               credits,
+		Paygo:                 paygo,
+		StorageGbMonthNanoUsd: ledger.StorageGbMonthNanoUsd,
 	}
 	return list, nil
+}
+
+// The compute tiers in §48.4's order, each tier once at a positive price and grant: a ledger with no tier, a tier
+// §48.17 does not name, one listed twice, or a price or grant that is not positive refuses the list, since a page
+// that shows a plan's price the stores do not charge is worse than none.
+func computePriceListPlans(ledger *ComputeLedgerSettings) ([]*ComputePriceListPlan, error) {
+	if len(ledger.TierPlans) == 0 {
+		return nil, fmt.Errorf("%w: no compute tier", ErrComputePriceList)
+	}
+	tierPlans := make([]ComputeTierPlanSettings, len(ledger.TierPlans))
+	copy(tierPlans, ledger.TierPlans)
+	sort.SliceStable(tierPlans, func(i int, j int) bool {
+		return tierPlans[i].Tier < tierPlans[j].Tier
+	})
+	plans := []*ComputePriceListPlan{}
+	for i, tierPlan := range tierPlans {
+		switch {
+		case !tierPlan.Tier.Valid():
+			return nil, fmt.Errorf("%w: the compute tier %s is not one §48.17 names", ErrComputePriceList, tierPlan.Tier)
+		case 0 < i && tierPlans[i-1].Tier == tierPlan.Tier:
+			return nil, fmt.Errorf("%w: the compute tier %s is listed twice", ErrComputePriceList, tierPlan.Tier)
+		case tierPlan.PriceNanoUsd <= 0 || tierPlan.ComputeCredits <= 0:
+			return nil, fmt.Errorf("%w: the compute tier %s's price and grant are positive", ErrComputePriceList, tierPlan.Tier)
+		}
+		plans = append(plans, &ComputePriceListPlan{
+			Tier:           tierPlan.Tier.String(),
+			MonthNanoUsd:   tierPlan.PriceNanoUsd,
+			ComputeCredits: tierPlan.ComputeCredits,
+		})
+	}
+	return plans, nil
+}
+
+// Credits' purchase limits: a card's from the ledger's step, least and most, a crypto invoice's its least and most
+// counts of steps. Refused where a figure is not positive, a limit is not a whole number of steps, or a most is below
+// its least.
+func computePriceListCredits(ledger *ComputeLedgerSettings) (*ComputePriceListCredits, error) {
+	step := ledger.CreditStepNanoUsd
+	if step <= 0 || ledger.CreditMinNanoUsd <= 0 || ledger.CreditMaxNanoUsd < ledger.CreditMinNanoUsd ||
+		ledger.CreditMinNanoUsd%step != 0 || ledger.CreditMaxNanoUsd%step != 0 {
+		return nil, fmt.Errorf("%w: a card's credits are a positive range of whole steps", ErrComputePriceList)
+	}
+	if ledger.CryptoStepMinCount <= 0 || ledger.CryptoStepMaxCount < ledger.CryptoStepMinCount {
+		return nil, fmt.Errorf("%w: a crypto invoice's steps are a positive range", ErrComputePriceList)
+	}
+	cryptoMin, minOk := computePriceListTimes(step, ledger.CryptoStepMinCount)
+	cryptoMax, maxOk := computePriceListTimes(step, ledger.CryptoStepMaxCount)
+	if !minOk || !maxOk {
+		return nil, fmt.Errorf("%w: a crypto invoice's most passes the format", ErrComputePriceList)
+	}
+	return &ComputePriceListCredits{
+		StepNanoUsd:      step,
+		CardMinNanoUsd:   ledger.CreditMinNanoUsd,
+		CardMaxNanoUsd:   ledger.CreditMaxNanoUsd,
+		CryptoMinNanoUsd: cryptoMin,
+		CryptoMaxNanoUsd: cryptoMax,
+	}, nil
+}
+
+// Pay as you go's figures, each positive. Refused otherwise.
+func computePriceListPaygo(ledger *ComputeLedgerSettings) (*ComputePriceListPaygo, error) {
+	paygo := &ComputePriceListPaygo{
+		ThresholdNanoUsd:      ledger.PaygoThresholdNanoUsd,
+		BlockNanoUsd:          ledger.PaygoBlockNanoUsd,
+		BillAtNanoUsd:         ledger.PaygoBillAtNanoUsd,
+		FirstBillAtMaxNanoUsd: ledger.PaygoFirstBillAtMaxNanoUsd,
+		CapNanoUsd:            ledger.PaygoCapNanoUsd,
+	}
+	if paygo.ThresholdNanoUsd <= 0 || paygo.BlockNanoUsd <= 0 || paygo.BillAtNanoUsd <= 0 ||
+		paygo.FirstBillAtMaxNanoUsd <= 0 || paygo.CapNanoUsd <= 0 {
+		return nil, fmt.Errorf("%w: pay as you go's figures are positive", ErrComputePriceList)
+	}
+	return paygo, nil
 }
 
 // The enclave rows: each CPU shape at its cheapest offer, cheapest first, then by shape. An offer whose price passes

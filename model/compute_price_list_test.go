@@ -5,8 +5,10 @@ package model
 // catalog read from it, never the code's data.
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -313,6 +315,94 @@ func TestComputePriceListEnclavesAtTheCheapestOffer(t *testing.T) {
 	}
 }
 
+// The plans, credits, pay as you go and storage are §48.12's, read from the ledger the charges use: Compute Mini, Pro
+// and Ultra at $14.99, $29.99 and $99.99 with 5, 15 and 70 compute credits in §48.4's order whatever the settings'
+// order, credits in $5 steps from $5 to $500 by card and $5 to $100 by crypto, a $5 block below $5 invoiced at $50
+// (at most $50 until the first invoice is paid) under a $200 cap, and storage at 0.05 a GB-month; a ledger's changed
+// price is the list's, so the two never differ; and the JSON names the page and the apps read.
+func TestComputePriceListPlansCreditsAndStorageFromTheLedger(t *testing.T) {
+	list, err := ComputePriceListOf(&ComputePriceListArgs{Catalog: &protocol.InferCatalogAnswer{Version: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type plan struct {
+		tier    string
+		month   float64
+		credits int64
+	}
+	wantPlans := []plan{{tier: "mini", month: 14.99, credits: 5}, {tier: "pro", month: 29.99, credits: 15}, {tier: "ultra", month: 99.99, credits: 70}}
+	if len(list.Plans) != len(wantPlans) {
+		t.Fatalf("%d plans, want %d: %+v", len(list.Plans), len(wantPlans), list.Plans)
+	}
+	for i, want := range wantPlans {
+		got := list.Plans[i]
+		if got.Tier != want.tier || got.MonthNanoUsd != testPriceListUsd(want.month) || got.ComputeCredits != want.credits {
+			t.Errorf("plan %d: %+v, want %+v", i, got, want)
+		}
+	}
+	wantCredits := ComputePriceListCredits{
+		StepNanoUsd:      testPriceListUsd(5),
+		CardMinNanoUsd:   testPriceListUsd(5),
+		CardMaxNanoUsd:   testPriceListUsd(500),
+		CryptoMinNanoUsd: testPriceListUsd(5),
+		CryptoMaxNanoUsd: testPriceListUsd(100),
+	}
+	if list.Credits == nil || *list.Credits != wantCredits {
+		t.Errorf("credits %+v, want %+v", list.Credits, wantCredits)
+	}
+	wantPaygo := ComputePriceListPaygo{
+		ThresholdNanoUsd:      testPriceListUsd(5),
+		BlockNanoUsd:          testPriceListUsd(5),
+		BillAtNanoUsd:         testPriceListUsd(50),
+		FirstBillAtMaxNanoUsd: testPriceListUsd(50),
+		CapNanoUsd:            testPriceListUsd(200),
+	}
+	if list.Paygo == nil || *list.Paygo != wantPaygo {
+		t.Errorf("pay as you go %+v, want %+v", list.Paygo, wantPaygo)
+	}
+	if list.StorageGbMonthNanoUsd != testPriceListUsd(0.05) {
+		t.Errorf("storage %d a GB-month, want 0.05", list.StorageGbMonthNanoUsd)
+	}
+
+	// the ledger's figures are the list's, in §48.4's order whatever the settings' order
+	ledger := DefaultComputeLedgerSettings()
+	ledger.TierPlans = []ComputeTierPlanSettings{
+		{Tier: ComputeTierLevelUltra, PriceNanoUsd: testPriceListUsd(109.99), ComputeCredits: 80},
+		{Tier: ComputeTierLevelMini, PriceNanoUsd: testPriceListUsd(14.99), ComputeCredits: 5},
+	}
+	ledger.StorageGbMonthNanoUsd = testPriceListUsd(0.06)
+	ledger.CryptoStepMaxCount = 10
+	list, err = ComputePriceListOf(&ComputePriceListArgs{Catalog: &protocol.InferCatalogAnswer{Version: 1}, Ledger: ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Plans) != 2 || list.Plans[0].Tier != "mini" || list.Plans[1].Tier != "ultra" ||
+		list.Plans[1].MonthNanoUsd != testPriceListUsd(109.99) || list.Plans[1].ComputeCredits != 80 {
+		t.Errorf("plans from a changed ledger: %+v %+v", list.Plans[0], list.Plans[len(list.Plans)-1])
+	}
+	if list.StorageGbMonthNanoUsd != testPriceListUsd(0.06) || list.Credits.CryptoMaxNanoUsd != testPriceListUsd(50) {
+		t.Errorf("storage %d, crypto's most %d from a changed ledger", list.StorageGbMonthNanoUsd, list.Credits.CryptoMaxNanoUsd)
+	}
+
+	encoded, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"catalog_version", "published_time_ms", "markup_numerator", "markup_denominator", "token_count",
+		"enclaves", "models", "search_nano_usd", "plans", "credits", "paygo", "storage_gb_month_nano_usd"} {
+		if _, found := fields[name]; !found {
+			t.Errorf("the list's JSON has no %s: %s", name, encoded)
+		}
+	}
+	if !strings.Contains(string(fields["plans"]), `"tier":"mini","month_nano_usd":14990000000,"compute_credits":5`) {
+		t.Errorf("the plans' JSON: %s", fields["plans"])
+	}
+}
+
 // The defaults are §48.12's figures, and what cannot draw a list refuses it.
 func TestComputePriceListSettingsAndRefusals(t *testing.T) {
 	settings := DefaultComputePriceListSettings()
@@ -345,6 +435,26 @@ func TestComputePriceListSettingsAndRefusals(t *testing.T) {
 		"a part of an hour": {Catalog: catalog, Settings: broken(func(s *ComputePriceListSettings) { s.Day = 90 * time.Minute })},
 		"no markup":         {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.MarkupDenominator = 0 })},
 		"no hour step":      {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.HourPriceStepNanoUsd = 0 })},
+		"no compute tier":   {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.TierPlans = nil })},
+		"a tier §48.17 does not name": {Catalog: catalog,
+			Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.TierPlans[2].Tier = ComputeTierLevelUltra + 1 })},
+		"a tier listed twice": {Catalog: catalog,
+			Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.TierPlans[2].Tier = ComputeTierLevelMini })},
+		"a free tier":          {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.TierPlans[1].PriceNanoUsd = 0 })},
+		"a tier with no grant": {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.TierPlans[0].ComputeCredits = 0 })},
+		"no credit step":       {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.CreditStepNanoUsd = 0 })},
+		"a least off the step": {Catalog: catalog,
+			Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.CreditMinNanoUsd = 7 * ComputeCreditNanoUsd })},
+		"a most below the least": {Catalog: catalog,
+			Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.CreditMaxNanoUsd = 0 })},
+		"no crypto steps": {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.CryptoStepMinCount = 0 })},
+		"crypto's most below its least": {Catalog: catalog,
+			Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.CryptoStepMaxCount = 0 })},
+		"crypto's most past the format": {Catalog: catalog,
+			Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.CryptoStepMaxCount = math.MaxInt64 })},
+		"no pay-as-you-go block": {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.PaygoBlockNanoUsd = 0 })},
+		"no pay-as-you-go cap":   {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.PaygoCapNanoUsd = 0 })},
+		"free storage":           {Catalog: catalog, Ledger: brokenLedger(func(l *ComputeLedgerSettings) { l.StorageGbMonthNanoUsd = 0 })},
 	} {
 		if _, err := ComputePriceListOf(args); !errors.Is(err, ErrComputePriceList) {
 			t.Errorf("%s: %v", label, err)

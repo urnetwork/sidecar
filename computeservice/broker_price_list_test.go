@@ -15,6 +15,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -353,6 +354,57 @@ func TestComputePriceListReadOffersTakeTheNewestRead(t *testing.T) {
 	}
 	if offers[1].ShapeId != "gpu-1" || !offers[1].Gpu {
 		t.Errorf("gpu-1: %+v", offers[1])
+	}
+}
+
+// The plans, credits, pay as you go and storage the source lists are the broker settings' ledger's, the one the
+// charges and grants use: §48.12's $14.99, $29.99 and $99.99 with 5, 15 and 70 credits and storage at 0.05 by default,
+// and a deployment's changed figures where its ledger changes them; a ledger whose plans cannot be shown refuses the
+// list rather than show a plan wrong.
+func TestComputePriceListPlansFollowTheBrokersLedger(t *testing.T) {
+	store := &fakeComputeCatalogStore{versions: []*ComputeCatalogVersion{
+		{Version: 1, PublishedTime: sidecartest.DefaultClockStart(), Answer: &protocol.InferCatalogAnswer{Version: 1}},
+	}}
+	shapes := func(ctx context.Context, now time.Time) ([]*model.ComputePriceListShapeOffer, error) { return nil, nil }
+	listOver := func(settings *ComputeBrokerSettings) (*model.ComputePriceList, error) {
+		source, err := NewComputePriceListSource(&ComputePriceListSourceArgs{Settings: settings, testStore: store, testShapes: shapes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source.PriceList(context.Background())
+	}
+
+	list, err := listOver(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Plans) != 3 || list.Plans[0].Tier != "mini" || list.Plans[0].MonthNanoUsd != testPriceListSourceUsd(14.99) ||
+		list.Plans[1].Tier != "pro" || list.Plans[1].ComputeCredits != 15 || list.Plans[2].Tier != "ultra" ||
+		list.Plans[2].MonthNanoUsd != testPriceListSourceUsd(99.99) || list.Plans[2].ComputeCredits != 70 {
+		t.Errorf("the default plans: %+v %+v %+v", list.Plans[0], list.Plans[1], list.Plans[2])
+	}
+	if list.StorageGbMonthNanoUsd != testPriceListSourceUsd(0.05) || list.Credits == nil ||
+		list.Credits.CardMaxNanoUsd != testPriceListSourceUsd(500) || list.Paygo == nil || list.Paygo.CapNanoUsd != testPriceListSourceUsd(200) {
+		t.Errorf("storage %d, credits %+v, pay as you go %+v", list.StorageGbMonthNanoUsd, list.Credits, list.Paygo)
+	}
+
+	settings := DefaultComputeBrokerSettings()
+	settings.Ledger.TierPlans[1].PriceNanoUsd = testPriceListSourceUsd(34.99)
+	settings.Ledger.TierPlans[1].ComputeCredits = 20
+	settings.Ledger.StorageGbMonthNanoUsd = testPriceListSourceUsd(0.06)
+	list, err = listOver(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.Plans[1].Tier != "pro" || list.Plans[1].MonthNanoUsd != testPriceListSourceUsd(34.99) || list.Plans[1].ComputeCredits != 20 ||
+		list.StorageGbMonthNanoUsd != testPriceListSourceUsd(0.06) {
+		t.Errorf("a deployment's ledger: %+v, storage %d", list.Plans[1], list.StorageGbMonthNanoUsd)
+	}
+
+	settings = DefaultComputeBrokerSettings()
+	settings.Ledger.TierPlans = nil
+	if _, err := listOver(settings); !errors.Is(err, model.ErrComputePriceList) {
+		t.Errorf("a ledger with no tier: %v", err)
 	}
 }
 

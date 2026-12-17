@@ -13,9 +13,11 @@
 //	search   the version's search section's lowest price
 //	h        the bench's measured cache use of a model from the signed policy, through CacheUse, which the policy's
 //	         field (cache-bench-alarms) answers once it carries one; until then every model shows 90% projected
-//	marks    whether a model is a community build, through CommunityBuild; the signed policy's mark answers it once the
-//	         policy carries one (see the item's question tier-price-list-live-community-mark); until then none is
-//	         marked
+//	marks    whether a model is a community build, through CommunityBuild; the signed policy's community_build mark
+//	         answers it once the policy carries one (QD-1882, released with cache-bench-alarms' h); until then none
+//	         is marked
+//	plans    the compute tiers' prices and grants, credits' and pay as you go's figures and storage's price, from the
+//	         broker settings' ledger, the one the charges and grants use
 //
 // The source holds no state of its own beyond its immutable arguments, so it is safe for concurrent use as its stores
 // and callbacks are.
