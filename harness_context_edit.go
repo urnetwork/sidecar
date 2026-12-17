@@ -410,6 +410,7 @@ func (self *harnessAgent) applyContextEdit(ctx context.Context) error {
 	self.leafNodeId = tail
 	self.systemNodeId = branch.newSystemId
 	self.contextNodes = contextNodes
+	self.noteCacheBreakWithLock(InferCacheBreakClearing)
 	for _, node := range branch.entries {
 		if node.copyOf != "" && node.authority != harnessContextEditUnknown {
 			if self.contextEdit.authority == nil {

@@ -237,28 +237,59 @@ func NewHarnessAttestationEvent(model string, label ComputeLabel, result *protoc
 	return event
 }
 
-// What usage shows (§7.6's cost meter): the call's tokens and charge, and the run's total charge, in nano-USD.
+// What usage shows (§7.6's cost meter; entry 25 §50.5, §50.13): the call's tokens, all its input with the fresh part,
+// the cache's reads and writes by lifetime as the provider reported them, its output and reasoning, and its charge; the
+// run's total charge, in nano-USD; and the call's cache miss as the device labeled it.
 type HarnessUsage struct {
-	Model           string
-	InputTokens     uint64
-	OutputTokens    uint64
-	CachedTokens    uint64
-	ReasoningTokens uint64
-	ChargeNanoUsd   uint64
-	RunNanoUsd      uint64
+	Model        string
+	InputTokens  uint64
+	OutputTokens uint64
+	CachedTokens uint64
+	// Every lifetime's cache writes, and the longer lifetime's part of them (InferUsage).
+	CacheWriteTokens     uint64
+	CacheWriteLongTokens uint64
+	ReasoningTokens      uint64
+	ChargeNanoUsd        uint64
+	RunNanoUsd           uint64
+	// The call's cache miss, nil where it had none (D-CACHE-23): the latest a run's usage shows.
+	CacheMiss *InferCacheMiss
 	// Present after a tool-using turn journals its last result.
 	TurnMeter *HarnessTurnMeter
 }
 
 // usage.
 func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
+	counts := &InferUsage{InputTokens: usage.InputTokens, CachedTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens}
 	event := newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
-		"outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens, "reasoningTokens", usage.ReasoningTokens,
-		"chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+		"freshInputTokens", counts.FreshInputTokens(), "outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens,
+		"cacheWriteTokens", usage.CacheWriteTokens, "cacheWriteLongTokens", usage.CacheWriteLongTokens,
+		"reasoningTokens", usage.ReasoningTokens, "chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+	if usage.CacheMiss != nil {
+		event.SetField(harnessCacheMissMember, usage.CacheMiss)
+	}
 	if usage.TurnMeter != nil {
 		event.SetField(harnessTurnMeterMember, usage.TurnMeter)
 	}
 	return event
+}
+
+// The usage event's cache miss member.
+const harnessCacheMissMember = "cacheMiss"
+
+// The cache miss a usage event carries, or nil for one with none or that does not read.
+func (self *HarnessEvent) CacheMiss() *InferCacheMiss {
+	if self.Type != HarnessEventUsage {
+		return nil
+	}
+	raw := self.Field(harnessCacheMissMember)
+	if raw == nil {
+		return nil
+	}
+	miss := &InferCacheMiss{}
+	if json.Unmarshal(raw, miss) != nil || !miss.valid() {
+		return nil
+	}
+	return miss
 }
 
 // The settled snapshot on a usage event, or nil for calls without one.
