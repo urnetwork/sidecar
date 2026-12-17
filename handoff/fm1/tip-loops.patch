@@ -1,0 +1,102 @@
+--- tip-check
++++ tip-check
+@@ -112,27 +112,15 @@
+   echo "== minio: the shipped leg's govulncheck rule"
+   (cd "$dir/minio" && GO="$tools/lowgo" buildscripts/sidecar-vulncheck.sh) || return 1
+ }
+-first=1
++. "$tools/tip-snapshot.sh" || exit 3
+ while :; do
+-  tip=$(git -C "$ROOT/sidecar" rev-parse sidecar)
+-  last=$(tail -1 "$state")
+-  if [ "$tip" = "$(echo "$last" | cut -d' ' -f1)" ]; then
+-    if [ $first -eq 0 ] || [ "$(echo "$last" | cut -d' ' -f2)" = green ]; then
+-      first=0
+-      sleep 60
+-      continue
+-    fi
+-  fi
+-  first=0
+-  # one moment of every repo: the siblings' sidecar tips, read right after sidecar's
+-  : >"$logs/$tip.siblings"
+-  for repo in $SNAPSHOT; do
+-    [ -d "$dir/$repo" ] && [ ! -L "$dir/$repo" ] || continue
+-    sibling=$(git -C "$ROOT/$repo" rev-parse sidecar) || { echo "tip-check: no sidecar branch in $repo" >&2; exit 3; }
+-    git -C "$dir/$repo" checkout -q --detach "$sibling" || { echo "tip-check: cannot move $repo's snapshot to $sibling" >&2; exit 3; }
+-    echo "$repo $sibling" >>"$logs/$tip.siblings"
+-  done
+-  git -C "$worktree" merge -q --ff-only "$tip" || { echo "tip-check: cannot fast-forward to $tip" >&2; exit 3; }
++  tip_prepare_snapshot
++  case $? in
++    0) ;;
++    1) sleep 60
++       continue ;;
++    *) echo "Cannot prepare the tip snapshot" >&2; exit 3 ;;
++  esac
+   started=$(date +%s)
+   # 150m since 2026-12-08 17:55, as landcheck's check/ rules have it: at da3705e6 check/'s rules ran past 2h under
+   # twelve concurrent checks (TestLegs alone 60 minutes) with no rule failing on the code.
+@@ -148,10 +136,9 @@
+   if (cd "$worktree" && make check GO="${timed:+$timed }$tools/lowgo" TEST_TIMEOUT=150m) >"$logs/$tip.log" 2>&1 &&
+     server_checks >>"$logs/$tip.log" 2>&1 &&
+     minio_checks >>"$logs/$tip.log" 2>&1; then
+-    echo "$tip green $(date -u +%FT%TZ) $(($(date +%s) - started))s" >>"$state"
+-    rm -f "$logs/$tip.log" "$logs/$tip.siblings"
++    tip_record_result green || exit 3
+   else
+-    echo "$tip red $(date -u +%FT%TZ) $(($(date +%s) - started))s" >>"$state"
++    tip_record_result red || exit 3
+     echo "tip-check: make check or the server checks failed at $tip; log at $logs/$tip.log (siblings in $logs/$tip.siblings)"
+     grep -nE '^(--- FAIL|FAIL|panic:|#|make: |== server|== sdk|== minio|vet: |Vulnerability #|[^ ]+\.go:[0-9]+:[0-9]+: )' "$logs/$tip.log" | tail -30
+     exit 1
+--- tip-shard
++++ tip-shard
+@@ -140,27 +140,15 @@
+     companions) server_checks && minio_checks ;;
+   esac
+ }
+-first=1
++. "$tools/tip-snapshot.sh" || exit 3
+ while :; do
+-  tip=$(git -C "$ROOT/sidecar" rev-parse sidecar)
+-  last=$(tail -1 "$state")
+-  if [ "$tip" = "$(echo "$last" | cut -d' ' -f1)" ]; then
+-    if [ $first -eq 0 ] || [ "$(echo "$last" | cut -d' ' -f2)" = green ]; then
+-      first=0
+-      sleep 60
+-      continue
+-    fi
+-  fi
+-  first=0
+-  # one moment of every repo: the siblings' sidecar tips, read right after sidecar's
+-  : >"$logs/$tip.siblings"
+-  for repo in $SNAPSHOT; do
+-    [ -d "$dir/$repo" ] && [ ! -L "$dir/$repo" ] || continue
+-    sibling=$(git -C "$ROOT/$repo" rev-parse sidecar) || { echo "tip-shard $shard: no sidecar branch in $repo" >&2; exit 3; }
+-    git -C "$dir/$repo" checkout -q --detach "$sibling" || { echo "tip-shard $shard: cannot move $repo's snapshot to $sibling" >&2; exit 3; }
+-    echo "$repo $sibling" >>"$logs/$tip.siblings"
+-  done
+-  git -C "$worktree" merge -q --ff-only "$tip" || { echo "tip-shard $shard: cannot fast-forward to $tip" >&2; exit 3; }
++  tip_prepare_snapshot
++  case $? in
++    0) ;;
++    1) sleep 60
++       continue ;;
++    *) echo "Cannot prepare the tip snapshot" >&2; exit 3 ;;
++  esac
+   started=$(date +%s)
+   # 150m since 2026-12-08 17:55, as landcheck's check/ rules have it: at da3705e6 check/'s rules ran past 2h under
+   # twelve concurrent checks (TestLegs alone 60 minutes) with no rule failing on the code.
+@@ -176,10 +164,9 @@
+   export shard worktree dir tools ROOT timed
+   export HEAVY_POOL=tip
+   if "$tools/heavy-slot" bash -c "$(declare -f run_shard server_checks minio_checks); run_shard" >"$logs/$tip.log" 2>&1; then
+-    echo "$tip green $(date -u +%FT%TZ) $(($(date +%s) - started))s" >>"$state"
+-    rm -f "$logs/$tip.log" "$logs/$tip.siblings"
++    tip_record_result green || exit 3
+   else
+-    echo "$tip red $(date -u +%FT%TZ) $(($(date +%s) - started))s" >>"$state"
++    tip_record_result red || exit 3
+     echo "tip-shard $shard: make check or the server checks failed at $tip; log at $logs/$tip.log (siblings in $logs/$tip.siblings)"
+     grep -nE '^(--- FAIL|FAIL|panic:|#|make: |== server|== sdk|== minio|vet: |Vulnerability #|[^ ]+\.go:[0-9]+:[0-9]+: )' "$logs/$tip.log" | tail -30
+     exit 1
