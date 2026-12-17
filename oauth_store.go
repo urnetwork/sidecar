@@ -31,7 +31,13 @@
 //     an entry sealed to an older ReaderKey of this device re-sealed and written back as it opens (§25.6).
 //   - KeepExit: the egress's conditional write of the connection's exit (§25.8, ServiceEgressSessionArgs.KeepExit).
 //
-// Access tokens are never written (Q-CONN-4): nothing here takes one. Every write is held to the version this device
+// A plan's login (plan_login.go, §30.6) is a connection of kind plan in this store: List, Save, Open, WriteToken and
+// KeepExit serve services alone and pass a plan's login over or refuse it, so it is never in connections_list and counts
+// toward no member's ConnectionMaxCount; the plan store (plan_store.go) reads and writes it through the store's own
+// read, change, write and open.
+//
+// A service's access tokens are never written (Q-CONN-4): nothing here takes one, and a service's record holding one
+// is refused (Connection.checkSealed). Every write is held to the version this device
 // read (EvsPathWrite.IfVersion, an EXACT_HEAD push; DESIGN §11.7, §11.8): a new connection's is create-only, and a write
 // that lost to another device's reads connection.json again and decides again, up to ConnectionWriteRetryCount times.
 // connection.json is versionless, so a network whose evs does not take versionless files yet saves no connection.
@@ -170,7 +176,7 @@ func (self *ConnectionStore) CustodyCredentials(ctx context.Context) ([][]byte, 
 	defer self.openedLock.Unlock()
 	credentials := [][]byte{}
 	for opened := range self.opened {
-		for _, credential := range [][]byte{opened.refreshToken, opened.clientSecret} {
+		for _, credential := range [][]byte{opened.refreshToken, opened.clientSecret, opened.accessToken, opened.hostId} {
 			if 0 < len(credential) {
 				credentials = append(credentials, slices.Clone(credential))
 			}
@@ -229,18 +235,27 @@ func (self *ConnectionStore) ownRepo(repoId Id, memberId Id) error {
 	return nil
 }
 
-// The member's connections, sorted by label, then by when each was connected, the newest first: see the file header.
-// A repo that holds no connection.json is passed over, as is one that does not hold to the format or the settings,
-// which no tool may use.
+// The member's connections of services, sorted by label, then by when each was connected, the newest first: see the
+// file header. A repo that holds no connection.json is passed over, as is one that does not hold to the format or the
+// settings, which no tool may use, and a plan's login, which the plan store lists.
 func (self *ConnectionStore) List(ctx context.Context) ([]*ConnectionEntry, error) {
 	_, memberId, err := self.member(false)
 	if err != nil {
 		return nil, err
 	}
-	return self.list(ctx, memberId)
+	return self.listKind(ctx, memberId, ConnectionKindService)
 }
 
-// The connections of memberId's secret repos.
+// The connections of kind among memberId's secret repos, in list's order.
+func (self *ConnectionStore) listKind(ctx context.Context, memberId Id, kind ConnectionKind) ([]*ConnectionEntry, error) {
+	entries, err := self.list(ctx, memberId)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(entries, func(entry *ConnectionEntry) bool { return entry.Connection.Kind != kind }), nil
+}
+
+// The connections of memberId's secret repos, of every kind.
 func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
 	repoIds, err := self.repos.secretRepos(memberId)
 	if err != nil {
@@ -318,6 +333,10 @@ func (self *ConnectionStore) Read(ctx context.Context, repoId Id) (*ConnectionEn
 func (self *ConnectionStore) Definition(connection *Connection) (*ServiceDefinition, error) {
 	if connection == nil || connection.Service == nil {
 		return nil, ErrConnectionService
+	}
+	if connection.Kind != ConnectionKindService {
+		// a plan's login is made under the policy's plans line, never a service's definition
+		return nil, fmt.Errorf("%w: a plan's login is no service's connection", ErrConnectionService)
 	}
 	if connection.Service.Id == ServiceCustomId {
 		definition, err := ParseServiceOwnDefinition(connection.Service.Definition, self.settings)
@@ -522,7 +541,8 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
-	entries, err := self.list(ctx, memberId)
+	// a plan's login counts toward no member's connections, and its label is the plan's (§30.6)
+	entries, err := self.listKind(ctx, memberId, ConnectionKindService)
 	if err != nil {
 		return nil, err
 	}
@@ -645,12 +665,18 @@ func (self *ConnectionStore) change(ctx context.Context, repoId Id, me *deviceSe
 	}
 }
 
-// The sealed values of connection as JSON, which Update holds unchanged.
+// The sealed values of connection as JSON, which Update holds unchanged: a plan's access token among them, which only
+// a plan's renewal or sign-in writes (plan_store.go).
 func connectionCredentialsJson(connection *Connection) ([]byte, error) {
+	var accessToken *DeviceSealedSecret
+	if connection.Plan != nil {
+		accessToken = connection.Plan.AccessToken
+	}
 	return json.Marshal(struct {
 		Tokens       []*ConnectionTokenEntry `json:"tokens"`
 		ClientSecret *DeviceSealedSecret     `json:"client_secret"`
-	}{Tokens: connection.Tokens, ClientSecret: connection.ClientSecret})
+		AccessToken  *DeviceSealedSecret     `json:"access_token"`
+	}{Tokens: connection.Tokens, ClientSecret: connection.ClientSecret, AccessToken: accessToken})
 }
 
 // Changes repoId's connection by change, a copy of the record as read, held to the version read and applied again
@@ -900,6 +926,9 @@ type ConnectionOpened struct {
 	Entry        *ConnectionTokenEntry
 	refreshToken []byte
 	clientSecret []byte
+	// a plan's alone: the shared access token, and this device's host id as the record keeps it (§30.6)
+	accessToken []byte
+	hostId      []byte
 	// the store whose matcher source holds the credentials until Clear; nil once cleared or for none opened
 	store *ConnectionStore
 }
@@ -926,15 +955,23 @@ func (self *ConnectionOpened) Clear() {
 	}
 	clear(self.refreshToken)
 	clear(self.clientSecret)
-	self.refreshToken, self.clientSecret = nil, nil
+	clear(self.accessToken)
+	clear(self.hostId)
+	self.refreshToken, self.clientSecret, self.accessToken, self.hostId = nil, nil, nil, nil
 }
 
 // repoId's connection with this device's credentials opened for one refresh and its calls: see ConnectionOpened.
 // Where an entry was sealed to an older ReaderKey of this device, the re-sealed one is written back, held to the
 // version read, and a write that does not land is the keeper's again at its next sync. A device with an entry of its
 // platform but none sealed to it gets ErrDeviceSealNoEntry, and the keeper is poked, so it asks for one. A removed
-// connection opens nothing.
+// connection opens nothing, nor does a plan's login, which the plan store opens.
 func (self *ConnectionStore) Open(ctx context.Context, repoId Id) (*ConnectionOpened, error) {
+	return self.open(ctx, repoId, ConnectionKindService)
+}
+
+// repoId's connection of kind opened as Open does; for a plan's login, its access token and this device's host id
+// with it.
+func (self *ConnectionStore) open(ctx context.Context, repoId Id, kind ConnectionKind) (*ConnectionOpened, error) {
 	me, memberId, err := self.member(false)
 	if err != nil {
 		return nil, err
@@ -946,7 +983,7 @@ func (self *ConnectionStore) Open(ctx context.Context, repoId Id) (*ConnectionOp
 	if err != nil {
 		return nil, err
 	}
-	if entry == nil || entry.Connection.State == ConnectionStateRemoved {
+	if entry == nil || entry.Connection.State == ConnectionStateRemoved || entry.Connection.Kind != kind {
 		return nil, ErrConnectionNotFound
 	}
 	connection := entry.Connection.Clone()
@@ -977,12 +1014,22 @@ func (self *ConnectionStore) Open(ctx context.Context, repoId Id) (*ConnectionOp
 		clear(opened.refreshToken)
 		return nil, err
 	}
+	if connection.Plan != nil {
+		if opened.accessToken, err = open(connection.Plan.AccessToken); err != nil {
+			clear(opened.refreshToken)
+			clear(opened.clientSecret)
+			return nil, err
+		}
+		if hostId := connection.Plan.HostId(me.SidecarId); hostId != "" {
+			opened.hostId = []byte(hostId)
+		}
+	}
 	if resealed {
 		if err := self.write(ctx, repoId, connection, entry); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[connections]the re-sealed entries of %s wait for the keeper: %v", repoId, err)
 		}
 	}
-	if opened.refreshToken != nil || opened.clientSecret != nil {
+	if opened.refreshToken != nil || opened.clientSecret != nil || opened.accessToken != nil || opened.hostId != nil {
 		opened.store = self
 		func() {
 			self.openedLock.Lock()
