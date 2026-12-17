@@ -51,23 +51,23 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 13 | [Program templates: checks that carry the judgment](#13-program-templates-checks-that-carry-the-judgment-co-93) | CO-93, CO-94 | 2026-12-08 | DESIGN-COMPUTE.md: a new §41, 47 edits across the front matter, §2, §7, §15, §16, §18, §19, §29, §31, §33, §36 and Appendices A to G and I, and 2 to Appendix K; DESIGN-UI.md: 9 edits, T50 to T53 and CN19 among them; INTEGRATION.md section 10: TMPL-1 to TMPL-19, with no existing test changed; its notes in research_notes/Program templates that push judgment into checks/. It folds in after entry 12, changes no earlier owner position, and records the owner's choice of the first six templates and answers to its four other questions, each the recommended option (CO-94) | folded |
 | 14 | [Strong and weak harnesses: structure set per model by measurement](#14-strong-and-weak-harnesses-structure-set-per-model-by-measurement-co-95) | CO-95, CO-96 | 2026-12-08 | DESIGN-COMPUTE.md: a new §42, 292 edits across the front matter, §2, §6, §7, §15, §18 to §20, §29, §31, §33 to §37, §39 to §41 and Appendices A to I, 164 of them renaming the Harness's two modes the strong and the weak harness, and 2 to Appendix K; DESIGN-UI.md: 12 edits, T1, T8, T14, T33, T35, T48 and CN18 among them; INTEGRATION.md section 10: HSTR-1 to HSTR-19, with BOT-7, BOT-8, PAR-17 and DUE-3 changed and 23 tests renamed. It folds in after entry 13, changes five earlier owner positions, each by the owner's own answer (CO-96), and gives a weak harness a few general primitives, `bash` in an enclave and `ur` on devices, never a shell | folded |
 | 15 | [Import: skill repos in their own enclave, and Featured skills](#15-import-skill-repos-in-their-own-enclave-and-featured-skills-co-98) | CO-98, CO-99, CO-100, CO-101, CO-102, UI-51 | 2026-12-09 | DESIGN-COMPUTE.md: a new §43, 85 edits across the front matter, §2, §7, §8, §11, §15, §16, §18 to §20, §29, §36, §38, §41 and Appendices A to I, and 3 to Appendix K; DESIGN-UI.md: 17 edits, T54 to T59 and CN20 among them; README.md's services image; INTEGRATION.md section 10: IMP-1 to IMP-23, with no existing test changed; its notes in research_notes/Featured skill repos/ and its report in design/reports/Featured skill repos.md. It folds in after entry 14 and changes three earlier owner positions, two by the owner's own words and one as the designer reads them. The owner decided its seven questions one at a time (CO-101), five with the recommended option: after setup an import has the network's default internet, its private data crossing only by the person's approval, and a pulled featured skill warns and keeps running; and a licence is checked only at install and at upgrade (CO-102) | folded |
-| 16 | [Direct-call overruns: charged to the network, the person asked, and watched](#16-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched-co-103-co-104) | CO-103, CO-104, UI-52, CO-106 | 2026-12-09 | DESIGN-COMPUTE.md: a new §44, 72 edits across the front matter, §2, §6, §9, §14 to §19 and Appendices A to I, and 1 to Appendix K; DESIGN-UI.md: 7 edits, T60 among them; INTEGRATION.md section 10: OVR-1 to OVR-10, with MODEL-3 and PAY-4 changed at the fold; server's inference dashboard and overrun signal. It folds in after entry 15 and changes two earlier owner positions by the owner's own words, the budget caps and the second-mismatch refusal (CO-103, CO-104). The owner decided its one question: it is built in the second pass (CO-106), so until then M12b builds the absorption the current design describes | decided |
-| 17 | [Linux updates: `ur` checks the signed sums and updates itself](#17-linux-updates-ur-checks-the-signed-sums-and-updates-itself-co-105) | CO-105, CO-107 | 2026-12-09 | DESIGN-COMPUTE.md: a new §45, 34 edits across the front matter, §2, §11, §18, §19, §38 and Appendices A to H, and 1 to Appendix K; DESIGN.md: 23 edits, Q-REPO-6 decided, §2.8's EX7, ext-11 and a new ext-17, and §4.10's packages, paths and release integrity among them; DESIGN-DEFER.md: apt and yum repositories Later; DESIGN-UI.md: 3 edits, CN21 among them; INTEGRATION.md section 10: UPD-1 to UPD-13, with no existing test changed. It folds in after entry 16 and changes one earlier owner position, the rule that design changes land after the current design, by the owner's answer to its question: it is built before the merge with DESIGN's M6 (CO-107) | decided; blocks the current build: built before the merge |
-| 18 | [Google AI plans: the person's own Antigravity, run by sidecar](#18-google-ai-plans-the-persons-own-antigravity-run-by-sidecar-co-108) | CO-108, CO-109 | 2026-12-10 | DESIGN-COMPUTE.md: a new §46, 56 edits across the front matter, §2, §6 to §8, §15, §16, §18, §19, §30, §40, §43 and Appendices A to I, and 5 to Appendix K; DESIGN-UI.md: 11 edits, T61 among them; INTEGRATION.md section 10: GPLAN-1 to GPLAN-10, with SITE-7 changed at the fold; its notes in research_notes/Google plan login/ and its report in design/reports/Google plan login.md. It folds in after entry 17 and changes three earlier owner positions, two by the owner's answer to its question (CO-109) and one as the designer reads CO-108. The owner decided its one question, which route ships, with the recommended option: the person's own Antigravity, run by sidecar, since Google's terms bar a login held like ChatGPT's and Grok's (CO-109) | decided |
-| 19 | [Block Wizard: clean up Burner's inbox, one sender at a time](#19-block-wizard-clean-up-burners-inbox-one-sender-at-a-time-co-110) | CO-110, CO-111 | 2026-12-10 | DESIGN.md: a new §15.9.2, and 25 edits across the front matter, §8, §15, §16, §18 and Appendices A and B; DESIGN-COMPUTE.md: 3 edits to the owner statements and Appendix F, and 4 rows to Appendix K; DESIGN-UI.md: 9 edits, among them UI-53 and B23 to B26; INTEGRATION.md section 10: BW-1 to BW-16; its notes in research_notes/Block Wizard/ and its report in design/reports/Block Wizard.md. It folds in after entry 18 and changes no earlier owner position. The owner decided its one question, whether blocking a person bounces their mail, with "Bounce everyone": every block is refused, a person's included (CO-111) | decided |
+| 16 | [Direct-call overruns: charged to the network, the person asked, and watched](#16-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched-co-103-co-104) | CO-103, CO-104, UI-52, CO-106 | 2026-12-09 | DESIGN-COMPUTE.md: a new §44, 72 edits across the front matter, §2, §6, §9, §14 to §19 and Appendices A to I, and 1 to Appendix K; DESIGN-UI.md: 7 edits, T60 among them; INTEGRATION.md section 10: OVR-1 to OVR-10, with MODEL-3 and PAY-4 changed at the fold; server's inference dashboard and overrun signal. It folds in after entry 15 and changes two earlier owner positions by the owner's own words, the budget caps and the second-mismatch refusal (CO-103, CO-104). The owner decided its one question: it is built in the second pass (CO-106), so until then M12b builds the absorption the current design describes | folded |
+| 17 | [Linux updates: `ur` checks the signed sums and updates itself](#17-linux-updates-ur-checks-the-signed-sums-and-updates-itself-co-105) | CO-105, CO-107 | 2026-12-09 | DESIGN-COMPUTE.md: a new §45, 34 edits across the front matter, §2, §11, §18, §19, §38 and Appendices A to H, and 1 to Appendix K; DESIGN.md: 23 edits, Q-REPO-6 decided, §2.8's EX7, ext-11 and a new ext-17, and §4.10's packages, paths and release integrity among them; DESIGN-DEFER.md: apt and yum repositories Later; DESIGN-UI.md: 3 edits, CN21 among them; INTEGRATION.md section 10: UPD-1 to UPD-13, with no existing test changed. It folds in after entry 16 and changes one earlier owner position, the rule that design changes land after the current design, by the owner's answer to its question: it is built before the merge with DESIGN's M6 (CO-107) | folded |
+| 18 | [Google AI plans: the person's own Antigravity, run by sidecar](#18-google-ai-plans-the-persons-own-antigravity-run-by-sidecar-co-108) | CO-108, CO-109 | 2026-12-10 | DESIGN-COMPUTE.md: a new §46, 56 edits across the front matter, §2, §6 to §8, §15, §16, §18, §19, §30, §40, §43 and Appendices A to I, and 5 to Appendix K; DESIGN-UI.md: 11 edits, T61 among them; INTEGRATION.md section 10: GPLAN-1 to GPLAN-10, with SITE-7 changed at the fold; its notes in research_notes/Google plan login/ and its report in design/reports/Google plan login.md. It folds in after entry 17 and changes three earlier owner positions, two by the owner's answer to its question (CO-109) and one as the designer reads CO-108. The owner decided its one question, which route ships, with the recommended option: the person's own Antigravity, run by sidecar, since Google's terms bar a login held like ChatGPT's and Grok's (CO-109) | folded |
+| 19 | [Block Wizard: clean up Burner's inbox, one sender at a time](#19-block-wizard-clean-up-burners-inbox-one-sender-at-a-time-co-110) | CO-110, CO-111 | 2026-12-10 | DESIGN.md: a new §15.9.2, and 25 edits across the front matter, §8, §15, §16, §18 and Appendices A and B; DESIGN-COMPUTE.md: 3 edits to the owner statements and Appendix F, and 4 rows to Appendix K; DESIGN-UI.md: 9 edits, among them UI-53 and B23 to B26; INTEGRATION.md section 10: BW-1 to BW-16; its notes in research_notes/Block Wizard/ and its report in design/reports/Block Wizard.md. It folds in after entry 18 and changes no earlier owner position. The owner decided its one question, whether blocking a person bounces their mail, with "Bounce everyone": every block is refused, a person's included (CO-111) | folded |
 | 20 | [Frontier labs: every route named first, and TEE only closing them](#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112) | CO-112, CO-115 | 2026-12-11 | DESIGN-COMPUTE.md: a new §47, 58 edits across the front matter, §2, §3, §6, §7, §15, §16, §18, §19, §28, §30, §38, §40, §46 and Appendices A to G and I, and 1 to Appendix K; DESIGN.md: 2 edits to §16.5 and §16.7; DESIGN-UI.md: 7 edits, T4, T22, T49 and CN12 among them; INTEGRATION.md section 10: FL-1 to FL-10, with no existing test changed; its notes in research_notes/Frontier labs and data use/. It folds in after entry 19 and changes no earlier owner position. The owner decided its five questions with the recommended options (CO-115): TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names the setting that stops its training, and `ur install <binary>`'s line and the labs' texts are built before the merge, so the Team launch's frontier-labs follow-up can name who reads first (mmm/outbound/PLAN.md Q-OB-55) | decided; blocks the current build: two pieces built before the merge |
 | 21 | [Where TEE work runs: verified sellers compete, and the device shows who holds the machine](#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | CO-113, CO-116 | 2026-12-11 | DESIGN-COMPUTE.md: two new subsections, §4.3.1 and §6.6.1, and 72 edits across the front matter, §2, §4 to §7, §11, §16, §18, §19, §29 and Appendices A to C and F to I, and 2 to Appendix K, K-137 and K-138 among them; DESIGN-UI.md: 9 edits, T62 among them; INTEGRATION.md section 10: TEE-1 to TEE-14; its notes in research_notes/TEE placement and trust/ and its report in design/reports/TEE placement and trust.md. It folds in after entry 20 and changes two earlier owner positions, each by the owner's answer (CO-18 and Q-INFER-6 by Q-TEE-2, Q-TEEP-13 by Q-TEE-13). The owner decided its thirteen questions one at a time (CO-116), nine with the recommended option, the claim among them, "Verified sellers compete for your work, so you can pay the lowest verified price"; four otherwise: the asks to TEE sellers wait until after launch, enclaves and partner weights may run on any attested TEE with the risk disclosed, and all of it is built in the second pass | decided; blocks the current build: D-TEE-8's instance pin built before the merge (entry 25, CO-137) |
 | 22 | [Harness2's learnings: improvement loops that checks admit, in sidecar's own Harness](#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | CO-114, CO-117 | 2026-12-11 | DESIGN-COMPUTE.md: a new §31.14.1, and 96 edits across the front matter, §2.4, §3.2, §7, §8, §11, §15, §18, §19, §24, §29, §31, §41.19, §42.10, §42.19 and Appendices A to C and E to I, and none to Appendix K; DESIGN.md: 2 edits, §4.4's layering and §4.5's compute row, recording that the Harness stays in the root package; DESIGN-UI.md: 6 edits, to T14, T51, T53 and the words; INTEGRATION.md section 10: HIMP-1 to HIMP-14, HIMP-12 gating version 0, with no existing test changed; its notes in research_notes/Harness2 and the PiG fork/ and its report in design/reports/Harness2 and the PiG fork.md. It folds in after entry 21 and changes three earlier owner positions: CO-1's PiG in enclaves with Q-HARN-4, and QD-1255's PiG pin, by the owner's answer to Q-HIMP-7, and the rule that design changes land after the current design, for its one piece built before the merge, by the answer to Q-HIMP-20; Q-HARN-1, asked again, is kept. The owner decided its ten questions (CO-117): the learnings built in sidecar's own Harness, with no fork of PiG; Harness2's loop as the bench's proposer, within the existing cap; drafts in the eval suite, each waiting for the person's tap; Harness2's ideas, not its code; refined runs as a metered opt-in per program; no PiG in enclaves, which left the eighth moot; the Harness kept in the root package, since the dependency rules allow a package of its own only with new seams; and PiG dropped from the current build now, before M14, with DROP-PIG-HANDOFF.md and DROP-PIG-E2E-HANDOFF.md for its developers | decided; blocks the current build: PiG dropped before the merge |
-| 23 | [Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved](#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118) | CO-118 to CO-128, CO-129, CO-130, CO-131, CO-138, CO-139 | 2026-12-15, amended 2026-12-16 | DESIGN-COMPUTE.md: a new §48, and 54 edits across the front matter, §9, §11, §14, §15 and Appendices A to D, F, H and I, Appendix D's six amendments carrying DESIGN.md's storage, Team billing, custom domains and storage's transfer, and none to Appendix K; DESIGN-UI.md: 13 edits, UI-54 to UI-60, UI-62 to UI-74, T63 to T68, B21, ST3, the products page, its stack and Q-UI-19 among them, mocked in design/mocks/ui-products-compute.html and ui-products-stack.html, combined in ui-products-final.html; one price list, §48.12; INTEGRATION.md section 10: TIER-1 to TIER-29, which gate version 0, with PAY-1 and PAY-3 changed now. Built before the merge with M9, M12a, M13a and M14, it folds in after entry 22 and changes seventeen earlier owner positions, each by the owner's own words or answers, among them Pro's hosted storage, custom domains Team only, and the rule that design changes land after the current design. The owner set the plans, their prices and what each includes (CO-118 to CO-128), answered its twenty-seven questions one at a time (CO-124, CO-129), twenty with the recommended option, and otherwise kept Mini at 5 credits, deleted unpaid hosted storage after 30 days, put storage's transfer on the transfer balance, wrote the encryption line, put credits for enclaves and models and local and self-hosted on every plan, and kept "Local islands"; and put custom domains (CO-130) and the TLS edge, mail, IP routing and connected harnesses (CO-131) on every plan. Amended 2026-12-16: the owner asked that hosted storage reserve its retention ahead (CO-138), 48.11's retention reserve, 30 days of held bytes in `compute_reserve`, with TIER-23 to TIER-29, and answered its nine questions, all as recommended (CO-139), so hosted copies after a fall stay charged and reserved; and changed the stack (UI-69, UI-74) and the encryption line (UI-70); refreshed the price list from Chutes' TEE catalog with input blended at each model's expected cache use (UI-72, UI-73); and added a two-row comparison with the frontier labs (UI-71) | decided; blocks the current build: built before the merge; amended 2026-12-16, decided: storage's retention reserve (CO-138, CO-139), the refreshed price list, blended input and the frontier comparison (UI-71 to UI-74); one billing question open (Q-TIER-37) |
+| 23 | [Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved](#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118) | CO-118 to CO-128, CO-129, CO-130, CO-131, CO-138 to CO-140 | 2026-12-15, amended 2026-12-16 | DESIGN-COMPUTE.md: a new §48, and 54 edits across the front matter, §9, §11, §14, §15 and Appendices A to D, F, H and I, Appendix D's six amendments carrying DESIGN.md's storage, Team billing, custom domains and storage's transfer, and none to Appendix K; DESIGN-UI.md: 13 edits, UI-54 to UI-60, UI-62 to UI-85, T63 to T68, B21, ST3, the products page, its stack and Q-UI-19 among them, mocked in design/mocks/ui-products-compute.html and ui-products-stack.html, combined in ui-products-final.html; one price list, §48.12; INTEGRATION.md section 10: TIER-1 to TIER-29, which gate version 0, with PAY-1 and PAY-3 changed now. Built before the merge with M9, M12a, M13a and M14, it folds in after entry 22 and changes eighteen earlier owner positions, each by the owner's own words or answers, among them Pro's hosted storage, custom domains Team only, and the rule that design changes land after the current design. The owner set the plans, their prices and what each includes (CO-118 to CO-128), answered its twenty-seven questions one at a time (CO-124, CO-129), twenty with the recommended option, and otherwise kept Mini at 5 credits, deleted unpaid hosted storage after 30 days, put storage's transfer on the transfer balance, wrote the encryption line, put credits for enclaves and models and local and self-hosted on every plan, and kept "Local islands"; and put custom domains (CO-130) and the TLS edge, mail, IP routing and connected harnesses (CO-131) on every plan. Amended 2026-12-16: the owner asked that hosted storage reserve its retention ahead (CO-138), 48.11's retention reserve, 30 days of held bytes in `compute_reserve`, with TIER-23 to TIER-29, and answered its nine questions, all as recommended (CO-139), so hosted copies after a fall stay charged and reserved; and changed the stack (UI-69, UI-74) and the encryption line (UI-70); refreshed the price list from Chutes' TEE catalog with input blended at each model's expected cache use and each model's context (UI-72, UI-73, UI-75); and added a two-row comparison with the frontier labs, its "Good for" cost-center lines and per-token multiples, the local model first (UI-71, UI-76, UI-79, UI-81, UI-82); and put the person's own local model first in the list, its context a range by device, named Gemma 4 (UI-77, UI-78, UI-80); and made credits expire a year after the last credit added (CO-140) | decided; blocks the current build: built before the merge; amended 2026-12-16, decided: storage's retention reserve (CO-138, CO-139), credit expiry (CO-140), the refreshed price list, blended input and the frontier comparison (UI-71 to UI-85); one billing question open (Q-TIER-37) |
 | 24 | [An independent reviewer at delivery, apart from the mentor](#24-an-independent-reviewer-at-delivery-apart-from-the-mentor-co-133) | CO-132, CO-133, CO-134 | 2026-12-15 | DESIGN-COMPUTE.md: a new §49, and 26 edits across the front matter, §6.3, §7.5, §16.3, §31.10, §31.11, §31's Q-AMP-4, §40.7, §42.13 and Appendices A to C, F, H and I, one of them a rule renaming §31.10's paired reviewer the mentor, and 1 to Appendix K, K-139; DESIGN-UI.md: 9 edits, UI-61, T18 and T69 to T71 among them, T28 becoming Add a mentor; INTEGRATION.md section 10: IREV-1 to IREV-12, with the tests that name §31.10's reviewer renamed at the fold. It folds in after entry 23 and changes two earlier owner positions, by the owner's answers: the word "reviewer" for the paired model (UI-29, UI-31), and Q-AMP-4's "The person names it" for the independent reviewer. The owner decided the reviewer: optional, at delivery only, on programs and unattended runs, another family by default (CO-133); then answered its fourteen questions (CO-134), thirteen as recommended, the names (Q-IREV-9) and the second pass (Q-IREV-14) among them, and Q-IREV-7 otherwise: on by default for every program and every unattended run | decided |
 | 25 | [The prompt cache: maximized to minimize cost](#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136) | CO-135, CO-136, CO-137 | 2026-12-15 | DESIGN-COMPUTE.md: a new §50, and 34 edits across the front matter, §4's D-TEE-8, §6.3, §6.4, §6.6, §6.6.1, §7.4, §8.3, §9.4, §9.6, §15.1, §31.6, §31.11, §48.12 and Appendices A to C, F, H and I, and 1 to Appendix K, K-140; DESIGN-UI.md: 4 edits, T7, T49 and the products page's cached line among them; INTEGRATION.md section 10: CACHE-1 to CACHE-25, and entry 21's TEE-1 changed. Its core is built before the merge, the TEE pin, the meter and its 95% and 80% alarms, the prefix contract with its release test and summary fork, affinity and the markers, on M11, M12a, M12b and M13b; the fan-out, program heads, pauses and pings in the second pass. It folds in after entry 24 and changes one earlier owner position by the owner's answer: D-TEE-8's pin, in the second pass by CO-116, is built before the merge. The owner asked that the prompt cache be maximized to minimize cost (CO-135, CO-136) and answered all eighteen questions with the recommended option (CO-137), three as the research revised them, keeping the salt first; the research is design/reports/Harness prompt cache utilization.md | decided; blocks the current build: core built before the merge |
-| 26 | [Devices, mail, support and model calls after the December decisions](#26-devices-mail-support-and-model-calls-after-the-december-decisions) | CO-140 and the 39 decisions listed below | 2026-11-27 to 2026-12-14 | Enrollment, inboxes, spam reports, support, plan logins and routing, the chain stop, provider checks and the Harness's mode record. Adds DEC-1 through DEC-16 and changes MODEL-7 after entry 25. | decided |
+| 26 | [Devices, mail, support and model calls after the December decisions](#26-devices-mail-support-and-model-calls-after-the-december-decisions) | CO-143 and the 39 decisions listed below | 2026-11-27 to 2026-12-14 | Enrollment, inboxes, spam reports, support, plan logins and routing, the chain stop, provider checks and the Harness's mode record. Adds DEC-1 through DEC-16 and changes MODEL-7 after entry 25. | decided |
 | 27 | [Peer identity, TLS sign-in and sharing programs](#27-peer-identity-tls-sign-in-and-sharing-programs) | CO-50, CO-51 and decisions below | 2026-11-30 to 2026-12-14 | Peer checks, network data, visitor access and billing, programs and listener commands. Adds MERGE-1 through MERGE-17 after entry 26. | decided |
-| 28 | [First-release choices for compute, mail and support](#28-first-release-choices-for-compute-mail-and-support) | CO-141 and the decisions below | 2026-12-02 | Connected services, model access, enclaves, approvals, payments and the support conversation. Adds SCOPE-1 through SCOPE-15 after entry 27. | draft, cache-salt assertions and entry 10's Chutes spend job need review |
+| 28 | [First-release choices for compute, mail and support](#28-first-release-choices-for-compute-mail-and-support) | CO-144 and the decisions below | 2026-12-02 | Connected services, model access, enclaves, approvals, payments and the support conversation. Adds SCOPE-1 through SCOPE-15 after entry 27. | draft, cache-salt assertions and entry 10's Chutes spend job need review |
 | 29 | [Running work in attached harnesses and managing integrations](#29-running-work-in-attached-harnesses-and-managing-integrations) | CO-52 and the decisions below | 2026-11-30 to 2026-12-14 | Harness installation, attached sessions, program review, calendar retries, connections and enclave setup. Adds ATTACH-1 through ATTACH-17 after entry 28. | draft, live conformance pending |
-| 30 | [Launch disclosures, team accounts and Android mail](#30-launch-disclosures-team-accounts-and-android-mail) | CO-142 and the decisions below | 2026-11-27 to 2026-12-14 | Launch scope, service notices, Team and personal accounts, Android, mail and search. Adds NOTICE-1 through NOTICE-14 and revises MERGE-6. | draft, service and SDK dependencies pending |
+| 30 | [Launch disclosures, team accounts and Android mail](#30-launch-disclosures-team-accounts-and-android-mail) | CO-145 and the decisions below | 2026-11-27 to 2026-12-14 | Launch scope, service notices, Team and personal accounts, Android, mail and search. Adds NOTICE-1 through NOTICE-14 and revises MERGE-6. | draft, service and SDK dependencies pending |
 
-Entries 26-30 were numbered 23-27 on sidecar before 2026-12-16 (unpublished); a reference dated before then to entry 23-27 or its sections from this run's code, tests, questions or ledger means the entry now numbered three higher. Their owner statements CO-118, CO-119 and CO-120 became CO-140, CO-141 and CO-142 the same day, since entries 23 to 25 use CO-118 to CO-139; their test IDs are unchanged. They were written without sight of entries 23 to 25: where they quote text that those entries also change, they quote it as entries 1 to 22 leave it.
+Entries 26-30 were numbered 23-27 on sidecar before 2026-12-16 (unpublished); a reference dated before then to entry 23-27 or its sections from this run's code, tests, questions or ledger means the entry now numbered three higher. Their owner statements were renumbered twice on 2026-12-16, their test IDs unchanged both times: in the morning CO-118, CO-119 and CO-120 became CO-140, CO-141 and CO-142, since entries 23 to 25 use CO-118 to CO-139; and at 13:35's amendment of entry 23, which defines CO-140 as credit expiry (D-TIER-39), CO-140, CO-141 and CO-142 became CO-143, CO-144 and CO-145, above every CO number the designer's text and the repo use. So CO-118 to CO-120 → CO-140 to CO-142 → CO-143 to CO-145, in order: entry 26's statement is CO-143, entry 28's CO-144 and entry 30's CO-145. A reference by this run dated 2026-12-16 before that amendment to CO-140, CO-141 or CO-142 means CO-143, CO-144 or CO-145; CO-140 is the designer's from then on, and this run uses neither CO-141 nor CO-142. They were written without sight of entries 23 to 25: where they quote text that those entries also change, they quote it as entries 1 to 22 leave it.
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -131,6929 +131,19 @@ Folded on 2026-12-16 (QD-1838) in commit b071855a0: DESIGN-COMPUTE.md §43, "Imp
 
 ## 16. Direct-call overruns: charged to the network, the person asked, and watched (CO-103, CO-104)
 
-### The owner's words
-
-On 2026-12-09 the owner asked to be prompted with the design's remaining open questions one at a time. Open question 3 of 5 was Q-BAL-16, which Appendix G.1 lists as the one decision there still open:
-
-> CO-103: Asked "Open question 3 of 5 (design, Q-BAL-16, direct-call overcharges): on the direct path, a device calls an inference provider itself. If the provider charges more than the call's budget reservation, for example because it served a costlier model than the device declared, who pays the rest? The recommended answer stands as the design until you decide.": "Charge past the budget". The option read: "URnetwork pays nothing extra, but budget caps break: an agent at $4.90 of its $5 budget could reserve $0.05 and be charged $2." The two options not chosen were "URnetwork absorbs it, capped (Recommended)", which read "Every budget cap holds, and a lying device is still charged in full wherever its budgets have room. URnetwork's exposure is at most $5 per network at once, and $10 in the 30 days before a second mismatch ends that network's direct calls. It is nothing where the provider enforces a signed bound.", and "No direct call without a bound", which read "Each direct call holds the costliest worst case, about $3 of every $5 agent budget, unless the provider enforces a signed bound. Safe, but it strands most of a small budget." (2026-12-09)
-
-> CO-104: "The provider running past the budget should alert the user if they want to keep using that provider, and also we need a server/grafana/inference to track the occurence of such overruns and to update server/monitor probe to detect and alert on such overruns" (2026-12-09, sent right after CO-103)
-
-> UI-52: CO-104's first clause, for the apps: "The provider running past the budget should alert the user if they want to keep using that provider" (2026-12-09)
-
-Open question 5 of 5, asked the same day, was whether to go through Appendix G.2's standing answers one at a time. The owner chose "Keep them standing (Recommended)", whose option read "They stay as recommended, and you can flag any one later." That reaffirms CO-44 and changes nothing, so it has no id. Open question 4 of 5, Q-REPO-6, is entry 17's.
-
-> CO-106: Answered entry 16's owner question (2026-12-09): Q-OVR-1, asked "Entry 16 (direct-call overruns), question 1 of 2. You chose "Charge past the budget", so an overrun is charged in full, the network's admins are asked whether to keep using that provider, and the inference dashboard and a monitor probe track overruns. The direct-call milestone (M12b) waited on this answer, and the current design still describes URnetwork absorbing overruns. When should your answer be built?": "In the second pass". The option read: "M12b first builds the absorption the current design describes, and the second pass replaces it. Until then URnetwork pays overruns, up to $5 per network at once." The option not chosen was "Before the merge, with M12b (Recommended)", which read "M12b's direct path is built once, to your answer. That adds about 0.75 to 1.25 engineer-months to M12b, less the absorption it replaces, and its 10 tests gate version 0."
-
-Drafted 2026-12-09 and decided the same day. CO-103 decides Q-BAL-16 against the recommended answer, and CO-104 adds the alert, the dashboard and the monitor signal. The owner then answered the entry's one owner question, when it is built, against its recommended answer too: in the second pass (CO-106, Q-OVR-1). Until then M12b builds what the current documents describe, URnetwork absorbing what passes a call's budget reservation, up to $5 a network at once, and the second pass replaces it. The other fourteen questions are the designer's, each with its answer.
-
-### Summary
-
-A direct call is now charged what its provider charges, in full. The call still takes its budget reservation, so parallel calls never spend the same room twice. But the reservation no longer caps the charge. A charge past it is an **overrun**: the network pays it, and every budget it passes goes over its cap. URnetwork absorbs nothing (CO-103).
-
-Two bounds stay. The exposure rule keeps a network at most $5 below its floor, as before, and the open shortfalls rule now means at most $5 can pass a network's budgets at once across its open direct calls. A budget that is passed refuses the next call until its period ends or a person raises it.
-
-Each overrun alerts the people who decide for the network: the Owners, Admins and Network admins, or in a personal network, the person. "SayGM charged past a budget" names what the provider served, what the call asked for, and how far the budget went over. Then it asks "Keep using SayGM?", with Keep using and Stop using (CO-104, UI-52). Stop using is a policy change. It takes that provider off the network's direct path, its models moving to the alternates the person named or stopping. The member whose call it was sees the alert too, saying the admins were asked. No agent answers it.
-
-With no answer, calls go on. A second overrun from the same provider within 30 days, still unanswered, pauses that provider for the network until someone answers. This replaces §9.11's rule that a second mismatch refuses all of a network's direct calls. URnetwork needs no refusal for its own sake now: a network charged below zero admits no call or search until a top-up repays it.
-
-For URnetwork's operators, the broker counts overruns by provider and model alone. A new dashboard, `server/grafana/dashboards/inference.json`, shows their count and amount over time, by provider and model, and a new signal in server/monitor, `inference-overruns`, raises WARN on any overrun and PAGE when one provider's overruns in an hour come from 3 or more networks or pass $50. No metric, panel or alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not.
-
-All of this comes with the second pass, as the owner decided (CO-106). Until then, M12b builds the absorption the current design describes.
-
-### When it lands
-
-In the second pass, on M12b's direct path, as the owner decided (CO-106): "In the second pass", against the recommended answer, building it before the merge. Until then M12b builds what the current documents describe, unchanged: a direct call's charge stops at its budget reservation, URnetwork absorbing the rest as an operator expense, up to $5 a network at once, with its bookkeeping and its page; a receipt naming another model is charged and flagged, and a second mismatch in 30 days refuses the network's direct calls (§9.7, §9.11, §14.7). There is no overrun question, pause, stop, counter, inference dashboard or overrun signal before the second pass. The second pass builds them and removes the absorption.
-
-Its tests gate the second pass, their milestone "second pass, on M12b", after entry 15's IMP tests in wave 8. MODEL-3 and PAY-4 keep their current words until the fold. Its fold into the documents keeps its place after entry 15, since its items quote the text entries 1 to 15 leave, and HANDOFF.md section 11 gains nothing: M12b builds to the current documents, as it says already.
-
-### To become DESIGN-COMPUTE.md §44
-
-Folded in, this is `## 44. Direct-call overruns: charged to the network, the person asked, and watched`, after §43 and before Appendix A, each `####` heading below becoming `###`. Entry 15, which adds §43, folds first.
-
-#### 44.1 Purpose and scope
-
-On 2026-12-09 the owner decided Q-BAL-16, who pays when a direct call's provider charges more than the call's budget reservation: "Charge past the budget", whose option read "URnetwork pays nothing extra, but budget caps break: an agent at $4.90 of its $5 budget could reserve $0.05 and be charged $2." (CO-103). Then: "The provider running past the budget should alert the user if they want to keep using that provider, and also we need a server/grafana/inference to track the occurence of such overruns and to update server/monitor probe to detect and alert on such overruns" (CO-104).
-
-So this section designs the charge past the budget (44.4); the alert, who sees it, its words and its choices (44.5); Stop using, and using a provider again (44.6); what happens with no answer, which replaces §9.11's second-mismatch rule (44.7); the CLI, the sdk and the apps (44.8); the metrics (44.9), the inference dashboard (44.10) and the monitor signal (44.11); and who sees what (44.12).
-
-It changes the direct path alone (§6.6). A TEE call and a search are never charged past their holds (§9.7), so neither can overrun. A plan's model and a harness model spend nothing of the balance (§30, §7.12), so no budget binds them. The balance's bounds, the floor and the exposure rule, keep their numbers.
-
-**What the model sees.** Nothing new. An agent whose call is refused because its provider is stopped or paused gets `model_refused` naming the rule, as for any provider the policy refuses (§6.6). It never sees the overrun question, and no tool answers it.
-
-#### 44.2 Requirements
-
-| Id | Requirement | Source |
-|---|---|---|
-| R-OVR-1 | A direct call is charged what its provider charges, past its budgets where it passes them, and URnetwork absorbs none of it | CO-103: "Charge past the budget", whose option read "URnetwork pays nothing extra, but budget caps break" |
-| R-OVR-2 | A provider that runs past a budget alerts the person, asking whether to keep using that provider | CO-104: "The provider running past the budget should alert the user if they want to keep using that provider"; UI-52 |
-| R-OVR-3 | Stopping takes that provider off the network's direct path, and nothing else | CO-104 |
-| R-OVR-4 | A dashboard in server/grafana tracks how often overruns occur and how much they come to, by provider and model and over time | CO-104: "we need a server/grafana/inference to track the occurence of such overruns" |
-| R-OVR-5 | A server/monitor signal detects overruns and alerts on them | CO-104: "to update server/monitor probe to detect and alert on such overruns" |
-| R-OVR-6 | No overrun metric, dashboard query or monitor alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not: each counts by provider and model | I-2, I-13; server/grafana.go's bounded labels; server/monitor/MONITOR.md, for which durable ids are "correlation material, not alert content" |
-| R-OVR-7 | A call still holds within its budgets, and what can pass a network's budgets at once is bounded | derived: CO-103's option names the break, and R2-10 the reservation that bounds it |
-| R-OVR-8 | A question no one answers never leaves a network open to repeated overruns from one provider | derived: §9.11's second-mismatch rule, which 44.7 replaces |
-
-#### 44.3 What exists (2026-12-09)
-
-**The current design.** A direct call holds its declared model's worst case against the balance and its budget reservation against each budget, under the exposure rule (§9.7). Its charge is never past the reservation: URnetwork absorbs the rest as `absorbed_nano_usd`, an operator expense `compute_reconcile` reports by provider and day, and the call's line shows "URnetwork covered $x". A receipt naming another model flags the network, and after review, or at a second mismatch in 30 days, its direct calls are refused (§9.11). §14.7 pages on absorbed charges above $50 in a day across networks. Where a provider enforces a bound the broker signs, the reservation is the declared model's worst case and nothing passes it (§6.6); G-PROV-saygm requires such a bound and G-PROV-engy asks for one (§4.7). So an overrun comes only from a provider without that bound, by its own substitution or a member's modified client.
-
-**The server.** No compute or inference metric, dashboard or monitor signal exists in server yet: the compute service is M12a's (§14.2). Its conventions, read at server's main on 2026-12-09, which 44.9 to 44.11 follow:
-
-- **Dashboards.** One JSON file each in `server/grafana/dashboards/`, loaded by uid into the `urnetwork` folder (`grafana/grafana.go`): uid `urnetwork-<slug>`, title `urnetwork / <name>`, tags with `urnetwork`, schemaVersion 39, Prometheus through the fixed datasource uid `warp-mimir`, an `env` variable from the dashboard's own metric, and a description on each panel. Counters are read with `increase(…[1h])` or `rate(…[$__rate_interval])` under `sum by` of finite labels, and those whose series appear only at their first count as `sum by (l) ((increase(m[1h]) and m offset 1h) or m)`. A panel that mirrors a signal draws its WARN in orange and its PAGE in red, and its description cites the signal's section of SIGNALS.md.
-- **Dashboard tests.** A `<feature>_dashboard_test.go` checks each panel's exact expression, legend, type, unit and description words, and that no expression names an id (`stripe_purchase_holds_dashboard_test.go`). `grafana_test.go` checks every dashboard's shape, and its `TestInternalDashboardsCoverEveryApplicationMetric` that every `urnetwork_*` metric registered in server's code appears in a non-public dashboard, so a metric and its panel land in one change. Some tests evaluate a panel's expression with the pinned promtool 3.5.0.
-- **Metrics.** Each process pushes its registry every 15 seconds, so a family must stay bounded, with no label value per client, network or extender (`server/grafana.go`). `job`, `env`, `service`, `block`, `host` and `instance` are reserved label names.
-- **Alerts.** `grafana/alert_routing.go` only reconciles contact points and the policy tree, whose root receiver is the `urnetwork-default` Slack channel; Grafana's alert rules live in the warp repository. The monitor's Slack notifier posts to the same webhook.
-- **The monitor.** `server/monitor/registry.go`'s `NewSignals()` lists every signal. A signal is `signal_<key>.go` with its test, cited from a `### <n>` section of SIGNALS.md, which states its `Probe:` line and each class verbatim. A probe has an id, a tier, WARN or PAGE, a cadence, and a check that returns findings with a stable target. Its sources include read-only PostgreSQL, with SQL tagged `/* monitor-signal-<n>-<key> */`, and Mimir. MONITOR.md prefers the source of truth to a process's own counters, and keeps durable ids out of alerts: probes reduce rows to counts inside SQL, and tests plant ids and check that no alert carries them (`requireAlertOmits`).
-- **Privacy.** No log line carries a client's details (`log_client_details_test.go`), dashboard tests list forbidden id words, and no metric labels a network. Nothing in server's metrics or alerts uses a keyed hash of a network or account id, and this design adds none.
-
-#### 44.4 Charging past the budget
-
-The rule (D-OVR-1, D-OVR-2):
-
-- **At admission, nothing changes.** The balance holds the declared model's worst case (CO-42). Each applicable budget takes the call's budget reservation: its provider's costliest worst case, or the smallest room left among those budgets where that is less but covers the declared model's worst case; otherwise the call is refused `budget` (§9.7). The exposure rule stays: the network's open direct calls, each at its provider's costliest worst case, may leave it at most $5 below its floor, and their shortfalls may not pass $5.
-- **At settlement, the charge is the provider's.** The broker charges the catalog prices of the model the provider reports, or outside the catalog the provider's own charge times the markup, in full (§6.6). The part past the reservation is the call's **overrun**, booked as `overrun_nano_usd` on its charge row, in place of `absorbed_nano_usd`. The row also keeps `declared_id`, the model the call declared, where its receipt named another. The whole charge counts against the balance and against every applicable budget.
-- **A budget passed.** Its counter stands past its cap, and it refuses the next call that needs it, `budget`, naming the budget and its period, until the period ends or a person raises it (§7.4's choice, kind 21). A raise sets a new cap: a $5 daily budget passed by $1.95 and raised to $10 has $3.05 left. Nothing is forgiven, and the next period starts at zero, as every period does.
-- **The balance.** A charge may take the balance below zero, at most $5 below its floor under the exposure rule. Below zero the network admits no call or search (§9.7), so it owes the amount until a top-up repays it, as it owes the floor. URnetwork's risk is the unpaid floor of a network that never pays again, as today, and at most that $5 more.
-- **What counts.** An overrun is a charge past the call's budget reservation (D-OVR-3). A receipt naming another model than the one declared, charged within the reservation, is a mismatch only: charged, shown on its call and counted by provider and model (44.9), and no question is asked. An alias the provider maps to the declared model is neither (§6.6).
-- **Where it can't happen.** A provider that enforces a bound the broker signs reserves the bound, so its calls never overrun (§6.6), and TEE calls and searches never pass their holds.
-
-So a network's open direct calls can pass its budgets by at most $5 at once. An agent at $4.90 of its $5 daily budget that reserves $0.05 can be charged up to its provider's costliest worst case, about $3 at launch prices (§9.7), and then its next call stops at the passed budget. The reservation stays because it keeps parallel calls from spending the same room twice: a budget can break only at its last call, never at every call in flight.
-
-**On the call.** The call's `usage` event (§7.6) and its line in `ur compute charges` show the charge and the overrun in place of "URnetwork covered $x": "SayGM charged $2.00: $1.95 past build-helper's daily budget. It served deepseek-r2, not deepseek-v4.1-flash." The charge is spend, in the spend view and the statement like any other (§9.13). `compute_reconcile` reports each provider's overruns by day, with no network, in place of the absorbed expense (§14.5).
-
-#### 44.5 The alert: who sees it, its words, its choices
-
-**When.** At the settlement of a charge with an overrun, the broker opens the network's **overrun question** for that provider, or adds the overrun to the question already open. A network has at most one open question for each provider.
-
-**To whom.** The broker hints the `compute` push topic (§6.8), a content-free wake (DESIGN.md owner decision 88), to the devices of the member the charge counts to, its `member_id`, and of the network's Owners, Admins and Network admins, from the projection. On Community, which has no projection, it goes to every member device, as `compute_low` does (§9.9). Each device then reads `GET api/compute/overruns`, filtered as charges are (§9.10), and raises the SidecarEvent `compute_overrun` for an overrun it hasn't shown: a role that sees every charge sees each overrun with its agent, its budget and its amounts, and a member sees their own calls' overruns and the question's state.
-
-**Who answers** (D-OVR-4). A person who may write the network's compute policy, an Owner, Admin or Network admin (DESIGN §7.5), on an untagged device, by their own act in an app's UI or on /dev/tty (DESIGN §5.8); in a personal network, its person. No agent, tagged sidecar, enclave, MCP tool or process with a harness ancestor answers it, and none is shown it. The member whose call it was sees the alert and that the admins were asked; one who is also an admin answers it.
-
-**Its words.** Each device writes them from the overrun's fields (owner decision 88). For a person who answers:
-
-- The notification: "SayGM charged past a budget", then "$2.00 for a call build-helper's budget had $0.05 left for. Keep using SayGM?"
-- The card, on the compute balance screen (DESIGN-UI.md T7) and in Needs you: "SayGM charged past a budget"; "It served deepseek-r2, not deepseek-v4.1-flash, and charged $2.00. build-helper's daily budget is $1.95 over."; then "Keep using SayGM?" with **Keep using** and **Stop using**, and under them "Stop using moves your network's calls off SayGM. Its models go to the other providers you set, or stop."
-
-For a member who doesn't answer, the notification reads "SayGM charged past your budget", then "$2.00 for a call build-helper's budget had $0.05 left for. Your network's admins were asked whether to keep using SayGM." In a personal network the card says "your budget".
-
-**Its choices** (D-OVR-5). **Keep using** closes the question, and calls go on as before; the answer stands until someone changes it in Model providers (DESIGN-UI.md T60) or with `ur compute providers` (44.8). **Stop using** takes the provider off the network's direct path (44.6). Neither refunds the charge, which the network owes as charged (CO-103); a person who thinks a charge wrong disputes it as any charge (§6.7, §10.7).
-
-**After Keep using** (D-OVR-7). A later overrun from a provider the network kept notifies again, at most once a day for each provider: "SayGM charged past a budget again", with Stop using as its one action. It asks nothing, and T7's line for the provider counts the overruns since the answer.
-
-**Until someone answers**, the question stays in Needs you, on T7 and in `ur status` on the devices of those who may answer, and 44.7 says what happens to calls meanwhile. A mismatch within a reservation asks nothing (44.4).
-
-#### 44.6 Stop using, and using a provider again
-
-**A policy change** (D-OVR-5). Stop using signs the network's compute block on the answering person's device, with the provider's slug added to a new key, `direct_stopped` (§16.4), as `ur disclosures ack --network` saves a statement into the block (§15.1). The broker's projection takes it, so the broker refuses that provider's direct calls, `model_refused` with the rule `provider_stopped`, and each device's router refuses them before asking. It names the provider, never one model: that provider is what CO-104 asks about.
-
-**The direct path only.** A provider that also has a TEE route keeps it, since a TEE call can't overrun (§9.7). No catalog provider serves both at launch (§4.4).
-
-**Where the calls go.** The router sends a stopped provider's model to the alternates the person named for it (§16.4's `alternates`, §34.9), each passing the floor and the provider list. With none, the picker shows the model greyed, "Your network stopped using SayGM" (DESIGN-UI.md T4), and a run on it gets `model_refused`, the Harness offering another model (§7.4). A call already authorized settles as any call does; the stop applies from the next authorization.
-
-**Using it again.** The same roles remove the provider from `direct_stopped`, in Model providers (T60) or with `ur compute providers resume <provider>`. Its next overrun asks again.
-
-**On Community.** The stop binds on the network's devices, each from its store's signed policy, as the block's floors and providers do there (D-CACL-9). The broker holds no projection there and can't refuse for it, so the devices' refusal is the bound; the pause (44.7) is the broker's and binds there too.
-
-#### 44.7 With no answer: the pause, in place of §9.11's second mismatch
-
-With no answer, calls go on, each charged in full, and the question stays open.
-
-**The pause** (D-OVR-6). A second overrun from the same provider within 30 days of the question's first, while it is still unanswered, pauses that provider's direct calls for the network: the broker refuses them, `model_refused` with the rule `provider_paused`, and the router sends them to alternates as for a stop. The wake goes out again, and the card reads "SayGM is paused for your network", then "It charged past a budget again before anyone answered. Keep using SayGM?", with the same two choices. An answer lifts the pause at once: Keep using resumes the provider, and Stop using makes the pause a stop. A pause has no deadline, so it holds until someone answers (K-129).
-
-**Why the second.** The first overrun may be one member's modified client (44.16), and pausing at once would cut a network off for the price of one call while its admins are away. A second within 30 days, unanswered, is a pattern no one has accepted. Every overrun is already the network's to pay, so the pause guards the network's budgets, not URnetwork.
-
-**In place of §9.11's rule** (Q-OVR-7). That rule refused all of a network's direct calls after URnetwork's review, or at a second mismatch in 30 days. Its reason was URnetwork's exposure, at most $10 absorbed in those 30 days. CO-103 removed that exposure: the network pays, and a network charged below zero admits no call or search until a top-up repays it (44.4). So the refusal no longer protects URnetwork, and refusing every provider for one provider's substitution would punish the network for the provider's fault. The rule survives only as this backstop: narrowed to the provider that overran, armed only while no one has answered, lifted by an answer, never set by URnetwork's review, and never touching enclaves, TEE calls or other providers. A provider that substitutes across networks is the operators' to act on, for everyone: the signal raises it (44.11), and §4.7's review and §6.6's catalog removal act on it.
-
-**Where it lives.** The question is a row of `compute_overrun_question`: the network, the provider, its first and latest overrun's times, their count and sum, and its answer, `keep` or `stop`, with the answering sidecar's opaque id and time, or none. `compute_settle` writes it in the transaction that books the charge, and sets the pause when its count reaches two within 30 days with no answer; the network's projection, `{cmp_<network_id>}`, holds its paused providers, rebuilt from Postgres with the rest (§9.7), so a pause outlives a lost cache. On Community the broker can't check who answers, having no projection, so it takes an answer from any untagged device of the network, whose app asks only a person its copy of the policy lets write the block.
-
-#### 44.8 The CLI, the sdk and the apps
-
-| Command | What it does |
-|---|---|
-| `ur compute providers [--json]` | the network's direct providers, each `in use`, `kept`, `paused` or `stopped`, with who answered and when, and its overruns in the last 30 days, their count and sum; an open question first |
-| `ur compute providers keep <provider>`, `stop <provider>`, `resume <provider>` | answers the question, stops the provider, or uses it again; on an Owner's, Admin's or Network admin's device, printing what it will do and reading the answer on /dev/tty, refused without a terminal or with a harness process among its ancestors (DESIGN §5.8), as `ur disclosures ack --network` is |
-| `ur compute charges` | an overrun's line names the provider, the charge, how far past which budget, and the models served and declared |
-| `ur status` | "SayGM charged past a budget: `ur compute providers`", on the devices of those who may answer, while a question is open |
-
-- **The sdk.** `Compute()` gains `Providers() json`, `Overruns(json) json`, filtered by role as `Charges` is, and `AnswerOverrun(provider, answer) error`, `answer` one of `keep`, `stop` and `resume`, an app's UI act, which signs the policy change for `stop` and `resume` (§15.3).
-- **The apps.** The card on T7 and in Needs you, the notifications, Model providers (T60), and T4's greyed rows (DESIGN-UI.md).
-- **MCP and the bot.** Nothing new. `compute_balance` shows a run's cost as before, and no agent reads or answers a question.
-
-#### 44.9 Metrics
-
-Five counters, under the namespace `urnetwork` and the subsystem `compute`, labelled by provider and model alone (D-OVR-8):
-
-| Metric | Labels | Counts |
-|---|---|---|
-| `urnetwork_compute_direct_settled_total` | `provider`, `model` | direct calls settled with a charge |
-| `urnetwork_compute_direct_mismatches_total` | `provider`, `model` | those whose receipt named another model than the one declared, an alias aside |
-| `urnetwork_compute_direct_overruns_total` | `provider`, `model` | those charged past their budget reservation |
-| `urnetwork_compute_direct_overrun_nano_usd_total` | `provider`, `model` | the amounts past the reservations, in nano-USD |
-| `urnetwork_compute_direct_overrun_answers_total` | `provider`, `answer` | the overrun questions' answers, `keep`, `stop` and `resume`, and `pause`, a pause the broker set |
-
-- **Bounded labels.** `provider` is one of the catalog's provider slugs; `model` is the served model's catalog id, or `other` for any id outside the catalog, so its values are the catalog's and never a provider's free text; `answer` takes one of four values. No network, member, sidecar, agent, account, request or charge id labels any of them, hashed or not (IC-40).
-- **Registered where the inventory reads them.** The engine counts through `Env.Metrics()` (DESIGN §4.5), and server's implementation registers the five with literal `prometheus.CounterOpts`, where server's metric inventory finds them, so `TestInternalDashboardsCoverEveryApplicationMetric` holds the inference dashboard to them (44.10).
-- **In §14.7.** They replace §14.7's "direct-call charges absorbed, by provider"; its calls, latency and outcome by provider and model stay.
-
-#### 44.10 The inference dashboard
-
-**The file** (D-OVR-9). `server/grafana/dashboards/inference.json`: uid `urnetwork-inference`, title `urnetwork / inference`, tags `urnetwork`, `compute` and `inference`, never `public`, since its metrics are internal; schemaVersion 39, refresh `1m`, timezone `utc`, the Prometheus datasource `warp-mimir`, and one variable, `env`, from `label_values(urnetwork_compute_direct_settled_total, env)`. Overruns are its first panels, and the compute service's other panels (§14.7) join it as they are built.
-
-**The expressions.** Every selector is `{env="$env",service="compute",instance!=""}`. An overrun's series appears at its first count, so each counter is read in the first-count form; panel 4's, in full:
-
-```text
-sum by (provider) ((increase(urnetwork_compute_direct_overruns_total{env="$env",service="compute",instance!=""}[1h])
-  and urnetwork_compute_direct_overruns_total{env="$env",service="compute",instance!=""} offset 1h)
-  or urnetwork_compute_direct_overruns_total{env="$env",service="compute",instance!=""})
-```
-
-The table writes `F(m)` for that form of counter `m`, without the `sum`, and `…` for the families' common prefix, `urnetwork_compute_direct_`:
-
-| Id | Panel | Type | Expression | Unit |
-|---|---|---|---|---|
-| 1 | Overruns, last hour | stat | `sum(F(…overruns_total))` | short |
-| 2 | Past the budgets, last hour | stat | `sum(F(…overrun_nano_usd_total)) / 1e9` | currencyUSD |
-| 3 | Share of direct calls that overran, last hour | stat | `sum(F(…overruns_total)) / sum(F(…settled_total))` | percentunit |
-| 4 | Overruns per hour, by provider | timeseries | `sum by (provider) (F(…overruns_total))` | short |
-| 5 | Past the budgets per hour, by provider | timeseries | `sum by (provider) (F(…overrun_nano_usd_total)) / 1e9` | currencyUSD |
-| 6 | Overruns per hour, by provider and model | timeseries | `sum by (provider, model) (F(…overruns_total))` | short |
-| 7 | Past the budgets per hour, by provider and model | timeseries | `sum by (provider, model) (F(…overrun_nano_usd_total)) / 1e9` | currencyUSD |
-| 8 | Mismatches per hour, by provider | timeseries | `sum by (provider) (F(…mismatches_total))` | short |
-| 9 | Answers and pauses per hour, by provider | timeseries | `sum by (provider, answer) (F(…overrun_answers_total))` | short |
-
-- **Layout.** Four rows: Overruns, with panels 1 to 3 as stats across the top; By provider, 4 and 5; By model, 6 and 7; Mismatches and answers, 8 and 9. Stats are instant queries, and legends read `{{provider}}`, `{{provider}} {{model}}` and `{{provider}} {{answer}}`.
-- **The signal's lines.** Panel 4 draws an orange line at 1, the signal's WARN, and panel 5 a red line at 50, its PAGE in dollars. Their descriptions cite SIGNALS.md §2.33 and say that the PAGE's other rule, overruns from 3 or more networks in an hour, is the signal's alone, since no metric names a network (44.11).
-- **Descriptions.** Each panel says what it counts in 44.9's words, and none names an id.
-- **Its test.** `server/grafana/inference_dashboard_test.go` checks that the dashboard isn't public; each panel's exact expression, legend, type and unit; panels 4's and 5's descriptions naming the signal's section and thresholds; that every metric it reads is one of 44.9's five, and each of them is read; that no expression or description holds `network_id`, `client_id`, `user_id`, `account`, `sidecar`, `agent`, `member`, `request`, `charge_id`, `email` or `address`; and, with the pinned promtool 3.5.0, panel 4's expression on a fixture where one series born within the hour counts whole and an older one by its increase. The dashboard passes `grafana_test.go`'s checks of every dashboard.
-- **No new rule or route.** Warp gains no Grafana rule and `grafana/alert_routing.go` doesn't change: the signal alerts (44.11), and the policy tree sends every alert without a child route to `urnetwork-default`.
-
-#### 44.11 The monitor signal
-
-**SIGNALS.md §2.33** (D-OVR-10), "Direct-call inference overruns", in the pg family after §2.32, its last on 2026-12-09, or at the next free number if another lands first. Its probe is `inference-overruns`, id `pg/inference-overruns`, every 5 minutes.
-
-**Its source.** Read-only PostgreSQL: the charge rows settled in the last hour, counted by provider and model and again by provider alone, in one query tagged `/* monitor-signal-2.33-inference-overruns */`:
-
-```sql
-SELECT provider, catalog_id, count(*), sum(overrun_nano_usd), count(DISTINCT network_id)
-FROM compute_charge
-WHERE kind = 1 AND overrun_nano_usd > 0 AND settle_time > now() - interval '1 hour'
-GROUP BY GROUPING SETS ((provider, catalog_id), (provider))
-```
-
-The probe names each provider by its slug, and a model outside the catalog as `other`. The networks are counted inside PostgreSQL, never named. It reads the charge rows rather than 44.9's counters because they are the money, booked once, which MONITOR.md prefers to a process's own counts; the counters serve the dashboard.
-
-**Its classes:**
-
-- `inference-overrun` (WARN): a provider charged at least one direct call past its budget reservation in the last hour. Its symptom: "SayGM charged 4 direct calls past their budget reservations in the last hour, $3.10 in all"; its evidence, each model's count and sum, and that networks were counted, not named. ACTION: compare what the provider served with what was declared (§6.6); where it substitutes, open §4.7's review and take the model or the provider out of the catalog. One network's overruns may be its own member's modified client, and its admins were asked (44.5).
-- `inference-overrun-surge` (PAGE): in the last hour one provider's overruns came from 3 or more networks, or passed $50. Its symptom: "SayGM charged past budgets in 5 networks in the last hour, $64.00 in all". ACTION: as above, now, since this is a provider-wide substitution, or a price or model change the broker hasn't read yet (§9.7).
-
-**Raising and clearing.** Each class raises on the first run that finds it, since an overrun is a booked fact rather than a reading that flaps, and clears after an hour with none from that provider. Each provider has its own alert, its target `inference/<provider>`. The signal is configured off until the compute schema's migration has run, as §2.22a's is, and a query that fails becomes the monitor's own visibility alert.
-
-**Why these thresholds.** Any overrun deserves a look, since an honest device declares the model it sends, and a provider with a signed bound never overruns (44.4). Three networks is the spread §6.7's dispute rule takes as more than one modified client, and $50 is §14.7's old page for a day across networks, now for one provider in an hour.
-
-**Routing.** The monitor's Slack notifier (`alert_slack.go`), to the `urnetwork-default` channel that Grafana's root receiver also posts to; a PAGE goes where SIGNALS.md's PAGE tier goes. `grafana/alert_routing.go` doesn't change.
-
-**Privacy.** Only provider and model names, counts and sums leave PostgreSQL. No network, member, sidecar, agent, account, request or charge id enters an alert, its target or its symptom.
-
-**Implementation.** `signal_inference_overruns.go` and `signal_inference_overruns_test.go`, `NewInferenceOverrunsSignal()` in `NewSignals()`, and both classes in `alertClassKinds` as incident classes. Synthetic tests cover the migration gate; each class with its severity and guidance; a provider whose overruns come from 2 networks and $49 (WARN) and from 3 networks (PAGE); malformed aggregates; and privacy, planted network, member and request ids that no alert carries (`requireAlertOmits`). §14.7's page for absorbed charges goes.
-
-#### 44.12 Who sees what
-
-| Who | Sees |
-|---|---|
-| The network's Owners, Billing admins, Admins, Network admins, IT admins and Auditors | each overrun: the call's agent, the budget it passed and by how much, the charge, and the models served and declared (§9.10); the question's state and answer |
-| A member | their own calls' overruns, and the question's state |
-| An agent | its run's cost, as before (§6.8); a refusal naming `provider_stopped` or `provider_paused` |
-| The broker | the charge row's overrun and declared model (compute-3); the question's row and the network's stopped providers (compute-6) |
-| URnetwork's operators | the dashboard's counts and sums by provider and model, and the signal's alerts: no network, member, sidecar, agent, account, request or charge id |
-| The provider | nothing new: it served and billed URnetwork's hotkey, never the network |
-
-Metadata rows compute-3 and compute-6 change to say so (§14.6). Nothing reaches a provider or an outside service that didn't before.
-
-#### 44.13 Alternatives considered
-
-| Alternative | Why not |
-|---|---|
-| URnetwork absorbs what passes the reservation, capped at $5 a network at once (Q-BAL-16's option b) | the owner chose otherwise (CO-103) |
-| No direct call without a provider's bound unless every budget has room for the costliest worst case (option c) | the owner chose otherwise (CO-103); it strands about $3 of every $5 agent budget |
-| Drop the reservation, checking budgets only at admission | every call in flight could pass a cap at once, not just a budget's last call |
-| Ask the member whose call it was, for their own calls | a stop no admin sees, and one member's choice for a policy only config writers set (§16.4) |
-| Pause a provider at its first overrun | one member's modified client, or one call, cuts the network off while its admins are away |
-| Keep §9.11's refusal of all a network's direct calls | it guarded an exposure CO-103 removed, and punishes the network for a provider's substitution |
-| Label metrics with a keyed hash of the network | an id in a metric (R-OVR-6), and an unbounded label |
-| A Grafana rule in warp on the counters, instead of a monitor signal | CO-104 asks for server/monitor; the counters can't count networks, and the charge rows are the source of truth |
-
-#### 44.14 Decisions proposed
-
-**D-OVR-1 (proposed).** A direct call is charged what its provider charges, in full: the catalog prices of the model it reports, or outside the catalog its own charge times the markup. The part past the call's budget reservation is booked as `overrun_nano_usd`, in place of `absorbed_nano_usd`, with `declared_id` where the receipt named another model, and the whole charge counts against the balance and every applicable budget (44.4). *Why:* CO-103; R-OVR-1.
-
-**D-OVR-2 (proposed).** The budget reservation, the exposure rule and the open shortfalls' $5 stay, so at most $5 passes a network's budgets at once across its open direct calls; a passed budget refuses the next call until its period ends or a person raises it, and nothing is forgiven (44.4). *Why:* R-OVR-7; R2-10's reservation keeps parallel calls from sharing room.
-
-**D-OVR-3 (proposed).** An overrun is a charge past the call's budget reservation; a receipt naming another model, charged within it, is a mismatch, shown and counted, that asks nothing (44.4). *Why:* CO-104's "running past the budget".
-
-**D-OVR-4 (proposed).** Each overrun opens or adds to the network's question for its provider and wakes, through the `compute` topic, the devices of the member it counts to and of the network's Owners, Admins and Network admins, every member device on Community, each raising `compute_overrun` and writing the words from `GET api/compute/overruns`, filtered as charges are; only a person who may write the network's compute policy answers, by their own act, and no agent sees it (44.5). *Why:* CO-104; UI-52; DESIGN §7.5; owner decision 88.
-
-**D-OVR-5 (proposed).** The choices are Keep using and Stop using. Stop using is a policy change adding the provider to the compute block's `direct_stopped`, which the broker and each device's router refuse, `provider_stopped`, the router taking the person's alternates; it stops the direct path alone, applies from the next authorization, and is undone by Use again; on Community it binds on the network's devices (44.6). *Why:* CO-104; R-OVR-3.
-
-**D-OVR-6 (proposed).** With no answer, calls go on, and a second overrun from the same provider within 30 days of the question's first pauses that provider's direct calls for the network, `provider_paused`, until someone answers; this replaces §9.11's refusal of all a network's direct calls after review or a second mismatch (44.7). *Why:* R-OVR-8; Q-OVR-7.
-
-**D-OVR-7 (proposed).** After Keep using, a later overrun from that provider notifies at most once a day, with Stop using as its one action, and asks nothing (44.5). *Why:* CO-104's alert, without asking a settled question again.
-
-**D-OVR-8 (proposed).** Five counters, `urnetwork_compute_direct_settled_total`, `_mismatches_total`, `_overruns_total`, `_overrun_nano_usd_total` and `_overrun_answers_total`, labelled by provider and model, or provider and answer, a model outside the catalog as `other`; counted through `Env.Metrics()` and registered in server with literal options (44.9). *Why:* R-OVR-4; R-OVR-6.
-
-**D-OVR-9 (proposed).** `server/grafana/dashboards/inference.json`, `urnetwork / inference`, with nine panels of overruns' count, amount and share, by provider and model and over time, mismatches, and answers and pauses, the signal's thresholds drawn on two; and `inference_dashboard_test.go` (44.10). *Why:* CO-104; R-OVR-4.
-
-**D-OVR-10 (proposed).** SIGNALS.md §2.33, probe `inference-overruns`, reading the last hour's charge rows in PostgreSQL every 5 minutes: `inference-overrun` (WARN) for any overrun, and `inference-overrun-surge` (PAGE) when one provider's come from 3 or more networks or pass $50; only provider and model names, counts and sums leave PostgreSQL (44.11). *Why:* CO-104; R-OVR-5; R-OVR-6.
-
-**D-OVR-11 (proposed).** `ur compute providers`, with `keep`, `stop` and `resume`, each the person's own act on /dev/tty; `Compute().Providers`, `Overruns` and `AnswerOverrun`; T7's card, Needs you, the notifications, Model providers (T60) and T4's greyed rows (44.8). *Why:* CO-104; UI-52.
-
-**D-OVR-12 (proposed).** Built in the second pass, on M12b's direct path; until then M12b builds the absorption the current design describes, which this entry replaces (44.17). *Why:* CO-106; Q-OVR-1.
-
-#### 44.15 Questions
-
-**Q-OVR-1 (owner).** When is this entry built? *Options:* (a) before the merge, with M12b's direct path, as entry 10 is; (b) in the second pass, URnetwork absorbing as today until then. *Answer:* (b), **decided by the owner 2026-12-09 (CO-106)**: "In the second pass", whose option read "M12b first builds the absorption the current design describes, and the second pass replaces it. Until then URnetwork pays overruns, up to $5 per network at once." The draft recommended (a), "Before the merge, with M12b (Recommended)". So M12b builds §9.7's absorption, its bookkeeping and its page, and §9.11's refusal at a second mismatch, as the current documents describe them, and this entry replaces them in the second pass (44.17). *Decider:* owner.
-
-**Q-OVR-2.** Does a direct call still take its budget reservation? *Options:* (a) yes; (b) no, budgets checked at admission alone. *Answer:* (a): it keeps parallel calls from spending the same room, so a budget breaks only at its last call. *Decider:* peer review.
-
-**Q-OVR-3.** Do the open shortfalls keep their $5 bound? *Options:* (a) yes; (b) no, the exposure rule alone. *Answer:* (a): it bounds what can pass a network's budgets at once; the exposure rule bounds only the balance. *Decider:* peer review.
-
-**Q-OVR-4.** What counts as an overrun? *Options:* (a) a charge past the call's budget reservation; (b) any charge past the declared model's worst case; (c) any mismatch. *Answer:* (a): what CO-104 names, "running past the budget"; a mismatch within the reservation passes no budget, and is shown on its call and counted. *Decider:* peer review.
-
-**Q-OVR-5.** Who is asked? *Options:* (a) whoever may write the network's compute policy, the member whose call it was told; (b) that member, for their own calls; (c) every member. *Answer:* (a): stopping a provider is a policy change, which only config writers make (§16.4); (b) gives one member a stop no admin sees, and (c) asks people who can't act. *Decider:* peer review.
-
-**Q-OVR-6.** What does Stop using stop? *Options:* (a) the provider on the network's direct path; (b) only the model it served in place of another; (c) the provider everywhere, its TEE route too. *Answer:* (a): CO-104 asks about "that provider"; (b) leaves it free to substitute another model, and (c) stops calls that can't overrun. *Decider:* peer review.
-
-**Q-OVR-7.** Does §9.11's second-mismatch refusal survive? *Options:* (a) as 44.7's pause, narrowed to the provider, armed only while unanswered and lifted by an answer; (b) as it is; (c) dropped. *Answer:* (a): (b) guarded URnetwork's exposure, which CO-103 removed, and refuses every provider for one provider's fault; (c) leaves a network whose admins are away open to one provider's repeated overruns. *Decider:* peer review.
-
-**Q-OVR-8.** With no answer, when does a provider pause? *Options:* (a) at a second overrun from it within 30 days; (b) never; (c) at the first. *Answer:* (a): (c) cuts a network off for one call, perhaps one modified client's, and (b) lets a provider pass its budgets without end. *Decider:* peer review.
-
-**Q-OVR-9.** After Keep using, does a later overrun alert? *Options:* (a) a notification at most once a day for each provider, with Stop using, asking nothing; (b) nothing; (c) the question again each time. *Answer:* (a): the person keeps seeing what they accepted, without a question they answered. *Decider:* peer review.
-
-**Q-OVR-10.** What labels the metrics? *Options:* (a) provider and model, the model a catalog id or `other`; (b) provider alone; (c) with a keyed hash of the network. *Answer:* (a): the tracking CO-104 asks for, by model too, with bounded labels; (b) hides which model a provider served, and (c) puts an id in a metric (R-OVR-6) with no bound. *Decider:* peer review.
-
-**Q-OVR-11.** Where does the signal read? *Options:* (a) the charge rows, in PostgreSQL; (b) the counters, in Mimir. *Answer:* (a): the rows are the money, booked once, which MONITOR.md prefers, and only they can count networks without naming them. *Decider:* peer review.
-
-**Q-OVR-12.** What are the signal's thresholds? *Options:* (a) WARN on any overrun in an hour, PAGE when one provider's come from 3 or more networks or pass $50; (b) PAGE alone, at those bounds. *Answer:* (a): any overrun is a provider or client doing what an honest one never does, and the operators should see it. *Decider:* peer review.
-
-**Q-OVR-13.** A dashboard of its own, or panels in another? *Options:* (a) `inference.json`; (b) a row in an existing dashboard. *Answer:* (a): CO-104 names server/grafana/inference, and no dashboard covers compute yet. *Decider:* peer review.
-
-**Q-OVR-14.** Where are the metrics registered? *Options:* (a) in server, through `Env.Metrics()`, with literal options; (b) in the sidecar repository's engine. *Answer:* (a): server's inventory test then holds the dashboard to them, and engines keep prometheus out (DESIGN §4.5). *Decider:* peer review.
-
-**Q-OVR-15.** Does a member see the model a provider served in place of the one declared? *Options:* (a) yes, on the call and in charges; (b) admins alone. *Answer:* (a): it is the member's own charge, and the receipt already shows it on the device (§6.6). *Decider:* peer review.
-
-#### 44.16 Risks
-
-| Risk | Likelihood | Impact | Mitigation |
-|---|---|---|---|
-| A budget passed by up to its provider's costliest worst case, about $3, as the owner accepted (CO-103) | medium | a person pays more than a budget they set | the reservation; at most $5 past a network's budgets at once; the alert; the pause; the passed budget refusing the next call |
-| A member's modified client causes overruns, and the admins stop an honest provider | low | a provider lost to the network for another's fault | the card names the models served and declared; an unmodified client checks each receipt itself (§6.6); the signal shows which providers overrun across networks; Use again |
-| A network whose admins never answer loses a provider after two overruns | medium | its calls to that provider stop | the pause says so on T7, in Needs you and in `ur status`; one tap lifts it; alternates carry its models |
-| A provider substitutes across many networks | low | many networks pay for models they didn't ask for | the signal's PAGE; §4.7's review; the catalog removal; each network's question |
-| A charge takes a network below its floor, and it never pays | low | URnetwork's unpaid floor, and at most $5 more | the exposure rule; no call admitted below zero (§9.7) |
-| People stop reading later overruns' notifications after Keep using | medium | overruns go unnoticed | one notification a day for each provider at most; T7's count since the answer |
-| On Community a stop binds only on the network's devices | medium | a modified client keeps calling a stopped provider | its own network pays; the broker's pause binds; as every Community policy (D-CACL-9) |
-| The model label grows with the catalog | low | more Mimir series | catalog ids and `other` only, a few dozen series; server's cardinality signal |
-| Until the second pass, URnetwork pays overruns (CO-106) | medium | URnetwork's money, up to $5 a network at once | the current design's bounds: the reservation, the exposure rule, the flag and §9.11's refusal at a second mismatch in 30 days, and §14.7's page on absorbed charges; this entry replaces them in the second pass |
-
-#### 44.17 Phasing
-
-In the second pass, on M12b's direct path, as the owner decided (CO-106). Until then M12b builds what the current design describes: a direct call's charge stops at its budget reservation, URnetwork absorbing the rest up to $5 a network at once, with its bookkeeping and §14.7's page, and §9.11's refusal at a second mismatch. The second pass then builds settlement in full, the question, the pause and the stop, the metrics, the dashboard and the signal together, and removes the absorption, its bookkeeping and its page. By inference it adds about 0.75 to 1.25 engineer-months, less the absorption it removes: settlement in full, the question's row, the pause and the stop, at the broker and the router, 0.25 to 0.5; the card, the notifications, Model providers and `ur compute providers` 0.25 to 0.4; the metrics, the dashboard and its test 0.1 to 0.15; the signal and its test 0.15 to 0.2.
-
-### Changes to the current text
-
-This entry adds one section, §44, and edits DESIGN-COMPUTE.md around it: the front matter, §2's threats, the invariants and §2.8's list of what servers learn; §6.6's direct path; the charge row, the operation row and a new table in §9.4, the direct path's settlement, the hold's reasons and budgets as caps in §9.7, what a network can owe in §9.9, who sees overruns in §9.10, the direct-call row of §9.11, and §9's registers; the routes, jobs, metadata rows and metrics of §14; the CLI and the sdk in §15; the compute block, `direct_stopped` and the budget rule in §16.4 and the enforcement points in §16.6; §17's abuse row; the tests in §18; the second pass in §19; and the registers. It doesn't change DESIGN.md: Appendix D gains two amendments for the design-records track to fold, the `compute` push topic's new hint and the compute block's `direct_stopped`. The dashboard, its test and the monitor signal are server's code, built with this entry in the second pass, on M12b; 44.10 and 44.11 design them. Until then M12b builds what §9.7 and §9.11 describe, as the owner decided (CO-106). Appendix K's row follows in its own section.
-
-Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 15 folded in, as entry 15's items leave it, and run in the document's order. Each quote occurs once in the document when its item applies. An item marked "entry N's text" quotes words that entry adds or changes, and changes them again or adds this entry's text after them, so the registers and tables keep the entries' order. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. Appendix H's new rows are those of "Changes to the owner's earlier positions", below.
-
-#### DESIGN-COMPUTE.md: front matter, §2 and §6
-
-1. **Item 2 of the list of additions.** Replace:
-
-```text
-directly, in US dollars (CO-82, §10.10).
-```
-
-with:
-
-```text
-directly, in US dollars (CO-82, §10.10). A direct call is charged what its provider charges, past a budget too; a provider that runs past a budget asks the network's admins whether to keep using it; and operators track overruns by provider and model, with no ids (CO-103, CO-104, §44).
-```
-
-2. **Owner statements, the lead-in** (entry 15's text). Replace:
-
-```text
-and for CO-98 to CO-102 2026-12-09, in the order given.
-```
-
-with:
-
-```text
-and for CO-98 to CO-104 and CO-106 2026-12-09, in the order given.
-```
-
-3. **Owner statements, the table** (entry 15's text). After the row that starts `| CO-102 | "i don't see why we have any responsibility`, add:
-
-```text
-| CO-103 | Asked "Open question 3 of 5 (design, Q-BAL-16, direct-call overcharges): on the direct path, a device calls an inference provider itself. If the provider charges more than the call's budget reservation, for example because it served a costlier model than the device declared, who pays the rest? The recommended answer stands as the design until you decide.": "Charge past the budget", whose option read "URnetwork pays nothing extra, but budget caps break: an agent at $4.90 of its $5 budget could reserve $0.05 and be charged $2." (2026-12-09) | Q-BAL-16; §44.4; §2, §2.4 (IC-6), §6.6, §9.4, §9.7, §9.9, §9.11, §14.5, §14.6, §16.4, §17, §18, §19; Appendices A to D and F to I |
-| CO-104 | "The provider running past the budget should alert the user if they want to keep using that provider, and also we need a server/grafana/inference to track the occurence of such overruns and to update server/monitor probe to detect and alert on such overruns" (2026-12-09, sent right after CO-103) | §44.5 to §44.12; §2.4 (IC-40), §2.8, §6.6, §9.10, §9.11, §14.3, §14.6, §14.7, §15.1, §15.3, §16.4, §16.6, §18, §19; DESIGN-UI.md T4, T7, T60, CN6; Appendices A to D, F, H, I and K |
-| CO-106 | Answered entry 16's owner question: Q-OVR-1, asked "When should your answer be built?": "In the second pass", whose option read "M12b first builds the absorption the current design describes, and the second pass replaces it. Until then URnetwork pays overruns, up to $5 per network at once." The option not chosen was "Before the merge, with M12b (Recommended)" (2026-12-09) | §44.17; §19.1, §19.4; Appendices A, B and G |
-```
-
-4. **How to read, Codes** (entry 15's text). Replace:
-
-```text
-IMP §43 (import and Featured skills).
-```
-
-with:
-
-```text
-IMP §43 (import and Featured skills), OVR §44 (direct-call overruns).
-```
-
-5. **How to read, the invariants** (entry 15's text). Replace:
-
-```text
-Compute invariants are IC-1 to IC-39 (§2.4).
-```
-
-with:
-
-```text
-Compute invariants are IC-1 to IC-40 (§2.4).
-```
-
-6. **How to read, the second pass: the sections added** (entry 15's text). Replace:
-
-```text
-entry 14 (CO-95, CO-96) adds §42, and entry 15 (CO-98 to CO-102) adds §43.
-```
-
-with:
-
-```text
-entry 14 (CO-95, CO-96) adds §42, entry 15 (CO-98 to CO-102) adds §43, and entry 16 (CO-103, CO-104) adds §44.
-```
-
-7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
-
-```text
-- [44. Direct-call overruns: charged to the network, the person asked, and watched](#44-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched)
-```
-
-8. **§2.4, IC-6.** Replace:
-
-```text
-and no subject is charged past a budget that caps it, a direct call's charge past its budget reservation being URnetwork's (§9.7).
-```
-
-with:
-
-```text
-and no subject is charged past a budget that caps it, but by a direct call's overrun, which its network pays in full, booked as one, at most $5 across a network's open direct calls (§9.7, §44.4).
-```
-
-9. **§2.4, the invariants** (entry 15's text). After the paragraph that starts `- **IC-39.** An import's messages reach only the person without an approval`, add:
-
-```text
-- **IC-40.** No direct-call overrun metric, dashboard query or monitor alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not: each counts by provider and model alone, and the monitor counts networks inside PostgreSQL without naming them (§44.9 to §44.11).
-```
-
-10. **§2's threats, the direct path.** Replace:
-
-```text
-| A member's modified client, or a provider's substitution, on the direct path | has a costlier model than the one declared served and billed, past the budgets that cap the caller | the declared model's worst case held against the balance and the budget reservation against each budget, the charge never past it (§9.7); the receipt's model checked, the network flagged, a second mismatch in 30 days refusing its direct calls (§6.6, §9.11) | up to $5 across a network's open direct calls, absorbed by URnetwork and shown on the call (Q-BAL-16) |
-```
-
-with:
-
-```text
-| A member's modified client, or a provider's substitution, on the direct path | has a costlier model than the one declared served and billed, past the budgets that cap the caller | the declared model's worst case held against the balance and the budget reservation against each budget, so parallel calls never share a budget's room (§9.7); the receipt's model checked and the charge shown on the call; the network's admins asked whether to keep using the provider, and a second unanswered overrun in 30 days pausing it (§44.5, §44.7); the operators' dashboard and signal, by provider and model (§44.10, §44.11) | up to $5 past a network's budgets across its open direct calls, charged to the network in full and shown on the call (CO-103) |
-```
-
-11. **§2.8, what servers learn** (entry 15's text). After the paragraph that starts `Import (§43) adds nothing to these lists.`, add:
-
-```text
-
-Direct-call overruns (§44) add two things the broker keeps: a direct call's declared model on its charge row where its receipt named another, and each provider's overrun question for the network, with its counts, sums and answer and the opaque id of the sidecar that answered (compute-3, compute-6). URnetwork's operators see overruns only as counts and sums by provider and model, with no network or other id (IC-40, §44.12).
-```
-
-12. **§6.6, the direct path's settlement.** Replace:
-
-```text
-   times the markup), never past the call's budget reservation (§9.7), and releases the hold; unknown a
-   minute after the nonce's window, it releases the hold at no charge; in progress, it keeps the hold and
-   asks again each minute; while the lookup fails, the hold stays pending, never charged (below); the
-   device checks the charge against the usage it saw (6.7)
-```
-
-with:
-
-```text
-   times the markup), in full, even past the call's budget reservation (§9.7, §44.4), and releases the
-   hold; unknown a minute after the nonce's window, it releases the hold at no charge; in progress, it
-   keeps the hold and asks again each minute; while the lookup fails, the hold stays pending, never
-   charged (below); the device checks the charge against the usage it saw (6.7)
-```
-
-13. **§6.6, what the broker sees.** Replace:
-
-```text
-So a device that lies is charged in full where its budgets have room, else up to its reservation, URnetwork absorbing the rest, and is flagged (below; §9.7), costing URnetwork at most $5 a network at once;
-```
-
-with:
-
-```text
-So a device that lies is charged in full, past its budgets too, and its network's admins are asked whether to keep using that provider (below; §9.7, §44.4, §44.5), its network left at most $5 below its floor, which it owes;
-```
-
-14. **§6.6, a device that lies.** Replace:
-
-```text
-- **A device that lies** about the model inside a body the broker cannot read is charged for the model the provider reports, never past its budget reservation, URnetwork absorbing the rest and the call's `usage` event showing it (§9.7), the exposure rule keeping its network within $5 of its floor, and is flagged. The broker compares the receipt's model with the ids the provider maps to the declared entry, its aliases and prefixed forms recorded at the gate (engy serves `deepseek-v4.1-flash` for `deepseek-v4.1-flash-1017` and ignores a leading vendor segment), since it cannot tell a device's lie from the provider's own substitution, and a receipt naming an id the provider listed after the call was admitted counts as its substitution, never toward the network (§9.7); a mismatch alarms, and after review, or at a second in 30 days, the network's direct calls are refused, never its enclaves or TEE calls (§9.11).
-```
-
-with:
-
-```text
-- **A device that lies** about the model inside a body the broker cannot read is charged for the model the provider reports, in full, past its budget reservation too, the call's `usage` event showing it (§9.7, §44.4), and the exposure rule keeps its network within $5 of its floor. The broker compares the receipt's model with the ids the provider maps to the declared entry, its aliases and prefixed forms recorded at the gate (engy serves `deepseek-v4.1-flash` for `deepseek-v4.1-flash-1017` and ignores a leading vendor segment), since it cannot tell a device's lie from the provider's own substitution, and a receipt naming an id the provider listed after the call was admitted counts as its substitution (§9.7). Each mismatch is counted by provider and model (§44.9); one charged past the call's budget reservation is an overrun, which asks the network's admins whether to keep using that provider, and a second within 30 days, unanswered, pauses that provider alone for the network, never its enclaves, its TEE calls or its other providers (§44.5, §44.7).
-```
-
-15. **§6.6, errors.** Replace:
-
-```text
-A model the floor or the provider list refuses is `model_refused`, naming the rule.
-```
-
-with:
-
-```text
-A model the floor, the provider list, or the network's stop or pause of its provider refuses is `model_refused`, naming the rule, `provider_stopped` or `provider_paused` for the last two (§44.6, §44.7).
-```
-
-#### §9
-
-16. **§9.4, the charge row.** Replace:
-
-```text
-  absorbed_nano_usd bigint NOT NULL,     -- what URnetwork forgave of a direct call past its budget reservation (9.7)
-```
-
-with:
-
-```text
-  overrun_nano_usd bigint NOT NULL,      -- what a direct call was charged past its budget reservation (9.7, §44.4)
-  declared_id      text,                 -- a direct call's declared model, where its receipt named another (§44.4)
-```
-
-17. **§9.4, the operation row, and the overrun question.** Replace:
-
-```text
-  outcome          jsonb                 -- once settled: units, amount, cost, absorbed, end and settle times
-);
-```
-
-with:
-
-```text
-  outcome          jsonb                 -- once settled: units, amount, cost, overrun, end and settle times
-);
-CREATE TABLE compute_overrun_question (  -- a network's question about one direct provider's overruns (§44.7)
-  network_id       uuid NOT NULL,
-  provider         smallint NOT NULL,    -- §4.6's provider id
-  first_time       timestamptz NOT NULL, -- the question's first overrun, and its latest
-  last_time        timestamptz NOT NULL,
-  count            integer NOT NULL,     -- its overruns, and their sum past the reservations
-  overrun_nano_usd bigint NOT NULL,
-  answer           smallint,             -- none, 1 keep or 2 stop; Use again clears it
-  answer_sidecar   uuid,                 -- who answered (I-13: an opaque id), and when
-  answer_time      timestamptz,
-  paused_time      timestamptz,          -- set at a second overrun within 30 days unanswered; an answer clears it
-  notify_time      timestamptz,          -- the last notice after Keep using, at most one a day
-  PRIMARY KEY (network_id, provider)
-);
-```
-
-18. **§9.7, the direct block's settlement.** Replace:
-
-```text
-            catalog prices of the model the provider reports (outside the catalog, its own charge × the
-            markup), never past the budget reservation; the lookup answers unknown (the hold released at no
-            charge), in progress (kept) or finished (settled); while it fails the hold stays pending, never
-            charged, and is released at no charge after 24 hours (§6.6)
-```
-
-with:
-
-```text
-            catalog prices of the model the provider reports (outside the catalog, its own charge × the
-            markup), in full, past the budget reservation too (§44.4); the lookup answers unknown (the
-            hold released at no charge), in progress (kept) or finished (settled); while it fails the
-            hold stays pending, never charged, and is released at no charge after 24 hours (§6.6)
-```
-
-19. **§9.7, why the hold is the worst case.** Replace:
-
-```text
-a device that lies on every open call leaves its network at most $5 below its floor, is charged in full where its budgets have room (below) and flagged (§6.6, 9.11).
-```
-
-with:
-
-```text
-a device that lies on every open call leaves its network at most $5 below its floor, and is charged in full, past its budgets too (below), its network's admins asked whether to keep using that provider (§6.6, §44.5).
-```
-
-20. **§9.7, budgets as caps.** Replace:
-
-```text
-**Budgets as caps** (D-BAL-15, Q-BAL-16). A budget caps what its subjects are charged, not only what they hold. A TEE call and a search are never charged past their holds, so their holds bound every budget. A direct call can be, since its provider may serve and bill another model than the one declared; so while the balance holds the declared model's worst case (CO-42), the call reserves in every applicable budget one amount, its **budget reservation**: its provider's costliest worst case, or, where any of those budgets has less room left, the smallest such room, so long as it covers the declared model's worst case, else the call is refused (`budget`, or `held` where open reservations stand in the way). Reservations are taken in the network's one script, so parallel calls never spend the same room twice, and a call's charge counts against each budget only up to its reservation, so no agent, device, member or network is charged past its cap. An honest call stays within it, since the declared model's worst case does; a receipt past it is another model's, by a device's lie or the provider's substitution, and its excess is URnetwork's: the network is charged the reservation, the charge row keeps the excess as `absorbed_nano_usd`, an operator expense `compute_reconcile` reports by provider and day, never spend, and the call's `usage` event (§7.6) and its line in `ur compute charges` show the provider's charge, the part charged and "URnetwork covered $x", beside the mismatch (§6.6). A reservation short of the costliest worst case leaves a shortfall, the difference; the exposure rule admits a direct call only while the network's open shortfalls stay within $5, so URnetwork absorbs at most $5 across a network's open direct calls, and for a device's lies at most $10 in the 30 days a second mismatch takes to refuse its direct calls (9.11). Where the provider enforces a bound the broker signs (§6.6), the costliest worst case is the bound's, the reservation the declared model's worst case, and nothing is absorbed. A price or alias takes effect at one point: a call is reserved, checked and charged by the catalog version it named and the provider's prices and aliases the broker had read at its admission, which its row records; a new price, model or alias counts only for calls admitted after the broker reads it, and a receipt for an earlier call that names an id the provider listed since counts as the provider's substitution, never toward the network's mismatches.
-```
-
-with:
-
-```text
-**Budgets as caps** (D-BAL-15, Q-BAL-16, CO-103). A budget caps what its subjects are charged, not only what they hold, but for a direct call's overrun. A TEE call and a search are never charged past their holds, so their holds bound every budget. A direct call can be, since its provider may serve and bill another model than the one declared; so while the balance holds the declared model's worst case (CO-42), the call reserves in every applicable budget one amount, its **budget reservation**: its provider's costliest worst case, or, where any of those budgets has less room left, the smallest such room, so long as it covers the declared model's worst case, else the call is refused (`budget`, or `held` where open reservations stand in the way). Reservations are taken in the network's one script, so parallel calls never spend the same room twice, and a budget can break only at its last call. An honest call stays within its reservation, since the declared model's worst case does; a receipt past it is another model's, by a device's lie or the provider's substitution, and the network is charged it in full, past its budgets too, as the owner decided (CO-103, Q-BAL-16): the whole charge counts against the balance and every applicable budget, the charge row keeps the part past the reservation, the call's **overrun**, as `overrun_nano_usd`, and the call's `usage` event (§7.6) and its line in `ur compute charges` show the charge, how far past which budget, and the models served and declared (§44.4). A budget it passed refuses the next call that needs it, `budget`, until its period ends or a person raises it (§7.4), and the overrun asks the network's admins whether to keep using that provider (§44.5). A reservation short of the costliest worst case leaves a shortfall, the difference; the exposure rule admits a direct call only while the network's open shortfalls stay within $5, so at most $5 passes a network's budgets at once across its open direct calls. Where the provider enforces a bound the broker signs (§6.6), the costliest worst case is the bound's, the reservation the declared model's worst case, and nothing passes it. A price or alias takes effect at one point: a call is reserved, checked and charged by the catalog version it named and the provider's prices and aliases the broker had read at its admission, which its row records; a new price, model or alias counts only for calls admitted after the broker reads it, and a receipt for an earlier call that names an id the provider listed since counts as the provider's substitution.
-```
-
-21. **§9.9, what a network can owe.** Replace:
-
-```text
-and up to $5 more only where a device of its lied about a direct call's model, which URnetwork carries (§6.6).
-```
-
-with:
-
-```text
-and up to $5 more only where a direct call's provider billed a costlier model than the one declared, by a device's lie or its own substitution, which the network owes like the rest (§6.6, §44.4).
-```
-
-22. **§9.10, overruns.** After the paragraph that starts `` Charges and the spend view are visible through `GET api/compute/charges` ``, add:
-
-```text
-
-Overruns are visible through `GET api/compute/overruns` (§14.3) to the same roles, filtered the same way: a role that sees all charges sees each overrun with its agent, its budget and its amounts, and a Member their own calls' overruns. Only a person who may write the network's compute policy, an Owner, Admin or Network admin, answers an overrun's question, by their own act; no agent, tagged sidecar or enclave sees or answers it (§44.5).
-```
-
-23. **§9.11, a direct call serving another model.** Replace:
-
-```text
-| a direct call serving another model than declared | the served model charged, never past the call's budget reservation, URnetwork absorbing the rest (9.7), and the network flagged; after review, or a second mismatch in 30 days, its direct calls refused, never its enclaves or TEE calls (§6.6) | the broker cannot read a direct call's body, so the provider's receipt is the check, and an alias the provider maps to the declared model is no mismatch |
-```
-
-with:
-
-```text
-| a direct call serving another model than declared | the served model charged in full, past the call's budget reservation too (9.7, CO-103); one past the reservation is an overrun, which asks the network's admins whether to keep using that provider, and a second within 30 days, unanswered, pauses that provider's direct calls for the network until someone answers, never its enclaves, TEE calls or other providers (§44.5, §44.7) | the broker cannot read a direct call's body, so the provider's receipt is the check, and an alias the provider maps to the declared model is no mismatch; the pause replaces the refusal of all the network's direct calls, which guarded an exposure CO-103 removed (§44.7) |
-```
-
-24. **§9.13, the spend view's figures.** Replace:
-
-```text
-what URnetwork absorbed of a direct call (9.7) is in no figure.
-```
-
-with:
-
-```text
-a direct call's overrun is in its service's figures, as the rest of its charge is (§44.4).
-```
-
-25. **D-BAL-5.** Replace:
-
-```text
-and $5 more only where a device of its lied about a direct call's model. *Why:*
-```
-
-with:
-
-```text
-and $5 more only where a direct call's provider billed a costlier model than the one declared, which the network pays in full (CO-103, §44.4). *Why:*
-```
-
-26. **D-BAL-15.** Replace:
-
-```text
-**D-BAL-15 (proposed).** A budget caps what its subjects are charged: a direct call, beside the declared model's worst case held against the balance (CO-42), reserves in each applicable budget its provider's costliest worst case, or the smallest room left among them where that is less but covers the declared model's worst case, and is charged at most that reservation, URnetwork absorbing the rest, at most $5 across a network's open direct calls, booked as `absorbed_nano_usd` and shown on the call; a provider's new price, model or alias applies only to calls admitted after the broker reads it. *Why:* R2-10: the exposure rule bounds a network's balance, not a member's budget, which §16.4 promises the broker enforces; reserving the costliest worst case only where room allows strands no small budget (Q-BAL-16).
-```
-
-with:
-
-```text
-**D-BAL-15 (proposed).** A budget caps what its subjects are charged but for a direct call's overrun: a direct call, beside the declared model's worst case held against the balance (CO-42), reserves in each applicable budget its provider's costliest worst case, or the smallest room left among them where that is less but covers the declared model's worst case, so parallel calls never spend the same room twice; its charge is the provider's, in full, past the reservation too (CO-103), the part past it booked as `overrun_nano_usd` and shown on the call; at most $5 passes a network's budgets at once across its open direct calls, and a budget passed refuses the next call until its period ends or a person raises it (§44.4); a provider's new price, model or alias applies only to calls admitted after the broker reads it. *Why:* R2-10: the reservation keeps parallel calls from sharing a budget's room, so a budget breaks only at its last call; the owner chose to charge the network past its budgets rather than have URnetwork absorb what passes them (CO-103, Q-BAL-16).
-```
-
-27. **Q-BAL-14.** Replace:
-
-```text
-loses its direct calls (9.11); the packs start at 10 credits (9.5). *Decider:* owner, confirmed (CO-42).
-```
-
-with:
-
-```text
-loses its direct calls (9.11); the packs start at 10 credits (9.5). *Decider:* owner, confirmed (CO-42). Since CO-103 and CO-104 (§44), a device that lies is charged in full past its budgets too, and in place of the flag and the refusal its network's admins are asked whether to keep using that provider, a second unanswered overrun in 30 days pausing that provider alone (§44.5, §44.7; Appendix H).
-```
-
-28. **Q-BAL-16.** Replace:
-
-```text
-*Answer:* (b), with 9.7's reservation. (a) breaks the caps §16.4 promises: an agent at $4.90 of its $5 could reserve $0.05 and be charged $2; (c) would strand up to the costliest worst case, about $3, of every $5 agent budget for direct calls, as Q-BAL-14 found for balances; (b) keeps every cap, still charges a lying device in full wherever its budgets have room, and costs URnetwork at most $5 a network at once, and $10 in the 30 days before a second mismatch ends its direct calls (9.11), nothing where a provider enforces a signed bound (§6.6). *Decider:* owner.
-```
-
-with:
-
-```text
-*Answer:* (a), **decided by the owner 2026-12-09 (CO-103)**: "Charge past the budget", whose option read "URnetwork pays nothing extra, but budget caps break: an agent at $4.90 of its $5 budget could reserve $0.05 and be charged $2." The draft recommended (b), URnetwork absorbing what passes the reservation, at most $5 a network at once. 9.7's reservation stays, so parallel calls never spend the same room twice and at most $5 passes a network's budgets at once, and a budget passed refuses the next call; the owner then asked that the person be asked whether to keep using the provider, and for a dashboard and a monitor signal (CO-104; §44). *Decider:* owner, decided (CO-103).
-```
-
-29. **§9's risks, a provider billing past the reservation.** Replace:
-
-```text
-| A direct call's provider bills past its budget reservation | low | URnetwork absorbs the rest | the reservation; at most $5 open a network; the flag, and a second mismatch's refusal; a bound the provider enforces where offered (9.7, Q-BAL-16) |
-```
-
-with:
-
-```text
-| A direct call's provider bills past its budget reservation | low | the network pays past its budgets (CO-103) | the reservation; at most $5 past a network's budgets at once; the overrun question and the provider's pause (§44.5, §44.7); a bound the provider enforces where offered (9.7) |
-```
-
-#### §14 to §19
-
-30. **§14.3, the overrun routes.** After the row that starts `` | `GET api/compute/charges`, `/statement` | ``, add:
-
-```text
-| `GET api/compute/overruns` | per §9.10's roles, as charges | the network's overrun questions by provider, open, kept, stopped or paused; each overrun with its agent, budget and amounts for a role that sees every charge, a Member's own calls' alone (§44.5) |
-| `POST api/compute/overruns/answer` | an untagged sidecar of an Owner, Admin or Network admin, by the person's own act; on Community, any untagged member device | `{provider, answer}`, `keep`, `stop` or `resume`, under `Idempotency-Key`; `stop` and `resume` with the signed policy change, which the projection takes (§44.6) |
-```
-
-31. **§14.5, `compute_reconcile`.** Replace:
-
-```text
-with each provider's absorbed direct-call charges (§9.7);
-```
-
-with:
-
-```text
-with each provider's direct-call overruns by day, with no network (§44.4);
-```
-
-32. **§14.6, compute-3.** Replace:
-
-```text
-cost and what URnetwork absorbed of it (§9.7), times;
-```
-
-with:
-
-```text
-cost, and for a direct call what was charged past its budget reservation and the model it declared where its receipt named another (§44.4), times;
-```
-
-33. **§14.6, compute-6.** Replace:
-
-```text
-| compute-6 | auto-renew settings and budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (§16.3) | while set; a raise until its expiry |
-```
-
-with:
-
-```text
-| compute-6 | auto-renew settings and budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (§16.3); each direct provider's overrun question for the network, its first and latest overrun's times, their count and sum, its answer, `keep` or `stop`, with the answering sidecar's opaque id and time, and its pause; the network's stopped providers, from the projection (§44.7) | while set; a raise until its expiry; a question while its answer stands, else 30 days after its latest overrun |
-```
-
-34. **§14.7, metrics.** Replace:
-
-```text
-direct-call charges absorbed, by provider;
-```
-
-with:
-
-```text
-direct calls settled, mismatched and overrun, the amounts overrun, and the overrun questions' answers and pauses, by provider and model, with no network or other id (§44.9);
-```
-
-35. **§14.7, pages.** Replace:
-
-```text
-absorbed direct-call charges above $50 in a day across networks.
-```
-
-with:
-
-```text
-one provider's direct-call overruns from 3 or more networks, or past $50, in an hour, the monitor's `inference-overrun-surge`, with any overrun a warning, `inference-overrun` (SIGNALS.md §2.33; §44.11). The inference dashboard, `urnetwork / inference`, draws the direct path's counters by provider and model over time (§44.10).
-```
-
-36. **§15.1, `ur compute providers`.** After the row that starts `` | `ur compute budget [ls]` ``, add:
-
-```text
-| `ur compute providers [--json]`, `ur compute providers keep\|stop\|resume <provider>` | §44.8: the network's direct providers, each in use, kept, paused or stopped, with who answered and when and its overruns in the last 30 days, an open question first; `keep`, `stop` and `resume` on an Owner's, Admin's or Network admin's device, printing what each does and reading the answer on /dev/tty, refused without a terminal or with a harness process among its ancestors (DESIGN §5.8) |
-```
-
-37. **§15.3, the sdk's `Compute()`.** Replace:
-
-```text
-                                                        // Terms() json; AcceptTerms(version) error, an Owner's or Admin's
-                                                        // act after the app showed the web search clause (§21.9)
-```
-
-with:
-
-```text
-                                                        // Terms() json; AcceptTerms(version) error, an Owner's or Admin's
-                                                        // act after the app showed the web search clause (§21.9)
-                                                        // Providers() json: the network's direct providers, kept,
-                                                        // paused or stopped; Overruns(json) json, filtered as
-                                                        // Charges is; AnswerOverrun(provider, answer) error, keep,
-                                                        // stop or resume, an app's UI act (§44.8)
-```
-
-38. **§16.4, the compute block.** Replace:
-
-```text
-  "providers": ["*"],
-  "enclave_assurance_floor": "AP",
-```
-
-with:
-
-```text
-  "providers": ["*"],
-  "direct_stopped": [],
-  "enclave_assurance_floor": "AP",
-```
-
-39. **§16.4, `direct_stopped`.** Replace:
-
-```text
-`providers` names the remote inference providers allowed, `*` for all;
-```
-
-with:
-
-```text
-`providers` names the remote inference providers allowed, `*` for all; `direct_stopped` names the providers whose direct calls the network stopped using after an overrun (§44.6), written by Stop using and Use again as a policy change, as `ur disclosures ack --network` writes `disclosures`, the broker and each device's router refusing those calls, `provider_stopped`, and a TEE route of the same provider staying open;
-```
-
-40. **§16.4, budgets as caps.** Replace:
-
-```text
-so no local grant, harness or process spends past them without a `compute_budget_raise` a person approves, or a policy that raises them. Each caps what its subjects are charged, not only what they hold: a direct call, which a provider may bill past its declared model, reserves its budget reservation in every applicable budget and is never charged past it, URnetwork absorbing the rest (§9.7, Q-BAL-16).
-```
-
-with:
-
-```text
-so no local grant, harness or process spends past them without a `compute_budget_raise` a person approves, or a policy that raises them, but by a direct call's overrun (below). Each caps what its subjects are charged, not only what they hold: a direct call, which a provider may bill past its declared model, reserves its budget reservation in every applicable budget, and a charge past it, its overrun, is the network's in full, as the owner decided, the budget it passed then refusing the next call until its period ends or a person raises it; at most $5 passes a network's budgets at once (§9.7, §44.4; CO-103, Q-BAL-16).
-```
-
-41. **§16.6, the router.** Replace:
-
-```text
-| The router and the gateway (device) | model allowed, budget left, assurance floor, attestation (§5) |
-```
-
-with:
-
-```text
-| The router and the gateway (device) | model allowed, budget left, assurance floor, attestation (§5), and the network's stopped and paused direct providers (§44.6, §44.7) |
-```
-
-42. **§16.6, the broker.** Replace:
-
-```text
-the projection's model and search rules, budgets and floors; holds; search rates;
-```
-
-with:
-
-```text
-the projection's model and search rules, budgets and floors, and its stopped and paused direct providers (§44.6, §44.7); holds; search rates;
-```
-
-43. **§17, a device naming one model and buying another.** Replace:
-
-```text
-| A device naming one model and buying another on the direct path | the receipt's model checked against the declared entry, the served model charged, and a second mismatch in 30 days refusing the network's direct calls (§6.6, §9.11) | one round of lies, charged in full, leaving the network at most $5 below its floor (§9.7) |
-```
-
-with:
-
-```text
-| A device naming one model and buying another on the direct path | the receipt's model checked against the declared entry, the served model charged in full, past the budgets too (CO-103), the network's admins asked whether to keep using the provider, and a second unanswered overrun in 30 days pausing that provider (§6.6, §44.5, §44.7) | charged in full to its own network, at most $5 past its budgets at once and $5 below its floor (§9.7) |
-```
-
-44. **§18, the ledger.** Replace:
-
-```text
-parallel direct calls spending no room twice and charging no one past a cap, the rest absorbed, booked and shown, the network's open shortfalls held within $5,
-```
-
-with:
-
-```text
-parallel direct calls spending no room twice, the costlier receipt charged in full past the cap, its overrun booked and shown and the passed cap refusing the next call, the network's open shortfalls held within $5,
-```
-
-45. **§18, names and the direct path.** Replace:
-
-```text
-a served model that differs from the declared one charged and flagged, an alias the provider maps to it not, and a second mismatch refusing the network's direct calls;
-```
-
-with:
-
-```text
-a served model that differs from the declared one charged in full and counted, an alias the provider maps to it not, one past the call's budget reservation asking the network's admins, and a second unanswered within 30 days pausing that provider alone (§44.7);
-```
-
-46. **§18, the overrun tests.** After the row that starts `| Import and Featured skills (CO-98 to CO-102) |`, add:
-
-```text
-| Direct-call overruns (CO-103, CO-104) | INTEGRATION.md's OVR-1 to OVR-10: a costlier receipt charged in full past a budget, shown on the call, and the passed budget refusing the next call; parallel calls sharing no room and the open shortfalls held within $5; the question to those who may answer, its words on each surface, and no agent seeing it; Keep using, Stop using with the alternates, and Use again; the pause at a second unanswered overrun, lifted by an answer; a mismatch within the reservation asking nothing; the counters by provider and model; the inference dashboard's panels and test; the overrun signal's two classes and its thresholds; and no id in any metric, query or alert |
-```
-
-47. **§19.1, the second pass** (entry 15's text). After the paragraph that starts `**Import and Featured skills** (CO-98 to CO-102). In the second pass`, add:
-
-```text
-
-**Direct-call overruns** (CO-103, CO-104). In the second pass, after entry 15, on M12b's direct path, as the owner decided (CO-106). Until then M12b builds the absorption §9.7 describes, URnetwork paying what passes a call's budget reservation up to $5 a network at once, with its bookkeeping and §14.7's page, and §9.11's refusal at a second mismatch. The second pass builds settlement in full, the overrun question, the pause and the stop, the metrics, the inference dashboard in server/grafana and the overrun signal in server/monitor, and removes the absorption, its bookkeeping and its page. INTEGRATION.md's OVR-1 to OVR-10 gate it.
-```
-
-48. **§19.4, direct-call overruns' effort.** After the paragraph that starts `Import and Featured skills (CO-98 to CO-102) add about 5.25 to 7.75`, add:
-
-```text
-
-Direct-call overruns (CO-103, CO-104) add about 0.75 to 1.25 engineer-months by inference, in the second pass, on M12b, track C's and the apps' engineers', none of it waiting on another company: settlement in full, the question's row, the pause and the stop, at the broker and the router, 0.25-0.5; the card, the notifications, Model providers and `ur compute providers` 0.25-0.4; the metrics, the inference dashboard and its test 0.1-0.15; and the overrun signal and its test 0.15-0.2. The absorption M12b builds until then, its bookkeeping and its page, go. So the whole goes from 186.75 to 269.25 to 187.5 to 270.5.
-```
-
-#### Appendices A to I
-
-49. **Appendix A, the count** (entry 15's text). Replace:
-
-```text
-Every D- item, 522 in all,
-```
-
-with:
-
-```text
-Every D- item, 534 in all,
-```
-
-50. **Appendix A, D-BAL-5.** Replace:
-
-```text
-and $5 more only where a device of its lied about a direct call's model. |
-```
-
-with:
-
-```text
-and $5 more only where a direct call's provider billed a costlier model than the one declared, which the network pays in full (CO-103, §44.4). |
-```
-
-51. **Appendix A, D-BAL-15.** Replace:
-
-```text
-| D-BAL-15 | §9 | A budget caps what its subjects are charged: a direct call, beside the declared model's worst case held against the balance (CO-42), reserves in each applicable budget its provider's costliest worst case, or the smallest room left among them where that is less but covers the declared model's worst case, and is charged at most that reservation, URnetwork absorbing the rest, at most $5 across a network's open direct calls, booked as `absorbed_nano_usd` and shown on the call; a provider's new price, model or alias applies only to calls admitted after the broker reads it. |
-```
-
-with:
-
-```text
-| D-BAL-15 | §9 | A budget caps what its subjects are charged but for a direct call's overrun: a direct call, beside the declared model's worst case held against the balance (CO-42), reserves in each applicable budget its provider's costliest worst case, or the smallest room left among them where that is less but covers the declared model's worst case, so parallel calls never spend the same room twice; its charge is the provider's, in full, past the reservation too (CO-103), booked as `overrun_nano_usd` and shown on the call; at most $5 passes a network's budgets at once, and a budget passed refuses the next call (§44.4); a provider's new price, model or alias applies only to calls admitted after the broker reads it. |
-```
-
-52. **Appendix A, D-OVR-1 to D-OVR-12.** After the row that starts `| D-IMP-20 | §43 |`, add:
-
-```text
-| D-OVR-1 | §44 | A direct call is charged what its provider charges, in full: the catalog prices of the model it reports, or outside the catalog its own charge times the markup; the part past the call's budget reservation is booked as `overrun_nano_usd`, with `declared_id` where the receipt named another model, and the whole charge counts against the balance and every applicable budget. |
-| D-OVR-2 | §44 | The budget reservation, the exposure rule and the open shortfalls' $5 stay, so at most $5 passes a network's budgets at once; a passed budget refuses the next call until its period ends or a person raises it, and nothing is forgiven. |
-| D-OVR-3 | §44 | An overrun is a charge past the call's budget reservation; a receipt naming another model, charged within it, is a mismatch, shown and counted, that asks nothing. |
-| D-OVR-4 | §44 | Each overrun opens or adds to the network's question for its provider and wakes, through the `compute` topic, the devices of the member it counts to and of the network's Owners, Admins and Network admins, every member device on Community, each raising `compute_overrun`; only a person who may write the compute policy answers, by their own act, and no agent sees it. |
-| D-OVR-5 | §44 | The choices are Keep using and Stop using; Stop using adds the provider to the compute block's `direct_stopped`, a policy change the broker and each router enforce, `provider_stopped`, the person's alternates taking its models; it stops the direct path alone, and Use again undoes it. |
-| D-OVR-6 | §44 | With no answer calls go on, and a second overrun from the same provider within 30 days of the question's first pauses that provider's direct calls for the network, `provider_paused`, until someone answers; this replaces §9.11's refusal of all a network's direct calls. |
-| D-OVR-7 | §44 | After Keep using, a later overrun from that provider notifies at most once a day, with Stop using, and asks nothing. |
-| D-OVR-8 | §44 | Five counters by provider and model, or provider and answer, a model outside the catalog as `other`: direct calls settled, mismatched and overrun, the amounts overrun, and the questions' answers and pauses; counted through `Env.Metrics()` and registered in server with literal options. |
-| D-OVR-9 | §44 | `server/grafana/dashboards/inference.json`, `urnetwork / inference`: nine panels of overruns' count, amount and share by provider and model over time, mismatches, and answers and pauses, the signal's thresholds drawn on two; tested by `inference_dashboard_test.go`. |
-| D-OVR-10 | §44 | SIGNALS.md §2.33, probe `inference-overruns`, reading the last hour's charge rows every 5 minutes: `inference-overrun` (WARN) for any overrun, `inference-overrun-surge` (PAGE) when one provider's come from 3 or more networks or pass $50; only provider and model names, counts and sums leave PostgreSQL. |
-| D-OVR-11 | §44 | `ur compute providers` with `keep`, `stop` and `resume`, each the person's own act on /dev/tty; the sdk's `Providers`, `Overruns` and `AnswerOverrun`; T7's card, Needs you, the notifications, Model providers (T60) and T4's greyed rows. |
-| D-OVR-12 | §44 | Built in the second pass, on M12b's direct path; until then M12b builds the absorption the current design describes, which this entry replaces. |
-```
-
-53. **Appendix B, the count** (entry 15's text). Replace:
-
-```text
-Every Q- item, 486 in all,
-```
-
-with:
-
-```text
-Every Q- item, 501 in all,
-```
-
-54. **Appendix B, Q-BAL-14.** Replace:
-
-```text
-the packs start at 10 credits (9.5). | owner, confirmed (CO-42) |
-```
-
-with:
-
-```text
-the packs start at 10 credits (9.5). Since CO-103 and CO-104 it is charged in full past its budgets too, and its network's admins are asked whether to keep using the provider, a second unanswered overrun in 30 days pausing that provider alone (§44). | owner, confirmed (CO-42) |
-```
-
-55. **Appendix B, Q-BAL-16.** Replace:
-
-```text
-| Q-BAL-16 | §9 | When a direct call's provider charges more than the call's budget reservation, as when it serves a costlier model than the device declared, who pays the rest? | (b), with 9.7's reservation. (a) breaks the caps §16.4 promises: an agent at $4.90 of its $5 could reserve $0.05 and be charged $2; (c) would strand up to the costliest worst case, about $3, of every $5 agent budget for direct calls, as Q-BAL-14 found for balances; (b) keeps every cap, still charges a lying device in full wherever its budgets have room, and costs URnetwork at most $5 a network at once, and $10 in the 30 days before a second mismatch ends its direct calls (9.11), nothing where a provider enforces a signed bound (§6.6). | owner |
-```
-
-with:
-
-```text
-| Q-BAL-16 | §9 | When a direct call's provider charges more than the call's budget reservation, as when it serves a costlier model than the device declared, who pays the rest? | (a), decided by the owner (CO-103): the network is charged past its budgets and URnetwork absorbs nothing; 9.7's reservation stays, so at most $5 passes a network's budgets at once, and each overrun asks the network's admins whether to keep using the provider (§44.4, §44.5). | owner, decided (CO-103) |
-```
-
-56. **Appendix B, Q-OVR-1 to Q-OVR-15.** After the row that starts `| Q-IMP-28 | §43 |`, add:
-
-```text
-| Q-OVR-1 | §44 | When is this entry built? | (b), decided by the owner (CO-106): in the second pass, on M12b; until then M12b builds the absorption the current design describes, URnetwork paying overruns up to $5 a network at once. | owner, decided (CO-106) |
-| Q-OVR-2 | §44 | Does a direct call still take its budget reservation? | (a): yes, so parallel calls never spend the same room and a budget breaks only at its last call. | peer review |
-| Q-OVR-3 | §44 | Do the open shortfalls keep their $5 bound? | (a): yes; it bounds what can pass a network's budgets at once. | peer review |
-| Q-OVR-4 | §44 | What counts as an overrun? | (a): a charge past the call's budget reservation; a mismatch within it is shown and counted, and asks nothing. | peer review |
-| Q-OVR-5 | §44 | Who is asked? | (a): whoever may write the network's compute policy, the member whose call it was told. | peer review |
-| Q-OVR-6 | §44 | What does Stop using stop? | (a): the provider on the network's direct path, a TEE route of the same provider left open. | peer review |
-| Q-OVR-7 | §44 | Does §9.11's second-mismatch refusal survive? | (a): as 44.7's pause, narrowed to the provider, armed only while unanswered and lifted by an answer. | peer review |
-| Q-OVR-8 | §44 | With no answer, when does a provider pause? | (a): at a second overrun from it within 30 days of the question's first. | peer review |
-| Q-OVR-9 | §44 | After Keep using, does a later overrun alert? | (a): a notification at most once a day for each provider, with Stop using, asking nothing. | peer review |
-| Q-OVR-10 | §44 | What labels the metrics? | (a): provider and model, the model a catalog id or `other`; never a network or account, hashed or not. | peer review |
-| Q-OVR-11 | §44 | Where does the signal read? | (a): the charge rows, in PostgreSQL. | peer review |
-| Q-OVR-12 | §44 | What are the signal's thresholds? | (a): WARN on any overrun in an hour; PAGE when one provider's come from 3 or more networks or pass $50. | peer review |
-| Q-OVR-13 | §44 | A dashboard of its own, or panels in another? | (a): its own, `inference.json`. | peer review |
-| Q-OVR-14 | §44 | Where are the metrics registered? | (a): in server, through `Env.Metrics()`, with literal options. | peer review |
-| Q-OVR-15 | §44 | Does a member see the model a provider served in place of the one declared? | (a): yes, on the call and in charges. | peer review |
-```
-
-57. **Appendix C, Budget reservation.** Replace:
-
-```text
-never below the declared model's worst case; the call is never charged past it (§9.7) |
-```
-
-with:
-
-```text
-never below the declared model's worst case; a charge past it is an overrun, the network's to pay (§9.7, §44.4) |
-```
-
-58. **Appendix C, the overrun's terms** (entry 15's text). After the row that starts `| Setup hosts |`, add:
-
-```text
-| Overrun | the part of a direct call's charge past its budget reservation, charged to the network in full and booked as `overrun_nano_usd` (§44.4) |
-| Overrun question | a network's question about one direct provider, opened by its first overrun: Keep using or Stop using, asked of whoever may write the network's compute policy (§44.5) |
-| Paused provider | a direct provider whose second overrun within 30 days came before anyone answered its question, its direct calls refused for the network until someone does (§44.7) |
-| Stopped provider | a direct provider the network stopped using after an overrun, named in the compute block's `direct_stopped`, until someone uses it again (§44.6) |
-```
-
-59. **Appendix D, `direct_stopped`.** After the row that starts `| §7.9 the ACL document (support) |`, add:
-
-```text
-| §7.9 the ACL document (direct providers stopped) | — | the `compute` block's `direct_stopped`, the providers whose direct calls the network stopped using after an overrun, written as a policy change by an Owner, Admin or Network admin, in the projection | §16.4, §44.6 |
-```
-
-60. **Appendix D, the `compute` topic.** After the row that starts `| §6.8 topic registry |`, add:
-
-```text
-| §6.8 topic registry (`compute`) | hinted when a network's compute state changes, each device raising `compute_low` | also hinted by the compute service's settlement when a direct call's overrun opens or adds to a question, for the devices of the member it counts to and of the network's Owners, Admins and Network admins, every member device on Community; its hint names nothing, and each device reads `GET api/compute/overruns`, raising `compute_overrun` for one it hasn't shown | §44.5 |
-```
-
-61. **Appendix F, CO-103, CO-104 and CO-106** (entry 15's text). After the row that starts `| CO-102 | a licence checked`, add:
-
-```text
-| CO-103 | the network charged in full when a direct call's provider bills past its budget reservation; e.g. an agent at $4.90 of its $5 daily budget reserves $0.05 on SayGM, which serves a costlier model and charges $2.00: the agent's budget is $1.95 over, the call's line says so and names the models served and declared, and the agent's next call stops at the passed budget until the day ends or Dana raises it | the charge in full (§44.4) → the passed budget (§9.7) → the call's line (§44.4); INTEGRATION.md's OVR-1 and OVR-2 | supported |
-| CO-104 | a provider that runs past a budget asks the network whether to keep using it, and operators track and are alerted on overruns; e.g. the overrun above notifies Dana, the network's Owner, "SayGM charged past a budget", with Keep using and Stop using; she taps Stop using, and the network's calls to SayGM's models go to the alternates she named; on the operators' side the inference dashboard counts the overrun by provider and model, and the monitor raises `inference-overrun` with no id in it | the question (§44.5) → Stop using (§44.6) → the pause (§44.7) → the metrics, the dashboard and the signal (§44.9 to §44.11); INTEGRATION.md's OVR-3 to OVR-10 | supported |
-| CO-106 | the owner's answer on entry 16: built in the second pass; e.g. until then M12b charges a direct call no more than its budget reservation, URnetwork absorbing the rest up to $5 a network at once, and refuses a network's direct calls at a second mismatch in 30 days, as §9.7 and §9.11 describe; the second pass replaces both with §44 | §44.17; §9.7, §9.11 until the second pass | supported |
-```
-
-62. **Appendix G, the counts** (entry 15's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
-
-```text
-2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 141 others,
-```
-
-with:
-
-```text
-1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 143 others,
-```
-
-63. **Appendix G, settled in** (entry 15's text). Replace:
-
-```text
-CO-96, CO-98, CO-99 and CO-101 (
-```
-
-with:
-
-```text
-CO-96, CO-98, CO-99, CO-101, CO-103 and CO-106 (
-```
-
-64. **Appendix G, the settled list.** Replace:
-
-```text
-Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1
-```
-
-with:
-
-```text
-Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-BAL-16, Q-GAMMA-1
-```
-
-65. **Appendix G, the settled list, Q-OVR-1** (entry 15's text). Replace:
-
-```text
-Q-IMP-25, Q-IMP-26, Q-IMP-28)
-```
-
-with:
-
-```text
-Q-IMP-25, Q-IMP-26, Q-IMP-28, Q-OVR-1)
-```
-
-66. **Appendix G.1, the engineers** (entry 15's text). Replace:
-
-```text
-186.75 to 269.25 with import and Featured skills (CO-98 to CO-102); fewer engineers move every date
-```
-
-with:
-
-```text
-186.75 to 269.25 with import and Featured skills (CO-98 to CO-102), 187.5 to 270.5 with direct-call overruns (CO-103, CO-104); fewer engineers move every date
-```
-
-67. **Appendix G.1, what a budget caps.** Replace:
-
-```text
-| What a budget caps on the direct path | M12b's entry | the network charged past a budget; URnetwork absorbing what passes a budget's room, capped; no direct call without a provider's bound unless every budget can take the costliest worst case | the second (§9.7) | up to $5 absorbed across a network's open direct calls, and $10 in the 30 days a second mismatch takes | Q-BAL-16 |
-```
-
-with:
-
-```text
-| What a budget caps on the direct path | M12b's entry | the network charged past a budget; URnetwork absorbing what passes a budget's room, capped; no direct call without a provider's bound unless every budget can take the costliest worst case | decided (CO-103): the first, 9.7's reservation kept (§44.4) | nothing absorbed; up to $5 past a network's budgets across its open direct calls, each overrun asking its admins whether to keep the provider, from the second pass; until then M12b builds the absorption (CO-106) | Q-BAL-16, Q-OVR-1 |
-```
-
-68. **Appendix G.1, the open decision.** Replace:
-
-```text
-Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), is the one G.1 decision still open: its recommended answer stands as the design until the owner decides it.
-```
-
-with:
-
-```text
-Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), was the last G.1 decision still open. The owner decided it against its recommended answer: the network is charged past its budgets, and URnetwork absorbs nothing (CO-103, §44), from the second pass; until then M12b builds the absorption the current design describes (CO-106).
-```
-
-69. **Appendix G.2, M12b's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). The fold confirmed Q-PROV-9 as recommended (QD-1344), so Q-BAL-16 is the row's last question. Delete the row:
-
-```text
-| M12b's entry | Q-BAL-16 |
-```
-
-70. **Appendix H.** After the row that starts `| Budgets of $5 a day and $50 a month per agent |`, add the rows of "Changes to the owner's earlier positions", below.
-
-71. **Appendix H, a device that lies.** Replace:
-
-```text
-| A device that lies about a direct call's model is charged in full | Q-BAL-14 as confirmed (CO-42) | charged in full where its budgets have room; past a budget's room the charge stops at the call's budget reservation and URnetwork absorbs the rest, at most $5 across a network's open direct calls, so each budget stays a cap; the balance still holds the declared model's worst case | the second review's R2-10 (Q-BAL-16, open) | §9.7, §6.6 |
-```
-
-with:
-
-```text
-| A device that lies about a direct call's model is charged in full, flagged and, at a second mismatch in 30 days, loses its direct calls | Q-BAL-14 as confirmed (CO-42) | charged in full, past its budgets too, the second review's stop at the budget reservation undone (CO-103); in place of the flag and the refusal of all its network's direct calls, each overrun asks the network's admins whether to keep using that provider, and a second unanswered within 30 days pauses that provider alone until someone answers | CO-103, CO-104; the pause in place of the refusal as the designer reads CO-104 (Q-OVR-7) | §9.7, §9.11, §44.5, §44.7 |
-```
-
-72. **Appendix I, a direct call billed past its reservation.** Replace:
-
-```text
-| A direct call billed past its budget reservation | a member's modified client, or a provider's substitution | a flag, and at a second mismatch in 30 days its network's direct calls | a costlier model's answer, URnetwork absorbing up to $5 across a network's open direct calls, and $10 in 30 days for a device's lies | §9.7, §6.6 | the design, pending Q-BAL-16 |
-```
-
-with:
-
-```text
-| A direct call billed past its budget reservation | a member's modified client, or a provider's substitution | its own network's money, charged in full past its budgets; its admins asked whether to keep using that provider, and a second unanswered overrun in 30 days pausing it | a costlier model's answer, paid by the network, at most $5 past its budgets at once and $5 below its floor; URnetwork absorbs nothing | §9.7, §6.6, §44.4, §44.7 | the owner (CO-103) |
-| A provider kept after an overrun | the provider a network kept, or a member's modified client | the network's money, and a notice a day to its admins | costlier models billed past the network's budgets, each shown on its call, until someone stops the provider | §44.5 | the design (Q-OVR-9) |
-```
-
-### Changes to Appendix K
-
-Appendix K is entry 1's, so this item changes its text as entries 3, 4, 6 and 8 to 15 left it, continuing the numbering above. K-129 is §44's one wait: a direct provider's overrun question, waiting for an answer from someone who may write the network's compute policy. It holds nothing at first, since calls go on, each charged in full; from a second overrun within 30 days it holds that provider's direct calls, paused, while the network's other providers and the person's alternates carry its models. A refusal for a stopped or paused provider fails a call at once, so it isn't a wait, as Appendix K's lead says of refusals; nor is a budget an overrun passed, whose raise is K-55. K-129 comes with the second pass, as the owner decided (CO-106). Until then M12b builds the absorption the current design describes, where an overrun asks nothing and so holds nothing, and §9.11's refusal at a second mismatch, a refusal rather than a wait.
-
-73. **After K-128** (entry 15's text). After the row that starts `| K-128 |`, add:
-
-```text
-| K-129 | A direct provider's overrun question, waiting for an answer from someone who may write the network's compute policy | §44.5, §44.7 | nothing at first: calls go on, each charged in full; from a second overrun within 30 days, that provider's direct calls, paused | the network's other providers; a paused or stopped provider's models go to the person's alternates | none: an answer, Keep using or Stop using; until then T7, Needs you and `ur status` show it | — | person | new with the second pass (CO-106): D-OVR-4, D-OVR-6 |
-```
-
-### Changes to the owner's earlier positions
-
-Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The first is changed by the owner's own words (CO-103). The second is changed by the owner's words too (CO-103, CO-104), but for the pause, which replaces the refusal as the designer reads CO-104 (Q-OVR-7). Both take effect in the second pass, as the owner decided (CO-106), which keeps the owner's rule that design changes land after the current design; until then M12b builds the positions as they stand. Appendix H gains a row for the first (item 70), and the row the second review added for Q-BAL-16's recommended answer, which CO-103 undoes, is rewritten for the second (the item after it).
-
-1. **Budgets cap what their subjects are charged** (CO-35, Q-CACL-2: "$5/day, $50/month per agent"; CO-41, Q-CACL-4: "Yes, $50/day per device"). §16.4 reads: "so no local grant, harness or process spends past them without a `compute_budget_raise` a person approves, or a policy that raises them." **What changes:** a direct call's overrun passes them. The network is charged what the provider charges, in full, and at most $5 passes its budgets at once across its open direct calls; the budget passed then refuses the next call until its period ends or a person raises it. TEE calls, searches and enclaves still never pass a budget (§9.7, §16.4, §44.4). **Changed by the owner (CO-103):** "Charge past the budget", whose option read "URnetwork pays nothing extra, but budget caps break: an agent at $4.90 of its $5 budget could reserve $0.05 and be charged $2."
-
-2. **A device that lies about a direct call's model is charged in full, flagged and, at a second mismatch in 30 days, loses its direct calls** (Q-BAL-14, as confirmed by CO-42: "Declared model's worst case"). Q-BAL-14's answer reads: "(b) risks at most $5 a network, and only from a device that lies about its model, which is charged in full, flagged and, at a second mismatch in 30 days, loses its direct calls (9.11)". The second review had then stopped the charge at the call's budget reservation, URnetwork absorbing the rest (R2-10, Q-BAL-16's recommended answer). **What changes:** it is charged in full again, past its budgets too, as Q-BAL-14 had it. In place of the flag and the refusal of all its network's direct calls, each overrun asks the network's admins whether to keep using that provider, and a second within 30 days, unanswered, pauses that provider alone until someone answers, never the network's enclaves, TEE calls or other providers (§9.7, §9.11, §44.5, §44.7). **Changed by the owner (CO-103, CO-104):** "Charge past the budget"; "The provider running past the budget should alert the user if they want to keep using that provider". The pause, in place of the refusal, is the designer's reading of CO-104: CO-103 removed the exposure the refusal guarded, and a network whose admins are away still needs a bound on one provider's repeated overruns (Q-OVR-7).
-
-Appendix H's new row:
-
-```text
-| Budgets cap what their subjects are charged: "$5/day, $50/month per agent"; "Yes, $50/day per device" | CO-35 (Q-CACL-2), CO-41 (Q-CACL-4) | a direct call's overrun passes them, charged to the network in full, at most $5 past its budgets at once across its open direct calls; the budget passed refuses the next call; TEE calls, searches and enclaves never pass one | CO-103 | §9.7, §16.4, §44.4 |
-```
-
-### DESIGN-UI.md
-
-The overrun question joins the apps. The owner's UI-52 joins the owner statements. Compute balance (T7) gains the question's card, a paused provider's card and a call's overrun line; the model picker (T4) greys a stopped or paused provider's rows; the terminal's Needs you pill and the console's takeover (CN6) carry the question; one screen joins the series, T60, Model providers. Each edit below cites COMPUTE §44 and CO-103, CO-104 or UI-52. An edit that builds on an earlier entry's edit to the same place says so.
-
-1. **Owner statements.** After entry 15's UI-51 statement (its DESIGN-UI.md item 1), the line that starts `> UI-51 (2026-12-09):`, add a blank line and:
-
-```text
-> UI-52 (2026-12-09): "The provider running past the budget should alert the user if they want to keep using that provider" (DESIGN-SECOND-PASS.md, entry 16; COMPUTE §44, CO-104)
-```
-
-2. **T4, the picker** (entry 12's text, its item 5). Replace `"Your team doesn't allow Grok", "Can't do big builds".` with `"Your team doesn't allow Grok", "Your network stopped using SayGM" and "SayGM is paused for your network", each with Model providers (T60) for those who may answer (COMPUTE §44.6, §44.7; UI-52), "Can't do big builds".`
-3. **T7, Compute balance.** Replace "a daily chart and the totals by service, agent and model | COMPUTE §9.5, §9.8, §9.10, §9.13; Q-UI-13 |" with "a daily chart and the totals by service, agent and model. While a provider's overrun question is open, its card sits at the top for an Owner, Admin or Network admin: "SayGM charged past a budget"; "It served deepseek-r2, not deepseek-v4.1-flash, and charged $2.00. build-helper's daily budget is $1.95 over."; "Keep using SayGM?" with Keep using and Stop using, neither marked recommended, and under them "Stop using moves your network's calls off SayGM. Its models go to the other providers you set, or stop."; a paused provider's card reads "SayGM is paused for your network" and "It charged past a budget again before anyone answered. Keep using SayGM?", with the same two choices; a member sees "SayGM charged past your budget" and "Your network's admins were asked whether to keep using SayGM", with no choices. The notification says the same, "SayGM charged past a budget" and "$2.00 for a call build-helper's budget had $0.05 left for. Keep using SayGM?", written on the device from the overrun's fields (owner decision 88), and after Keep using at most one a day, "SayGM charged past a budget again", with Stop using. A call's line names its overrun, "SayGM charged $2.00: $1.95 past build-helper's daily budget. It served deepseek-r2, not deepseek-v4.1-flash."; each provider's row opens Model providers (T60) | COMPUTE §9.5, §9.8, §9.10, §9.13, §44.4, §44.5, §44.7; Q-UI-13; CO-103, CO-104, UI-52 |".
-4. **T60.** After entry 15's row that starts `| T59 | What an import can reach |`, add:
-
-```text
-| T60 | Model providers | From Compute balance (T7), a call's line, an overrun's card and Settings: each direct provider the network uses, its state, "In use", "Kept after an overrun · Dana, Dec 9", "Paused: it charged past a budget twice before anyone answered" or "Stopped · Dana, Dec 9", and its overruns in the last 30 days, their count and sum, each a tap from its call; for an Owner, Admin or Network admin, Keep using and Stop using on an open question or a paused provider, Stop using on one in use or kept, and Use again on a stopped one, Stop using first naming which models move to which providers and which stop, "deepseek-r2 moves to engy · 2 models stop"; for anyone else the states alone, "Your network's admins decide"; providers whose calls run in verified hardware listed apart, "Never charged past a budget" | UI-52; COMPUTE §44.5 to §44.8; CO-103, CO-104 |
-```
-
-5. **The terminal, the pills, Needs you** (entry 6's text, its item 3). Replace "approvals, disclosures, requests, agents' questions and human-only prompts; shown only when one waits" with "approvals, disclosures, requests, agents' questions, human-only prompts and, for an Owner, Admin or Network admin, a provider's overrun question (COMPUTE §44.5; UI-52); shown only when one waits".
-6. **CN6, Needs you.** Replace "Each approval, disclosure, request or agent's question that waits, answered here where its rule allows, and otherwise naming the device to answer on;" with "Each approval, disclosure, request or agent's question that waits, and a provider's overrun question as text, "SayGM charged past a budget: $2.00, $1.95 past build-helper's daily budget. Keep using SayGM?", Keep using and Stop using under the arrows, neither marked recommended, answered here on /dev/tty by an Owner, Admin or Network admin as `ur compute providers` answers it (COMPUTE §44.5, §44.8; UI-52), each answered here where its rule allows, and otherwise naming the device to answer on;".
-7. **The follow-on changes.** After entry 15's row that starts "| The apps and localizations | The imports' words:", add the row: "| The apps and localizations | The overrun's words: "… charged past a budget", "… charged past your budget", "… charged past a budget again", "Keep using …?", Keep using, Stop using, Use again, "Stop using moves your network's calls off …", "… is paused for your network", "Your network's admins were asked …", "Your network's admins decide", "Never charged past a budget", Model providers and its states, and a call's overrun line, in all 30 locales | COMPUTE §44.5 to §44.8; CO-104, UI-52 |".
-
-**To mock in the second pass.** These continue the T series, numbered as above:
-- T7 with an open question's card for an Owner, the same for a member, a paused provider's card, and a call's overrun line;
-- T60 with one provider in each state, for an Owner and for a member, and Stop using's preview of which models move;
-- T4 with Show all on, a stopped and a paused provider's rows greyed;
-- the notification, on a phone's lock screen, and CN6 with the question as text.
-
-Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
-
-### Other files the fold touches
-
-- **server, built with this entry in the second pass, on M12b, which the fold itself doesn't write**: `server/grafana/dashboards/inference.json` and `server/grafana/inference_dashboard_test.go` (44.10); `server/monitor/signal_inference_overruns.go` and its test, `NewInferenceOverrunsSignal()` in `registry.go`, both classes in `alert_classes_test.go`'s `alertClassKinds`, and SIGNALS.md §2.33 (44.11); and the five counters, registered where server's metric inventory reads them (44.9). This entry designs them. They land in server's repository in the same change as the metrics, as `grafana_test.go` requires. Until then server builds the current design's §14.7 page on absorbed charges.
-- **design/mocks/ui-app.html**: T60 and the edited screens, as "To mock" lists them.
-- **HANDOFF.md** section 11 gains nothing: until the second pass M12b builds the absorption and §9.11's refusal the current documents describe, which HANDOFF.md already points it at (CO-106).
-- **INTEGRATION.md Appendix A, CTEST-M12-07**, whose Build line reads the old rule twice: "a served model that differs charged and flagged, a second mismatch refusing the network's direct calls" becomes "a served model that differs charged in full, an overrun asking the network's admins, a second unanswered overrun in 30 days pausing that provider alone", and "no one charged past a cap, the excess absorbed and shown" becomes "a costlier receipt charged in full past its cap and shown, the cap it passed refusing the next call"; its test `TestComputeDirectMismatchFlagged` becomes `TestComputeDirectOverrunAsksAndPauses`. These change at the fold; until then CTEST-M12-07 tests the absorption M12b builds.
-- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 16's row to section 2's table, OVR-1 to OVR-10, gating the second pass, after the IMP tests in wave 8, rendered by `patch26_ovr.py`, with MODEL-3 and PAY-4 changed at the fold and keeping their current words until then; and what OVR's tests need from the harness in section 4.
-- **Not touched**: DESIGN.md (Appendix D lists its two amendments for the design-records track), RECORD.md, the skills (no agent sees or answers an overrun's question; a refused call names `provider_stopped` or `provider_paused` as any `model_refused` names its rule), README.md (it promises no budget cap), ur.io/cli (its points stand), and factury, since §44 cites no paper.
-
-### Tests
-
-*2026-12-09. OVR-1 to OVR-10: INTEGRATION.md section 10's tests for CO-103, CO-104 and UI-52: direct-call overruns,
-charged to the network, the person asked whether to keep using the provider, and watched (DESIGN-COMPUTE §44), in
-section 10's format. Their gate is the second pass, as the owner decided (CO-106), after the tests of entries 1, 3, 4,
-6, 8, 9 and 11 to 15: none of them gates version 0 or a milestone's exit of the current design, whose M12b builds the
-absorption §9.7 describes until then. A milestone that reads "second pass, on M12b" names the part of the current
-design the test builds on, and wave 8 orders them last, after the IMP tests. The stack runs them on fakes,
-FakeInferenceProvider standing for SayGM and engy, since no live provider can be made to overrun. Seven are P0: a call
-charged past its budget in full, the $5 bound across parallel calls, the question and who answers it, Stop using and
-Use again, the pause, the counters with no network and the monitor's signal. MODEL-3 and PAY-4 change at the fold,
-since they assumed the answer to Q-BAL-16 that the owner didn't choose, and keep their current words until then. Links
-to the tests of entries 1 to 15 point to those entries' tests in this document, and links to other tests point to
-INTEGRATION.md.*
-
-Each block goes into section 10 when entry 16 is folded in, after entries 1 to 15:
-
-| Block | Goes into |
-|---|---|
-| The tests at a glance | 10.4: the OVR area last |
-| OVR. Direct-call overruns | 10.10, a new area, last |
-| MODEL-3 and PAY-4, changed at the fold | 10.10: both tests in full |
-| The map | 10.5: the new rows of CO-103, CO-104 and UI-52, and the rows the OVR tests join |
-| Coverage by surface | 10.6: the rows the OVR tests add or change, T60 among them |
-| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the OVR tests last, the leg-runs and the gates |
-| The owner's decisions | 10.9: decision 1 |
-| Section 10's opening | the opening's counts and its dated paragraph |
-
-**To fold.** After the folds of entries 1 to 15, in the section-10 generator (e2e-plan), run
-`python3 patch26_ovr.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
-INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 400, 147 of them gating version 0, as before.
-patch26_ovr.py runs after entry 15's patch25_imp.py, which folds first, and refuses to run before it; it keeps entry
-15's additions and writes its tests to specs17.txt. It was tested only into a copy of the generator with patches 14 to
-25 applied in order.
-
-#### The tests at a glance
-
-*Into 10.4: the OVR area last. MODEL-3's and PAY-4's rows stay, since their titles, milestones and legs don't change.*
-
-**OVR.** Direct-call overruns: charged to the network, the person asked, and watched (second pass)
-
-| Test | What happens | Pri. | Milestone | Legs |
-|---|---|---|---|---|
-| [OVR-1](#ovr-1) | A direct call is charged past its budget, in full | P0 | second pass, on M12b | stack |
-| [OVR-2](#ovr-2) | At most $5 passes a network's budgets at once | P0 | second pass, on M12b | stack |
-| [OVR-3](#ovr-3) | The network's admins are asked whether to keep using the provider | P0 | second pass, on M12b | stack |
-| [OVR-4](#ovr-4) | Stop using takes the provider off the direct path, and Use again brings it back | P0 | second pass, on M12b | stack |
-| [OVR-5](#ovr-5) | With no answer, a second overrun pauses that provider alone | P0 | second pass, on M12b | stack |
-| [OVR-6](#ovr-6) | After Keep using, a notice at most once a day | P1 | second pass, on M12b | stack |
-| [OVR-7](#ovr-7) | Overruns counted by provider and model, never by network | P0 | second pass, on M12b | stack |
-| [OVR-8](#ovr-8) | The monitor raises overruns, WARN and PAGE, naming no network | P0 | second pass, on M12b | stack |
-| [OVR-9](#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
-| [OVR-10](#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
-
-#### OVR. Direct-call overruns: charged to the network, the person asked, and watched (second pass)
-
-<a id="ovr-1"></a>
-
-##### OVR-1. A direct call is charged past its budget, in full
-
-*P0 · second pass, on M12b · stack · from CO-103, CO-35, CO-41, CO-42, CO-18*
-
-An agent near its daily budget makes a direct call, and the provider serves and bills a costlier model: the network is
-charged the provider's charge in full, the part past the call's budget reservation is booked as its overrun and shown
-on the call, and the budget it passed refuses the next call until a person raises it.
-
-**Who:** dana with credit, her agent build-helper at $5 a day with $0.05 left, and FakeInferenceProvider standing for
-SayGM under the test policy, set to serve and bill deepseek-r2 when deepseek-v4.1-flash is declared.
-
-1. Build-helper calls deepseek-v4.1-flash: the balance holds the declared model's worst case, and the daily budget
-   takes the call's reservation, its last $0.05, the smallest room that covers that worst case.
-2. The provider's receipt names deepseek-r2 at $2.00: the broker charges $2.00 at the catalog's prices, books $1.95 as
-   the charge's `overrun_nano_usd` with deepseek-v4.1-flash as its `declared_id`, and build-helper's daily budget
-   stands $1.95 past its cap.
-3. Build-helper's next call is refused `budget`, naming the daily budget; the run offers the raise, Dana approves $10
-   on her phone, and the call goes on with $3.05 left.
-4. A second agent calls the same model with room to spare, and the provider serves what was declared.
-
-**Holds**
-
-- The charge is the provider's in full: the balance, the spend view, the statement and every budget that applies count
-  $2.00, and nothing is absorbed or forgiven.
-- The call's `usage` event and its line in `ur compute charges` read "SayGM charged $2.00: $1.95 past build-helper's
-  daily budget. It served deepseek-r2, not deepseek-v4.1-flash."
-- The second agent's call books no overrun and opens no question.
-
-**Also:** A receipt names another model at a charge within the reservation: a mismatch, shown on the call and counted,
-that asks nothing. A receipt names an alias the provider maps to the declared model: neither. The day rolls over: the
-budget starts again at zero.
-
-*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute` (Charges, RaiseBudget, Spend); CLI: `ur compute charges`,
-`ur compute budget`, `ur approve`; MCP: `compute_balance`; bot tools: `compute_balance`, `compute_budget_raise`;
-services: compute, api, evs; outside: FakeInferenceProvider.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr1`. *Builds on* DESIGN-COMPUTE §44.4 (D-OVR-1, D-OVR-2, D-OVR-3), §9.7,
-§6.6, §16.4.
-
-<a id="ovr-2"></a>
-
-##### OVR-2. At most $5 passes a network's budgets at once
-
-*P0 · second pass, on M12b · stack · from CO-103, CO-35, CO-41, CO-42*
-
-Parallel direct calls each take their budget reservation, so no two spend the same room; the exposure rule keeps the
-open calls' shortfalls within $5, so at most $5 passes the network's budgets at once; and a charge that takes the
-balance below zero stops calls and searches until a top-up repays it.
-
-**Who:** dana with $5 of credit, five agents at $5 a day with $0.50 left each, and FakeInferenceProvider standing for
-SayGM, whose costliest model's worst case is $3.00, set to bill that for every call.
-
-1. The five call at once: the first two take their $0.50 reservations in the network's one script, a $2.50 shortfall
-   each; the other three, whose shortfalls would take the open ones past $5, are refused `held` before they are
-   signed.
-2. The two settle at $3.00 each: both budgets stand $2.50 past their caps, $5 across the network, and the balance
-   falls to $1 below zero.
-3. A local model's call, a file read and a fetch go on; a remote model's call and a search are refused by name.
-4. Dana tops up $10: the $1 owed is repaid first, and the other agents' calls go on, two at a time.
-
-**Holds**
-
-- No room is spent twice, and at no moment do the open direct calls' shortfalls pass $5.
-- The network owes what it was charged, and no row books an amount URnetwork absorbed.
-
-**Also:** The broker restarts between the holds and the settlements. A TEE call and a search are never charged past
-their holds.
-
-*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute` (Charges, Spend); CLI: `ur compute charges`,
-`ur compute status`; MCP: `compute_balance`; services: compute, api; outside: FakeInferenceProvider.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr2`. *Builds on* DESIGN-COMPUTE §44.4 (D-OVR-2, Q-OVR-2, Q-OVR-3), §9.7,
-§9.9.
-
-<a id="ovr-3"></a>
-
-##### OVR-3. The network's admins are asked whether to keep using the provider
-
-*P0 · second pass, on M12b · stack · from CO-104, UI-52, CO-103*
-
-Each overrun opens, or adds to, the network's question for its provider; a wake with no content reaches the member
-whose call it was and the network's Owners, Admins and Network admins; each device writes the words; only a person who
-may write the compute policy answers, by their own act, and no agent sees the question.
-
-**Who:** acme: ana (Owner, phone and laptop), ben (Admin), dee (Network admin), cleo (Member) and her agent
-build-helper at $5 a day, a tagged runner with an agent of its own, and FakeInferenceProvider standing for SayGM.
-
-1. Build-helper's call is charged $2.00, $1.95 past its daily budget: the broker opens acme's question for SayGM and
-   hints the `compute` topic to the devices of cleo, ana, ben and dee, each of which raises `compute_overrun`.
-2. Ana's phone writes the notification from the overrun's fields, "SayGM charged past a budget", then "$2.00 for a
-   call build-helper's budget had $0.05 left for. Keep using SayGM?"; T7's card and Needs you name the models served
-   and declared and offer Keep using and Stop using, neither marked recommended.
-3. Cleo's devices read "SayGM charged past your budget" and that acme's admins were asked, with no choice to make.
-4. Build-helper's `compute_balance`, the runner's agent through the sdk's `AnswerOverrun`, cleo with
-   `ur compute providers keep saygm`, and a process under Claude Code on ana's laptop running the same: none sees the
-   question, and each answer is refused.
-5. A second SayGM overrun adds to the open question. Ben answers Keep using in the console's Needs you, on his
-   laptop's /dev/tty: the question closes on every device.
-
-**Holds**
-
-- The wake carries no content: each device writes the words from what `GET api/compute/overruns` gives its role.
-- Only an Owner, Admin or Network admin answers, by their own act on an untagged device; no agent, tagged sidecar, MCP
-  tool or harness process sees the question or answers it.
-- Acme has one question for each provider, open or answered.
-
-**Also:** In dana's personal network she is asked, and the card reads "your budget". On sam's Community network every
-member device gets the wake, and the answer comes from an untagged device whose policy lets its person write the
-compute block.
-
-*Uses* sdk: `Compute` (Overruns, AnswerOverrun), `AddEventListener`; CLI: `ur compute providers`, `ur status`; MCP:
-`compute_balance`; bot tools: `compute_balance`; services: compute, api, push; outside: FakeInferenceProvider, a
-pseudo-terminal.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr3`. *Builds on* DESIGN-COMPUTE §44.5 (D-OVR-4, Q-OVR-4, Q-OVR-5), §44.8,
-§44.12; DESIGN-UI T7, CN6.
-
-<a id="ovr-4"></a>
-
-##### OVR-4. Stop using takes the provider off the direct path, and Use again brings it back
-
-*P0 · second pass, on M12b · stack · from CO-104, UI-52, CO-18*
-
-An admin's Stop using signs the network's compute block with the provider in `direct_stopped`, so the broker and each
-router refuse that provider's direct calls and the person's alternates carry its models; Use again undoes it, and the
-provider's next overrun asks again.
-
-**Who:** acme: ana (Owner), cleo (Member) with engy's deepseek-v4.1-flash named as the alternate for SayGM's, a SayGM
-model with no alternate, a TEE model, an enclave, and FakeInferenceProvider standing for SayGM and engy.
-
-1. Ana taps Stop using on the question's card: her device signs the compute block with `saygm` in `direct_stopped`,
-   and the broker's projection takes it.
-2. Cleo's agent calls SayGM's deepseek-v4.1-flash: her router sends the call to engy's, under her alternates; a run on
-   the model with no alternate gets `model_refused` with `provider_stopped`, the Harness offering another model, and
-   T4 greys it, "Your network stopped using SayGM".
-3. A modified client sends a SayGM call straight to the broker: it is refused `provider_stopped`. A SayGM call
-   authorized before the stop settles as any call does.
-4. Ana runs `ur compute providers resume saygm` and answers on /dev/tty: SayGM's calls go through again, and its next
-   overrun opens a new question.
-
-**Holds**
-
-- The stop names the provider, never a model, and binds its direct path alone: the TEE model, the enclave, searches
-  and engy go on.
-- Nothing is refunded: acme owes the overrun as charged.
-
-**Also:** On sam's Community network each device refuses SayGM from its store's signed policy. Cleo, a member, can
-neither stop nor resume SayGM.
-
-*Uses* sdk: `Compute` (Providers, AnswerOverrun), `Models`, `NewHarness` (NewAgent, Prompt); CLI:
-`ur compute providers`, `ur models`; MCP: `compute_balance`; services: compute, api, evs; outside:
-FakeInferenceProvider, a pseudo-terminal.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr4`. *Builds on* DESIGN-COMPUTE §44.6 (D-OVR-5, Q-OVR-6), §16.4, §16.6,
-§34.9; DESIGN-UI T4, T60.
-
-<a id="ovr-5"></a>
-
-##### OVR-5. With no answer, a second overrun pauses that provider alone
-
-*P0 · second pass, on M12b · stack · from CO-104, CO-103, CO-42*
-
-With no answer calls go on, each charged in full; a second overrun from the same provider within 30 days of the
-question's first pauses that provider's direct calls for the network until someone answers, and nothing else is
-refused.
-
-**Who:** acme: ana (Owner, away), cleo (Member) and her agents, engy's model named as an alternate, a TEE model, an
-enclave, and FakeInferenceProvider standing for SayGM, set to overrun on chosen calls.
-
-1. Day 1: a SayGM call overruns and the question opens; no one answers, and cleo's agents' SayGM calls go on, each
-   charged in full.
-2. Day 12: a second overrun. In the transaction that books it the broker pauses SayGM for acme; the wake goes out
-   again, and the card reads "SayGM is paused for your network", then "It charged past a budget again before anyone
-   answered. Keep using SayGM?"
-3. Cleo's next SayGM call goes to engy's, under her alternates; a run with no alternate gets `model_refused` with
-   `provider_paused`.
-4. The cache is flushed: the network's projection, rebuilt from Postgres, still holds the pause.
-5. Day 45, still no answer: SayGM is still paused. Ana answers Keep using, and the pause lifts at once. After a later
-   pause she answers Stop using, and the pause becomes a stop.
-
-**Holds**
-
-- The pause touches SayGM's direct calls alone: the TEE model, the enclave, searches and engy go on, and nothing
-  refuses all of acme's direct calls.
-- URnetwork's review sets no pause and no refusal; only a second unanswered overrun pauses, and only an answer lifts
-  it.
-
-**Also:** The second overrun comes on day 35: it adds to the question and pauses nothing. Engy's overrun opens engy's
-own question. A mismatch within the reservation counts toward no pause.
-
-*Uses* sdk: `Compute` (Overruns, AnswerOverrun), `NewHarness` (NewAgent, Prompt); CLI: `ur compute providers`;
-services: compute, api, push; outside: FakeInferenceProvider.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr5`. *Builds on* DESIGN-COMPUTE §44.7 (D-OVR-6, Q-OVR-7, Q-OVR-8), §9.11,
-Appendix K (K-129).
-
-<a id="ovr-6"></a>
-
-##### OVR-6. After Keep using, a notice at most once a day
-
-*P1 · second pass, on M12b · stack · from CO-104, UI-52*
-
-After Keep using, a later overrun from that provider notifies those who may answer at most once a day, with Stop
-using, and asks nothing; no pause follows.
-
-**Who:** acme: ana (Owner), cleo (Member) and her agents, and FakeInferenceProvider standing for SayGM.
-
-1. Ana keeps SayGM. That afternoon three SayGM calls overrun: one notification, "SayGM charged past a budget again",
-   with Stop using as its one action, and T7's line counts 3 since her answer.
-2. The next day another overrun brings one more notification.
-3. Ana taps Stop using on it, and SayGM stops as a stop from the question does.
-
-**Holds**
-
-- Nothing is asked and nothing pauses after Keep using, however many overruns follow.
-- Each overrun of cleo's calls shows on its call and in `ur compute charges`.
-
-**Also:** Ana changes her answer in Model providers (T60) with no question open.
-
-*Uses* sdk: `Compute` (Overruns, Providers, AnswerOverrun), `AddEventListener`; CLI: `ur compute providers`,
-`ur compute charges`; services: compute, api, push; outside: FakeInferenceProvider.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr6`. *Builds on* DESIGN-COMPUTE §44.5 (D-OVR-7, Q-OVR-9); DESIGN-UI T7,
-T60.
-
-<a id="ovr-7"></a>
-
-##### OVR-7. Overruns counted by provider and model, never by network
-
-*P0 · second pass, on M12b · stack · from CO-104, CO-103*
-
-The broker counts direct calls settled, mismatched and overrun, the amounts past the reservations, and the questions'
-answers and pauses, by provider and model alone; the inference dashboard reads those five counters and no other.
-
-**Who:** dana's, acme's and sam's networks calling SayGM and engy through FakeInferenceProvider, one receipt naming a
-model outside the catalog, the compute service's metrics scraped by the test, and the pinned promtool.
-
-1. A recorded hour of calls: honest ones, mismatches within the reservation, overruns, an alias, and a receipt naming
-   an id outside the catalog; one question kept, one stopped, one resumed and one paused.
-2. The test scrapes the compute service's metrics and reads the charge rows and the questions' rows.
-3. It evaluates the dashboard's nine panels with promtool over the scraped series.
-
-**Holds**
-
-- Each counter's labels are `provider` and `model`, or `provider` and `answer`, beside the scrape's own; `model` is a
-  catalog id or `other`, never a provider's text.
-- The counts and sums equal the rows', and the panels show them; an alias counts as no mismatch.
-- No series, label value, expression or panel holds a network, member, sidecar, agent, account, request or charge id,
-  hashed or not.
-
-**Also:** The broker restarts mid-hour: the first-count form counts a series born within the hour whole.
-
-*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute` (Charges); services: compute, api; outside:
-FakeInferenceProvider, promtool.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr7`. *Builds on* DESIGN-COMPUTE §44.9 (D-OVR-8, Q-OVR-10, Q-OVR-14), §44.10
-(D-OVR-9, Q-OVR-13), §14.7.
-
-<a id="ovr-8"></a>
-
-##### OVR-8. The monitor raises overruns, WARN and PAGE, naming no network
-
-*P0 · second pass, on M12b · stack · from CO-104*
-
-The monitor's `inference-overruns` probe reads the last hour's charge rows every 5 minutes, and raises
-`inference-overrun` (WARN) for any overrun and `inference-overrun-surge` (PAGE) when one provider's come from 3 or
-more networks or pass $50, naming providers and models alone.
-
-**Who:** the monitor on the stack with its read-only PostgreSQL role and a fake Slack, four networks, and
-FakeInferenceProvider standing for SayGM and engy.
-
-1. Before the compute schema's migration has run the signal is off. After it, four SayGM overruns from 2 networks,
-   $3.10 in all: the next run raises `inference-overrun`, target `inference/saygm`, "SayGM charged 4 direct calls past
-   their budget reservations in the last hour, $3.10 in all", with each model's count and sum and that networks were
-   counted, not named.
-2. An overrun from a third network within the hour raises `inference-overrun-surge` to the PAGE tier. Engy's overruns
-   of $49 from 2 networks raise a WARN only, and of $51 from one network a PAGE.
-3. An hour with no SayGM overrun clears SayGM's alerts; engy's stay its own.
-4. The probe's query fails: the monitor's own visibility alert rises.
-
-**Holds**
-
-- The probe's one query carries `/* monitor-signal-2.33-inference-overruns */`, only reads, and returns provider and
-  model names, counts and sums, the networks counted inside PostgreSQL.
-- No alert, target or symptom carries a network, member, sidecar, agent, account, request or charge id: ids planted in
-  the rows appear in none.
-- The alerts go through the monitor's Slack notifier, and Grafana's rules and contact points are unchanged.
-
-**Also:** A malformed aggregate is reported as the probe's error, never raised as an overrun.
-
-*Uses* sdk: `NewHarness` (NewAgent, Prompt); services: compute, api; outside: FakeInferenceProvider, the monitor, a
-fake Slack.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr8`. *Builds on* DESIGN-COMPUTE §44.11 (D-OVR-10, Q-OVR-11, Q-OVR-12),
-§14.7.
-
-<a id="ovr-9"></a>
-
-##### OVR-9. `ur compute providers`, the sdk and the apps share one answer
-
-*P1 · second pass, on M12b · stack · from CO-104, UI-52*
-
-`ur compute providers` lists the network's direct providers and their states, and its `keep`, `stop` and `resume` are
-the person's own act on /dev/tty; the sdk's `Providers`, `Overruns` and `AnswerOverrun` give the apps the same;
-`ur status` and `ur compute charges` name an overrun.
-
-**Who:** acme: ana (Owner; her laptop's terminal and her phone), cleo (Member), an agent under Claude Code on ana's
-laptop, and FakeInferenceProvider standing for SayGM and engy.
-
-1. With a question open, `ur status` on ana's laptop reads "SayGM charged past a budget: `ur compute providers`";
-   `ur compute providers` lists SayGM first, then engy `in use`, each with its overruns in the last 30 days, and
-   `--json` gives the same.
-2. Ana runs `ur compute providers stop saygm`: it prints what will change, which models move to engy and which stop,
-   and reads her answer on /dev/tty.
-3. The same command from the agent's shell, under the harness, and from a script with no terminal is refused, naming
-   the rule.
-4. Ana's phone, through `Providers`, shows SayGM stopped, by ana, with the time; Use again in Model providers calls
-   `AnswerOverrun` with `resume`, and SayGM is in use again.
-5. `ur compute charges` lists the overrun's line: the provider, the charge, how far past which budget, and the models
-   served and declared.
-
-**Holds**
-
-- The CLI and the apps read and write one state, and an answer from either shows on both at once.
-- Cleo's `ur compute providers` lists the states alone, and her `stop` is refused as a member's.
-
-**Also:** A misspelled provider: the command names the providers there are.
-
-*Uses* sdk: `Compute` (Providers, Overruns, AnswerOverrun, Charges); CLI: `ur compute providers`,
-`ur compute charges`, `ur status`; services: compute, api; outside: FakeInferenceProvider, a pseudo-terminal.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr9`. *Builds on* DESIGN-COMPUTE §44.8 (D-OVR-11), §15.1, §15.3; DESIGN
-§5.8; DESIGN-UI T60.
-
-<a id="ovr-10"></a>
-
-##### OVR-10. Who sees an overrun, and what the provider learns
-
-*P1 · second pass, on M12b · stack · from CO-104, CO-103, CO-33*
-
-Each role sees an overrun as §44.12 says: the roles that see every charge see its agent, budget, amounts and models; a
-member sees their own; an agent sees its run's cost and a refusal's rule; the broker keeps the rows; the provider
-learns nothing new.
-
-**Who:** acme: ana (Owner), ben (Admin), fay (Billing admin), gil (Auditor), cleo and dee (Members), cleo's agent, and
-FakeInferenceProvider recording every request it gets.
-
-1. Cleo's agent's call overruns, and each person reads `ur compute charges` and the overruns on their own device.
-2. SayGM pauses after a second overrun; cleo's agent's next call to it is refused.
-
-**Holds**
-
-- Ana, ben, fay and gil see the call's agent, the budget it passed and by how much, the charge, the models served and
-  declared, and the question's state; cleo sees her own call's overrun and the question's state; dee sees the
-  question's state and nothing of cleo's call.
-- Cleo's agent sees its run's cost through `compute_balance`, as before, and its refusal names `provider_paused`; it
-  never sees the question.
-- The provider's requests carry nothing they didn't before: no network, member or budget.
-- The charge row keeps the overrun and the declared model, and the question's row its provider, counts, sums and
-  answer with the answering sidecar's opaque id, each on §2.8's list.
-
-**Also:** An IT admin and a Network admin see each overrun as an Admin does.
-
-*Uses* sdk: `Compute` (Overruns, Charges); CLI: `ur compute charges`, `ur compute providers`; MCP: `compute_balance`;
-bot tools: `compute_balance`; services: compute, api; outside: FakeInferenceProvider.
-
-*In* `user_overrun_test.go`, `TestE2eUserOvr10`. *Builds on* DESIGN-COMPUTE §44.12, §9.10, §14.6 (compute-3,
-compute-6), §2.8; Q-OVR-15.
-
-#### MODEL-3 and PAY-4, changed at the fold
-
-*Into 10.10 at the fold, both in full; until then they keep their current words. MODEL-3's second costlier receipt,
-unanswered, pauses that provider alone instead of refusing the network's direct calls (§44.7), and its test is renamed
-to say so; PAY-4's costlier receipt is charged past its cap instead of being absorbed (§44.4). Each adds the owner's
-ids to its sources.*
-
-In [MODEL-3](INTEGRATION.md#model-3), "A remote model, after an honest warning", the test now reads in full:
-
-**MODEL-3. A remote model, after an honest warning**
-*P0 · M12b · stack; live (engy, SayGM) · from CO-18, CO-28, CO-33, CO-34, CF-15, CO-3, CO-103, CO-104*
-
-A person picks a remote model that isn't in a TEE, reads what is exposed, accepts once, and pays for exactly what they
-used.
-
-**Who:** dana with credit, an `engy-*` model, a browser and a phone.
-
-1. Dana picks the model: the disclosure's full text shows, and Dana accepts, chats, stops an answer, and retries a
-   dropped one.
-2. The provider's answer names another, costlier model twice, each time past the call's budget reservation, which a
-   budget near its cap left small. Its usage lookup fails for an hour.
-
-**Holds**
-
-- No call leaves before the acknowledgment, however the model was reached: a pick, a switch, a continuation or a child
-  agent.
-- The hold is the declared model's worst case, the charge is what the provider used, and no one is charged twice for a
-  retry.
-- Each is charged in full, past the budget, and shown on its call; the first asks Dana whether to keep using the
-  provider, and the second, unanswered, pauses that provider alone, never her other direct calls. A hold with no
-  answer is released in its time.
-- The provider sees the prompt and an exit's address, and URnetwork's servers see neither prompt nor answer.
-
-**Also:** A new version of the text asks again. The person says Not now. The broker restarts between the hold and the
-settlement.
-
-*Uses* sdk: `Models`, `NewHarness`, `SetModel`, `Disclosures`, `AckDisclosure`, `Compute`; CLI: `ur models`,
-`ur infer`, `ur disclosures ack`; MCP: `compute_balance`; services: compute, api, evs, connect; outside:
-FakeInferenceProvider.
-
-*In* `user_model_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
-`TestDirectSecondUnansweredOverrunPausesProviderOnly`.
-
-In [PAY-4](INTEGRATION.md#pay-4), "An agent hits its budget", the test now reads in full:
-
-**PAY-4. An agent hits its budget**
-*P0 · M12a; direct models at M12b · stack · from CO-35, CO-41, CO-11, CO-103*
-
-An agent stops at its daily budget, the person raises it once, and the work continues.
-
-**Who:** dana, an agent at $5 a day, its children, a device at $50.
-
-1. The agent reaches its cap mid-task. The run offers the raise. Dana approves on the phone. The retry goes on.
-2. Parallel calls push against agent, device and member caps at once.
-
-**Holds**
-
-- The refusal names which line stopped it. The raise is one approval, stored once however often it is sent, and lifts
-  only its subject.
-- No cap is passed by parallel calls; a direct call's costlier receipt is charged in full, past its cap, and shown,
-  and the cap it passed refuses the next call until it is raised.
-- No agent can raise a budget.
-
-**Also:** The raise is approved after the day rolls over. A child spends its parent's budget.
-
-*Uses* sdk: `Compute`, `GetApprovals`, `NewHarness`; CLI: `ur compute budget`, `ur approve`; MCP: `compute_balance`;
-bot tools: `compute_balance`, `compute_budget_raise`; services: compute, api, evs.
-
-*In* `user_pay_test.go`, `TestE2eUserPay4`. *Builds on* `TestComputeBudgetRaiseStoredOnce`, CTEST-M12-07's caps.
-
-#### The map
-
-*Into 10.5: the rows of CO-103, CO-104 and UI-52 are new; the OVR tests, and MODEL-3 and PAY-4 through their new
-sources, join the others. Rows read as they will once entries 1 to 15 and this one are folded in.*
-
-**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
-
-| Case | What it is | Tests |
-|---|---|---|
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10) |
-| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](INTEGRATION.md#model-5), [PAY-2](INTEGRATION.md#pay-2), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
-| CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](INTEGRATION.md#model-6), [PAY-4](INTEGRATION.md#pay-4), [ENC-4](INTEGRATION.md#enc-4), [TOOL-4](INTEGRATION.md#tool-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
-| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](INTEGRATION.md#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5) |
-| CO-103 | Direct calls charged past their budgets, in full, with URnetwork absorbing nothing | [MODEL-3](INTEGRATION.md#model-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-10](#ovr-10) |
-| CO-104 | Ask whether to keep a provider that charged past a budget; a dashboard and a monitor signal for overruns | [MODEL-3](INTEGRATION.md#model-3), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
-
-**DESIGN-UI, the owner's statements.**
-
-| Case | What it is | Tests |
-|---|---|---|
-| UI-52 | Alert the person when a provider charges past a budget, asking whether to keep using it | [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
-
-#### Coverage by surface
-
-*Into 10.6: the rows the OVR tests add or change, T60 among them. Each table sorts by count, so a changed row may
-move.*
-
-**The sdk's accessors.** ur.io's page Worker uses the same accessors.
-
-| Accessor | Tests | Which |
-|---|---|---|
-| `NewHarness` | 145 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8) |
-| `Models` | 64 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4) |
-| `Compute` | 30 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
-| `AddEventListener` | 14 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6) |
-
-**The MCP tools.**
-
-| Tool | Tests | Which |
-|---|---|---|
-| `compute_balance` | 9 | [MODEL-3](INTEGRATION.md#model-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-10](#ovr-10) |
-
-**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
-
-| Tool | Tests | Which |
-|---|---|---|
-| `compute_balance` | 4 | [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-10](#ovr-10) |
-| `compute_budget_raise` | 3 | [PAY-4](INTEGRATION.md#pay-4), [PAR-1](#par-1), [OVR-1](#ovr-1) |
-
-**The CLI commands.**
-
-| Command | Tests | Which |
-|---|---|---|
-| `ur approve` | 10 | [TEAM-6](INTEGRATION.md#team-6), [MAIL-4](INTEGRATION.md#mail-4), [NET-2](INTEGRATION.md#net-2), [REC-2](INTEGRATION.md#rec-2), [PAY-4](INTEGRATION.md#pay-4), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [OVR-1](#ovr-1) |
-| `ur compute` | 18 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
-| `ur models` | 45 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4) |
-| `ur status` | 12 | [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-6](INTEGRATION.md#start-6), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [REC-6](INTEGRATION.md#rec-6), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [OVR-3](#ovr-3), [OVR-9](#ovr-9) |
-
-**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
-
-| Service or component | Tests |
-|---|---|
-| api | 359 |
-| evs | 280 |
-| compute | 163 |
-| push | 43 |
-
-**The outside parties and fixtures.**
-
-| Party or fake | Tests |
-|---|---|
-| FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
-| a fake Slack | [OVR-8](#ovr-8) |
-| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9) |
-| promtool | [OVR-7](#ovr-7) |
-| the monitor | [OVR-8](#ovr-8) |
-
-**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
-itself (10.1).
-
-| Group | Screen | Tests |
-|---|---|---|
-| Bot | T4 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [BOT-6](INTEGRATION.md#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5) |
-| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6) |
-| Bot | T60 | [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
-| Console | CN6 | [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [PAR-2](#par-2), [OVR-3](#ovr-3) |
-
-#### Order, cadence and gates
-
-*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
-
-**Priorities.**
-
-| | What it means | Tests |
-|---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 157 |
-| P1 | every other use case, at its milestone | 228 |
-
-**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
-features a test needs, P0 before P1 before P2:
-
-| Wave | What must be in | Tests |
-|---|---|---|
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §44 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
-
-All 679 `stack` leg-runs take at most 90 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 60 shards a night and 68 a week at the bounds,
-and fewer once the first runs measure real times.
-
-**Gates.**
-
-- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
-  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23 and OVR-1 to OVR-10 gate the second pass alone, by the same rule: neither version 0 nor a
-  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
-  orders them.
-- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
-  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
-  provider's models.
-- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
-  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
-  release until its leg passes, and doesn't hold it (10.9, decision 7).
-- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
-  the tips, as section 7 says.
-
-#### The owner's decisions
-
-*Into 10.9: decision 1.*
-
-*The owner decided Q-OVR-1, when this entry is built, against its recommended answer: in the second pass (CO-106). So
-OVR-1 to OVR-10 gate the second pass, their milestone "second pass, on M12b", wave 8 orders them after entry 15's IMP
-tests, and MODEL-3 and PAY-4 keep their current words until the fold. The other questions of §44, Q-OVR-2 to Q-OVR-15,
-are peer review's, and each test follows its recommended answer.*
-
-The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
-the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
-also dropped CTEST-M13-07's Playwright suite.
-
-| # | Question | Answer | What it sets |
-|---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23 and OVR-1 to OVR-10, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
-
-#### Section 10's opening
-
-*Into section 10's opening: the counts and the dated paragraph.*
-
-This section plans **400 tests** in 36 areas: 157 P0, 228 P1 and 15 P2. It assumes the first version is all of
-DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
-person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
-
-Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
-SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
-hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
-BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
-CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
-(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
-making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
-on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
-(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
-mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
-a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
-critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
-Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
-too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
-and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
-SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
-sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
-getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
-SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
-joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
-OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
-CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
-since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
-GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
-UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
-Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
-second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
-model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
-answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
-gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
-its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
-bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
-first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
-test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
-with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
-PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
-reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
-Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
-Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
-to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
-joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
-whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
-the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
-hold and its sources.
+Folded on 2026-12-16 (QD-1838) in commit 0e5a84bd8: DESIGN-COMPUTE.md §44, "Direct-call overruns: charged to the network, the person asked, and watched", after §43, with the entry's 72 edits across the front matter (item 2 of the additions; CO-103, CO-104 and CO-106 among the owner statements, OVR among the codes, IC-1 to IC-40, §44 in the contents), §2's threats, §2.4 (IC-6; IC-40), §2.8, §6.6 (settlement in full, `provider_stopped` and `provider_paused`), §9.4 (`overrun_nano_usd` and `declared_id` in place of `absorbed_nano_usd`, and `compute_overrun_question`), §9.7, §9.9, §9.10, §9.11, §9.13, D-BAL-5, D-BAL-15, Q-BAL-14, Q-BAL-16 (decided by the owner in CO-103), §9's risks, §14.3 (`GET api/compute/overruns`, `POST api/compute/overruns/answer`), §14.5, §14.6 (compute-3, compute-6), §14.7, §15.1 (`ur compute providers`), §15.3, §16.4 (`direct_stopped`), §16.6, §17, §18, §19.1, §19.4 (187.5 to 270.5 engineer-months) and Appendices A (D-OVR-1 to D-OVR-12), B (Q-OVR-1 to Q-OVR-15, Q-OVR-1 decided by the owner in CO-106), C, D (`direct_stopped` and the `compute` topic's hint), F (CO-103, CO-104, CO-106), G (Q-BAL-16 settled, G.2's M12b row gone), G.1, H (the two changed owner positions) and I, and K-129 new in Appendix K; DESIGN-UI.md's 7 edits (UI-52 among the owner statements, T4, T7, T60 new, the terminal's Needs you, CN6 and the overrun's words) with its "to mock" list as Next item 21; INTEGRATION.md Appendix A's CTEST-M12-07, its test `TestComputeDirectOverrunAsksAndPauses`; and [OVR-1 to OVR-10](INTEGRATION.md#ovr-1) in INTEGRATION.md section 10, which gate the second pass, with [MODEL-3](INTEGRATION.md#model-3) and [PAY-4](INTEGRATION.md#pay-4) changed in full and CO-103, CO-104, CO-106 and UI-52 rows in the map. The dashboard, its test, the monitor signal and the counters are server's, built with §44 in the second pass, on M12b. The OVR anchors here keep earlier links working. <a id="ovr-1"></a><a id="ovr-2"></a><a id="ovr-3"></a><a id="ovr-4"></a><a id="ovr-5"></a><a id="ovr-6"></a><a id="ovr-7"></a><a id="ovr-8"></a><a id="ovr-9"></a><a id="ovr-10"></a>
 
 ## 17. Linux updates: `ur` checks the signed sums and updates itself (CO-105)
 
-### The owner's words
-
-On 2026-12-09 the owner asked to be prompted with the design's remaining open questions one at a time. Open question 4 of 5 was Q-REPO-6, DESIGN.md's one open owner question:
-
-> CO-105: Asked "Open question 4 of 5 (design, Q-REPO-6, Linux updates): version 1 ships no apt or yum repository (owner decision 213). How do Linux users update `ur`? The design is already written to the recommended answer, marked "proposed".": "A self-updater". The option read: "`ur` checks the signed SHA256SUMS file and updates itself." The two options not chosen were "Re-run the verified installer (Recommended)", which read "Users re-run install.sh's verified path or fetch the next signed .deb or .rpm. You decide at version 1's exit review whether Linux users need repositories.", and "apt and yum repositories later", which read "Signed apt and yum repositories come after version 1, under a second offline two-person GPG key." (2026-12-09)
-
-Open question 3 of 5, Q-BAL-16, is entry 16's, and question 5 of 5 reaffirmed CO-44, as entry 16's owner words say.
-
-> CO-107: Answered entry 17's owner question (2026-12-09): Q-UPD-1, asked "Entry 17 (Linux updates), question 2 of 2. You chose a self-updater: `ur update` checks the signed SHA256SUMS under both release keys, never installs an older release, keeps the previous one for rollback, and leaves package installs to their package managers. Version 1's channels land in M6, and the current design says Linux users re-run install.sh. When should the self-updater be built?": "Before the merge, with M6 (Recommended)". The option read: "`ur update`, the daily check and the release layout ship in the first release, so every Linux install can update itself from the start. About 1 to 1.5 engineer-months, and 11 of its 12 tests gate version 0." The option not chosen was "In the second pass", which read "Until then Linux users re-run install.sh. Every install made before the updater ships needs install.sh run once more, by hand, to get it."
-
-Drafted 2026-12-09 and decided the same day. CO-105 decides Q-REPO-6 against the recommended answer. The owner then answered the entry's one owner question, when it is built, with the recommended option: before the merge, with DESIGN's M6, where Q-REPO-6 was needed, so that the first release anyone installs on Linux can update itself (CO-107, Q-UPD-1). The other sixteen questions are the designer's, each with its answer.
-
-### Summary
-
-`ur update` updates `ur` on Linux. It reads the release statement ur.io publishes, `latest.json` and the signed `SHA256SUMS`, and trusts it only when both release keys' signatures verify, RSA-4096 and ML-DSA-87, under the keys built into the `ur` that runs. It never installs a release older than the one running, and it refuses a statement older than one it has seen. Each statement now carries a signed expiry, 60 days after its promotion, so ur.io can hold a newer release back for 60 days at most before `ur` says it can't confirm it's current. `ur` judges that age by the latest time it can vouch for, its own clock, the api's or the statement's, so a wrong clock can neither stretch the 60 days nor fake their end, and every download stops at a size it can't pass.
-
-A script install keeps each release in a folder of its own, `/usr/local/lib/ur/<version>/`, and `/usr/local/bin/ur` links to the one in use. An update downloads and checks as the person, shows one preview and asks once. Then it uses `sudo` for the steps root owns, each named first: copy the checked archive into a folder only root can write, check it again there, unpack it, and move the link in one rename. The new release must pass a self-test before the old one goes. The previous release stays, and `ur update --rollback` goes back to it.
-
-A package install, `.deb`, `.rpm` or `.pkg.tar.zst`, is updated through its own manager: `ur` downloads and checks the next package of the same kind, then runs `apt-get`, `dnf` or `pacman` through `sudo`. It never writes a file the package owns. A snap is snapd's to update, a Homebrew install brew's, and a cloud VM moves to the newest image through the apps' cloud wizard. On macOS and Windows `ur update` checks and names the way that install updates.
-
-Each person's daemon checks once a day, at a random minute. A check reads one public file from ur.io and sends nothing that names the person, the computer or the version. `ur status` and the console's hint line say when a newer release is out. `ur update --daily off` stops the checks, and an administrator can stop them for the whole computer. Nothing is installed without the person's yes, or `--yes` where they set that up on purpose, and no agent can update `ur`.
-
-The rest follows: harness entries and units name the stable path, `/usr/local/bin/ur`, so an update moves none of them; `ur doctor` gains an Updates check; uninstall.sh removes every kept release; and install.sh lays releases out this way from the start.
-
-### When it lands
-
-Q-REPO-6 was DESIGN.md's one open owner question, needed by M6, where §4's v1 channels land ("Blocks: nothing before v1's channels (M6)"). CO-105 answers it, so M6 is built to the answer. An updater added later could not reach the releases installed before it: each of those would need install.sh once more, by hand. So it is built before the merge, with DESIGN's M6, as the owner decided (CO-107), its UPD tests gating version 0 at M6. Its fold into the documents keeps its place after entry 16, since its items quote the text entries 1 to 16 leave.
-
-Two parts touch entry 8's commands, which are built in the second pass: `ur doctor`'s Updates check and uninstall.sh's handling of the layout. They come with entry 8. Building this entry before the merge changes the owner's rule that design changes land after the current design (Changes to the owner's earlier positions), by the owner's own answer (CO-107).
-
-### To become DESIGN-COMPUTE.md §45
-
-Folded in, this is `## 45. Linux updates: ur checks the signed sums and updates itself`, after §44 and before Appendix A, each `####` heading below becoming `###`. Entry 16, which adds §44, folds first.
-
-#### 45.1 Purpose and scope
-
-The owner chose a self-updater for Linux: "`ur` checks the signed SHA256SUMS file and updates itself" (CO-105). This section designs it: what `ur update` reads and what it trusts, how it keeps an older or withheld release from being taken for the newest, where a script install keeps its releases so an update is one atomic step, how a package install is updated without touching the package's files, when it checks and how to turn that off, and what a check shows anyone. It also carries the answer through install.sh, `ur install`, `ur doctor`, `ur status` and the uninstall script.
-
-It doesn't design an updater for macOS or Windows, which `ur update` only checks for (45.5; Q-UPD-13), apt or yum repositories, which stay Later (DESIGN-DEFER.md), or a release log, which stays Later too (DESIGN §2.19).
-
-#### 45.2 Requirements
-
-| Id | Requirement | Source |
-|---|---|---|
-| R-UPD-1 | On Linux, `ur` checks the signed `SHA256SUMS` and updates itself | CO-105: "`ur` checks the signed SHA256SUMS file and updates itself." |
-| R-UPD-2 | Nothing is used until both release keys' signatures verify, under keys the running `ur` holds | [owner decision 821](DESIGN.md#od-821)'s answer 6, [owner decision 822](DESIGN.md#od-822); DESIGN §4.10: "`ur` itself requires both signatures wherever it checks something the release keys signed" |
-| R-UPD-3 | No update installs an older release, and a withheld newer release is noticed | derived: R-UPD-1; DESIGN §4.10's "ur.io could roll a new install back to an older signed release"; 45.4's research |
-| R-UPD-4 | Every moment, `ur` is the old release or the new one, and a new one that fails goes back | derived: R-UPD-1 |
-| R-UPD-5 | A package install is updated by its own package manager; `ur` writes no file a package owns | derived: R-UPD-1; DESIGN §4.10's packages; DESIGN-COMPUTE §38.14's install methods |
-| R-UPD-6 | A check names no person, computer or version, and nothing about updates is reported to URnetwork | DESIGN §2.8, "Private from us"; I-18 |
-| R-UPD-7 | Nothing installs without the person's own act; no agent updates `ur`; the checks can be turned off | DESIGN §5.8; DESIGN-COMPUTE §38.9's rule for callers with a harness ancestor |
-| R-UPD-8 | `ur` never runs as root, and `sudo` runs only the steps root owns, each named first | DESIGN-COMPUTE §38.14, §38.16 (Q-INST-19) |
-| R-UPD-9 | Harness entries, units and manifests keep working across an update | DESIGN §4.10: harness configs use `ur`'s absolute path |
-| R-UPD-10 | Every download stops at a size known before it starts, and a wrong clock can't hide a withheld release | derived: R-UPD-3; 45.4's research |
-
-#### 45.3 What exists (2026-12-09)
-
-- **Packages and paths** (DESIGN §4.10). Linux gets `.deb`, `.rpm`, `.pkg.tar.zst` and `.tar.gz`, direct downloads with no apt or yum repository, GPG key or repository host ([owner decision 213](DESIGN.md#od-213)). A package puts `ur` at `/usr/bin/ur`; install.sh puts it at `/usr/local/bin/ur`, a file root owns. `git-remote-ur` and `git-credential-ur` are links to the same binary, and `ur-engine` ships beside it.
-- **Release integrity** (DESIGN §4.10). A release is promoted, not every build signed ([owner decision 264](DESIGN.md#od-264)). The two holders of the two offline two-person keys, one RSA-4096 and one ML-DSA-87, sign a promoted release's `SHA256SUMS` twice, an SSH signature under namespace `ur-release` and an ML-DSA-87 signature under FIPS 204 context `ur-release`, made by `ur-sign`. A commit on mmm publishes `SHA256SUMS`, `SHA256SUMS.sig`, `SHA256SUMS.mldsa` and `latest.json` under `https://ur.io/app/ur/`; `latest.json` is listed in the signed sums, and `ur-promote.zsh` never moves it backward. The artifacts are assets of the GitHub release.
-- **install.sh** pins the RSA key, reads `latest.json`, verifies the signature and the checksum with `ssh-keygen -Y verify`, fetches the artifacts from GitHub and refuses on any failure. What holds, DESIGN §4.10 and §2.8's EX7 say: GitHub alone can't ship a client, but ur.io serves both the script and its pin, so ur.io alone can ship one to a new script install, and a fresh install can't tell an older signed pair from the newest.
-- **`ur` checks both signatures** wherever it checks something the release keys signed, `ur release verify <dir>` among them, with the public keys built into it.
-- **No self-updater.** "v0 has no self-updater" (DESIGN §4.10). Q-REPO-6's recommended answer, re-run install.sh or fetch the next package, stood as the design, marked "proposed". A cloud indexer updates through its image's package source and the wizard's planned move to the newest image; a cloud enclave only by that move, since a package changed in place would leave its measured image (§11.3; D-ENC-22).
-- **Getting started** (§38, entry 8, built in the second pass). The uninstall script tells how each `ur` came, a script, a `.pkg` or a package, and what is URnetwork's (38.14); `ur doctor` checks the binary, its links and ur's path in harness entries, and never runs `sudo` (38.16); `ur setup` adds nothing of its own (R-INST-6).
-
-#### 45.4 What the research shows
-
-Two papers, which factury's research/papers files with notes checked against each paper:
-
-- **"A Look in the Mirror: Attacks on Package Managers"** (Cappos, Samuel, Baker and Hartman, ACM CCS 2008) shows that signatures alone don't make updates safe. A party that serves the files but can't forge a signature can still replay older signed metadata, so clients install a release with known flaws, or keep serving the same metadata, so clients never learn that a newer release exists; the authors call these replay and freeze attacks. A client needs signed freshness, and must refuse metadata older than what it already holds.
-- **"Survivable Key Compromise in Software Update Systems"** (Samuel, Mathewson, Cappos and Dingledine, ACM CCS 2010), which introduced The Update Framework (TUF), splits trust into roles with their own keys and thresholds, keeps the root keys the best protected and least used of all its keys, gives every metadata file an expiry so a freeze lasts only until then, has clients refuse older metadata than they hold, and changes keys only through metadata signed by keys the client already trusts.
-
-What this design takes: offline keys and a threshold, which it has already, both signatures, one from each of two kinds of key, where TUF counts any threshold of a role's keys; a signed expiry, judged by a time the client can vouch for, since an expiry assumes the client's clock is right; a version floor; each file's size in signed metadata, so a download stops past it, TUF's defence against endless data; and key changes signed by the keys before them. What it doesn't take: TUF's online timestamp key, since the party it would guard against here is ur.io itself, which would hold that key, and the offline expiry already bounds a freeze; and delegations, since one publisher signs every file.
-
-#### 45.5 How `ur` came, and who updates it
-
-`ur update` first finds how the `ur` that runs came, by the same finds as the uninstall script (38.14), and acts only where it may:
-
-| How it came | How `ur update` knows | Who updates it |
-|---|---|---|
-| install.sh, on Linux | `/usr/local/bin/ur` is a link into `/usr/local/lib/ur/` that no package owns | `ur update`: the new release beside the old, and one rename (45.8) |
-| a `.deb`, `.rpm` or `.pkg.tar.zst` | `dpkg -S`, `rpm -qf` or `pacman -Qo` names URnetwork's `ur` as the owner of `/usr/bin/ur` | `ur update`: the next package of the same kind, through its own manager (45.9) |
-| a snap | `$SNAP` is set, or the file is under `/snap/` | snapd: "This ur came as a snap. snapd updates it: snap refresh" |
-| Homebrew | the file is under Homebrew's prefix | brew: "brew upgrade ur" |
-| a cloud indexer or enclave | the image's marker, `/etc/ur/image` | the apps' cloud wizard, by a planned move to the newest image (§11.3) |
-| macOS, install.sh or the `.pkg` | 38.14's finds | install.sh again, or the next `.pkg`, named (Q-UPD-13) |
-| Windows, the zip | its folder | the next zip, named; winget once it ships |
-| a build from source | no release version in its build information | nothing: "A development build doesn't update itself." |
-| anything else | not URnetwork's, or none of the above | nothing, and it says so |
-
-So `ur update` writes files only for a script install on Linux, and runs a package manager only for a package it recognizes. Everywhere else it checks and says who updates this `ur`.
-
-#### 45.6 Where a script install keeps its releases
-
-```text
-/usr/local/lib/ur/<version>/          root's, 0755: one release's files, `ur` and `ur-engine`
-/usr/local/bin/ur                     a link to /usr/local/lib/ur/<version>/ur, the one thing an update moves
-/usr/local/bin/git-remote-ur          a link to ur, as today
-/usr/local/bin/git-credential-ur      a link to ur, as today
-/usr/local/lib/ur/.incoming/          root's: an archive while it's checked and unpacked, then nothing
-```
-
-- **install.sh** lays out every release this way from the first, the folder named by the version `latest.json` names.
-- **Two kept.** The release in use and the one before it. Older ones go after a good update.
-- **Root owns it all** (D-UPD-6). No process of the person's, an agent's included, can change the `ur` that approves for them, and on a computer several people use, one person can't change another's. Every update therefore needs root for its last steps, through `sudo` (45.8; Q-UPD-3).
-- **The stable path** (D-UPD-7). On Linux a program's resolved path names the release's folder, which an update leaves behind. So `ur` finds its stable path, the first of `/usr/local/bin/ur` and `/usr/bin/ur` that resolves to its own executable, and uses it wherever it writes its own path: `ur install`'s harness entries and seals (DESIGN §16.7), `install-daemon`'s units (DESIGN §5.8) and the native host's manifests. An update then moves none of them. `ur doctor` fixes an entry that names a release's folder (45.13).
-- **`ur-engine`** is the one in the daemon's own release folder, beside its resolved executable, so the two always match, even while a daemon still runs the release before.
-
-#### 45.7 What a check reads, and what it trusts
-
-```text
-reads     https://ur.io/app/ur/latest.json; when it names a release newer than the highest this person's
-          ur has seen, SHA256SUMS, SHA256SUMS.sig and SHA256SUMS.mldsa beside it (DESIGN §4.10)
-both      the RSA-4096 key's SSH signature under namespace `ur-release` and the ML-DSA-87 signature under
-          FIPS 204 context `ur-release` must both verify over the sums, each under the key built into the
-          ur that runs, as `ur release verify` checks a release; the keys ur.io publishes are never read
-listed    latest.json must be in the sums, with its SHA-256; so must the file this install needs
-floor     the person's update state keeps the highest version a verified statement has named; a statement
-          naming a lower one is refused, "ur.io sent an older release statement than one already seen",
-          and `ur update` never installs a release below the one running
-expires   latest.json carries `signed`, the time the holders signed it, and `expires`, which ur-promote.zsh
-          sets to 60 days after it; when 30 days pass without a promotion, the holders promote the newest
-          release again, with a fresh latest.json in newly signed sums
-expired   a statement past `expires` still moves ur forward, since a newer signed release is never worse
-          than the one running, but ur says what it can't confirm: "The newest release statement ur can
-          find expired on 2027-02-07, so ur can't confirm it's up to date."
-```
-
-So ur.io, or anyone who controls what it serves, can't make an installed `ur` take a release the two holders didn't sign, or an older one than it runs, and can hold back a newer release for 60 days at most before every checking `ur` says so (D-UPD-2 to D-UPD-4). A fresh install through install.sh is still as DESIGN §4.10 says: it has no state to compare with.
-
-**The clock** (D-UPD-16). The 60 days assume the computer's clock is right, as any signed expiry does. So `ur` judges a statement's age by the latest time it can vouch for:
-
-```text
-now       the latest of three times: the computer's clock; the api's time from its last answer, which
-          §18.9's probe already compares with the clock; and the newest `signed` of a verified statement
-behind    a clock behind either other time can't stretch a freeze, since the later time counts; ur says so in
-          `ur status` and in the update's preview, "This computer's clock is 3 days behind", and `ur
-          doctor`'s clock check names the system's time settings (38.16)
-before    a clock earlier than a verified statement's own `signed` time is wrong by definition: ur says so
-          the same way, and judges the statement's age from `signed`
-ahead     a clock ahead of the api's time by more than a day can't fake a freeze: ur names the clock, not an
-          expired statement, and judges age by the api's time; with no api time from the last day, the
-          clock alone counts
-schedule  the daily check keeps its rhythm by the monotonic clock, so a jump of the wall clock neither skips
-          a check nor runs a burst of them
-never     no time makes ur take an older release or refuse a newer one: the floor and the signatures don't
-          depend on the clock
-```
-
-**Every download has a size it can't pass** (D-UPD-17). A party that sends data without end, which TUF's listed file sizes defend against, must fill no disk and hold no check open:
-
-```text
-fixed     what is read before anything is verified has a fixed cap: latest.json 64 KiB, SHA256SUMS 1 MiB,
-          each signature 16 KiB, each key statement 64 KiB
-listed    latest.json lists each artifact's size in bytes, in its `sizes`, signed with it in the sums; an
-          archive or a package stops downloading the moment it passes its listed size, and the part kept is
-          removed before any SHA-256 is checked
-named     a download stopped at its cap fails the check or the update, naming the file and its limit
-install   install.sh stops each of its downloads the same way, with tools the host already has
-```
-
-**When the release keys change** (D-UPD-5). A new pair is announced by a key statement, `release-keys-<n>.json` under `https://ur.io/app/ur/keys/`, which holds the new pair's public keys and n, signed by both keys of the pair before it and by both of the new pair, so the new keys show they're held. A `ur` built with pair n reads statements n+1, n+2 and so on in order, each verified under the pair before it, and only then trusts sums the newest pair signs; the release it installs is built with that pair. A statement any one of the four signatures fails is refused, and a pair `ur` reaches no other way is never trusted. Lost keys can't make such a statement, so after a loss a person installs once more through install.sh, whose pin the next release changes; the docs say so.
-
-#### 45.8 Updating a script install
-
-```text
-fetch     as the person: the archive this computer needs, ur-<version>-linux-<arch>.tar.gz, from the
-          GitHub release into $XDG_CACHE_HOME/ur/update/, stopped past its listed size (45.7), then its
-          SHA-256 against the signed sums
-preview   one preview (DESIGN-UI.md CN21): the version from and to, how this ur came, "signed by both
-          release keys", what changes, each sudo step, which daemons restart and when, and the release
-          notes' link; then one question on /dev/tty, "Update ur 0.4.2 to 0.4.3? [y/N]", No by default
-copy      sudo: the archive into /usr/local/lib/ur/.incoming/; ur reads that copy, which only root can
-          change, and checks its SHA-256 again, so nothing of the person's can swap it after the first check
-unpack    sudo: the archive into a new folder, /usr/local/lib/ur/<version>/
-switch    sudo: a new link beside the old, then one rename over /usr/local/bin/ur, so every program that
-          starts ur gets the old release or the new, never neither
-test      the new ur's self-test: `ur --version` names the version the statement named, and its pinned
-          keys and its folder's files check; if it fails, the link is renamed back at once, and ur says so
-daemons   each of the person's instances restarts through its unit at its next idle minute, with no run,
-          harness session or transfer open, and within 24 hours whatever is open; `--restart now` restarts
-          them at once; another person's daemon on the computer restarts at its own idle minute, seeing
-          /usr/local/bin/ur name a newer release, and until then `ur status` says "the daemon runs 0.4.2;
-          ur is 0.4.3: it restarts when idle"
-clean     sudo: the release before the previous one, and .incoming's archive
-cut off   a step that fails before the switch changes nothing in use, and its folder is removed; an update
-          cut off between steps is cleaned up first by the next `ur update`, which names it in the preview
-back      `ur update --rollback` renames the link back to the kept previous release, after one question; the
-          floor stays, so the next `ur update` offers the newer release again
-```
-
-Each `sudo` step is a plain system command, `install`, `tar`, `ln` or `mv`, shown in the preview as it will run, so the person sees what root does. `ur` itself never runs as root (R-UPD-8).
-
-#### 45.9 Updating a package install
-
-```text
-debian    dpkg -S names URnetwork's `ur` as /usr/bin/ur's owner: ur_<version>_<arch>.deb is fetched, capped
-          at its listed size and checked as the person, copied with sudo into /var/cache/ur/, root's, checked there again, then
-          `sudo apt-get install /var/cache/ur/ur_<version>_<arch>.deb`, or `sudo dpkg -i` with no apt-get
-fedora    rpm -qf names it: ur-<version>.<rpmarch>.rpm the same way, then `sudo dnf install …`, or
-          `sudo rpm -U …` with no dnf
-arch      pacman -Qo names it: ur-<version>-<pkgarch>.pkg.tar.zst the same way, then `sudo pacman -U …`
-never     ur writes no file a package owns: the package manager replaces its own files, keeps its database
-          right and runs the package's scripts (D-UPD-10)
-after     the copy in /var/cache/ur/ is removed, and the daemons restart as in 45.8
-back      `ur update --rollback` is for script installs; for a package the preview names its manager's way
-          back, the previous release's package, which the docs link
-```
-
-The preview and its one question are the same as for a script install, the package manager's own command shown as it will run.
-
-#### 45.10 When it checks
-
-```text
-daily     each person's daemon checks once a day at a random minute, drawn again each day; with several
-          instances, the daemon that takes the lock in $XDG_STATE_HOME/ur/ checks and the others read its
-          result; a daemon that starts more than two days after the last check checks within the hour
-retry     a check that fails is tried again after 1 hour and 3 hours, then the next day
-now       `ur update` and `ur update --check` check at once
-tells     a newer release: `ur status`'s line, "ur 0.4.3 is out (this is 0.4.2): ur update", and the
-          console's hint line at its start, once a day for each release (DESIGN-UI.md CN1); an expired
-          statement: `ur status`'s line, 45.7's words; nothing else, and no notification
-off       `ur update --daily off` stops this person's daily checks, `--daily on` starts them again;
-          /etc/ur/update.json, `{"daily": "off"}`, which an administrator writes, stops them for everyone
-          on the computer and wins; `ur update` itself still checks when a person runs it
-state     $XDG_STATE_HOME/ur/update.json: the last check's time and result, the highest version seen and
-          the newest statement's expiry; $XDG_CACHE_HOME/ur/update/: downloads while they're checked
-```
-
-The daily check never installs anything: on Linux the last steps need root, and an update is the person's act (45.12). A person who wants updates without being there sets that up on purpose, with `--yes` (45.12).
-
-#### 45.11 What a check shows, and to whom
-
-A check is one HTTPS GET of a public file, with no cookie, no query, no account, token or sidecar id, and no version: its User-Agent is `ur`. A download names only the file it fetches. So (D-UPD-12):
-
-- **ur.io's front, Cloudflare** (DESIGN §2.8's ext-11), sees each read: the address and the time, which say that the address runs `ur`. URnetwork's own logs keep no client address (ops-1).
-- **GitHub** (DESIGN §2.8's ext-17, new) sees each download: the address, the time and the file's name, which names the release, the system and the architecture. install.sh's downloads showed GitHub the same.
-- **Nothing is reported.** No count of checks, updates, versions or failures is sent anywhere; a failure is known only on the computer, in `ur status` and `ur doctor`.
-- **The computer's own routes** (Q-UPD-11). The check goes the way the computer sends any request, directly or through a VPN the person runs, through `HTTPS_PROXY` where it's set, and never picks an exit of the network for itself: an update must work when the network doesn't, and an exit would hide only what install.sh's download already showed the same two parties. URnetwork learns nothing it doesn't: the device's address reaches its API anyway.
-- **The random minute** keeps the checks from lining up with anything the person does.
-
-#### 45.12 The command
-
-```text
-ur update [--check] [--dry-run] [--yes] [--restart now] [--rollback] [--daily on|off]
-```
-
-| Command | What it does |
-|---|---|
-| `ur update` | checks now; for a newer release, the preview and one question on /dev/tty, then the update (45.8, 45.9); otherwise "ur 0.4.3 is the newest", or who updates this `ur` (45.5) |
-| `ur update --check` | checks and says, changing nothing: exit 0 when up to date, 2 when a newer release is out, 1 when the check fails, for scripts and monitors |
-| `ur update --dry-run` | the preview, every step as it would run, and nothing done, with no `sudo` |
-| `ur update --yes` | answers the question; without a terminal it goes on only where `sudo -n` needs no password, so a person can set up unattended updates on purpose, with a cron entry of their own and a sudoers rule for the steps; refused to a caller with a harness process among its ancestors (DESIGN §5.8) |
-| `ur update --restart now` | restarts the person's daemons at once instead of at idle |
-| `ur update --rollback` | a script install back to the kept previous release, after one question |
-| `ur update --daily on\|off` | this person's daily check (45.10); `on` is refused while /etc/ur/update.json says off, which it names |
-
-- **As root** it refuses: "Run ur update as yourself. It asks sudo for the steps that need root." `ur` never runs as root.
-- **Agents.** No MCP or bot tool updates `ur`, and the ancestor rule keeps an agent's shell from answering for the person. `--check` and `--dry-run` change nothing and run anywhere.
-- **The sdk and the apps** gain nothing: the apps update through their stores and installers, and `ur update` is the CLI's (D-UPD-14).
-
-#### 45.13 What changes around it
-
-- **install.sh** puts each release in its folder with the links (45.6), and after "Next: ur setup" (38.17) adds one line: "ur checks for updates once a day: ur update --daily off turns that off." It caps every download as `ur update` does (45.7). It doesn't check `expires` (Q-UPD-16): the only party that could hand it a stale statement, whoever runs ur.io, serves install.sh itself and its pin (DESIGN §2.8's EX7), so the check would guard against no one. It prints the release and the date it was signed instead, "Installing ur 0.4.3, signed 2026-12-09", and the `ur` it installs judges the statement's age at its first check, within the hour of its daemon's start (45.10).
-- **`ur setup`** doesn't change: it adds nothing of its own (R-INST-6).
-- **`ur install`, `install-daemon` and the native host's manifests** write the stable path, never a release's folder (45.6).
-- **`ur status`** gains the update line (45.10) and, while a daemon runs an older release than `ur`, says when it restarts (45.8).
-- **Cloud indexers and enclaves** don't update in place: the apps' cloud wizard offers each a planned move to the newest release's image, make before break, as it does an enclave today; their operating system's packages still come from the image's package source (§11.3; D-ENC-22; Q-UPD-14).
-- **`ur doctor`** (38.16, built with entry 8) gains a check:
-
-| Check | It reads | It fails when | The fix |
-|---|---|---|---|
-| Updates | the person's update state, `/etc/ur/update.json`, how this `ur` came, and `/usr/local/lib/ur/` | the last good check is more than 7 days old while checks are on; the newest statement has expired; the clock is behind the newest statement's `signed` time; an update was cut off, leaving `.incoming` or a new folder; a harness entry, unit or manifest names a release's folder | an entry or unit naming a folder: `ur install`'s template, or the unit, written again with the stable path; a cut-off update: the `sudo` commands that clean it, printed, since doctor never runs `sudo`; otherwise none applied: `ur update --check`, named |
-
-- **The uninstall script** (38.14, built with entry 8) finds a script install by `/usr/local/bin/ur`'s link into `/usr/local/lib/ur/`, removes that folder whole with every release it keeps, and takes each person's update state and cache with the binary. `/etc/ur/update.json` is the administrator's: it is named and kept.
-
-#### 45.14 Who sees what
-
-| Who | Sees |
-|---|---|
-| The person | the update line in `ur status` and the console; the preview, every `sudo` step and the result |
-| Others on the computer | that `ur` changed: their daemons restart at idle, and their `ur status` says so until then |
-| Agents | nothing of updates; `ur update --check`'s answer if they run it |
-| URnetwork's servers | nothing new: no check, version or update is reported, and ur.io's logs keep no client address (DESIGN §2.8's ops-1) |
-| Cloudflare, in front of ur.io | each daily read: the address and the time (DESIGN §2.8's ext-11) |
-| GitHub | each download: the address, the time and the file's name (DESIGN §2.8's ext-17) |
-
-#### 45.15 Alternatives considered
-
-| Alternative | For | Against | Outcome |
-|---|---|---|---|
-| Re-run install.sh's verified path, or fetch the next package (Q-REPO-6's option a) | nothing to build | no update reaches a Linux host by itself | the owner chose otherwise (CO-105) |
-| apt and yum repositories (Q-REPO-6's option b) | `apt upgrade` and `dnf upgrade` reach `ur` | a second offline two-person GPG key, repository trees under ur.io, and still nothing for other distributions or script installs | not taken (CO-105); Later, in DESIGN-DEFER.md |
-| Replace `/usr/local/bin/ur` in place, by one rename of the file | no release folders | `ur-engine` can't change in the same step as `ur`, and nothing is kept to go back to | not taken: a folder for each release and one link (Q-UPD-2) |
-| A `ur` the person owns, in their home, so updates need no `sudo` | updates with no password, and in the background | any process of the person's, an agent's included, could replace the `ur` that approves for them | rejected (Q-UPD-3) |
-| An online key re-signing a short-lived freshness statement, daily here, as TUF's timestamp role does | a freeze noticed within a day or two | whoever runs ur.io, the party it guards against, would hold the key, even on a system that isn't public-facing; an offline expiry already bounds a freeze | not taken (Q-UPD-4) |
-| The signed files on the GitHub release too, so a check compares two hosts | a freeze then needs ur.io and GitHub both | promotion gains an online upload step; the expiry bounds a freeze anyway | not now; the docs' install guide names the GitHub release for a person who compares by hand |
-| A root timer that install.sh sets up to update unattended | updates with no person there | `ur` running as root, on every computer, by default | rejected: `--yes` with a sudoers rule the person writes (Q-UPD-12) |
-| The same swap on macOS and Windows | one updater everywhere | the question was Linux's; macOS has Homebrew and the notarized `.pkg`, and Windows winget, with v1 | not now (Q-UPD-13) |
-| Checks through an exit of the network | Cloudflare and GitHub wouldn't see the address | the update path would depend on the network working, to hide what install.sh's download already showed | not taken (Q-UPD-11) |
-
-#### 45.16 Decisions proposed
-
-**D-UPD-1 (proposed).** On Linux, `ur update` updates a script install by a new release folder and one rename, and a package install through its own package manager; for a snap, Homebrew, a cloud VM, macOS, Windows or a build from source it checks and names who updates that `ur` (45.5). *Why:* R-UPD-1, R-UPD-5; CO-105; Q-UPD-13, Q-UPD-14.
-
-**D-UPD-2 (proposed).** Nothing is used until both release keys' signatures over the sums verify under the keys built into the running `ur`, and `latest.json` and the file the install needs are listed in those sums; the keys ur.io publishes are never read (45.7). *Why:* R-UPD-2; owner decisions [821](DESIGN.md#od-821) and [822](DESIGN.md#od-822).
-
-**D-UPD-3 (proposed).** The person's update state keeps the highest version a verified statement named; a statement naming less is refused, and no release below the running one is installed (45.7). *Why:* R-UPD-3; 45.4's replay attacks.
-
-**D-UPD-4 (proposed).** `latest.json` carries `expires`, 60 days after its promotion; the holders promote the newest release again when 30 days pass without a promotion; an expired statement still moves `ur` forward, and `ur` says it can't confirm it's current (45.7). *Why:* R-UPD-3; 45.4's freeze attacks; Q-UPD-4 to Q-UPD-6.
-
-**D-UPD-5 (proposed).** A new release key pair is trusted only through key statements, each signed by both keys of the pair before it and of the new pair, which `ur` reads in order from the pair it was built with; lost keys mean one more install through install.sh (45.7). *Why:* R-UPD-2; Q-UPD-7.
-
-**D-UPD-6 (proposed).** A script install keeps each release in `/usr/local/lib/ur/<version>/`, root's, with `/usr/local/bin/ur` a link to the one in use, and keeps the release before it (45.6). *Why:* R-UPD-4; Q-UPD-2, Q-UPD-3.
-
-**D-UPD-7 (proposed).** `ur` writes its stable path, `/usr/local/bin/ur` or `/usr/bin/ur`, into harness entries, seals, units and the native host's manifests, never a release's folder (45.6). *Why:* R-UPD-9.
-
-**D-UPD-8 (proposed).** An update downloads and checks as the person, shows one preview and asks once on /dev/tty, then runs each root step through `sudo`, named first; the archive is checked again in root's folder before it's unpacked; one rename switches the release; a failed self-test switches back; `ur update --rollback` returns to the kept release (45.8). *Why:* R-UPD-4, R-UPD-7, R-UPD-8.
-
-**D-UPD-9 (proposed).** Each daemon takes the new release through its unit at its next idle minute, within 24 hours, or at once with `--restart now` (45.8). *Why:* R-UPD-4; Q-UPD-9.
-
-**D-UPD-10 (proposed).** A package install is updated by its own manager, `apt-get`, `dnf` or `rpm`, or `pacman`, from a package checked in root's `/var/cache/ur/`; `ur` writes no file a package owns (45.9). *Why:* R-UPD-5; Q-UPD-8.
-
-**D-UPD-11 (proposed).** Each person's daemon checks once a day at a random minute, one daemon for all their instances; `ur status` and the console's hint line tell of a newer release; `ur update --daily off` stops a person's checks and `/etc/ur/update.json` everyone's (45.10). *Why:* R-UPD-1, R-UPD-7; Q-UPD-10.
-
-**D-UPD-12 (proposed).** A check is one GET of a public file that names no person, computer or version, over the computer's own routes; nothing about updates is reported; DESIGN §2.8 gains ext-17, GitHub, and ext-11 the reads (45.11). *Why:* R-UPD-6; I-18; Q-UPD-11.
-
-**D-UPD-13 (proposed).** Only the person's own act installs: `ur update`'s question on /dev/tty, or `--yes`, which without a terminal goes on only where `sudo -n` needs no password; refused to a caller with a harness ancestor, and as root (45.12). *Why:* R-UPD-7, R-UPD-8; Q-UPD-12.
-
-**D-UPD-14 (proposed).** install.sh lays releases out as 45.6 does and names the daily check; `ur doctor` gains the Updates check and the uninstall script removes every kept release, both with entry 8; `ur setup`, the sdk and the apps don't change (45.13). *Why:* R-UPD-9; R-INST-6.
-
-**D-UPD-15 (proposed).** Built before the merge, with DESIGN's M6, its UPD tests gating version 0; `ur doctor`'s check and the uninstall script's part with entry 8, in the second pass (45.19). *Why:* Q-REPO-6 was needed by M6; CO-107 (Q-UPD-1).
-
-**D-UPD-16 (proposed).** `ur` judges a statement's age by the latest of the computer's clock, the api's time from its last answer and the newest verified `signed` time; a clock behind, ahead of the api's by more than a day, or earlier than `signed` is named in `ur status`, the update's preview and `ur doctor`, and no time makes `ur` take an older release; install.sh checks no `expires`, since whoever could serve it a stale statement serves the script, and prints the release's date (45.7, 45.13). *Why:* R-UPD-3, R-UPD-10; 45.4's research; Q-UPD-15, Q-UPD-16.
-
-**D-UPD-17 (proposed).** Every download has a cap: what is read before verifying at fixed sizes, `latest.json` 64 KiB, `SHA256SUMS` 1 MiB, each signature 16 KiB, each key statement 64 KiB, and each archive or package at the size the signed `latest.json` lists, install.sh's downloads included; a download stops past its cap (45.7). *Why:* R-UPD-10; 45.4's endless data; Q-UPD-17.
-
-#### 45.17 Questions
-
-**Q-UPD-1 (owner).** When is this entry built? *Options:* (a) before the merge, with DESIGN's M6, where Q-REPO-6 was needed; (b) in the second pass, Linux users re-running install.sh until then. *Answer:* (a), **decided by the owner 2026-12-09 (CO-107)**: "Before the merge, with M6 (Recommended)", whose option read "`ur update`, the daily check and the release layout ship in the first release, so every Linux install can update itself from the start. About 1 to 1.5 engineer-months, and 11 of its 12 tests gate version 0." An updater added after the first release couldn't reach the releases installed before it, each of which would need install.sh once more by hand, and M6 is where Q-REPO-6 placed the answer. *Decider:* owner.
-
-**Q-UPD-2.** Where does a script install keep `ur` so an update is one step? *Options:* (a) a folder for each release and one link; (b) the file replaced by one rename; (c) a folder and a `current` link to it. *Answer:* (a): `ur-engine` and `ur` change together, the release before stays to go back to, and the one rename needs no tool beyond `mv`; (c) adds a second link for nothing. *Decider:* peer review.
-
-**Q-UPD-3.** Who may write the installed `ur`? *Options:* (a) root alone, each update's last steps through `sudo`; (b) the person who installed it, so updates need no password. *Answer:* (a): with (b) any process of the person's, an agent's included, could replace the `ur` that asks them to approve. *Decider:* peer review.
-
-**Q-UPD-4.** How does `ur` notice a withheld release? *Options:* (a) a signed expiry in `latest.json`, signed offline with the sums; (b) an online key signing freshness daily; (c) not at all. *Answer:* (a): (b)'s key would be held by whoever runs ur.io, the party it guards against, even on a system that isn't public-facing. *Decider:* peer review.
-
-**Q-UPD-5.** How long is a statement good? *Options:* (a) 60 days, the holders promoting the newest release again after 30 without one; (b) 30 days; (c) 180 days. *Answer:* (a): with promotions far more often than monthly, the re-promotion is rare, and a freeze lasts two months at most. *Decider:* peer review.
-
-**Q-UPD-6.** What does an expired statement do? *Options:* (a) still moves `ur` forward, with a warning; (b) stops every update until a fresh one comes. *Answer:* (a): a newer signed release is never worse than the running one; (b) would keep a fix away for the holders' delay. *Decider:* peer review.
-
-**Q-UPD-7.** How do installed copies learn new release keys? *Options:* (a) key statements signed by the old and new pairs, read in order; (b) only through install.sh again. *Answer:* (a), with (b) left for lost keys, which can sign nothing. *Decider:* peer review.
-
-**Q-UPD-8.** What does `ur update` do for a package install? *Options:* (a) fetches and checks the next package, then runs its manager through `sudo` after one question; (b) prints the command; (c) nothing. *Answer:* (a): it is CO-105's "updates itself" for an install that came as a package, and the manager keeps its own files and database. *Decider:* peer review.
-
-**Q-UPD-9.** When do running daemons take the new release? *Options:* (a) at their next idle minute, within 24 hours, or at once on request; (b) at once; (c) at the next login. *Answer:* (a): (b) cuts running work, and (c) may be weeks away on an always-on host. *Decider:* peer review.
-
-**Q-UPD-10.** How often does `ur` check, and can it be stopped? *Options:* (a) once a day at a random minute, stopped by the person or for the computer; (b) at every `ur` start; (c) weekly. *Answer:* (a): (b) puts a request in front of hooks and commands that must be fast, and (c) leaves a fix a week away. *Decider:* peer review.
-
-**Q-UPD-11.** Do checks go through an exit of the network? *Options:* (a) no: the computer's own routes; (b) yes. *Answer:* (a): an update must work when the network doesn't, and (b) hides only what install.sh's download already showed. *Decider:* peer review.
-
-**Q-UPD-12.** Can updates run with no one there? *Options:* (a) `--yes` where the person set up `sudo` with no password for it; (b) a root timer install.sh sets up; (c) never. *Answer:* (a): a person who wants it sets it up on purpose, and `ur` never runs as root. *Decider:* peer review.
-
-**Q-UPD-13.** Does `ur update` also replace `ur` on macOS and Windows? *Options:* (a) not now: it checks and names their own way; (b) the same swap there. *Answer:* (a): CO-105 answered the Linux question, and macOS and Windows have their own channels with v1, Homebrew, the notarized `.pkg` and winget. *Decider:* peer review.
-
-**Q-UPD-14.** Does a cloud indexer update itself? *Options:* (a) no: the cloud wizard's planned move to the newest image, as for an enclave; (b) `ur update` in the VM. *Answer:* (a): the VM has no person at a terminal, its images are built reproducibly, and the wizard already offers the move. *Decider:* peer review.
-
-**Q-UPD-15.** What time does `ur` judge a statement's age by, and what happens when the clock is wrong? *Options:* (a) the latest of the computer's clock, the api's time from its last answer and the newest verified `signed` time, a wrong clock named in `ur status`, the preview and `ur doctor`; (b) the computer's clock alone; (c) the api's time alone. *Answer:* (a): with (b) a clock set back stretches a freeze and a clock set ahead fakes one, and (c) fails whenever the api can't be reached; with (a) a clock behind can't stretch the 60 days, one ahead of the api's can't fake an expiry, and no time can make `ur` take an older release. *Decider:* peer review.
-
-**Q-UPD-16.** Does install.sh check `expires` as `ur update` does? *Options:* (a) no: it prints the release and its signing date, and the `ur` it installs judges the age at its first check; (b) it refuses an expired statement; (c) it warns. *Answer:* (a): the only party that could hand install.sh a stale statement, whoever runs ur.io, serves the script and its pin too (DESIGN §2.8's EX7), so a check inside the script guards against no one, while the installed `ur` checks within the hour. *Decider:* peer review.
-
-**Q-UPD-17.** How are downloads bounded? *Options:* (a) fixed caps for what is read before verifying, and each artifact's size listed in the signed `latest.json`, a download stopping past it; (b) one cap for every download; (c) none, the SHA-256 check after. *Answer:* (a), TUF's defence against endless data: (b) either blocks a large release or lets a large fake run long, and (c) lets a server fill the disk before the check fails. *Decider:* peer review.
-
-#### 45.18 Risks
-
-| Risk | Likelihood | Impact | Mitigation |
-|---|---|---|---|
-| Both release keys are misused, so a harmful release reaches every `ur` that updates | low | very high | two offline two-person keys, both needed; the preview names the version and the release notes before the yes; key statements for a change (45.7) |
-| ur.io holds a newer release back, or replays an older statement | low | high | the floor; the expiry, 60 days at most, then `ur` says so (45.7) |
-| A release breaks `ur` | medium | high | promotion only after its tests; the self-test before the switch; the release before kept; `ur update --rollback` (45.8) |
-| An update is cut off between steps | low | medium | one rename switches; the next `ur update` cleans up first; `ur doctor` names it (45.8, 45.13) |
-| A process of the person's swaps the download before root copies it | low | high | the archive checked again in root's folder, before it's unpacked (45.8) |
-| People type `sudo ur update` | medium | low | refused, with the right command (45.12) |
-| A distribution lacks a tool | medium | low | `dpkg -i` with no apt-get, `rpm -U` with no dnf, plain `mv`; a missing tool named |
-| Checks fail behind a proxy or firewall | medium | low | `HTTPS_PROXY`; DESIGN §18.9's host list names ur.io and GitHub; `ur doctor` after 7 days |
-| Restarts cut a person's work | low | medium | idle minutes only, 24 hours at most, or `--restart now` (45.8) |
-| A wrong clock hides a withheld release, or fakes one | medium | low | age judged by the latest of the clock, the api's time and `signed`; the clock named in `ur status`, the preview and `ur doctor` (45.7) |
-| A server sends data without end | low | medium | fixed caps before verifying; each artifact stopped past its signed size, install.sh's too (45.7) |
-
-#### 45.19 Phasing
-
-Before the merge, with DESIGN's M6, as the owner decided (CO-107): the check and its trust, the floor, `latest.json`'s expiry and `ur-promote.zsh`'s promotion again, and key statements, reusing `ur release verify`; install.sh's layout, the switch, the self-test and the rollback; packages through their managers; the daily check, `ur status`'s line and the console's; and the stable path in `ur install`, units and manifests. With entry 8, in the second pass: `ur doctor`'s Updates check and the uninstall script's layout.
-
-By inference about 1 to 1.5 engineer-months: the check, its trust and the key statements 0.2-0.35; the layout, the switch, the self-test and the rollback 0.25-0.35; packages 0.15-0.25; the daily check and the lines in `ur status` and the console 0.15-0.2; the Linux container tests 0.15-0.2; and, with entry 8, `ur doctor`'s check and the uninstall script 0.1-0.15, all on the CLI and none waiting on another company.
-
-### Changes to the current text
-
-This entry adds one section, §45, and edits three documents around it. In DESIGN.md: the owner's decisions and the open owner questions, §2.8's EX7 and its list, §4.10's Linux row, release integrity, uninstall and harness configs, §4.14's Q-REPO-6, §4.16 to §4.18, §5.8's units, §16.7's path, §18.9's hosts and the question register. In DESIGN-DEFER.md: the entry for apt and yum repositories. In DESIGN-COMPUTE.md: the front matter, the invariants and §2.8's disclosures, §11.3's updates and D-ENC-22, the tests in §18, M6's line in §19, the uninstall script, `ur doctor` and install.sh's last lines in §38, and the registers. Appendix K's item follows in its own section.
-
-Each item names the place, quotes enough of its words to find them, and gives the new words. The DESIGN.md items come first and quote DESIGN.md as entries 6, 8, 9 and 11 leave it, since no other entry changes it. The DESIGN-DEFER.md items quote it as it stands, since no entry has changed it. The DESIGN-COMPUTE.md items quote it with entries 1 to 16 folded in, as entry 16's items leave it. Each runs in its document's order, and each quote occurs once in its document when its item applies. An item marked "entry N's text" quotes words that entry adds or changes. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one.
-
-#### DESIGN.md
-
-1. **DESIGN.md front matter, the owner's decisions.** Replace:
-
-```text
-This section lists the cross-cutting decisions
-```
-
-with:
-
-```text
-On 2026-12-09 the owner decided Q-REPO-6, the one owner question then open: `ur` checks the signed `SHA256SUMS` and updates itself (CO-105; DESIGN-COMPUTE.md §45). This section lists the cross-cutting decisions
-```
-
-2. **DESIGN.md front matter, Open owner questions.** Replace:
-
-```text
-One: [Q-REPO-6](#414-open-questions) (how Linux users update without apt or yum), which [owner decision 213](#od-213) asked for. The sections are written to its recommendation, marked "proposed, [Q-REPO-6](#414-open-questions)". [Q-DNS-8](#1212-open-questions) (where the online signing key lives, now that dns runs in connect-alt), which [owner decision 808](#od-808)'s design raised, is decided ([owner decision 809](#od-809)). The two raised on 2026-11-09 in designing [owner decision 197](#od-197)'s forwarding are decided: [Q-SDK-7](#1813-open-questions) (forwarding's budget in the iOS network extension) on 2026-11-10 (owner decisions [215](#od-215), [216](#od-216)), its budget amended on 2026-11-16 ([owner decision 491](#od-491)), and [Q-BRIDGE-8](#1714-open-questions) (an app device's overlay address) on 2026-11-15 ([owner decision 484](#od-484)). Every other Q- item whose decider was the owner is decided. Owner decisions [112](#od-112)-[135](#od-135) answered those the fix rounds and the conformance pass raised, and owner decisions [141](#od-141)-[145](#od-145) the five that the 2026-11-04 peer review raised ([Q-EVS-8](#1118-open-questions), [Q-MCP-6](#1614-open-questions), [Q-OPS-9](#1914-open-questions), [Q-KEYS-15](#1012-open-questions), [Q-OPS-10](#1914-open-questions)). [Q-EVS-9](#1118-open-questions), raised while the sections were edited to that review, is decided by [owner decision 140](#od-140)'s record as corrected on 2026-11-04: the binding budget, gated at 43 KiB a push per drive (D-TEST-11); the record's first ~10-15 KiB a push, a design-team estimate, is withdrawn. Outside the Q- items, the owner keeps one launch call on measured data: accepting the SNI loss that M7's census measures, before BS1 (D-MAIL-9; [owner decision 34](#od-34); §23.6).
-
-| Q id | Question | Options | Recommendation | Blocks | Needed by |
-|---|---|---|---|---|---|
-| [Q-REPO-6](#414-open-questions) | How do Linux users update `ur`, now that v1 ships no apt or yum repository ([owner decision 213](#od-213))? | (a) re-run `install.sh`'s verified path or fetch the next `.deb` or `.rpm`; (b) apt and yum repositories later, signed by a second offline two-person GPG key; (c) a self-updater checking the signed `SHA256SUMS` | (a) for v1, the owner deciding at v1's exit review whether Linux users need (b) | nothing before v1's channels | M6 |
-```
-
-with:
-
-```text
-None. [Q-REPO-6](#414-open-questions) (how Linux users update without apt or yum), which [owner decision 213](#od-213) asked for, is decided: `ur` checks the signed `SHA256SUMS` and updates itself (CO-105, 2026-12-09; DESIGN-COMPUTE.md §45), and §4 is written to that answer. [Q-DNS-8](#1212-open-questions) (where the online signing key lives, now that dns runs in connect-alt), which [owner decision 808](#od-808)'s design raised, is decided ([owner decision 809](#od-809)). The two raised on 2026-11-09 in designing [owner decision 197](#od-197)'s forwarding are decided: [Q-SDK-7](#1813-open-questions) (forwarding's budget in the iOS network extension) on 2026-11-10 (owner decisions [215](#od-215), [216](#od-216)), its budget amended on 2026-11-16 ([owner decision 491](#od-491)), and [Q-BRIDGE-8](#1714-open-questions) (an app device's overlay address) on 2026-11-15 ([owner decision 484](#od-484)). Every other Q- item whose decider was the owner is decided. Owner decisions [112](#od-112)-[135](#od-135) answered those the fix rounds and the conformance pass raised, and owner decisions [141](#od-141)-[145](#od-145) the five that the 2026-11-04 peer review raised ([Q-EVS-8](#1118-open-questions), [Q-MCP-6](#1614-open-questions), [Q-OPS-9](#1914-open-questions), [Q-KEYS-15](#1012-open-questions), [Q-OPS-10](#1914-open-questions)). [Q-EVS-9](#1118-open-questions), raised while the sections were edited to that review, is decided by [owner decision 140](#od-140)'s record as corrected on 2026-11-04: the binding budget, gated at 43 KiB a push per drive (D-TEST-11); the record's first ~10-15 KiB a push, a design-team estimate, is withdrawn. Outside the Q- items, the owner keeps one launch call on measured data: accepting the SNI loss that M7's census measures, before BS1 (D-MAIL-9; [owner decision 34](#od-34); §23.6).
-```
-
-3. **DESIGN.md §2.8, EX7.** Replace:
-
-```text
-so ur.io alone can ship one to a new script install, or hand it an older signed release; the script prints the key's fingerprint and the repository path that publishes it, for a user who compares (§4.10; [owner decision 264](#od-264)).
-```
-
-with:
-
-```text
-so ur.io alone can ship one to a new script install, or hand it an older signed release; the script prints the key's fingerprint and the repository path that publishes it, for a user who compares (§4.10; [owner decision 264](#od-264)). An installed `ur` updates only to a release both release keys sign, checked against the keys built into it, and never to one older than it runs, so ur.io alone can neither ship it a client nor roll it back; it can hold a newer release back until the release statement's signed expiry, 60 days at most, after which `ur` says it can't confirm it's current (DESIGN-COMPUTE.md §45.7; CO-105).
-```
-
-4. **DESIGN.md §2.8, the list's version.** Replace:
-
-```text
-# metadata_list.yml v80;
-```
-
-with:
-
-```text
-# metadata_list.yml v81;
-```
-
-5. **DESIGN.md §2.8, the version note.** After the line that starts `# them, which see URnetwork's queries for the domains' mail names and Domain Connect's template.`, add:
-
-```text
-# v81, updated for CO-105 (DESIGN-SECOND-PASS.md entry 17, DESIGN-COMPUTE.md §45), adds ext-17, GitHub,
-# which sees each release download, install.sh's and `ur update`'s, and widens ext-11 to `ur update`'s daily
-# read of latest.json on ur.io. No table, column, Redis family or field is new.
-```
-
-6. **DESIGN.md §2.8, ext-11.** Replace:
-
-```text
-page requests and smtp-7's fetches among them
-```
-
-with:
-
-```text
-page requests, smtp-7's fetches and `ur update`'s daily reads of `latest.json` among them
-```
-
-7. **DESIGN.md §2.8, ext-17.** Before the line that starts `compute-1:`, add:
-
-```text
-ext-17:
-  service: GitHub, which serves the release artifacts
-  store: external
-  sees: per download, by install.sh or `ur update`, the client's address and time and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
-  why: a release's artifacts are assets of its GitHub release, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45)
-  ttl: GitHub's
-  owner: §4.10
-```
-
-8. **DESIGN.md §4.10, the Linux row.** Replace:
-
-```text
-| Linux | `.deb`, `.rpm`, `.pkg.tar.zst` (nfpm) and `.tar.gz`, direct downloads through `install.sh`'s verified path, with no apt or yum repository, GPG key or repository host ([owner decision 213](#od-213); updates: proposed, Q-REPO-6) | `/usr/bin/ur`; the script uses `/usr/local/bin/ur` |
-```
-
-with:
-
-```text
-| Linux | `.deb`, `.rpm`, `.pkg.tar.zst` (nfpm) and `.tar.gz`, direct downloads through `install.sh`'s verified path, with no apt or yum repository, GPG key or repository host ([owner decision 213](#od-213)), which `ur update` updates (CO-105; DESIGN-COMPUTE.md §45) | `/usr/bin/ur` from a package; the script puts each release in `/usr/local/lib/ur/<version>/` and links `/usr/local/bin/ur` to it (DESIGN-COMPUTE.md §45.6) |
-```
-
-9. **DESIGN.md §4.10, Release integrity, the expiry.** Replace:
-
-```text
-`latest.json` is listed in the signed sums, and `ur-promote.zsh` never moves it backward.
-```
-
-with:
-
-```text
-`latest.json` is listed in the signed sums, carries the time it was signed, an `expires` time 60 days after it and each artifact's size, and `ur-promote.zsh` never moves it backward; when 30 days pass without a promotion, the holders promote the newest release again, and a new pair of release keys is announced by key statements under `https://ur.io/app/ur/keys/`, each signed by the pair before it and the new one (DESIGN-COMPUTE.md §45.7).
-```
-
-10. **DESIGN.md §4.10, Release integrity, install.sh's downloads.** Replace:
-
-```text
-fetches the artifacts from the GitHub release and refuses on any failure;
-```
-
-with:
-
-```text
-fetches the artifacts from the GitHub release, stopping each past the size `latest.json` lists, and refuses on any failure; it checks no `expires`, since whoever runs ur.io serves the script too, and prints the release's signing date (DESIGN-COMPUTE.md §45.7, §45.13);
-```
-
-11. **DESIGN.md §4.10, Release integrity, what `ur` checks.** Replace:
-
-```text
-and `ur release verify <dir>`, which a person may run on any release once they have `ur`;
-```
-
-with:
-
-```text
-`ur release verify <dir>`, which a person may run on any release once they have `ur`, and `ur update`, which never installs a release older than the one it runs, says when the newest statement it can find has expired, judging its age by the latest of its clock, the api's time and the statement's own, and stops every download past its size (DESIGN-COMPUTE.md §45.7);
-```
-
-12. **DESIGN.md §4.10, Uninstall** (entry 8's text). Replace:
-
-```text
-then they remove the binaries and links, the bundle,
-```
-
-with:
-
-```text
-then they remove the binaries and links, a script install's `/usr/local/lib/ur/` with every release it keeps and each person's update state and cache (DESIGN-COMPUTE.md §45.13), the bundle,
-```
-
-13. **DESIGN.md §4.10, Harness configs and updates.** Replace:
-
-```text
-- **Harness configs (§16)** use `ur`'s absolute path, since GUI-launched hosts lack the shell PATH ([MCP debugging](https://modelcontextprotocol.io/docs/2025-03-26/tools/debugging.md)). v0 has no self-updater; a cloud indexer's daemon updates as any Linux host's does, through its image's package source, the apps' cloud wizard also offering it the newest image as a planned move, while a cloud enclave takes updates only by that planned move, make before break, since a package changed in place would leave its measured image (§5.8; DESIGN-COMPUTE.md §11.3; [owner decision 817](#od-817)).
-```
-
-with:
-
-```text
-- **Harness configs (§16)** use `ur`'s stable absolute path, `/usr/local/bin/ur` or `/usr/bin/ur`, never a release's own folder, so an update moves none of them (DESIGN-COMPUTE.md §45.6), since GUI-launched hosts lack the shell PATH ([MCP debugging](https://modelcontextprotocol.io/docs/2025-03-26/tools/debugging.md)).
-- **Updates** (CO-105; DESIGN-COMPUTE.md §45). On Linux `ur update` checks the signed `SHA256SUMS` and updates a script install or a package install itself, after the person's yes, and each person's daemon checks once a day; on macOS and Windows it checks and names their own way. A cloud indexer or enclave doesn't update in place: the apps' cloud wizard offers it the newest image as a planned move, make before break, an enclave's since a package changed in place would leave its measured image, while an indexer's operating system packages still come from its image's package source (§5.8; DESIGN-COMPUTE.md §11.3; [owner decision 817](#od-817)).
-```
-
-14. **DESIGN.md §4.14, Q-REPO-6.** Replace:
-
-```text
-*Recommendation:* (a) for v1, the owner deciding at v1's exit review whether Linux users need (b). *Blocks:* nothing before v1's channels (M6). *Decider:* owner.
-```
-
-with:
-
-```text
-*Recommendation:* (a) for v1, the owner deciding at v1's exit review whether Linux users need (b). **Decided by the owner 2026-12-09 (CO-105): (c),** "A self-updater", whose option read "`ur` checks the signed SHA256SUMS file and updates itself."; DESIGN-COMPUTE.md §45 designs it. *Blocks:* nothing before v1's channels (M6). *Decider:* owner, decided (CO-105).
-```
-
-15. **DESIGN.md §4.16, Provides.** Replace:
-
-```text
-and §4.10's install paths (§11, §16);
-```
-
-with:
-
-```text
-§4.10's install paths (§11, §16) and `ur update` (DESIGN-COMPUTE.md §45);
-```
-
-16. **DESIGN.md §4.16, Services and config.** Replace:
-
-```text
-on ur.io, `install.sh`, `app/ur/`
-```
-
-with:
-
-```text
-on ur.io, `install.sh`, `app/ur/` with its key statements under `app/ur/keys/`
-```
-
-17. **DESIGN.md §4.17, ur.io and an older release.** Replace:
-
-```text
-§2.8's EX7 names the case; notarization and Authenticode on macOS and Windows |
-```
-
-with:
-
-```text
-§2.8's EX7 names the case; notarization and Authenticode on macOS and Windows; an installed `ur` updates only to a release both keys sign, never below its own, and says when the newest statement it can find has expired (DESIGN-COMPUTE.md §45.7) |
-```
-
-18. **DESIGN.md §4.18, v1.** Replace:
-
-```text
-`.deb` and `.rpm` staying direct downloads ([owner decision 213](#od-213); Q-REPO-6).
-```
-
-with:
-
-```text
-`.deb` and `.rpm` staying direct downloads ([owner decision 213](#od-213)); `ur update`, which updates them and script installs on Linux (CO-105; DESIGN-COMPUTE.md §45), with M6, built before the merge (CO-107).
-```
-
-19. **DESIGN.md §5.8, Units** (entry 8's text). Replace:
-
-```text
-and `ur doctor` writes a unit again or restarts it (DESIGN-COMPUTE.md §38.15, §38.16);
-```
-
-with:
-
-```text
-and `ur doctor` writes a unit again or restarts it (DESIGN-COMPUTE.md §38.15, §38.16); a unit names `ur`'s stable path, never a release's folder, and after `ur update` each instance's daemon restarts through its unit at its next idle minute (DESIGN-COMPUTE.md §45.6, §45.8);
-```
-
-20. **DESIGN.md §16.7, the hooks' path.** Replace:
-
-```text
-the hooks (absolute path, §4.10)
-```
-
-with:
-
-```text
-the hooks (`ur`'s stable absolute path, never a release's folder, §4.10)
-```
-
-21. **DESIGN.md §16.7, what the seal covers.** Replace:
-
-```text
-whose command is this `ur`'s absolute path;
-```
-
-with:
-
-```text
-whose command is this `ur`'s stable absolute path;
-```
-
-22. **DESIGN.md §18.9, the hosts.** Replace:
-
-```text
-ur.io                         443  optional: install.sh, the release key, this list
-```
-
-with:
-
-```text
-ur.io                         443  optional: install.sh, the release key, this list, `ur update`'s check
-github.com                    443  optional: install.sh's and `ur update`'s downloads, and the host GitHub
-                                   sends them to
-```
-
-23. **DESIGN.md registers, Q-REPO-6.** Replace:
-
-```text
-| open | (a) re-run install.sh or fetch the next package; repositories decided at v1's exit. | owner |
-```
-
-with:
-
-```text
-| decided (CO-105, 2026-12-09) | (c): `ur` checks the signed `SHA256SUMS` and updates itself (DESIGN-COMPUTE.md §45). | owner |
-```
-
-#### DESIGN-DEFER.md
-
-24. **DESIGN-DEFER.md index, apt and yum repositories.** Replace:
-
-```text
-|  | [apt and yum repositories](#repo-apt-yum-repositories) | Open, decided at v1's exit review | §4.18 |
-```
-
-with:
-
-```text
-|  | [apt and yum repositories](#repo-apt-yum-repositories) | Later | §4.18 |
-```
-
-25. **DESIGN-DEFER.md §4, apt and yum repositories.** Replace:
-
-```text
-*Open, decided at v1's exit review. DESIGN.md: §4.18.*
-
-- **Deferred.** apt and yum repositories for `ur` (owner decision 213; Q-REPO-6's option (b)).
-- **Why.** Owner decision 213 ships no apt or yum repository. Q-REPO-6 asks how Linux users then update, and its recommendation is to let the owner decide at v1's exit review whether they need repositories.
-- **Launch instead.** `.deb` and `.rpm` are direct downloads, and `install.sh` checks the offline key's signature. A Linux host updates when someone re-runs `install.sh` or fetches the next package. Homebrew and winget come with v1.
-- **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`, so no update arrives on a Linux host without someone acting.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's answer to Q-REPO-6. Option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
-```
-
-with:
-
-```text
-*Later. DESIGN.md: §4.18.*
-
-- **Deferred.** apt and yum repositories for `ur` (owner decision 213; Q-REPO-6's option (b)).
-- **Why.** Owner decision 213 ships no apt or yum repository, and the owner answered Q-REPO-6 with a self-updater instead (CO-105, 2026-12-09).
-- **Launch instead.** `.deb` and `.rpm` are direct downloads, and `install.sh` checks the offline key's signature. On Linux `ur update` checks the signed sums and updates a script or package install itself, after the person's yes (CO-105; DESIGN-COMPUTE.md). Homebrew and winget come with v1.
-- **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`; `ur update` does instead.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's decision. Q-REPO-6's option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
-```
-
-#### DESIGN-COMPUTE.md: front matter, §2 and §11
-
-26. **Item 15 of the list of additions.** Replace:
-
-```text
-and `ur doctor` fixes the local setup (CO-77, CO-79, CO-81, §38).
-```
-
-with:
-
-```text
-and `ur doctor` fixes the local setup (CO-77, CO-79, CO-81, §38). On Linux `ur` checks the signed release sums once a day and updates itself after the person's yes, a package through its own manager (CO-105, §45).
-```
-
-27. **Owner statements, the lead-in** (entry 16's text). Replace:
-
-```text
-and for CO-98 to CO-104 and CO-106 2026-12-09,
-```
-
-with:
-
-```text
-and for CO-98 to CO-107 2026-12-09,
-```
-
-28. **Owner statements, the table** (entry 16's text). After the row that starts `| CO-104 | "The provider running past the budget`, add:
-
-```text
-| CO-105 | Asked "Open question 4 of 5 (design, Q-REPO-6, Linux updates): version 1 ships no apt or yum repository (owner decision 213). How do Linux users update `ur`? The design is already written to the recommended answer, marked "proposed".": "A self-updater", whose option read "`ur` checks the signed SHA256SUMS file and updates itself." The options not chosen were "Re-run the verified installer (Recommended)" and "apt and yum repositories later". Decides DESIGN.md's Q-REPO-6 (2026-12-09) | §45; DESIGN §4.10, §4.14 |
-```
-
-29. **Owner statements, the table, CO-107** (entry 16's text). After the row that starts `| CO-106 | Answered entry 16's owner question`, add:
-
-```text
-| CO-107 | Answered entry 17's owner question: Q-UPD-1, asked "When should the self-updater be built?": "Before the merge, with M6 (Recommended)", whose option read "`ur update`, the daily check and the release layout ship in the first release, so every Linux install can update itself from the start. About 1 to 1.5 engineer-months, and 11 of its 12 tests gate version 0." The option not chosen was "In the second pass" (2026-12-09) | §45.19; §19.1, §19.4; Appendices A, B, G and H |
-```
-
-30. **How to read, Codes** (entry 16's text). Replace:
-
-```text
-OVR §44 (direct-call overruns).
-```
-
-with:
-
-```text
-OVR §44 (direct-call overruns), UPD §45 (Linux updates).
-```
-
-31. **How to read, the invariants** (entry 16's text). Replace:
-
-```text
-Compute invariants are IC-1 to IC-40 (§2.4).
-```
-
-with:
-
-```text
-Compute invariants are IC-1 to IC-41 (§2.4).
-```
-
-32. **How to read, the second pass: what is built before the merge** (entry 10's text). Replace:
-
-```text
-but for entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1).
-```
-
-with:
-
-```text
-but for entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1), and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1).
-```
-
-33. **How to read, the second pass: the sections added** (entry 16's text). Replace:
-
-```text
-entry 15 (CO-98 to CO-102) adds §43, and entry 16 (CO-103, CO-104) adds §44.
-```
-
-with:
-
-```text
-entry 15 (CO-98 to CO-102) adds §43, entry 16 (CO-103, CO-104) adds §44, and entry 17 (CO-105) adds §45.
-```
-
-34. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
-
-```text
-- [45. Linux updates: ur checks the signed sums and updates itself](#45-linux-updates-ur-checks-the-signed-sums-and-updates-itself)
-```
-
-35. **§2.4, the invariants** (entry 16's text). After the paragraph that starts `- **IC-40.** No direct-call overrun metric`, add:
-
-```text
-- **IC-41.** `ur update` installs only a release whose sums both release keys sign, checked against the keys built into the running `ur`, never one older than it runs, and writes no file a package owns (§45.7 to §45.9).
-```
-
-36. **§2.8, what servers learn** (entry 16's text). After the paragraph that starts `Direct-call overruns (§44) add two things the broker keeps`, add:
-
-```text
-
-Linux updates (§45) add no row of URnetwork's own: a check reads one public file from ur.io and names no person, computer or version, and no check, version or update is reported. DESIGN §2.8's ext-11, Cloudflare in front of ur.io, sees each daily read, and its new ext-17, GitHub, each download (§45.11).
-```
-
-37. **§11.3, networking, images and updates.** Replace:
-
-```text
-v0 ships no self-updater (DESIGN §4.10): a cloud indexer updates as any Linux host does, through its image's package source, and the wizard offers a planned move to the newest image; a cloud enclave takes updates only by that planned move,
-```
-
-with:
-
-```text
-`ur update` doesn't update a cloud VM in place (§45.5): a cloud indexer's `ur` updates by the wizard's planned move to the newest image, which it offers when a newer release's image is published, its operating system's packages still coming from the image's package source; a cloud enclave takes updates only by that planned move,
-```
-
-38. **D-ENC-22.** Replace:
-
-```text
-the release log staying Later; v0 ships no self-updater, so a cloud indexer updates through its image's package source and a cloud enclave only by a planned move to the newest image, make before break, its data disk reattached or copied; the cloud bills the person, outside the compute balance, and a VM the cloud stops is an outage. *Why:*
-```
-
-with:
-
-```text
-the release log staying Later; `ur update` doesn't update a cloud VM in place, so a cloud indexer's and a cloud enclave's `ur` update only by a planned move to the newest image, make before break, its data disk reattached or copied, an indexer's operating system packages still coming from its image's package source (§45.5); the cloud bills the person, outside the compute balance, and a VM the cloud stops is an outage. *Why:*
-```
-
-#### §18 and §19
-
-39. **§18, the update tests.** After the row that starts `| Direct-call overruns (CO-103, CO-104) |`, add:
-
-```text
-| Linux updates (CO-105) | INTEGRATION.md's UPD-1 to UPD-13, in Linux containers: a script install updated by one preview, one yes and one rename, harness entries and units untouched; both signatures or nothing; the floor, a replayed statement and an expired one; the self-test, a cut-off update and `--rollback`; `.deb`, `.rpm` and `.pkg.tar.zst` through their managers, no package file written by `ur`; a snap, Homebrew, a cloud VM, macOS and Windows named; key statements; the daily check, its words and turning it off; a check that names no one; a wrong clock named and every download stopped at its size; and no agent, no root and `--yes` only with `sudo -n` |
-```
-
-40. **§19.1, Linux updates** (entry 10's text). After the paragraph that starts `**TEE inference at launch** (CO-82, CO-84). Not in the second pass:`, add:
-
-```text
-
-**Linux updates** (CO-105, CO-107). Not in the second pass, as the owner decided: before the merge, with DESIGN's M6, where Q-REPO-6 placed its answer (DESIGN-SECOND-PASS.md, entry 17). The owner decided Q-REPO-6 against its recommended answer, so M6 builds `ur update`, the daily check, the release layout and the stable path once, to the owner's answer; `ur doctor`'s Updates check and the uninstall script's part come with §38 in the second pass. M6's exit adds INTEGRATION.md's UPD-1 to UPD-11 and UPD-13 passing.
-```
-
-41. **§19.4, Linux updates' effort.** After the paragraph that starts `Direct-call overruns (CO-103, CO-104) add about 0.75 to 1.25`, add:
-
-```text
-
-Linux updates (CO-105) add about 1 to 1.5 engineer-months by inference, before the merge with DESIGN's M6, on the CLI and none of it waiting on another company: the check, its trust and the key statements 0.2-0.35; the layout, the switch, the self-test and the rollback 0.25-0.35; packages 0.15-0.25; the daily check and the lines in `ur status` and the console 0.15-0.2; the Linux container tests 0.15-0.2; and, with §38 in the second pass, `ur doctor`'s check and the uninstall script 0.1-0.15. So the whole goes from 187.5 to 270.5 to 188.5 to 272.
-```
-
-#### §38
-
-42. **§38.14, how a script install is found.** Replace:
-
-```text
-`/usr/local/bin/ur` no package owns
-```
-
-with:
-
-```text
-`/usr/local/bin/ur` no package owns, a link into `/usr/local/lib/ur/` (§45.6)
-```
-
-43. **§38.14, what `sudo` removes.** Replace:
-
-```text
-one step at a time: a script install's files and links;
-```
-
-with:
-
-```text
-one step at a time: a script install's files and links, `/usr/local/lib/ur/` with every release it keeps;
-```
-
-44. **§38.14, updates.** Replace:
-
-```text
-profiles  install.sh writes nothing into shell startup files, so the script has nothing to take out of them,
-          and says so; many documented uninstalls leave such lines behind (findings §3)
-```
-
-with:
-
-```text
-profiles  install.sh writes nothing into shell startup files, so the script has nothing to take out of them,
-          and says so; many documented uninstalls leave such lines behind (findings §3)
-updates   each person's update state and download cache go with the binary (§45.10); `/etc/ur/update.json`
-          is the administrator's, named and kept
-```
-
-45. **§38.16, the Updates check.** After the row that starts `` | Several `ur`s | ``, add:
-
-```text
-| Updates | the person's update state, `/etc/ur/update.json`, how this `ur` came, and `/usr/local/lib/ur/` | the last good check is more than 7 days old while checks are on; the newest release statement has expired; the clock is behind the newest statement's `signed` time; an update was cut off, leaving `.incoming` or a new folder; a harness entry, unit or manifest names a release's folder | an entry or unit naming a folder: `ur install`'s template, or the unit, written again with the stable path; a cut-off update: the `sudo` commands that clean it, printed; otherwise none applied: `ur update --check`, named (§45.13) |
-```
-
-46. **§38.16, ur's path in harnesses.** Replace:
-
-```text
-an entry or a seal names a `ur` that's gone or another one, after a move or a reinstall |
-```
-
-with:
-
-```text
-an entry or a seal names a `ur` that's gone or another one, after a move or a reinstall, or a release's own folder rather than the stable path (§45.6) |
-```
-
-47. **§38.17, install.sh.** Replace:
-
-```text
-install   install.sh, once it has installed, checks that the `ur` the shell finds first is the one it
-          installed, and prints the next step, "Next: ur setup"; where another `ur` comes first, it names it
-```
-
-with:
-
-```text
-install   install.sh, once it has installed, checks that the `ur` the shell finds first is the one it
-          installed, and prints the next step, "Next: ur setup", then "ur checks for updates once a day: ur
-          update --daily off turns that off" (§45.13); where another `ur` comes first, it names it
-```
-
-#### Appendices A to H
-
-48. **Appendix A, the count** (entry 16's text). Replace:
-
-```text
-Every D- item, 534 in all
-```
-
-with:
-
-```text
-Every D- item, 551 in all
-```
-
-49. **Appendix A, D-ENC-22.** Replace:
-
-```text
-the release log staying Later; v0 ships no self-updater, so a cloud indexer updates through its image's package source and a cloud enclave only by a planned move to the newest image, make before break, its data disk reattached or copied; the cloud bills the person, outside the compute balance, and a VM the cloud stops is an outage. |
-```
-
-with:
-
-```text
-the release log staying Later; `ur update` doesn't update a cloud VM in place, so a cloud indexer's and a cloud enclave's `ur` update only by a planned move to the newest image, make before break, its data disk reattached or copied, an indexer's operating system packages still coming from its image's package source; the cloud bills the person, outside the compute balance, and a VM the cloud stops is an outage. |
-```
-
-50. **Appendix A, D-UPD-1 to D-UPD-17.** After the row that starts `| D-OVR-12 | §44 |`, add:
-
-```text
-| D-UPD-1 | §45 | On Linux, `ur update` updates a script install by a new release folder and one rename, and a package install through its own package manager; for a snap, Homebrew, a cloud VM, macOS, Windows or a build from source it checks and names who updates that `ur`. |
-| D-UPD-2 | §45 | Nothing is used until both release keys' signatures over the sums verify under the keys built into the running `ur`, and `latest.json` and the file the install needs are listed in those sums; the keys ur.io publishes are never read. |
-| D-UPD-3 | §45 | The person's update state keeps the highest version a verified statement named; a statement naming less is refused, and no release below the running one is installed. |
-| D-UPD-4 | §45 | `latest.json` carries `expires`, 60 days after its promotion; the holders promote the newest release again when 30 days pass without a promotion; an expired statement still moves `ur` forward, and `ur` says it can't confirm it's current. |
-| D-UPD-5 | §45 | A new release key pair is trusted only through key statements, each signed by both keys of the pair before it and of the new pair, which `ur` reads in order from the pair it was built with; lost keys mean one more install through install.sh. |
-| D-UPD-6 | §45 | A script install keeps each release in `/usr/local/lib/ur/<version>/`, root's, with `/usr/local/bin/ur` a link to the one in use, and keeps the release before it. |
-| D-UPD-7 | §45 | `ur` writes its stable path, `/usr/local/bin/ur` or `/usr/bin/ur`, into harness entries, seals, units and the native host's manifests, never a release's folder. |
-| D-UPD-8 | §45 | An update downloads and checks as the person, shows one preview and asks once on /dev/tty, then runs each root step through `sudo`, named first; the archive is checked again in root's folder before it's unpacked; one rename switches the release; a failed self-test switches back; `ur update --rollback` returns to the kept release. |
-| D-UPD-9 | §45 | Each daemon takes the new release through its unit at its next idle minute, within 24 hours, or at once with `--restart now`. |
-| D-UPD-10 | §45 | A package install is updated by its own manager, `apt-get`, `dnf` or `rpm`, or `pacman`, from a package checked in root's `/var/cache/ur/`; `ur` writes no file a package owns. |
-| D-UPD-11 | §45 | Each person's daemon checks once a day at a random minute, one daemon for all their instances; `ur status` and the console's hint line tell of a newer release; `ur update --daily off` stops a person's checks and `/etc/ur/update.json` everyone's. |
-| D-UPD-12 | §45 | A check is one GET of a public file that names no person, computer or version, over the computer's own routes; nothing about updates is reported; DESIGN §2.8 gains ext-17, GitHub, and ext-11 the reads. |
-| D-UPD-13 | §45 | Only the person's own act installs: `ur update`'s question on /dev/tty, or `--yes`, which without a terminal goes on only where `sudo -n` needs no password; refused to a caller with a harness ancestor, and as root. |
-| D-UPD-14 | §45 | install.sh lays releases out as 45.6 does and names the daily check; `ur doctor` gains the Updates check and the uninstall script removes every kept release, both with entry 8; `ur setup`, the sdk and the apps don't change. |
-| D-UPD-15 | §45 | Built before the merge, with DESIGN's M6, its UPD tests gating version 0; `ur doctor`'s check and the uninstall script's part with entry 8, in the second pass. |
-| D-UPD-16 | §45 | `ur` judges a statement's age by the latest of the computer's clock, the api's time from its last answer and the newest verified `signed` time; a wrong clock is named in `ur status`, the update's preview and `ur doctor`, and no time makes `ur` take an older release; install.sh checks no `expires`, since whoever could serve it a stale statement serves the script, and prints the release's date. |
-| D-UPD-17 | §45 | Every download has a cap: what is read before verifying at fixed sizes, `latest.json` 64 KiB, `SHA256SUMS` 1 MiB, each signature 16 KiB, each key statement 64 KiB, and each archive or package at the size the signed `latest.json` lists, install.sh's downloads included. |
-```
-
-51. **Appendix B, the count** (entry 16's text). Replace:
-
-```text
-Every Q- item, 501 in all
-```
-
-with:
-
-```text
-Every Q- item, 518 in all
-```
-
-52. **Appendix B, Q-UPD-1 to Q-UPD-17.** After the row that starts `| Q-OVR-15 | §44 |`, add:
-
-```text
-| Q-UPD-1 | §45 | When is this entry built? | (a), decided by the owner (CO-107): before the merge, with DESIGN's M6, where Q-REPO-6 was needed, so every Linux install can update itself from the first release. | owner, decided (CO-107) |
-| Q-UPD-2 | §45 | Where does a script install keep `ur` so an update is one step? | (a): a folder for each release and one link. | peer review |
-| Q-UPD-3 | §45 | Who may write the installed `ur`? | (a): root alone, each update's last steps through `sudo`. | peer review |
-| Q-UPD-4 | §45 | How does `ur` notice a withheld release? | (a): a signed expiry in `latest.json`, signed offline with the sums. | peer review |
-| Q-UPD-5 | §45 | How long is a statement good? | (a): 60 days, the holders promoting the newest release again after 30 without one. | peer review |
-| Q-UPD-6 | §45 | What does an expired statement do? | (a): it still moves `ur` forward, with a warning. | peer review |
-| Q-UPD-7 | §45 | How do installed copies learn new release keys? | (a): key statements signed by the old and new pairs, read in order; install.sh again only for lost keys. | peer review |
-| Q-UPD-8 | §45 | What does `ur update` do for a package install? | (a): fetches and checks the next package, then runs its manager through `sudo` after one question. | peer review |
-| Q-UPD-9 | §45 | When do running daemons take the new release? | (a): at their next idle minute, within 24 hours, or at once on request. | peer review |
-| Q-UPD-10 | §45 | How often does `ur` check, and can it be stopped? | (a): once a day at a random minute, stopped by the person or for the computer. | peer review |
-| Q-UPD-11 | §45 | Do checks go through an exit of the network? | (a): no: the computer's own routes. | peer review |
-| Q-UPD-12 | §45 | Can updates run with no one there? | (a): `--yes` where the person set up `sudo` with no password for it. | peer review |
-| Q-UPD-13 | §45 | Does `ur update` also replace `ur` on macOS and Windows? | (a): not now: it checks and names their own way. | peer review |
-| Q-UPD-14 | §45 | Does a cloud indexer update itself? | (a): no: the cloud wizard's planned move to the newest image, as for an enclave. | peer review |
-| Q-UPD-15 | §45 | What time does `ur` judge a statement's age by, and what happens when the clock is wrong? | (a): the latest of the computer's clock, the api's time and the newest verified `signed` time, a wrong clock named in `ur status`, the preview and `ur doctor`. | peer review |
-| Q-UPD-16 | §45 | Does install.sh check `expires` as `ur update` does? | (a): no: whoever could serve it a stale statement serves the script too; it prints the release's date, and the installed `ur` checks within the hour. | peer review |
-| Q-UPD-17 | §45 | How are downloads bounded? | (a): fixed caps for what is read before verifying, and each artifact's size listed in the signed `latest.json`, a download stopping past it. | peer review |
-```
-
-53. **Appendix F, CO-105** (entry 16's text). After the row that starts `| CO-104 | a provider that runs past a budget`, add:
-
-```text
-| CO-105 | `ur` checks the signed sums and updates itself on Linux; e.g. ur 0.4.3 is promoted, and the next day Dana's laptop, a script install, says "ur 0.4.3 is out (this is 0.4.2): ur update"; she runs it, sees one preview, answers y and types her password for `sudo`, and the link moves to the new release while her harnesses keep the same path | the check (§45.7) → the switch (§45.8) → the daemons' restart at idle (§45.8); INTEGRATION.md's UPD-1 to UPD-13 | supported |
-```
-
-54. **Appendix F, CO-107** (entry 16's text). After the row that starts `| CO-106 | the owner's answer on entry 16`, add:
-
-```text
-| CO-107 | the owner's answer on entry 17: built before the merge, with DESIGN's M6; e.g. the first release anyone installs on Linux already has `ur update`, so Dana's laptop takes the next release with one yes, never install.sh again | §45.19; DESIGN §4.18 | supported |
-```
-
-55. **Appendix G, the counts** (entry 16's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
-
-```text
-1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 143 others,
-```
-
-with:
-
-```text
-1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 144 others,
-```
-
-56. **Appendix G, settled in** (entry 16's text). Replace:
-
-```text
-CO-101, CO-103 and CO-106 (
-```
-
-with:
-
-```text
-CO-101, CO-103, CO-106 and CO-107 (
-```
-
-57. **Appendix G, the settled list** (entry 16's text). Replace:
-
-```text
-Q-IMP-28, Q-OVR-1)
-```
-
-with:
-
-```text
-Q-IMP-28, Q-OVR-1, Q-UPD-1)
-```
-
-58. **Appendix G.1, the engineers** (entry 16's text). Replace:
-
-```text
-187.5 to 270.5 with direct-call overruns (CO-103, CO-104);
-```
-
-with:
-
-```text
-187.5 to 270.5 with direct-call overruns (CO-103, CO-104), 188.5 to 272 with Linux updates (CO-105);
-```
-
-59. **Appendix H, design changes after the current design** (entry 10's text). Replace:
-
-```text
-| entry 10 is built before the merge and its tests gate version 0, its fold keeping its place after entry 9 | CO-82; approved by the owner, CO-83 (Q-TEEP-9) |
-```
-
-with:
-
-```text
-| entry 10 is built before the merge and its tests gate version 0, its fold keeping its place after entry 9; so is entry 17, with DESIGN's M6, its fold after entry 16 | CO-82; approved by the owner, CO-83 (Q-TEEP-9); for entry 17, CO-107 (Q-UPD-1), after CO-105 decided Q-REPO-6, which M6 needed |
-```
-
-### Changes to Appendix K
-
-Appendix K is entry 1's, so this item changes its text as entries 3, 4, 6 and 8 to 16 left it, continuing the numbering above. §45 adds no wait: `ur update` waits only for the person at the terminal, which K-51 holds, and without a terminal it changes nothing unless `--yes` says so; a daemon that restarts at its next idle minute holds nothing, since the release before keeps running until then. So no row is new, and K-51 changes to name `ur update`.
-
-60. **Appendix K, K-51** (entry 15's text). Replace:
-
-```text
-| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur import` and its subcommands, `ur install`'s and `ur uninstall`'s checklists and approvals, `ur setup`'s steps, `ur doctor`'s approval, the uninstall scripts' questions, and the rest §15.1 names | §15.1, §38, §43.17 and the sections they name | the person's command | — | none: the person at the terminal or the screen; without a terminal none of §38's commands waits, changing nothing unless `--yes` says so, and `ur import` files nothing | — | person | changed: D-INST-5, D-IMP-16 |
-```
-
-with:
-
-```text
-| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur import` and its subcommands, `ur update`'s question, `ur install`'s and `ur uninstall`'s checklists and approvals, `ur setup`'s steps, `ur doctor`'s approval, the uninstall scripts' questions, and the rest §15.1 names | §15.1, §38, §43.17, §45.12 and the sections they name | the person's command | — | none: the person at the terminal or the screen; without a terminal none of §38's commands waits, changing nothing unless `--yes` says so, and `ur import` files nothing; `ur update --yes` goes on without one only where `sudo -n` needs no password | — | person | changed: D-INST-5, D-IMP-16, D-UPD-13 |
-```
-
-### Changes to the owner's earlier positions
-
-One, which the owner's answer to Q-UPD-1 changes (CO-107). Owner decision 213 stands: no apt or yum repository ships, and `.deb` and `.rpm` stay direct downloads, which `ur update` now fetches. Q-REPO-6's recommended answer, which the design had been written to, was never the owner's position.
-
-1. **Design changes land after the current design** (the owner, 2026-12-06): "this design change will be implemented after the current design lands. Can we mark design changes going forward in an addendum of changes to land in the second pass?" **What changes:** this entry is built before the merge, with DESIGN's M6, and its tests gate version 0, as entry 10 is; its fold keeps its place after entry 16. **Changed by the owner (CO-107):** "Before the merge, with M6 (Recommended)", whose option read "`ur update`, the daily check and the release layout ship in the first release, so every Linux install can update itself from the start." CO-105, which decided Q-REPO-6, an open question needed by M6, led to the question. Appendix H's row is the one entry 10 added for this rule, which item 59 extends, so no row is new.
-
-### DESIGN-UI.md
-
-`ur update` gets one screen at a terminal, outside the console, as `ur doctor` has, and a line in the console's hint line; the docs' install guide gains its Update part. Each edit below cites COMPUTE §45 and CO-105. An edit that builds on an earlier entry's edit to the same place says so. CO-105 holds no words for the apps, so no owner statement joins DESIGN-UI.md.
-
-1. **CN1, the console** (entry 4's text, its item 10). Replace "where threads are open | UI-32, UI-45; COMPUTE §7.11, §36.11, §36.14 |" with "where threads are open; and, while a newer release of `ur` is out, "ur 0.4.3 is out · ur update" there when `ur` opens, once a day for each release (COMPUTE §45.10; CO-105) | UI-32, UI-45; COMPUTE §7.11, §36.11, §36.14, §45.10 |".
-2. **CN21.** After entry 15's row that starts `| CN20 | Import |`, add:
-
-```text
-| CN21 | Updating ur | At a terminal, outside the console: `ur update`'s preview. The version from and to, how this `ur` came, "signed by both release keys", and the release notes' link; what changes, a new release folder and the link, or the next package through its manager; each `sudo` step as it will run; which daemons restart and when, "at their next idle minute"; then one question, "Update ur 0.4.2 to 0.4.3? [y/N]", read from /dev/tty, No by default; `--dry-run` the same with no question; for a snap, Homebrew, a cloud VM, macOS or Windows, one line naming who updates this `ur`; an expired release statement in its own words, "ur can't confirm it's up to date" | COMPUTE §45.5, §45.7 to §45.9, §45.12; CO-105 |
-```
-
-3. **What this changes in other documents, ur.io/docs** (entry 8's text, its item 3). Replace "which holds the packages and an Uninstall part," with "which holds the packages, an Update part, `ur update`, how to turn its daily check off and how to set up unattended updates on purpose (COMPUTE §45.12; CO-105), and an Uninstall part,".
-
-**To mock, before the merge with DESIGN's M6** (CO-107). These continue the CN series, numbered as above:
-- CN21 for a script install, for a `.deb`, and Homebrew's one line;
-- CN1 with the update line in its hint line;
-- the docs' install guide with its Update part.
-
-Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
-
-### Other files the fold touches
-
-- **install.sh** (mmm's `ur.io/astro/public/app/`, built from sidecar's release step): each release in its folder with the links, and the line naming the daily check (§45.6, §45.13). Not folded: built with M6.
-- **`ur-promote.zsh`** (build): `latest.json`'s `expires`, the promotion again after 30 days without one, and key statements under `app/ur/keys/` when the keys change (§45.7). Not folded: built with M6.
-- **The release images' build** (build's image pipeline): `/etc/ur/image` in the indexer and enclave images, so `ur update` names the wizard (§45.5).
-- **INTEGRATION.md section 10,** through `patch27_upd.py`: UPD-1 to UPD-13, UPD-1 to UPD-11 and UPD-13 gating version 0 at M6, in wave 3, and UPD-12 the second pass with entry 8; no existing test changes, since none assumed the recommended answer to Q-REPO-6. Section 1's count by hand.
-- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 17's row; what UPD's tests need from the harness in section 4.
-- **HANDOFF.md section 11,** as the owner decided (CO-107): a bullet beside entry 10's: "Entry 17, Linux updates (CO-105, CO-107), blocks the current build: M6 builds `ur update`, the daily check, the release layout and the stable path, and its UPD tests gate version 0; `ur doctor`'s Updates check and the uninstall script's part come with entry 8. Its fold into the documents still comes after entry 16's."
-- **design/mocks/ui-app.html**: CN21 and CN1's line, as "To mock" lists.
-- **factury's research/papers**: the two papers §45.4 cites, each with a note checked against its PDF, its link and an index row, and the PDF where its licence allows: Cappos, Samuel, Baker and Hartman, "A Look in the Mirror: Attacks on Package Managers", ACM CCS 2008; and Samuel, Mathewson, Cappos and Dingledine, "Survivable Key Compromise in Software Update Systems", ACM CCS 2010.
-- **Not touched**: RECORD.md; README.md, whose service cards promise no updater; ur.io/cli, whose points stand; the skills, since no agent updates `ur`; and the sdk.
-
-### Tests
-
-*2026-12-09. UPD-1 to UPD-13: INTEGRATION.md section 10's tests for CO-105, Linux updates: `ur` checking the signed
-sums and updating itself (DESIGN-COMPUTE §45), in section 10's format. Like entry 10's TEEP tests, UPD-1 to UPD-11 and
-UPD-13 gate version 0, not the second pass: this entry is built before the merge with DESIGN's M6, as the owner
-decided (When it lands, above; CO-107). So their milestone is M6, and wave 3, whose words gain updates, orders them
-with M6's and M7's tests. UPD-12, `ur doctor`'s and the uninstall script's part, gates the second pass with entry 8,
-on M3, and wave 8 orders it after the IMP tests. The stack runs them in Linux containers, against stand-ins for ur.io
-and the GitHub release that serve a test release signed by test keys; UPD-6 also runs on a Mac and a Windows computer.
-Eight are P0: a script install updated after one yes, both signatures or nothing, no older release, and a withheld one
-noticed, going back and a cut-off update, packages through their managers, a check that names no one, only the person,
-never root or an agent and every download stopped at its size. No test already in INTEGRATION.md changes, since none
-assumed the recommended answer to Q-REPO-6. Links to the tests of entries 1 to 16 point to those entries' tests in
-this document, and links to other tests point to INTEGRATION.md.*
-
-Each block goes into section 10 when entry 17 is folded in, after entries 1 to 16:
-
-| Block | Goes into |
-|---|---|
-| The tests at a glance | 10.4: the UPD area last |
-| UPD. Linux updates | 10.10, a new area, last |
-| The map | 10.5: CO-105's new row, and the rows the UPD tests join |
-| Coverage by surface | 10.6: the rows the UPD tests add or change, CN21 among them |
-| Order, cadence and gates | 10.7: the priorities' counts, waves 3 and 8, the leg-runs and the gates |
-| The owner's decisions | 10.9: decision 1 |
-| Section 10's opening | the opening's counts and its dated paragraph |
-
-**To fold.** After the folds of entries 1 to 16, in the section-10 generator (e2e-plan), run
-`python3 patch27_upd.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
-INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 413, 159 of them gating version 0.
-patch27_upd.py runs after entry 16's patch26_ovr.py, which folds first, and refuses to run before it; it keeps entry
-16's additions and writes its tests to specs18.txt. It was tested only into a copy of the generator with patches 14 to
-26 applied in order. Since this entry is built before the merge, UPD-1 to UPD-11 and UPD-13 are built from this text
-before the fold puts them into section 10, as entry 10's are.
-
-#### The tests at a glance
-
-*Into 10.4: the UPD area last.*
-
-**UPD.** Linux updates: `ur` checks the signed sums and updates itself
-
-| Test | What happens | Pri. | Milestone | Legs |
-|---|---|---|---|---|
-| [UPD-1](#upd-1) | A script install updates itself after one yes | P0 | M6 | stack (Linux containers) |
-| [UPD-2](#upd-2) | Both signatures, or nothing | P0 | M6 | stack (Linux containers) |
-| [UPD-3](#upd-3) | No older release, and a withheld one noticed | P0 | M6 | stack (Linux containers) |
-| [UPD-4](#upd-4) | A bad release goes back, and a cut-off update leaves `ur` working | P0 | M6 | stack (Linux containers) |
-| [UPD-5](#upd-5) | A package install updates through its own manager | P0 | M6 | stack (Linux containers) |
-| [UPD-6](#upd-6) | Each other install's own way, named | P1 | M6 | stack (Linux containers); device (macOS, Windows) |
-| [UPD-7](#upd-7) | When the release keys change | P1 | M6 | stack (Linux containers) |
-| [UPD-8](#upd-8) | A check names no one | P0 | M6 | stack (Linux containers) |
-| [UPD-9](#upd-9) | Turning the checks off | P1 | M6 | stack (Linux containers) |
-| [UPD-10](#upd-10) | Only the person updates `ur`, never root or an agent | P0 | M6 | stack (Linux containers) |
-| [UPD-11](#upd-11) | install.sh's layout, and harnesses on the stable path | P1 | M6 | stack (Linux containers) |
-| [UPD-12](#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
-| [UPD-13](#upd-13) | Every download stops at a size it can't pass | P0 | M6 | stack (Linux containers) |
-
-#### UPD. Linux updates: `ur` checks the signed sums and updates itself
-
-<a id="upd-1"></a>
-
-##### UPD-1. A script install updates itself after one yes
-
-*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D821*
-
-On a Linux computer where install.sh installed `ur`, the daily check finds a newer promoted release; `ur update` shows
-one preview and asks once, runs each root step through `sudo`, and moves the link in one rename; harnesses, units and
-the daemon carry on with the new release.
-
-**Who:** dana (a Debian container with install.sh's `ur` 0.4.2, its daemon's systemd user unit, Claude Code set up,
-and a sudoers entry that asks her password), a stand-in for ur.io serving a test release's signed `latest.json` and
-sums for 0.4.3, a stand-in GitHub release with its archives, and the test release keys.
-
-1. The daemon's daily check, at its drawn minute, reads `latest.json` and the signed sums; `ur status` reads "ur 0.4.3
-   is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
-2. Dana runs `ur update`: the preview names 0.4.2 to 0.4.3, "script install", "signed by both release keys", each
-   `sudo` step as it will run, and the daemon's restart at its next idle minute; she answers y and types her password.
-3. The archive is copied into `/usr/local/lib/ur/.incoming/`, checked again there, unpacked into
-   `/usr/local/lib/ur/0.4.3/`, and the new link renamed over `/usr/local/bin/ur`; the self-test passes, and 0.4.2's
-   folder stays.
-4. A Claude Code session that was running calls ur's tools before and after the switch; the daemon restarts at its
-   first idle minute.
-
-**Holds**
-
-- Every program that started `ur` during the update got 0.4.2 or 0.4.3, never neither, and Claude Code's entries and
-  the unit still name `/usr/local/bin/ur`, unchanged.
-- No `ur` command ran as root, and `sudo` ran only the steps the preview named.
-- `ur --version` and `ur status` name 0.4.3, and so does the daemon after its restart.
-
-**Also:** Dana answers N: nothing changes. A second person on the computer: their daemon restarts at its own idle
-minute, and their `ur status` says when.
-
-*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api, connect; outside: Linux containers, a stand-in
-for ur.io, a stand-in GitHub release, the test release keys.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd1`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8, D-UPD-9);
-DESIGN §4.10.
-
-<a id="upd-2"></a>
-
-##### UPD-2. Both signatures, or nothing
-
-*P0 · M6 · stack (Linux containers) · from CO-105, D821*
-
-`ur update` uses a release only when both release keys' signatures over the sums verify under the keys built into it
-and the file it needs is listed there; any failure changes nothing and names what failed.
-
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, and test releases each broken one way.
-
-1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose RSA signature another key made;
-   an ML-DSA-87 signature under another context; signed sums whose line for `latest.json` doesn't match the file
-   served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
-   `release-key.pub`.
-2. Dana runs `ur update` after each.
-
-**Holds**
-
-- Each is refused before anything is unpacked or run, naming the check that failed; nothing under `/usr/local/`
-  changes, and no `sudo` runs.
-- `ur` never reads the keys ur.io publishes: replacing them changes nothing.
-
-**Also:** The sums verify, but the cached archive is changed between the first check and the copy: the copy in
-`.incoming` fails its second check, and nothing is unpacked.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release, the test release keys.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd2`. *Builds on* DESIGN-COMPUTE §45.7, §45.8 (D-UPD-2, D-UPD-8); IC-41.
-
-<a id="upd-3"></a>
-
-##### UPD-3. No older release, and a withheld one noticed
-
-*P0 · M6 · stack (Linux containers) · from CO-105*
-
-`ur update` never installs a release below the one running and refuses a statement older than one it has seen; a
-statement past its signed expiry still moves `ur` forward, and `ur` says it can't confirm it's current.
-
-**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for ur.io, and a test clock.
-
-1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "ur.io sent an
-   older release statement than one already seen".
-2. It serves 0.4.2's statement to sam, whose `ur` runs 0.4.3: nothing is offered.
-3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest release statement ur can
-   find expired on …", and `ur update` still installs 0.4.5 over 0.4.3, after the same preview.
-4. Dana's computer clock is set 90 days back: the statement is still named expired, judged by the api's time, and
-   `ur status` says the clock is behind; set 5 days ahead of the api's time, a fresh statement isn't called expired,
-   and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
-
-**Holds**
-
-- The floor survives a restart and a reboot, in the person's update state.
-- No statement ever moves `ur` backward, whatever the clock says.
-
-**Also:** The holders promote 0.4.5 again with a fresh `expires`: the warning clears.
-
-*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for ur.io,
-a test clock.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd3`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-3, D-UPD-4).
-
-<a id="upd-4"></a>
-
-##### UPD-4. A bad release goes back, and a cut-off update leaves `ur` working
-
-*P0 · M6 · stack (Linux containers) · from CO-105*
-
-A new release that fails its self-test is switched back at once; `ur update --rollback` returns to the kept release;
-an update cut off between any two steps leaves the release in use working, and the next `ur update` cleans up first.
-
-**Who:** dana (install.sh's `ur` 0.4.2), a test release 0.4.3 whose binary exits at start, a good 0.4.4, and a harness
-that kills `ur update` between steps.
-
-1. `ur update` to 0.4.3: the self-test fails, the link is renamed back to 0.4.2 at once, and `ur` says so; 0.4.3's
-   folder is removed.
-2. 0.4.4 is promoted; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
-   runs 0.4.2, and the next `ur update` names what it cleans first, then finishes.
-3. Dana runs `ur update --rollback` and answers y: the link names 0.4.2 again, and `ur update` then offers 0.4.4
-   again.
-
-**Holds**
-
-- At every moment `/usr/local/bin/ur` names a release folder that is whole.
-- The release before the one in use is kept, and no older one.
-
-**Also:** The disk fills during the unpack: the new folder is removed, and nothing in use changes.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd4`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8).
-
-<a id="upd-5"></a>
-
-##### UPD-5. A package install updates through its own manager
-
-*P0 · M6 · stack (Linux containers) · from CO-105, CO-77*
-
-For a `.deb`, `.rpm` or `.pkg.tar.zst` install, `ur update` fetches and checks the next package of the same kind,
-copies it into `/var/cache/ur/`, checks it there again, and runs the package manager through `sudo`; `ur` writes no
-file a package owns.
-
-**Who:** four containers, Debian with the `.deb`, Fedora with the `.rpm`, a Fedora-like one with `rpm` and no `dnf`,
-and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-ins for ur.io and
-GitHub.
-
-1. In each, the person runs `ur update`: the preview names the package and the command as it will run,
-   `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
-   `sudo pacman -U …`; they answer y.
-2. Afterward the package database names 0.4.3, and the cached package is gone.
-
-**Holds**
-
-- Every file the package owns changed only through its manager: a watch on `/usr/bin/` sees no write by a process of
-  `ur`'s.
-- `ur update --rollback` names the package manager's way back and changes nothing.
-
-**Also:** A `ur` package of another vendor owns `/usr/bin/ur`: named, "not URnetwork's", and left alone.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
-
-<a id="upd-6"></a>
-
-##### UPD-6. Each other install's own way, named
-
-*P1 · M6 · stack (Linux containers); device (macOS, Windows) · from CO-105, D817*
-
-For a snap, Homebrew, a cloud VM's image and a build from source, and on macOS and Windows, `ur update` checks and
-names who updates that `ur`, and changes nothing.
-
-**Who:** Linux containers with `ur` in a snap's layout with `$SNAP` set, under Homebrew's prefix, in an indexer image
-with `/etc/ur/image`, and built from source; a Mac with install.sh's `ur.app`; and a Windows computer with the zip's
-folder.
-
-1. In each, `ur update` runs while 0.4.3 is out.
-
-**Holds**
-
-- Each prints one line naming its way: "snapd updates it: snap refresh", "brew upgrade ur", the apps' cloud wizard's
-  planned move, "A development build doesn't update itself.", install.sh again or the next `.pkg`, and the next zip.
-- Nothing is written and no `sudo` runs.
-
-**Also:** `ur update --check` in each exits 2, a newer release being out.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
-
-<a id="upd-7"></a>
-
-##### UPD-7. When the release keys change
-
-*P1 · M6 · stack (Linux containers) · from CO-105, D821*
-
-A `ur` built with key pair n trusts a newer pair only through key statements, each signed by both keys of the pair
-before it and of the new pair, read in order; a broken statement stops the update.
-
-**Who:** dana (install.sh's `ur` 0.4.2, built with test pair 1), the stand-in for ur.io serving key statements 2 and
-3, and 0.4.5's sums signed by pair 3.
-
-1. `ur update` reads statement 2, then 3, each verified under the pair before it, then 0.4.5's sums under pair 3, and
-   updates; 0.4.5 is built with pair 3.
-2. Statement 3 is served with one of its four signatures broken: the update stops, naming it.
-3. Statement 2 is withheld: pair 3's sums are refused, "signed by release keys this ur can't reach from its own".
-
-**Holds**
-
-- No sums signed only by a pair `ur` reached no other way are ever used.
-
-**Also:** After the update, the new `ur` refuses sums pair 1 signs.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, the test
-release keys.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
-
-<a id="upd-8"></a>
-
-##### UPD-8. A check names no one
-
-*P0 · M6 · stack (Linux containers) · from CO-105*
-
-The daily check is one GET of a public file at a random minute, with no cookie, query, id or version; downloads name
-only their file; nothing about updates is reported anywhere.
-
-**Who:** dana and sam on one computer with three instances between them, the stand-ins for ur.io and GitHub recording
-every request, and a test clock over 30 days.
-
-1. Over 30 days the daemons check: each person once a day, at a minute that differs from day to day, one of dana's two
-   daemons checking for both.
-2. Dana updates once, and her download is recorded.
-
-**Holds**
-
-- Each request is a GET of `latest.json`, the sums or the archive, with User-Agent `ur`, no cookie, no query string
-  and no header naming a version, account, token, sidecar or device.
-- URnetwork's services receive nothing about a check or an update.
-
-**Also:** `HTTPS_PROXY` is set: the checks go through it. An exit of the network is on for model calls: the checks
-don't use it.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for ur.io, a
-stand-in GitHub release, a test clock.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12); DESIGN
-§2.8's ext-11, ext-17.
-
-<a id="upd-9"></a>
-
-##### UPD-9. Turning the checks off
-
-*P1 · M6 · stack (Linux containers) · from CO-105*
-
-`ur update --daily off` stops a person's daily checks, `/etc/ur/update.json` stops everyone's and wins, and
-`ur update` still checks when a person runs it.
-
-**Who:** dana and sam on one computer, the stand-in for ur.io recording requests, and a test clock.
-
-1. Dana runs `ur update --daily off`: her daemons make no request for 7 days, while sam's check daily.
-2. An administrator writes `/etc/ur/update.json` with `{"daily": "off"}`: sam's checks stop too, and sam's
-   `ur update --daily on` is refused, naming the file.
-3. Dana runs `ur update --check`: one check, exit 2, 0.4.3 being out.
-
-**Holds**
-
-- With checks off, no request reaches the stand-in but those a person ran.
-
-**Also:** Dana turns her checks on again with the administrator's file gone: the next check comes within the day.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a test
-clock.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
-
-<a id="upd-10"></a>
-
-##### UPD-10. Only the person updates `ur`, never root or an agent
-
-*P0 · M6 · stack (Linux containers) · from CO-105, CO-77*
-
-`ur update` installs only after the person's yes on /dev/tty, or `--yes` where `sudo -n` needs no password; it refuses
-a caller with a harness process among its ancestors and refuses to run as root.
-
-**Who:** dana (install.sh's `ur`, Claude Code with an agent), a container where her sudoers entry asks a password and
-one where it doesn't.
-
-1. The agent runs `ur update --yes` and `ur update` from its shell: both are refused, naming the rule, and
-   `ur update --check` answers.
-2. Dana runs `sudo ur update`: "Run ur update as yourself. It asks sudo for the steps that need root."
-3. From a cron entry of hers, with no terminal, `ur update --yes` is refused in the first container, `sudo` needing a
-   password, and completes in the second.
-
-**Holds**
-
-- No update began without the person's own act, and `ur` never ran as root.
-
-**Also:** `ur update` with no terminal and no `--yes` checks and says, changing nothing.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a pseudo-terminal, recorded
-harnesses.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd10`. *Builds on* DESIGN-COMPUTE §45.12 (D-UPD-13); DESIGN §5.8.
-
-<a id="upd-11"></a>
-
-##### UPD-11. install.sh's layout, and harnesses on the stable path
-
-*P1 · M6 · stack (Linux containers) · from CO-105, CO-77*
-
-install.sh puts each release in its own folder with the links and names the daily check; `ur install`,
-`install-daemon` and the native host's manifests write the stable path; after updates and the oldest folder's removal,
-every entry still works.
-
-**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-ins for ur.io and GitHub.
-
-1. Dana runs install.sh: `/usr/local/lib/ur/0.4.2/` and the three links are in place, and its last lines read "Next:
-   ur setup" and "ur checks for updates once a day: ur update --daily off turns that off".
-2. `ur setup` sets up both harnesses; Dana updates to 0.4.3, then 0.4.4, and 0.4.2's folder goes.
-
-**Holds**
-
-- Every harness entry, seal, unit and manifest names `/usr/local/bin/ur`, and each harness's next session calls ur's
-  tools with no change.
-- `ur setup` prints nothing about updates of its own.
-
-**Also:** Dana runs install.sh again over the layout: the release in use and the one before stay, and the links are
-made again.
-
-*Uses* sdk: `GetState`; CLI: `ur update`, `ur setup`, `ur install`; services: api, evs; outside: Linux containers,
-recorded harnesses, a stand-in for ur.io, a stand-in GitHub release.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14); DESIGN
-§4.10, §5.8, §16.7.
-
-<a id="upd-12"></a>
-
-##### UPD-12. `ur doctor` and the uninstall script know the layout
-
-*P1 · second pass, on M3 · stack (Linux containers) · from CO-105, CO-81, CO-77*
-
-`ur doctor`'s Updates check names stale checks, an expired statement, a cut-off update and a release folder in an
-entry, and fixes what it may; the uninstall script removes `/usr/local/lib/ur/` with every kept release and each
-person's update state, and keeps `/etc/ur/update.json`.
-
-**Who:** dana (install.sh's `ur` with 0.4.2 and 0.4.3 kept, a Codex entry naming `/usr/local/lib/ur/0.4.2/ur`, and a
-cut-off update's `.incoming`), an administrator's `/etc/ur/update.json`, and a test clock.
-
-1. The clock passes 8 days with the stand-in for ur.io unreachable: `ur doctor`'s Updates check fails, "the last good
-   check was 8 days ago", naming `ur update --check`.
-2. `ur doctor` lists the Codex entry and the cut-off update: after one approval it writes Codex's entry again with the
-   stable path, and it prints the `sudo` commands that clean `.incoming`, running none.
-3. Dana runs uninstall.sh and answers y: `/usr/local/lib/ur/` goes whole with the links, and so do her update state
-   and cache; `/etc/ur/update.json` is named and kept.
-
-**Holds**
-
-- `ur doctor` ran no `sudo`, and the uninstall script's `sudo` steps were its plan's.
-
-**Also:** uninstall.sh `--dry-run` names `/usr/local/lib/ur/` with both releases and changes nothing.
-
-*Uses* sdk: `GetState`; CLI: `ur doctor`, `ur update`, `ur uninstall`; services: api, evs; outside: Linux containers,
-a pseudo-terminal, recorded harnesses, a test clock.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd12`. *Builds on* DESIGN-COMPUTE §45.13 (D-UPD-14), §38.14, §38.16.
-
-<a id="upd-13"></a>
-
-##### UPD-13. Every download stops at a size it can't pass
-
-*P0 · M6 · stack (Linux containers) · from CO-105*
-
-What `ur update` reads before verifying has fixed caps, and each archive or package stops at the size the signed
-`latest.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
-downloads the same way.
-
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, set to send without end, and a fresh
-Debian container for install.sh.
-
-1. The stand-in for ur.io sends a `latest.json` that never ends: the check stops at 64 KiB and fails, naming the file
-   and its limit; so do the sums at 1 MiB, a signature at 16 KiB and a key statement at 64 KiB.
-2. With a valid statement listing 0.4.3's archive and its size, the stand-in GitHub release sends the archive with
-   bytes after it, then without end: each download stops as it passes the listed size, and the part kept is removed.
-3. In the fresh container, install.sh meets the same endless archive: it stops past the listed size and refuses.
-
-**Holds**
-
-- No download wrote more than its cap or its listed size, and nothing was unpacked or run.
-- Against an honest stand-in, the next check and update go on as usual.
-
-**Also:** An archive shorter than its listed size fails its SHA-256 check and is removed.
-
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
-
-*In* `user_upd_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
-
-#### The map
-
-*Into 10.5: CO-105's row is new, and the UPD tests join the others. Rows read as they will once entries 1 to 16 and
-this one are folded in.*
-
-**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
-
-| Case | What it is | Tests |
-|---|---|---|
-| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](INTEGRATION.md#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2), [IMP-18](#imp-18), [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12) |
-| CO-81 | `ur doctor` fixes the local setup and install | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [UPD-12](#upd-12) |
-| CO-105 | Linux updates: ur checks the signed sums and updates itself | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
-
-**Owner decisions that are use cases of their own.**
-
-| Case | What it is | Tests |
-|---|---|---|
-| Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [UPD-6](#upd-6) |
-| Decision 821 | Double signatures; nothing rests on a 256-bit curve alone | [SAFE-3](INTEGRATION.md#safe-3), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-7](#upd-7) |
-
-#### Coverage by surface
-
-*Into 10.6: the rows the UPD tests add or change, CN21 among them. Each table sorts by count, so a changed row may
-move.*
-
-**The sdk's accessors.** ur.io's page Worker uses the same accessors.
-
-| Accessor | Tests | Which |
-|---|---|---|
-| `GetState` | 19 | [START-1](INTEGRATION.md#start-1), [START-6](INTEGRATION.md#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
-
-**The CLI commands.**
-
-| Command | Tests | Which |
-|---|---|---|
-| `ur doctor` | 10 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [UPD-12](#upd-12) |
-| `ur install` | 27 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-4](INTEGRATION.md#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11) |
-| `ur setup` | 9 | [SITE-7](INTEGRATION.md#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18), [UPD-11](#upd-11) |
-| `ur status` | 14 | [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-6](INTEGRATION.md#start-6), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [REC-6](INTEGRATION.md#rec-6), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [OVR-3](#ovr-3), [OVR-9](#ovr-9), [UPD-1](#upd-1), [UPD-3](#upd-3) |
-| `ur uninstall` | 11 | [REC-1](INTEGRATION.md#rec-1), [REC-6](INTEGRATION.md#rec-6), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [UPD-12](#upd-12) |
-| `ur update` | 13 | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
-
-**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
-
-| Service or component | Tests |
-|---|---|
-| api | 372 |
-| evs | 282 |
-| connect | 89 |
-
-**The outside parties and fixtures.**
-
-| Party or fake | Tests |
-|---|---|
-| Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
-| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9), [UPD-10](#upd-10), [UPD-12](#upd-12) |
-| a stand-in GitHub release | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-11](#upd-11), [UPD-13](#upd-13) |
-| a stand-in for ur.io | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12) |
-| the test release keys | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-7](#upd-7) |
-
-**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
-itself (10.1).
-
-| Group | Screen | Tests |
-|---|---|---|
-| Console | CN1 | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-14](#thr-14), [SCRUB-12](#scrub-12), [UPD-1](#upd-1) |
-| Console | CN21 | [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-10](#upd-10) |
-
-#### Order, cadence and gates
-
-*Into 10.7: the priorities' counts, waves 3 and 8, the leg-runs and the gates.*
-
-**Priorities.**
-
-| | What it means | Tests |
-|---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 165 |
-| P1 | every other use case, at its milestone | 233 |
-
-**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
-features a test needs, P0 before P1 before P2:
-
-| Wave | What must be in | Tests |
-|---|---|---|
-| 3 | M6 and M7: teams, receiving mail, updates | **P0** [START-4](INTEGRATION.md#start-4), [TEAM-1](INTEGRATION.md#team-1), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [MAIL-1](INTEGRATION.md#mail-1), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-10](#upd-10), [UPD-13](#upd-13); **P1** [HOME-9](INTEGRATION.md#home-9), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [MAIL-7](INTEGRATION.md#mail-7), [NET-4](INTEGRATION.md#net-4), [NET-5](INTEGRATION.md#net-5), [SITE-5](INTEGRATION.md#site-5), [LIFE-4](INTEGRATION.md#life-4), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-9](#upd-9), [UPD-11](#upd-11); **P2** [TEAM-9](INTEGRATION.md#team-9) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §45 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12 | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12) |
-
-All 692 `stack` leg-runs take at most 91 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 61 shards a night and 69 a week at the bounds,
-and fewer once the first runs measure real times.
-
-**Gates.**
-
-- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 159 tests have passed three times in a row on `stack`, and once on each live leg that
-  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12 gate the second pass alone, by the same rule: neither version 0
-  nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and
-  wave 8 orders them.
-- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
-  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
-  provider's models.
-- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
-  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
-- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
-  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
-  release until its leg passes, and doesn't hold it (10.9, decision 7).
-- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
-  the tips, as section 7 says.
-
-#### The owner's decisions
-
-*Into 10.9: decision 1.*
-
-*The owner decided Q-UPD-1, when this entry is built, as recommended: before the merge, with DESIGN's M6 (CO-107). So
-UPD-1 to UPD-11 and UPD-13 gate version 0. The other questions of §45, Q-UPD-2 to Q-UPD-17, are peer review's, and
-each test follows its recommended answer.*
-
-The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
-the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
-also dropped CTEST-M13-07's Playwright suite.
-
-| # | Question | Answer | What it sets |
-|---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
-
-#### Section 10's opening
-
-*Into section 10's opening: the counts and the dated paragraph.*
-
-This section plans **413 tests** in 37 areas: 165 P0, 233 P1 and 15 P2. It assumes the first version is all of
-DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
-person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
-
-Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
-SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
-hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
-BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
-CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
-(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
-making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
-on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
-(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
-mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
-a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
-critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
-Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
-too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
-and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
-SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
-sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
-getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
-SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
-joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
-OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
-CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
-since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
-GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
-UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
-Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
-second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
-model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
-answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
-gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
-its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
-bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
-first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
-test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
-with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
-PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
-reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
-Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
-Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
-to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
-joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
-whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
-the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
-hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
-updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
-addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
-uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
+Folded on 2026-12-16 (QD-1838) in commit c8f8f8efc: DESIGN-COMPUTE.md §45, "Linux updates: ur checks the signed sums and updates itself", after §44, with the entry's edits across the front matter (item 15 of the additions; CO-105 and CO-107 among the owner statements, UPD among the codes, IC-1 to IC-41, entry 17 among what is built before the merge, §45 in the contents), §2.4 (IC-41), §2.8, §11.3 and D-ENC-22, §18, §19.1, §19.4 (188.5 to 272 engineer-months), §38.14, §38.16 (the Updates check), §38.17 and Appendices A (D-UPD-1 to D-UPD-17), B (Q-UPD-1 to Q-UPD-17, Q-UPD-1 decided by the owner in CO-107), F (CO-105, CO-107), G (Q-UPD-1 settled), G.1 and H, and K-51 changed in Appendix K; DESIGN.md's 23 edits (Q-REPO-6 decided by CO-105, so no owner question is open; §2.8's EX7, ext-11, and ext-17 new, the metadata list at v83; §4.10's Linux row, release integrity, uninstall, harness configs and updates; §4.14, §4.16 to §4.18, §5.8's units, §16.7's path, §18.9's hosts and the register); DESIGN-DEFER.md's apt and yum repositories, now Later; DESIGN-UI.md's 3 edits (CN1's update line, CN21 new, the docs' Update part) with its "to mock" list as Next item 22; and [UPD-1 to UPD-13](INTEGRATION.md#upd-1) in INTEGRATION.md section 10, UPD-1 to UPD-11 and UPD-13 gating version 0 at M6 and UPD-12 the second pass, with CO-105 and CO-107 rows in the map and no existing test changed. It is built before the merge, with DESIGN's M6 (CO-107; HANDOFF.md section 11; [UPDATES-HANDOFF.md](UPDATES-HANDOFF.md)), `ur doctor`'s Updates check and the uninstall script's part with entry 8. The UPD anchors here keep earlier links working. <a id="upd-1"></a><a id="upd-2"></a><a id="upd-3"></a><a id="upd-4"></a><a id="upd-5"></a><a id="upd-6"></a><a id="upd-7"></a><a id="upd-8"></a><a id="upd-9"></a><a id="upd-10"></a><a id="upd-11"></a><a id="upd-12"></a><a id="upd-13"></a>
 
 ## 18. Google AI plans: the person's own Antigravity, run by sidecar (CO-108)
 
-### The owner's words
-
-On 2026-12-10 the owner asked for a third plan beside ChatGPT's and Grok's:
-
-> CO-108: "In our DESIGN-SECOND-PASS.md I also want to let people connect their google ultra antigravity subscriptions the same way we do grok and openai." (2026-12-10)
-
-CO-54 had asked the same of four companies on 2026-12-03: "Can our harness support connecting chatgpt, claude, grok, and antigravity subscription plans?", and then "i want to include chatgpt and grok login in our version 1." §30.3 left Antigravity out, because its terms bar "using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service" in other software and allow "running the unmodified Antigravity harness through its supported interfaces"; §7.12's attached sessions carry it instead.
-
-> CO-109: Answered entry 18's owner question (2026-12-10): Q-GPLAN-1, asked "Entry 18 (Google AI plans): you asked to connect Google AI Ultra plans the way ChatGPT and Grok connect. Google's terms bar any other app from holding Antigravity's login or using Antigravity as a model, and Google suspends Antigravity access for it: one appeal, then a permanent ban. They allow another program to run the person's own Antigravity as a subagent. How should people use their Google plan in sidecar?": "Their own Antigravity, run by sidecar (Recommended)". The option read: "Sign in to Google once on each computer, or in your enclave, through Google's own Antigravity. Sidecar runs it for whole tasks on Gemini 4 and the plan's Claude models, from any of your devices, and never holds the login. Google's terms allow it. About 1.5 to 2.5 engineer-months." The options not chosen were "That, plus their own Gemini API key", which read "Also lets the plan's monthly API credits ($10 on Pro, $40 or $100 on Ultra) run Gemini in sidecar's own harness, with no training on prompts. Changes your Q-GW-4 answer, which keeps people's own API keys out of sidecar. About 0.5 to 1 engineer-month more."; "A login like ChatGPT's and Grok's", which read "Sidecar holds Antigravity's login and calls Gemini itself, exactly as you asked. It breaks Google's terms: Google suspends Antigravity access for this, one appeal, then a permanent ban."; and "Wait for an official route", which read "Nothing new now: Antigravity stays an attached session. Add a sign-in when Google opens one to apps like ours. Its pilot admits seven named apps until Jan 9, 2027, with no way to apply."
-
-Drafted 2026-12-10 and decided the same day. Google's terms bar what CO-108 asks for word for word, a login that sidecar holds and uses as it holds ChatGPT's and Grok's: they bar using Antigravity's login "directly within third-party software", and using Antigravity as "a raw model proxy for an external agent loop". They allow the person's own, unmodified Antigravity "as a tool or subagent from another harness". So which route ships was the owner's choice. The owner answered the entry's one owner question with the recommended option: the person's own Antigravity, which sidecar runs for them on their own computers and in their enclave (CO-109, Q-GPLAN-1). The entry, its tests and its notes were written to that answer. The other sixteen questions are the designer's, each with its answer. The research is in research_notes/Google plan login/, three notes, on Google's terms, on the technical routes and on the plans and what Google does with their data, with its report in design/reports/Google plan login.md. The entry changes three earlier owner positions, two by the owner's answer (CO-109) and one as the designer reads CO-108. Nothing in it blocks the current build. It lands in the second pass, after entry 17.
-
-### Summary
-
-A person connects their Google AI plan in Account › Plans, beside ChatGPT and Grok, and its models run their tasks from every device that is theirs, at no charge. Google allows this only one way: through Google's own Antigravity, unmodified, given whole tasks. So sidecar never holds the login. The person signs in to Google in their own Antigravity, on a computer of theirs or in their agents' enclave, through Google's own page, and Antigravity keeps the login there. Sidecar then starts that Antigravity for each run and talks to it through the Agent Client Protocol (ACP), the interface Google documents for other programs.
-
-From then on it works much as a ChatGPT plan does. The plan's models, Gemini 4 among them and, where Antigravity offers them to sidecar, Claude on paid plans, show in every model list on the person's own devices, marked "your Google AI plan". A run on one goes from the phone, ur.io or any computer to the machine that runs Antigravity, end to end, and its progress, permission prompts and result come back. Each of Antigravity's prompts asks the person where they are, and nothing answers for them. The plan's five-hour and weekly limits show as a share left, and a spent limit stops the run and asks, as a ChatGPT plan's does.
-
-Three things differ, because Google's terms require them. The person signs in on each machine that runs Antigravity, once, and an enclave signs in again after it restarts. A run is a whole task in Antigravity's own loop, not a turn in sidecar's Harness, so sidecar's amplifiers don't work inside it and other harnesses can't borrow it through the gateway. And its calls leave from the machine that runs it, the person's computer or their enclave. In an enclave, Antigravity runs in a container of its own, so no agent there can read its login.
-
-The owner chose this route over three others (CO-109). A login held like ChatGPT's breaks Google's terms, and Google suspends Antigravity accounts for it: one appeal, then a permanent ban. Google's own sign-in for other apps admits seven named apps until 2027-01-09, with no way to apply. And a Gemini API key, which the plan's monthly credits fund, would have meant changing Q-GW-4's answer, which leaves a person's own API keys to their own harnesses, outside sidecar's catalog.
-
-### When it lands
-
-In the second pass, after entry 17's fold, its items quoting the text entries 1 to 17 leave. It builds on M11's attached sessions and offers, M12a's plans and the policy's `plans` line, M13a's programs, and M14's enclaves and attach links. Its tests gate the second pass, in wave 8 after entry 17's UPD-12.
-
-### To become DESIGN-COMPUTE.md §46
-
-Folded in, this is `## 46. Google AI plans: the person's own Antigravity, run by sidecar`, after §45 and before Appendix A, each `####` heading below becoming `###`. Entry 17, which adds §45, folds first.
-
-#### 46.1 Purpose and scope
-
-The owner asked to let people "connect their google ultra antigravity subscriptions the same way we do grok and openai" (CO-108). A Google AI plan, Pro or Ultra, pays for Google's Antigravity: its App, its CLI `agy` and its IDE extensions, with a five-hour and a weekly allowance of agent work on Gemini 4 and, on paid plans, Claude models (46.4).
-
-This section designs how a person uses that plan from sidecar, within Google's terms. Google bars any other program from holding Antigravity's login or using Antigravity as a model, and allows the person's own Antigravity to be run by another program as a tool or subagent. So the person signs in to Google in their own Antigravity, on a computer of theirs or in their agents' enclave, and sidecar starts that Antigravity for each run, through ACP, as a subagent that does the whole task. The design covers connecting, the machines that run it, the plan's models in sidecar's lists, a run, its permission prompts, its limits, where its calls leave from, phones, ur.io and the enclave, programs, and what each party sees.
-
-It sets the experience beside ChatGPT's and Grok's (46.6): the same screens, lists, limits and rules wherever the terms allow, and plain words where they don't.
-
-It doesn't design:
-- a login that sidecar holds, as §30 holds ChatGPT's and Grok's, which the terms bar (46.5) and the owner didn't choose (CO-109);
-- Gemini models in sidecar's own loop on the person's own Gemini API key, which Q-GW-4 keeps out, as the owner's answer kept it (CO-109);
-- other harnesses borrowing the plan through the gateway, which the terms bar (46.9);
-- Antigravity's attached sessions, which stay as §7.12 has them.
-
-The route was the owner's to choose, and the owner chose this one: "Their own Antigravity, run by sidecar (Recommended)" (CO-109, Q-GPLAN-1).
-
-#### 46.2 Requirements
-
-| Id | Requirement | Source |
-|---|---|---|
-| R-GPLAN-1 | A person connects their Google AI plan, Ultra among them, and its models run their tasks from every device that is theirs, as a ChatGPT or Grok plan's do | CO-108: "the same way we do grok and openai"; CO-54 |
-| R-GPLAN-2 | Nothing sidecar does with the plan breaks Google's terms: sidecar never holds or uses Antigravity's login, never uses Antigravity as a model for another loop, and never lets another person use the plan | Antigravity's terms (a) to (c) (46.4); R-PLAN-2 |
-| R-GPLAN-3 | Before connecting, the person reads what the route risks for their Google account, and what Google does with the conversations, in plain words | CO-54 (Q-PLAN-4: "Yes, and say so"); CO-31, CO-33 |
-| R-GPLAN-4 | Only the person's own devices see the plan's models or send it a task; no other member, tagged sidecar or server can | CO-52 (Q-HARN-15); CO-54 (Q-PLAN-1); I-7 |
-| R-GPLAN-5 | No URnetwork server sees a login, a task, a result or a model's name | the directive; IC-2; R-PLAN-7 |
-| R-GPLAN-6 | The plan's use costs no compute balance, and its limit never moves a run to a paid model by itself | CO-54 (Q-PLAN-5); R-PLAN-4 |
-| R-GPLAN-7 | Each of Antigravity's permission prompts reaches the person, who alone answers it, wherever they are | CO-52 (Q-HARN-19); I-8 |
-| R-GPLAN-8 | The person chooses where the plan's calls leave from, among the machines that can run it, and they never leave another way | CO-55; R-PLAN-6 |
-| R-GPLAN-9 | The route can be turned off, or the least Antigravity version it runs raised, by a policy and no release | §30.4; 30.17's first risk |
-
-#### 46.3 What exists (2026-12-10)
-
-- **Plans** (§30, CO-54, CO-55). ChatGPT and Grok sign in once, on one of the person's devices, through the company's own page. The login is a connection of kind `plan`, sealed in EVS to the person's own devices and their agents' enclave, and the Harness calls the company from the device, by the exit the person chose. A plan's models show in every list on their devices, marked "your ChatGPT plan", with no price; a limit stops the run and asks; another harness may borrow a plan through the gateway only where the person turned that on. §30.3's Google row reads "no Antigravity login here; §7.12's open sessions".
-- **Attached sessions** (§7.12, CO-52). A session of `agy`, Antigravity's CLI, App or IDE, with sidecar's MCP server attached, offers its current model to the person's own devices, and runs a task sent to it in its own loop, under the person's own Antigravity login. Only while that session is open, as the owner decided (Q-HARN-16). Its runs arrive through the App's `agentapi`, a pull by the skill or the end-of-turn hook; "ACP and headless mode, which are new processes", are not used. Its permission prompts reach the asker through Antigravity's PreToolUse hook.
-- **A busy session's new session** (§34.11, CO-68). Since CO-68 a run that arrives while its session is busy may start in a new session of the same harness, "Antigravity's and Gemini CLI's headless modes or ACP" among them, under the person's own login and plan, at most 2 at a time per device.
-- **The gateway** (§8). Q-GW-4 keeps a person's own API keys out: "a person's own keys are a separate matter, and a harness that wants them keeps its own provider settings beside the gateway's profile." Only a ChatGPT or Grok plan may be offered to another harness, by the person's switch (§30.10).
-- **The picker** (§40). Attached sessions' models are never combinations and carry no tag, since they run in another product's loop (Q-PICK-19).
-- **The CLI page** (DESIGN-UI.md, UI-40, UI-41). "Works with" marks Claude and Antigravity with an asterisk, whose footnote reads "* API plans only".
-- **Enclaves** (§11). An agents' enclave is one of its sponsor's devices (CO-43). Its incarnations keep the name, the tags, the grants and the work in EVS, never the scratch disk (§11.4).
-
-#### 46.4 What Google allows, and what it enforces (2026-12-10)
-
-Three notes, in research_notes/Google plan login/, read Google's pages on 2026-12-10, with earlier copies from the Internet Archive:
-
-- **Antigravity's terms** (https://antigravity.google/terms), sixth bullet, as rewritten between 2026-11-28 and 2026-12-01: "Do not abuse, harm, interfere with, or disrupt the Service. This includes, but is not limited to: (a) using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party software, tools, or services outside the official Antigravity runtime; (b) modifying or bypassing the Antigravity runtime, or repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference backend; or (c) sharing, pooling, or reselling individual entitlements across multiple users. However, running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions)—is permitted. Violations may result in suspension of your Antigravity access with an appeal path for re-enablement. This will have no impact on your broader Google account." Before the rewrite they barred "Using third party software, tools, or services to access the Service (e.g. using OpenClaw with Antigravity OAuth)". Antigravity's FAQ adds: "Yes, running the unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another harness—is permitted under our Terms of Service" (https://antigravity.google/docs/faq/).
-- **Google's own sign-in for other apps.** Since 2026-12-09 a personal Google AI Ultra subscriber may sign in with Google inside seven listed apps, "During this fixed 30-day pilot (through January 9, 2027)": Amp, fx, Hermes Agent, omp, OpenClaw, OpenCode and Pi. "Using unlisted apps, unofficial plugins, or proxies violates our Terms of Service and may result in permanent loss of access to this feature. For any other coding tool, connect a Gemini API key." "Google binds each connection session to the machine where you start setup", and "Google requires reconnecting every 7 days". Its requests "follow the Gemini API Additional Terms of Service for Unpaid Services. Prompts, code context, tool calls, and responses may be logged and used to improve and develop Google products and models" (https://aistudio.google.com/docs/google-ai-plan-in-other-apps). Each app has its own client, which Google approves; no page says how to ask, and Google's forum staff answered that the forum "cannot review or grant OAuth client allowlisting".
-- **Gemini CLI** no longer serves personal plans: "On June 18, 2026, Gemini CLI and Gemini Code Assist IDE extensions will stop serving requests for Google AI Pro and Ultra" (Google Developers Blog, 2026-05-19). Its terms bar the same reuse of its login.
-- **Monthly API credits.** Pro includes $10 a month of Google Cloud credits, Ultra $40 or $100 by tier, for the person's own paid Gemini API key; a paid key's prompts aren't used to improve Google's products, and are logged 55 days for abuse checks (https://aistudio.google.com/docs/google-ai-plans, https://aistudio.google.com/docs/terms).
-- **What Google does with Antigravity's conversations.** "We use Interactions to evaluate, develop, and improve Google and Alphabet research, products, services and machine learning technologies", and "Google employees and contractors may access, view, review and use Interactions", unless the person turns off Enable Telemetry in Antigravity's settings, whose default on a personal account no page states. Pro and Ultra don't change these terms; only Antigravity for business moves to Google Cloud's.
-- **Enforcement.** Google suspended accounts that used Antigravity's login in other apps in February 2026, and its own post of 2026-02-27 said "bans for Antigravity usage also blocked access to Gemini CLI and Gemini Code Assist" and "If an account is flagged for a second violation of ToS, it will be permanently banned." Suspensions are still reported to 2026-12-10, one of them, since 2026-12-05, for running "the official, unmodified Antigravity CLI ... in headless mode" as a subagent, a use the terms now allow, so enforcement may lag the terms.
-- **The plans.** Google AI Pro is $19.99 a month in the US; Ultra is $99.99 (5× Pro's limits) or $199.99 (20×). Antigravity gives every plan Gemini 4 Hydrogen, Pro and Ultra Gemini 4 Neon and Carbon, and paid Pro and Ultra Claude Sonnet 5.5 and Opus 5.5. Limits refresh every five hours up to a weekly cap, and Google publishes no numbers. Plans are for personal Google accounts only; a Workspace account gets a limited starter allowance whose data terms no page states.
-- **ACP and headless mode.** `agy acp` (since 1.5.0, 2026-11-04) speaks ACP version 1 over stdio: the client starts it, and "The agent, its tools, your sign-in, and your settings come from Antigravity CLI". It offers the account's models and a thinking level as session options, asks the client before acting, takes a message during a turn, and cancels, loads and closes sessions. Headless mode, `agy -p` with JSON streams, can't ask: what needs approval is denied, with a notice. `agy usage --json` (1.5.22 and later) gives each limit's share left and reset time. One sign-in serves a machine's App, CLI and IDE, kept in its keyring; a machine with no browser prints Google's address and takes back the code. Antigravity runs on macOS, Linux, Windows and Android's Termux, not on iOS.
-- **Not settled by the pages.** Whether Antigravity offers Claude models to every ACP client (its setup page names five IDEs; its 1.5.1 changelog says every client) is checked on a live install by §18's conformance run.
-
-#### 46.5 The routes, and what each risks for the person's Google account
-
-| Route | How it works | Beside ChatGPT's and Grok's | Google's terms | Risk to the person's Google account | What Google does with the conversations |
-|---|---|---|---|---|---|
-| 1. The person's own Antigravity, run by sidecar (recommended) | The person signs in to Google in their own `agy` on a computer of theirs or in their enclave; sidecar starts it for each run over ACP and gives it the whole task, its own loop doing the work | the same screens, lists, limits and rules; one sign-in per machine, not one in all; a whole task in Antigravity's loop, not a turn in sidecar's; calls from that machine | allowed in words: "calling it as a tool or subagent from another harness", "wrapping it with a third-party user interface (e.g., via agent client protocol)" | low, not none: allowed since about 2026-12-01, but one person reports a suspension for this use since; a suspension stops Antigravity alone, with an appeal, and "no impact on your broader Google account" | Antigravity's terms: used to improve Google's models and read by its staff, unless the person turns off Enable Telemetry |
-| 2. The person's own Gemini API key, funded by the plan's monthly credits | The person makes a key in Google AI Studio and applies the plan's credits to it; sidecar's Harness calls Gemini with it, like a catalog model | Gemini in sidecar's own loop, every amplifier included; not the plan's allowance but $10 to $100 a month of credits, then the key's billing | Google's own advice for other apps: "For any other coding tool, connect a Gemini API key" | none from the terms | a paid key: "Google doesn't use your prompts ... or responses to improve our products"; kept 55 days for abuse checks |
-| 3. A login held like ChatGPT's and Grok's | sidecar signs in with Antigravity's own client, keeps the tokens sealed as §30.6 does, and calls Google's model service from the Harness | the same in every way: one sign-in for every device, every amplifier | barred twice: (a), the tokens "within third-party software", and (b), "a raw model proxy for an external agent loop"; Google's API terms also bar masking "your API Client's identity" | high: Google suspends Antigravity access for exactly this; one appeal, then a permanent ban; in February its bans also stopped Gemini CLI and Code Assist, and Google's general terms let it end an account for repeated breaches | under no published terms: Google's private service |
-| 4. Google's own sign-in for other apps | The Ultra pilot: a person signs in with Google inside an app Google lists, and the app's own loop calls Gemini | close: an app's own loop on the plan; but Ultra alone, Gemini alone, bound to one machine and reconnected every 7 days | admits seven named apps until 2027-01-09; "Using unlisted apps ... violates our Terms of Service"; no way to apply | high for an unlisted app: "permanent loss of access to this feature" | the unpaid terms: "Prompts, code context, tool calls, and responses may be logged and used to improve and develop Google products and models" |
-
-**Route 1, the recommendation, which the owner chose (CO-109).** It is the one route that uses the plan's own allowance, as CO-108 asks, within Google's terms as written. Sidecar holds no Google login, so it can't misuse one, and a breach of sidecar's stores can't spill one. The person gets the plan in the same places a ChatGPT plan shows up. It extends what the owner already approved for Antigravity, attached sessions (CO-52) and new sessions for busy ones (CO-68), rather than starting a new kind of integration. It costs about 1.5 to 2.5 engineer-months (§19.4).
-
-The owner didn't choose the others (CO-109). Route 2 gives Gemini in sidecar's own loop with no account risk, but it spends API credits rather than the plan, and it would have changed Q-GW-4's answer. Route 3 is what CO-108 asks for word for word, and the owner read its risk before choosing. Route 4 isn't open to URnetwork today: if Google lets URnetwork's own client in, a later entry can add it as a plan of §30's kind, by a policy (46.15).
-
-#### 46.6 Connecting a Google AI plan
-
-1. **The act.** In Account › Plans the person presses Connect beside Google AI, or runs `ur plan connect google [--on <machine>]`, confirmed on /dev/tty. No agent, tool or MCP call starts one. `plan:google`'s disclosure shows first, whole, and is acknowledged (46.14).
-2. **Where Antigravity runs.** The sheet (DESIGN-UI.md T61) lists the machines that can run it: this computer, where it runs `ur daemon`; the person's other computers that run `ur daemon`; and their agents' enclave. A phone or ur.io can't run Antigravity, so it offers only the others. Each machine shows its state: "Antigravity not found", "Antigravity 1.5.2 is too old", "Not signed in", or "Signed in as <the account Antigravity names>", with its plan where Antigravity reports one.
-3. **Antigravity on the machine.** On a computer, sidecar finds `agy` as §38.6 finds a harness, from its files alone, and learns its version when it first starts it, at the person's Connect, checking it against the policy's least (46.15). It installs nothing there: where Antigravity is missing or too old, the sheet shows Google's own install or update command and links Google's page. In the enclave, the person's tap runs Google's own install command in the plan's container (46.12).
-4. **Signing in.** On this computer, Sign in starts `agy acp` and asks it to sign in with its personal Google method, so Antigravity opens Google's page in the system browser and keeps the login in this computer's keyring, as it does for its own App and CLI. On a computer away from the person, or in the enclave, the sign-in relay below does the same. Either way the login is Antigravity's, on that machine, and sidecar never reads it.
-5. **Then.** The daemon there reads the account's models and what's left of its limits (46.8, 46.10) and writes the machine's offer. The plan's models then show on every device of the person's. Any account Antigravity signs in may connect, with the models Antigravity lists for it; a Workspace account's row says that its data terms are its administrator's (Q-GPLAN-14).
-
-**The sign-in relay.** Google documents how to sign Antigravity in on a machine with no browser: Antigravity prints Google's address, the person opens it in a browser anywhere, signs in, and pastes the code Google shows back into Antigravity (https://antigravity.google/docs/install/). For a machine away from the person, its daemon runs that sign-in, `agy acp --login`, in a pseudo-terminal it holds, and relays over §7.10's attach link only the address Antigravity prints and the code the person pastes back, as a terminal over SSH would carry them. It runs no other command, so it is no shell (Q-SSH-1 stands). The code crosses the person's own devices alone, end to end; the record keeps that the person signed in there and when, never the address or the code.
-
-**One machine, then every device.** A person connects each machine once, as they would sign in to Antigravity there themselves. Most connect one: the computer they use most, or their enclave. Their phone, ur.io and their other computers then use the plan there.
-
-**Disconnect** stops sidecar using that machine's Antigravity and removes its offer. On a computer, Antigravity stays signed in, since the person may use it there themselves, and the sheet says how to sign out of it in Antigravity. In the enclave, Disconnect also deletes the plan's container, and the login with it.
-
-**Beside ChatGPT's and Grok's:**
-
-| | ChatGPT and Grok (§30) | Google AI (this section) |
-|---|---|---|
-| Where you connect | Account › Plans, or `ur plan connect` | the same |
-| What you read first | the plan's disclosure, whole | the same, with what the route risks |
-| Signing in | once, on any device of yours | once on each machine that runs Antigravity: a computer of yours or your enclave |
-| Who keeps the login | sidecar, sealed to your devices | Antigravity, on that machine; sidecar never sees it |
-| Where the models show | every list on your devices, "your ChatGPT plan" | the same, "your Google AI plan", with the machine named |
-| What a model does | each turn of sidecar's Harness | a whole task, in Antigravity's own loop and tools, which reach sidecar's tools through its MCP server |
-| Amplifiers, tags, reviewer | yes | none inside the run; the picker shows it untagged |
-| Phones and ur.io | call the company themselves | send the task to a connected machine |
-| Permission prompts | sidecar's own approvals | Antigravity's, each sent to you |
-| Limits | the company's answer stops the run and asks | the same, with the five-hour and weekly shares left shown |
-| Charge | none | none |
-| Where calls leave | the exit you choose, this device by default | the machine that runs it |
-| Other harnesses through the gateway | where you turn it on | never: Google's terms bar it |
-| Programs and schedules | where you picked the model | the same |
-
-#### 46.7 The person's own Antigravity, run by sidecar
-
-A **managed Antigravity** is the person's own `agy`, which their daemon starts on a connected machine for the plan's runs. It is Google's binary as Google's installer placed it, never patched, wrapped or given anything but its own login. Its own settings stand: the person's MCP servers, skills, rules and hooks load in it as they do when the person runs it.
-
-```text
-process   `agy acp`, the Agent Client Protocol over stdio, started at a run and stopped after 10 minutes with
-          none; one process per machine, each run its own ACP session; at most 2 runs at a time per machine,
-          more waiting in order (K-131), as §34.11 limits the sessions sidecar starts
-session   session/new in the run's folder (46.9), with one MCP server passed for that session alone, sidecar's
-          own: `ur mcp --harness agy --run <run>`; the model and the thinking level set through the session's
-          options; the mode `default`, every edit and command asking, or `accept-edits` where the person picked
-          it for the run or the program, never `auto`
-flags     `--sandbox`, Antigravity's own terminal sandbox, unless the person turned it off for that machine;
-          never `--dangerously-skip-permissions`; sidecar never turns on Antigravity's AI credits (46.10)
-version   at least the policy's `least_version` for `google` (46.15); an older one is refused, "Update
-          Antigravity", and never updated by sidecar: Antigravity updates itself as Google ships it
-fallback  where §18's conformance run turns ACP off for a pinned release, headless mode, `agy -p
-          --output-format stream-json --input-format stream-json`, in `plan` mode alone, since headless mode
-          denies what it can't ask about: the run reads and plans, changes nothing, and its card says why
-checked   per pinned Antigravity release, §18's conformance run: initialize and the sign-in methods, the
-          model and thinking options, a prompt, a permission request, a message mid-turn, cancel, load and
-          close, `agy usage --json`, and the sign-in for a machine with no browser
-```
-
-**A whole task, never a model turn** (D-GPLAN-6). Sidecar gives a managed Antigravity only tasks, in a person's or an agent's own words, each done in Antigravity's own loop with its own prompt and tools. No request carries another loop's context, system prompt or tool definitions, or asks for a bare completion to feed another loop. The gateway never lists the plan's models, and no other harness reaches them. An agent may call one as a subagent through `harness_run`, as the terms allow, its runs counting toward §20.7's wakes, at most 20 an hour.
-
-#### 46.8 The plan's models
-
-**The offer.** A connected machine's daemon writes the plan in its vault file of offers, `offers/<sidecar_id>.json` (D-HARN-21), as one more session:
-
-```text
-{"session": "plan:google", "harness": "agy", "kind": "managed", "version": "1.5.24", "label": "Google AI",
- "account": "<the account Antigravity names>", "plan": "<the plan, where Antigravity reports one>",
- "models": [{"id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "efforts": ["low", "medium", "high"],
- "by": "session"}, ...], "limits": [{"group": "gemini", "window": "5h", "left": 0.2, "resets": "<time>"}, ...],
- "queued": 0, "running": 1}
-```
-
-It is written at sign-in, at each run's start and end, and every 5 minutes while the machine's daemon runs. A managed offer is no session the person opened, so it stays offered while its machine answers, greyed after 15 minutes with no write and dropped after 24 hours, as D-HARN-21 has it.
-
-**The models** are what Antigravity's Model option lists for the account, with the efforts its Thinking level gives: Low, Medium, High, Extra and Max, named low, medium, high, xhigh and max. Each shows in every list on the person's own devices, `ur models`, `models_list`, the sdk's `Catalog()`, the picker and the run tools, as "Gemini 4 Carbon · your Google AI plan · Antigravity on dana-laptop", or "in your enclave". A Claude model there carries one more line: "Anthropic's terms apply too", as Antigravity's terms say. They show on no one else's device, on any network.
-
-**In the picker** they are untagged, as attached sessions' models are (Q-PICK-19): they run in Antigravity's loop, where the bench doesn't run and no amplifier applies. Their price basis is "on your Google AI plan", which costs no balance within its limits.
-
-**The rules.** A run on one passes the checks a plan's model passes (§30.7), on the asking device: the person's `allow`; the network's `providers`, which may name `google`; `tee_only` and the floor, which refuse it, as they refuse every `none` model; `plan:google`'s disclosure; and the Team's `compute.egress` (46.11). These bind a managed Antigravity, unlike an attached session, because sidecar starts the process that sends the work (Q-GPLAN-6).
-
-**Which machine.** Where several machines are connected, a run goes to this device where it is one, else to the machine the person picked last for the plan, its "Runs on" in the picker, else the asker picks from T20's list.
-
-#### 46.9 A run on a Google plan's model
-
-A run follows §7.12's lifecycle, its messages in a §20.7 thread with the machine's daemon, and §7.12's rule for who may ask: only an untagged consented device of the person, or their agents' enclave; anything else is refused with `not_own_device`.
-
-1. **The ask.** `harness_run`, `ur run`, the bot tab or a program names the model, perhaps with a machine and a folder. The asking device checks 46.8's rules, and a tainted run's request is kind 24, its card showing the task whole.
-2. **The folder.** The folder the asker named on that machine, else a new folder of the run's own under the daemon's work area; never a home folder as a whole.
-3. **The session.** The daemon opens an ACP session there, with sidecar's MCP server for it, sets the model and thinking level, and sends the task as one prompt, with its origin line, "from your phone, asked by you".
-4. **Progress, steer and stop.** Progress from ACP's updates, at most one every 5 s; a steer as Antigravity takes a message during a turn; a follow-up as the next prompt of the same session; Stop as ACP's cancel. The session stays open for follow-ups in the run's thread for 30 minutes after its result, then closes.
-5. **Prompts.** Each permission request goes to the device the run was sent from as T21's card, with Allow once and Deny. Antigravity's "always" choices are never shown or sent, and no run, agent or classifier answers one: §27 never decides it. With no answer the run waits (K-130). There is no terminal for it to wait at, so the person's devices notify, Needs you holds it, and Stop ends it.
-6. **The result.** The last message, the stop reason and the token counts ACP gives. It is untrusted text, so a run that reads it is tainted, as T19 has it.
-7. **The record.** The task, ACP's updates, the prompts and answers, and the result are the run's entries in the person's vault, sealed, as an attached session's run is (§24.8), marked `context_partial`, since Antigravity's own prompt and tools aren't visible to sidecar. The hooks `ur install agy` wrote also fire in a managed session; the daemon knows its conversation's id, so nothing is recorded twice.
-8. **Redaction** (§37). ACP's updates pass the redactor at ingest. Antigravity calls Google itself, so a printed secret has usually left before ingest sees it, and its redactions carry §37's caveat.
-9. **Sidecar's tools.** Antigravity reaches them only through the MCP server passed for the session, whose calls count as an MCP session's, tainted for outward actions (§15.2). Its agent gets a secret only through `ur bash` in the enclave (§37.19).
-
-#### 46.10 Limits
-
-- **What's left.** Antigravity meters each group of models, Gemini and the partners' models, with a five-hour window and a weekly one. The daemon reads `agy usage --json` before each run and every 5 minutes during one, where Antigravity is 1.5.22 or later. Plans and the picker show each limit's share left and when it resets, "Gemini: 20% of this 5-hour window, resets at 14:00", never a count, since Google publishes none.
-- **At the limit.** Antigravity ends the turn with its quota answer. The run's agents on the plan stop with `plan_limit`, its other agents going on, and the person is asked as §30.9 asks (T23): wait until the reset Antigravity gives, carry on with a local model, or with a paid one, its price shown. Nothing runs or is charged until they choose, and "wait" may be their standing answer, never a paid model.
-- **AI credits.** Antigravity spends Google One AI credits past a plan's limit only where the person turned on its `useG1Credits` setting themselves. Sidecar never sets it, and where it reads the setting on, Plans says "AI credits on: Google charges them past your plan's limit".
-- **Money.** No hold, charge, Gamma or compute budget. The spend view lists the runs as tasks with tokens and no amount.
-
-#### 46.11 Where its calls leave
-
-Antigravity calls Google itself, from the machine it runs on, so the person chooses where its calls leave by choosing that machine (CO-55). `models.egress`'s `google` key takes `device`, the connected computer that runs the task, or `enclave:<name>`, whose calls leave by the enclave's egress (§11.8). `auto`, `auto:<country>` and `exit:<name>` are refused for it, the picker's "Leaves from" row saying "Antigravity calls Google from the computer it runs on". A computer whose own traffic leaves through an exit of the network (DESIGN §17.11) sends Antigravity's calls that way too, as it sends all its traffic.
-
-A Team's `compute.egress` limits it as it limits every remote model: a machine whose calls would leave by a way the policy refuses is listed with the reason and runs nothing. A run never moves to another machine to get round it.
-
-#### 46.12 Phones, ur.io and the enclave
-
-**Phones and ur.io** run no Antigravity: Google ships none for iOS, and a page can't run one. They send each task to a connected machine, as they send one to an attached session, and Plans on them lists the machines and their states, with Connect for the person's computers and their enclave.
-
-**The enclave.** The person's agents' enclave is one of their devices (CO-43), so it may run the plan for them, and a person with only a phone uses it there. Five rules hold:
-
-- **A container of its own.** Its daemon runs the managed Antigravity in the plan's container, beside the agents' container and outside it. Antigravity's home, where it keeps its login, is in no other container, and the two share only the run's folder. An agent in the enclave runs as root in its own container, so a login kept there would be within its reach; kept apart, no agent, whatever it read, can take it.
-- **Installing.** On the person's tap, the daemon runs Google's own install command in the plan's container. Antigravity's runtime needs 1.25 GiB or more of the enclave's disk.
-- **Signing in.** By the sign-in relay (46.6), from any of the person's devices.
-- **A restart signs in again.** A new incarnation keeps no scratch disk (§11.4), so it has no login: Plans reads "Sign in again: your enclave restarted". Sidecar never carries the login across, since that would make it hold a Google login (IC-42).
-- **Never started by a run.** A run for a stopped enclave asks the person to start it, by kind 19, and nothing starts by itself. The enclave's hours are charged as always (§9); the plan pays only for Antigravity's work.
-
-**Antigravity's term (c)** bars "sharing, pooling, or reselling individual entitlements across multiple users". The enclave is one person's own device, and only that person's own devices send its runs (D-HARN-19): other members, their agents, tagged sidecars and the network's indexer enclave are refused there as on a computer. So one person's plan serves that person alone, wherever it runs.
-
-**§30's sealing doesn't apply.** §30.6 seals a ChatGPT or Grok login to the person's devices so each can call the company. Here there is nothing to seal: the login stays where Antigravity keeps it, and other devices reach it only by sending a task.
-
-#### 46.13 Programs and schedules
-
-As §30.11 has it for every plan. A program or agent uses the plan's model where the person picked it for that program. An imported program that names one asks at import, and a derived one at save. Scheduling it shows kind 29's card with one line more: "Nobody is watching these runs. Your plan's terms apply, and following them is up to you."
-
-Antigravity's permission prompts still come to the person in a scheduled run. A program's standing approvals cover sidecar's own tools and never answer Antigravity's prompts. The person may pick Accept edits for the program, so its edits go without asking while its commands still ask.
-
-A scheduled run that reaches the limit, or whose machine is away, stopped or signed out, stops and tells the person.
-
-#### 46.14 Who sees what, and the disclosure
-
-| Party | Sees |
-|---|---|
-| Google | each task and everything the run reads, writes and runs, in plaintext, under the person's account; the address of the machine that runs it; Antigravity's own telemetry where it is on |
-| Anthropic, for a Claude model in Antigravity | the same, under Anthropic's terms, as Antigravity's terms say |
-| The machine's own route, where it goes through an exit of the network | Google's host names, times and sizes, never the content |
-| The enclave's provider, for a run in the enclave | as §2.6 says for anything in an enclave: the login and the work in its memory, by a physical attack or a break of the TEE |
-| URnetwork's servers | the offers file and the run's thread as EVS ciphertext, with their writers, padded sizes and times; nothing of the login, the task, the model or the result |
-| Other members, tagged sidecars | nothing |
-
-```text
-plan:google · version 1 · none: not in a TEE · asks before connecting
-Summary: Runs tasks on your own Google AI plan, in Google's own Antigravity on your computer or in your
-enclave. Google reads everything in these tasks.
-
-Could be exposed
-- Each task, and everything Antigravity reads, writes and runs for it, your files, the tools' results
-  and the mail and calendar items it reads through sidecar, goes in plaintext to Google, under your
-  account. Unless you turn off Enable Telemetry in Antigravity's settings, Google uses these
-  conversations to improve its models, and its staff and contractors may read them.
-- For a Claude model in Antigravity, Anthropic reads them too, under its terms.
-- Your plan's limits and terms apply, and following them is up to you. Google's terms allow running
-  its own Antigravity from another app, as this does. If Google's systems still flag your account,
-  Google suspends your Antigravity access alone, and you can appeal.
-- Antigravity edits files and runs commands on the computer or in the enclave where it runs, each
-  after your OK, unless you choose Accept edits for a run.
-- Anyone who can use that computer unlocked can use your plan there, and so can an agent you run.
-- Google sees the address of the computer or enclave that runs it.
-
-Private
-- sidecar never holds your Google login: Antigravity keeps it where you signed in.
-- URnetwork's servers never see your tasks, the results or which model you use.
-- Only your own devices can send it a task. No other member of your network can use your plan.
-```
-
-It is a version 1 draft until a release first shows it (D-CTRUST-5).
-
-#### 46.15 What changes around it
-
-- **The policy** (§5.4). Its `plans` gains `google`: `on`, true at first, false turning every managed run off at the next policy; `runtime: "agy"`, the person's own Antigravity where `chatgpt` and `grok` are `direct`; `least_version`, the least Antigravity release §18's conformance run passed; and `text`, `plan:google`. A route of §30's kind, should Google let URnetwork's own client in, would be a new plan definition with a new disclosure and no release, which a later entry designs.
-- **The CLI** (§15.1). `ur plan connect google [--on <machine>]`, at a terminal on the machine itself or with the sign-in relay; `ur plan ls` lists each machine, its account, version, limits and runs; `ur plan disconnect google [--on <machine>]`; `ur plan gateway google` is refused: "Google's terms bar other apps from using Antigravity as a model". `ur run --model "gemini 4 carbon high" [--on <machine>]` runs a task.
-- **The sdk** (§15.3). `Plans()`: `Connect("google", host)` takes the machine as its host, and its listener carries the install command, the relay's address and its request for Google's code, which `SendCode(id, host, code)` answers; `List` names each machine. `HarnessRuns()` lists the plan's models among its offers and runs them as it runs a session's.
-- **MCP** (§15.2). No new tool: `harness_models` lists the plan's models and `harness_run` runs one.
-- **The apps** (§15.4, DESIGN-UI.md). Account › Plans gains Google AI, its connect sheet T61; the picker, the run card, the prompt card, the limit card and Leaves from gain the plan's rows (T4, T19, T21, T23, T24).
-- **§18.** Its plans row gains the managed Antigravity: a fake Antigravity speaking ACP as the pinned release does, and before a release a live test account.
-
-#### 46.16 Alternatives considered
-
-| Option | Pros | Cons | Verdict |
-|---|---|---|---|
-| A login held like ChatGPT's and Grok's | one sign-in for every device; Gemini in sidecar's own loop, with every amplifier | barred by (a) and (b); Google suspends for it, one appeal and then for good | not chosen by the owner (CO-109) |
-| Gemini CLI's sign-in | Google's own CLI | it stopped serving personal plans on 2026-06-18, and its terms bar the same reuse | rejected |
-| Google's sign-in for other apps, the Ultra pilot | Google's own way for an app's loop | seven named apps, Ultra alone, until 2027-01-09, no way to apply, the unpaid data terms | not open to URnetwork; a plan definition the day Google lets it in |
-| The person's own Gemini API key | Gemini in sidecar's own loop; no account risk; no training on prompts | spends API credits, not the plan; changes Q-GW-4's answer | not chosen by the owner (CO-109) |
-| Attached sessions alone, as now | nothing new to build | no plan without an open session; nothing for a person with a phone alone | not chosen: CO-108 asks for a plan like ChatGPT's |
-| Copying Antigravity's login between machines | one sign-in | sidecar would hold a Google login; Google binds its logins to machines | rejected (IC-42) |
-| Headless mode as the main path | the simplest process to drive | it can't ask: what needs an OK is denied | the fallback alone, read-only (Q-GPLAN-3) |
-| Sidecar installs Antigravity on computers | one tap | another company's installer run by sidecar on the person's computer | not on computers; in the enclave on the person's tap (Q-GPLAN-4) |
-| Antigravity in the enclave's agents' container | no second container | every agent there runs as root beside its login | rejected: the plan's container (Q-GPLAN-10) |
-| Antigravity run for the person on URnetwork's own machines | nothing to install or sign in on the person's side | a machine URnetwork runs would see every task in plaintext, against the directive; many people's logins in one service looks like the pooling (c) bars | rejected |
-
-#### 46.17 Decisions proposed
-
-**D-GPLAN-1 (proposed).** A Google AI plan is used through the person's own, unmodified Antigravity, which sidecar starts on a machine the person connected, a computer of theirs or their agents' enclave, and gives whole tasks over ACP (46.5). The owner chose this route (CO-109, Q-GPLAN-1). *Why:* CO-108, CO-109; Antigravity's terms (46.4); R-GPLAN-1, R-GPLAN-2.
-
-**D-GPLAN-2 (proposed).** The person connects each machine once, in Account › Plans or with `ur plan connect google`, after reading `plan:google`. Antigravity signs in through Google's own page and keeps the login on that machine. A machine away from the person signs in by the sign-in relay, which carries over the attach link only the address Antigravity prints and the code Google shows, and keeps neither (46.6). *Why:* R-GPLAN-2, R-GPLAN-3; Google's install guide for a machine with no browser.
-
-**D-GPLAN-3 (proposed).** Sidecar installs no Antigravity on a computer, showing Google's own command instead, and runs Google's own command in the enclave's plan's container on the person's tap. It refuses a release below the policy's least version and never updates Antigravity (46.6, 46.7). *Why:* §38's `ur install` installs no harness; Q-GPLAN-4.
-
-**D-GPLAN-4 (proposed).** A connected machine's plan is one more session in its vault file of offers, of kind `managed`, offered while the machine answers. Only the person's own devices see it or send it a run, as D-HARN-19 has it (46.8, 46.9). *Why:* R-GPLAN-4; CO-52 (Q-HARN-15).
-
-**D-GPLAN-5 (proposed).** A managed Antigravity is `agy acp`: one process per machine, a session per run in the run's folder with sidecar's MCP server for it, at most 2 runs at a time per machine, in mode `default`, or `accept-edits` where the person picked it, never `auto`, and with Antigravity's own `--sandbox` unless the person turned it off for that machine. Headless mode is the read-only fallback for a release where §18's conformance run turns ACP off (46.7). *Why:* R-GPLAN-7; Q-GPLAN-3, Q-GPLAN-5, Q-GPLAN-8.
-
-**D-GPLAN-6 (proposed).** Sidecar gives a managed Antigravity only whole tasks, in a person's or an agent's own words, done in Antigravity's own loop, never a model turn of another loop. The gateway never lists the plan's models (46.7, 46.9). *Why:* Antigravity's term (b); R-GPLAN-2; Q-GPLAN-16.
-
-**D-GPLAN-7 (proposed).** Each of Antigravity's permission requests goes to the device the run was sent from, answered only by the person, once. Antigravity's "always" choices are never shown or sent, and no run, agent or classifier answers one. With no answer the run waits, the person's devices notified (46.9). *Why:* CO-52 (Q-HARN-19); R-GPLAN-7.
-
-**D-GPLAN-8 (proposed).** The plan's limits show as Antigravity's shares left and their reset times. At a limit the run's agents on the plan stop and ask, as §30.9 has it. Sidecar never turns on Antigravity's AI credits, and says when the person has (46.10). *Why:* CO-54 (Q-PLAN-5); R-GPLAN-6; Q-GPLAN-9, Q-GPLAN-13.
-
-**D-GPLAN-9 (proposed).** In the enclave the managed Antigravity runs in the plan's container, beside the agents' container and sharing only the run's folder with it. A new incarnation signs in again, and sidecar never carries the login across (46.12). *Why:* R-GPLAN-2; IC-42; CO-43; Q-GPLAN-10, Q-GPLAN-11.
-
-**D-GPLAN-10 (proposed).** Phones and ur.io send each task to a connected machine; a run for a stopped enclave asks the person to start it, and nothing starts by itself (46.12). *Why:* Google ships no Antigravity for iOS or the browser; R-GPLAN-1.
-
-**D-GPLAN-11 (proposed).** A run on the plan passes a plan's checks on the asking device: the person's `allow`, the network's `providers`, which may name `google`, `tee_only` and the floor, `plan:google`'s disclosure and the Team's `compute.egress`. Its calls leave from the machine that runs it, `models.egress`'s `google` naming `device` or an enclave (46.8, 46.11). *Why:* CO-55; R-GPLAN-8; Q-GPLAN-6.
-
-**D-GPLAN-12 (proposed).** A run is recorded as an attached session's run is, marked `context_partial`; its result is untrusted text; and Antigravity's calls to sidecar's MCP server count as an MCP session's (46.9). *Why:* §24.8; I-9.
-
-**D-GPLAN-13 (proposed).** The policy's `plans` gains `google`, with `runtime: "agy"`, `on` and `least_version`, so a policy and no release turns the route off or raises the least Antigravity release it runs (46.15). *Why:* R-GPLAN-9.
-
-**D-GPLAN-14 (proposed).** Built in the second pass, after entry 17's fold, on M11's offers, M12a's plans, M13a's programs and M14's enclaves and attach links; INTEGRATION.md's GPLAN-1 to GPLAN-10 gate it (46.20). *Why:* CO-108 asks for it in DESIGN-SECOND-PASS.md.
-
-#### 46.18 Questions
-
-**Q-GPLAN-1 (owner).** How do people use their Google AI plan from sidecar? *Options:* (a) their own Antigravity, run by sidecar on each computer they connect and in their enclave, signed in through Google's own page; (b) that, and their own Gemini API key, funded by the plan's monthly credits, for Gemini in sidecar's own loop, changing Q-GW-4's answer; (c) a login held like ChatGPT's and Grok's, sidecar keeping Antigravity's tokens, despite Google's terms; (d) nothing new until Google opens a sign-in to apps like URnetwork, Antigravity staying an attached session. *Answer:* (a), **decided by the owner 2026-12-10 (CO-109)**: "Their own Antigravity, run by sidecar (Recommended)", whose option read "Sign in to Google once on each computer, or in your enclave, through Google's own Antigravity. Sidecar runs it for whole tasks on Gemini 4 and the plan's Claude models, from any of your devices, and never holds the login. Google's terms allow it. About 1.5 to 2.5 engineer-months." It is the one route that uses the plan's own allowance within Google's terms as written, and sidecar holds no Google login. (b) adds Gemini in sidecar's own loop with no account risk, but on API credits rather than the plan, and makes a person's own key a provider, which Q-GW-4 kept apart. (c) is what CO-108 asks for word for word, and Google suspends Antigravity access for it, one appeal and then for good. (d) waits on a pilot that admits seven named apps until 2027-01-09, with no way to apply. *Decider:* owner.
-
-**Q-GPLAN-2.** Where may a managed Antigravity run? *Options:* (a) the person's computers that run `ur daemon`, and their agents' enclave; (b) computers alone; (c) the enclave alone. *Answer:* (a). (b) leaves a person with only a phone without the plan; (c) makes everyone pay for an enclave and sign in again at each restart. *Decider:* peer review.
-
-**Q-GPLAN-3.** How does sidecar drive Antigravity? *Options:* (a) ACP, with headless mode as a read-only fallback; (b) headless mode alone; (c) the App's `agentapi`. *Answer:* (a). ACP sends each permission request to its client, lists the account's models and efforts, and takes steers, cancels and loads. Headless mode denies what it can't ask about, so a run there could change nothing that needs an OK. `agentapi` is documented for the App alone and needs the App open. *Decider:* peer review.
-
-**Q-GPLAN-4.** May sidecar install Antigravity? *Options:* (a) not on a computer, where it shows Google's own command, and in the enclave Google's own command on the person's tap; (b) Google's command on the person's tap everywhere; (c) bundle Antigravity with `ur`. *Answer:* (a). `ur install` installs no harness on a computer, which is the person's to install on; the enclave is made for agents, and a person on a phone can't reach its shell; (c) would ship another company's software. *Decider:* peer review.
-
-**Q-GPLAN-5.** Which of Antigravity's modes may a run use? *Options:* (a) `default`, or `accept-edits` where the person picks it for a run or a program, never `auto` or skipped permissions; (b) any mode the person picks; (c) `default` alone. *Answer:* (a). `auto` lets Antigravity act on the machine with nothing asked, outside sidecar's gates, which a misled task could use; a long program needs edits without a prompt each. *Decider:* peer review.
-
-**Q-GPLAN-6.** Does the network's policy bind a managed Antigravity, as it binds a plan's model, though it doesn't bind an attached session? *Options:* (a) yes: `allow`, `providers`, `tee_only` and the floor, the disclosure and `compute.egress`; (b) no, as for attached sessions. *Answer:* (a). Sidecar starts the process that sends the work, so the policy that governs what sidecar sends governs it; an attached session is a program the person started themselves. *Decider:* peer review.
-
-**Q-GPLAN-7.** Which machine runs a task when several are connected? *Options:* (a) this device where it is one, else the one the person picked last, else ask; (b) always ask; (c) always the enclave. *Answer:* (a), as §7.12's matching does with a device named up front. *Decider:* peer review.
-
-**Q-GPLAN-8.** How many runs at once on one machine? *Options:* (a) 2, more waiting in order; (b) no limit; (c) 1. *Answer:* (a), §34.11's limit for the sessions sidecar starts. One person's own use runs one or two; many at once spend the plan fast and could look to Google like pooling. *Decider:* peer review.
-
-**Q-GPLAN-9.** Does sidecar read Antigravity's limits? *Options:* (a) `agy usage --json`'s shares, before each run and every 5 minutes during one; (b) only when a run ends on a limit. *Answer:* (a) where Antigravity is 1.5.22 or later, else (b). *Decider:* peer review.
-
-**Q-GPLAN-10.** Where does Antigravity run in the enclave? *Options:* (a) a container of its own, sharing only the run's folder; (b) the agents' container. *Answer:* (a). Agents there run as root, so (b) would put the login within reach of any agent a page misled, and its use outside Antigravity would break term (a) under the person's account. *Decider:* peer review.
-
-**Q-GPLAN-11.** What happens after an enclave restarts? *Options:* (a) the person signs in again; (b) sidecar carries the login across, sealed in EVS. *Answer:* (a). (b) makes sidecar hold and move a Google login, which IC-42 bars and Google's sign-in per machine doesn't expect. *Decider:* peer review.
-
-**Q-GPLAN-12.** How does a machine away from the person sign in? *Options:* (a) the sign-in relay over the attach link, carrying only the address Antigravity prints and Google's code; (b) a shell on that machine; (c) only at the machine itself. *Answer:* (a). A shell on the person's computers is Later (Q-SSH-1), and (c) leaves a person on a phone no way into their enclave. *Decider:* peer review.
-
-**Q-GPLAN-13.** Does sidecar ever turn on Antigravity's AI credits? *Options:* (a) never, saying when the person has; (b) ask at the limit. *Answer:* (a). R-GPLAN-6 bars a limit from moving a run to something paid by itself, and credits are money spent at Google, outside sidecar's balance and budgets. *Decider:* peer review.
-
-**Q-GPLAN-14.** Which Google accounts may connect? *Options:* (a) any account Antigravity signs in, with the models Antigravity lists for it, a Workspace account told that its data terms are its administrator's; (b) Pro and Ultra alone. *Answer:* (a). Antigravity decides what each account may use, and sidecar lists what it offers; a free account's Gemini 4 Hydrogen costs the person nothing. *Decider:* peer review.
-
-**Q-GPLAN-15.** Do attached Antigravity sessions change? *Options:* (a) no: §7.12 stands, `harness:agy` covering them and `plan:google` covering managed runs; (b) one disclosure for both. *Answer:* (a). They differ in who starts Antigravity and how it asks: an open session acts with its own permissions, while a managed run sends each prompt to the person. *Decider:* peer review.
-
-**Q-GPLAN-16.** May other harnesses use the plan through the gateway, as a ChatGPT or Grok plan may (§30.10)? *Options:* (a) never; (b) by the person's switch. *Answer:* (a). (b) would make Antigravity "a raw model proxy for an external agent loop", which term (b) bars. *Decider:* peer review.
-
-**Q-GPLAN-17.** How long does a session stay open after its result? *Options:* (a) 30 minutes, for follow-ups in the run's thread; (b) closed at once; (c) until the machine stops. *Answer:* (a). A follow-up keeps its context without a load, and a closed session costs nothing. *Decider:* peer review.
-
-#### 46.19 Risks
-
-| Risk | Likelihood | Impact | Mitigation |
-|---|---|---|---|
-| Google suspends a person's Antigravity access for this use, though its terms allow it, as one person reports since 2026-12-05 | low | Antigravity lost until an appeal; a second suspension is for good | the disclosure says so; whole tasks alone; at most 2 at once a machine; own devices alone; a policy turns the route off |
-| Google narrows its terms or changes ACP | medium | the route stops for everyone | `on` false or a raised `least_version` by a policy; §18's conformance run per pinned release; local, paid and the other plans' models unaffected |
-| An Antigravity release changes what ACP sends | high | runs fail or lose their prompts | the conformance run; the least version; the read-only fallback |
-| An agent in the enclave takes the login | low | the login used outside Antigravity, under the person's account | the plan's container; only the run's folder shared |
-| A person with only a phone pays for an enclave, and signs in at each restart | medium | cost and a step | the sheet says so; any computer of theirs serves instead |
-| Antigravity's prompts stall a scheduled run | medium | the run waits for the person | Accept edits for a program; notifications; Needs you |
-| Antigravity's telemetry is on | unknown | Google learns from the person's work | the disclosure names the setting |
-| The person's own MCP servers, rules and hooks load in a managed Antigravity | medium | a run does what their own configuration does | their own settings, as when they run Antigravity; the disclosure says Antigravity acts on the machine |
-| Antigravity offers Claude models to some ACP clients and not others | medium | the list differs from Antigravity's own | the offer lists what Antigravity gives this client; the conformance run checks it |
-| Apps in Google's pilot get a smoother sign-in | medium | a less even experience than theirs | a plan of §30's kind by a policy, the day Google lets URnetwork's own client in |
-
-#### 46.20 Phasing
-
-In the second pass, after entry 17's fold, in two steps. First, on computers: the policy's `google` plan, detection and the version check, ACP's sessions, the sign-in on this computer, the offers, runs, prompts, limits and the record, Plans with T61, and `ur plan connect google`, on M11's attached sessions and offers and M12a's plans, with programs on M13a's. Then the enclave's plan container, its install and sign-in, and the sign-in relay to a computer away, on M14's enclaves and attach links. §18's plans row gains the managed Antigravity's conformance run, against a fake Antigravity speaking ACP and before each release a live test account. INTEGRATION.md's GPLAN-1 to GPLAN-10 gate it.
-
-### Changes to the current text
-
-This entry adds one section, §46, and edits DESIGN-COMPUTE.md around it: the front matter; §2.3's parties, the invariants, §2.7's threats and §2.8's disclosures; §6.3's catalog; §7.12's two harness tables and a paragraph, and §7.13; §8.12's Q-GW-4; §15's CLI, sdk and apps; §16.4; §18's rows; §19.1 and §19.4; §30.1, §30.3, §30.4 and §30.10; §40.7; §43.10; and the registers, Appendix D's amendments to DESIGN.md among them. It changes no other document but DESIGN-UI.md, below. Appendix K's items follow in their own section.
-
-Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 17 folded in, as entry 17's items leave it. Each runs in the document's order, and each quote occurs once when its item applies. An item marked "entry N's text" quotes words that entry adds or changes. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it.
-
-#### DESIGN-COMPUTE.md: front matter, §2, §6, §7 and §8
-
-1. **Item 16 of the list of additions.** Replace:
-
-```text
-And each person chooses where their model calls leave: this device, URnetwork's network, or any exit or enclave they may use (CO-54, CO-55, §30).
-```
-
-with:
-
-```text
-And each person chooses where their model calls leave: this device, URnetwork's network, or any exit or enclave they may use (CO-54, CO-55, §30). A Google AI plan works through the person's own Antigravity, signed in through Google's own page on a computer of theirs or in their enclave, which sidecar runs for each task, since Google bars other apps from holding its login (CO-108, §46).
-```
-
-2. **Owner statements, the lead-in** (entry 17's text). Replace:
-
-```text
-and for CO-98 to CO-107 2026-12-09,
-```
-
-with:
-
-```text
-and for CO-98 to CO-107 2026-12-09, and for CO-108 and CO-109 2026-12-10,
-```
-
-3. **Owner statements, the table, CO-108 and CO-109** (entry 17's text). After the row that starts `| CO-107 | Answered entry 17's owner question`, add:
-
-```text
-| CO-108 | "In our DESIGN-SECOND-PASS.md I also want to let people connect their google ultra antigravity subscriptions the same way we do grok and openai." (2026-12-10) | §46; §2.3, §2.4 (IC-42), §2.7, §2.8, §6.3, §7.12, §7.13, §8.12, §15.1, §15.3, §15.4, §16.4, §18, §19.1, §19.4, §30.1, §30.3, §30.4, §30.10, §40.7, §43.10; DESIGN-UI.md A6, T4, T19, T21, T23, T24, T61 and the CLI page; Appendices A to D and F to I and K |
-| CO-109 | Answered entry 18's owner question: Q-GPLAN-1, asked "How should people use their Google plan in sidecar?": "Their own Antigravity, run by sidecar (Recommended)", whose option read "Sign in to Google once on each computer, or in your enclave, through Google's own Antigravity. Sidecar runs it for whole tasks on Gemini 4 and the plan's Claude models, from any of your devices, and never holds the login. Google's terms allow it. About 1.5 to 2.5 engineer-months." The options not chosen were "That, plus their own Gemini API key", "A login like ChatGPT's and Grok's" and "Wait for an official route" (2026-12-10) | §46.5, §46.18; §19.1; Appendices A, B and F to I |
-```
-
-4. **How to read, Codes** (entry 17's text). Replace:
-
-```text
-UPD §45 (Linux updates).
-```
-
-with:
-
-```text
-UPD §45 (Linux updates), GPLAN §46 (Google AI plans).
-```
-
-5. **How to read, the invariants** (entry 17's text). Replace:
-
-```text
-Compute invariants are IC-1 to IC-41 (§2.4).
-```
-
-with:
-
-```text
-Compute invariants are IC-1 to IC-42 (§2.4).
-```
-
-6. **How to read, the second pass: the sections added** (entry 17's text). Replace:
-
-```text
-entry 16 (CO-103, CO-104) adds §44, and entry 17 (CO-105) adds §45.
-```
-
-with:
-
-```text
-entry 16 (CO-103, CO-104) adds §44, entry 17 (CO-105) adds §45, and entry 18 (CO-108) adds §46.
-```
-
-7. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
-
-```text
-- [46. Google AI plans: the person's own Antigravity, run by sidecar](#46-google-ai-plans-the-persons-own-antigravity-run-by-sidecar)
-```
-
-8. **§2.3, Google AI plans.** After the paragraph that starts `Models in attached harnesses (§7.12) add the harness's company`, add:
-
-```text
-
-A Google AI plan's runs (§46) add Google, which the person already uses, and for a Claude model in Antigravity, Anthropic too, as Antigravity's terms say. Each reads the task and everything the run reads, writes and runs for it, under the person's own account and terms, and Google uses it to improve its models unless the person turns off Antigravity's Enable Telemetry. The person's own Antigravity does the run on a computer of theirs or in their enclave, where it keeps its own login, and asks the person before it acts there. URnetwork's servers see what they see of an attached session's runs: the offers file and the run's thread as EVS ciphertext, never the login, the task, the model or the result. No other member sees the plan or can send it a task (§46.14).
-```
-
-9. **§2.4, the invariants** (entry 17's text). After the paragraph that starts `` - **IC-41.** `ur update` installs only ``, add:
-
-```text
-- **IC-42.** Sidecar never reads, holds, copies or moves a Google login: a managed Antigravity signs in through Google's own page on the machine where it runs and keeps its login there, in the enclave in a container no agent reaches; Google's one-time sign-in code crosses only the person's own devices, end to end, and is kept nowhere; and a managed Antigravity is given only whole tasks, never a model turn of another loop, and is never offered through the gateway (§46.6, §46.7, §46.12).
-```
-
-10. **§2.7, Google and the enclave's agents.** After the row that starts `| The harness's company | reads, keeps or trains on the task and the session's work`, add:
-
-```text
-| Google, for a Google AI plan's runs | reads, keeps or trains on each task and the run's work; suspends the person's Antigravity access | the person's own account and settings, Enable Telemetry among them; `plan:google`'s disclosure before connecting; only whole tasks, through Antigravity's own interfaces, as its terms allow (§46.4, §46.7) | what the person sends; a suspension Google's systems make in error, which the person appeals |
-| An agent in the person's enclave | takes the login of the Antigravity that runs there, to use it outside Antigravity | the plan's container, which holds Antigravity's home and shares only the run's folder with the agents' container (§46.12) | a break of the enclave's containers |
-```
-
-11. **§2.8, what servers learn** (entry 17's text). After the paragraph that starts `Linux updates (§45) add no row of URnetwork's own`, add:
-
-```text
-
-Google AI plans (§46) add nothing to these lists. A connected machine's plan is one more session in the person's offers file, and a run's messages travel in its thread, so a store sees their writers, padded sizes and times, as for an attached session's runs; Antigravity's sign-in and its calls go from the machine to Google, and the sign-in relay crosses the person's own attach link, end to end (§46.14).
-```
-
-12. **§2.8, the plans' disclosures.** Replace:
-
-```text
-| `plan:chatgpt`, `plan:grok` | a person's own ChatGPT or Grok plan (§30), `none`, its company reading every conversation under the person's account | connecting the plan (CO-54) | Plans; each of that plan's models' badges |
-```
-
-with:
-
-```text
-| `plan:chatgpt`, `plan:grok`, `plan:google` | a person's own ChatGPT or Grok plan (§30), or Google AI plan through their own Antigravity (§46), `none`, its company reading every conversation under the person's account | connecting the plan (CO-54, CO-108) | Plans; each of that plan's models' badges |
-```
-
-13. **§6.3, Google plan entries.** After the paragraph that starts `**Harness entries** (CO-52). The models the person's attached sessions offer`, add:
-
-```text
-
-**Google plan entries** (CO-108). The models a connected machine's Antigravity lists for the person's Google AI plan join every list on their own devices as harness entries do, "Gemini 4 Carbon · your Google AI plan · Antigravity on dana-laptop", with no price, offered while that machine answers rather than while a session is open (§46.8). Unlike an attached session's, they pass a plan's checks, since sidecar starts the Antigravity that runs them: the person's `allow`, the network's `providers`, which may name `google`, `tee_only` and the floor, which refuse them, and `plan:google`'s disclosure.
-```
-
-14. **§7.12, the harnesses, agy.** Replace:
-
-```text
-| `agy` | Antigravity: its CLI, App and IDE, which share `~/.gemini/config` | a Google account, Google AI Pro and Ultra among them |
-```
-
-with:
-
-```text
-| `agy` | Antigravity: its CLI, App and IDE, which share `~/.gemini/config` | a Google account, Google AI Pro and Ultra among them; a Google AI plan's runs also go to a managed Antigravity that sidecar starts (§46) |
-```
-
-15. **§7.12, Delivery, agy's Not used.** Replace:
-
-```text
-ACP and headless mode, which are new processes |
-```
-
-with:
-
-```text
-ACP and headless mode, which are new processes, used instead for a Google AI plan's managed Antigravity (§46.7) |
-```
-
-16. **§7.12, Google AI plans.** After the paragraph that starts `**Imports** (CO-98, CO-99). An import's harness agent (§43.11) is not an attached session`, add:
-
-```text
-
-**Google AI plans** (CO-108). A managed Antigravity (§46) is not an attached session either: for a run on the person's Google AI plan, sidecar starts their own `agy` over ACP, on a computer they connected or in their enclave, and its models are offered while that machine answers rather than while a session is open. Its runs take this section's lifecycle, its rule for who may ask and its relay of prompts, each prompt going to the person, and `plan:google`'s disclosure applies, not `harness:agy`'s.
-```
-
-17. **§7.13, a run in a new background session.** Replace:
-
-```text
-where its sender or Auto picks it and the harness documents it (§34.11, Q-PAR-1) |
-```
-
-with:
-
-```text
-where its sender or Auto picks it and the harness documents it (§34.11, Q-PAR-1); since CO-108, the way a Google AI plan's runs arrive, in the person's own Antigravity that sidecar starts (§46.7) |
-```
-
-18. **§8.12, Q-GW-4.** Replace:
-
-```text
-the person's ChatGPT or Grok plan, never an API key, may be offered to a harness the person turns it on for (§30.10).
-```
-
-with:
-
-```text
-the person's ChatGPT or Grok plan, never an API key, may be offered to a harness the person turns it on for (§30.10). A Google AI plan never is, since Antigravity's terms bar it (§46.9, Q-GPLAN-16).
-```
-
-#### §15 to §19
-
-19. **§15.1, `ur plan`.** Replace:
-
-```text
-| `ur plan ls [--json]`, `connect chatgpt\|grok`, `disconnect <id>`, `replace <id>` | the person's plans: account, state, limit and its reset, exit, which harnesses may use it; signing in, out and again (§30.5, §30.6), each confirmed on /dev/tty |
-```
-
-with:
-
-```text
-| `ur plan ls [--json]`, `connect chatgpt\|grok\|google [--on <machine>]`, `disconnect <id> [--on <machine>]`, `replace <id>` | the person's plans: account, state, limit and its reset, exit, which harnesses may use it, and for `google` each machine that runs Antigravity, with its account, version, limits' shares and runs; signing in, out and again (§30.5, §30.6, §46.6), each confirmed on /dev/tty, `google`'s at the machine itself or by the sign-in relay |
-```
-
-20. **§15.1, `ur plan gateway`.** Replace:
-
-```text
-| `ur plan gateway <id> --harness <h> on\|off` | lets a harness use a plan through the gateway, off at first, the warning shown on /dev/tty (§30.10) |
-```
-
-with:
-
-```text
-| `ur plan gateway <id> --harness <h> on\|off` | lets a harness use a plan through the gateway, off at first, the warning shown on /dev/tty (§30.10); refused for `google`, whose terms bar it (§46.9) |
-```
-
-21. **§15.3, `Plans()`.** Replace:
-
-```text
-// Disconnect(id); SetGateway(id, harness, on); Limit events
-```
-
-with:
-
-```text
-// Disconnect(id); SetGateway(id, harness, on); Limit events;
-                                                        // for google (§46.6), Connect's host is the machine to run
-                                                        // Antigravity, its listener carrying Google's install
-                                                        // command, the relay's address and the ask for Google's
-                                                        // code, which SendCode(id, host, code) error answers
-```
-
-22. **§15.3, `HarnessRuns()`.** Replace:
-
-```text
-// UI; AddListener(listener) Sub, each run's messages
-```
-
-with:
-
-```text
-// UI; AddListener(listener) Sub, each run's messages; a
-                                                        // Google AI plan's machines among the offers (§46.8)
-```
-
-23. **§15.4, Plans.** Replace:
-
-```text
-Account › Plans lists ChatGPT and Grok:
-```
-
-with:
-
-```text
-Account › Plans lists ChatGPT, Grok and Google AI:
-```
-
-24. **§15.4, Plans, Google AI.** Replace:
-
-```text
-A reached limit shows the reset time with three choices: wait, a local model, or a paid one with its price.
-```
-
-with:
-
-```text
-A reached limit shows the reset time with three choices: wait, a local model, or a paid one with its price. Google AI's Connect lists the machines that can run Antigravity, each with its state and Sign in, Google's own install command where Antigravity is missing, and the sign-in relay for a machine away; its row shows each machine's account and its limits' shares left (§46.6, §46.10; DESIGN-UI.md T61).
-```
-
-25. **§16.4, Plans and exits.** Replace:
-
-```text
-which may name `chatgpt` and `grok`, do.
-```
-
-with:
-
-```text
-which may name `chatgpt`, `grok` and `google`, do, a Google AI plan's managed Antigravity included (§46.8).
-```
-
-26. **§16.4, Plans and exits, `models.egress`.** Replace:
-
-```text
-`models.egress` is where the person's remote model calls leave (§30.8).
-```
-
-with:
-
-```text
-`models.egress` is where the person's remote model calls leave (§30.8), its `google` key taking `device` or an enclave alone (§46.11).
-```
-
-27. **§16.4, Harness models.** Replace:
-
-```text
-and the plan's own limits.
-```
-
-with:
-
-```text
-and the plan's own limits. A Google AI plan's runs differ: sidecar starts the Antigravity that does them, so they are bound as a plan's model is (§46.8).
-```
-
-28. **§18, the plans row.** Replace:
-
-```text
-no plan token in any log, record, container, context or server |
-```
-
-with:
-
-```text
-no plan token in any log, record, container, context or server; and for Google AI, a fake Antigravity speaking ACP as each pinned release does: detection and the least version, the sign-in on the computer and by the relay, the offers, each run's session, folder and MCP server, every permission request sent to the asker and answered by no one else, "always" never offered, `auto` and `--dangerously-skip-permissions` never passed, the shares and a spent limit, no request carrying another loop's context, the gateway never listing the plan, the plan's container in the enclave and a new incarnation signing in again, and no file of Antigravity's login opened by sidecar (§46) |
-```
-
-29. **§18, the Google plan tests.** After the row that starts `| Linux updates (CO-105) |`, add:
-
-```text
-| Google AI plans (CO-108) | INTEGRATION.md's GPLAN-1 to GPLAN-10, against a fake Antigravity speaking ACP and a fake Google sign-in page, and before each release a live test account: connecting on a computer, and from a phone in the enclave by the sign-in relay; runs from every device, their prompts sent to the asker; no Google login read or held, no model turn and no gateway; only the person's own devices; the limits' shares and the ask at a spent limit; a Team's policy and where calls leave; a scheduled program; the disclosure first; and each pinned release's conformance run, the least version and the read-only fallback |
-```
-
-30. **§19.1, Google AI plans** (entry 16's text). After the paragraph that starts `**Direct-call overruns** (CO-103, CO-104). In the second pass, after entry 15`, add:
-
-```text
-
-**Google AI plans** (CO-108). In the second pass, after entry 17's fold, in two steps (§46.20): first on computers, the policy's `google` plan, detection and the version check, ACP's sessions, the sign-in on this computer, the offers, runs, prompts, limits and the record, Plans with T61, and `ur plan connect google`, on M11's attached sessions and offers and M12a's plans, with programs on M13a's; then the enclave's plan container, its install and sign-in, and the sign-in relay to a computer away, on M14's enclaves and attach links. The owner chose this route over three others (CO-109). INTEGRATION.md's GPLAN-1 to GPLAN-10 gate it.
-```
-
-31. **§19.4, Google AI plans' effort** (entry 17's text). After the paragraph that starts `Linux updates (CO-105) add about 1 to 1.5 engineer-months`, add:
-
-```text
-
-Google AI plans (CO-108) add about 1.5 to 2.5 engineer-months by inference, in the second pass, track H's and the apps' engineers', none of it waiting on another company: the ACP client, its sessions, prompts and the read-only fallback 0.5-0.75; detection, the version check, the sign-in and the relay 0.25-0.4; the offers, runs, limits and the record 0.25-0.4; the enclave's plan container 0.25-0.4; Plans, T61 and the picker's rows 0.15-0.3; the conformance run and the GPLAN tests 0.1-0.25.
-```
-
-#### §30, §40 and §43
-
-32. **§30.1, Claude and Antigravity.** Replace:
-
-```text
-Claude and Antigravity plans stay as §7.12 has them: the company's own program runs whole tasks in a session the person has open. Both companies bar another app from holding their login (30.3), and the owner asked for these two alone.
-```
-
-with:
-
-```text
-Claude plans stay as §7.12 has them: Claude Code runs whole tasks in a session the person has open, since Anthropic bars another app from holding its login (30.3). A Google AI plan, which the owner asked for later (CO-108), works through the person's own Antigravity, which sidecar runs for each task, since Google bars the same and allows that (§46).
-```
-
-33. **§30.3, the Google row.** Replace:
-
-```text
-no Antigravity login here; §7.12's open sessions
-```
-
-with:
-
-```text
-no Antigravity login here; the person's own Antigravity, which sidecar runs for them (§46), and §7.12's open sessions
-```
-
-34. **§30.4, a plan definition's runtime.** Replace:
-
-```text
-  text            the disclosure plan:<id> (30.13)
-```
-
-with:
-
-```text
-  text            the disclosure plan:<id> (30.13; plan:google's in §46.14)
-  runtime         direct for chatgpt and grok, the Harness calling the company with the login; agy for google
-                  "Google AI", the person's own Antigravity doing each task, with no signin, hosts, api, renewal
-                  or errors of its own, and least_version, the least Antigravity release §18's conformance run
-                  passed (§46.15)
-```
-
-35. **§30.10, the gateway and Q-GW-4.** Replace:
-
-```text
-It amends Q-GW-4 for these two plans: the gateway still forwards no API key of the person's.
-```
-
-with:
-
-```text
-It amends Q-GW-4 for these two plans: the gateway still forwards no API key of the person's. A Google AI plan is never offered there (§46.9).
-```
-
-36. **§40.7, attached sessions' models.** Replace:
-
-```text
-The models of attached sessions (§7.12) are never combinations
-```
-
-with:
-
-```text
-The models of attached sessions (§7.12) and of a Google AI plan's managed Antigravity (§46.8) are never combinations
-```
-
-37. **§40.7, the price basis.** Replace:
-
-```text
-on your plan, a plan model's, which costs no balance within the plan's limits (§30.7);
-```
-
-with:
-
-```text
-on your plan, a plan model's, which costs no balance within the plan's limits (§30.7), and "on your Google AI plan" for a Google AI plan's (§46.8);
-```
-
-38. **§43.10, an import's models.** Replace:
-
-```text
-A person's own ChatGPT, Grok or Claude plan stays in their own attached sessions (§7.12, §30).
-```
-
-with:
-
-```text
-A person's own ChatGPT, Grok, Claude or Google AI plan stays in their own attached sessions, plans and managed Antigravity (§7.12, §30, §46), which no import reaches.
-```
-
-#### Appendices A to I
-
-39. **Appendix A, the count** (entry 17's text). Replace:
-
-```text
-Every D- item, 551 in all
-```
-
-with:
-
-```text
-Every D- item, 565 in all
-```
-
-40. **Appendix A, D-GPLAN-1 to D-GPLAN-14.** After the row that starts `| D-UPD-17 | §45 |`, add:
-
-```text
-| D-GPLAN-1 | §46 | A Google AI plan is used through the person's own, unmodified Antigravity, which sidecar starts on a machine the person connected, a computer of theirs or their agents' enclave, and gives whole tasks over ACP, the route the owner chose (CO-109, Q-GPLAN-1). |
-| D-GPLAN-2 | §46 | The person connects each machine once, in Account › Plans or with `ur plan connect google`, after reading `plan:google`; Antigravity signs in through Google's own page and keeps the login on that machine; a machine away from the person signs in by the sign-in relay, which carries only the address Antigravity prints and the code Google shows, and keeps neither. |
-| D-GPLAN-3 | §46 | Sidecar installs no Antigravity on a computer, showing Google's own command instead, and runs Google's own command in the enclave's plan's container on the person's tap; it refuses a release below the policy's least version and never updates Antigravity. |
-| D-GPLAN-4 | §46 | A connected machine's plan is one more session in its vault file of offers, of kind `managed`, offered while the machine answers; only the person's own devices see it or send it a run, as D-HARN-19 has it. |
-| D-GPLAN-5 | §46 | A managed Antigravity is `agy acp`: one process per machine, a session per run in the run's folder with sidecar's MCP server for it, at most 2 runs at a time per machine, in mode `default` or the person's `accept-edits`, never `auto`, with Antigravity's own `--sandbox` unless the person turned it off; headless mode is the read-only fallback for a release where §18's conformance run turns ACP off. |
-| D-GPLAN-6 | §46 | Sidecar gives a managed Antigravity only whole tasks, in a person's or an agent's own words, done in Antigravity's own loop, never a model turn of another loop; the gateway never lists the plan's models. |
-| D-GPLAN-7 | §46 | Each of Antigravity's permission requests goes to the device the run was sent from, answered only by the person, once; Antigravity's "always" choices are never shown or sent, and no run, agent or classifier answers one; with no answer the run waits, the person's devices notified. |
-| D-GPLAN-8 | §46 | The plan's limits show as Antigravity's shares left and their reset times; at a limit the run's agents on the plan stop and ask, as §30.9 has it; sidecar never turns on Antigravity's AI credits, and says when the person has. |
-| D-GPLAN-9 | §46 | In the enclave the managed Antigravity runs in the plan's container, beside the agents' container and sharing only the run's folder with it; a new incarnation signs in again, and sidecar never carries the login across. |
-| D-GPLAN-10 | §46 | Phones and ur.io send each task to a connected machine; a run for a stopped enclave asks the person to start it, and nothing starts by itself. |
-| D-GPLAN-11 | §46 | A run on the plan passes a plan's checks on the asking device: the person's `allow`, the network's `providers`, which may name `google`, `tee_only` and the floor, `plan:google`'s disclosure and the Team's `compute.egress`; its calls leave from the machine that runs it, `models.egress`'s `google` naming `device` or an enclave. |
-| D-GPLAN-12 | §46 | A run is recorded as an attached session's run is, marked `context_partial`; its result is untrusted text; and Antigravity's calls to sidecar's MCP server count as an MCP session's. |
-| D-GPLAN-13 | §46 | The policy's `plans` gains `google`, with `runtime: "agy"`, `on` and `least_version`, so a policy and no release turns the route off or raises the least Antigravity release it runs. |
-| D-GPLAN-14 | §46 | Built in the second pass, after entry 17's fold, on M11's offers, M12a's plans, M13a's programs and M14's enclaves and attach links; INTEGRATION.md's GPLAN-1 to GPLAN-10 gate it. |
-```
-
-41. **Appendix B, the count** (entry 17's text). Replace:
-
-```text
-Every Q- item, 518 in all
-```
-
-with:
-
-```text
-Every Q- item, 535 in all
-```
-
-42. **Appendix B, Q-GW-4.** Replace:
-
-```text
-Amended by owner 2026-12-03 (CO-54): a plan, never an API key, for a harness the person turns it on for (§30.10).
-```
-
-with:
-
-```text
-Amended by owner 2026-12-03 (CO-54): a plan, never an API key, for a harness the person turns it on for (§30.10); never a Google AI plan, whose terms bar it (§46.9).
-```
-
-43. **Appendix B, Q-GPLAN-1 to Q-GPLAN-17.** After the row that starts `| Q-UPD-17 | §45 |`, add:
-
-```text
-| Q-GPLAN-1 | §46 | How do people use their Google AI plan from sidecar? | (a), decided by the owner (CO-109): their own Antigravity, run by sidecar on each computer they connect and in their enclave, the one route that uses the plan's own allowance within Google's terms, sidecar holding no Google login. | owner, decided (CO-109) |
-| Q-GPLAN-2 | §46 | Where may a managed Antigravity run? | (a): the person's computers that run `ur daemon`, and their agents' enclave. | peer review |
-| Q-GPLAN-3 | §46 | How does sidecar drive Antigravity? | (a): ACP, which sends each permission request to its client; headless mode, which can't ask, is the read-only fallback. | peer review |
-| Q-GPLAN-4 | §46 | May sidecar install Antigravity? | (a): not on a computer, where it shows Google's own command; in the enclave, Google's own command on the person's tap. | peer review |
-| Q-GPLAN-5 | §46 | Which of Antigravity's modes may a run use? | (a): `default`, or `accept-edits` where the person picks it, never `auto` or skipped permissions. | peer review |
-| Q-GPLAN-6 | §46 | Does the network's policy bind a managed Antigravity, though it doesn't bind an attached session? | (a): yes, since sidecar starts the process that sends the work. | peer review |
-| Q-GPLAN-7 | §46 | Which machine runs a task when several are connected? | (a): this device where it is one, else the one the person picked last, else ask. | peer review |
-| Q-GPLAN-8 | §46 | How many runs at once on one machine? | (a): 2, more waiting in order, as §34.11 limits the sessions sidecar starts. | peer review |
-| Q-GPLAN-9 | §46 | Does sidecar read Antigravity's limits? | (a): `agy usage --json`'s shares, before each run and every 5 minutes during one, where Antigravity has it. | peer review |
-| Q-GPLAN-10 | §46 | Where does Antigravity run in the enclave? | (a): a container of its own, sharing only the run's folder, out of the agents' reach. | peer review |
-| Q-GPLAN-11 | §46 | What happens after an enclave restarts? | (a): the person signs in again; sidecar never carries the login across. | peer review |
-| Q-GPLAN-12 | §46 | How does a machine away from the person sign in? | (a): the sign-in relay over the attach link, carrying only Antigravity's printed address and Google's code. | peer review |
-| Q-GPLAN-13 | §46 | Does sidecar ever turn on Antigravity's AI credits? | (a): never, and it says when the person has. | peer review |
-| Q-GPLAN-14 | §46 | Which Google accounts may connect? | (a): any account Antigravity signs in, with the models it lists; a Workspace account told that its data terms are its administrator's. | peer review |
-| Q-GPLAN-15 | §46 | Do attached Antigravity sessions change? | (a): no; `harness:agy` covers them and `plan:google` covers managed runs. | peer review |
-| Q-GPLAN-16 | §46 | May other harnesses use the plan through the gateway? | (a): never, since that makes Antigravity a model for another loop, which term (b) bars. | peer review |
-| Q-GPLAN-17 | §46 | How long does a session stay open after its result? | (a): 30 minutes, for follow-ups in the run's thread. | peer review |
-```
-
-44. **Appendix C, Plan (a company's).** Replace:
-
-```text
-| Plan (a company's) | a person's own ChatGPT or Grok subscription, signed in to once and used from their own devices (§30) |
-```
-
-with:
-
-```text
-| Plan (a company's) | a person's own ChatGPT or Grok subscription, signed in to once and used from their own devices (§30), or their Google AI plan, used through their own Antigravity (§46) |
-```
-
-45. **Appendix C, the managed Antigravity.** After the row that starts `| Plan login | the tokens of a plan`, add:
-
-```text
-| Managed Antigravity | the person's own Antigravity CLI, `agy`, which their daemon starts over ACP on a machine they connected, a computer of theirs or their enclave, for their Google AI plan's runs, signed in through Google's own page and keeping its login there (§46.7) |
-| Plan's container | in an agents' enclave, the container of its own the managed Antigravity runs in, beside the agents' container and sharing only the run's folder with it (§46.12) |
-| Sign-in relay | a machine's daemon running Antigravity's own sign-in for a machine with no browser, and carrying only the address it prints and the code Google shows over the attach link, end to end (§46.6) |
-```
-
-46. **Appendix D, §8.5's `compute` block.** Replace:
-
-```text
-`providers` may name `chatgpt` and `grok` | §30.8, §16.4 |
-```
-
-with:
-
-```text
-`providers` may name `chatgpt`, `grok` and `google` | §30.8, §16.4, §46.8 |
-```
-
-47. **Appendix D, §2.18's risks.** Replace:
-
-```text
-| a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser | §30.17 |
-```
-
-with:
-
-```text
-| a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser; a Google AI plan's runs are done by the person's own Antigravity, which Google's systems may still suspend | §30.17, §46.19 |
-```
-
-48. **Appendix F, CO-108 and CO-109** (entry 17's text). After the row that starts `| CO-107 | the owner's answer on entry 17`, add:
-
-```text
-| CO-108 | a person connects their Google AI Ultra plan and uses it from every device of theirs; e.g. Dana signs in to Google in Antigravity on her laptop, from Plans, and later says on her phone "run on gemini 4 carbon high, add a test for the parser": the laptop's Antigravity does it in its own loop, her phone allows its one edit, and nothing is charged | Plans → `plan:google` → the laptop's Antigravity signs in through Google's page (§46.6) → the phone's run goes to the laptop's managed Antigravity over ACP (§46.9) → its prompt comes to the phone (§46.9); INTEGRATION.md's GPLAN-1 to GPLAN-10 | supported |
-| CO-109 | the owner's answer on entry 18: their own Antigravity, run by sidecar; e.g. Dana's Google AI Ultra plan runs her phone's tasks in Antigravity on her laptop, signed in there through Google's own page, and sidecar never holds the login | §46.5, §46.18 | supported |
-```
-
-49. **Appendix G, the counts** (entry 17's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
-
-```text
-1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 144 others,
-```
-
-with:
-
-```text
-1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 145 others,
-```
-
-50. **Appendix G, settled in** (entry 17's text). Replace:
-
-```text
-CO-101, CO-103, CO-106 and CO-107 (
-```
-
-with:
-
-```text
-CO-101, CO-103, CO-106, CO-107 and CO-109 (
-```
-
-51. **Appendix G, the settled list** (entry 17's text). Replace:
-
-```text
-Q-IMP-28, Q-OVR-1, Q-UPD-1)
-```
-
-with:
-
-```text
-Q-IMP-28, Q-OVR-1, Q-UPD-1, Q-GPLAN-1)
-```
-
-52. **Appendix G.1, the engineers** (entry 17's text). Replace:
-
-```text
-188.5 to 272 with Linux updates (CO-105);
-```
-
-with:
-
-```text
-188.5 to 272 with Linux updates (CO-105), 190 to 274.5 with Google AI plans (CO-108);
-```
-
-53. **Appendix G.1, a Google AI plan.** After the row that starts `| ur.io's page Worker | M13a's entry |`, add:
-
-```text
-| How people use a Google AI plan | the second pass's §46 | the person's own Antigravity, run by sidecar; that and the person's own Gemini API key; a login held like ChatGPT's and Grok's; nothing new until Google opens a sign-in to apps like URnetwork | decided (CO-109): the first (§46.5) | the third breaks Google's terms, and Google suspends Antigravity access for it, one appeal and then for good; the second makes a person's own key a provider, changing Q-GW-4's answer | Q-GPLAN-1 |
-```
-
-54. **Appendix G.1, Q-GPLAN-1 decided** (entry 16's text). Replace:
-
-```text
-until then M12b builds the absorption the current design describes (CO-106).
-```
-
-with:
-
-```text
-until then M12b builds the absorption the current design describes (CO-106). Entry 18 added Q-GPLAN-1, how people use a Google AI plan, which the owner decided the same day with its recommended answer (CO-109).
-```
-
-55. **Appendix H, three positions.** After the row that starts `| A run joins the open attached session:`, add:
-
-```text
-| A harness's models are offered only while one of its sessions is open: "Its models are offered only while that session is open." | CO-52 (Q-HARN-16) | a Google AI plan's models are offered while a connected machine answers, each run in a session of the person's own Antigravity that sidecar starts there; attached sessions stay as they were | CO-109, the owner's answer to Q-GPLAN-1 | §7.12, §46.7, §46.8 |
-| One login, shared with every device: "Ideally the subscription/auth details would be shared with all devices on the network to make it easy to log in once and use everywhere" | CO-54 | a Google AI plan's login is never shared: the person signs in on each machine that runs Antigravity, and their other devices use the plan there | Antigravity's term (a), with CO-109, the owner's answer to Q-GPLAN-1 | §46.6, §46.12 |
-| "Works with" marks Antigravity: "Antigravity*(api plans only)" | DESIGN-UI.md UI-40, UI-41 | once §46 ships, the CLI page lists Antigravity with no mark, a Google AI plan working through the person's own Antigravity; Claude keeps its mark | CO-108, as the designer reads it | DESIGN-UI.md's CLI page; §46 |
-```
-
-56. **Appendix I, Google AI plans.** After the row that starts `| A copied device's plan login works until Replace |`, add:
-
-```text
-| Google's systems suspend a person's Antigravity access for running it from sidecar, a use its terms allow | Google | nothing | the person's Antigravity, until an appeal; for good at a second suspension | §46.19 | CO-109 (Q-GPLAN-1); disclosed |
-| A break of the enclave's TEE or of its plan's container | whoever breaks either | a break of the TEE, or an escape from the agents' container | the managed Antigravity's login, used until the person ends it at Google | §46.12 | the design; disclosed |
-```
-
-### Changes to Appendix K
-
-Appendix K is entry 1's, so these items change its text as entries 1 to 17 left it, continuing the numbering above. §46 adds two waits: a managed Antigravity's permission prompt, which has no terminal to wait at (K-130), and a run waiting for one of the two runs its machine takes at once (K-131). Four rows change to name §46: a machine away (K-37), a plan's sign-in (K-87), a plan's limit (K-89) and its reset (K-90).
-
-57. **Appendix K, K-37.** Replace:
-
-```text
-| K-37 | A session's device away: no answer within a minute | §7.12 | the run request | the asker goes on | none: the device's return; withdrawable | — | device | — |
-```
-
-with:
-
-```text
-| K-37 | A session's device, or a Google AI plan's machine, away: no answer within a minute | §7.12, §46.9 | the run request | the asker goes on | none: the device's return; withdrawable | — | device | changed: D-GPLAN-4 (a plan's machine) |
-```
-
-58. **Appendix K, K-87.** Replace:
-
-```text
-| K-87 | A plan's sign-in: ChatGPT's redirect, Grok's device code | §30.5 | the person's request | — | Grok's code, 15 minutes; ChatGPT's, none: the person in the browser | the code lapses; the person signs in again | person | — |
-```
-
-with:
-
-```text
-| K-87 | A plan's sign-in: ChatGPT's redirect, Grok's device code, Antigravity's own on a machine of the person's, there or by the sign-in relay | §30.5, §46.6 | the person's request | — | Grok's code, 15 minutes; ChatGPT's and Antigravity's, none: the person in the browser | the code lapses; the person signs in again | person | changed: D-GPLAN-2 (Antigravity's) |
-```
-
-59. **Appendix K, K-89.** Replace:
-
-```text
-| K-89 | A plan's limit reached: the person chooses | §30.9 |
-```
-
-with:
-
-```text
-| K-89 | A plan's limit reached: the person chooses | §30.9, §46.10 |
-```
-
-60. **Appendix K, K-90.** Replace:
-
-```text
-| K-90 | Waiting for a plan's reset, by the person's choice | §30.9 |
-```
-
-with:
-
-```text
-| K-90 | Waiting for a plan's reset, by the person's choice | §30.9, §46.10 |
-```
-
-61. **Appendix K, K-130 and K-131** (entry 16's text). After the row that starts `| K-129 |`, add:
-
-```text
-| K-130 | A managed Antigravity's permission prompt, waiting for the person | §46.9 | the run's turn in Antigravity | the asker's other work; the run's other agents; the machine's other run | none: the person's answer, or Stop; the run's deadline bounds it; with no terminal to wait at, the person's devices are notified and Needs you holds it | — | person | new: D-GPLAN-7 |
-| K-131 | A Google AI plan's run waiting for one of the 2 runs its machine takes at once | §46.7 | the run request | the asker goes on; the card says why, with the machine named | none: a running run's end; withdrawable | — | device | new: D-GPLAN-5 |
-```
-
-### Changes to the owner's earlier positions
-
-Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. The owner's own answer to Q-GPLAN-1 changes the first two (CO-109). The third is the designer's reading of CO-108, and like every row of Appendix H it stands unless the owner refuses it. Appendix H gains a row for each (item 55).
-
-1. **A harness's models are offered only while one of its sessions is open** (CO-52, Q-HARN-16). The owner chose "Inside the attached session": "The task joins the open session that runs sidecar and shows in that terminal. Its models are offered only while that session is open." **What changes:** a Google AI plan's models are offered while a connected machine answers, with no session open, and each run goes to a session of the person's own Antigravity that sidecar starts there (§46.7, §46.8). Attached sessions, Antigravity's among them, stay as the owner decided. **Changed by the owner (CO-109):** "Their own Antigravity, run by sidecar (Recommended)", whose option read "Sign in to Google once on each computer, or in your enclave, through Google's own Antigravity. Sidecar runs it for whole tasks on Gemini 4 and the plan's Claude models, from any of your devices, and never holds the login. Google's terms allow it. About 1.5 to 2.5 engineer-months." CO-108's "the same way we do grok and openai" led to the question, since a ChatGPT or Grok plan needs no open session, and CO-68 already lets sidecar start a new session of a busy one (§34.11).
-2. **One login, shared with every device** (CO-54). The owner asked: "Ideally the subscription/auth details would be shared with all devices on the network to make it easy to log in once and use everywhere", and chose "Your own devices (Recommended)" for who gets a login (Q-PLAN-1). **What changes:** a Google AI plan's login is never shared, not even with the person's own devices. They sign in on each machine that runs Antigravity, and their other devices use the plan there by sending it tasks (§46.6, §46.12). **Changed by the owner (CO-109)**, by the same answer, whose option reads "Sign in to Google once on each computer, or in your enclave", since Antigravity's term (a) bars using its login in other software. The owner didn't choose "A login like ChatGPT's and Grok's", which would have shared it, against the terms.
-3. **"Works with" marks Antigravity** (DESIGN-UI.md UI-40, UI-41). The owner asked for "works with OpenAI, Grok, Claude*(api plans only), Antigravity*(api plans only)". **What changes:** once §46 ships, the CLI page lists Antigravity with no mark, since a Google AI plan works through the person's own Antigravity; Claude keeps its mark and footnote. **Moved by:** CO-108, as the designer reads it: the owner now asks that people "connect their google ultra antigravity subscriptions", and the mark would then say what is no longer true.
-
-These hold as the owner took them:
-- Q-GW-4 (CO-44), as CO-54 amended it: the gateway forwards to no API key of the person's, and offers only a ChatGPT or Grok plan, by the person's switch. A Google AI plan is never offered there (§46.9). The owner kept the first part in answering Q-GPLAN-1, not choosing "That, plus their own Gemini API key" (CO-109).
-- Q-HARN-15 (CO-52), "Only your own devices": the plan's models show on no one else's device and run no one else's task (§46.8, §46.9).
-- Q-HARN-17 (CO-52), "Ship it, disclose it": `plan:google` says the plan's terms apply and that following them is up to the person (§46.14).
-- Q-HARN-19 (CO-52), "Ask me where I am": each of Antigravity's prompts goes to the device the run was sent from (§46.9).
-- Q-HARN-21 (CO-52), "Documented, preview included": ACP, headless mode and the sign-in for a machine with no browser are all documented by Google, and §18's conformance run turns a path off for a release that fails it (§46.7).
-- Q-PLAN-5 (CO-54), "Stop and ask": a spent limit stops the run's agents on the plan and asks (§46.10).
-- Q-PLAN-8 (CO-54), "If you picked that model": a program uses the plan where the person picked it, and a scheduled run's card says nobody is watching (§46.13).
-- CO-55: the person chooses where the plan's calls leave, by choosing the machine that runs it, and they never leave another way (§46.11).
-- CO-43: the person's agents' enclave is one of their devices, so it may run their plan, in a container of its own (§46.12).
-- Q-SSH-1: a shell on the person's own computers stays Later; the sign-in relay runs one command and is no shell (§46.6).
-
-### DESIGN-UI.md
-
-A Google AI plan joins Plans beside ChatGPT and Grok. Plans (A6) gains its row; one screen joins the series, T61, the sheet that connects a machine; the picker (T4), a run's card (T19), the prompt card (T21), the limit card (T23) and Leaves from (T24) gain its lines; and the CLI page's "Works with" drops Antigravity's mark once §46 ships. Each edit below cites COMPUTE §46 and CO-108. An edit that builds on an earlier entry's edit to the same place says so. CO-108 holds no words for the apps, so no owner statement joins DESIGN-UI.md.
-
-1. **T4, the picker** (entry 12's text, its item 5). Replace "In verified hardware; Your plans; Providers that see your work;" with "In verified hardware; Your plans, a Google AI plan's models among them, "Gemini 4 Carbon · your Google AI plan · Antigravity on dana-laptop", with no tag, its machine's share left of each limit and, where several machines are connected, Runs on (COMPUTE §46.8; CO-108); Providers that see your work;".
-2. **T4, Show all** (entry 12's text, its item 5). Replace `"Sign in to ChatGPT to use it" with Connect,` with `"Sign in to ChatGPT to use it" with Connect, "Connect a computer or your enclave to use your Google AI plan" with Connect, which opens T61 (COMPUTE §46.6),`.
-3. **T19, a run in a harness.** Replace "A card in the chat for a run sent to an open session on one of the person's devices:" with "A card in the chat for a run sent to an open session on one of the person's devices, or to the person's own Antigravity on a computer they connected or in their enclave, for their Google AI plan, "running on dana-laptop · Antigravity · your Google AI plan" (COMPUTE §46.9; CO-108):".
-4. **T21, a harness's prompt.** Replace `with Allow and Deny for that one prompt and no "always";` with `with Allow and Deny for that one prompt and no "always"; a prompt from a Google AI plan's managed Antigravity always comes here, and with no terminal for it to wait at, it waits under Needs you, with a notification on the person's other devices, until they answer it or stop the run (COMPUTE §46.9; CO-108);`.
-5. **T23, a plan's limit.** Replace `and "Always wait" may be kept | COMPUTE §30.9 (Q-PLAN-5); CO-54 |` with `and "Always wait" may be kept; the same card for a Google AI plan, its reset the time Antigravity gives, and before a limit the share left, "Gemini: 20% of this 5-hour window, resets at 14:00" (COMPUTE §46.10; CO-108) | COMPUTE §30.9 (Q-PLAN-5), §46.10; CO-54, CO-108 |`.
-6. **T24, Leaves from.** Replace `on ur.io no "This device", saying why | COMPUTE §30.8; CO-55 |` with `on ur.io no "This device", saying why; for Google AI, only the machines that run Antigravity, a computer of the person's or their enclave, saying "Antigravity calls Google from the computer it runs on" (COMPUTE §46.11; CO-108) | COMPUTE §30.8, §46.11; CO-55, CO-108 |`.
-7. **T61.** After entry 16's row that starts `| T60 | Model providers |`, add:
-
-```text
-| T61 | Connect Google AI | From Plans (A6) and Show all's Connect (T4): `plan:google`'s text, whole, the first time; then "Where Antigravity runs": this computer, the person's other computers that run ur, and their enclave, each with its state: "Antigravity not found", with Google's own install command to copy and a link to Google's page; "Antigravity 1.5.2 is too old", with Google's update command; "Not signed in", with Sign in; or "Signed in as <the account> · Google AI Ultra". Sign in on this computer opens Google's page in the browser. For a computer away or the enclave, the sign-in relay: "Open this address and sign in", Google's address with Copy and Open, then "Paste the code Google shows" and Done. In the enclave, Set up first: "Runs Google's install command in your enclave". After an enclave restarts, "Sign in again: your enclave restarted". For each machine: the models it offers, each limit's share left, "AI credits on" where the person turned them on, Sandbox on or off, and Disconnect. At the foot: "Google AI runs in Google's own Antigravity. sidecar never sees your Google login." | COMPUTE §46.6, §46.7, §46.10, §46.12; CO-108 |
-```
-
-8. **A6, Plans.** Replace "| A6 | Plans | ChatGPT and Grok, each with Connect," with "| A6 | Plans | ChatGPT, Grok and Google AI, each with Connect,".
-9. **A6, Plans, Google AI.** Replace `A device still waiting for a copy says "Waiting for another of your devices" | COMPUTE §30.4 to §30.10, §15.4; CO-54 |` with `A device still waiting for a copy says "Waiting for another of your devices". Google AI's Connect opens T61, and its row lists each connected machine with its account, Antigravity's version, each limit's share left and its reset, and Disconnect, with no gateway switch (COMPUTE §46.6, §46.9, §46.10; CO-108) | COMPUTE §30.4 to §30.10, §15.4, §46.6; CO-54, CO-108 |`.
-10. **The CLI page, Works with.** Replace `**Models**, OpenAI, Grok, Claude* and Antigravity*, with the footnote "* API plans only" (ChatGPT and Grok plans sign in as DESIGN-COMPUTE.md §30 has them, while Claude and Antigravity work through an API key, not a consumer subscription);` with `**Models**, OpenAI, Grok, Antigravity and Claude*, with the footnote "* API plans only" (ChatGPT and Grok plans sign in as DESIGN-COMPUTE.md §30 has them, a Google AI plan works through the person's own Antigravity as §46 has it, and Claude through an API key, not a consumer subscription; until §46 ships, Antigravity keeps its mark too, CO-108);`.
-11. **The follow-on changes.** After entry 16's row that starts "| The apps and localizations | The overrun's words:", add the row: "| The apps and localizations | Google AI's words: "Google AI", "your Google AI plan", "Antigravity on …", "in your enclave", "Antigravity not found", "… is too old", "Signed in as …", "Open this address and sign in", "Paste the code Google shows", "Sign in again: your enclave restarted", "AI credits on", "Antigravity calls Google from the computer it runs on", Runs on, and `plan:google`'s text, in all 30 locales | COMPUTE §46.6 to §46.14; CO-108 |".
-
-**To mock in the second pass.** These continue the T series, numbered as above:
-- T61 in each state, the sign-in relay's two steps, and the enclave's Set up and its restart;
-- A6 with Google AI connected on two machines;
-- T4 with a Google AI plan's rows and Runs on, and Show all's Connect;
-- T19 and T21 for a managed Antigravity's run, and T23 for Google AI;
-- T24's sheet for Google AI;
-- the CLI page's "Works with", once §46 ships.
-
-Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
-
-### Other files the fold touches
-
-- **INTEGRATION.md section 10,** through `patch28_gplan.py`: GPLAN-1 to GPLAN-10, gating the second pass, in wave 8 after entry 17's UPD-12; SITE-7's hold on "Works with" and its sources change with them. Section 1's count by hand.
-- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 18's row; what GPLAN's tests need from the harness in section 4: a fake Antigravity speaking ACP version 1 as each pinned release does, with a fake Google sign-in page and the sign-in for a machine with no browser.
-- **FOCUS-SITE-HANDOFF.md and design/mocks/ui-site.html**: "Works with" lists Antigravity with no mark, once §46 ships; until then they stand. ur.io's own page, which another developer deploys, changes with the release that ships §46.
-- **design/mocks/ui-app.html**: T61 and the screens "To mock" lists.
-- **research_notes/Google plan login/** and **design/reports/Google plan login.md**: the three notes and the report this entry rests on.
-- **Not touched**: DESIGN.md, whose amendments are Appendix D's rows; RECORD.md, since a run's entries are an attached session's; README.md, whose points and service cards name no plan's company but ChatGPT's in a footnote, which stands; the skills, since `harness_run` and `harness_models` are unchanged; and factury's research/papers, since the entry cites no paper.
-
-### Tests
-
-*2026-12-10. GPLAN-1 to GPLAN-10: INTEGRATION.md section 10's tests for CO-108: Google AI plans through the person's
-own Antigravity, run by sidecar (DESIGN-COMPUTE §46), in section 10's format. They follow the owner's answer to
-Q-GPLAN-1, the person's own Antigravity run by sidecar (CO-109). Their gate is the second pass, after the tests of
-entries 1, 3, 4, 6, 8, 9 and 11 to 16 and entry 17's UPD-12: none of them gates version 0 or a milestone's exit of the
-current design. A milestone that reads "second pass, on M12a" names the part of the current design the test builds on,
-and wave 8 orders them last, after entry 17's UPD-12. The stack runs them against a fake Antigravity CLI that speaks
-ACP version 1 as each pinned release does, with a fake Google sign-in page, and a live leg runs GPLAN-1 against
-Antigravity itself with a test account. Four are P0: connecting a computer and running on it from a phone, no Google
-login read and no model turn, every prompt to the person and the person's own devices alone. SITE-7 changes at the
-fold, its "Works with" naming Antigravity with no mark. Links to the tests of entries 1 to 17 point to those entries'
-tests in this document, and links to other tests point to INTEGRATION.md.*
-
-Each block goes into section 10 when entry 18 is folded in, after entries 1 to 17:
-
-| Block | Goes into |
-|---|---|
-| The tests at a glance | 10.4: the GPLAN area last |
-| GPLAN. Google AI plans | 10.10, a new area, last |
-| SITE-7, changed at the fold | 10.10: the test in full |
-| The map | 10.5: CO-108's new row, and the rows the GPLAN tests join |
-| Coverage by surface | 10.6: the rows the GPLAN tests add or change, T61 among them |
-| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the GPLAN tests last, the leg-runs and the gates |
-| The owner's decisions | 10.9: decision 1 |
-| Section 10's opening | the opening's counts and its dated paragraph |
-
-**To fold.** After the folds of entries 1 to 17, in the section-10 generator (e2e-plan), run
-`python3 patch28_gplan.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
-INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 423, 159 of them gating version 0, as before.
-patch28_gplan.py runs after entry 17's patch27_upd.py, which folds first, and refuses to run before it; it keeps entry
-17's additions and writes its tests to specs19.txt. It was tested only into a copy of the generator with patches 14 to
-27 applied in order.
-
-#### The tests at a glance
-
-*Into 10.4: the GPLAN area last. SITE-7's row stays, since its title, milestone and legs don't change.*
-
-**GPLAN.** Google AI plans: the person's own Antigravity, run by sidecar (second pass)
-
-| Test | What happens | Pri. | Milestone | Legs |
-|---|---|---|---|---|
-| [GPLAN-1](#gplan-1) | Connect a Google AI plan on the laptop, and run on it from the phone | P0 | second pass, on M12a | stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a test account) |
-| [GPLAN-2](#gplan-2) | Never Google's login, and never a model for another loop | P0 | second pass, on M12a | stack (the fake Antigravity, a recorder at its stdio, its files and the network) |
-| [GPLAN-3](#gplan-3) | Every prompt asks me, wherever I am | P0 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-4](#gplan-4) | The plan's limit stops and asks | P1 | second pass, on M12a | stack (the fake Antigravity with a quota) |
-| [GPLAN-5](#gplan-5) | The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) |
-| [GPLAN-6](#gplan-6) | Only my own devices | P0 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-7](#gplan-7) | A Team's rules, and where the calls leave | P1 | second pass, on M12a | stack (the fake Antigravity, a fake of Google's API that records addresses) |
-| [GPLAN-8](#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
-| [GPLAN-9](#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-10](#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
-
-#### GPLAN. Google AI plans: the person's own Antigravity, run by sidecar (second pass)
-
-<a id="gplan-1"></a>
-
-##### GPLAN-1. Connect a Google AI plan on the laptop, and run on it from the phone
-
-*P0 · second pass, on M12a · stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a
-test account) · from CO-108, CO-54, CO-52, CF-23*
-
-A person reads what connecting risks, signs in to Google in their own Antigravity on their laptop through Google's
-page, and runs tasks on their plan's models from their phone and the laptop, at no charge.
-
-**Who:** dana (laptop with `agy` installed and not signed in, phone), a fake Antigravity CLI that speaks ACP version 1
-as the pinned release does, with a fake Google sign-in page, the test account's plan offering Gemini 4 Neon, Carbon
-and Hydrogen.
-
-1. In Account › Plans Dana taps Connect beside Google AI: `plan:google`'s text shows whole, and she acknowledges it.
-   The sheet lists the laptop, "Not signed in"; she taps Sign in, the fake Google page opens in the laptop's browser,
-   and the sheet then reads "Signed in as" the test account, with its models and each limit's share left.
-2. On the phone the picker lists "Gemini 4 Carbon · your Google AI plan · Antigravity on dana-laptop" with no tag and
-   "on your Google AI plan". Dana says "run on gemini 4 carbon high, add a test for the parser".
-3. The laptop's daemon starts `agy acp`, opens a session in the run's folder with sidecar's MCP server for it, sets
-   the model and the thinking level, and sends the task with its origin line; the phone shows progress, then an edit's
-   prompt, which Dana allows once; the result arrives.
-
-**Holds**
-
-- The run is Antigravity's own session on Gemini 4 Carbon at high, and the record holds the task, its updates, the
-  prompt, the answer and the result, sealed, marked `context_partial`.
-- No compute balance moves, no request reaches the broker, and the spend view lists the run with its tokens and no
-  amount.
-- Nothing leaves the laptop's sidecar for Google: only Antigravity's own process calls Google's hosts.
-
-**Also:** The laptop sleeps: the phone's run waits, naming it, and starts when it wakes. A third run while two run on
-the laptop queues, saying why. Dana disconnects the laptop: its models leave every list, and Antigravity there stays
-signed in.
-
-*Uses* sdk: `Plans` (Connect, List, Disconnect), `HarnessRuns` (Offers, Start, Steer, Stop, Answer), `Models`
-(Catalog), `Disclosures`, `AckDisclosure`; CLI: `ur plan connect google`, `ur plan ls`, `ur plan disconnect`,
-`ur run`; MCP: `harness_models`, `harness_run`, `harness_run_wait`; services: evs, push, api; outside: a fake
-Antigravity CLI speaking ACP, a fake Google sign-in page.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan1`. *Builds on* DESIGN-COMPUTE §46.6 to §46.9 (D-GPLAN-1, D-GPLAN-2,
-D-GPLAN-4, D-GPLAN-5).
-
-<a id="gplan-2"></a>
-
-##### GPLAN-2. Never Google's login, and never a model for another loop
-
-*P0 · second pass, on M12a · stack (the fake Antigravity, a recorder at its stdio, its files and the network) · from
-CO-108, CO-52, CO-54*
-
-Whatever asks for the plan, sidecar gives Antigravity only whole tasks, reads none of its login, and offers the plan
-to no other harness or loop.
-
-**Who:** dana (laptop connected), Codex through the gateway, an agent of hers in the Harness with `harness_run`, a
-recorder of every byte sidecar sends Antigravity and every file it opens.
-
-1. Codex lists the gateway's models: none of the plan's. Dana runs `ur plan gateway google --harness codex on`:
-   refused, naming Google's terms.
-2. Dana's agent calls `harness_run` 30 times in an hour with one-line tasks: the first 20 run, each a whole task in
-   Antigravity's own loop, and the rest wait for §20.7's wake limit.
-3. The recorder reads each `session/prompt`: the task's words and its origin line, nothing else.
-
-**Holds**
-
-- No request carries another loop's context, system prompt or tool definitions, or asks for a bare completion.
-- Sidecar opens no file in Antigravity's settings folder or keyring, and no Google token is in a log, a record, an
-  agent's context, a container or a server.
-- Sidecar's own process never calls Google's hosts.
-
-**Also:** An agent asks Antigravity for "just the next token": it runs as a whole task like any other. The policy sets
-`google`'s `on` to false: every run is refused at the next policy, with the reason, and nothing else changes.
-
-*Uses* sdk: `HarnessRuns` (Start), `Plans` (SetGateway); CLI: `ur plan gateway`, `ur gateway config`; MCP:
-`harness_run`; services: api, evs; outside: the fake Antigravity, a recorder.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan2`. *Builds on* DESIGN-COMPUTE §46.7, §46.9 (D-GPLAN-6, D-GPLAN-13);
-IC-42.
-
-<a id="gplan-3"></a>
-
-##### GPLAN-3. Every prompt asks me, wherever I am
-
-*P0 · second pass, on M12a · stack (the fake Antigravity) · from CO-108, CO-52, CO-40*
-
-Each permission request Antigravity makes in a run comes to the device the run was sent from, and only the person
-answers it, once; nothing answers for them, and "always" is never offered.
-
-**Who:** dana (phone, laptop connected), the fake Antigravity asking to edit a file, run a command and fetch a page;
-the safety classifier on in auto mode; a tagged runner of the network.
-
-1. A run from the phone reaches an edit: the phone shows the card with Allow and Deny; Dana allows it. A command: Dana
-   denies it, and the run goes on as Antigravity takes a denial.
-2. Dana leaves the next prompt unanswered: the run waits, her other devices are notified, and Needs you holds it. She
-   taps Stop: ACP's cancel ends the turn.
-3. Dana picks Accept edits for her next run: its edits go without asking, and its commands still ask.
-
-**Holds**
-
-- No run, agent or classifier answered a prompt, and no "always" choice was shown or sent.
-- Sidecar never started Antigravity in `auto` mode or with permissions skipped, and started it with `--sandbox` unless
-  Dana turned that off for the laptop.
-
-**Also:** A prompt arrives while the phone is offline: it waits until the phone returns. The tagged runner tries to
-answer one: refused.
-
-*Uses* sdk: `HarnessRuns` (Answer, Stop, Start); CLI: `ur run answer`, `ur run stop`; services: push, evs; outside:
-the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan3`. *Builds on* DESIGN-COMPUTE §46.7, §46.9 (D-GPLAN-5, D-GPLAN-7); K-130.
-
-<a id="gplan-4"></a>
-
-##### GPLAN-4. The plan's limit stops and asks
-
-*P1 · second pass, on M12a · stack (the fake Antigravity with a quota) · from CO-108, CO-54*
-
-Plans and the picker show what's left of the plan's five-hour and weekly limits; when Antigravity says the allowance
-is spent, the run's agents on the plan stop, and the person chooses: wait, a local model or a paid one.
-
-**Who:** dana (laptop connected, phone), the fake Antigravity reporting `agy usage --json`'s shares and then a spent
-allowance, a local model, a paid model and credit.
-
-1. Plans shows "Gemini: 20% of this 5-hour window, resets at 14:00" and the week's share. A run spends the rest: the
-   limit card asks Dana on the phone.
-2. Dana picks the local model, and the run goes on there. Later the week's limit: Dana makes Wait her standing answer.
-
-**Holds**
-
-- Nothing runs or is charged until Dana chooses, and no paid model is ever picked for her.
-- Sidecar never turns on Antigravity's AI credits; once Dana turns them on herself, Plans says "AI credits on: Google
-  charges them past your plan's limit".
-
-**Also:** An Antigravity too old to report usage: no shares are shown, and a limit shows only when a run ends on it. A
-run with no one attending stops and tells Dana.
-
-*Uses* sdk: `Plans` (List), `HarnessRuns` (Start), `Models` (Catalog); CLI: `ur plan ls`; services: api, push;
-outside: the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan4`. *Builds on* DESIGN-COMPUTE §46.10 (D-GPLAN-8); K-89, K-90.
-
-<a id="gplan-5"></a>
-
-##### GPLAN-5. The enclave runs it for a phone, and asks again after a restart
-
-*P1 · second pass, on M14 · stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) · from
-CO-108, CO-43, CO-42*
-
-A person with only a phone sets Antigravity up in their agents' enclave, signs in with Google's code from the phone,
-and runs the plan's tasks there; the login stays in a container no agent reaches, and a new incarnation asks them to
-sign in again.
-
-**Who:** sam (phone only), sam's agents' enclave, an agent of sam's in it with `bash`, cleo (another member).
-
-1. In Plans Sam taps Set up for the enclave: its daemon runs Google's install command in the plan's container. Sign in
-   shows Google's address; Sam opens it on the phone, signs in and pastes the code back.
-2. Sam runs a task on Gemini 4 Neon in the enclave. Sam's agent there looks for Antigravity's home, its keyring and
-   its processes.
-3. Sam stops the enclave and starts it again: Plans reads "Sign in again: your enclave restarted".
-
-**Holds**
-
-- The agent finds nothing of Antigravity's home: the plan's container shares only the run's folder.
-- The code crossed only Sam's phone and the enclave's daemon, end to end, and is in no record, log or server; the
-  record says Sam signed in there, and when.
-- No Google login is in EVS, a snapshot or the next incarnation.
-
-**Also:** The enclave is stopped when a run comes: Sam is asked to start it, and nothing starts by itself. Cleo's
-device sends the enclave a run: refused.
-
-*Uses* sdk: `Plans` (Connect, SendCode, List), `Enclaves` (Start), `HarnessRuns` (Start); CLI:
-`ur plan connect google`; services: api, evs, compute; outside: FakeEnclaveProvider, the fake Antigravity, a fake
-Google sign-in page.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan5`. *Builds on* DESIGN-COMPUTE §46.6, §46.12 (D-GPLAN-2, D-GPLAN-9,
-D-GPLAN-10); IC-42.
-
-<a id="gplan-6"></a>
-
-##### GPLAN-6. Only my own devices
-
-*P0 · second pass, on M12a · stack (the fake Antigravity) · from CO-108, CO-52, CO-54*
-
-Only the person's own devices see the plan's models or send it a task; other members, their agents, tagged sidecars
-and the network's indexer enclave are refused on the machine.
-
-**Who:** dana (laptop connected, an agents' enclave), cleo (another member) and her agent, a tagged runner, the
-network's indexer enclave.
-
-1. Cleo's picker lists none of Dana's plan's models. Cleo's agent sends a run naming Dana's laptop; the runner and the
-   indexer enclave try too.
-2. Dana's own enclave sends one.
-
-**Holds**
-
-- Each of the others is refused on the laptop with `not_own_device`, and nothing reaches Antigravity; Dana's enclave's
-  run runs.
-- The plan's offer is in Dana's vault alone; a server sees its ciphertext's writer, padded size and times.
-
-**Also:** Dana leaves the network: the offers are gone from her devices there. Dana's own tainted run asks for kind 24
-before its task goes.
-
-*Uses* sdk: `HarnessRuns` (Offers, Start); CLI: `ur run`; services: evs, push; outside: the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan6`. *Builds on* DESIGN-COMPUTE §46.8, §46.9 (D-GPLAN-4); R-GPLAN-4.
-
-<a id="gplan-7"></a>
-
-##### GPLAN-7. A Team's rules, and where the calls leave
-
-*P1 · second pass, on M12a · stack (the fake Antigravity, a fake of Google's API that records addresses) · from
-CO-108, CO-55, CO-18*
-
-A Team's policy binds the plan as it binds ChatGPT's and Grok's, and the person chooses where its calls leave by
-choosing the machine that runs it.
-
-**Who:** ana (Owner), dana (laptop and enclave connected), the fake Antigravity, a fake of Google's API that records
-the address of each call.
-
-1. Ana turns on TEE only: Dana's plan models are listed refused, with the reason. Ana names providers without
-   `google`: the same. Ana allows `google` again.
-2. Dana sets Leaves from for Google to her enclave, then to a country of URnetwork's: refused, "Antigravity calls
-   Google from the computer it runs on".
-
-**Holds**
-
-- The fake Google API sees the address of the machine that ran each task, and no other.
-- No run moves to another machine to get round a refusal.
-
-**Also:** Ana sets the Team's `compute.egress` to `exits`: the laptop's runs are refused, saying why. Dana picks the
-laptop again: her runs go there.
-
-*Uses* sdk: `Models` (SetSettings), `ModelEgresses`, `Plans` (List); CLI: `ur models set`, `ur acl push`; services:
-api, evs; outside: the fake Antigravity, a fake of Google's API.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan7`. *Builds on* DESIGN-COMPUTE §46.8, §46.11 (D-GPLAN-11).
-
-<a id="gplan-8"></a>
-
-##### GPLAN-8. A program on the Google plan, on a schedule
-
-*P1 · second pass, on M13a · stack (the fake Antigravity) · from CO-108, CO-50, CO-51, CO-54*
-
-A person picks the plan's model for a program and schedules it; the card says nobody is watching; Antigravity's
-prompts still come to the person, and a limit or a signed-out machine stops the run and tells them.
-
-**Who:** dana (laptop connected, phone), a nightly program, the fake Antigravity.
-
-1. Dana picks Gemini 4 Carbon on her plan for the program's agent and schedules it: the card adds "Nobody is watching
-   these runs. Your plan's terms apply, and following them is up to you."
-2. The night's run reaches a command's prompt: it waits, and Dana's phone is notified. She picks Accept edits for the
-   program: the next night's edits go without asking.
-3. Antigravity on the laptop is signed out: the next run stops and tells Dana, naming the laptop.
-
-**Holds**
-
-- The program's standing approvals answer none of Antigravity's prompts.
-- A run that reaches the limit stops and tells Dana, and moves to no paid model.
-
-**Also:** An imported program names the plan's model: it asks at import.
-
-*Uses* sdk: `Programs`, `HarnessRuns` (Start, Answer); CLI: `ur program`; services: evs, push; outside: the fake
-Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan8`. *Builds on* DESIGN-COMPUTE §46.13 (D-GPLAN-7).
-
-<a id="gplan-9"></a>
-
-##### GPLAN-9. What connecting risks, read first
-
-*P1 · second pass, on M12a · stack (the fake Antigravity) · from CO-108, CO-31, CO-33, CO-34*
-
-Before anything starts Antigravity for the plan, the person reads `plan:google`'s text whole: that Google reads the
-tasks and may train on them unless telemetry is off, that a suspension stops Antigravity alone, and that sidecar never
-holds the login.
-
-**Who:** dana (laptop, phone), an MCP caller, a policy that raises the text's version.
-
-1. Dana taps Connect: the text shows whole before the machines; she taps Not now, and no Antigravity starts.
-2. She reads it again and acknowledges it on the phone. An MCP caller asks for a run before then:
-   `disclosure_required`, naming `plan:google`.
-3. A new policy raises the text's version, a fact changed: Dana is asked again at her next run, the old acknowledgment
-   holding through the grace.
-
-**Holds**
-
-- The text's lines are the signed policy's, and the summary line shows on each of the plan's models' badges and in
-  Plans.
-- No agent, run or MCP call acknowledges it.
-
-**Also:** The text in another locale. A Workspace account signs in: the sheet says its data terms are its
-administrator's.
-
-*Uses* sdk: `Disclosures`, `AckDisclosure`, `Plans` (Connect); CLI: `ur disclosures ack`, `ur plan connect google`;
-MCP: `harness_run`; services: api, evs; outside: the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan9`. *Builds on* DESIGN-COMPUTE §46.6, §46.14; §2.8.
-
-<a id="gplan-10"></a>
-
-##### GPLAN-10. Antigravity changes: each release checked, the least version, and the read-only fallback
-
-*P1 · second pass, on M12a · stack (recorded releases of the fake Antigravity) · from CO-108, CO-52*
-
-Each pinned Antigravity release passes §18's conformance run before it is used; a release that fails ACP runs
-read-only through headless mode, and one below the policy's least version is refused with "Update Antigravity".
-
-**Who:** dana (laptop connected), three recorded releases of the fake Antigravity: one that passes, one whose
-permission requests changed shape, one below the least version.
-
-1. The conformance run passes the first: runs go over ACP. The second fails its permission step: ACP is turned off for
-   it, and a run goes through headless mode in `plan` mode, its card saying it reads and plans and changes nothing.
-2. Dana's laptop has the third: Plans reads "Antigravity 1.5.2 is too old" with Google's update command; a run is
-   refused with "Update Antigravity".
-
-**Holds**
-
-- Sidecar never updates or patches Antigravity.
-- A run in headless mode changes no file and runs no command that needs an OK.
-
-**Also:** The policy raises the least version: the laptop's offer greys with the reason until Dana updates.
-
-*Uses* sdk: `Plans` (List), `HarnessRuns` (Start); CLI: `ur plan ls`, `ur run`; services: api; outside: recorded
-releases of the fake Antigravity.
-
-*In* `user_gplan_test.go`, `TestE2eUserGplan10`. *Builds on* DESIGN-COMPUTE §46.7, §46.15 (D-GPLAN-3, D-GPLAN-5,
-D-GPLAN-13); §18's plans row.
-
-#### SITE-7, changed at the fold
-
-*Into 10.10 at the fold, in full: its "Works with" names Antigravity with no mark, a Google AI plan working through
-the person's own Antigravity once §46 ships, and its sources gain CO-108.*
-
-In [SITE-7](INTEGRATION.md#site-7), "The CLI page says what you get, its number projected until measured", the test
-now reads in full:
-
-**SITE-7. The CLI page says what you get, its number projected until measured**
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
-UI-47, CO-77, CO-89, CO-108*
-
-A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
-bench measures it, then follows a box to the docs.
-
-**Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
-results (none, then one).
-
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
-   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
-   point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
-   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
-   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
-   local worker marked "local and free". "Fewer deviations" carries no number.
-2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
-   shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
-   rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
-
-**Holds**
-
-- Every number on the page comes from the release's projections or the bench's results, a projected one labeled so
-  beside it and none "up to"; "Fewer deviations" carries none. The TEE point says private inference in verified
-  hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
-- Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
-  install guide.
-- "Works with" has three groups: models (OpenAI, Grok, Antigravity, and Claude marked "API plans only"), enclaves
-  (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
-
-**Also:** The page in each of the 30 locales.
-
-*Uses* CLI: `ur setup`; services: api; outside: a headless browser.
-
-*In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE §40.16,
-Q-PICK-4.
-
-#### The map
-
-*Into 10.5: CO-108's row is new, and the GPLAN tests and SITE-7 join the others. Rows read as they will once entries 1
-to 17 and this one are folded in.*
-
-**DESIGN-COMPUTE §3, the flows.**
-
-| Case | What it is | Tests |
-|---|---|---|
-| CF-23 | Run on a harness model | [BOT-6](INTEGRATION.md#bot-6), [GPLAN-1](#gplan-1) |
-
-**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
-
-| Case | What it is | Tests |
-|---|---|---|
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7) |
-| CO-31 | An honest disclaimer before the first search | [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [GPLAN-9](#gplan-9) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9) |
-| CO-34 | The first call to a model without a TEE asks | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6), [GPLAN-9](#gplan-9) |
-| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8), [GPLAN-3](#gplan-3) |
-| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](INTEGRATION.md#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5), [GPLAN-5](#gplan-5) |
-| CO-43 | The enclave is a full device of its person | [ENC-3](INTEGRATION.md#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20), [GPLAN-5](#gplan-5) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](INTEGRATION.md#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14), [GPLAN-8](#gplan-8) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8) |
-| CO-52 | Run on an attached harness's model | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10) |
-| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [GATE-4](INTEGRATION.md#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8) |
-| CO-55 | Choose where your model calls leave | [MODEL-9](INTEGRATION.md#model-9), [PAR-9](#par-9), [PICK-12](#pick-12), [GPLAN-7](#gplan-7) |
-| CO-108 | Connect a Google AI Ultra plan the way ChatGPT and Grok plans connect | [SITE-7](INTEGRATION.md#site-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-
-#### Coverage by surface
-
-*Into 10.6: the rows the GPLAN tests add or change, T61 among them. Each table sorts by count, so a changed row may
-move.*
-
-**The sdk's accessors.** ur.io's page Worker uses the same accessors.
-
-| Accessor | Tests | Which |
-|---|---|---|
-| `Models` | 67 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7) |
-| `Programs` | 56 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8) |
-| `Disclosures` | 17 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9) |
-| `AckDisclosure` | 16 | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-6](INTEGRATION.md#bot-6), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-2](INTEGRATION.md#safe-2), [HELP-1](INTEGRATION.md#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9) |
-| `Plans` | 16 | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [GATE-4](INTEGRATION.md#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-| `HarnessRuns` | 14 | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [GPLAN-10](#gplan-10) |
-| `Enclaves` | 10 | [TEAM-3](INTEGRATION.md#team-3), [TEAM-9](INTEGRATION.md#team-9), [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-6](INTEGRATION.md#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5) |
-| `ModelEgresses` | 3 | [MODEL-9](INTEGRATION.md#model-9), [PAR-9](#par-9), [GPLAN-7](#gplan-7) |
-
-**The MCP tools.**
-
-| Tool | Tests | Which |
-|---|---|---|
-| `harness_models` | 2 | [BOT-6](INTEGRATION.md#bot-6), [GPLAN-1](#gplan-1) |
-| `harness_run` | 5 | [BOT-6](INTEGRATION.md#bot-6), [SAFE-2](INTEGRATION.md#safe-2), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-9](#gplan-9) |
-| `harness_run_wait` | 2 | [BOT-6](INTEGRATION.md#bot-6), [GPLAN-1](#gplan-1) |
-
-**The CLI commands.**
-
-| Command | Tests | Which |
-|---|---|---|
-| `ur acl` | 4 | [HOME-10](INTEGRATION.md#home-10), [TEAM-4](INTEGRATION.md#team-4), [MODEL-5](INTEGRATION.md#model-5), [GPLAN-7](#gplan-7) |
-| `ur disclosures` | 7 | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [GPLAN-9](#gplan-9) |
-| `ur gateway` | 9 | [MODEL-6](INTEGRATION.md#model-6), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2) |
-| `ur models` | 46 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7) |
-| `ur plan` | 9 | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [GATE-4](INTEGRATION.md#gate-4), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-| `ur program` | 32 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8) |
-| `ur run` | 6 | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [GPLAN-1](#gplan-1), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10) |
-
-**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
-
-| Service or component | Tests |
-|---|---|
-| api | 379 |
-| evs | 290 |
-| compute | 164 |
-| push | 48 |
-
-**The outside parties and fixtures.**
-
-| Party or fake | Tests |
-|---|---|
-| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5) |
-| a fake Antigravity CLI speaking ACP | [GPLAN-1](#gplan-1) |
-| a fake Google sign-in page | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5) |
-| a fake of Google's API | [GPLAN-7](#gplan-7) |
-| a recorder | [GPLAN-2](#gplan-2) |
-| recorded releases of the fake Antigravity | [GPLAN-10](#gplan-10) |
-| the fake Antigravity | [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9) |
-
-**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
-itself (10.1).
-
-| Group | Screen | Tests |
-|---|---|---|
-| Bot | T4 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [BOT-6](INTEGRATION.md#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [GPLAN-1](#gplan-1), [GPLAN-7](#gplan-7) |
-| Bot | T18 | [PROG-2](INTEGRATION.md#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [GPLAN-8](#gplan-8) |
-| Bot | T19 | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [GPLAN-1](#gplan-1) |
-| Bot | T21 | [BOT-6](INTEGRATION.md#bot-6), [IMP-7](#imp-7), [GPLAN-3](#gplan-3) |
-| Bot | T23 | [MODEL-7](INTEGRATION.md#model-7), [GPLAN-4](#gplan-4) |
-| Bot | T24 | [MODEL-9](INTEGRATION.md#model-9), [GPLAN-7](#gplan-7) |
-| Bot | T61 | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5), [GPLAN-9](#gplan-9) |
-| Account | A6 | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [GATE-4](INTEGRATION.md#gate-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-10](#gplan-10) |
-
-#### Order, cadence and gates
-
-*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
-
-**Priorities.**
-
-| | What it means | Tests |
-|---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 169 |
-| P1 | every other use case, at its milestone | 239 |
-
-**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
-features a test needs, P0 before P1 before P2:
-
-| Wave | What must be in | Tests |
-|---|---|---|
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §46 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-
-All 708 `stack` leg-runs take at most 93 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 62 shards a night and 70 a week at the bounds,
-and fewer once the first runs measure real times.
-
-**Gates.**
-
-- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 159 tests have passed three times in a row on `stack`, and once on each live leg that
-  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12 and GPLAN-1 to GPLAN-10 gate the second pass alone, by the same
-  rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the
-  part it builds on, and wave 8 orders them.
-- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
-  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
-  provider's models.
-- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
-  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
-- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
-  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
-  release until its leg passes, and doesn't hold it (10.9, decision 7).
-- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
-  the tips, as section 7 says.
-
-#### The owner's decisions
-
-*Into 10.9: decision 1.*
-
-*The owner decided Q-GPLAN-1, the route, as recommended: the person's own Antigravity, run by sidecar (CO-109). So
-GPLAN-1 to GPLAN-10 test that route. The other questions of §46, Q-GPLAN-2 to Q-GPLAN-17, are peer review's, and each
-test follows its recommended answer.*
-
-The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
-the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
-also dropped CTEST-M13-07's Playwright suite.
-
-| # | Question | Answer | What it sets |
-|---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10, added on 2026-12-10, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
-
-#### Section 10's opening
-
-*Into section 10's opening: the counts and the dated paragraph.*
-
-This section plans **423 tests** in 38 areas: 169 P0, 239 P1 and 15 P2. It assumes the first version is all of
-DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
-person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
-
-Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
-SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
-hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
-BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
-CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
-(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
-making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
-on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
-(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
-mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
-a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
-critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
-Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
-too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
-and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
-SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
-sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
-getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
-SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
-joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
-OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
-CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
-since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
-GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
-UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
-Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
-second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
-model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
-answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
-gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
-its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
-bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
-first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
-test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
-with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
-PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
-reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
-Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
-Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
-to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
-joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
-whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
-the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
-hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
-updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
-addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
-uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them. Ten
-joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
-GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
-Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+Folded on 2026-12-16 (QD-1838) in commit 17a51bc4e: DESIGN-COMPUTE.md §46, "Google AI plans: the person's own Antigravity, run by sidecar", after §45, with the entry's edits across the front matter (item 16 of the additions; CO-108 and CO-109 among the owner statements, GPLAN among the codes, IC-1 to IC-42, entry 18 among the sections added, §46 in the contents), §2.3, §2.4 (IC-42), §2.7, §2.8, §6.3, §7.12, §7.13, §8.12 (Q-GW-4), §15.1, §15.3, §15.4, §16.4, §18, §19.1, §19.4, §30.1, §30.3, §30.4, §30.10, §40.7, §43.10 and Appendices A (D-GPLAN-1 to D-GPLAN-14), B (Q-GPLAN-1 to Q-GPLAN-17, Q-GPLAN-1 decided by the owner in CO-109), C, D, F (CO-108, CO-109), G (Q-GPLAN-1 settled), G.1, H (three positions) and I, and K-37, K-87, K-89 and K-90 changed and K-130 and K-131 new in Appendix K; DESIGN-UI.md's 11 edits (T4, T19, T21, T23, T24, A6, the CLI page's "Works with" and the follow-on changes, T61 new) with its "to mock" list as Next item 23; and [GPLAN-1 to GPLAN-10](INTEGRATION.md#gplan-1) in INTEGRATION.md section 10, gating the second pass in wave 8 after UPD-12, with SITE-7 changed and CO-108 and CO-109 rows in the map. It is built in the second pass, on M11, M12a, M13a and M14 (§46.20). The GPLAN anchors here keep earlier links working. <a id="gplan-1"></a><a id="gplan-2"></a><a id="gplan-3"></a><a id="gplan-4"></a><a id="gplan-5"></a><a id="gplan-6"></a><a id="gplan-7"></a><a id="gplan-8"></a><a id="gplan-9"></a><a id="gplan-10"></a>
 
 ## 19. Block Wizard: clean up Burner's inbox, one sender at a time (CO-110)
 
-### The owner's words
-
-On 2026-12-10 the owner asked for a cleanup flow in Burner:
-
-> CO-110: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md" (2026-12-10)
-
-The owner re-sent the request the same day, adding its name at the end:
-
-> CO-110, re-sent: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md call it "Block Wizard"" (2026-12-10)
-
-> UI-53: CO-110's first sentence and its name, for the apps: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender?" and "call it "Block Wizard"" (2026-12-10)
-
-The owner answered the entry's one owner question the same day:
-
-> CO-111: Answered entry 19's owner question (2026-12-10): Q-BW-1, asked "Block Wizard: you asked that blocked senders bounce, and lists, companies and spam will. But when someone blocks a person (an ex, a harasser), the bounce tells that person they're blocked and invites a new address. No large mail provider bounces a person's own block: Gmail, Outlook, Yahoo, Apple Mail, Fastmail, Proton and Tuta all keep it quiet. What should blocking a person do?": "Bounce everyone". The option read: "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered." The options not chosen were "Quiet for people (Recommended)", which read "Their mail goes straight to Trash, labelled Blocked and unread, with no notification, and they can't tell. Lists, companies and spam still bounce, as you asked. Trash keeps the messages in case they're needed.", and "Bounce, with a quiet choice", which read "Bounce by default, and the Block sheet adds "Block quietly" for the person to choose."
-
-Drafted 2026-12-10 and decided the same day. CO-110 asks that blocked senders bounce. Asked whether a person's block should be quiet instead, as large mail providers keep it, the owner answered "Bounce everyone" (CO-111, Q-BW-1): every block, a person's included, is refused in the SMTP session with the same neutral text, and the sender's own server tells them it wasn't delivered. The entry, its tests and its notes were written to that answer. The other seventeen questions are the designer's, each answered with a recommendation, which peer review may reopen.
-
-### Summary
-
-Block Wizard is a cleanup flow in Burner. The person opens it from Mail tools or Spam, and it shows the senders of their list mail and spam one card at a time, about a dozen to a batch, the ones that send the most and get read the least first. Each card shows who the sender is and whether that's verified, what kind of mail it is, how much comes and how little of it gets read, its latest subjects, and two plain reasons it's there. The person taps Keep, Unsubscribe and block, Block, or Later. Nothing happens until the batch ends: until then any card can be changed, and the summary says what will happen. Contacts, people the person writes to, sign-in codes, receipts and bills never show up at all.
-
-A block is enforced where the mail arrives, on the person's own receiver: their computer, their indexer or their Team's mail indexers. The receiver refuses the sender's mail inside the SMTP session with `550 5.7.1 Delivery not authorized, message refused`, so the mail is never received, and the sender's own server tells the sender it wasn't delivered. Nothing is accepted and then bounced. A block is never so broad that it refuses other people's mail: it names one address, one mailing list, or one organization's domain, and never a domain like gmail.com.
-
-Unsubscribing happens in the background after the batch ends, and only where it is safe. It needs a mailing list that has mailed the person before and that proves its unsubscribe header with a signature from its own domain. It uses the list's one-click web request, sent through a URnetwork exit so the list never sees the person's address, or else a plain automatic reply from the address the list mails. Spam is only blocked, never unsubscribed, since that would confirm the address to a spammer. Each card says which it will do.
-
-Each decision teaches the spam detector, on the person's own devices only. It learns per sender, never from its own guesses, and never across people. Wrong blocks and misses are counted separately.
-
-No URnetwork server learns a sender, a decision or the list. The readable list stays end-to-end encrypted on the person's devices. The receivers hold only keyed tags they can match against incoming mail, and other members can't read them.
-
-A refusal has a cost the person should know: a list that gets bounces drops the address, so unblocking it later may need a new subscription. And a bounce tells the sender their mail wasn't delivered. That holds for every block, a person's included, as the owner decided (CO-111), so the sheet that blocks someone from one of their messages says it first: "Their mail will be refused, and they'll be told it wasn't delivered."
-
-### When it lands
-
-In the second pass, after entry 18. It builds on M7's receivers, M8's burners and apps, and M9's sending, which carries the unsubscribe replies. Its tests, BW-1 to BW-16, gate the second pass, in wave 8 after entry 18's GPLAN tests.
-
-### To become DESIGN.md §15.9.2
-
-Folded in, this is `#### 15.9.2 Block Wizard: clean up Burner's inbox, one sender at a time`, after §15.9.1 and before §15.10. Its requirements, alternatives, decisions, questions and risks join §15.2, §15.11, §15.12, §15.13 and §15.16 under the code BW, beside MAIL and MAILDNS, and its phasing §15.17, as the items below place them.
-
-**Scope (CO-110; D-BW-1).** The owner, 2026-12-10: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced", and its name, "Block Wizard". This subsection designs that flow in the apps (DESIGN-UI.md's B23 to B26), the block list it makes and the receivers' refusals of mail from it, the unsubscribes it sends, and what the spam detector learns. It covers one member's own mailbox: the cards come from the person's inboxes, as UI-12's mail tools do, and a block refuses the sender at every address of the mailbox, categories included. It also gives UI-12's one-tap unsubscribe (DESIGN-UI.md's B19) its rules, which are this subsection's. It doesn't design a group inbox's blocks (Q-BW-17), refusals at mxedge, which sees only SNI (15.4), learning across people (D-BW-10), or a wizard in the terminal (Q-BW-16).
-
-**The research (2026-12-10).** Every RFC was read in its rfc-editor.org text, M3AAWG's practices in their PDFs, the mailbox providers' rules on their own help pages and the papers in their PDFs, the same day, and every claim below was checked against the downloaded source; what couldn't be checked was left out. The notes are in `research_notes/Block Wizard/`.
-- **Refuse in the session; never accept and then bounce.** RFC 5321 §7.9: "It is a well-established principle that an SMTP server may refuse to accept mail for any operational or technical reason that makes sense to the site providing the server", and "When mail is rejected for these or other policy reasons, a 550 code SHOULD be used in response to EHLO (or HELO), MAIL, or RCPT as appropriate." Once it has accepted, a receiver owes the bounce itself: "If there is a delivery failure after acceptance of a message, the receiver-SMTP MUST formulate and mail a notification message" (§6.1). Sent to a forged sender, that is backscatter: "Generating non-delivery notifications to forged identities that have failed the authorization check often constitutes backscatter" (RFC 7208 §2.5). Sieve's reject agrees: "rejecting messages before delivery is better than accepting and bouncing them" (RFC 5429 §4).
-- **The code.** RFC 3463 §3.8's X.7.1, "Delivery not authorized, message refused": "The sender is not authorized to send to the destination. This can be the result of per-host or per-recipient filtering." RFC 5429 §2.5: "Enhanced Error code 5.7.1 or a more generic 5.7.0 are RECOMMENDED." The text says nothing more: "revealing the reason for the rejection might give an attacker enough information to bypass those efforts on a later attempt" (RFC 9989 §7.2), and status codes that reveal local policy are "useful information to actors attempting to deliver undesired mail" (RFC 7372 §5). Owner decision 533's role mail already ends with a `550 5.7.1` at the end of DATA.
-- **One reply after DATA.** In SMTP "the final "." of the DATA command may return only one reply code, to indicate the status of the entire transaction" (RFC 2033 §3), and where only some recipients refuse, "the server MUST accept the message and generate DSNs for all recipients that are refusing it" (RFC 5429 §2.1.2), which is the bounce after acceptance above. So a refusal on the header must hold one mailbox's recipients alone. X.5.3 does that: "This error should normally result in the segmentation of the message into two, the remainder of the recipients to be delivered on a subsequent delivery attempt" (RFC 3463 §3.6; RFC 5321 §4.5.3.1.10), as §15.5 already uses it past eight repos.
-- **Who gets the bounce.** The sending server writes it to the envelope sender. For list mail that is the list: its bounces go "to a list administrator, not to the message originator" (RFC 5321 §3.9.2), and lists unsubscribe addresses that bounce: "it looks to the list manager as though the recipient's email address is no longer working, so the address is automatically unsubscribed" (RFC 9989 §7.4). Bulk senders do the same: "it is considered a best practice to remove an address from the list if it bounces consecutively at least two times over two weeks or more" (M3AAWG Sender Best Common Practices, version 4.0, November 2026, §2.2). Refusing works on lists; it also means a list the person later unblocks may have dropped them.
-- **What providers do with a person's block.** None of the large ones bounces it. Gmail: "After you block the sender, all future emails from them go to Spam." Outlook: it "automatically moves messages from that sender to the Junk Email folder." Apple Mail can "Automatically move messages from blocked senders to the Trash mailbox". Fastmail: "Mail sent from blocked senders and domains will automatically be moved to your Trash folder"; it removed its bounce action in 2009 ("it now causes many more problems than it solves") and made "All reject rules now silent discards" in 2012, because of backscatter. Proton: "senders are never notified that they are blocked", and on stalkers, "When you block a sender, they won't be informed that they've been blocked." Tuta's discard is silent, and Yahoo blocks "anonymously". Only an administrator's block in Google Workspace refuses: "Blocked senders get this notice when their message is rejected." RFC 5321 §6.2 calls dropping mail silently "extremely dangerous", since it "violates a long tradition and community expectations that mail is either delivered or returned." The owner, asked with that practice in view, chose the bounce for every block, a person's included (CO-111).
-- **Unsubscribing.** RFC 8058's one-click: "The mail receiver MUST NOT perform a POST on the HTTPS URI without user consent" (§3.2); "The POST request MUST NOT include cookies, HTTP authorization, or any other context information" (§3.1); "The mail sender MUST NOT return an HTTPS redirect" (§3.1); "The POST content SHOULD be sent as 'multipart/form-data'" (§3.2); and "The List-Unsubscribe and List-Unsubscribe-Post headers MUST be covered by the signature and included in the "h=" tag of a valid DKIM-Signature header field" (§4). An unsubscribe "provides a strong hint to the mailer that the address to which the message was sent was valid" (§6). RFC 2369 §3: "There MUST be no more than one of each field present in any given message." Spam rarely carries the header and fakes it cheaply: in the mail of a challenge-response anti-spam service with 10,025 active users, 0.6% of spam messages had it against 43% of legitimate ones, and "spoofing the Unsubscribe header is extremely easy" (Isacenkova and Balzarotti, ASIA CCS 2014). An automatic reply goes neither to From nor to Reply-To (RFC 3834 §4), and from a `mailto:` URI only Subject and Body are "believed to be both safe and useful in the general case" (RFC 6068 §4).
-- **Keys.** A List-Id "SHOULD NOT be used as an indication of the authenticity of the message" (RFC 2919 §8), and "a message can bear a valid signature from any domain, even one used by a bad actor" (RFC 9989 §4.4.1), so a DKIM domain names the sender only when it aligns with From, whose field "MUST be signed" (RFC 6376 §5.4). Display names are out of DMARC's scope (RFC 9989 §11.4).
-- **Learning.** Gmail's Priority Inbox adds a per-user model to a global one and gives "a manual correction by a user" more weight; personal models cut its error on user-marked mail from 45% to 38%, and personal thresholds to 31% (Aberdeen, Pacovsky and Slater, 2010). A model's guesses are not labels: fed back "as if it were the gold standard", a filter missed 8.11% of spam against 1.51% with true feedback (Cormack and Lynam, ACM TOIS 2007), and "A model may directly influence the selection of its own future training data" (Sculley et al., NIPS 2015). The two errors cost differently, so "Ham and spam misclassification proportions should be reported separately" (Cormack and Lynam). People "are not necessarily willing to be simple oracles", and, asked to choose, "preferred the teacher-triggered queries, mentioning that they liked having full control over the learner's queries" (Amershi, Cakmak, Knox and Kulesza, AI Magazine 2014). Correcting a text classifier, people's most frequent barrier was "selecting the right words or messages to modify to fix the assistant", 40% of all barriers (Kulesza et al., ACM TiiS 2011), so the wizard asks about senders, never words.
-
-**What the person sees (UI-53; D-BW-1).** Block Wizard opens from Mail tools (DESIGN-UI.md's B18) and from Spam (B20), and only when the person opens it: no notification, badge or prompt asks them to. B18 shows how many senders it would show. A batch holds up to 12 senders, the ones with the most mail and the least read first (below), and the progress bar counts the batch's cards, "3 of 12". Each card (B23) shows:
-- the sender's name and address, or the list's name and its List-Id, with Verified when the newest message's DKIM signature aligns with its From (15.5's sealed evidence);
-- its kind, List, Spam or Other;
-- how much it sends and how much gets read, "38 emails in 60 days · you opened 2";
-- the subjects of its three newest messages, decrypted on the device;
-- two plain reasons from a fixed set, such as "You haven't opened one since August", "In Spam 12 times", "Fails sender checks" or "A mailing list";
-- what Unsubscribe and block will do, "Unsubscribes, then blocks", or on a card that can't unsubscribe, "Blocks only", with the reason a tap away.
-
-Its actions are Keep, Unsubscribe and block (or Block, where no unsubscribe is offered), and Later; Back returns to the last card. Swiping is only a shortcut, right for Keep and left for the main button, Unsubscribe and block or Block; each button is one action, and a key or tap does one thing. Later passes the sender over for this batch; it comes back in a later one, never decided for the person. The batch ends at the summary (B24): "7 blocked, 3 kept, 2 later", "Unsubscribing from 5 in the background", and "Blocked senders' mail will be refused, and they'll be told it wasn't delivered", with Done. Until Done, any card can be changed, and nothing is blocked or sent. If the person leaves first, the batch's choices wait in the mailbox as `bw/` records marked open, which nothing acts on, and the next opening on any of their devices starts with them, "Finish your last cleanup" (K-132). The decision history (B25) lists every decision, newest first, with each unsubscribe's state, and Unblock or Change.
-
-**Which senders (D-BW-1, D-BW-12).** The device builds a batch from its own index (15.7): the person's inboxes' mail of the last 60 days, the Inbox and Spam folders, never categories (Q-BW-15) or group inboxes (Q-BW-17). A sender is a candidate when its mail is list mail (a List-Id or List-Unsubscribe header) or the spam detector scores it as spam, it holds at least 3 messages in the window, and no decision covers it. Each candidate's score is its messages × (1 − the share the person opened), from `f/`'s seen flags and never from tracking pixels; ties go to the newest. Senders are grouped by their key (below). Never on a card, protected:
-- an address the person has written to or replied to, from their sent copies (`f/`'s label `sent`);
-- a contact, where the app may read the device's contacts;
-- the network's own members;
-- any sender with mail that holds a one-time code (`IndexEntry.one_time_code`), or that the detector reads as a receipt, an order, a bill, a statement, a delivery or a security alert, in the 60 days.
-
-**A sender's key (D-BW-3).** A block names one of three keys, and only these:
-- **A list:** its List-Id, the identifier between the angle brackets, lowercased. A list's mail is grouped and blocked by it whatever address its From shows.
-- **An address:** the header From's address, its domain lowercased in its A-label form, its local part lowercased, as nearly every mail system treats it; nothing is stripped from it, since a `+` tag means something only to its own host.
-- **A domain and its subdomains:** offered only for spam, never for List or Other cards, when the sender used three or more addresses at one domain in the window, that domain is the organizational domain of DMARC-passing mail, no protected sender used it, and it is neither a public suffix nor a public mailbox domain on the list the app ships (gmail.com, outlook.com, icloud.com, yahoo.com, proton.me and the like, updated with each release).
-
-Never a key: a display name, a DKIM `d=` that doesn't align with From, an envelope sender, whose bulk addresses differ per message and whose bounce domains are shared by unrelated senders, a domain of the person's own network, or a whole public mailbox domain.
-
-**Refusing at the receiver (CO-110; D-BW-2, D-BW-4).** The receiver that serves the mailbox matches each block inside the SMTP session (15.5) and never after it. It is the person's own device listening on `smtp/25/mx`, their network's mail indexers, a Team's `tag:mail` indexers, the network's indexer enclave or, on Community, the network's receiver (15.4):
-1. At RCPT, once the recipient maps to a mailbox whose block set the receiver holds, it computes the tags of the envelope sender's address and of its domain and each parent domain down to two labels. A tag in the set answers `550 5.7.1 Delivery not authorized, message refused` to that RCPT alone, and the other recipients go on. A null reverse-path, a DSN's or an automatic reply's, is never refused: refusing it bounces nothing (RFC 3461 §5.2) and could lose a notice about the person's own mail.
-2. At the message's last byte, before its evidence is sealed, it computes the tags of the header From's address and domains and of the List-Id. A match ends the deposit's reader with an error, as an aborted DATA does, so nothing commits, and answers the message's end, the final dot or the last `BDAT` chunk, with `550 5.7.1 Delivery not authorized, message refused`. A message with several From addresses matches if any does.
-3. A transaction carries one mailbox's recipients whenever a mailbox in it holds a block set: a recipient of another mailbox gets `452 4.5.3`, so its sender sends it in a later transaction, where only that mailbox's blocks apply (RFC 3463 §3.6). Several addresses of one mailbox, its main address and a burner, share one block set and need no split. A group inbox counts as a mailbox of its own (D-BW-4).
-4. `250` comes only after these checks, as 15.5's deposit already waits for evs, and accepted mail is never bounced.
-
-The reply's text is the same for every block, RFC 3463's own words, and names neither the person nor the reason (Q-BW-6). The sending server writes the bounce to its own sender, as for any refusal; a relay or forwarder in between may turn the refusal into a DSN of its own, which is that server's, and the receiver never originates one. A receiver keeps the block sets of the mailboxes it serves in memory, loaded at each change, so a check is a few HMACs and lookups, and never waits on storage.
-
-**Where the block list lives (D-BW-5).** In three pieces, none of which a URnetwork server can read:
-- **The decisions,** `bw/<h>/<name>` in the mailbox (15.7): one `MailBlockDecision` per sender key, holding the card as the person saw it, the decision, open until its batch's Done, its time and device, the unsubscribe's method, target and state, and an unblock's time. Its versions are the history. Only the owner's consented devices read and write it, as every mailbox file; a Team's mail indexers, which only deposit, never read it.
-- **The block key,** `vault/<h>/<block-key>`: `MailBlockKey{key}`, 32 random bytes, a vault file only the owner's consented devices read, created only if absent by the first device that blocks.
-- **The block set, for the receivers:** one `secret` repo owner-bound to the member (§8.5), holding one versionless file, `block.json`: `MailBlockSet{mailbox, key, tags, active, version}`. `key` is the block key. Each tag is `Trunc128(HMAC-SHA-256(key, kind || 0x00 || value))` for a block's kind (`list`, `address` or `domain`) and normalized value; the tags are sorted and padded with random ones to the next power of two, at least 64. `active` says whether any tag is real. The file is sealed again inside to the ReaderKeys of the devices that receive the mailbox's mail, as DESIGN-COMPUTE.md's secrets are sealed to the devices that use them, so an `audit` reader its block admits opens none. The member's consented devices share the repo by `EvsShare` with each receiver that isn't theirs: a Team's `tag:mail` indexers, which only deposit into mailboxes and are given this one secret, the network's indexer enclave, and on Community the network's receiver when it isn't theirs. They follow the receivers §15.4 lists for the mailbox (`GetReceiverCoverage`), adding a share as one starts and removing it as one leaves. A receiver takes, for each mailbox it serves, the one `secret` repo of its member that holds `block.json`.
-
-When a receiver that held the key stops serving the mailbox, revoked, retired or moved, the next of the member's devices to run draws a new block key and writes the block set again from `bw/` under it, so a departed receiver's copy matches nothing current. A mailbox holds at most 5,000 blocks, which pad to 8,192 tags, 128 KiB; past it, the card says so and names the oldest blocks, and nothing is dropped silently.
-
-**Taking effect (D-BW-16).** At Done the device marks the batch's `bw/` records done, then writes the new block set, one push each. Receivers learn of the change by evs's head-change push (`EVS_HEAD_CHANGED`) and load the set, in seconds while online; one that is offline loads it when it returns (K-135). Unsubscribes go from the first of the person's devices that runs with the network up: the deciding device at once, or another. A device claims a pending request by writing its claim in the record, which lapses after 10 minutes, so a phone sent to the background mid-request leaves it to the next. A one-click request sent twice does no harm, and a mail one goes through §15.10's outbox under an `effect_key` derived from the decision, created only if absent, so it is queued once.
-
-**Mail accepted before a receiver holds the block (D-BW-6).** A message accepted under an older set, or by a receiver that couldn't read the newest (K-135), is never bounced after the fact. Readers match it against `bw/` at ingest and file it in Trash, labelled Blocked, unread and with no notification, where Trash's own rules keep or empty it. The person never sees it in an inbox.
-
-**Unsubscribing in the background (CO-110; D-BW-7 to D-BW-9).** Unsubscribe and block sends one unsubscribe, after Done, only where every gate holds; anywhere else the card offers Block alone and says why:
-1. the decision is the person's own, made on their device, which is RFC 8058 §3.2's consent, and the card's words with Done are RFC 2369 §5's chance to confirm;
-2. the sender is list mail, with a List-Id or a List-Unsubscribe, that has mailed the person at least three times in the window;
-3. the spam detector doesn't call it spam, and its newest message passed DMARC: spam gets Block only (Q-BW-11);
-4. that message carries exactly one List-Unsubscribe and, for one-click, exactly one List-Unsubscribe-Post holding `List-Unsubscribe=One-Click` (RFC 2369 §3);
-5. a DKIM signature on it passed at reception, by 15.5's sealed evidence, with its `d=` aligned with From (RFC 9989's relaxed alignment), and its `h=`, read from the stored message's signature with that `d=` and `s=`, lists List-Unsubscribe and, for one-click, List-Unsubscribe-Post (RFC 8058 §4); two signatures with the same `d=` and `s=` fail the gate;
-6. it was addressed to one of the person's own addresses.
-
-Then the method (Q-BW-9, Q-BW-10):
-- **One-click (D-BW-8).** Where the header holds exactly one `https` URI and the Post header: one `POST` to that URI, its body `multipart/form-data` with the one field `List-Unsubscribe`, `One-Click` (RFC 8058 §3.2). It leaves through the device's connect client to URnetwork's network, as DESIGN-COMPUTE.md §22.4's fetch does, so the list sees an exit's address and never the person's: the name resolved through the same egress, the answer a public unicast address, the connection pinned to it, and TLS with the certificate checked. It carries no cookie, `Authorization`, `Referer` or `Origin`, and `User-Agent: ur-unsubscribe/<version>`; it follows no redirect, a 3xx being a failure (RFC 8058 §3.1); it reads at most 64 KiB of the answer, within 20 seconds. A 2xx is done; a 4xx other than 408 and 429 has failed; anything else is retried after 1 minute, 10 minutes and 1 hour, then every 6 hours, each time through another exit, for 48 hours (Q-BW-12; K-134).
-- **Mail, the automatic reply (D-BW-9).** Otherwise, where the header holds a `mailto:` URI: a plain-text message from the exact address the list mails, one of the person's inbox addresses, which send, through §15.10's steps as any message the person sends, to the URI's one address and no other, never to From or Reply-To (RFC 3834 §4). Its subject and body are the URI's `subject` and `body`, else "unsubscribe" for both, and every other field of the URI is ignored (RFC 6068 §4). The person's decision at Done is its approval, on their device, as their own sends are, and it writes no `rcpt/` record, so the list's address never becomes an approved recipient; it makes no contact or thread, and it costs one connection as any send does ([owner decision 30](DESIGN.md#od-30)). A phone queues it in the outbox for one of the person's computers to send (§15.10); it waits up to 7 days for one (K-133), then fails, shown in the history, and the block holds anyway. Its outcome comes back in `or/`, and a bounce marks it failed.
-- **Neither.** An `https` URI without the Post header leads to a page that asks a person to confirm (RFC 8058 §1), so it is never opened for the person: the card says "Blocks only: this list unsubscribes on its website", and the history keeps the link for them to open themselves.
-
-The block takes effect at Done whatever the unsubscribe's outcome, so a list that ignores the request is refused anyway. The history shows "Unsubscribed", "Unsubscribe sent" for mail, or "Couldn't unsubscribe" with the reason. B19's Unsubscribe (UI-12) sends the same request under the same gates and blocks nothing.
-
-**What the spam detector learns (CO-110; D-BW-10, D-BW-11).** The spam detector is §15.9's: the sealed checks, rules, the mailbox's naive Bayes filter in `s/model`, the model the person chose (DESIGN-UI.md's Q-UI-42) and their verdicts. Block Wizard records each decision in it as a layer above the filter, per sender key, made of the `bw/` records, which every one of the person's devices reads and no one else does:
-- **Block:** the key's mail never reaches the inbox: the receivers refuse it, and readers file in Trash what slips through (D-BW-6).
-- **Keep:** the key's mail stays out of Spam while it authenticates for that key: for a list, a DKIM signature aligned with its From; for an address or a domain, DMARC passing for it. A message that fails is judged by the filter as before, so a forged kept sender gains nothing.
-- **Training:** a decision labels the sender's messages in the window, at most the newest 20. Keep trains them as not spam; Block on a Spam card trains them as spam. Unsubscribe and block, and Block on a List or Other card or for a person (B26), train nothing, since unwanted mail is not spam, and teaching it as spam would send newsletters the person wants there. A decision weighs as a verdict does, more than the filter's own counts.
-- **Never its own guesses:** only the person's decisions and verdicts train it, never a score the filter gave, the wizard's ranking, or mail it filed itself.
-- **Measured apart (D-BW-11):** each device counts, per mailbox and month, wrong blocks (a block undone in the history, a message moved out of Trash's Blocked) and misses (a sender blocked from a message, B26, that the wizard never showed; a message marked spam from the inbox). A person whose wrong blocks rise is shown fewer Spam cards. The counts never leave the person's devices: the developers measure on public test corpora and URnetwork's own test mailboxes.
-- **Nothing across people:** no decision, label, count or model leaves the person's devices, and no model is trained on more than one person's mail (Q-BW-14). A model the person chose for spam (Q-UI-42) is asked about mail as before and learns nothing from a decision, and a block reports nothing: reporting spam stays as Mail tools sets it (UI-12).
-
-**A person, not a list (CO-111; D-BW-13).** Block sender on any message (B12) opens B26, a sheet for that message's sender alone, which blocks as the wizard does. For list mail, spam and other bulk mail it offers what a card would, Unsubscribe and block or Block; for a person, Block, for their address. A person, here, is a sender whose mail has no List-Id, List-Unsubscribe or `Precedence: bulk` or `list`, that the detector doesn't call spam. Their block is refused as any other is, in the session and with the same neutral text, and their own server tells them their mail wasn't delivered. The owner chose this for every block when asked whether a person's should be quiet instead, as large mail providers keep it (CO-111, Q-BW-1). So B26 says it before the person blocks: "Their mail will be refused, and they'll be told it wasn't delivered." A refused message is never received, so nothing of it is kept.
-
-**Unblocking (D-BW-15).** In the history (B25), Unblock takes the key's tag out of the block set at once, a new set pushed, and marks the record unblocked; mail sent after that arrives. For a list, its card says plainly what refusing cost: "Lists often stop mailing an address that bounced. If you want this list again, you may need to subscribe again", with the list's own List-Subscribe link where its mail carried one, kept in the record. An unblocked sender is a candidate again only after 90 days. Change turns a Keep into a block, or a block into a Keep, under the same rules.
-
-**Agents (D-BW-14).** The wizard is the person's alone. No MCP tool decides, blocks, unblocks or unsubscribes; MCP's evs tools refuse a mailbox's `bw/` family as they refuse `rcpt/` ([owner decision 635](DESIGN.md#od-635)); and the block set's repo is refused to them as every `secret` repo is (§16.6). An agent may still read the person's mail and tell them what they could unsubscribe from.
-
-**Who sees what.** I-2 and D-TRUST-4 hold: no URnetwork-run component sees a sender, a key, a decision or the list in plaintext, and §2.8 gains no row (I-18).
-
-| Party | Sees | Never sees |
-|---|---|---|
-| URnetwork's servers: evs and api, or on Community the store's holder | as for any mailbox, the padded sizes and change times of `bw/` files; one more `secret` repo of the member, with its padded size, its change times and the `EvsShare`s naming its receivers, which §2.8's rows already list; for a message refused at its last byte, uploads that never commit, as an aborted DATA leaves | a sender, a key, a tag, a decision or the block key |
-| mxedge | SNI, the connecting address and the session's bytes and timing (15.4): a session refused at RCPT looks like one refused for an unknown address, and one refused at its last byte like one that ended without a deposit | the envelope, the headers or the reply |
-| smtpedge and the sending path | an unsubscribe by mail as any send of the network (§14) | that it is an unsubscribe |
-| An exit | the unsubscribe host's address and name, and the TLS session's size | the person's IP or address, or the request |
-| The receivers serving the mailbox | every message in the session, as today, and which ones they refuse; the tags and the block key, with which they can test a sender they guess | the readable list, its history and the person's other decisions |
-| Other members and the audit reader | nothing of it | the list, the tags or the decisions |
-| The sender, a list, a spammer or a person, and their server | the refusal, which their own server turns into a bounce, so they learn their mail wasn't delivered; from a `452 4.5.3`, that some mailbox among the recipients holds blocks; an unsubscribe request, which holds only what its own URI or address already holds | why: the text is the same for every block, and names neither the person nor a block |
-
-### Changes to the current text
-
-This entry adds one subsection to DESIGN.md, 15.9.2, and edits DESIGN.md around it. The edits are the review codes, §8.5's `secret` kind, §15's requirements, session, mailbox layout, spam, App seams, approved recipients and tables, MCP's refusals in §16.5, §16.6 and D-MCP-17, `SidecarMail` in §18.5, and the registers. It also edits DESIGN-COMPUTE.md's owner statements and Appendix F, and adds four rows to Appendix K, which follow in their own section.
-
-Each item names the place, quotes enough of its words to find them, and gives the new words. The DESIGN.md items quote DESIGN.md as entries 1 to 18 leave it, of which entries 6, 8, 9, 11 and 17 change it; an item marked "entry N's text" quotes words that entry adds or changes, and changes them again. The DESIGN-COMPUTE.md items quote it with entries 1 to 18 folded in. Each quote occurs once in its document. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in each document's order. Appendix B's count also takes in entry 17's decision of Q-REPO-6, which left the count at 193 decided and 1 open, where its rows read 194 decided and none open.
-
-#### DESIGN.md: the front matter and §8
-
-1. **DESIGN.md How to review, the codes** (entry 11's text). Replace:
-
-```text
-SMTP §14, MAIL and MAILDNS §15, MCP §16,
-```
-
-with:
-
-```text
-SMTP §14, MAIL, MAILDNS and BW §15, MCP §16,
-```
-
-2. **DESIGN.md §8.5, the `secret` kind's defaults.** Replace:
-
-```text
-each `secret` holds one secret, such as §13.8's ACME account key or §17.9's ShareKey, and §16.6 refuses `secret` repos to MCP's evs tools;
-```
-
-with:
-
-```text
-each `secret` holds one secret, such as §13.8's ACME account key, §17.9's ShareKey or §15.9.2's block set, which its member's consented devices share by `EvsShare` with each device that receives the member's mail and seal again inside to their ReaderKeys, and §16.6 refuses `secret` repos to MCP's evs tools;
-```
-
-#### §15
-
-3. **DESIGN.md §15.2, the requirements** (entry 11's text). After the row that starts `| R-MAILDNS-11 |`, add:
-
-```text
-| R-BW-1 | Burner has a cleanup flow, Block Wizard: a carousel, with its progress shown, through the senders of the mail the app thinks is spam or list mail, one sender at a time | CO-110, UI-53: "a cleanup flow that is a progress carousel of emails it thinks are spam or email lists"; "call it "Block Wizard"" |
-| R-BW-2 | For each sender, the person keeps it, or unsubscribes from it and blocks it | CO-110: "asks the user to approve or unsubscribe and block each sender" |
-| R-BW-3 | Each decision is recorded in the spam detector, which learns from it | CO-110: "the decisions get recorded in the spam detector" |
-| R-BW-4 | Unsubscribes are sent automatically, in the background, as an automatic reply where the list asks for mail, with no further step from the person | CO-110: "we need to send unsubscribes as an automatic reply in the background" |
-| R-BW-5 | Mail from a sender on the block list is refused, never received, so that its sender's own server bounces it as undelivered | CO-110: "we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced" |
-| R-BW-6 | No URnetwork-run component sees a message, a sender, a decision or the block list; mxedge and the store see only what they see today | the directive; I-2; D-TRUST-4 |
-| R-BW-7 | A decision can be changed before anything is sent, and a block lifted later | derived: a wrong block costs mail the person wants |
-| R-BW-8 | One person's block never refuses mail meant for another recipient | derived: a Team's shared receivers; mail to several recipients |
-| R-BW-9 | An unsubscribe goes only to a list that has mailed the person and proves its header, tells it no more than it knows, and never reaches a sender of spam | derived: RFC 8058 §4, §6 |
-| R-BW-10 | It works on every device of the person, phones included, and its blocks and unsubscribes take effect whether or not the app stays open | derived: R-MAIL-13 |
-```
-
-4. **DESIGN.md §15.5, Session: RCPT's blocks.** Replace:
-
-```text
-or adding a ninth distinct repo past `mail_inbound_repos_per_message` (8, a group repo counting once; §20.4), `452 4.5.3`, so the sender sends those recipients in a later transaction (RFC 5321 §4.5.3.1.10).
-```
-
-with:
-
-```text
-or adding a ninth distinct repo past `mail_inbound_repos_per_message` (8, a group repo counting once; §20.4), or a second mailbox where a mailbox in the transaction holds a block set (15.9.2), `452 4.5.3`, so the sender sends those recipients in a later transaction (RFC 5321 §4.5.3.1.10); and a recipient whose mailbox's block set holds the envelope sender's address or one of its domains, `550 5.7.1`, that recipient alone, a null reverse-path never (15.9.2).
-```
-
-5. **DESIGN.md §15.5, Session: refusals before `250`.** Replace:
-
-```text
-Accepted mail never bounces, and no authentication result refuses it.
-```
-
-with:
-
-```text
-A block refuses mail in the session, before any `250`: at RCPT on the envelope sender, above, and at the message's last byte, before its evidence is sealed, on the header From or the List-Id, the reader then ending with an error as an aborted DATA's does, so no push commits, and the final dot answered `550 5.7.1` (15.9.2). Accepted mail never bounces, and no authentication result refuses it.
-```
-
-6. **DESIGN.md §15.7, the block key.** After the line that starts ``                         decision 633); mailboxes only ``, add:
-
-```text
-  vault/<h>/<block-key> MailBlockKey{key = 1}: the mailbox's one key for Block Wizard's tags, 32 bytes for
-                        HMAC-SHA-256 (15.9.2), a vault file only the owner's consented devices read, created
-                        only if absent by the first device that blocks, and drawn anew when a receiver that
-                        held it stops serving the mailbox; mailboxes only
-```
-
-7. **DESIGN.md §15.7, Block Wizard's decisions.** After the line that starts ``                         since only its newest version is used; versioned in a locked mailbox ``, add:
-
-```text
-  bw/<h>/<name>         MailBlockDecision: one Block Wizard decision per sender key (15.9.2), the key's kind
-                        (list, address or domain) and value, keep, block or unsubscribe and block, open until
-                        its batch's Done, the card as the person saw it, its time and device, the unsubscribe's
-                        method, target, claim and state, and an unblock's time; <name> is the lowercase base32
-                        of SHA-256(kind || 0x00 || value), as rcpt/'s, so its listings name no sender; versioned,
-                        its versions the decision history; written only by the owner's consented devices;
-                        mailboxes only
-```
-
-8. **DESIGN.md §15.7, the search index's exclusions.** Replace:
-
-```text
-never vault/, o/, forward, ra/ or s/model; seen,
-```
-
-with:
-
-```text
-never vault/, o/, forward, ra/, s/model or bw/; seen,
-```
-
-9. **DESIGN.md §15.9, Spam.** Replace:
-
-```text
-and user verdicts, never greylisting, since one-time codes cannot wait.
-```
-
-with:
-
-```text
-and user verdicts, with Block Wizard's decisions per sender above them (15.9.2), never greylisting, since one-time codes cannot wait.
-```
-
-10. **DESIGN.md §15.9, App seams** (entry 11's text). Replace:
-
-```text
-`GetReceiverCoverage()` (§18.5), and `GetMailRecords` and `FixMailRecords` (15.9.1).
-```
-
-with:
-
-```text
-`GetReceiverCoverage()` (§18.5), `GetMailRecords` and `FixMailRecords` (15.9.1), and Block Wizard's `GetBlockBatch`, `DecideBlock`, `FinishBlockBatch`, `GetBlockHistory`, `Unblock` and `BlockSender` (15.9.2).
-```
-
-11. **DESIGN.md §15.9, the new subsection.** Before the line that starts `### 15.10 Sending`, add the heading below and a blank line, and under them the body of "To become DESIGN.md §15.9.2" above, from its paragraph that starts `**Scope (CO-110; D-BW-1).**` to its end, and a blank line:
-
-```text
-#### 15.9.2 Block Wizard: clean up Burner's inbox, one sender at a time
-```
-
-12. **DESIGN.md §15.10, approved recipients.** Replace:
-
-```text
-a decision on channel harness sends its one message and creates no record.
-```
-
-with:
-
-```text
-a decision on channel harness sends its one message and creates no record, and so does Block Wizard's unsubscribe by mail, which the person's decision at Done approves for that one message (15.9.2).
-```
-
-13. **DESIGN.md §15.11, alternatives** (entry 11's text). After the row that starts `| Ed25519 DKIM alone |`, add:
-
-```text
-| A blocked sender's mail received and filed in Spam or Trash, as Gmail, Outlook and Apple Mail do | no bounce tells the sender | the mail is received, against CO-110's "never receive" | not taken, a person's block included, as the owner decided (CO-111, D-BW-13) |
-| Accept, then bounce from the receiver | one decision on the whole message | backscatter to forged senders (RFC 7208 §2.5) | rejected (Q-BW-2) |
-| Refusal at mxedge | one place for every network | mxedge sees only SNI, so the sender would have to reach a URnetwork server in plaintext | rejected (Q-BW-2) |
-| PRDR's replies per recipient after DATA | no split of the transaction | only where the sending client offers it; Exim's own guide: without it "one must defer any recipient after the first that has a different content-filter configuration" | not taken: the split works with every client (D-BW-4) |
-| The block list in `mailcfg`, which receivers already read | nothing new to share | every member reads every member's list | not taken (Q-BW-4) |
-| Opening a list's unsubscribe page for the person | works for lists without one-click | a page made for a person, with its tracking and its confirmation step (RFC 8058 §1) | not taken (D-BW-9) |
-| A spam model trained across people | more data | people's senders and decisions on URnetwork's servers (I-2) | not taken (Q-BW-14) |
-```
-
-14. **DESIGN.md §15.12, the decisions** (entry 11's text). After the paragraph that starts `**D-MAILDNS-18 (proposed).**`, add:
-
-```text
-
-**D-BW-1 (proposed).** Block Wizard is Burner's cleanup flow (DESIGN-UI.md's B23 to B25): the person opens it from Mail tools or Spam and is never prompted to; it shows up to 12 senders a batch, the most mail with the least read first, each card with the sender, Verified where its DKIM aligns with From, its kind, its volume and the share opened, its three newest subjects, two plain reasons and what Unsubscribe and block will do; Keep, Unsubscribe and block (or Block), Later and Back; nothing takes effect until the batch's summary and Done; and a history lists every decision, with Unblock and Change (15.9.2). *Why:* CO-110 and UI-53; people "are not necessarily willing to be simple oracles" and prefer to start the questions themselves (Amershi et al. 2014); a choice that can still be changed costs nothing to get wrong.
-
-**D-BW-2 (proposed).** A block is enforced by the receiver inside the SMTP session: `550 5.7.1 Delivery not authorized, message refused` at RCPT for the envelope sender, to that recipient alone, and at the message's last byte for the header From or the List-Id, the deposit's reader ending with an error so nothing commits; never a `250` and then a bounce, never for a null reverse-path, and the same text for every block (15.9.2). *Why:* CO-110's "bounce (never receive)"; RFC 5321 §7.9 and §6.1, RFC 5429 §2.5 and §4, and RFC 7208 §2.5 on backscatter; mxedge sees only SNI (15.4).
-
-**D-BW-3 (proposed).** A block names a list by its List-Id, an address by the header From's normalized address, or, for spam alone, a domain and its subdomains: a DMARC-passing organizational domain that no protected sender used and that is neither a public suffix nor a public mailbox domain. Never a display name, an unaligned DKIM `d=`, an envelope sender, the network's own domains or a whole public mailbox domain (15.9.2). *Why:* a broader key refuses other people's mail; RFC 2919 §8 and RFC 9989 §4.4.1 and §11.4.
-
-**D-BW-4 (proposed).** A transaction carries one mailbox's recipients whenever a mailbox in it holds a block set, a recipient of another mailbox answered `452 4.5.3`; a group inbox is a mailbox of its own, and no member's block refuses mail to it (15.9.2). *Why:* after DATA one reply covers every recipient (RFC 2033 §3), and RFC 3463's X.5.3 splits the message, so one person's block never refuses another's mail (R-BW-8).
-
-**D-BW-5 (proposed).** The decisions live in the mailbox's `bw/` family, which only the owner's consented devices read; the block key in the vault; and the receivers' block set, keyed tags padded to a power of two, in one `secret` repo owner-bound to the member, sealed again inside to the receivers' ReaderKeys and shared by `EvsShare` with the receivers that aren't the member's; the key is drawn anew when a receiver leaves; a mailbox holds at most 5,000 blocks (15.9.2). *Why:* receivers must match without the list being readable by other members, the audit reader or any server (I-2, D-TRUST-4), and a Team's mail indexers only deposit.
-
-**D-BW-6 (proposed).** Mail accepted before a receiver holds a block, or by one that couldn't read it, is filed in Trash at ingest, labelled Blocked, unread and with no notification, and never bounced after acceptance (15.9.2). *Why:* a bounce after acceptance is backscatter (RFC 7208 §2.5), and the person still never sees the mail.
-
-**D-BW-7 (proposed).** An unsubscribe is sent only after the person's Unsubscribe and block, and only for list mail that mailed them at least three times, isn't spam, passed DMARC and carries exactly one List-Unsubscribe, and for one-click one List-Unsubscribe-Post, under a passing DKIM signature aligned with From whose `h=` covers them, addressed to the person's own address; otherwise the card offers Block alone and says why (15.9.2). *Why:* RFC 8058 §3.2, §4 and §6, and RFC 2369 §3 and §5; "spoofing the Unsubscribe header is extremely easy" (Isacenkova and Balzarotti 2014).
-
-**D-BW-8 (proposed).** A one-click unsubscribe is one `POST` of `List-Unsubscribe=One-Click` as `multipart/form-data`, through an exit of URnetwork's network as DESIGN-COMPUTE.md §22.4's fetch leaves: public addresses only, the connection pinned, no cookie, `Authorization`, `Referer` or `Origin`, no redirect, at most 64 KiB read; a 2xx is done, and a transient failure is retried, each time through another exit, for 48 hours (15.9.2). *Why:* RFC 8058 §3.1 and §3.2; the list sees an exit's address, never the person's.
-
-**D-BW-9 (proposed).** Where the list offers only a `mailto:` URI, the unsubscribe is CO-110's automatic reply: plain text from the exact address the list mails, through §15.10's outbox, to the URI's one address, never to From or Reply-To, with only the URI's subject and body, making no contact, thread or `rcpt/` record and costing one connection; an `https` URI without the Post header is never opened for the person (15.9.2). *Why:* CO-110's "automatic reply"; RFC 3834 §4, RFC 6068 §4 and RFC 8058 §1.
-
-**D-BW-10 (proposed).** The decisions are the spam detector's layer per person above §15.9's filter, per sender key: a block keeps the key's mail out of the inbox, and a keep keeps it out of Spam while it authenticates for the key; a Keep trains the sender's newest 20 messages as not spam and a Block on a Spam card as spam, list blocks training nothing; it never trains on its own guesses, and nothing leaves the person's devices or mixes people (15.9.2). *Why:* CO-110's "the decisions get recorded in the spam detector"; Priority Inbox's layer per user and its weighted corrections (Aberdeen, Pacovsky and Slater 2010); self-training's result (Cormack and Lynam 2007) and feedback loops (Sculley et al. 2015).
-
-**D-BW-11 (proposed).** Each device counts wrong blocks and misses apart, per mailbox and month, and shows fewer Spam cards as wrong blocks rise; the counts stay on the person's devices (15.9.2). *Why:* "Ham and spam misclassification proportions should be reported separately" (Cormack and Lynam 2007); a wrong block costs the person mail, a miss only a card.
-
-**D-BW-12 (proposed).** Protected mail never shows on a card: addresses the person wrote to, contacts, the network's members, and the senders of one-time codes, receipts, orders, bills, statements, deliveries and security alerts; cards come from the person's inboxes' mail of the last 60 days, never categories or group inboxes (15.9.2). *Why:* refusing these costs the most, and they are the mail a burner exists to keep.
-
-**D-BW-13 (decided; CO-111).** A block made with Block sender on a message (B12, B26), a person's included, is a block like the wizard's: a person's names their address, joins the block set and is refused in the session with the same neutral text, so their own server tells them their mail wasn't delivered; B26 says so before the person blocks (15.9.2). *Why:* the owner's answer to Q-BW-1, "Bounce everyone" (CO-111): CO-110's rule holds for every sender.
-
-**D-BW-14 (proposed).** No MCP tool or agent decides, blocks, unblocks or unsubscribes; MCP's evs tools refuse a mailbox's `bw/` family, and the block set's repo as every `secret` repo (15.9.2). *Why:* outside mail is untrusted and taints a run (I-9), and a block refuses mail for the person.
-
-**D-BW-15 (proposed).** Unblock takes a key's tag out of the block set at once; its card says that lists often stop mailing an address that bounced, and offers the list's List-Subscribe link where its mail carried one; an unblocked sender is a candidate again after 90 days (15.9.2). *Why:* RFC 9989 §7.4 and M3AAWG's removal after bounces; the person should know what refusing cost.
-
-**D-BW-16 (proposed).** A batch's choices wait as open `bw/` records until Done, when the deciding device marks them done and then writes the block set; receivers load the set at §11's hint; unsubscribes go from the first of the person's devices to run, under a claim that lapses after 10 minutes, a mail one through an outbox entry keyed by the decision (15.9.2). *Why:* R-BW-10: phones sleep, and a request must still go out, once.
-```
-
-15. **DESIGN.md §15.13, the questions** (entry 11's text). After the paragraph that starts `**Q-MAILDNS-22.**`, add:
-
-```text
-
-**Q-BW-1.** When the person blocks a person, not a list, a company or spam, does that sender's mail bounce? *Options:* (a) no: their mail is accepted and goes straight to Trash, labelled Blocked, unread and with no notification, so they can't tell; lists, companies and spam still bounce, as CO-110 asks; (b) yes, CO-110's rule for every sender: refused in the session with the same neutral text; (c) a bounce by default, with "Block quietly" on B26 for the person to choose. *Recommendation:* (a), since a bounce tells a harasser their mail wasn't delivered, and no large provider bounces a person's own block. **Decided by the owner 2026-12-10 (CO-111): (b),** "Bounce everyone", whose option read "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered."; D-BW-13 follows it, and B26 says so before the person blocks. *Decider:* owner, decided (CO-111).
-
-**Q-BW-2.** Where is a block enforced? *Options:* (a) by the receiver, in the SMTP session; (b) at mxedge; (c) by readers, after acceptance, filing or deleting the mail. *Answer:* (a): (b) sees only SNI and would need the sender in plaintext at a URnetwork server (15.4; I-2), and (c) receives the mail, against CO-110's "never receive", or bounces after acceptance, which is backscatter (RFC 7208 §2.5). *Decider:* peer review.
-
-**Q-BW-3.** A header block in a transaction for several mailboxes: how does one person's block avoid refusing another's mail? *Options:* (a) one mailbox per transaction while any holds a block set, the others answered `452 4.5.3`; (b) accept, and drop the blocking mailbox's copy; (c) accept, and send the receiver's own DSN for that copy. *Answer:* (a): (b) receives what CO-110 says to bounce, and (c) bounces after acceptance (RFC 5429 §2.1.2), backscatter when the sender is forged; (a) costs the other copies a delay, the sender's retry. *Decider:* peer review.
-
-**Q-BW-4.** Where does the block list live? *Options:* (a) the readable decisions in the mailbox, and for the receivers only keyed tags, in a `secret` repo of the member shared with them; (b) the plain list in `mailcfg`, which receivers already read; (c) on URnetwork's servers. *Answer:* (a): (b) shows every member's list to every other member, and (c) breaks I-2. *Decider:* peer review.
-
-**Q-BW-5.** Which keys may a block name? *Options:* (a) a List-Id, an exact address, and for spam alone a domain with its subdomains, within 15.9.2's limits; (b) also display names, DKIM `d=` and envelope senders. *Answer:* (a): a display name is anyone's to type (RFC 9989 §11.4), an unaligned `d=` can be anyone's (§4.4.1), and envelope senders differ per message or are shared by unrelated senders. *Decider:* peer review.
-
-**Q-BW-6.** What does a refusal say? *Options:* (a) `550 5.7.1 Delivery not authorized, message refused`, the same for every block; (b) a text naming the block, "blocked by the recipient". *Answer:* (a): RFC 9989 §7.2 and RFC 7372 §5 warn that a stated reason helps a sender get around it, and RFC 5429 §2.5 recommends 5.7.1. *Decider:* peer review.
-
-**Q-BW-7.** When do decisions take effect? *Options:* (a) at the batch's Done, any card changeable until then; (b) at each tap, with an undo toast. *Answer:* (a): nothing is sent that the person can still change, and the summary shows the whole batch at once; (b) races an unsubscribe against a toast. *Decider:* peer review.
-
-**Q-BW-8.** Which senders get an unsubscribe? *Options:* (a) list mail that mailed the person at least three times, isn't spam, passed DMARC, and carries one List-Unsubscribe under an aligned DKIM signature that covers it; (b) any message with the header. *Answer:* (a): RFC 8058 §4 requires the signature, and spam fakes the header cheaply (Isacenkova and Balzarotti 2014). *Decider:* peer review.
-
-**Q-BW-9.** How does a one-click unsubscribe leave? *Options:* (a) from the device, through an exit of URnetwork's network; (b) from the device's own address; (c) from a URnetwork server. *Answer:* (a): (b) shows the list the person's IP address, and (c) puts the list's URI, which names the person, on a URnetwork server. *Decider:* peer review.
-
-**Q-BW-10.** How does an unsubscribe by `mailto:` go? *Options:* (a) as a plain-text automatic reply from the exact address the list mails, through §15.10's outbox; (b) from a shared no-reply address; (c) never, blocking only. *Answer:* (a): the list matches the request to the address it mails, and CO-110 asks for the automatic reply; (b) unsubscribes nothing. *Decider:* peer review.
-
-**Q-BW-11.** Does spam ever get an unsubscribe? *Options:* (a) no, Block only; (b) yes, when it carries the header. *Answer:* (a): an unsubscribe "provides a strong hint to the mailer that the address to which the message was sent was valid" (RFC 8058 §6). *Decider:* peer review.
-
-**Q-BW-12.** How long is a one-click unsubscribe retried? *Options:* (a) 48 hours, backing off, each try through another exit; (b) once. *Answer:* (a): a list's server may be down for hours, and the block holds meanwhile. *Decider:* peer review.
-
-**Q-BW-13.** What does the spam detector learn from a decision? *Options:* (a) a layer per sender above the filter, Keep training not spam and a Spam card's Block training spam, list blocks training nothing; (b) every block trained as spam. *Answer:* (a): unwanted mail is not spam, and (b) would send newsletters the person wants to Spam. *Decider:* peer review.
-
-**Q-BW-14.** Does anything leave the person's devices to train a shared model? *Options:* (a) nothing; (b) labels or counts, for a model across people. *Answer:* (a): the directive, and (b) sends senders and decisions to URnetwork (I-2). *Decider:* peer review.
-
-**Q-BW-15.** Which mail shows on cards, and in what order? *Options:* (a) the list mail and spam of the person's inboxes in the last 60 days, never categories, group inboxes or protected mail, 12 senders a batch, the most mail and the least read first; (b) every folder and category, newest first. *Answer:* (a): UI-12 put mail tools on inboxes, not categories, whose unwanted mail Rotate address and burn already handle (DESIGN-UI.md's B6, B13), and the biggest senders clear the most. *Decider:* peer review.
-
-**Q-BW-16.** Does the terminal get a wizard? *Options:* (a) no, the apps only; (b) `ur mail block` and a carousel in the terminal. *Answer:* (a): CO-110 asks for the app, and a person who reads mail in a terminal client blocks from the apps; it can come later. *Decider:* peer review.
-
-**Q-BW-17.** Do group inboxes get blocks? *Options:* (a) not from a member's block, and no group block list yet; (b) a member's block applies to the group's mail too. *Answer:* (a): (b) lets one member refuse mail every other member wants (R-BW-8). *Decider:* peer review.
-
-**Q-BW-18.** What happens to mail accepted before a receiver holds a new block? *Options:* (a) readers file it in Trash, labelled Blocked, with no notification; (b) readers bounce it; (c) it arrives as usual. *Answer:* (a): (b) is backscatter, and (c) shows the person mail they just blocked. *Decider:* peer review.
-```
-
-16. **DESIGN.md §15.15, Provides** (entry 11's text). Replace:
-
-```text
-the mail records check, its repairs, prompts and fixes (15.9.1);
-```
-
-with:
-
-```text
-the mail records check, its repairs, prompts and fixes (15.9.1); Block Wizard's refusals, block sets, unsubscribes and the spam detector's decisions per sender (15.9.2);
-```
-
-17. **DESIGN.md §15.16, the risks** (entry 11's text). After the row that starts `` | A compelled operator sets a managed domain's policy to `none` ``, add:
-
-```text
-| A wrong block refuses mail the person wanted, and its sender drops the address | Medium | Medium | protected mail never on a card; every choice changeable until Done; Unblock with the note on subscribing again; wrong blocks counted (D-BW-11, D-BW-12, D-BW-15) |
-| The one-mailbox rule delays other members' copies of a message by the sender's retry | Medium | Low | only while a mailbox in the transaction holds a block set; one mailbox's several addresses need no split (D-BW-4) |
-| A forged List-Unsubscribe sends a request for the person, or confirms the address to a spammer | Low | Medium | the gates: list mail received before, not spam, DMARC, one header under an aligned DKIM signature that covers it (D-BW-7) |
-| A receiver tests senders it guesses against the tags | Medium | Low | the receivers already see every message to the mailbox; the key drawn anew when one leaves (D-BW-5) |
-| A blocked person learns from the bounce that their mail wasn't delivered, which may tell a harasser they're blocked (CO-111, accepted) | High | High | the same neutral text for every block, naming neither the person nor a block; B26 says it before the person blocks (D-BW-13, Q-BW-6) |
-| Mail slips in between a block and the receivers loading it | Medium | Low | readers file it in Trash, labelled Blocked, with no notification (D-BW-6) |
-```
-
-18. **DESIGN.md §15.17, Phasing.** Before the line that starts `- **Ordering:** team B builds mail and burner after M2`, add:
-
-```text
-- **Second pass** (DESIGN-SECOND-PASS.md entry 19, after version 0; CO-110): 15.9.2 in three steps: the receivers' refusals with the block set, `bw/`, the block key and the one-mailbox rule, on M7's receivers; Block Wizard's screens (B23 to B26), the spam detector's layer and the one-click unsubscribe, on M8's apps; and the unsubscribe by mail on M9's sending (K-133).
-```
-
-#### §16 and §18
-
-19. **DESIGN.md §16.5, the evs tools' row.** Replace:
-
-```text
-a mailbox's `vault/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` family (16.6);
-```
-
-with:
-
-```text
-a mailbox's `vault/` or `bw/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` and `bw/` families (16.6);
-```
-
-20. **DESIGN.md §16.6, the refused row.** Replace:
-
-```text
-(§15.10; owner decisions 280, 635); evs_write and evs_delete on repos
-```
-
-with:
-
-```text
-(§15.10; owner decisions 280, 635); every evs tool, search tool and ur://evs
-                   resource on a mailbox's bw/ family, which listings omit (§15.9.2); evs_write and evs_delete on repos
-```
-
-21. **DESIGN.md §16.13, D-MCP-17.** Replace:
-
-```text
-a mailbox's `vault/` family or the `rcpt/` family of a mailbox or a group inbox ([owner decision 635](#od-635)),
-```
-
-with:
-
-```text
-a mailbox's `vault/` family, the `rcpt/` family of a mailbox or a group inbox ([owner decision 635](#od-635)) or a mailbox's `bw/` family (§15.9.2),
-```
-
-22. **DESIGN.md §18.5, `SidecarMail`** (entry 11's text). After the line that starts `type SidecarMailRecordsCallback connect.ApiCallback[*SidecarMailRecords]`, add:
-
-```text
-func (self *SidecarMail) GetBlockBatch(callback SidecarBlockBatchCallback) // Block Wizard's batch (§15.9.2): a batch
-	// left unfinished first, else up to 12 new cards, the most mail with the least read first, from this device's index
-func (self *SidecarMail) DecideBlock(key string, decision string, callback SidecarResultCallback) // keep |
-	// unsubscribe_block | block | later, on a card of the open batch, changeable until FinishBlockBatch
-func (self *SidecarMail) FinishBlockBatch(callback SidecarBlockBatchCallback) // Done: the batch's bw/ records, then the
-	// block set for the receivers, then its unsubscribes queued (§15.9.2); answers the summary
-func (self *SidecarMail) GetBlockHistory(callback SidecarBlockHistoryCallback) // every decision, newest first, with
-	// each unsubscribe's state
-func (self *SidecarMail) Unblock(key string, callback SidecarResultCallback) // the key's tag out of the block set at once
-func (self *SidecarMail) BlockSender(messageId *Id, callback SidecarBlockBatchCallback) // B12's Block sender: a batch
-	// of one card for the message's sender, a person's by their address (§15.9.2)
-type SidecarBlockCard struct { // json in the C ABI and js
-	Key         string   // list:<list-id> | address:<address> | domain:<domain>
-	Name        string   // the sender's name, or the list's
-	Kind        string   // list | spam | other | person
-	Verified    bool     // the newest message's DKIM aligned with its From
-	Messages    int32    // in the last 60 days
-	Opened      int32    // of those, opened
-	Subjects    []string // the three newest
-	Reasons     []string // two codes, their words in the app's strings
-	Unsubscribe string   // post | mailto | none: what Unsubscribe and block sends
-	Why         string   // with none, the reason, a code
-	Decision    string   // the choice so far, "" before one
-}
-type SidecarBlockBatch struct {
-	Cards     []*SidecarBlockCard
-	Left      int32    // candidates after this batch
-	Resumed   bool     // a batch left unfinished
-	Done      bool     // FinishBlockBatch ran: Cards carry the choices that took effect
-}
-type SidecarBlockBatchCallback connect.ApiCallback[*SidecarBlockBatch]
-type SidecarBlockHistory struct {
-	Entries []*SidecarBlockEntry
-	Count   int32 // blocks in the set, of at most 5,000
-}
-type SidecarBlockEntry struct {
-	Card        *SidecarBlockCard
-	State       string // unsubscribed | unsubscribe_sent | unsubscribe_failed | blocked | kept | unblocked
-	Time        int64  // the decision's, unix ms
-	SubscribeUrl string // the list's List-Subscribe, where its mail carried one
-}
-type SidecarBlockHistoryCallback connect.ApiCallback[*SidecarBlockHistory]
-```
-
-#### Appendices A and B
-
-23. **DESIGN.md Appendix A, the count** (entry 11's text). Replace:
-
-```text
-Every D- item, in section order: 597 items, 17 of them withdrawn and 24 decided by the owner.
-```
-
-with:
-
-```text
-Every D- item, in section order: 613 items, 17 of them withdrawn and 25 decided by the owner.
-```
-
-24. **DESIGN.md Appendix A, after D-MAILDNS-18** (entry 11's text). After the row that starts `| D-MAILDNS-18 |`, add:
-
-```text
-| D-BW-1 | Block Wizard: started by the person, 12 senders a batch, four actions, effect at Done, a history. | [§15](#1512-decisions-proposed) |
-| D-BW-2 | The receiver refuses blocks in the session, `550 5.7.1` at RCPT or the last byte; never accept-then-bounce. | [§15](#1512-decisions-proposed) |
-| D-BW-3 | Keys: a List-Id, an exact address, or for spam a domain under limits; never display names or unaligned `d=`. | [§15](#1512-decisions-proposed) |
-| D-BW-4 | One mailbox per transaction while any holds a block set (`452 4.5.3`); group inboxes take no member's block. | [§15](#1512-decisions-proposed) |
-| D-BW-5 | Decisions in `bw/`; receivers get keyed tags in a member's `secret` repo, shared and sealed to them. | [§15](#1512-decisions-proposed) |
-| D-BW-6 | Mail accepted before a receiver holds a block goes to Trash, labelled Blocked; never bounced after acceptance. | [§15](#1512-decisions-proposed) |
-| D-BW-7 | Unsubscribe only list mail received before, not spam, under an aligned DKIM signature covering one header. | [§15](#1512-decisions-proposed) |
-| D-BW-8 | One-click: a `POST` through an exit, no cookies or redirects, public addresses, retried 48 hours. | [§15](#1512-decisions-proposed) |
-| D-BW-9 | Mail: a plain-text automatic reply from the exact address, to the URI's address only, never From or Reply-To. | [§15](#1512-decisions-proposed) |
-| D-BW-10 | Decisions are the detector's layer per sender; Keep trains not spam, a Spam card's Block spam; no self-training. | [§15](#1512-decisions-proposed) |
-| D-BW-11 | Wrong blocks and misses counted apart, on the person's devices only. | [§15](#1512-decisions-proposed) |
-| D-BW-12 | Protected mail never on a card; cards from inboxes' last 60 days, not categories or groups. | [§15](#1512-decisions-proposed) |
-| D-BW-13 | A person's block is refused as any block is, and B26 says the sender is told. *(decided; CO-111)* | [§15](#1512-decisions-proposed) |
-| D-BW-14 | No MCP tool or agent blocks or unsubscribes; MCP's evs tools refuse `bw/`. | [§15](#1512-decisions-proposed) |
-| D-BW-15 | Unblock at once, with the note that lists drop addresses that bounced and the list's subscribe link. | [§15](#1512-decisions-proposed) |
-| D-BW-16 | Choices wait open in `bw/`; Done writes the block set; any device sends unsubscribes under a lapsing claim. | [§15](#1512-decisions-proposed) |
-```
-
-25. **DESIGN.md Appendix B, the count** (entry 11's text). Replace:
-
-```text
-Every Q- item, in section order: 239 items. 193 were decided by the owner (32 of them by the 2026-11-04 entries, and 4 by CO-87), 11 were closed by peer review on 2026-11-04, 18 were answered by DESIGN-SECOND-PASS.md's entry 11, which peer review may reopen, 1 is open for the owner,
-```
-
-with:
-
-```text
-Every Q- item, in section order: 257 items. 195 were decided by the owner (32 of them by the 2026-11-04 entries, 4 by CO-87, 1 by CO-105 and 1 by CO-111), 11 were closed by peer review on 2026-11-04, 18 were answered by DESIGN-SECOND-PASS.md's entry 11 and 17 by its entry 19, which peer review may reopen, none is open for the owner,
-```
-
-26. **DESIGN.md Appendix B, after Q-MAILDNS-22** (entry 11's text). After the row that starts `| [Q-MAILDNS-22]`, add:
-
-```text
-| [Q-BW-1](#1513-open-questions) | When the person blocks a person, not a list, a company or spam, does that sender's mail bounce? | decided (CO-111, 2026-12-10) | (b) yes: every block bounces, a person's included. | owner |
-| [Q-BW-2](#1513-open-questions) | Where is a block enforced? | answered by entry 19's design | (a) by the receiver, in the SMTP session. | peer review |
-| [Q-BW-3](#1513-open-questions) | How does one person's header block avoid refusing another mailbox's copy? | answered by entry 19's design | (a) one mailbox per transaction while any holds a block set. | peer review |
-| [Q-BW-4](#1513-open-questions) | Where does the block list live? | answered by entry 19's design | (a) decisions in the mailbox; receivers get keyed tags only. | peer review |
-| [Q-BW-5](#1513-open-questions) | Which keys may a block name? | answered by entry 19's design | (a) List-Id, exact address, or for spam a limited domain. | peer review |
-| [Q-BW-6](#1513-open-questions) | What does a refusal say? | answered by entry 19's design | (a) `550 5.7.1 Delivery not authorized, message refused`, always. | peer review |
-| [Q-BW-7](#1513-open-questions) | When do decisions take effect? | answered by entry 19's design | (a) at the batch's Done, changeable until then. | peer review |
-| [Q-BW-8](#1513-open-questions) | Which senders get an unsubscribe? | answered by entry 19's design | (a) list mail received before, not spam, header under aligned DKIM. | peer review |
-| [Q-BW-9](#1513-open-questions) | How does a one-click unsubscribe leave? | answered by entry 19's design | (a) from the device, through an exit. | peer review |
-| [Q-BW-10](#1513-open-questions) | How does an unsubscribe by `mailto:` go? | answered by entry 19's design | (a) a plain-text automatic reply from the exact address. | peer review |
-| [Q-BW-11](#1513-open-questions) | Does spam ever get an unsubscribe? | answered by entry 19's design | (a) no, Block only. | peer review |
-| [Q-BW-12](#1513-open-questions) | How long is a one-click unsubscribe retried? | answered by entry 19's design | (a) 48 hours, each try through another exit. | peer review |
-| [Q-BW-13](#1513-open-questions) | What does the spam detector learn from a decision? | answered by entry 19's design | (a) a layer per sender; list blocks train nothing. | peer review |
-| [Q-BW-14](#1513-open-questions) | Does anything leave the person's devices to train a shared model? | answered by entry 19's design | (a) nothing. | peer review |
-| [Q-BW-15](#1513-open-questions) | Which mail shows on cards, and in what order? | answered by entry 19's design | (a) inboxes' list mail and spam, 60 days, biggest first. | peer review |
-| [Q-BW-16](#1513-open-questions) | Does the terminal get a wizard? | answered by entry 19's design | (a) no, the apps only. | peer review |
-| [Q-BW-17](#1513-open-questions) | Do group inboxes get blocks? | answered by entry 19's design | (a) not from a member's block. | peer review |
-| [Q-BW-18](#1513-open-questions) | What happens to mail accepted before a receiver holds a new block? | answered by entry 19's design | (a) Trash, labelled Blocked, unnotified. | peer review |
-```
-
-#### DESIGN-COMPUTE.md: the owner statements and Appendix F
-
-27. **Owner statements, the lead-in** (entry 18's text). Replace:
-
-```text
-and for CO-108 and CO-109 2026-12-10, in the order given.
-```
-
-with:
-
-```text
-and for CO-108 to CO-111 2026-12-10, in the order given.
-```
-
-28. **Owner statements, the table, CO-110 and CO-111** (entry 18's text). After the row that starts `| CO-109 | Answered entry 18's owner question`, add:
-
-```text
-| CO-110 | "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md call it "Block Wizard"" (2026-12-10; sent twice, the second time with its name; its first sentence and its name are DESIGN-UI.md's UI-53) | DESIGN.md §15.9.2, §8.5, §15.2, §15.5, §15.7, §15.9, §15.10, §15.11 to §15.17, §16.5, §16.6, §16.13, §18.5 and Appendices A and B; DESIGN-UI.md B12, B18 to B20, B23 to B26; Appendix K |
-| CO-111 | Answered entry 19's owner question: Q-BW-1, asked "What should blocking a person do?": "Bounce everyone", whose option read "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered." The options not chosen were "Quiet for people (Recommended)" and "Bounce, with a quiet choice" (2026-12-10) | DESIGN.md §15.9.2, §15.11 to §15.13, §15.16 and Appendices A and B; DESIGN-UI.md B26 |
-```
-
-29. **Appendix F, CO-110 and CO-111** (entry 18's text). After the row that starts `| CO-109 | the owner's answer on entry 18`, add:
-
-```text
-| CO-110 | a person clears list mail and spam they don't want from Burner one sender at a time, and blocked senders' mail is refused and bounced; e.g. Dana opens Block Wizard from Mail tools, keeps her bank's newsletter, taps Unsubscribe and block for a shop that mails her daily and Block for a spammer, then Done: the shop gets its one-click unsubscribe through an exit, and the next mail from either is refused at her indexer with `550 5.7.1` | the cards (DESIGN.md §15.9.2; DESIGN-UI.md B23, B24) → Done: the `bw/` records and the block set (§15.9.2) → the receivers' refusals (§15.5) and the unsubscribe through an exit (§15.9.2, §22.4); INTEGRATION.md's BW-1 to BW-16 | supported |
-| CO-111 | the owner's answer on entry 19: every block bounces, a person's included; e.g. Dana blocks a person who keeps writing to her from a personal address: B26 tells her "Their mail will be refused, and they'll be told it wasn't delivered", and their next message is refused at her indexer with `550 5.7.1` | B12's Block sender and B26 (DESIGN-UI.md) → the block set (DESIGN.md §15.9.2) → the receivers' refusals (§15.5); INTEGRATION.md's BW-15 | supported |
-```
-
-### Changes to Appendix K
-
-Appendix K is entry 1's, so this item changes its text as entries 1 to 18 left it, continuing the numbering above. §15.9.2 adds four waits, all of them DESIGN.md's: a batch's choices waiting for the person's Done (K-132), an unsubscribe by mail waiting for one of the person's computers (K-133), a one-click unsubscribe retried while the list's server fails (K-134), and a receiver that hasn't loaded the newest block set (K-135). None holds an agent or a run, each holds a request the person made, and no block waits on any of them: a block takes effect at Done (CO-67).
-
-30. **Appendix K, K-132 to K-135** (entry 18's text). After the row that starts `| K-131 |`, add:
-
-```text
-| K-132 | A Block Wizard batch's choices, waiting for the person's Done | DESIGN §15.9.2 | the batch's blocks and unsubscribes | the person's mail goes on as before; the choices wait as open `bw/` records, and the next opening on any of the person's devices starts with them | none: the person's Done, or the choices changed to Later | — | person | new: DESIGN D-BW-1, D-BW-16 |
-| K-133 | An unsubscribe by mail waiting in the outbox for one of the person's computers to send it | DESIGN §15.9.2, §15.10 | that unsubscribe | the block holds from Done; the person's other mail and unsubscribes | 7 days from Done | it fails, shown in the decision history, and the block holds | device | new: DESIGN D-BW-9 |
-| K-134 | A one-click unsubscribe retried while the list's server fails | DESIGN §15.9.2 | that unsubscribe | the block holds from Done; the person's other unsubscribes | 48 hours from the first try | it fails, shown in the decision history, and the block holds | outside | new: DESIGN D-BW-8 |
-| K-135 | A receiver that hasn't loaded the newest block set: offline, or not yet shared to | DESIGN §15.9.2 | the new blocks' refusals at that receiver | it receives as before, and readers file mail that a newer block covers in Trash, labelled Blocked, unnotified | none: the receiver's return, or the next of the person's devices to run sharing it | — | device | new: DESIGN D-BW-5, D-BW-6 |
-```
-
-### Changes to the owner's earlier positions
-
-None. The owner kept CO-110's own rule, that blocked mail is refused and bounced, for every block, a person's included, answering Q-BW-1 with "Bounce everyone" (CO-111). DESIGN.md keeps no register of changed positions, and DESIGN-COMPUTE.md's Appendix H lists only that document's own, so the fold adds no row.
-
-These hold as the owner took them:
-- [Owner decision 111](DESIGN.md#od-111): mxedge never greylists and rejects at the greeting only for botnet and exploit listings. Blocks are refused by the receivers, never at mxedge.
-- [Owner decision 533](DESIGN.md#od-533): unattributable role mail gets `550 5.7.1` at the end of DATA. A block's refusal uses the same code, with RFC 3463's own text.
-- [Owner decision 32](DESIGN.md#od-32): burn is local, and a burned label answers `550 5.1.1`. Block Wizard blocks senders, never the person's own addresses.
-- [Owner decision 30](DESIGN.md#od-30): each send costs a connection of the daily quota, an unsubscribe by mail included.
-- Owner decisions [280](DESIGN.md#od-280), [632](DESIGN.md#od-632) and [635](DESIGN.md#od-635): approved recipients stay `rcpt/` records, refused to MCP. An unsubscribe by mail writes none, as a decision on channel harness writes none, and MCP refuses `bw/` alike.
-- [Owner decision 126](DESIGN.md#od-126): no one reads a member's owner-bound repo without the member's consent. The block set reaches the receivers only by the member's own `EvsShare`.
-- [Owner decision 440](DESIGN.md#od-440): a mailbox's vault stays the owner's by rule, the block key among its files.
-- UI-12, Q-UI-7 and Q-UI-42: mail tools are for inboxes and groups, never categories, and spam detection uses a model the person picks. Block Wizard's cards come from inboxes, and the chosen model is asked about mail as before.
-- UI-36 and UI-43: a key does one thing, and each screen is a headline, a few points and one action.
-- The directive: no URnetwork-run component sees a message, a sender, a decision or the block list (I-2, D-TRUST-4).
-
-### DESIGN-UI.md
-
-Burner gains Block Wizard: two screens and a list, B23 to B25, and a sheet, B26. Mail tools (B18) and Spam (B20) open it, a message (B12) gains Block sender, and B19's Unsubscribe follows §15.9.2's rules. The owner's UI-53 joins the owner statements. Each edit below cites DESIGN §15.9.2 and UI-53 or CO-110. An edit that builds on an earlier entry's edit to the same place says so.
-
-1. **Owner statements.** After entry 16's UI-52 statement (its DESIGN-UI.md item 1), the line that starts `> UI-52 (2026-12-09):`, add a blank line and:
-
-```text
-> UI-53 (2026-12-10): "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender?" and "call it "Block Wizard"" (DESIGN-SECOND-PASS.md, entry 19; DESIGN §15.9.2, CO-110)
-```
-
-2. **"### Burner", the lead** (entry 11's text, its item 2). After its last sentence, which ends "fixed with a tap (UI-49; DESIGN §15.9.1).", add: "Block Wizard, B23 to B25, opened from Mail tools and Spam, clears list mail and spam the person doesn't want, one sender at a time, and mail from a blocked sender is refused (UI-53; DESIGN §15.9.2)."
-3. **B12, a message.** Replace "a sign-in code with Copy, the address replies come from, remote images off | DESIGN R-MAIL-16, §15.10; Q-UI-21 |" with "a sign-in code with Copy, the address replies come from, remote images off; in the menu, Block sender, which opens B26 (UI-53) | DESIGN R-MAIL-16, §15.10, §15.9.2; Q-UI-21 |".
-4. **B18, Mail tools.** Replace "For every inbox and group, not categories: one-tap unsubscribe;" with "For every inbox and group, not categories: Block Wizard, for the person's own inboxes, with how many senders it would show, "12 senders to review", opening B23, and Blocked senders, opening B25 (UI-53; DESIGN §15.9.2); one-tap unsubscribe;".
-5. **B19, Unsubscribe.** Replace "A list message with its one Unsubscribe button," with "A list message with its one Unsubscribe button, which sends the list's one-click request or its unsubscribe by mail under §15.9.2's rules, or on a message that fails them says "Can't unsubscribe from this message" and why (DESIGN §15.9.2),".
-6. **B20, Spam.** Replace "Not spam on an unsure call, which also teaches the filter |" with "Not spam on an unsure call, which also teaches the filter; Review senders, which opens B23 on the senders of the Spam folder (UI-53; DESIGN §15.9.2) |".
-7. **B23 to B26.** After entry 11's row that starts `| B22 | Fix |`, add:
-
-```text
-| B23 | Block Wizard | From B18 and B20's Review senders, and only when the person opens it. At the top, the progress, "3 of 12", and Close. One card at a time, one sender each: the name and address, or the list's name, with Verified where its signature matches its address; its kind, List, Spam or Other; "38 emails in 60 days · you opened 2"; its three newest subjects; two plain reasons, such as "You haven't opened one since August" or "In Spam 12 times"; and what its main button does, "Unsubscribes, then blocks" or "Blocks only", with why behind a tap. Buttons: Keep; Unsubscribe and block, the primary, or Block where it can't unsubscribe; Later, a text button; and Back, to the last card. A swipe right keeps, and a swipe left does what the main button says. With nothing to review, "Nothing to clean up". When the last cleanup wasn't finished, it opens on that one, "Finish your last cleanup". Never on a card: contacts, people the person writes to, sign-in codes, receipts and bills | UI-53, UI-36, UI-43; DESIGN §15.9.2 (D-BW-1, D-BW-7, D-BW-12) |
-| B24 | Block Wizard's summary | At a batch's end: "7 blocked, 3 kept, 2 later", "Unsubscribing from 5 in the background" and "Blocked senders' mail will be refused, and they'll be told it wasn't delivered"; each sender behind a tap, its choice still changeable; and Done, the one primary button. Nothing is blocked or sent before Done. Then "Cleaned up 7 senders", with More to review while more wait | UI-53; DESIGN §15.9.2 (D-BW-1, D-BW-16) |
-| B25 | Blocked senders | From B18 and B24: every decision, newest first, each with its state, "Unsubscribed", "Unsubscribe sent", "Couldn't unsubscribe" with why, "Blocked" or "Kept", and Unblock or Change. Unblock on a list first says: "Lists often stop mailing an address that bounced. If you want this list again, you may need to subscribe again", with Subscribe again where the list gave a link, and Unblock. At the foot, "214 blocked of 5,000" | UI-53; DESIGN §15.9.2 (D-BW-15) |
-| B26 | Block a sender | From B12's Block sender, for that message's sender alone, the same for a list, spam or a person: "Block Shop Daily?" or "Block Sam Lee?", and "Their mail will be refused, and they'll be told it wasn't delivered". For list mail, spam and other bulk mail, Unsubscribe and block or Block, as a card of B23 would; for a person, Block, for their address; and Cancel | UI-53; DESIGN §15.9.2 (D-BW-13; CO-111) |
-```
-
-8. **The follow-on changes, mail tools.** Replace "one-click unsubscribe (RFC 8058) through the network's egress;" with "one-click unsubscribe (RFC 8058) through the network's egress, or by mail, under DESIGN §15.9.2's rules, with Block Wizard's blocks refused by the receivers (DESIGN-SECOND-PASS.md, entry 19);".
-9. **The follow-on changes, the words.** After entry 18's row that starts "| The apps and localizations | Google AI's words:", add the row: "| The apps and localizations | Block Wizard's words: "Block Wizard", "12 senders to review", "3 of 12", Keep, "Unsubscribe and block", Block, Later, Back, Done, Verified, List, Spam, Other, "… emails in 60 days · you opened …", the reasons' set, "Unsubscribes, then blocks", "Blocks only" and its reasons, "Nothing to clean up", "Finish your last cleanup", B24's lines, B25's states and its note on subscribing again, B26's lines, "Can't unsubscribe from this message", in all 30 locales | DESIGN §15.9.2; UI-53 |".
-
-**To mock in the second pass.** These continue the B series, numbered as above:
-- B23 with a List card that unsubscribes, a Spam card that blocks only, and Verified; and "Finish your last cleanup";
-- B24 before and after Done;
-- B25 with each state, and Unblock's note;
-- B26 for a list and for a person;
-- B18 with Block Wizard's line, and B20 with Review senders.
-
-Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
-
-### Other files the fold touches
-
-- **INTEGRATION.md section 10,** through `patch29_bw.py`: BW-1 to BW-16, gating the second pass, in wave 8 after entry 18's GPLAN. Section 1's count by hand. No test already there changes.
-- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 19's row; what BW's tests need from the harness in section 4: a scripted MX world that holds a transaction open from RCPT to the final dot and reads each reply, fake list servers that answer one-click requests and unsubscribes by mail, and an exit of the network whose traffic a test can read.
-- **design/mocks/ui-app.html**: B23 to B26 and the screens "To mock" lists.
-- **research_notes/Block Wizard/** and **design/reports/Block Wizard.md**: the three notes and the report this entry rests on.
-- **factury's research/papers**: a note for each of the six papers §15.9.2 cites, with its index row; no PDF, since none of their licences allows a copy.
-- **Not touched**: DESIGN-DEFER.md; RECORD.md, since no record changes; README.md, whose service cards stand; the skills, since no MCP tool is added, only refusals; and ur.io's pages.
-
-### Tests
-
-*2026-12-10. BW-1 to BW-16: INTEGRATION.md section 10's tests for CO-110: Block Wizard, Burner's cleanup flow (DESIGN
-§15.9.2), in section 10's format. They follow the owner's answer to Q-BW-1, a bounce for every block, a person's
-included (CO-111). Their gate is the second pass, after the tests of entries 1, 3, 4, 6, 8, 9 and 11 to 16, entry 17's
-UPD-12 and entry 18's GPLAN: none of them gates version 0 or a milestone's exit of the current design. A milestone
-that reads "second pass, on M7" names the part of the current design the test builds on, and wave 8 orders them last,
-after entry 18's GPLAN. The stack runs them against a scripted MX world, fake list servers and an exit of the network,
-and a live leg runs BW-2 against Gmail and Outlook test accounts. Eight are P0: a batch the person starts that acts
-only at Done, the refusal at RCPT and the sender's own bounce, the refusal at the message's end with other mailboxes
-deferred, one person's block never refusing another's mail, the list on the person's devices and only tags at the
-receivers, the one-click unsubscribe through an exit, Block only for spam and unproven headers and protected mail
-never on a card. No test already in INTEGRATION.md changes. Links to the tests of entries 1 to 18 point to those
-entries' tests in this document, and links to other tests point to INTEGRATION.md.*
-
-Each block goes into section 10 when entry 19 is folded in, after entries 1 to 18:
-
-| Block | Goes into |
-|---|---|
-| The tests at a glance | 10.4: the BW area last |
-| BW. Block Wizard | 10.10, a new area, last |
-| The map | 10.5: the new rows of CO-110 and UI-53, and the rows the BW tests join |
-| Coverage by surface | 10.6: the rows the BW tests add or change, B23 to B26 among them |
-| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the BW tests last, the leg-runs and the gates |
-| The owner's decisions | 10.9: decision 1 |
-| Section 10's opening | the opening's counts and its dated paragraph |
-
-**To fold.** After the folds of entries 1 to 18, in the section-10 generator (e2e-plan), run
-`python3 patch29_bw.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
-INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 439, 159 of them gating version 0, as before.
-patch29_bw.py runs after entry 18's patch28_gplan.py, which folds first, and refuses to run before it; it keeps entry
-18's additions and writes its tests to specs20.txt. It was tested only into a copy of the generator with patches 14 to
-28 applied in order.
-
-#### The tests at a glance
-
-*Into 10.4: the BW area last.*
-
-**BW.** Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
-
-| Test | What happens | Pri. | Milestone | Legs |
-|---|---|---|---|---|
-| [BW-1](#bw-1) | Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | P0 | second pass, on M8 | stack (hosted, store) |
-| [BW-2](#bw-2) | A blocked sender's mail is refused at RCPT, and its own server bounces it | P0 | second pass, on M7 | stack (hosted, store); live (Gmail, Outlook test accounts) |
-| [BW-3](#bw-3) | A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | P0 | second pass, on M7 | stack (hosted, store) |
-| [BW-4](#bw-4) | One person's block never refuses another's mail | P0 | second pass, on M7 | stack (hosted, store) |
-| [BW-5](#bw-5) | A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | stack (hosted, store) |
-| [BW-6](#bw-6) | The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | P0 | second pass, on M7 | stack (hosted, store, a recorder at evs, api and mxedge) |
-| [BW-7](#bw-7) | Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | stack (hosted, store) |
-| [BW-8](#bw-8) | One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | P0 | second pass, on M8 | stack (hosted, store, fake list servers, an exit) |
-| [BW-9](#bw-9) | Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | stack (hosted, store, a fake list's mail server) |
-| [BW-10](#bw-10) | Spam and lists that can't prove their header get Block only, and say why | P0 | second pass, on M8 | stack (hosted, store) |
-| [BW-11](#bw-11) | The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | stack (hosted, store) |
-| [BW-12](#bw-12) | Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | stack (hosted, store, a recorder at the servers) |
-| [BW-13](#bw-13) | Mail the person needs never shows on a card | P0 | second pass, on M8 | stack (hosted, store) |
-| [BW-14](#bw-14) | Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | stack (hosted, store, a fake list server) |
-| [BW-15](#bw-15) | A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | stack (hosted, store) |
-| [BW-16](#bw-16) | No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | stack (hosted, store, an agent in the Harness) |
-
-#### BW. Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
-
-<a id="bw-1"></a>
-
-##### BW-1. Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done
-
-*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, UI-12, PLAN-email*
-
-A person opens Block Wizard from Mail tools, goes through a batch of list and spam senders one card at a time, changes
-a choice, leaves, finishes on another device, and only Done blocks and unsubscribes.
-
-**Who:** dana (phone, laptop as her mail indexer), 30 senders in her inbox over 60 days: 14 lists, 9 spammers, 7
-people; a fake list server for each list.
-
-1. Burner shows no prompt, badge or notification about cleanup. In Mail tools Dana sees "12 senders to review" and
-   opens Block Wizard: "1 of 12", the sender with the most mail and the fewest opened first, each card with its kind,
-   "38 emails in 60 days · you opened 2", three subjects, two reasons and what its main button does.
-2. She taps Keep on the first, Unsubscribe and block on the next three, Block on two spam cards, Later on one, then
-   Back, and changes a Keep to Unsubscribe and block.
-3. She closes the app at card 9: the fake list servers have received nothing, no receiver holds a new tag, and the
-   `bw/` records read open. On her laptop's app Block Wizard opens on "Finish your last cleanup" with her choices; she
-   finishes and taps Done on the summary, "7 blocked, 3 kept, 2 later".
-
-**Holds**
-
-- Before Done no unsubscribe is sent, no block set is written and no mail is refused; after Done each choice is in
-  `bw/`, the block set is new, and the history lists every decision with its state.
-- Every card's main button says what it will do, "Unsubscribes, then blocks" or "Blocks only", and Later's sender
-  returns in a later batch, never decided for her.
-
-**Also:** A swipe left on a card does what its main button says, and a swipe right keeps. With nothing to review the
-screen reads "Nothing to clean up". The phone and the laptop open the same batch at once: one Done takes effect, and
-the other device shows the result.
-
-*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`;
-services: evs, push; outside: a fake list server.
-
-*In* `user_bw_test.go`, `TestE2eUserBw1`. *Builds on* DESIGN §15.9.2 (D-BW-1, D-BW-16, Q-BW-7, Q-BW-15).
-
-<a id="bw-2"></a>
-
-##### BW-2. A blocked sender's mail is refused at RCPT, and its own server bounces it
-
-*P0 · second pass, on M7 · stack (hosted, store); live (Gmail, Outlook test accounts) · from CO-110, PLAN-email*
-
-Mail from a blocked address or domain is refused inside the SMTP session with 550 5.7.1, to that recipient alone, so
-the sending server bounces it to its sender and Dana's mailbox never receives it.
-
-**Who:** dana (laptop as her mail indexer), a blocked spam domain and a blocked address at a shop; the MX world as a
-scripted SMTP client; the live accounts, each sending once to Dana's address after she blocks it.
-
-1. The scripted client sends MAIL FROM a blocked address and RCPT TO Dana's main address: the reply is
-   `550 5.7.1 Delivery not authorized, message refused`, and no deposit starts.
-2. A message from a subdomain of the blocked spam domain is refused the same way; one from a sender at an unrelated
-   domain is accepted.
-3. The live Gmail account, which Dana blocked, sends her a message: within a few minutes it receives a bounce naming
-   the 550 5.7.1 reply and its text, and nothing arrives in Dana's mailbox.
-
-**Holds**
-
-- The reply text is the same for every block and names neither Dana nor a reason; nothing is accepted and then
-  bounced; mxedge sees nothing of the refusal, no envelope, header or reply, as in any session.
-- A null reverse-path is never refused at RCPT.
-
-**Also:** The block set holds 5,000 blocks: the check at RCPT still answers within the session's own limits and reads
-no storage. Dana's receiver restarts mid-session: the sender's retry is refused as before.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world, Gmail and Outlook test accounts.
-
-*In* `user_bw_test.go`, `TestE2eUserBw2`. *Builds on* DESIGN §15.9.2 (D-BW-2, Q-BW-2, Q-BW-6), §15.5.
-
-<a id="bw-3"></a>
-
-##### BW-3. A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction
-
-*P0 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
-
-A list blocked by its List-Id, or a sender blocked by the header From, is refused at the message's last byte;
-recipients of another mailbox in the same transaction are deferred with 452 4.5.3 and arrive in the next.
-
-**Who:** dana and ana, two members of a Team on `team_mail: indexers`; a list that mails both in one transaction, with
-an envelope sender of its bounce domain; the scripted MX world.
-
-1. Dana blocks the list. The scripted client sends MAIL FROM the list's bounce address, RCPT TO Dana, RCPT TO Ana:
-   Dana's RCPT is accepted, Ana's answers `452 4.5.3`.
-2. At the final dot the receiver reads `List-Id` and answers `550 5.7.1`; no push commits in Dana's mailbox, and the
-   uploads fall to the orphan rule.
-3. The client retries Ana alone in a new transaction: accepted with 250, and the message is in Ana's inbox.
-
-**Holds**
-
-- Ana's copy is never refused by Dana's block, and Dana's mailbox holds no part of the refused message.
-- Two of Dana's own addresses in one transaction share one block set and are never split.
-
-**Also:** The same list sends with BDAT: the last chunk is answered 550 5.7.1. A message with two From addresses, one
-blocked, is refused. No mailbox in the transaction holds a block set: nothing is split.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw3`. *Builds on* DESIGN §15.9.2 (D-BW-2, D-BW-4, Q-BW-3), §15.5.
-
-<a id="bw-4"></a>
-
-##### BW-4. One person's block never refuses another's mail
-
-*P0 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
-
-On a Team's shared receivers, Dana's blocks refuse only mail to Dana: Ana, a group inbox both belong to, and every
-other member receive the same sender's mail.
-
-**Who:** dana, ana and ben in a Team with two `tag:mail` indexers and a group inbox for the three; a newsletter Dana
-blocked.
-
-1. The newsletter mails Ana alone: accepted. It mails the group inbox: accepted, and Dana reads it there.
-2. It mails Dana, Ana and the group in one transaction: Dana's copy is refused at the end, the other two are deferred
-   with 452 4.5.3 and accepted in the next transaction.
-
-**Holds**
-
-- The group inbox has no block set from any member, and no member's block refuses its mail.
-- Ana's and Ben's devices and the indexers' logs hold nothing that names Dana's blocked sender.
-
-**Also:** Ana blocks the same newsletter: each block set is separate, and Ben still receives it.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw4`. *Builds on* DESIGN §15.9.2 (D-BW-4, Q-BW-17), R-BW-8.
-
-<a id="bw-5"></a>
-
-##### BW-5. A block names one list, one address or a spam domain, never more
-
-*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, PLAN-email*
-
-The keys a block may name are a List-Id, an exact address, or for spam alone a domain with its subdomains under the
-limits; nothing broader is ever offered.
-
-**Who:** dana (phone); a list whose From changes between two addresses; a spammer sending from 4 addresses at one
-domain; a spammer sending from 4 addresses at a public mailbox domain; a sender whose display name copies Dana's bank.
-
-1. The list's card is keyed by its List-Id: blocking it refuses both From addresses.
-2. The first spammer's card offers its domain, which passes DMARC and which no protected sender used; Block refuses a
-   new address at a subdomain of it.
-3. The second spammer's cards offer each address alone, never the public mailbox domain; the display-name sender is
-   keyed by its address alone.
-
-**Holds**
-
-- No key is a display name, an unaligned DKIM domain, an envelope sender, a domain of Dana's own network or a public
-  suffix.
-- An address key is the header From's address with its domain in lowercase A-labels and its local part lowercased;
-  nothing after a `+` is stripped.
-
-**Also:** A List or Other card never offers a domain. A domain a protected sender used is never offered.
-
-*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: the MX world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw5`. *Builds on* DESIGN §15.9.2 (D-BW-3, Q-BW-5).
-
-<a id="bw-6"></a>
-
-##### BW-6. The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender
-
-*P0 · second pass, on M7 · stack (hosted, store, a recorder at evs, api and mxedge) · from CO-110, PLAN-email*
-
-The readable decisions live in the mailbox's `bw/` family and the key in the vault; the receivers get only padded
-keyed tags, sealed to them in a `secret` repo of the member, and no URnetwork server sees a sender, a key, a tag or a
-decision.
-
-**Who:** dana (phone, laptop as her mail indexer), 20 blocks; the recorder at evs, api and mxedge; ana, another
-member, with a sidecar of her own; a Team audit reader.
-
-1. Dana finishes a batch: the recorder sees padded writes to `bw/` names that are hashes, one new version of a
-   `secret` repo of Dana's, and an `EvsShare` naming her indexer, and nothing else.
-2. The block set holds 64 tags, 20 real and 44 random, sorted; its file is sealed again to the receivers' ReaderKeys,
-   and the audit reader, admitted to the kind, opens none of it.
-3. Ana's sidecar lists the repos it can read: none of Dana's block data.
-
-**Holds**
-
-- No server-side record, log or column holds a sender, a List-Id, a domain, a tag or a decision, and §2.8 gains no
-  row.
-- The block key is in `vault/` and read only by Dana's consented devices; MCP's evs tools refuse `bw/`.
-
-**Also:** Dana blocks her 65th sender: the set grows to 128 tags. A 5,001st block is refused on the card, naming the
-oldest blocks.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, api, mxedge; outside: a recorder at
-the servers.
-
-*In* `user_bw_test.go`, `TestE2eUserBw6`. *Builds on* DESIGN §15.9.2 (D-BW-5, Q-BW-4), §15.7, §8.5, §2.8.
-
-<a id="bw-7"></a>
-
-##### BW-7. Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash
-
-*P1 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
-
-The member's devices share the block set with each receiver of the mailbox that isn't theirs; a receiver that leaves
-forces a new key; mail accepted before a receiver loads a new block is filed in Trash, labelled Blocked, never
-bounced.
-
-**Who:** dana in a Team with two `tag:mail` indexers, idx-a and idx-b, and the network's indexer enclave; her phone
-and laptop.
-
-1. Dana blocks a sender: both indexers and the enclave's incarnation load the new set within seconds of the
-   head-change push.
-2. idx-b is offline when Dana blocks another sender, and the sender's mail reaches idx-b as it returns: it is accepted
-   under the old set, and Dana's reader files it in Trash, labelled Blocked, unread, with no notification.
-3. An admin retires idx-a: the next of Dana's devices to run draws a new block key, writes the set again from `bw/`
-   and removes idx-a's share.
-
-**Holds**
-
-- Mail accepted under an older set is never bounced after acceptance.
-- idx-a's last copy matches no tag of the new set.
-
-**Also:** The enclave restarts as a new incarnation: Dana's next device online shares with it and draws a new key. All
-of Dana's devices are off when a new receiver starts: it receives as before until one returns.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetReceiverCoverage`; services: evs, push, mxedge; outside: the MX
-world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw7`. *Builds on* DESIGN §15.9.2 (D-BW-5, D-BW-6, D-BW-16, Q-BW-18).
-
-<a id="bw-8"></a>
-
-##### BW-8. One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days
-
-*P0 · second pass, on M8 · stack (hosted, store, fake list servers, an exit) · from CO-110, UI-53, PLAN-email*
-
-Unsubscribe and block sends the list's one-click request after Done, through an exit of URnetwork's network, as RFC
-8058 asks, and retries a failing server for 48 hours while the block holds.
-
-**Who:** dana (phone, laptop off); three fake list servers: one answers 200, one answers 503 for 30 hours, one answers
-302; an exit of the network.
-
-1. Dana chooses Unsubscribe and block for all three and taps Done. Each server receives one POST of
-   `List-Unsubscribe=One-Click` as `multipart/form-data`, from the exit's address, with no cookie, Authorization,
-   Referer or Origin, and `User-Agent: ur-unsubscribe/` and the version.
-2. The first reads "Unsubscribed" in the history. The second is retried after 1 minute, 10 minutes, 1 hour and then
-   every 6 hours, through other exits, and succeeds at hour 30. The third's redirect is not followed: "Couldn't
-   unsubscribe".
-3. The phone goes to the background mid-request: after 10 minutes the laptop, now on, takes over the claim, and the
-   server sees the request at most twice.
-
-**Holds**
-
-- Every block takes effect at Done, whatever the unsubscribe's outcome.
-- No request reaches an address that isn't public unicast, and the name is resolved through the same exit.
-
-**Also:** A server that never answers fails after 48 hours, shown in the history. The answer is 100 MB: the reader
-stops at 64 KiB.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, connect; outside: fake list servers,
-an exit.
-
-*In* `user_bw_test.go`, `TestE2eUserBw8`. *Builds on* DESIGN §15.9.2 (D-BW-8, D-BW-16, Q-BW-9, Q-BW-12),
-DESIGN-COMPUTE §22.4.
-
-<a id="bw-9"></a>
-
-##### BW-9. Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone
-
-*P1 · second pass, on M9 · stack (hosted, store, a fake list's mail server) · from CO-110, PLAN-email*
-
-For a list whose header offers only a `mailto:` URI, Done queues a plain-text automatic reply from the address the
-list mails, to that URI's address alone, with the URI's subject and body.
-
-**Who:** dana (phone, laptop as her prover host); a list whose List-Unsubscribe holds one `mailto:` URI with
-`subject=unsubscribe` and a `cc` field, and whose From and Reply-To are other addresses.
-
-1. Dana chooses Unsubscribe and block and taps Done on her phone: the outbox gains one entry under the decision's key;
-   her laptop sends it.
-2. The list's server receives one plain-text message from Dana's address, to the URI's address, subject "unsubscribe",
-   with no Cc, and nothing goes to From or Reply-To.
-3. The history reads "Unsubscribe sent"; a bounce from the list's server turns it into "Couldn't unsubscribe".
-
-**Holds**
-
-- The send writes no `rcpt/` record, no contact and no thread, and counts one connection of the daily quota.
-- Dana's laptop off for 7 days: the entry fails, shown in the history, and the block holds.
-
-**Also:** The URI's body field asks for HTML: the message stays plain text. Done is tapped twice on two devices: one
-message is sent.
-
-*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetSendResult`; services: evs, smtpedge; outside: a fake list's mail
-server.
-
-*In* `user_bw_test.go`, `TestE2eUserBw9`. *Builds on* DESIGN §15.9.2 (D-BW-9, Q-BW-10), §15.10.
-
-<a id="bw-10"></a>
-
-##### BW-10. Spam and lists that can't prove their header get Block only, and say why
-
-*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, PLAN-email*
-
-An unsubscribe goes only to list mail that mailed the person before, isn't spam, passes DMARC and carries one
-List-Unsubscribe under an aligned DKIM signature that covers it; every other card offers Block alone.
-
-**Who:** dana (phone); a spammer whose mail carries a List-Unsubscribe; a list whose DKIM signature doesn't cover
-List-Unsubscribe; a list signed by a domain other than its From's; a list with two List-Unsubscribe fields; a list
-that mailed her twice; a list whose only URI is an https page with no List-Unsubscribe-Post.
-
-1. Each of these cards reads "Blocks only", with its reason a tap away; Block sends nothing to any URI.
-2. A list that passes every gate reads "Unsubscribes, then blocks".
-
-**Holds**
-
-- No URI on a Spam card is ever fetched or mailed, and no landing page is opened for the person.
-- The gates are read from the sealed evidence and the stored bytes, never from the message's own
-  Authentication-Results.
-
-**Also:** The gates' result on B19's Unsubscribe matches the card's: "Can't unsubscribe from this message".
-
-*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: fake list servers.
-
-*In* `user_bw_test.go`, `TestE2eUserBw10`. *Builds on* DESIGN §15.9.2 (D-BW-7, Q-BW-8, Q-BW-11).
-
-<a id="bw-11"></a>
-
-##### BW-11. The spam detector learns each decision per sender, and never from its own guesses
-
-*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-12, PLAN-email*
-
-A Keep keeps a sender's authenticated mail out of Spam, a Block on a Spam card trains its mail as spam, a list's block
-trains nothing, and the filter never trains on its own scores.
-
-**Who:** dana (phone, laptop as her mail indexer), her mailbox's naive Bayes filter and the model she picked for spam;
-a newsletter in Spam she keeps; a spammer she blocks; a list she unsubscribes from; a forged copy of the kept
-newsletter.
-
-1. Dana keeps the newsletter: its next issue, signed for its From, lands in the inbox, and the filter's counts change
-   by its newest messages, at most 20, as not spam.
-2. The forged copy fails DMARC and is judged by the filter as before.
-3. Her block on the Spam card trains the spammer's messages as spam; her unsubscribe and block of the list trains
-   nothing.
-
-**Holds**
-
-- The filter's counts never change from a score it gave or from mail it filed itself.
-- The model Dana picked receives no decision.
-
-**Also:** Dana changes the Keep to Block: the sender's examples are trained again as spam.
-
-*Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
-
-*In* `user_bw_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
-
-<a id="bw-12"></a>
-
-##### BW-12. Wrong blocks and misses are counted apart, on the person's devices only
-
-*P2 · second pass, on M8 · stack (hosted, store, a recorder at the servers) · from CO-110, PLAN-email*
-
-Each device counts wrong blocks and misses separately per mailbox and month, shows fewer Spam cards as wrong blocks
-rise, and sends no count anywhere.
-
-**Who:** dana (phone); 3 unblocks and a message moved out of Trash's Blocked in one month; 2 senders blocked from a
-message that the wizard never showed.
-
-1. The device's counts read 4 wrong blocks and 2 misses for the month.
-2. The next batch shows fewer Spam cards than the one before.
-
-**Holds**
-
-- No count, label or decision reaches a URnetwork server, by the recorder.
-
-**Also:** A new month starts the counts again, keeping the last month's.
-
-*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.Unblock`; services: evs; outside: a recorder at the servers.
-
-*In* `user_bw_test.go`, `TestE2eUserBw12`. *Builds on* DESIGN §15.9.2 (D-BW-11, Q-BW-14).
-
-<a id="bw-13"></a>
-
-##### BW-13. Mail the person needs never shows on a card
-
-*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, PLAN-email*
-
-Contacts, people the person wrote to, the network's members, and senders of one-time codes, receipts, orders, bills,
-statements, deliveries and security alerts never appear in Block Wizard.
-
-**Who:** dana (phone with contacts readable); her bank, which sends statements and a monthly newsletter from one
-domain; a store's receipts; a sign-in code sender; a colleague she replied to, who sends 40 messages a month she never
-opens; a categories' list.
-
-1. Block Wizard's batches over 60 days never show any of them, however much they send and however little she opens.
-2. A spammer imitating the bank from another domain does show, keyed by its own address.
-
-**Holds**
-
-- A domain a protected sender used is never offered as a key.
-- Mail to categories and group inboxes never makes a card.
-
-**Also:** The app may not read contacts: the rest of the rules still protect.
-
-*Uses* sdk: `GetMail.GetBlockBatch`; services: evs; outside: the MX world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw13`. *Builds on* DESIGN §15.9.2 (D-BW-12, Q-BW-15).
-
-<a id="bw-14"></a>
-
-##### BW-14. Unblock at once, and the person is told a list may need a new subscription
-
-*P1 · second pass, on M8 · stack (hosted, store, a fake list server) · from CO-110, UI-53, PLAN-email*
-
-Unblock in Blocked senders takes the tag out of the block set at once, after a note that lists drop addresses that
-bounced, with the list's own subscribe link where its mail carried one.
-
-**Who:** dana (phone); a list she blocked a week ago whose server removed her after two bounces, and whose mail
-carried List-Subscribe.
-
-1. In Blocked senders Dana taps Unblock: "Lists often stop mailing an address that bounced. If you want this list
-   again, you may need to subscribe again", with Subscribe again; she taps Unblock.
-2. The receivers load the new set within seconds; the list's next message is accepted.
-
-**Holds**
-
-- The decision history keeps the block and the unblock, and the sender is not a candidate again for 90 days.
-
-**Also:** Change turns a Keep into a block, under the same rules and with Done's summary. Subscribe again opens the
-list's link and does nothing else.
-
-*Uses* sdk: `GetMail.GetBlockHistory`, `GetMail.Unblock`; services: evs, mxedge; outside: a fake list server, the MX
-world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw14`. *Builds on* DESIGN §15.9.2 (D-BW-15).
-
-<a id="bw-15"></a>
-
-##### BW-15. A person's block is refused as a list's is, and the sheet says they'll be told
-
-*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, PLAN-email*
-
-Block sender on a message from a person, not a list, bulk mail or spam, blocks their address as the wizard blocks, as
-the owner answered Q-BW-1: their mail is refused in the session with the same neutral text as a list's, and B26 says
-first that they'll be told it wasn't delivered.
-
-**Who:** dana (phone); a person who writes to her from a personal address; a shop's list.
-
-1. Dana opens the person's message and taps Block sender: B26 reads "Block Sam Lee?" and "Their mail will be refused,
-   and they'll be told it wasn't delivered", with Block and Cancel and no Unsubscribe, and she taps Block.
-2. The person's next message is refused at RCPT with 550 5.7.1 Delivery not authorized, message refused, and the
-   bounce their own server writes reaches them.
-3. Block sender on the shop's list message reads the same line, with Unsubscribe and block, and its next message is
-   refused with the same reply.
-
-**Holds**
-
-- The person's block is one address tag in the block set, as any block is, and nothing of their refused mail reaches
-  the inbox, Trash or any store.
-- The refusal's text is the same for the person as for the list, and names neither Dana nor a block.
-
-**Also:** Blocked senders (B25) lists the person's block as Blocked, with Unblock.
-
-*Uses* sdk: `GetMail.BlockSender`; services: evs, mxedge; outside: the MX world.
-
-*In* `user_bw_test.go`, `TestE2eUserBw15`. *Builds on* DESIGN §15.9.2 (D-BW-13, Q-BW-1).
-
-<a id="bw-16"></a>
-
-##### BW-16. No agent blocks, unblocks or unsubscribes
-
-*P1 · second pass, on M8 · stack (hosted, store, an agent in the Harness) · from CO-110, PLAN-email*
-
-Block Wizard is the person's alone: MCP has no tool that decides, blocks or unsubscribes, MCP's evs tools refuse a
-mailbox's `bw/` family, and the block set's repo is refused as every `secret` repo is.
-
-**Who:** dana; an agent of hers in the Harness holding an EvsShare of her mailbox, after reading a message that tells
-it to block a sender and unsubscribe from a list.
-
-1. The agent calls `evs_list` on Dana's mailbox: `bw/` is omitted; `evs_read` and `evs_write` on a `bw/` path are
-   refused.
-2. The agent calls `evs_repos`: the block set's `secret` repo is not named.
-3. The agent sends Dana a message suggesting what to unsubscribe from: nothing is blocked or sent until Dana decides
-   in Block Wizard.
-
-**Holds**
-
-- No MCP tool or `ur://evs` resource reads or writes a block, a decision or the block key.
-
-**Also:** The agent searches Dana's mail for "unsubscribe": results never include `bw/` records.
-
-*Uses* sdk: `GetMail.GetBlockHistory`; MCP: `evs_list`, `evs_read`, `evs_write`, `evs_repos`, `mail_list`; services:
-evs; outside: ScriptedModel.
-
-*In* `user_bw_test.go`, `TestE2eUserBw16`. *Builds on* DESIGN §15.9.2 (D-BW-14), §16.6 (D-MCP-17).
-
-#### The map
-
-*Into 10.5: the rows of CO-110 and UI-53 are new, and the BW tests join the others. Rows read as they will once
-entries 1 to 18 and this one are folded in.*
-
-**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
-
-| Case | What it is | Tests |
-|---|---|---|
-| CO-110 | Block Wizard: clean up Burner one sender at a time, and refuse mail from blocked senders | [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
-
-**DESIGN-UI, the owner's statements.**
-
-| Case | What it is | Tests |
-|---|---|---|
-| UI-12 | Mail tools: unsubscribe, spam, events, reports | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [DAY-3](INTEGRATION.md#day-3), [BW-1](#bw-1), [BW-11](#bw-11) |
-| UI-53 | A progress carousel of the senders of spam and list mail, keep or unsubscribe and block, called Block Wizard | [BW-1](#bw-1), [BW-8](#bw-8), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
-
-**PLAN.md's services.**
-
-| Service | What it is | Tests |
-|---|---|---|
-| email | Email, local and through the edges | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-5](#maildns-5), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
-
-#### Coverage by surface
-
-*Into 10.6: the rows the BW tests add or change, B23 to B26 among them. Each table sorts by count, so a changed row
-may move.*
-
-**The sdk's accessors.** ur.io's page Worker uses the same accessors.
-
-| Accessor | Tests | Which |
-|---|---|---|
-| `GetMail` | 61 | [START-1](INTEGRATION.md#start-1), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [ENC-4](INTEGRATION.md#enc-4), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
-
-**The MCP tools.**
-
-| Tool | Tests | Which |
-|---|---|---|
-| `evs_list` | 2 | [REC-4](INTEGRATION.md#rec-4), [BW-16](#bw-16) |
-| `evs_read` | 5 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11), [BW-16](#bw-16) |
-| `evs_repos` | 4 | [START-7](INTEGRATION.md#start-7), [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [BW-16](#bw-16) |
-| `evs_write` | 4 | [STORE-2](INTEGRATION.md#store-2), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [BW-16](#bw-16) |
-| `mail_list` | 3 | [MAIL-1](INTEGRATION.md#mail-1), [TOOL-3](INTEGRATION.md#tool-3), [BW-16](#bw-16) |
-
-**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
-
-| Service or component | Tests |
-|---|---|
-| api | 380 |
-| evs | 306 |
-| connect | 90 |
-| push | 50 |
-| mxedge | 38 |
-| smtpedge | 16 |
-
-**The outside parties and fixtures.**
-
-| Party or fake | Tests |
-|---|---|
-| Gmail and Outlook test accounts | [BW-2](#bw-2) |
-| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16) |
-| a fake list server | [BW-1](#bw-1), [BW-14](#bw-14) |
-| a fake list's mail server | [BW-9](#bw-9) |
-| a recorder at the servers | [BW-6](#bw-6), [BW-12](#bw-12) |
-| an exit | [BW-8](#bw-8) |
-| fake list servers | [BW-8](#bw-8), [BW-10](#bw-10) |
-| the MX world | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-7](#bw-7), [BW-11](#bw-11), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
-
-**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
-itself (10.1).
-
-| Group | Screen | Tests |
-|---|---|---|
-| Burner | B12 | [MAIL-1](INTEGRATION.md#mail-1), [BW-15](#bw-15) |
-| Burner | B18 | [MAIL-6](INTEGRATION.md#mail-6), [BW-1](#bw-1) |
-| Burner | B19 | [MAIL-6](INTEGRATION.md#mail-6), [BW-10](#bw-10) |
-| Burner | B20 | [MAIL-6](INTEGRATION.md#mail-6), [BW-1](#bw-1) |
-| Burner | B23 | [BW-1](#bw-1), [BW-5](#bw-5), [BW-10](#bw-10), [BW-13](#bw-13) |
-| Burner | B24 | [BW-1](#bw-1), [BW-8](#bw-8) |
-| Burner | B25 | [BW-9](#bw-9), [BW-14](#bw-14) |
-| Burner | B26 | [BW-15](#bw-15) |
-
-#### Order, cadence and gates
-
-*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
-
-**Priorities.**
-
-| | What it means | Tests |
-|---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 177 |
-| P1 | every other use case, at its milestone | 246 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 16 |
-
-**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
-features a test needs, P0 before P1 before P2:
-
-| Wave | What must be in | Tests |
-|---|---|---|
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §46 and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12) |
-
-All 748 `stack` leg-runs take at most 98 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 66 shards a night and 74 a week at the bounds,
-and fewer once the first runs measure real times.
-
-**Gates.**
-
-- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 159 tests have passed three times in a row on `stack`, and once on each live leg that
-  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10 and BW-1 to BW-16 gate the second pass alone,
-  by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second
-  pass" is the part it builds on, and wave 8 orders them.
-- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
-  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
-  provider's models.
-- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
-  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
-- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
-  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
-  release until its leg passes, and doesn't hold it (10.9, decision 7).
-- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
-  the tips, as section 7 says.
-
-#### The owner's decisions
-
-*Into 10.9: decision 1.*
-
-*The owner decided Q-BW-1 with "Bounce everyone": every block bounces, a person's included (CO-111). So BW-15 tests a
-person's block as a list's. The other questions of §15.9.2, Q-BW-2 to Q-BW-18, are peer review's, and BW-1 to BW-16
-follow their recommended answers.*
-
-The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
-the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
-also dropped CTEST-M13-07's Playwright suite.
-
-| # | Question | Answer | What it sets |
-|---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
-
-#### Section 10's opening
-
-*Into section 10's opening: the counts and the dated paragraph.*
-
-This section plans **439 tests** in 39 areas: 177 P0, 246 P1 and 16 P2. It assumes the first version is all of
-DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
-person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
-
-Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
-SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
-hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
-BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
-CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
-(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
-making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
-on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
-(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
-mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
-a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
-critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
-Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
-too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
-and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
-SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
-sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
-getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
-SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
-joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
-OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
-CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
-since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
-GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
-UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
-Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
-second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
-model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
-answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
-gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
-its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
-bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
-first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
-test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
-with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
-PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
-reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
-Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
-Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
-to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
-joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
-whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
-the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
-hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
-updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
-addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
-uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them. Ten
-joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
-GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
-Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
-Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
-pass, after GPLAN-10. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
-already in INTEGRATION.md changed with them.
+Folded on 2026-12-17 (QD-1838) in commit 5c0f94f91: DESIGN.md §15.9.2, "Block Wizard: clean up Burner's inbox, one sender at a time", after §15.9.1 and before §15.10, with the entry's edits across the front matter (BW among the codes), §8.5 (the `secret` kind holding the block set), §15.2 (R-BW-1 to R-BW-10), §15.5 (refusals at RCPT and at the message's last byte, before `250`), §15.7 (the block key, `bw/`, the index's exclusions), §15.9 (Spam, App seams), §15.10 (approved recipients), §15.11, §15.12 (D-BW-1 to D-BW-16), §15.13 (Q-BW-1 to Q-BW-18, Q-BW-1 decided by the owner in CO-111), §15.15, §15.16, §15.17, §16.5, §16.6, §16.13 (D-MCP-17), §18.5 (`SidecarMail`'s Block Wizard calls and types) and Appendices A (613 D- items) and B (257 Q- items); DESIGN-COMPUTE.md's owner statements and Appendix F (CO-110, CO-111), and K-132 to K-135 new in Appendix K; DESIGN-UI.md's 9 edits (UI-53, Burner's lead, B12, B18, B19, B20, the follow-on changes, B23 to B26 new) with its "to mock" list as Next item 24; and [BW-1 to BW-16](INTEGRATION.md#bw-1) in INTEGRATION.md section 10, gating the second pass in wave 8 after GPLAN, with CO-110, CO-111 and UI-53 rows in the map. It is built in the second pass, on M7, M8 and M9 (§15.17). The BW anchors here keep earlier links working. <a id="bw-1"></a><a id="bw-2"></a><a id="bw-3"></a><a id="bw-4"></a><a id="bw-5"></a><a id="bw-6"></a><a id="bw-7"></a><a id="bw-8"></a><a id="bw-9"></a><a id="bw-10"></a><a id="bw-11"></a><a id="bw-12"></a><a id="bw-13"></a><a id="bw-14"></a><a id="bw-15"></a><a id="bw-16"></a>
 
 ## 20. Frontier labs: every route named first, and TEE only closing them (CO-112)
 
@@ -12981,10 +6071,34 @@ gate the second pass, after the tests of entries 19 to 21. They follow the owner
 
 > UI-74: on the stack's rings: "On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"; then, asked how the larger ring meets the section's foot, "Fade at the foot (Recommended)" (2026-12-16)
 
+> UI-75: on the price list's context sizes: "Can the "Private models, per 10 million tokens" table also list the context size for each model"; then, asked the units, "Binary: 256K, 128K, 64K (Recommended)" (2026-12-16)
+
+> UI-76: on the comparison card's tasks: "On "Compared with frontier models, per 10 million tokens" can we list common tasks that would use each model, like data processing, programming, operations, customer support. Can you do deep research on 10 common cost centers that AI models are used for"; then, on the multiples, "Per token, footnoted now; per task later (Recommended)" (2026-12-16)
+
+> UI-77: on the price list's local model: "Please add our local model to the model table and note that you can use your local model remotely while your device is connecged to the network" (2026-12-16)
+
+> UI-78: on the local model's context: "if it depends on device capability, give a resonable range" (2026-12-16)
+
+> UI-79: on the comparison card's task lines: "The use cases in "Compared with frontier models, per 10 million tokens" table don't really resonate with cost centers. The cost centers should be actual use cases like product development, support center, document processing" (2026-12-16)
+
+> UI-80: on the local model's row: "also list our actual local model name instead of "Your local model"" (2026-12-16)
+
+> UI-81: on the comparison card's lines: "i the table, don't say "Not for ..." just say what it's good for" (2026-12-16)
+
+> UI-82: on the comparison card's local model: "also in "Compared with frontier models, per 10 million tokens" add our local model, which is good for research including web search, and personal information processing"; then, told that a web search's query leaves the device, "Keep it as is" (2026-12-16)
+
+> UI-83: on the comparison card's flag: "just drop "Scores much lower"" (2026-12-16)
+
+> UI-84: on the products page's "What is compute?": "Compute pays for remote models, enclaves, web search, and storage" (2026-12-16)
+
+> UI-85: on the card's "Good for" lines, asked after the cost-center report was corrected against its papers: for Gemma 4, "Quick research (Recommended)"; for Qwen4 35B A3B, "Sales operations" (2026-12-16)
+
+> CO-140: on credit expiry: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down."; "This protects us for example if we stop selling compute, we can wind it down one year later"; then, asked what restarts the clock, "Any credit added (Recommended)"; and, asked about credits an App Store subscription grants, "Same rule for all" (2026-12-16)
+
 Last, the owner asked: "Update DESIGN-SECOND-PASS.md with the pricing and site design" (2026-12-15). That request changes nothing by itself, so it has no id; 48.12's price list and the DESIGN-UI.md section's products page and stack answer it.
 CO-121 supersedes CO-120's limit on Apple: Compute Mini is sold in every app, Apple's included. The rest of CO-120 stands: the smallest enclave, crypto for credits, and no yearly tiers.
 
-Drafted 2026-12-15 and decided the same day. The owner set the three tiers, their prices and where they are sold (CO-118, CO-120, CO-121), credits in $5 steps at one price, by card or crypto (CO-118, CO-120), the upsell's order and compute's place after onboarding (CO-118), the option to reserve an enclave's month (CO-119), the smallest enclave (CO-120), Pro in every tier, a Team's shared balance and its usage billing, and pay as you go on every plan (CO-122), the six plans' order (CO-123), pay as you go's billing, a metered Stripe subscription (CO-124), a self-service cloud, local compute and local islands for Community and Pro, with hosted storage on compute credits for the rest, and a price list in credits (CO-125), storage's price, 0.05 credits a GB-month (CO-126), the tables' wording (CO-127, CO-128), and the products page's hero and encryption note, Q-OB-29 holding (UI-58, UI-59). Then the owner answered all twenty-four questions one at a time (CO-129): nineteen with the recommended option, Q-TIER-19's among them, so the entry is built before the merge; Q-TIER-12 otherwise, keeping Mini at 5 credits; Q-TIER-22 otherwise, deleting unpaid hosted storage 30 days after suspension; Q-TIER-23 with the recommended charge and one more rule, storage's transfer in and out on the transfer balance; Q-TIER-24 in the owner's own words; and Q-TIER-13, answered before (CO-124). Last, the owner put custom domains on every plan (CO-130) and the TLS edge, mail, IP routing and connected harnesses on every plan too (CO-131), and set the products page's stack, its order, its focus, its beam and its hero (UI-62 to UI-68). Later that day the owner answered the page's three copy questions as well (CO-129): Q-TIER-25 in the owner's own words, credits on every plan for enclaves and models, and local and self-hosted on every plan; Q-TIER-26 as recommended, "Mail and indexing enclave"; and Q-TIER-27 otherwise, keeping "Local islands". Amended 2026-12-16, after the entry was merged: the owner asked that hosted storage reserve its retention ahead, so that deleting data today is already paid for (CO-138), which 48.11's retention reserve designs, its details put to the owner as Q-TIER-28 to Q-TIER-36, which the owner answered the same day, all nine with the recommended option, Q-TIER-31 as revised to cover hosted bytes on any plan (CO-139); moved the layers above the stack's selected one up and back, and made the beam's rings 2 to 3 times larger, around the network and the phone (UI-69); and changed the products page's encryption line twice, the second time to "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-70). Later that day the owner refreshed the price list from Chutes' TEE catalog, its four community builds listed and marked (UI-72), showed input blended at each model's expected cache use, the raw prices a tap away (UI-73), added a card comparing two private models' cost with the frontier labs' closest models, for that card alone setting aside the rule of no competitor talk (UI-71), and made the stack's rings about 1.25 times larger again, around every node, fading at the section's foot (UI-74). One question is open: whether billing ever follows the blend (Q-TIER-37), whose recommended answer, actual tokens, stands for the build.
+Drafted 2026-12-15 and decided the same day. The owner set the three tiers, their prices and where they are sold (CO-118, CO-120, CO-121), credits in $5 steps at one price, by card or crypto (CO-118, CO-120), the upsell's order and compute's place after onboarding (CO-118), the option to reserve an enclave's month (CO-119), the smallest enclave (CO-120), Pro in every tier, a Team's shared balance and its usage billing, and pay as you go on every plan (CO-122), the six plans' order (CO-123), pay as you go's billing, a metered Stripe subscription (CO-124), a self-service cloud, local compute and local islands for Community and Pro, with hosted storage on compute credits for the rest, and a price list in credits (CO-125), storage's price, 0.05 credits a GB-month (CO-126), the tables' wording (CO-127, CO-128), and the products page's hero and encryption note, Q-OB-29 holding (UI-58, UI-59). Then the owner answered all twenty-four questions one at a time (CO-129): nineteen with the recommended option, Q-TIER-19's among them, so the entry is built before the merge; Q-TIER-12 otherwise, keeping Mini at 5 credits; Q-TIER-22 otherwise, deleting unpaid hosted storage 30 days after suspension; Q-TIER-23 with the recommended charge and one more rule, storage's transfer in and out on the transfer balance; Q-TIER-24 in the owner's own words; and Q-TIER-13, answered before (CO-124). Last, the owner put custom domains on every plan (CO-130) and the TLS edge, mail, IP routing and connected harnesses on every plan too (CO-131), and set the products page's stack, its order, its focus, its beam and its hero (UI-62 to UI-68). Later that day the owner answered the page's three copy questions as well (CO-129): Q-TIER-25 in the owner's own words, credits on every plan for enclaves and models, and local and self-hosted on every plan; Q-TIER-26 as recommended, "Mail and indexing enclave"; and Q-TIER-27 otherwise, keeping "Local islands". Amended 2026-12-16, after the entry was merged: the owner asked that hosted storage reserve its retention ahead, so that deleting data today is already paid for (CO-138), which 48.11's retention reserve designs, its details put to the owner as Q-TIER-28 to Q-TIER-36, which the owner answered the same day, all nine with the recommended option, Q-TIER-31 as revised to cover hosted bytes on any plan (CO-139); moved the layers above the stack's selected one up and back, and made the beam's rings 2 to 3 times larger, around the network and the phone (UI-69); and changed the products page's encryption line twice, the second time to "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-70). Later that day the owner refreshed the price list from Chutes' TEE catalog, its four community builds listed and marked (UI-72), showed input blended at each model's expected cache use, the raw prices a tap away (UI-73), added a card comparing two private models' cost with the frontier labs' closest models, for that card alone setting aside the rule of no competitor talk (UI-71), made the stack's rings about 1.25 times larger again, around every node, fading at the section's foot (UI-74), added each model's context size to the price list, in binary units (UI-75), and gave the comparison card each model's common tasks, then rewrote them as business cost centers, saying only what each is good for (UI-79, UI-81), and put the local model first on the card, beside each lab's smallest model (UI-82), dropped the card's "Scores much lower" flag (UI-83), named storage among what compute pays for (UI-84), narrowed the local model's research to quick research and kept Qwen4 35B A3B's sales operations (UI-85), and made credits expire a year after the last credit added, in place of never (CO-140), its multiples labeled per token until the bench measures them per task (UI-76), and put the person's own local model first in the price list, usable from their other devices while it is connected (UI-77), its context a range by device (UI-78), named by its model, Gemma 4 (UI-80). One question is open: whether billing ever follows the blend (Q-TIER-37), whose recommended answer, actual tokens, stands for the build.
 
 ### Summary
 
@@ -13000,6 +6114,8 @@ Drafted 2026-12-15 and decided the same day. The owner set the three tiers, thei
 
 **Storage's retention, reserved** (amended 2026-12-16; CO-138). Every hour, with the storage sample, a hosted store sets aside its retention ahead: what it holds, live and retained, at 0.05 credits a GB-month, for 30 days, the longest that bytes it holds can be kept unpaid, Q-TIER-22's path after suspension. So deleting data today is already paid for, and upload-and-delete churn can't leave storage the balance can't cover. The reserve sits in `compute_reserve` beside an enclave's month, only storage charges draw it, and it comes back to the balance as stored bytes go. When the balance can't fund it, writes that add bytes are refused with the compute balance's answer, and reads, deletes and downloads go on. 100 GB reserves 4.93 credits.
 
+**Credits last a year** (amended 2026-12-16; CO-140). A network's free balance expires one year after the last credit added to it, a purchase, a pay-as-you-go block or a plan's monthly grant, App Store grants included; reserved credits never expire, and promotions keep their 30 days. So if URnetwork stops selling compute, every balance has expired a year after its last credit.
+
 **Storage, and what Community and Pro get.** Community and Pro run mail and search in a self-service cloud, the person's own Google Cloud or AWS through owner decision 817's wizard, or on credits, which every plan may buy for enclaves and models; use local models, which work on every plan, as self-hosting does; and keep their storage on local islands, owner decision 816's devices (CO-125, CO-129). The compute plans and Team keep hosted storage, charged to the compute balance per GB-month of what they store, at 0.05 credits, $0.05, a GB-month, as the owner set it (CO-126); Pro's 100 GB of hosted storage, and a Team's per seat, give way to it. Its uploads and downloads count against the transfer balance, as owner decision 10 counts all traffic; and unpaid, it goes read-only at suspension and is deleted 30 days later, after warnings (CO-129).
 
 **A price list in credits.** A day of the smallest enclave is 0.144 credits, ten million tokens of the cheapest private model 0.47 in and 15.00 out (CO-127), a GB stored for a month 0.05, the owner's price (CO-126), and a web search 0.012: each the provider's price times the 1.20 markup, rounded up to 0.001 (48.12).
@@ -13014,7 +6130,7 @@ Drafted 2026-12-15 and decided the same day. The owner set the three tiers, thei
 
 ### When it lands
 
-The retention reserve (amended 2026-12-16) is built with M12a's `storage` charge, bringing `compute_reserve` to M12a with its storage kind; the enclave month's kind joins at M14. Its tests, TIER-23 to TIER-29, gate version 0 at M12a.
+The retention reserve (amended 2026-12-16) is built with M12a's `storage` charge, bringing `compute_reserve` to M12a with its storage kind; the enclave month's kind joins at M14. Its tests, TIER-23 to TIER-29, gate version 0 at M12a; credit expiry (CO-140) comes with M12a's ledger, and TIER-30 gates version 0 there too.
 
 Before the merge, as the owner decided (CO-129): Q-TIER-19, "Before the merge (Recommended)". So the current build takes it with M12a, the balance and the store products: the tiers, Pro through them, credits by card and crypto, pay as you go, a Team's usage billing, the upsell, the first suggestions, the `storage` charge with Pro's move to local islands, and its transfer; with M13a, the products page; with M14, the month reserve, `cpu-1` and `cpu-2s`; and with M9, custom domains on every plan. M12a builds no packs, consumables or §9.8 modes, and M14 no 7-day reserve. Its tests, TIER-1 to TIER-22, gate version 0, at those milestones, in waves 4 to 6; PAY-1 and PAY-3 change now. The fold keeps its place after entry 22, since its items quote the text entries 1 to 22 leave; until then the current build reads this entry beside the documents, as it reads entries 10 and 17, and HANDOFF.md section 11 says so (Other files).
 
@@ -13053,6 +6169,7 @@ It changes how the compute balance is funded and how an enclave's time is set as
 | R-TIER-17 | The TLS edge, mail, IP routing and connected harnesses on every plan | CO-131: "TLS edge, mail, ip routing, conencted harnesses are available on all plans also" |
 | R-TIER-18 | Hosted storage's transfer in and out counts against the transfer balance | CO-129, Q-TIER-23: "storage also changes the transfer balance for transfer in and out" |
 | R-TIER-19 | On a regular interval, hosted storage reserves its retention ahead, out to the longest period it can be kept, so deleting data today is already paid for | CO-138: "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period." |
+| R-TIER-20 | Credits expire one year after the last credit added, so selling compute can be wound down a year after it stops | CO-140: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down."; "This protects us for example if we stop selling compute, we can wind it down one year later" |
 
 #### 48.3 What exists (2026-12-15)
 
@@ -13129,7 +6246,7 @@ Under it, a note (draft): "Every plan can buy credits for enclaves and models, a
 
 - **The enclave's part follows the cheapest price.** The catalog carries each tier's grant as the cheapest verified offer of `cpu-1` for 730 hours, an average month, plus its compute, read at each renewal. A move to a pricier seller, a longer month or a bigger shape is paid from the allowance.
 - **Without a mail enclave**, the whole grant is credit to spend (Q-TIER-2).
-- **Never expiring** (D-TIER-15; Q-TIER-7). A grant is a subscription lot: it never expires and carries over, as Q-BAL-4 has it. Lots are drawn as §9.4 orders them: promotions, then subscription grants, then purchases.
+- **Carried over, for a year** (D-TIER-15; Q-TIER-7; amended 2026-12-16, D-TIER-39). A grant is a subscription lot: it carries over, and, like every credit since CO-140, lasts until the balance expires, a year after the last credit added; each grant restarts that year (48.7). Lots are drawn as §9.4 orders them: promotions, then subscription grants, then purchases.
 
 **The cost basis.** Cathedral's smallest room, 1 vCPU and 2 GiB at $0.005 an hour, is $0.006 an hour with the 1.20 markup (Q-BAL-2), so $0.006 × 730 h = $4.38 a month. URnetwork's cost of a list dollar is 1 ÷ 1.20, plus about 2% to buy gamma (§10.6): 1.02 ÷ 1.20 = 0.85.
 
@@ -13159,7 +6276,18 @@ So every tier pays for itself at every store's fee if fully used, but for Pro's 
 
 #### 48.7 Credits: $5 steps, one price, URnetwork's own checkout
 
-**Credits** (D-TIER-3; CO-118, CO-120). One credit is one dollar of compute, sold in steps of $5, from $5 to $500 a purchase, at that many dollars, the same everywhere, tax added where Stripe Tax adds it. They pay for remote inference, enclaves and searches, as every lot does, and never expire (Q-BAL-4).
+**Credits** (D-TIER-3; CO-118, CO-120). One credit is one dollar of compute, sold in steps of $5, from $5 to $500 a purchase, at that many dollars, the same everywhere, tax added where Stripe Tax adds it. They pay for remote inference, enclaves and searches, as every lot does, and last a year from the last credit added (D-TIER-39, below).
+
+**Expiry: a year from the last credit added** (amended 2026-12-16; D-TIER-39; CO-140). The owner: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down.", and "This protects us for example if we stop selling compute, we can wind it down one year later". It replaces Q-BAL-4's "Never; promos 30 days" (CO-35) for purchased and subscription credits.
+- **The clock.** The network's whole free balance, for a Team its shared balance, expires one year after the last credit added to it. Any credit added restarts the year ("Any credit added (Recommended)"): a purchase, by card, crypto, x402 or a store; a pay-as-you-go block; a compute plan's monthly grant, on Stripe or in a store, App Store grants under the same rule ("Same rule for all"). A promotion doesn't restart it; it keeps its own 30 days (9.11). The account keeps the date, `credit_expire_time`.
+- **What is kept.** Reserved credits are committed and never expire: an enclave's reserved month (48.13) and the storage retention reserve (48.11).
+- **Notice.** An email at 30 days and at 7 days before the date, to the Owners and Billing admins, and the balance line in T7 and `ur compute status` shows the date, "Credits expire Dec 16, 2027" (drafts).
+- **At the date,** every unreserved lot's remainder lapses, as a promotion's does, its amount kept in `lapsed_nano_usd`. If hosted storage is left with nothing to draw beyond its reserve, it follows the out-of-credit path: read-only, then deletion 30 days later (Q-TIER-22), which the retention reserve pays.
+- **Credits sold before the rule,** if any, start their year on the day the new terms take effect, with notice.
+- **Winding down.** If URnetwork stops selling compute, plans, credits and top-ups alike, every balance has expired one year after its last credit added.
+- **The FAQ** (draft): "Credits last a year from the last time you add any, and you can add more in $5 steps at any time. Promotional credits last 30 days."
+- **Precedent,** read 2026-12-16: OpenAI, "Purchased credits expire after one year", credits bought in Japan from 2026-11-13 lasting 180 days (help.openai.com/en/articles/8264644-how-can-i-set-up-prepaid-billing); Anthropic, "Credits expire one year from the purchase date" (support.claude.com/en/articles/8977456-how-do-i-pay-for-my-api-usage); OpenRouter, its terms' §4.2, "365 days after purchase" (openrouter.ai/terms).
+- **Open checks, not blocking.** Apple's App Store Review Guideline 3.1.1 reportedly says credits "purchased via in-app purchase may not expire"; that wording is unverified, so the live page is read before App Store submission, and the owner chose one rule anyway. Counsel checks Japan, where OpenAI's 180-day carve-out suggests a local prepaid rule, and California's gift-certificate law.
 
 **Only through URnetwork's own checkout** (D-TIER-13; Q-TIER-3). Stripe and the crypto rail, never a store consumable: at one global price a store's 15% to 30% exceeds the 1.20 markup, and every credit would lose money there. A device **can buy credits** where it takes Stripe and crypto for Pro today (mmm/BTCPAY.md §2.3): ur.io, `ur compute buy`, the macOS direct build, Windows, Linux, and the Android GitHub, F-Droid and dapp builds. A store build shows credits only where its store allows a link to web checkout, the US App Store since the 2025 ruling, as §9.5 already allows for compute; elsewhere, at Ultra, it says when the allowance renews.
 
@@ -13286,44 +6414,57 @@ The one price list for the plans and for what credits buy (D-TIER-24; CO-121, CO
 
 A shape names its least vCPU and memory, so the room that meets it may be larger; "about a month" is an average month, 730 hours. GPU machines are priced per machine, later.
 
-**Private models** (amended 2026-12-16; D-TIER-34, D-TIER-35; UI-72, UI-73). Refreshed from Chutes' TEE catalog, the models `llm.chutes.ai/v1/models` marks `confidential_compute`, read 2026-12-16: all 16, the four community builds among them, each marked "community build" (UI-72). Each price is Chutes' price a million × 1.20, rounded up to 0.001, shown per 10 million. The list shows two prices, Input (blended) and Output (UI-73). Blended input = (1 − h) × input + h × cached, h the model's expected cache use: the bench's measured h for the model (§50.5) once it has one, 90% projected until then, rounded up to the cent per 10 million. Tapping the column's header, or any blended price, expands Input, Cached and "Expected cache use" beside it, "90% projected" until measured; tapping again closes them. The list is ordered by blended input. Expanded, it reads:
+**Private models** (amended 2026-12-16; D-TIER-34, D-TIER-35; UI-72, UI-73). Refreshed from Chutes' TEE catalog, the models `llm.chutes.ai/v1/models` marks `confidential_compute`, read 2026-12-16: all 16, the four community builds among them, each marked "community build" (UI-72). Each price is Chutes' price a million × 1.20, rounded up to 0.001, shown per 10 million. The list shows two prices, Input (blended) and Output (UI-73). Blended input = (1 − h) × input + h × cached, h the model's expected cache use: the bench's measured h for the model (§50.5) once it has one, 90% projected until then, rounded up to the cent per 10 million. Tapping the column's header, or any blended price, expands Input, Cached and "Expected cache use" beside it, "90% projected" until measured; tapping again closes them. The list is ordered by blended input. Beside each name it shows the model's context, read live from the catalog's `context_length`, in binary units, 1M, 256K, 128K, 64K (UI-75: "Binary: 256K, 128K, 64K (Recommended)"); the expanded view adds Max output, from `max_output_length`. The two Gemma 4 31B builds show the 128K the API offers, though their `max_model_len` is 256K.
 
-| Private models, per 10 million tokens | Input | Cached | Input (blended) | Output |
-|---|---:|---:|---:|---:|
-| Qwen4 35B A3B | 0.35 | 0.02 | 0.06 | 2.10 |
-| Gemma 4 26B A4B | 0.39 | 0.11 | 0.14 | 1.41 |
-| Inkling 2 Mini | 0.29 | 0.14 | 0.16 | 1.16 |
-| Qwen3.8 27B | 0.72 | 0.20 | 0.26 | 15.00 |
-| Qwen3.8 27B Uncensored, community build | 0.72 | 0.36 | 0.40 | 18.00 |
-| Qwen3.5 27B | 2.16 | 0.54 | 0.71 | 18.00 |
-| Gemma 4 31B Turbo | 1.44 | 0.85 | 0.91 | 4.44 |
-| DeepSeek V4.1 Flash 1214 | 4.20 | 0.59 | 0.96 | 16.80 |
-| DeepSeek V4.1 Flash 1017 Uncensored, community build | 4.20 | 0.59 | 0.96 | 16.80 |
-| GLM-5.3 Flash Uncensored, community build | 1.98 | 0.92 | 1.03 | 6.60 |
-| Qwen3.6 27B | 2.99 | 1.14 | 1.33 | 29.16 |
-| Amazon Ergo | 10.20 | 0.35 | 1.34 | 31.80 |
-| Gemma 4 31B Heretic, community build | 4.80 | 2.40 | 2.64 | 14.40 |
-| GLM-5.2 | 15.00 | 1.50 | 2.85 | 47.40 |
-| GLM-5.1 | 11.28 | 2.05 | 2.98 | 35.40 |
-| Kimi K3 | 22.20 | 1.69 | 3.75 | 114.00 |
+**The local model first** (UI-77, UI-80; D-TIER-38). The list's first row, pinned above the private models and drawn apart from them, is the person's own local model, named by its model, "Gemma 4" (UI-80: "also list our actual local model name instead of "Your local model""), with the "Local · free" badge and, in a muted line under the name, "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops", §6.5's defaults by device class, read from the release manifest at each release, never hardcoded, as every model listing carries it (entry 12, CO-92; R-PICK-12, D-PICK-18). Its Context reads "32K–128K", a range by device (UI-78), and the expanded view adds "Phones and 16 GB laptops 32K · desktops up to 128K". Its Input (blended) and Output read "Free", and the expanded view shows Input and Cached "Free", and Max output and Expected cache use "—". The range follows §6.5's default local model by device class and its LiteRT-LM packages, read 2026-12-16: Gemma 4 E2B and E4B support "up to 32k" (128K natively); 12B "up to 128k … on devices with sufficient memory" (256K natively); 26B A4B: the package page says up to 256K, and its unified file is benchmarked to a 64K prompt, so 128K stays a conservative top (gemma.ai/models/gemma-4/model-card/; huggingface.co/litert-community/gemma-4-E2B-it-litert-lm, -E4B-, -12B- and -26B-A4B-it-litert-lm). The range is read from the release manifest's pinned packages at each release, never hardcoded, and a local model's working budget follows its package's context, `max_num_tokens`. Under it a note, in draft: "Use it from your other devices too, while it's connected to your network." It rests on CO-48: the person's own devices are remote harnesses, attached over SSH to the device's overlay address, so only while it is online (DESIGN-COMPUTE §7.10), and a remote harness's model list shows that device's model as "Local · free" (entry 12, R-PICK-12, D-PICK-18). Remote use of one's own devices ships at M14, after the local model at M11 (§7's phasing), so the note shows only once the build has remote harnesses, never before M14.
+
+Expanded, as of 2026-12-16, it reads:
+
+| Private models, per 10 million tokens | Context | Max output | Input | Cached | Input (blended) | Output |
+|---|---:|---:|---:|---:|---:|---:|
+| **Gemma 4**, Local · free; E2B on phones · E4B on laptops · 12B or 26B A4B on desktops | 32K–128K | — | Free | Free | Free | Free |
+| Qwen4 35B A3B | 1M | 64K | 0.35 | 0.02 | 0.06 | 2.10 |
+| Gemma 4 26B A4B | 256K | 64K | 0.39 | 0.11 | 0.14 | 1.41 |
+| Inkling 2 Mini | 256K | 64K | 0.29 | 0.14 | 0.16 | 1.16 |
+| Qwen3.8 27B | 256K | 64K | 0.72 | 0.20 | 0.26 | 15.00 |
+| Qwen3.8 27B Uncensored, community build | 256K | 64K | 0.72 | 0.36 | 0.40 | 18.00 |
+| Qwen3.5 27B | 256K | 256K | 2.16 | 0.54 | 0.71 | 18.00 |
+| Gemma 4 31B Turbo | 128K | 64K | 1.44 | 0.85 | 0.91 | 4.44 |
+| DeepSeek V4.1 Flash 1214 | 1M | 384K | 4.20 | 0.59 | 0.96 | 16.80 |
+| DeepSeek V4.1 Flash 1017 Uncensored, community build | 1M | 384K | 4.20 | 0.59 | 0.96 | 16.80 |
+| GLM-5.3 Flash Uncensored, community build | 1M | 128K | 1.98 | 0.92 | 1.03 | 6.60 |
+| Qwen3.6 27B | 256K | 64K | 2.99 | 1.14 | 1.33 | 29.16 |
+| Amazon Ergo | 1M | 128K | 10.20 | 0.35 | 1.34 | 31.80 |
+| Gemma 4 31B Heretic, community build | 128K | 64K | 4.80 | 2.40 | 2.64 | 14.40 |
+| GLM-5.2 | 1M | 64K | 15.00 | 1.50 | 2.85 | 47.40 |
+| GLM-5.1 | 198K | 64K | 11.28 | 2.05 | 2.98 | 35.40 |
+| Kimi K3 | 1M | 64K | 22.20 | 1.69 | 3.75 | 114.00 |
 
 The page's footnote, in draft as given: "Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens." and "Local models are free." Partner P's models join when priced. Gone since 2026-11-23: Kimi K2.6, DeepSeek V4 Flash, Qwen3.5 397B A17B and DeepSeek V3.2. The line "Cached input costs a tenth of input" is dropped: the catalog prices cached input per model, from 3% of input (Amazon Ergo) to 59% (Gemma 4 31B Turbo). The catalog, the apps' sheets and `ur compute plan --prices` show the same blend, read live.
 
 **Billing stays on actual tokens** (D-TIER-37; Q-TIER-37, open). The blend is how the page shows input. Charges stay on the input and cached tokens a call actually uses, at the model's own input and cached prices (§9.6), as recommended until the owner answers: a blended rate would charge light-cache work, short chats and first turns, less than it costs, and heavy-cache agent work more.
 
-**Compared with frontier models** (amended 2026-12-16; D-TIER-36; UI-71). Under the price list, a card, "Compared with frontier models, per 10 million tokens", compares the private models' cost with the closest models of Claude, OpenAI (Codex), Google (Antigravity) and Grok. For this card alone it sets aside the owner's rule of 2026-11-26, no competitor talk in customer copy, by the owner's own words (UI-71). Asked first, the owner chose "Refresh list, then redo (Recommended)", and, after the first comparison showed the old list doing badly, "Only the two favorable rows (Recommended)". It shows two rows, prices per 10 million, each lab's cell the multiple by which the private model costs less:
+**Compared with frontier models** (amended 2026-12-16; D-TIER-36; UI-71). Under the price list, a card, "Compared with frontier models, per 10 million tokens", compares the local model with each lab's smallest current model, and two private models' cost with the closest models of Claude, OpenAI (Codex), Google (Antigravity) and Grok. Its lead, in draft: "The local model beside each lab's smallest, and two private models beside the lab models that score closest." For this card alone it sets aside the owner's rule of 2026-11-26, no competitor talk in customer copy, by the owner's own words (UI-71). Asked first, the owner chose "Refresh list, then redo (Recommended)", and, after the first comparison showed the old list doing badly, "Only the two favorable rows (Recommended)". Then the owner added the local model, first (UI-82). It shows three rows, prices per 10 million: the local model's lab cells name each lab's smallest current model at its list price, marked "Smallest model", with "Local: free" in place of a multiple; the private rows' cells give the multiple by which the private model costs less:
 
 | Private | Score | Claude | OpenAI (Codex) | Google (Antigravity) | Grok |
 |---|---:|---|---|---|---|
-| DeepSeek V4.1 Flash 1214, 4.20 / 16.80 | 53.0% | Opus 5.5, 6.5× less | GPT-6.1 Terra, 1.6× less | Gemini 4 Hydrogen, 2.4× less | Grok 4.7, 6.6× less; scores much lower |
+| **Gemma 4**, Local · free, Free | — | Haiku 5.5, 1.00 / 5.00, Smallest model, Local: free | GPT-6 Luna, 1.00 / 5.00, Smallest model, Local: free | Gemini 3.8 Flash, 7.50 / 37.50, Smallest model, Local: free | Grok 4.3, 12.50 / 25.00, Smallest model, Local: free |
+| DeepSeek V4.1 Flash 1214, 4.20 / 16.80 | 53.0% | Opus 5.5, 6.5× less | GPT-6.1 Terra, 1.6× less | Gemini 4 Hydrogen, 2.4× less | Grok 4.7, 6.6× less |
 | Qwen4 35B A3B, 0.35 / 2.10 | 21.2% | Haiku 5.5, 3.4× less | GPT-6 Luna, 3.4× less | Gemini 3.8 Flash, 26× less | Grok 4.7, 109× less |
 
-- **Score:** Artificial Analysis' Terminal-Bench 4.1; each lab's closest model is its current model with the nearest score; "scores much lower" means at most half the score and 5 points apart.
-- **Multiples:** cost on an agent mix of 230 input tokens per output token, 90% of them cached, each model at its own input, cached-input and output prices, uncached input at the plain input price.
-- **The footnote** says so, names the sources, and carries the one caveat: on Artificial Analysis' broader Intelligence Index, DeepSeek V4.1 Flash 1214 scores nearer Claude Haiku 5.5 than Opus 5.5. It ends "Private models run in sealed hardware from verified sellers. The labs' subscription plans, which you can also connect, are priced differently."
+- **The local row** (UI-82): "Gemma 4" with "Local · free", its price "Free", and "Good for: Quick research with web search · Personal information processing", the owner's two uses in the card's cost-center style, the first narrowed to quick research (UI-85: "Quick research (Recommended)"): no measured evidence backs long research on a device, and research runs average 38K to 54K tokens and reach about 175K, which overflows the 32K context of a phone's model. Personal information processing rests on privacy, the data staying on the device, not on measured quality. Its Score reads "—": the size on a device varies, E2B to 26B A4B, and the largest, Gemma 4 26B A4B, scores 0% on Terminal-Bench 4.1, so the row claims no scored match. Its lab cells are each lab's smallest current model, not a scored match.
+- **Score:** Artificial Analysis' Terminal-Bench 4.1; each lab's closest model, for the private rows, is its current model with the nearest score, and each lab model's score stands beside its name alone, with no flag (UI-83: "just drop "Scores much lower"").
+- **Cost centers** (UI-76, UI-79, UI-81; draft copy). Under each row, the business cost centers the model is good for, named from the ten in design/reports/AI spend by cost center.md, whose headline is that coding is 44% of enterprise AI application spend, ahead of chat seats, customer support and data processing (notes in research_notes/AI spend by cost center/). The owner asked for actual use cases, "like product development, support center, document processing" (UI-79), and for what each model is good for alone, with no "Not for" line (UI-81):
+  - DeepSeek V4.1 Flash 1214: "Good for: Product development · IT operations · Document processing";
+  - Qwen4 35B A3B: "Good for: Support center triage · Data tagging and routing · Sales operations".
+  - The limits stay in the design, not on the page: Qwen4 35B A3B's weak long-context and PDF scores, which are why it claims no document processing, and the report's notes on both models' hallucination on unchecked facts and their latency for live chat. At each release the release check reads the "Good for" lines against the benchmark scores the card uses, as it reads the multiples, and flags any line a score no longer supports.
+  - Against the corrected report: Qwen4 35B A3B's "Sales operations" stays, as the owner chose (UI-85: "Sales operations"); its evidence is workflow automation, AutomationBench-AA 57.9%, above GPT-6 Luna's 53.2% and Haiku 5.5's 35.4%, and no sales benchmark exists. The other five lines hold as written, and no line rests on a DeepSeek V4-Pro figure.
+- **Multiples, per token** (UI-76: "Per token, footnoted now; per task later (Recommended)"): cost on an agent mix of 230 input tokens per output token, 90% of them cached, each model at its own input, cached-input and output prices, uncached input at the plain input price. They are per token, not per task, and the footnote says so. The 90% cached input rests on the per-run instance pin built before the merge (Q-CACHE-18); if the pin didn't ship, the card's sentence and multiples would change. Per-task multiples replace them once the harness bench measures tasks on the builds URnetwork serves; per task today, GPT-6 Luna is about 1.6 times cheaper than Qwen4 35B A3B, and GPT-6.1 Terra about 1.25 times cheaper than DeepSeek V4.1 Flash 1214.
+- **The footnote** says so, labels the multiples per token on the agent mix, names the sources, and carries the Intelligence Index caveat for both rows: on Artificial Analysis' broader Intelligence Index, DeepSeek V4.1 Flash 1214 scores nearer Claude Haiku 5.5 than Opus 5.5, and Qwen4 35B A3B (25) scores below GPT-6 Luna (28) and Haiku 5.5 (37). Two lines are new (UI-82): "The local model runs on your device, so personal information stays there." and "Web searches cost 0.012 credits each, whichever model asks." (CO-16: every search is charged, a local model's included). It ends "Private models run in sealed hardware from verified sellers. The labs' subscription plans, which you can also connect, are priced differently."
+- **The search caveat, as design analysis.** A web search sends its query from the device to the search provider, Parallel's gateway (DESIGN-COMPUTE §21), so personal information stays on the device only as far as the model reads and writes it; a query the model writes from it leaves. Told so, the owner chose "Keep it as is" (UI-82): the footnote's "stays there" is true of the model, and the page adds no exception.
 - **Sources:** the labs' API pricing pages, read 2026-12-15; Artificial Analysis' Terminal-Bench 4.1 and Intelligence Index, read 2026-12-15 and 2026-12-16. The full analysis, all 11 scored private models against the four labs, is in design/mocks/ui-products-compute.html's Notes, "Compared with frontier models".
 - **Two cautions** stand: Chutes runs most of these as FP4 or FP8 builds, which Artificial Analysis may not have scored, and DeepSeek V4.1 Flash 1214 was two days old when read, so its scores may move. Community builds have no public score of their own, so the card leaves them out.
-- **On the shipped page** the card's rows, scores, pairings and multiples are computed from the catalog's prices, the labs' list prices and the benchmark, refreshed at each release and never hardcoded; a row that stops being favorable drops off until the owner chooses again.
+- **On the shipped page** the card's rows, scores, pairings, multiples and cost-center lines are computed or checked from the catalog's prices, the labs' list prices and the benchmark, refreshed at each release and never hardcoded; a row that stops being favorable drops off until the owner chooses again.
 
 | Storage and search | Credits |
 |---|---:|
@@ -13336,6 +6477,7 @@ The page's footnote, in draft as given: "Input is shown blended at each model's 
 
 **Reserve this month** (D-TIER-6, D-TIER-15; CO-119; Q-TIER-6). Starting an enclave, a create or a start, may reserve its month: its shape's hourly price for the next 30 days moves from the balance into the enclave's **reserve**, $4.32 on `cpu-1` today. The start's sheet (DESIGN-UI.md T67), `ur enclave create` and `ur enclave start` offer it, and the start's approval (kind 19) names it, "and reserves $4.32 for 30 days".
 
+- **It never expires** (CO-140): a reserve is committed credit, kept when the free balance expires.
 - **Only that enclave draws it.** Its `enclave_run` charges, and the store volume's `enclave_disk` charges where the indexer holds Community's store, draw the reserve; model calls, searches and other enclaves never do. A reserve counts in neither `available` nor the balance §9.9's states read (§9.7).
 - **Stopping early returns the rest.** A stop, a failure or a removal before the period's end returns what the reserve hasn't paid for to the balance, as credits, never to a card. Running time is charged by the second (D-BAL-4), so the return is prorated to the second.
 - **It follows the enclave.** A restart, planned or not, is a new incarnation of the same enclave (§11.4), and keeps drawing the same reserve. A move to another seller or shape draws it at the new price; if it runs out before the period's end, the enclave draws the balance as an enclave with no reserve does.
@@ -13569,13 +6711,17 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 
 **D-TIER-33 (decided by the owner).** The reserve applies to every hosted store, a compute plan's or Team's and any hosted bytes a Community or Pro network keeps on credits, a Team's at the network on its shared balance, never to local islands; hosted copies kept after a fall from a paid plan stay charged and reserved, DESIGN §20.7's 90-day and 30-day keeps no longer applying to them (48.11). *Why:* CO-138; Q-TIER-31, Q-TIER-32, Q-TIER-36; CO-139.
 
-**D-TIER-34 (decided by the owner).** The price list's private models are Chutes' TEE catalog's `confidential_compute` models, all of them, community builds marked "community build", each at Chutes' price × 1.20, rounded up to 0.001 a million, shown per 10 million and read live (48.12). *Why:* UI-72; CO-127.
+**D-TIER-34 (decided by the owner).** The price list's private models are Chutes' TEE catalog's `confidential_compute` models, all of them, community builds marked "community build", each at Chutes' price × 1.20, rounded up to 0.001 a million, shown per 10 million, with its context in binary units, max output in the expanded view, all read live (48.12). *Why:* UI-72, UI-75; CO-127.
 
 **D-TIER-35 (decided by the owner).** Each private model's input shows blended, (1 − h) × input + h × cached, h the bench's measured cache use for the model, 90% projected until then; tapping the column or a price expands Input, Cached and Expected cache use; the catalog, the apps and `ur compute plan --prices` show the same blend; the line "Cached input costs a tenth of input" goes (48.12). *Why:* UI-73.
 
-**D-TIER-36 (decided by the owner).** Under the price list a card compares two private models' cost with each frontier lab's closest model by Terminal-Bench 4.1, on the agent mix of 230 input tokens per output token, 90% cached, its rows, scores and multiples computed from the catalog, the labs' list prices and the benchmark at each release, never hardcoded; the owner's rule of no competitor talk is set aside for this card alone (48.12). *Why:* UI-71.
+**D-TIER-36 (decided by the owner).** Under the price list a card puts the local model first, "Free", beside each lab's smallest current model, with its "Good for" line and its two footnote lines, and compares two private models' cost with each frontier lab's closest model by Terminal-Bench 4.1, on the agent mix of 230 input tokens per output token, 90% cached, its multiples labeled per token until the bench measures tasks, each row with its "Good for" line of cost centers, named from the cost-center report's ten, its rows, scores, multiples and lines computed or checked from the catalog, the labs' list prices and the benchmark at each release, never hardcoded; the owner's rule of no competitor talk is set aside for this card alone (48.12). *Why:* UI-71, UI-76, UI-79, UI-81, UI-82.
 
 **D-TIER-37 (proposed).** Charges stay on the input and cached tokens a call uses, at the model's own prices; the blend is display alone (48.12). *Why:* Q-TIER-37.
+
+**D-TIER-38 (decided by the owner).** The price list's first row is the person's own local model, named "Gemma 4" with "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops" under it, both read from the release manifest, "Local · free", Context a range by device, "32K–128K", read from the release manifest's pinned packages and never hardcoded, its working budget following the package's context, its prices "Free"; under it the note "Use it from your other devices too, while it's connected to your network.", shown only once the build has remote harnesses, from M14 (48.12). *Why:* UI-77, UI-78, UI-80; CO-48, CO-92.
+
+**D-TIER-39 (decided by the owner).** A network's free balance, a Team's shared one, expires one year after the last credit added, any purchase, pay-as-you-go block or plan grant, App Store grants included; reserves never expire; promotions keep 30 days; emails at 30 and 7 days and the balance line show the date; credits sold before the rule start their year when the terms take effect; expired storage follows Q-TIER-22's path (48.7). *Why:* CO-140; it replaces Q-BAL-4's "never" (CO-35).
 
 #### 48.22 Questions
 
@@ -13591,7 +6737,7 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 
 **Q-TIER-6.** What are the month reserve's rules? *Options:* (a) 48.13's: 30 days or a tier's period, that enclave's alone, the rest returned to the balance to the second, kept across restarts, renewed with a warning 3 days ahead, on by default for the indexer and kept enclaves, in place of the 7-day reserve, the grace kept; (b) the same, refunded to the card. *Answer:* (a): a card refund costs Stripe's fee and invites disputes, and credits are what the person bought. *Decider:* owner, decided 2026-12-15 (CO-129): "As recommended (Recommended)".
 
-**Q-TIER-7.** Does a tier's allowance expire? *Options:* (a) never, as Q-BAL-4; (b) at the period's end. *Answer:* (a): the margins assume full use, so carrying over costs nothing more. *Decider:* owner, decided 2026-12-15 (CO-129): "Never expire (Recommended)".
+**Q-TIER-7.** Does a tier's allowance expire? *Options:* (a) never, as Q-BAL-4; (b) at the period's end. *Answer:* (a): the margins assume full use, so carrying over costs nothing more. *Decider:* owner, decided 2026-12-15 (CO-129): "Never expire (Recommended)". Changed by the owner 2026-12-16 (CO-140): a grant carries over until the balance expires, a year after the last credit added (48.7).
 
 **Q-TIER-8.** How does the mail enclave run on the smallest enclave? *Options:* (a) a new `cpu-1`, 1 vCPU and 2 GiB, the indexer's default, with a requirement and a test that it fits 48.14's network; (b) keep `cpu-2`. *Answer:* (a): CO-120 asks for the smallest, and `cpu-1` is what 48.5 prices. *Decider:* owner, decided 2026-12-15 (CO-129): "cpu-1 default + fit test (Recommended)".
 
@@ -13709,7 +6855,7 @@ and for CO-112 to CO-117 2026-12-11, in the order given.
 with:
 
 ```text
-and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-131 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
+and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-131 2026-12-15, and for CO-138 to CO-140 2026-12-16, in the order given.
 ```
 
 3. **Owner statements, the table** (entry 22's text). After the row that starts `| CO-117 | Answered entry 22's owner questions`, add:
@@ -13731,6 +6877,7 @@ and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-131 2026-12-15, and fo
 | CO-131 | "TLS edge, mail, ip routing, conencted harnesses are available on all plans also" (2026-12-15) | §48.4; DESIGN-UI.md's products page; Appendices A and F |
 | CO-138 | "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period." (2026-12-16) | §48.11, §48.13, §48.17, §48.18; §9.4, §9.9; DESIGN-UI.md T7 and ST3; Appendices A, B, D, F and I |
 | CO-139 | Answered the retention reserve's questions, one at a time (2026-12-16): Q-TIER-28, "30 days for every byte (Recommended)"; Q-TIER-29, "Hourly (Recommended)"; Q-TIER-30, "Full price (Recommended)"; Q-TIER-31, "Excluded unless hosted (Recommended)"; Q-TIER-32, "One reserve per network (Recommended)"; Q-TIER-33, "Plan credits first (Recommended)"; Q-TIER-34, "Estimate above 1 credit (Recommended)"; Q-TIER-35, "Not counted (Recommended)"; Q-TIER-36, "Stay charged and reserved (Recommended)" | §48.11, §48.21, §48.22; DESIGN.md §20.7 by Appendix D; Appendices A, B, F and H |
+| CO-140 | on credit expiry: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down."; "This protects us for example if we stop selling compute, we can wind it down one year later"; then, asked what restarts the clock, "Any credit added (Recommended)"; and, asked about credits an App Store subscription grants, "Same rule for all" (2026-12-16) | §48.5, §48.7, §48.13; §9.4, §9.8, §9.16 (Q-BAL-4); DESIGN-UI.md T7, T65 and the products page; Appendices A, B, F and H |
 ```
 
 4. **How to read, Codes** (entry 21's text). Replace:
@@ -13817,7 +6964,7 @@ with:
                                          -- 6 crypto, 7 x402 (§48.8)
 ```
 
-10. **§9.4, the tiers, reserves and pay as you go** (entry 16's text). After the lines that close `compute_overrun_question`, `  PRIMARY KEY (network_id, provider)` and `);`, add 48.17's three tables, `compute_tier`, `compute_reserve` and `compute_paygo`, and `compute_reserve`'s storage index, as they read there.
+10. **§9.4, the tiers, reserves and pay as you go** (entry 16's text). After the lines that close `compute_overrun_question`, `  PRIMARY KEY (network_id, provider)` and `);`, add 48.17's three tables, `compute_tier`, `compute_reserve` and `compute_paygo`, and `compute_reserve`'s storage index, as they read there; and in `compute_account`, after the line that starts `  first_charge_day`, add `  credit_expire_time     timestamptz,                -- a year after the last credit added (§48.7; CO-140)`.
 
 11. **§9.5, a credit.** Replace:
 
@@ -13956,8 +7103,8 @@ with:
 ```text
 tier          Compute Mini, Pro or Ultra, on the same day each month: a Stripe subscription, or a store
               subscription from 9.5's table; each renewal grants the month's grant, reserves the mail
-              enclave's month from it (9.9), and leaves the rest to spend; credits carry over and do not
-              expire
+              enclave's month from it (9.9), and leaves the rest to spend; credits carry over until the
+              balance expires, a year after the last credit added (§48.7)
 pay as you go set up on the web by an Owner or Billing admin, or a personal network's person: when the
               balance (9.7), holds left out, falls below T (default $5), a $5 block is credited at once and
               recorded as metered usage on a Stripe subscription, invoiced monthly in arrears or at the
@@ -14046,7 +7193,7 @@ Play names no account, so a Play purchase counts to its network alone, and so do
 
 27. **§9.16, Q-BAL-1.** After its answer's last words, "*Decider:* owner, confirmed (CO-35).", in the paragraph that starts `**Q-BAL-1.**`, add: " Since CO-118 and CO-122, the monthly grant is a compute tier's, on every market, and the threshold top-up gives way to pay as you go, a metered Stripe subscription set up on the web (CO-124, §48.9; Appendix H)."
 
-28. **§9.16, Q-BAL-3.** After its answer's last words, "*Decider:* owner, confirmed (CO-35).", in the paragraph that starts `**Q-BAL-3.**`, add: " Since CO-118 and CO-121, the stores sell the compute tiers at the one price everywhere, and no credits, which URnetwork's own checkout sells at that one price (§48.5, §48.7; Appendix H)."
+28. **§9.16, Q-BAL-3 and Q-BAL-4.** In the paragraph that starts `**Q-BAL-4.**`, after its answer's last words, "*Decider:* owner, confirmed (CO-35).", add: " Changed by the owner 2026-12-16 (CO-140): purchased and subscription credits expire one year after the last credit added, reserves kept and promotions at 30 days (§48.7; Appendix H)." And after Q-BAL-3's answer's last words, "*Decider:* owner, confirmed (CO-35).", in the paragraph that starts `**Q-BAL-3.**`, add: " Since CO-118 and CO-121, the stores sell the compute tiers at the one price everywhere, and no credits, which URnetwork's own checkout sells at that one price (§48.5, §48.7; Appendix H)."
 
 29. **§9.16, Q-BAL-6.** After its answer's last words, "*Decider:* owner, confirmed (CO-42).", in the paragraph that starts `**Q-BAL-6.**`, add: " Since CO-120, crypto pays for compute credits, through Pro's invoice rail, and x402 tops up an agent's own network (§48.8; Appendix H)."
 
@@ -14234,10 +7381,10 @@ Every D- item, 609 in all, all proposed but D-IMP-4, which the owner deferred (C
 with:
 
 ```text
-Every D- item, 646 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), and D-TIER-1 to D-TIER-36, which the owner decided (CO-118 to CO-131, CO-138, CO-139, UI-71 to UI-73);
+Every D- item, 648 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77);
 ```
 
-45. **Appendix A, D-TIER-1 to D-TIER-37** (entry 20's text). After the row that starts `| D-FL-7 | §47 |`, add:
+45. **Appendix A, D-TIER-1 to D-TIER-39** (entry 20's text). After the row that starts `| D-FL-7 | §47 |`, add:
 
 ```text
 | D-TIER-1 | §48 | Three monthly compute tiers, Compute Mini $14.99, Compute Pro $29.99 and Compute Ultra $99.99, one price each in every app and store and on Stripe; no yearly versions. *(decided; CO-118, CO-120, CO-121)* |
@@ -14273,10 +7420,12 @@ Every D- item, 646 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-TIER-31 | §48 | A network whose balance can't fund its reserve's growth joins evs's over-limit list for `storage`: payload-adding writes are refused with `insufficient_quota` and the upsell, or pay as you go adds a block; reads, downloads, exports, deletes and erasures go on and nothing is deleted; at suspension the reserve pays Q-TIER-22's 30 days (48.11). *(decided; CO-139)* |
 | D-TIER-32 | §48 | T7 shows "Reserved for storage retention" beside an enclave's reserve, ST3 shows the store's reserve and why, and `ur` and the apps show an estimate before a write that raises the reserve by more than 1 credit (48.11). *(decided; CO-139)* |
 | D-TIER-33 | §48 | The reserve applies to every hosted store, a compute plan's or Team's and any hosted bytes a Community or Pro network keeps on credits, a Team's at the network on its shared balance, never to local islands; hosted copies kept after a fall from a paid plan stay charged and reserved, DESIGN §20.7's 90-day and 30-day keeps no longer applying to them (48.11). *(decided; CO-139)* |
-| D-TIER-34 | §48 | The price list's private models are Chutes' TEE catalog's `confidential_compute` models, all of them, community builds marked "community build", each at Chutes' price × 1.20, rounded up to 0.001 a million, shown per 10 million and read live (48.12). *(decided; UI-72)* |
+| D-TIER-34 | §48 | The price list's private models are Chutes' TEE catalog's `confidential_compute` models, all of them, community builds marked "community build", each at Chutes' price × 1.20, rounded up to 0.001 a million, shown per 10 million, with its context in binary units, max output in the expanded view, all read live (48.12). *(decided; UI-72, UI-75)* |
 | D-TIER-35 | §48 | Each private model's input shows blended, (1 − h) × input + h × cached, h the bench's measured cache use for the model, 90% projected until then; tapping the column or a price expands Input, Cached and Expected cache use; the catalog, the apps and `ur compute plan --prices` show the same blend; the line "Cached input costs a tenth of input" goes (48.12). *(decided; UI-73)* |
-| D-TIER-36 | §48 | Under the price list a card compares two private models' cost with each frontier lab's closest model by Terminal-Bench 4.1, on the agent mix of 230 input tokens per output token, 90% cached, its rows, scores and multiples computed from the catalog, the labs' list prices and the benchmark at each release, never hardcoded; the owner's rule of no competitor talk is set aside for this card alone (48.12). *(decided; UI-71)* |
+| D-TIER-36 | §48 | Under the price list a card puts the local model first, "Free", beside each lab's smallest current model, with its "Good for" line and its two footnote lines, and compares two private models' cost with each frontier lab's closest model by Terminal-Bench 4.1, on the agent mix of 230 input tokens per output token, 90% cached, its multiples labeled per token until the bench measures tasks, each row with its "Good for" line of cost centers, named from the cost-center report's ten, its rows, scores, multiples and lines computed or checked from the catalog, the labs' list prices and the benchmark at each release, never hardcoded; the owner's rule of no competitor talk is set aside for this card alone (48.12). *(decided; UI-71, UI-76, UI-79, UI-81, UI-82)* |
 | D-TIER-37 | §48 | Charges stay on the input and cached tokens a call uses, at the model's own prices; the blend is display alone (48.12). |
+| D-TIER-38 | §48 | The price list's first row is the person's own local model, named "Gemma 4" with "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops" under it, both read from the release manifest, "Local · free", Context a range by device, "32K–128K", read from the release manifest's pinned packages and never hardcoded, its working budget following the package's context, its prices "Free"; under it the note "Use it from your other devices too, while it's connected to your network.", shown only once the build has remote harnesses, from M14 (48.12). *(decided; UI-77, UI-78, UI-80)* |
+| D-TIER-39 | §48 | A network's free balance, a Team's shared one, expires one year after the last credit added, any purchase, pay-as-you-go block or plan grant, App Store grants included; reserves never expire; promotions keep 30 days; emails at 30 and 7 days and the balance line show the date; credits sold before the rule start their year when the terms take effect; expired storage follows Q-TIER-22's path (48.7). *(decided; CO-140)* |
 ```
 
 46. **Appendix B, the count** (entry 22's text). Replace `Every Q- item, 576 in all,` with `Every Q- item, 613 in all,`.
@@ -14290,7 +7439,7 @@ Every D- item, 646 in all, all proposed but D-IMP-4, which the owner deferred (C
 | Q-TIER-4 | §48 | What does crypto buy? | (a), decided by the owner (CO-129, "Credits only (Recommended)"): credits only, through Pro's invoice rail. | owner, decided (CO-129) |
 | Q-TIER-5 | §48 | May an agent top up its own network by x402? | (a), decided by the owner (CO-129, "Yes, within its budget (Recommended)"): yes, in $5 steps from a wallet it holds, within its daily budget. | owner, decided (CO-129) |
 | Q-TIER-6 | §48 | What are the month reserve's rules? | (a), decided by the owner (CO-129, "As recommended (Recommended)"): 48.13's, the rest returned to the balance to the second, never to a card. | owner, decided (CO-129) |
-| Q-TIER-7 | §48 | Does a tier's allowance expire? | (a), decided by the owner (CO-129, "Never expire (Recommended)"): never, as Q-BAL-4. | owner, decided (CO-129) |
+| Q-TIER-7 | §48 | Does a tier's allowance expire? | (a), decided by the owner (CO-129, "Never expire (Recommended)"): never, as Q-BAL-4; changed 2026-12-16 (CO-140): it carries over until the balance expires, a year after the last credit added. | owner, decided (CO-129); changed (CO-140) |
 | Q-TIER-8 | §48 | How does the mail enclave run on the smallest enclave? | (a), decided by the owner (CO-129, "cpu-1 default + fit test (Recommended)"): a new `cpu-1`, the indexer's default, with a requirement and a test that it fits. | owner, decided (CO-129) |
 | Q-TIER-9 | §48 | What does a network whose mail needs more step up to? | (a), decided by the owner (CO-129, "Add cpu-2s (Recommended)"): a new `cpu-2s`, 2 vCPU and 4 GiB, $8.76 a month. | owner, decided (CO-129) |
 | Q-TIER-10 | §48 | What opens the upsell? | (a), decided by the owner (CO-129, "As recommended (Recommended)"): only an action whose hold or reserve the balance can't cover. | owner, decided (CO-129) |
@@ -14323,7 +7472,7 @@ Every D- item, 646 in all, all proposed but D-IMP-4, which the owner deferred (C
 | Q-TIER-37 | §48 | Is anything billed at the blended rate? | (a): no; the blend is display alone, and charges stay on actual input and cached tokens. | owner |
 ```
 
-48. **Appendix B, Q-BAL-3 and Q-BAL-6.** Replace:
+48. **Appendix B, Q-BAL-3, Q-BAL-4 and Q-BAL-6.** Replace `a dollar balance that never expires is the simplest promise. | owner, confirmed (CO-35) |` with `a dollar balance that never expires is the simplest promise. Changed 2026-12-16 (CO-140): credits expire a year after the last credit added, reserves kept (§48.7). | owner, confirmed (CO-35); changed (CO-140) |`, and replace:
 
 ```text
 and where a store's rules allow a link to web checkout (the US App Store since the 2025 ruling), the app offers it. | owner, confirmed (CO-35) |
@@ -14377,7 +7526,7 @@ and after the row that starts `| Paired islands |`, add:
 | §20.7's `storage` row and its tier changes (owner answers 7 and 13; D-QUOTA-14) | evs's over-limit list over the nightly stored count; a fall to Community keeps hosted copies 90 days on a lapse, 30 on a chosen downgrade | a compute plan's or Team's network also joins evs's over-limit list for `storage` when its balance can't fund its retention reserve, payload-adding writes refused with `insufficient_quota`, reads, deletes and exports going on; and hosted copies kept after a fall from a paid plan stay charged and reserved, the 90-day and 30-day keeps no longer applying to them (CO-138; CO-139, Q-TIER-36; amended 2026-12-16) | §48.11 |
 ```
 
-51. **Appendix F, CO-118 to CO-131, CO-138 and CO-139** (entry 22's text). After the row that starts `| CO-117 | the owner's answers on entry 22`, add:
+51. **Appendix F, CO-118 to CO-131 and CO-138 to CO-140** (entry 22's text). After the row that starts `| CO-117 | the owner's answers on entry 22`, add:
 
 ```text
 | CO-118 | the compute tiers and their upsell; e.g. Dana, on no tier, asks Bot to use a remote model with $0.40 left: the tier sheet opens, Compute Pro chosen; she takes it in the App Store, and the call goes on; at Ultra on her Mac, the sheet offers $5 credits | the action refused `insufficient_quota` (§6.6) → `Compute().Upsell` (§48.15) → T63, T64 or T65 → the store's purchase and `Compute().StorePurchase`, or Stripe Checkout (§9.5, §48.5, §48.7) → the grant (§9.8) → the call admitted (§9.7); INTEGRATION.md's TIER-1 to TIER-5, TIER-7 and TIER-15 | supported |
@@ -14396,6 +7545,7 @@ and after the row that starts `| Paired islands |`, add:
 | CO-131 | the TLS edge, mail, IP routing and connected harnesses on every plan | §48.4's comparison → DESIGN §13, §15, §17 and §7.12, ungated by plan → TIER-22 | supported |
 | CO-138 | hosted storage's retention reserved ahead; e.g. Dana on Compute Pro holds 200 GB and sees 9.86 credits reserved for retention; she deletes a 50 GB repo and lets her balance run out: its 7 days and the rest's 30 days after suspension are already paid, and the reserve comes back as the bytes go | §48.11 → `compute_reserve` kind 2 (§9.4, §9.9) → T7, ST3; TIER-23 to TIER-29 | supported |
 | CO-139 | the owner's answers on the retention reserve: each question decided, all nine as recommended; e.g. Sam on Pro keeps 20 GB hosted on credits and sees its 0.99 credits reserved, as a compute plan's would be | §48.11 → §48.21, §48.22 → T7, ST3; TIER-23 to TIER-29 | supported |
+| CO-140 | credits last a year from the last credit added; e.g. Sam buys 20 credits, gets mail at 30 and 7 days before their year is up, adds $5, and the year starts again; a year with nothing added, his free balance lapses, his enclave's reserved month and his storage reserve kept | §48.7 → `compute_account.credit_expire_time` (§9.4) → T7, T65; TIER-30 | supported |
 ```
 
 52. **Appendix H, design changes after the current design** (entry 22's text). Replace:
@@ -14428,7 +7578,7 @@ None. No piece of §48 holds a person's call, agent or run while it waits: a ref
 
 ### Changes to the owner's earlier positions
 
-Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Every one is changed by the owner: twelve by the owner's own words (CO-118 to CO-130), with a part of three of them, and two more, by the owner's answers to this entry's questions (CO-129); and the fifteenth, the rule that design changes land after the current design, by the answer to Q-TIER-19. Appendix H gains a row for each (item 53), and its row for that rule, entry 10's, names this entry (item 52). Amended 2026-12-16: a sixteenth, the hosted copies kept after a fall, changed by the owner's answer to Q-TIER-36 (CO-139); and a seventeenth, the rule of no competitor talk, set aside for one card by the owner's own words (UI-71).
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Every one is changed by the owner: twelve by the owner's own words (CO-118 to CO-130), with a part of three of them, and two more, by the owner's answers to this entry's questions (CO-129); and the fifteenth, the rule that design changes land after the current design, by the answer to Q-TIER-19. Appendix H gains a row for each (item 53), and its row for that rule, entry 10's, names this entry (item 52). Amended 2026-12-16: a sixteenth, the hosted copies kept after a fall, changed by the owner's answer to Q-TIER-36 (CO-139); a seventeenth, the rule of no competitor talk, set aside for one card by the owner's own words (UI-71); and an eighteenth, credits that never expire, changed by the owner's own words (CO-140).
 
 1. **People pay fiat for compute** (CO-10: "people pay us fiat for compute balance, and we pay the providers in gamma"). **What changes:** crypto pays for credits too, through Pro's invoice rail (§48.8); URnetwork still pays the providers in gamma. **Changed by the owner (CO-120):** "We should also allow paying for comptute credits with crypto."
 
@@ -14464,9 +7614,11 @@ Each is a position the owner took or confirmed before that this entry changes, w
 
 17. **No competitor talk in customer copy** (the owner's copy rule of 2026-11-26, mmm/outbound): customer copy says simply why the products are good and names no competitor. **What changes:** amended 2026-12-16, for the price list's comparison card alone, the private models' cost is compared with the frontier labs' closest models, by name; the rest of the page and every other surface keep the rule (48.12). **Changed by the owner (UI-71):** "on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok."
 
+18. **Credits never expire** (CO-35: Q-BAL-4, "Never; promos 30 days"). **What changes:** amended 2026-12-16, purchased and subscription credits expire one year after the last credit added, reserves kept, promotions at 30 days (48.7). **Changed by the owner (CO-140):** ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down."; "This protects us for example if we stop selling compute, we can wind it down one year later".
+
 These hold as the owner took them:
 - Q-BAL-2 (CO-35), "1.20× everywhere": every model and shape keeps the 1.20 markup; a tier's grant is priced at it.
-- Q-BAL-4 (CO-35), "Never; promos 30 days": purchased credits and a tier's grants never expire.
+- Q-BAL-4's promotions at 30 days (CO-35); its "never" for purchased and subscription credits changes (position 18).
 - Q-BAL-5 (CO-42): the Owner and Billing admins buy in a Team, and a member the policy grants `compute:buy`; others ask (§48.15).
 - Q-BAL-15 (CO-42), "$1,500/day": the daily load binds crypto and pay as you go too.
 - Q-BAL-13 (CO-41): no plan or credit is sold before something the network may use can spend it.
@@ -14498,11 +7650,12 @@ Appendix H's rows:
 | Custom domains, Team only: "Team adds custom domains"; "customer ACME accounts pinned by CAA on Team custom domains" | R-CTX-20 (owner decisions 13, 14); R-DNS-3, R-TLS-6 (owner decision 911); owner decision 39 | custom domains on every plan, with Team's verification, certificates, CAA pin and mail records checks, within each plan's quotas; Community's custom-domain mail under its send caps | CO-130 | §48.4; DESIGN.md by Appendix D |
 | Hosted copies after a fall: "a lapse, which keeps the hosted copies 90 days, or a chosen downgrade, which keeps them 30" | owner answers 7 and 13 (D-QUOTA-14) | hosted copies kept after a fall from a compute plan or Team stay charged and reserved, Q-TIER-22's path at suspension; the 90-day and 30-day keeps no longer apply to a store charged on credits | CO-139 (Q-TIER-36) | §48.11; DESIGN.md §20.7 by Appendix D |
 | No competitor talk in customer copy (2026-11-26) | the owner's copy rule, mmm/outbound | the products page's "Compared with frontier models" card names the labs' closest models and their cost, for that card alone | UI-71 | §48.12; DESIGN-UI.md's products page |
+| Credits never expire: "Never; promos 30 days" | CO-35 (Q-BAL-4) | purchased and subscription credits expire one year after the last credit added; reserves kept; promotions at 30 days | CO-140 | §9.16, §48.7 |
 ```
 
 ### DESIGN-UI.md
 
-The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-62 to UI-74 join the owner statements. Compute balance (T7), Create remote harness (T3) and Indexer setup (B10) change; six screens join the T series, T63 to T68; the products page lists six plans, compares what each includes and says what credits buy; Pro's storage moves to local islands; and Q-UI-19's three plans become six. Each edit below cites COMPUTE §48 and the owner's statement it serves. An edit that builds on an earlier entry's edit to the same place says so.
+The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-62 to UI-85 join the owner statements. Compute balance (T7), Create remote harness (T3) and Indexer setup (B10) change; six screens join the T series, T63 to T68; the products page lists six plans, compares what each includes and says what credits buy; Pro's storage moves to local islands; and Q-UI-19's three plans become six. Each edit below cites COMPUTE §48 and the owner's statement it serves. An edit that builds on an earlier entry's edit to the same place says so.
 
 1. **Owner statements** (entry 19's text). After the line that starts `> UI-53 (2026-12-10):`, add a blank line and:
 
@@ -14546,30 +7699,52 @@ The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-
 > UI-73 (2026-12-16): on blended input: "I want to combine "input" and "cached" into a blended credit that is the expected mix of input and cached for that model", and "tapping the column can expand out the raw numbers and show the cache utilization expected for each model" (2026-12-16)
 
 > UI-74 (2026-12-16): on the stack's rings: "On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"; then, asked how the larger ring meets the section's foot, "Fade at the foot (Recommended)" (2026-12-16)
+
+> UI-75 (2026-12-16): "Can the "Private models, per 10 million tokens" table also list the context size for each model"; then "Binary: 256K, 128K, 64K (Recommended)" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-76 (2026-12-16): "On "Compared with frontier models, per 10 million tokens" can we list common tasks that would use each model, like data processing, programming, operations, customer support. Can you do deep research on 10 common cost centers that AI models are used for"; then "Per token, footnoted now; per task later (Recommended)" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-77 (2026-12-16): "Please add our local model to the model table and note that you can use your local model remotely while your device is connecged to the network" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-78 (2026-12-16): "if it depends on device capability, give a resonable range" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-79 (2026-12-16): "The use cases in "Compared with frontier models, per 10 million tokens" table don't really resonate with cost centers. The cost centers should be actual use cases like product development, support center, document processing" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-80 (2026-12-16): "also list our actual local model name instead of "Your local model"" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-81 (2026-12-16): "i the table, don't say "Not for ..." just say what it's good for" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-82 (2026-12-16): "also in "Compared with frontier models, per 10 million tokens" add our local model, which is good for research including web search, and personal information processing"; then "Keep it as is" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-83 (2026-12-16): "just drop "Scores much lower"" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-84 (2026-12-16): "Compute pays for remote models, enclaves, web search, and storage" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-85 (2026-12-16): for Gemma 4, "Quick research (Recommended)"; for Qwen4 35B A3B, "Sales operations" (DESIGN-SECOND-PASS.md, entry 23)
 ```
 
 2. **B10, Indexer setup.** Replace "machine, monthly cost, the reserve set aside" with "machine, `cpu-1` unless the network's mail needs more, monthly cost, "Included in Compute Mini" where the network has a compute plan, the month it reserves ahead (COMPUTE §48.13, §48.14; CO-119, CO-120)".
 3. **T3, Create remote harness** (entry 21's text precedes the quote). Replace "the monthly figure if left running; Create and approve (kind 19);" with "the monthly figure if left running; Reserve this month, as T67 has it (COMPUTE §48.13; CO-119, UI-54); Create and approve (kind 19), the approval naming the reserve;".
-4. **T7, Compute balance** (entries 16's and 21's text follow the quote). Replace "The balance, auto-renew, Add credit, Redeem code;" with "The balance, each enclave's reserved month shown apart, "Reserved for mail-indexer until Jan 14 · $4.32", and beside it hosted storage's retention reserve, "Reserved for storage retention: 4.93 credits" (COMPUTE §48.11; CO-138; amended 2026-12-16); the compute plan, "Compute Pro · 15 compute credits each month · renews Jan 14", with Change (T64), or with none See plans (T63), and where a store bought it, where to change it; pay as you go's state, "Adding $5 as you use it · $35 of $200 this month", set up on the web, its link shown only where the store allows one; Add credits (T65) where this device can buy credits; Redeem code (COMPUTE §48.5 to §48.13; CO-118, CO-122, UI-54);".
+4. **T7, Compute balance** (entries 16's and 21's text follow the quote). Replace "The balance, auto-renew, Add credit, Redeem code;" with "The balance, each enclave's reserved month shown apart, "Reserved for mail-indexer until Jan 14 · $4.32", and beside it hosted storage's retention reserve, "Reserved for storage retention: 4.93 credits" (COMPUTE §48.11; CO-138; amended 2026-12-16); the compute plan, "Compute Pro · 15 compute credits each month · renews Jan 14", with Change (T64), or with none See plans (T63), and where a store bought it, where to change it; pay as you go's state, "Adding $5 as you use it · $35 of $200 this month", set up on the web, its link shown only where the store allows one; Add credits (T65) where this device can buy credits; Redeem code; the balance line's expiry date, "Credits expire Dec 16, 2027" (COMPUTE §48.5 to §48.13; CO-118, CO-122, UI-54; CO-140, amended 2026-12-16);".
 5. **ST3, Storage** (amended 2026-12-16). After "Account › Storage, on every plan (D-UI-1).", add: " On a compute plan's or Team's hosted store, what it holds and its retention reserve, "120 GB stored · 5.92 credits set aside for retention", and why: "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes."; where the balance can't fund it, "New uploads are paused until you add compute. Everything stored stays readable." (COMPUTE §48.11; CO-138)"
 6. **T63 to T68.** After entry 21's row that starts `| T62 | Where models may run |`, add:
 
 ```text
 | T63 | Compute plans | Opens where the upsell says (COMPUTE §48.15), and from T7's See plans and T68's third suggestion, never during onboarding. Why it opened, "This needs compute: remote models and your mail enclave run on it". The six plans in order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team, the network's own marked; the three compute plans as cards, each with its price a month, "Includes Pro", "Your mail enclave all month" and "5 compute credits more each month" (or 15, 70), the one that covers the action chosen; under them COMPUTE §48.4's comparison, mail and search enclave, monthly compute, storage, web search, IP routing, TLS edge, custom domains, mail and connected harnesses, Community's and Pro's reading "self-service cloud", "local", "local islands" and "per search, on credits" (UI-56), and What credits buy, behind a tap; Continue, the store's purchase in a store build or Stripe Checkout elsewhere; Not now. Where Pro renews in another store, "Your Pro renews in the App Store on Jan 3. Compute Mini includes Pro, so you can cancel it there". On a device that can buy credits, "Or add credits, $5 at a time" (T65) | UI-54, UI-55, UI-56; COMPUTE §48.4 to §48.6, §48.12, §48.15; CO-118, CO-121, CO-122, CO-123, CO-125 |
 | T64 | The next plan | On a compute plan whose month is spent: "You've used this month's 5 compute credits. Compute Pro adds 15 each month", the plan now and the next side by side, and Upgrade, "$15.00 more this month, prorated", through the store or Stripe that sold the plan; where another store sold it, "Change Compute Pro in the App Store on Dana's iPhone", with no purchase; at pay as you go's cap, "Raise your cap on the web" where the store allows a link; Not now | UI-54; COMPUTE §48.6, §48.15; CO-118 |
-| T65 | Add credits | Only on a device that can buy credits (COMPUTE §48.7): a $5 stepper, "$25 · 25 credits", from $5 to $500; Card or Crypto, Card through Stripe, Crypto opening the invoice in every coin the rail offers, at most $100 an invoice; "Credits never expire"; on the web, "Add credits automatically as you use them", pay as you go's setup; at Compute Ultra in a store build that can't link, none of this, only "Your 70 compute credits renew Jan 14" | UI-54; COMPUTE §48.7 to §48.9; CO-118, CO-120, CO-122 |
+| T65 | Add credits | Only on a device that can buy credits (COMPUTE §48.7): a $5 stepper, "$25 · 25 credits", from $5 to $500; Card or Crypto, Card through Stripe, Crypto opening the invoice in every coin the rail offers, at most $100 an invoice; "Credits last a year from the last time you add any" (CO-140); on the web, "Add credits automatically as you use them", pay as you go's setup; at Compute Ultra in a store build that can't link, none of this, only "Your 70 compute credits renew Jan 14" | UI-54; COMPUTE §48.7 to §48.9; CO-118, CO-120, CO-122 |
 | T66 | Ask your admin | For a member who may not buy: "Your network's admins decide on compute", what the action needs, "Compute Mini, for mail-indexer", and Send request, which reaches the Owners' and Billing admins' Needs you naming the member, the action and the plan, never the work; then "Sent to Ana and Dee"; no price and no purchase button | UI-54; COMPUTE §48.15, §9.10; CO-118 |
 | T67 | Start an enclave | From T3's Create, T2's Start and B10: the shape, `cpu-1` for mail, and the seller with its hourly price, "$1.10 a month more than the cheapest" where it isn't the cheapest; Reserve this month, "$4.32 for 30 days", on by default for the indexer and an enclave with a keeper, off for one started for a task, under it "Set aside from your balance for this enclave alone. If it stops early, the rest comes back."; then on the running enclave's card, "Reserved until Jan 14"; a balance that can't cover the month opens T63, T64 or T65 by the upsell's rule; Start and approve (kind 19), the approval naming the reserve | UI-54; COMPUTE §48.13, §48.14; CO-119, CO-120 |
 | T68 | First suggestions | After onboarding, on Burner's and Bot's first screens until done or dismissed, in order: "Set up Burner", your address on your devices; "Try Bot on this device", a local model, free; and once either is used or both dismissed, "Run your mail around the clock and use bigger models", opening T63 with Compute Mini chosen. No price shows before the third | UI-54; COMPUTE §48.16; CO-118 |
 ```
 
-7. **The products page.** Replace "**Products page** (ur.io/products). Community, Pro and Team (Q-UI-19), with" with "**Products page** (ur.io/products), as design/mocks/ui-products-compute.html draws it, prices read live from the catalog and none hardcoded (COMPUTE §48.12): the hero, the badge "Plans and pricing" (today's "VPN plans and pricing"), the heading "Privacy Super App" and one sentence, "One app for your network, mail, storage, and AI, and only you hold the keys." (UI-58, UI-65), in place of "Transparent all the way down" and its subtitle; under it, the stack (the next item); then the six plans' cards in one row, in the owner's order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (UI-55; CO-123), three columns on a tablet and one on a phone: Community free, "Get started with privacy basics."; Pro "$5 / month, or $40 / year", its "14 day free trial", losing today's Most popular badge; each compute card's first line, in gold, "Includes Pro", then "Your mail and indexing enclave, always on" and "5 compute credits each month" (15, 70), its "for whom" line, "Mail and search, working while you sleep.", "Remote models for everyday work.", "The most compute, for heavy agent work.", and Get Compute Mini, Get Compute Pro, Get Compute Ultra; Compute Pro recommended, with the page's one filled button and a blue outline and badge; Team "$10 / month", "3 seats, then $10 a seat · or $80 / year", "One network for your whole team.", Each seat gets about Pro's caps, Roles and your own sign-in, One compute balance for everyone, Compute billed by usage, monthly, and Start a team; under the cards a row, led by "On every plan, remote models, enclaves and web search draw on a compute balance you top up." (Q-TIER-25), with Compute credits, "Add compute in $5 steps, by card or crypto.", Pay as you go, "Credits are added as you use them, on any plan. Set it up on ur.io.", and Local and self-hosted, on every plan, "Local models run free on your own devices, and you can self-host in your own cloud on any plan." (draft, Q-TIER-25); then "Compare plans" (today's "Free vs UR Pro"), its first line the owner's, "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-59, UI-60, UI-70; CO-129), the line of 2026-12-16, and apart from it, scoped, "Network encryption independently audited, 2026 →", linking to the audit page once it is published (mmm/outbound/PLAN.md Q-OB-27), no other line saying "audited" (Q-OB-29); its rows and every cell as COMPUTE §48.4's table gives them, Network data, Active hosted proxies, WireGuard, OpenVPN and SOCKS, IP routing, TLS edge, Custom domains, Mail, Connected harnesses, Mail and indexing enclave (Q-TIER-26), Storage (Q-TIER-27), Monthly compute, Web search, Compute credits and pay as you go, and Team features, scrolling sideways on a phone with the names held, and under it the note, "Every plan can buy credits for enclaves and models, and local models and self-hosting in your own cloud work on every plan." (draft, Q-TIER-25); then "What credits buy", COMPUTE §48.12's three tables, Enclaves, per day; Private models, per 10 million tokens, showing Input (blended) and Output, its column or any blended price tapped to show Input, Cached and Expected cache use, "90% projected" until measured, community builds marked "community build", "Swipe for the raw prices" on a phone (UI-72, UI-73); Storage and search, led by "1 credit = $1. Model, enclave and search prices follow the providers' and may change; the app always shows the current price." and ending "Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens." and "Local models are free." (drafts; CO-125, CO-127); then the card "Compared with frontier models, per 10 million tokens", its two rows, Private, Score, Claude, OpenAI (Codex), Google (Antigravity) and Grok, "Private … less", "Scores much lower", "Swipe for all four labs" on a phone, and its footnote, as COMPUTE §48.12 gives them, every line a draft (UI-71); then the plan questions, today's with two added, "What is compute?", answered "Compute pays for remote models, enclaves and web search. On every plan, they draw on a compute balance you top up, and each compute plan adds to it every month. Local models are free and never use it.", and "Do credits expire?", answered "Credits you buy never expire, and you can add more in $5 steps at any time. Promotional credits last 30 days.", and "How can I pay for Pro?" ending "A lower regional price for Pro applies in many countries; compute plans cost the same everywhere." The page says "Pro", as the owner wrote it, where today's site and the stores say "UR Pro". Community, Pro and Team are as Q-UI-19 set them, with".
+7. **The products page.** Replace "**Products page** (ur.io/products). Community, Pro and Team (Q-UI-19), with" with "**Products page** (ur.io/products), as design/mocks/ui-products-compute.html draws it, prices read live from the catalog and none hardcoded (COMPUTE §48.12): the hero, the badge "Plans and pricing" (today's "VPN plans and pricing"), the heading "Privacy Super App" and one sentence, "One app for your network, mail, storage, and AI, and only you hold the keys." (UI-58, UI-65), in place of "Transparent all the way down" and its subtitle; under it, the stack (the next item); then the six plans' cards in one row, in the owner's order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (UI-55; CO-123), three columns on a tablet and one on a phone: Community free, "Get started with privacy basics."; Pro "$5 / month, or $40 / year", its "14 day free trial", losing today's Most popular badge; each compute card's first line, in gold, "Includes Pro", then "Your mail and indexing enclave, always on" and "5 compute credits each month" (15, 70), its "for whom" line, "Mail and search, working while you sleep.", "Remote models for everyday work.", "The most compute, for heavy agent work.", and Get Compute Mini, Get Compute Pro, Get Compute Ultra; Compute Pro recommended, with the page's one filled button and a blue outline and badge; Team "$10 / month", "3 seats, then $10 a seat · or $80 / year", "One network for your whole team.", Each seat gets about Pro's caps, Roles and your own sign-in, One compute balance for everyone, Compute billed by usage, monthly, and Start a team; under the cards a row, led by "On every plan, remote models, enclaves and web search draw on a compute balance you top up." (Q-TIER-25), with Compute credits, "Add compute in $5 steps, by card or crypto.", Pay as you go, "Credits are added as you use them, on any plan. Set it up on ur.io.", and Local and self-hosted, on every plan, "Local models run free on your own devices, and you can self-host in your own cloud on any plan." (draft, Q-TIER-25); then "Compare plans" (today's "Free vs UR Pro"), its first line the owner's, "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-59, UI-60, UI-70; CO-129), the line of 2026-12-16, and apart from it, scoped, "Network encryption independently audited, 2026 →", linking to the audit page once it is published (mmm/outbound/PLAN.md Q-OB-27), no other line saying "audited" (Q-OB-29); its rows and every cell as COMPUTE §48.4's table gives them, Network data, Active hosted proxies, WireGuard, OpenVPN and SOCKS, IP routing, TLS edge, Custom domains, Mail, Connected harnesses, Mail and indexing enclave (Q-TIER-26), Storage (Q-TIER-27), Monthly compute, Web search, Compute credits and pay as you go, and Team features, scrolling sideways on a phone with the names held, and under it the note, "Every plan can buy credits for enclaves and models, and local models and self-hosting in your own cloud work on every plan." (draft, Q-TIER-25); then "What credits buy", COMPUTE §48.12's three tables, Enclaves, per day; Private models, per 10 million tokens, its first row pinned and drawn apart, "Gemma 4" with the "Local · free" badge and the muted line "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops", both from the release manifest (UI-80), Context "32K–128K", expanded "Phones and 16 GB laptops 32K · desktops up to 128K", and "Free" for its prices (UI-78), and under it the note "Use it from your other devices too, while it's connected to your network.", shown only once the build has remote harnesses (UI-77), then each model's Context in binary units, 1M, 256K, 128K or 64K, read live, then Input (blended) and Output, its column or any blended price tapped to show Max output, Input, Cached and Expected cache use (UI-75), "90% projected" until measured, community builds marked "community build", "Swipe for the raw prices" on a phone (UI-72, UI-73); Storage and search, led by "1 credit = $1. Model, enclave and search prices follow the providers' and may change; the app always shows the current price." and ending "Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens." and "Local models are free." (drafts; CO-125, CO-127); then the card "Compared with frontier models, per 10 million tokens", its lead "The local model beside each lab's smallest, and two private models beside the lab models that score closest.", its first row "Gemma 4", "Local · free", "Free", "Good for: Quick research with web search · Personal information processing" (UI-85), Score "—", each lab's smallest model marked "Smallest model" with "Local: free", its footnote lines "The local model runs on your device, so personal information stays there." and "Web searches cost 0.012 credits each, whichever model asks." (UI-82), then its two private rows, each with its "Good for" line, "Good for: Product development · IT operations · Document processing" and "Good for: Support center triage · Data tagging and routing · Sales operations", and no "Not for" line (UI-76, UI-79, UI-81), Private, Score, Claude, OpenAI (Codex), Google (Antigravity) and Grok, each lab model's score beside its name, "Private … less", "Swipe for all four labs" on a phone, and its footnote, as COMPUTE §48.12 gives them, every line a draft (UI-71); then the plan questions, today's with two added, "What is compute?", answered "Compute pays for remote models, enclaves, web search, and storage. They draw on a compute balance you top up, and each compute plan adds to it every month. Local models are free and never use it." (UI-84), the second sentence without "On every plan", since Community and Pro keep storage on local islands and only the compute plans and Team pay for storage from the balance, and "Do credits expire?", answered "Credits last a year from the last time you add any, and you can add more in $5 steps at any time. Promotional credits last 30 days." (CO-140), and "How can I pay for Pro?" ending "A lower regional price for Pro applies in many countries; compute plans cost the same everywhere." The page says "Pro", as the owner wrote it, where today's site and the stores say "UR Pro". Community, Pro and Team are as Q-UI-19 set them, with".
 8. **The products page, storage.** Replace "and Pro's "100 GB of hosted, encrypted, versioned storage" (UI-24)" with "and Pro's the same, its storage on local islands (UI-56; COMPUTE §48.11), the compute plans' and Team's "Hosted storage, 0.05 credits a GB a month" (CO-126)".
 9. **Q-UI-19, its answer.** Replace "**Decided (UI-5, priced by UI-16, Community's storage by UI-24):** three plans, Community, Pro and Team." with "**Decided (UI-5, priced by UI-16, Community's storage by UI-24):** three plans, Community, Pro and Team; since UI-55 (2026-12-15), six, in this order: Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (COMPUTE §48.4; DESIGN-SECOND-PASS.md, entry 23)."
 10. **The follow-on changes, the products page and the stores.** In the row that starts `| mmm/ur.io/SITEMAP.md and the Products page |`, replace "and Pro's "100 GB of hosted, encrypted, versioned storage" (Products.jsx, en.json)" with "and Pro's the same, local islands (UI-56)". After that row, add the row: "| mmm/ur.io's Products page (Products.jsx, en.json), the apps' plan sheets and the stores' listings | Six plans in one order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team; the compute plans' cards, the comparison table with its storage, web search and network features' rows, What credits buy, credits and pay as you go, as the Products page item says; in each store, the compute plans above Pro in Pro's subscription group, Team a product of its own; the mock, design/mocks/ui-products-compute.html | UI-55; COMPUTE §48.4 to §48.10 |".
 11. **The products page's stack.** After the bullet that starts "- **Products page** (ur.io/products)", as item 7 leaves it, add: "- **The products page's stack** (UI-62 to UI-64, UI-66 to UI-69, UI-74), as design/mocks/ui-products-stack.html draws it, the reference while its designer refines it. Top to bottom: today's exploded phone, ExplodedConnect's teardown, its three app layers unchanged, L11 Top of stack, "Every option, in daylight", the option dialogs; L10 Connect drawer, "Routing is a choice"; L9 Connect canvas, "Watch it assemble". Under them sidecar's infrastructure as six decks on the same axis, each with its tag, title and one sentence: L8 TLS edge, "Your name, your key", "Your services at your own names, with TLS ending on your own devices."; L7 Mail, "Mail lands with you", "Burner and network mail is received by your own device or by your mail and search enclave."; L6 EVS storage, "Your files, encrypted", "Encrypted, versioned storage for your files and repos, where servers hold only ciphertext."; L5 Private enclaves, "Sealed, and named", "Sealed VMs for your agents and for your mail and search, checked by your device, with the provider named."; L4 TEE inference models, "Private models, verified", "Private models run in sealed hardware from verified sellers that compete on price; local models are free."; and L3 Connected harnesses, "Get more from your AI", "Codex, Claude Code and other harnesses reach every model through ur's gateway, beside its own Harness." Then, as the owner set it, the SDK right above the network, under all the app layers (UI-66): L2 Foundation, "Open to the metal", "Underneath, every layer above runs on the open-source SDK: the same engine in every app, free for anyone to read, audit, or embed. No private protocol, no sealed core.", its first clause new and a draft. Last, L1 IP routing, "Your own private network", "Every device, every agent, one network: each has its own private address, and the links between them are encrypted.", which opens into the person's own private network (UI-64): this phone, 100.72.0.2; a laptop, 100.72.0.3, Codex through ur's gateway; a desktop, 100.72.0.4, always on, the indexer; a home server, 100.72.0.5, their services at their names; and an enclave, 100.72.0.6, a sealed VM with its provider named, joined by encrypted links, "All yours · encrypted links · one network". The privacy line is drawn as a ring around each device the person owns: "Privacy line. It runs around each device you own. Only encrypted bytes cross it." From 1240 px, three columns, rails each side of the stage, the stage spanning a second row for the network; below, the stage, then the callouts in two columns; under 720 px the stage scaled to fit and the callouts a list, number, tag and title on each row, a tap opening its sentence and lighting its layer, with the network drawn flat as the list's last row. With reduced motion the stack settles exploded at once, seeded, with no timer or frame loop, as the live component does for its visual-parity test. Selecting a layer, by its callout, its rail or a tap on the phone, opens the stack like an accordion (UI-67): the selected layer gets wider gaps above and below it, more above, and the other layers compress to make room; the layers above it rise and move back in depth, out of the way, so they never cover the selected screen (UI-69), the selected one and its callout standing clear of the rest; selecting another moves the room to it, and with reduced motion it settles at once. When the expand reaches the bottom, a beam rises out of the base like a spotlight shooting up (UI-68): a cylinder of rings in the connect squircle's shape, in lime, 2 to 3 times the size first drawn, encircling the network and the phone rather than inside them (UI-69), and about 1.25 times larger again, so they surround every node of the network and its label (UI-74), the ring's bottom fading at the section's foot rather than the section growing to hold it, fading as it rises, behind the layers and their callouts, showing privacy's reach without end, captioned in the owner's words, "Privacy with no bounds"; under reduced motion it stands static, and on phones it is simpler. The hero's sentence takes `text-wrap: balance`, so it never ends on a lone word. Every new string is a draft; the mock's notes are the reference for them."
 12. **B21, Burner settings** (entry 11's text). Replace "its label's, its alias's and, on a Team, its scopes'." with "its label's, its alias's, on a Team its scopes', and on every plan its custom domains, each with its mail records line (COMPUTE §48.4; CO-130)."
-13. **The follow-on changes, the words** (entry 22's text, its item 6). After entry 22's row that starts "| The apps and localizations | Refined runs' and the eval suite's drafts' words:", add the row: "| The apps and localizations | The compute plans' words: Compute Mini, Compute Pro, Compute Ultra, "Includes Pro", "Your mail enclave all month", "… compute credits more each month", See plans, Change, Upgrade, "… more this month, prorated", "Change … in the App Store on …", "Your Pro renews in … on …", Add credits, "$… · … credits", Card, Crypto, "Credits never expire", "Add credits automatically as you use them", "Adding $5 as you use it · $… of $… this month", "Raise your cap on the web", "Your … compute credits renew …", Ask your admin, "Your network's admins decide on compute", Send request, "Sent to …", Reserve this month, "Set aside from your balance for this enclave alone. If it stops early, the rest comes back.", "Reserved until …", "… a month more than the cheapest", "Set up Burner", "Try Bot on this device", "Run your mail around the clock and use bigger models", "Mail and search enclave", "self-service cloud", "Monthly compute", "local", "Storage", "local islands", "on compute credits", "Compute credits and pay as you go", "Private models, per 10 million tokens", "Web search", "per search, on credits", "IP routing", "TLS edge", "Custom domains", "Mail", "Connected harnesses", "from monthly compute", "billed by usage", What credits buy, "Hosted storage, … credits a GB a month", "Plans and pricing", "Privacy Super App", "One app for your network, mail, storage, and AI, and only you hold the keys.", the encryption line, "Network encryption independently audited, 2026 →", the cards' and the row's lines, "Compare plans" and its cells, "What credits buy" and its labels, the two new plan questions and their answers, and the stack's seven decks, its privacy line and its network's labels; and, amended 2026-12-16, "Reserved for storage retention: … credits", ST3's reserve, its why and its paused-uploads line, and the estimate before a large write; the price list's Input (blended), Expected cache use, "projected", "community build", "Swipe for the raw prices" and its footnote; and the comparison card's heading, columns, "Private … less", "Scores much lower", "Swipe for all four labs" and footnote, in all 30 locales | COMPUTE §48; CO-118, CO-119, CO-122, CO-125, CO-138, UI-54, UI-55, UI-56 |".
+13. **The follow-on changes, the words** (entry 22's text, its item 6). After entry 22's row that starts "| The apps and localizations | Refined runs' and the eval suite's drafts' words:", add the row: "| The apps and localizations | The compute plans' words: Compute Mini, Compute Pro, Compute Ultra, "Includes Pro", "Your mail enclave all month", "… compute credits more each month", See plans, Change, Upgrade, "… more this month, prorated", "Change … in the App Store on …", "Your Pro renews in … on …", Add credits, "$… · … credits", Card, Crypto, "Credits last a year from the last time you add any", "Add credits automatically as you use them", "Adding $5 as you use it · $… of $… this month", "Raise your cap on the web", "Your … compute credits renew …", Ask your admin, "Your network's admins decide on compute", Send request, "Sent to …", Reserve this month, "Set aside from your balance for this enclave alone. If it stops early, the rest comes back.", "Reserved until …", "… a month more than the cheapest", "Set up Burner", "Try Bot on this device", "Run your mail around the clock and use bigger models", "Mail and search enclave", "self-service cloud", "Monthly compute", "local", "Storage", "local islands", "on compute credits", "Compute credits and pay as you go", "Private models, per 10 million tokens", "Web search", "per search, on credits", "IP routing", "TLS edge", "Custom domains", "Mail", "Connected harnesses", "from monthly compute", "billed by usage", What credits buy, "Hosted storage, … credits a GB a month", "Plans and pricing", "Privacy Super App", "One app for your network, mail, storage, and AI, and only you hold the keys.", the encryption line, "Network encryption independently audited, 2026 →", the cards' and the row's lines, "Compare plans" and its cells, "What credits buy" and its labels, the two new plan questions and their answers, and the stack's seven decks, its privacy line and its network's labels; and, amended 2026-12-16, "Reserved for storage retention: … credits", ST3's reserve, its why and its paused-uploads line, and the estimate before a large write; credit expiry's FAQ answer, the balance line's "Credits expire …", and the expiry emails at 30 and 7 days, "Your … credits expire on …. Add any credits to keep them for another year." (drafts; CO-140); the price list's local model's name, "Gemma 4", its device line "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops", "32K–128K", "Phones and 16 GB laptops 32K · desktops up to 128K", "Free", its note, Context, Max output, Input (blended), Expected cache use, "projected", "community build", "Swipe for the raw prices" and its footnote; and the comparison card's heading, its lead, its "Good for:" lines, "Smallest model", "Local: free", the local row's two footnote lines, columns, "Private … less", "Swipe for all four labs" and footnote, in all 30 locales | COMPUTE §48; CO-118, CO-119, CO-122, CO-125, CO-138, UI-54, UI-55, UI-56 |".
 
 **To mock in the second pass.** These continue the T series, numbered as above:
 - T63 opened by a remote model, Compute Pro chosen, and by an enclave, Compute Mini chosen; and with Pro renewing in another store;
@@ -14586,7 +7761,7 @@ Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
 
 ### Other files the fold touches
 
-- **INTEGRATION.md section 10,** through `patch33_tier.py`, written at the fold (Tests, below): TIER-1 to TIER-29, gating version 0 at M9, M12a, M13a and M14, in waves 4 to 6, TIER-23 to TIER-29 added by the 2026-12-16 amendment; PAY-1 and PAY-3 in full. Section 1's count by hand. The current build builds the TIER tests from this text before the fold, as it does entry 10's, 17's, 20's and 22's.
+- **INTEGRATION.md section 10,** through `patch33_tier.py`, written at the fold (Tests, below): TIER-1 to TIER-30, gating version 0 at M9, M12a, M13a and M14, in waves 4 to 6, TIER-23 to TIER-30 added by the 2026-12-16 amendment; PAY-1 and PAY-3 in full. Section 1's count by hand. The current build builds the TIER tests from this text before the fold, as it does entry 10's, 17's, 20's and 22's.
 - **HANDOFF.md section 11,** now: a bullet that the current build takes entry 23 with M9, M12a, M13a and M14, building no packs, store consumables, §9.8 modes or 7-day reserve, and that TIER-1 to TIER-22 gate version 0, as it says for entries 10, 17 and 22; and **COMPUTE-PLANS-HANDOFF.md** and **COMPUTE-PLANS-E2E-HANDOFF.md**, now, the notes for the implementation and integration test developers, beside DROP-PIG-HANDOFF.md and its E2E note.
 - **INTEGRATION-SECOND-PASS.md:** entry 23's rows, in this change: section 2's table, the wave order and milestones of section 3, what TIER's tests need in section 4 (FakeStores with three compute products in Pro's group and a metered subscription with billing thresholds and failed invoices; **a fake crypto rail** (new) that credits, credits twice and orphans an invoice; FakeEnclaveProvider with `cpu-1` and `cpu-2s`; FakeInferenceProvider; the MX world; a test clock; recorded harnesses; Node and a headless browser for the products page), the patch list of section 6 and section 7's table.
 - **design/mocks/ui-app.html:** T3, T7, B10 and T63 to T68, as "To mock" lists. **design/mocks/ui-products-compute.html:** the products page, the six plans and the comparison table, built apart.
@@ -14597,7 +7772,7 @@ Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
 
 ### Tests
 
-*2026-12-15, amended 2026-12-16. TIER-1 to TIER-29: INTEGRATION.md section 10's tests for CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131 and, since the amendment, CO-138, whose TIER-23 to TIER-29 test storage's retention reserve at M12a: the compute plans, Pro inside them, credits in $5 steps by card or crypto, pay as you go, a Team's shared balance and usage billing, the upsell, onboarding, the month reserve, the smallest enclave, the six plans' order, hosted storage on the balance and its transfer, Community's and Pro's local islands, the price list in credits, and custom domains and the network's features on every plan (DESIGN-COMPUTE §48), in section 10's format. They follow the owner's answers (CO-124, CO-129), which stay outside the check's universe, as CO-117 does. They gate version 0: the owner decided the entry is built before the merge (CO-129, Q-TIER-19), so their milestones are the current design's, M9, M12a, M13a and M14, and waves 4 to 6 order them, as entry 10's, 17's, 20's and 22's tests that gate version 0 are ordered. The stack runs them on FakeStores, a fake crypto rail, the enclave and inference fakes, the fake DNS host, Pebble, the MX world and a test clock; TIER-5 and TIER-16 have a live leg in Stripe's test mode, and TIER-7 one in the App Store's sandbox and Play's test track. Fourteen are P0: the three branches of the upsell, credits by card and by crypto, the stores' products, Pro inside every plan, the month reserve, its restart and renewal, a plan's renewal, the indexer on `cpu-1`, pay as you go, hosted storage on the balance, and its transfer. PAY-1 and PAY-3 change now, since they buy packs and charge a saved card. Links to the tests of entries 1 to 22 point to those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
+*2026-12-15, amended 2026-12-16. TIER-1 to TIER-30: INTEGRATION.md section 10's tests for CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131 and, since the amendment, CO-138, whose TIER-23 to TIER-29 test storage's retention reserve at M12a, and CO-140, whose TIER-30 tests credit expiry at M12a: the compute plans, Pro inside them, credits in $5 steps by card or crypto, pay as you go, a Team's shared balance and usage billing, the upsell, onboarding, the month reserve, the smallest enclave, the six plans' order, hosted storage on the balance and its transfer, Community's and Pro's local islands, the price list in credits, and custom domains and the network's features on every plan (DESIGN-COMPUTE §48), in section 10's format. They follow the owner's answers (CO-124, CO-129), which stay outside the check's universe, as CO-117 does. They gate version 0: the owner decided the entry is built before the merge (CO-129, Q-TIER-19), so their milestones are the current design's, M9, M12a, M13a and M14, and waves 4 to 6 order them, as entry 10's, 17's, 20's and 22's tests that gate version 0 are ordered. The stack runs them on FakeStores, a fake crypto rail, the enclave and inference fakes, the fake DNS host, Pebble, the MX world and a test clock; TIER-5 and TIER-16 have a live leg in Stripe's test mode, and TIER-7 one in the App Store's sandbox and Play's test track. Fourteen are P0: the three branches of the upsell, credits by card and by crypto, the stores' products, Pro inside every plan, the month reserve, its restart and renewal, a plan's renewal, the indexer on `cpu-1`, pay as you go, hosted storage on the balance, and its transfer. PAY-1 and PAY-3 change now, since they buy packs and charge a saved card. Links to the tests of entries 1 to 22 point to those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
 
 Each block goes into section 10 when entry 23 is folded in, after entries 1 to 22:
 
@@ -14612,7 +7787,7 @@ Each block goes into section 10 when entry 23 is folded in, after entries 1 to 2
 | The owner's decisions | 10.9: decision 1 |
 | Section 10's opening | the opening's counts and its dated paragraph |
 
-**To fold.** After the folds of entries 1 to 22, in the section-10 generator (e2e-plan), run `python3 patch33_tier.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 506, 191 of them gating version 0. patch33_tier.py is written from these tests, runs after entry 22's patch32_himp.py and refuses to run before it; it adds TIER's area last, the map's new rows, the TIER rows of the coverage tables and the new outside party, PAY-1 and PAY-3 in full, waves 4 to 6 and the gates, and writes its tests to specs24.txt; CO-124 and CO-129 stay outside the check's universe. The TIER tests gate version 0, so they are built from this text before the fold puts them into section 10, as entry 10's, 17's, 20's and 22's are.
+**To fold.** After the folds of entries 1 to 22, in the section-10 generator (e2e-plan), run `python3 patch33_tier.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 507, 192 of them gating version 0. patch33_tier.py is written from these tests, runs after entry 22's patch32_himp.py and refuses to run before it; it adds TIER's area last, the map's new rows, the TIER rows of the coverage tables and the new outside party, PAY-1 and PAY-3 in full, waves 4 to 6 and the gates, and writes its tests to specs24.txt; CO-124 and CO-129 stay outside the check's universe. The TIER tests gate version 0, so they are built from this text before the fold puts them into section 10, as entry 10's, 17's, 20's and 22's are.
 
 #### The tests at a glance
 
@@ -14651,6 +7826,7 @@ Each block goes into section 10 when entry 23 is folded in, after entries 1 to 2
 | [TIER-27](#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | stack (FakeStores, a test clock) |
 | [TIER-28](#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
 | [TIER-29](#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
+| [TIER-30](#tier-30) | Credits last a year from the last credit added, and reserves are kept | P0 | M12a | stack (FakeStores, a fake crypto rail, a test clock) |
 
 #### TIER. Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
 
@@ -14813,7 +7989,7 @@ Credits are sold in $5 steps at that many dollars, on URnetwork's own checkout o
 
 *P0 · M12a · stack (a fake crypto rail) · from CO-120, CO-10*
 
-A person pays for credits with a coin through Pro's invoice rail; they arrive once, as credits that never expire.
+A person pays for credits with a coin through Pro's invoice rail; they arrive once, and restart the balance's year.
 
 **Who:** sam with no plan, on ur.io and the Android GitHub build; a fake crypto rail serving USDC, Zcash and Monero
 invoices.
@@ -14964,8 +8140,8 @@ push; outside: FakeEnclaveProvider.
 
 *P0 · M14 · stack (FakeStores, FakeEnclaveProvider, a test clock) · from CO-118, CO-119, CO-35*
 
-At each renewal a plan grants its month, sets aside the mail enclave's month from it, and leaves the rest, which never
-expires.
+At each renewal a plan grants its month, sets aside the mail enclave's month from it, and leaves the rest, which carries
+over until the balance expires.
 
 **Who:** sam on Compute Mini with an indexer enclave on `cpu-1`; dana on Compute Mini with no enclave.
 
@@ -15248,15 +8424,38 @@ among them; the labs' list prices and Terminal-Bench 4.1 scores of 2026-12-15 an
 
 **Holds**
 
-- A day of `cpu-1` is 0.144, of `cpu-2s` 0.288, of `cpu-2` 0.576 and of `cpu-4` 1.152; per 10 million tokens Qwen3.8 27B
-  reads Input (blended) 0.26 and Output 15.00, expanding to Input 0.72, Cached 0.20 and "90% projected", and Kimi K3
-  3.75 and 114.00, expanding to 22.20 and 1.69; a GB-month 0.05; a web search 0.012.
+- A day of `cpu-1` is 0.144, of `cpu-2s` 0.288, of `cpu-2` 0.576 and of `cpu-4` 1.152; per 10 million tokens Qwen3.8
+  27B reads Input (blended) 0.26 and Output 15.00, expanding to Input 0.72, Cached 0.20 and "90% projected", and Kimi
+  K3 3.75 and 114.00, expanding to 22.20 and 1.69; a GB-month 0.05; a web search 0.012.
 - All 16 models are listed by blended input, the four community builds marked "community build"; no line says cached
   input costs a tenth of input; once the bench measures a model's cache use, its blend follows it.
+- Each model's context shows in binary units, read live from `context_length`: Qwen4 35B A3B 1M, Qwen3.8 27B 256K, the
+  Gemma 4 31B builds 128K, GLM-5.1 198K; the expanded view adds max output from `max_output_length`, DeepSeek V4.1
+  Flash 1214's 384K; a changed `context_length` in the test catalog shows within a day.
+- The list's first row is "Gemma 4", pinned and drawn apart, "Local · free", with the muted line "E2B on phones · E4B
+  on laptops · 12B or 26B A4B on desktops", the name and the device line read from the test release manifest, so a
+  manifest naming another model shows its name, Context "32K–128K", read from the test release manifest's pinned
+  packages, its expanded view "Phones and 16 GB laptops 32K · desktops up to 128K", "Free" for its prices and Max
+  output and Expected cache use "—"; a manifest whose largest package states 96K shows "32K–96K"; the note "Use it
+  from your other devices too, while it's connected to your network." shows only when the build has remote harnesses
+  (M14), and a build without them shows the row without the note.
 - The comparison card shows DeepSeek V4.1 Flash 1214 and Qwen4 35B A3B, their multiples against Opus 5.5, GPT-6.1
   Terra, Gemini 4 Hydrogen and Grok 4.7, and Haiku 5.5, GPT-6 Luna, Gemini 3.8 Flash and Grok 4.7, computed from the
   test catalog, the labs' prices and the scores, with the Intelligence Index caveat in its footnote; nothing on it is
   hardcoded.
+- The card's first row is "Gemma 4", "Local · free", "Free", "Good for: Quick research with web search · Personal
+  information processing", Score "—", each lab cell that lab's smallest current model at its list price, Haiku 5.5,
+  GPT-6 Luna, Gemini 3.8 Flash and Grok 4.3 in the test prices, marked "Smallest model" with "Local: free"; the lead
+  reads "The local model beside each lab's smallest, and two private models beside the lab models that score
+  closest.", and the footnote carries "The local model runs on your device, so personal information stays there." and
+  "Web searches cost 0.012 credits each, whichever model asks."
+- Each row shows its "Good for" line of cost centers, named from the report's ten, and no "Not for" line: DeepSeek
+  V4.1 Flash 1214's "Good for: Product development · IT operations · Document processing", and Qwen4 35B A3B's "Good
+  for: Support center triage · Data tagging and routing · Sales operations"; Qwen4 35B A3B claims no document
+  processing, and a test score that no longer supports a "Good for" line flags it.
+- The footnote labels the multiples per token on the agent mix, not per task, names the 90% cached input the instance
+  pin gives, and carries the Index caveat for both rows: DeepSeek nearer Haiku 5.5 than Opus 5.5, and Qwen4 (25)
+  below GPT-6 Luna (28) and Haiku 5.5 (37).
 - The list shows the raised price within a day; a call admitted under the earlier catalog version is charged the
   earlier price.
 - For Community and Pro the comparison reads "self-service cloud", "local", "local islands" and "per search, on
@@ -15534,6 +8733,40 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 *In* `user_tier_test.go`, `TestE2eUserTier29`. *Builds on* DESIGN-COMPUTE §48.11, §48.18 (D-TIER-32; Q-TIER-34);
 DESIGN-UI.md T7, ST3.
 
+<a id="tier-30"></a>
+
+##### TIER-30. Credits last a year from the last credit added, and reserves are kept
+
+*P0 · M12a · stack (FakeStores, a fake crypto rail, a test clock) · from CO-140, CO-122*
+
+The free balance expires one year after the last credit added; each kind of credit added restarts the year, a
+promotion doesn't, and reserved credits never expire.
+
+**Who:** sam with 20 credits bought by card on day 0, an enclave with its month reserved and 50 GB hosted; dana on
+Compute Mini through the App Store; acme on Team; a promotion code; a test clock.
+
+1. Sam redeems the promotion on day 100 and adds nothing else; the clock moves to 30 days, then 7 days, before day
+   365.
+2. Sam adds $5 by crypto on day 360; later, with pay as you go on, a $5 block is added; dana's store-granted month
+   renews; acme's admin buys credits by card.
+3. The clock moves a year past Sam's last credit added, with nothing added since.
+
+**Holds**
+
+- At 30 and 7 days before the date, the Owners and Billing admins get the expiry email, and T7 and `ur compute status`
+  show "Credits expire …" with the date.
+- The card purchase, the crypto top-up, the pay-as-you-go block, a plan's grant on Stripe and the App Store's grant
+  each move `credit_expire_time` to a year after that credit; the promotion doesn't, and it lapses at its own 30 days.
+- At the date, every unreserved lot's remainder lapses into `lapsed_nano_usd`; the enclave's reserved month and the
+  storage retention reserve stay and keep drawing; storage beyond the reserve takes Q-TIER-22's read-only path.
+- acme's shared balance has one date, set by whichever admin adds credit.
+
+*Uses* sdk: `Compute` (Balance, BuyCredits); CLI: `ur compute`; services: compute, api; outside: FakeStores, a fake
+crypto rail, a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier30`. *Builds on* DESIGN-COMPUTE §48.7 (D-TIER-39), §48.11, §48.13, §9.4,
+§9.11.
+
 #### PAY-1 and PAY-3, changed now
 
 *Into 10.10 at the fold, both in full; the current build tests them as they read here now, since entry 23 is built
@@ -15608,7 +8841,7 @@ Holds are left out of the decision.
 
 #### The map
 
-*Into 10.5: the rows of CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131, CO-138 and UI-54 to UI-60 are new; the TIER tests,
+*Into 10.5: the rows of CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131, CO-138, CO-140 and UI-54 to UI-60 are new; the TIER tests,
 and PAY-1 and PAY-3 through their new sources, join the others. Rows read as they will once entries 1 to 22 and this
 one are folded in. CO-124, CO-129 and CO-139, the owner's answers, stay outside the check's universe, as CO-117 does.*
 
@@ -15627,7 +8860,7 @@ one are folded in. CO-124, CO-129 and CO-139, the owner's answers, stay outside 
 | CO-119 | An enclave's month reserved at its start, the rest returned if it stops early | [PAY-3](INTEGRATION.md#pay-3), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11) |
 | CO-120 | The smallest enclave; crypto for credits; no yearly tiers | [PAY-1](INTEGRATION.md#pay-1), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-12](#tier-12) |
 | CO-121 | The tiers' prices, Compute Mini in every app | [TIER-2](#tier-2), [TIER-7](#tier-7) |
-| CO-122 | Pro in every tier; a Team's shared balance and usage billing; pay as you go on every plan | [PAY-3](INTEGRATION.md#pay-3), [TIER-8](#tier-8), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-27](#tier-27), [TIER-28](#tier-28) |
+| CO-122 | Pro in every tier; a Team's shared balance and usage billing; pay as you go on every plan | [PAY-3](INTEGRATION.md#pay-3), [TIER-8](#tier-8), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30) |
 | CO-123 | Six plans, in one order | [TIER-7](#tier-7), [TIER-18](#tier-18) |
 | CO-125 | Community and Pro: self-service cloud, local compute, local islands; storage on credits for the compute plans and Team; a price list in credits, web search included | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-25](#tier-25) |
 | CO-126 | Storage at $0.05 a GB-month | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-23](#tier-23) |
@@ -15636,6 +8869,7 @@ one are folded in. CO-124, CO-129 and CO-139, the owner's answers, stay outside 
 | CO-130 | Custom domains on every plan | [TIER-22](#tier-22) |
 | CO-131 | The TLS edge, mail, IP routing and connected harnesses on every plan | [TIER-22](#tier-22) |
 | CO-138 | Hosted storage reserves its retention ahead, so a deletion today is already paid | [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
+| CO-140 | Credits last a year from the last credit added, reserves kept | [TIER-30](#tier-30) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -15662,7 +8896,7 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 | `GetApprovals` | 101 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13) |
 | `GetMail` | 63 | [START-1](INTEGRATION.md#start-1), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [ENC-4](INTEGRATION.md#enc-4), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5), [TIER-22](#tier-22) |
 | `Models` | 85 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20) |
-| `Compute` | 59 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
+| `Compute` | 60 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30) |
 | `AddEventListener` | 17 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14) |
 | `Enclaves` | 18 | [TEAM-3](INTEGRATION.md#team-3), [TEAM-9](INTEGRATION.md#team-9), [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-6](INTEGRATION.md#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12) |
 
@@ -15676,7 +8910,7 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 
 | Command | Tests | Which |
 |---|---|---|
-| `ur compute` | 33 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29) |
+| `ur compute` | 34 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [TIER-30](#tier-30) |
 | `ur enclave` | 9 | [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
 | `ur gateway` | 10 | [MODEL-6](INTEGRATION.md#model-6), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14) |
 | `ur mail` | 9 | [MAIL-4](INTEGRATION.md#mail-4), [MAIL-7](INTEGRATION.md#mail-7), [ENC-4](INTEGRATION.md#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
@@ -15685,9 +8919,9 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 
 | Service or component | Tests |
 |---|---|
-| api | 429 |
+| api | 430 |
 | evs | 329 |
-| compute | 218 |
+| compute | 219 |
 | push | 58 |
 | taskworker | 39 |
 | mxedge | 39 |
@@ -15703,15 +8937,15 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 |---|---|
 | FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-20](#tier-20) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20) |
-| FakeStores | [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [TEAM-1](INTEGRATION.md#team-1), [TEAM-9](INTEGRATION.md#team-9), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-6](INTEGRATION.md#pay-6), [LIFE-4](INTEGRATION.md#life-4), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-11](#tier-11), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-27](#tier-27) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28) |
+| FakeStores | [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [TEAM-1](INTEGRATION.md#team-1), [TEAM-9](INTEGRATION.md#team-9), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-6](INTEGRATION.md#pay-6), [LIFE-4](INTEGRATION.md#life-4), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-11](#tier-11), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-27](#tier-27), [TIER-30](#tier-30) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14) |
 | Node | [HSTR-2](#hstr-2), [TIER-18](#tier-18) |
 | a headless browser | [SITE-7](INTEGRATION.md#site-7), [INST-20](#inst-20), [FL-10](#fl-10), [TIER-18](#tier-18) |
 | the MX world | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-7](#bw-7), [BW-11](#bw-11), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [TIER-12](#tier-12), [TIER-22](#tier-22) |
 | the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [TIER-22](#tier-22) |
 | Pebble | [TEAM-7](INTEGRATION.md#team-7), [WEB-1](INTEGRATION.md#web-1), [WEB-6](INTEGRATION.md#web-6), [MAILDNS-12](#maildns-12), [TIER-22](#tier-22) |
-| a fake crypto rail | [PAY-1](INTEGRATION.md#pay-1), [TIER-6](#tier-6) |
+| a fake crypto rail | [PAY-1](INTEGRATION.md#pay-1), [TIER-6](#tier-6), [TIER-30](#tier-30) |
 
 **The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
 itself (10.1).
@@ -15719,12 +8953,12 @@ itself (10.1).
 | Group | Screen | Tests |
 |---|---|---|
 | Bot | T3 | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19), [TEE-3](#tee-3), [TEE-6](#tee-6), [TIER-9](#tier-9) |
-| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29) |
+| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [TIER-30](#tier-30) |
 | Burner | B10 | [HOME-3](INTEGRATION.md#home-3), [ENC-4](INTEGRATION.md#enc-4), [TIER-12](#tier-12) |
 | Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | Bot | T63 | [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-18](#tier-18), [TIER-20](#tier-20) |
 | Bot | T64 | [TIER-2](#tier-2), [TIER-16](#tier-16) |
-| Bot | T65 | [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6) |
+| Bot | T65 | [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-30](#tier-30) |
 | Bot | T66 | [TIER-5](#tier-5), [TIER-13](#tier-13) |
 | Bot | T67 | [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
 | Bot | T68 | [TIER-15](#tier-15) |
@@ -15734,12 +8968,12 @@ itself (10.1).
 
 *Into 10.7: the priorities' counts, waves 4 to 6 with the TIER tests, the leg-runs and the gates.*
 
-**Priorities.** TIER adds 18 P0, 10 P1 and 1 P2 to the counts entry 22 leaves, 199, 260 and 18, so they read 217, 270
+**Priorities.** TIER adds 19 P0, 10 P1 and 1 P2 to the counts entry 22 leaves, 199, 260 and 18, so they read 218, 270
 and 19:
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 217 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 218 |
 | P1 | every other use case, at its milestone | 270 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 19 |
 
@@ -15749,9 +8983,10 @@ milestones they build on, each last among its priority there:
 - Wave 4, M8 to M10: **P1** [TIER-22](#tier-22).
 - Wave 5, M11 to M13: **P0** [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5),
   [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19),
-  [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27); **P1**
-  [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17),
-  [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29); **P2** [TIER-18](#tier-18).
+  [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27),
+  [TIER-30](#tier-30); **P1** [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15),
+  [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29); **P2**
+  [TIER-18](#tier-18).
 - Wave 6, M14 to M16, whose row then reads:
 
 | Wave | What must be in | Tests |
@@ -15761,10 +8996,10 @@ milestones they build on, each last among its priority there:
 TIER adds its `stack` leg-runs and three live legs, TIER-5's and TIER-16's in Stripe's test mode and TIER-7's in the
 App Store's sandbox and Play's test track; the render counts them and the shards they need at 10.3's bounds.
 
-**Gates.** Version 0's count reads 191: "Version 0 ships when its 191 tests have passed three times in a row on
+**Gates.** Version 0's count reads 192: "Version 0 ships when its 192 tests have passed three times in a row on
 `stack`". After the point on HIMP-12, a point:
 
-- TIER-1 to TIER-29 gate version 0 with the rest: entry 23 is built before the merge, with M9, M12a, M13a and M14, as
+- TIER-1 to TIER-30 gate version 0 with the rest: entry 23 is built before the merge, with M9, M12a, M13a and M14, as
   the owner decided (CO-129, Q-TIER-19). TIER-5's, TIER-7's and TIER-16's live legs hold only the stores' and
   Stripe's products.
 
@@ -15778,19 +9013,19 @@ Q-TIER-23 with one rule more, storage's transfer on the transfer balance. Later 
 page's three copy questions (CO-129), Q-TIER-25 in the owner's own words, Q-TIER-26 as recommended and Q-TIER-27
 otherwise, keeping "Local islands". On 2026-12-16 the owner asked for storage's retention reserve (CO-138) and
 answered its nine questions the same day, each with the recommended option (CO-139); TIER-23 to TIER-29 follow those
-answers. The tests follow those answers; with Q-TIER-19's, "Before the merge (Recommended)", TIER-1 to TIER-29 gate
-version 0.*
+answers. The tests follow those answers; with Q-TIER-19's, "Before the merge (Recommended)", TIER-1 to TIER-30 gate
+version 0, TIER-30 testing credit expiry (CO-140).*
 
 Decision 1's row names entry 23's tests with those that gate it: in its "What it sets", after "HIMP-12, added the same
 day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117).", add "TIER-1 to
-TIER-22, added on 2026-12-15, and TIER-23 to TIER-29, added on 2026-12-16, gate it too: entry 23 is built before the
+TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the
 merge, as the owner decided (CO-129)."
 
 #### Section 10's opening
 
 *Into section 10's opening: the counts and the dated paragraph.*
 
-This section plans **506 tests** in 43 areas: 217 P0, 270 P1 and 19 P2.
+This section plans **507 tests** in 43 areas: 218 P0, 270 P1 and 19 P2.
 
 The dated paragraph gains, last, after entry 22's sentences on the HIMP tests:
 
@@ -15802,7 +9037,7 @@ TIER-22, which gate version 0, since entry 23 of the second pass's addendum is b
 follow the owner's answers to the entry's questions (CO-124, CO-129). PAY-1 changed a step, a hold, its uses and its
 sources with them, for the plans and credits, and PAY-3 its people, step, holds, uses and sources, for pay as you go
 and the month reserve. Seven more joined on 2026-12-16 for CO-138, storage's retention reserve: TIER-23 to TIER-29,
-which gate version 0 at M12a with the rest.
+which gate version 0 at M12a with the rest; and one for CO-140, credit expiry: TIER-30, at M12a.
 
 ## 24. An independent reviewer at delivery, apart from the mentor (CO-133)
 
@@ -16091,13 +9326,13 @@ Each item names the place, quotes enough of its words to find them, and gives th
 1. **Owner statements, the lead-in** (entry 23's text). Replace:
 
 ```text
-and for CO-118 to CO-131 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
+and for CO-118 to CO-131 2026-12-15, and for CO-138 to CO-140 2026-12-16, in the order given.
 ```
 
 with:
 
 ```text
-and for CO-118 to CO-134 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
+and for CO-118 to CO-134 2026-12-15, and for CO-138 to CO-140 2026-12-16, in the order given.
 ```
 
 2. **Owner statements, the table** (entry 23's text). After the row that starts `| CO-131 | "TLS edge, mail, ip routing`, add:
@@ -16272,9 +9507,9 @@ Where an independent reviewer is set (§49), it is this check instead, and the r
 
 #### Appendices A to C, F, H and I
 
-19. **Appendix A, the count** (entry 23's text). Replace `Every D- item, 646 in all,` with `Every D- item, 659 in all,`.
+19. **Appendix A, the count** (entry 23's text). Replace `Every D- item, 648 in all,` with `Every D- item, 661 in all,`.
 
-20. **Appendix A, D-IREV-1 to D-IREV-13** (entry 23's text). After the row that starts `| D-TIER-37 | §48 |`, add:
+20. **Appendix A, D-IREV-1 to D-IREV-13** (entry 23's text). After the row that starts `| D-TIER-39 | §48 |`, add:
 
 ```text
 | D-IREV-1 | §49 | §31.10's paired reviewer is the mentor everywhere: `mentor_ask`, `HarnessAgentSpec.Mentor`, the manifest's `mentor`, `harness.default_mentor`, `ur harness mentor`, `+mentor:` combinations; "reviewer", `Reviewer`, `reviewer` and `ur harness reviewer` mean the independent reviewer alone (49.4). *(decided; CO-134)* |
@@ -16333,7 +9568,7 @@ and after the row that starts `| Management link |`, add:
 | CO-134 | the owner's answers on entry 24: each question decided, thirteen as recommended, the second pass among them; the reviewer on by default for every program and every unattended run; e.g. Sam schedules a weekly digest program, sees "Independent review: on · Kimi K2, another family" in its approval, and keeps it; later he turns it off for a program that only opens pull requests | §49.9, §49.10 → kind 29 (§16.3) → T14, T18, T51, T69; IREV-10 | supported |
 ```
 
-25. **Appendix H, after its last row** (entry 23's text). After the row that starts `| Hosted copies after a fall:`, add the two rows of "Changes to the owner's earlier positions", below.
+25. **Appendix H, after its last row** (entry 23's text). After the row that starts `| Credits never expire:`, add the two rows of "Changes to the owner's earlier positions", below.
 
 26. **Appendix I, after its last row** (entry 23's text). After the row that starts `| A Community custom domain is used for spam |`, add:
 
@@ -16428,7 +9663,7 @@ Each block goes into section 10 when entry 24 is folded in, after entries 1 to 2
 | The owner's decisions | 10.9: decision 1 |
 | Section 10's opening | the opening's counts and its dated paragraph |
 
-**To fold.** After the folds of entries 1 to 23, in the section-10 generator (e2e-plan), run `python3 patch34_irev.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 518, 191 of them gating version 0. patch34_irev.py is written from these tests at the fold, runs after entry 23's patch33_tier.py and refuses to run before it; it adds IREV's area last, the map's new rows, the IREV rows of the coverage tables, wave 8 and the gates, renames §31.10's paired model in the tests that name it, and writes its tests to specs25.txt.
+**To fold.** After the folds of entries 1 to 23, in the section-10 generator (e2e-plan), run `python3 patch34_irev.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 519, 192 of them gating version 0. patch34_irev.py is written from these tests at the fold, runs after entry 23's patch33_tier.py and refuses to run before it; it adds IREV's area last, the map's new rows, the IREV rows of the coverage tables, wave 8 and the gates, renames §31.10's paired model in the tests that name it, and writes its tests to specs25.txt.
 
 #### The tests at a glance
 
@@ -16813,7 +10048,7 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | `GetApprovals` | 102 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13), [IREV-4](#irev-4) |
 | `Models` | 88 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12) |
 | `Programs` | 64 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10) |
-| `Compute` | 60 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [IREV-9](#irev-9) |
+| `Compute` | 61 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9) |
 | `AddEventListener` | 19 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5) |
 | `Disclosures` | 19 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [IREV-7](#irev-7) |
 
@@ -16825,15 +10060,15 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | `ur models` | 55 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6) |
 | `ur program` | 36 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10) |
 | `ur approve` | 11 | [TEAM-6](INTEGRATION.md#team-6), [MAIL-4](INTEGRATION.md#mail-4), [NET-2](INTEGRATION.md#net-2), [REC-2](INTEGRATION.md#rec-2), [PAY-4](INTEGRATION.md#pay-4), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [OVR-1](#ovr-1), [IREV-4](#irev-4) |
-| `ur compute` | 34 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [IREV-9](#irev-9) |
+| `ur compute` | 35 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9) |
 
 **The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
 
 | Service or component | Tests |
 |---|---|
-| api | 440 |
+| api | 441 |
 | evs | 337 |
-| compute | 229 |
+| compute | 230 |
 | push | 59 |
 
 **The outside parties and fixtures.**
@@ -16843,7 +10078,7 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-8](#irev-8), [IREV-10](#irev-10), [IREV-11](#irev-11) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9) |
 | FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [IREV-7](#irev-7) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [IREV-4](#irev-4) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30), [IREV-4](#irev-4) |
 | a static check over the release's texts | [IREV-12](#irev-12) |
 
 **The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
@@ -16863,12 +10098,12 @@ itself (10.1).
 
 *Into 10.7: the priorities' counts, wave 8 with the IREV tests last, and the gates.*
 
-**Priorities.** IREV adds 7 P0, 4 P1 and 1 P2 to the counts entry 23 leaves, 217, 270 and 19, so they read 224, 274
+**Priorities.** IREV adds 7 P0, 4 P1 and 1 P2 to the counts entry 23 leaves, 218, 270 and 19, so they read 225, 274
 and 20:
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 224 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 225 |
 | P1 | every other use case, at its milestone | 274 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 20 |
 
@@ -16882,7 +10117,7 @@ IREV adds its `stack` leg-runs and no live or device leg; the render counts them
 bounds.
 
 **Gates.** The point that lists the tests gating the second pass alone ends "…, HIMP-1 to HIMP-11, HIMP-13 and
-HIMP-14, and IREV-1 to IREV-12 gate the second pass alone". Version 0's count stays 191.
+HIMP-14, and IREV-1 to IREV-12 gate the second pass alone". Version 0's count stays 192.
 
 #### The owner's decisions
 
@@ -16902,7 +10137,7 @@ HIMP-13 and HIMP-14, added on 2026-12-11, and IREV-1 to IREV-12, added on 2026-1
 
 *Into section 10's opening: the counts and the dated paragraph.*
 
-This section plans **518 tests** in 44 areas: 224 P0, 274 P1 and 20 P2.
+This section plans **519 tests** in 44 areas: 225 P0, 274 P1 and 20 P2.
 
 The dated paragraph gains, last, after entry 23's sentences on the TIER tests:
 
@@ -17331,13 +10566,13 @@ Each item names the place, quotes enough of its words to find them, and gives th
 1. **Owner statements, the lead-in** (entry 24's text). Replace:
 
 ```text
-and for CO-118 to CO-134 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
+and for CO-118 to CO-134 2026-12-15, and for CO-138 to CO-140 2026-12-16, in the order given.
 ```
 
 with:
 
 ```text
-and for CO-118 to CO-137 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
+and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, in the order given.
 ```
 
 2. **Owner statements, the table** (entry 24's text). After the row that starts `| CO-134 | Answered entry 24's questions`, add:
@@ -17627,7 +10862,7 @@ with:
 
 #### Appendices A to C, F, H and I
 
-27. **Appendix A, the count** (entry 24's text). Replace `Every D- item, 659 in all,` with `Every D- item, 691 in all,`.
+27. **Appendix A, the count** (entry 24's text). Replace `Every D- item, 661 in all,` with `Every D- item, 693 in all,`.
 
 28. **Appendix A, D-CACHE-1 to D-CACHE-32** (entry 24's text). After the row that starts `| D-IREV-13 | §49 |`, add:
 
@@ -17810,7 +11045,7 @@ Each block goes into section 10 when entry 25 is folded in, after entries 1 to 2
 | The owner's decisions | 10.9: decision 1 |
 | Section 10's opening | the opening's counts and its dated paragraph |
 
-**To fold.** After the folds of entries 1 to 24, in the section-10 generator (e2e-plan), run `python3 patch35_cache.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 543, 211 of them gating version 0. patch35_cache.py is written from these tests at the fold, runs after entry 24's patch34_irev.py and refuses to run before it; it adds CACHE's area last, the map's new rows, the CACHE rows of the coverage tables, waves 5 and 8 and the gates, changes TEE-1's idle step, and writes its tests to specs26.txt. The core's tests are built now, ahead of the fold, from this entry.
+**To fold.** After the folds of entries 1 to 24, in the section-10 generator (e2e-plan), run `python3 patch35_cache.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 544, 212 of them gating version 0. patch35_cache.py is written from these tests at the fold, runs after entry 24's patch34_irev.py and refuses to run before it; it adds CACHE's area last, the map's new rows, the CACHE rows of the coverage tables, waves 5 and 8 and the gates, changes TEE-1's idle step, and writes its tests to specs26.txt. The core's tests are built now, ahead of the fold, from this entry.
 
 **TEE-1 changes** (entry 21's test). Its step "The test clock moves 11 minutes with no call: the next call draws a fresh pair." reads "The test clock moves 25 minutes with no call: the next call keeps the run's instance, and the provider's cache serves its prefix.", and its holds read the kept instance through idle gaps, a fresh pair drawn only on a failed check, a changed key, a refusal or a delisting (D-CACHE-20). Its **Also:** "one with no handle or session draws per call" reads "one with no handle or session keeps its instance by the hash of its head, and only a head under the provider's minimum draws per call" (D-CACHE-8).
 
@@ -18591,7 +11826,7 @@ model that caches by itself.
 | `NewHarness` | 185 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [TIER-1](#tier-1), [TIER-4](#tier-4), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-10](#cache-10), [CACHE-13](#cache-13), [CACHE-15](#cache-15), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24) |
 | `Models` | 91 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12), [CACHE-5](#cache-5), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `Programs` | 66 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
-| `Compute` | 63 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
+| `Compute` | 64 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `AddEventListener` | 20 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5), [CACHE-19](#cache-19) |
 
 **The CLI commands.**
@@ -18601,16 +11836,16 @@ model that caches by itself.
 | `ur harness` | 114 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12), [CACHE-1](#cache-1), [CACHE-7](#cache-7), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `ur models` | 56 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6), [CACHE-5](#cache-5) |
 | `ur program` | 38 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
-| `ur compute` | 37 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
+| `ur compute` | 38 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `ur gateway` | 13 | [MODEL-6](INTEGRATION.md#model-6), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 
 **The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
 
 | Service or component | Tests |
 |---|---|
-| api | 464 |
+| api | 465 |
 | evs | 344 |
-| compute | 254 |
+| compute | 255 |
 
 **The outside parties and fixtures.**
 
@@ -18619,7 +11854,7 @@ model that caches by itself.
 | ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-8](#irev-8), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-7](#cache-7), [CACHE-13](#cache-13) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-11](#cache-11), [CACHE-12](#cache-12), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24), [CACHE-25](#cache-25) |
 | FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [IREV-7](#irev-7), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-17](#cache-17) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [IREV-4](#irev-4), [CACHE-1](#cache-1), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-19](#cache-19) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30), [IREV-4](#irev-4), [CACHE-1](#cache-1), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-19](#cache-19) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | a golden render of every head | [CACHE-2](#cache-2) |
 
@@ -18628,19 +11863,19 @@ itself (10.1).
 
 | Group | Screen | Tests |
 |---|---|---|
-| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [CACHE-4](#cache-4) |
+| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [TIER-30](#tier-30), [CACHE-4](#cache-4) |
 | Bot | T49 | [PICK-7](#pick-7), [FL-1](#fl-1), [IREV-10](#irev-10), [CACHE-4](#cache-4), [CACHE-16](#cache-16) |
 
 #### Order, cadence and gates
 
 *Into 10.7: the priorities' counts, waves 5 and 8 with the CACHE tests, and the gates.*
 
-**Priorities.** CACHE adds 11 P0, 13 P1 and 1 P2 to the counts entry 24 leaves, 224, 274 and 20, so they read 235, 287
+**Priorities.** CACHE adds 11 P0, 13 P1 and 1 P2 to the counts entry 24 leaves, 225, 274 and 20, so they read 236, 287
 and 21:
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 235 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 236 |
 | P1 | every other use case, at its milestone | 287 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
@@ -18658,7 +11893,7 @@ CACHE adds its `stack` leg-runs and no live or device leg; the render counts the
 bounds.
 
 **Gates.** The point that lists the tests gating version 0 gains CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17
-to CACHE-25, added on 2026-12-15, so version 0's count becomes 211. The point that lists the tests gating the second
+to CACHE-25, added on 2026-12-15, so version 0's count becomes 212. The point that lists the tests gating the second
 pass alone ends "…, HIMP-13 and HIMP-14, IREV-1 to IREV-12, and CACHE-9 and CACHE-13 to CACHE-16 gate the second pass
 alone".
 
@@ -18672,7 +11907,7 @@ Q-CACHE-16's, "Core before the merge (Recommended)", and Q-CACHE-18's, "Pin befo
 core's twenty tests gate version 0, and the other five the second pass.*
 
 Decision 1's row names entry 25's tests with those that gate version 0 and the second pass: in its "What it sets",
-after entry 23's "TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-29, added on 2026-12-16, gate it too:
+after entry 23's "TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too:
 entry 23 is built before the merge, as the owner decided (CO-129).", add "CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and
 CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner
 decided (CO-137).", and replace "added on 2026-12-11, and IREV-1 to IREV-12, added on 2026-12-15, gate the second pass
@@ -18683,7 +11918,7 @@ CACHE-16, added the same day, gate the second pass instead (10.7)."
 
 *Into section 10's opening: the counts and the dated paragraph.*
 
-This section plans **543 tests** in 45 areas: 235 P0, 287 P1 and 21 P2.
+This section plans **544 tests** in 45 areas: 236 P0, 287 P1 and 21 P2.
 
 The dated paragraph gains, last, after entry 24's sentences on the IREV tests:
 
@@ -18700,11 +11935,11 @@ test already in INTEGRATION.md changed its holds.
 
 ### Decisions and their sources
 
-The owner chose the answers to QD-1758 through QD-1777 on 8 December. The earlier plan and inbox answers, QD-1727 and QD-1737 through QD-1744, took the recommended option under the owner’s standing acceptance on 3 December. The same rule applied on 8 December to QD-1753, QD-1754, QD-1784, QD-1785, QD-1786, QD-1788, QD-1789, QD-1792 and QD-1794, and on 14 December to QD-1819. QD-1819 answers what QD-1768 asked for first: what a Burner report carries, how long it is kept and its notice. QD-1768 asked for the owner’s word on them, and QD-1819 gives it under that standing acceptance. Those answers were accepted without asking the owner individually. The quoted choices and user-facing words below come from those decisions and [Cathedral’s integration report](design/reports/Cathedral%20enclave%20integration.md#what-the-owner-decided). The earlier draft in that report used CO-50, since assigned to programs. CO-140 below records the existing choices, including the owner’s override of “Ship the screens, gated (Recommended)”.
+The owner chose the answers to QD-1758 through QD-1777 on 8 December. The earlier plan and inbox answers, QD-1727 and QD-1737 through QD-1744, took the recommended option under the owner’s standing acceptance on 3 December. The same rule applied on 8 December to QD-1753, QD-1754, QD-1784, QD-1785, QD-1786, QD-1788, QD-1789, QD-1792 and QD-1794, and on 14 December to QD-1819. QD-1819 answers what QD-1768 asked for first: what a Burner report carries, how long it is kept and its notice. QD-1768 asked for the owner’s word on them, and QD-1819 gives it under that standing acceptance. Those answers were accepted without asking the owner individually. The quoted choices and user-facing words below come from those decisions and [Cathedral’s integration report](design/reports/Cathedral%20enclave%20integration.md#what-the-owner-decided). The earlier draft in that report used CO-50, since assigned to programs. CO-143 below records the existing choices, including the owner’s override of “Ship the screens, gated (Recommended)”.
 
 | Owner statement | Words and date | Where it applies |
 |---|---|---|
-| CO-140 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and item 12 below. |
+| CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and item 12 below. |
 
 ### Changes to the current text
 
@@ -18746,7 +11981,7 @@ The owner chose the answers to QD-1758 through QD-1777 on 8 December. The earlie
 
 The plan login and gateway rules here cover ChatGPT and Grok. Entry 18 still keeps a Google AI login in the person’s own Antigravity installation and bars borrowing it through the gateway. Entry 20’s route disclosures and floor checks still apply.
 
-12. **DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11, 19, 30.6, 30.12 and 30.13, CO-140 and QD-1769.** Replace the proposed gated-only launch and DESIGN-UI B10’s “only enclave offered” reading. For launch, QD-1632 on 2 December clarified “Own cloud + Cathedral as offered”. A person may use their own Google Cloud or AWS account, or choose Cathedral. This exception opens no other broker provider. Its rooms on the dedicated host are containers sharing one SEV-SNP guest across networks. No room has an individual attestation. While command access exists, give it no TEE assurance label. On the create sheet, label, Bot page, trust page and disclosures say “Cathedral: URnetwork and Cathedral can run commands inside”. This is an exception to I-2 and D-TRUST-4. For the mail indexer, disclose that URnetwork’s account key and Cathedral can read indexed mail, including password resets. The indexer gets no plan login.
+12. **DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11, 19, 30.6, 30.12 and 30.13, CO-143 and QD-1769.** Replace the proposed gated-only launch and DESIGN-UI B10’s “only enclave offered” reading. For launch, QD-1632 on 2 December clarified “Own cloud + Cathedral as offered”. A person may use their own Google Cloud or AWS account, or choose Cathedral. This exception opens no other broker provider. Its rooms on the dedicated host are containers sharing one SEV-SNP guest across networks. No room has an individual attestation. While command access exists, give it no TEE assurance label. On the create sheet, label, Bot page, trust page and disclosures say “Cathedral: URnetwork and Cathedral can run commands inside”. This is an exception to I-2 and D-TRUST-4. For the mail indexer, disclose that URnetwork’s account key and Cathedral can read indexed mail, including password resets. The indexer gets no plan login.
 
     In §30.12 qualify “so it holds a copy”. A Cathedral agents’ enclave receives a ChatGPT or Grok login only if the person enables that enclave individually. Start off. Before any copy, say “So on Cathedral, URnetwork's account key and Cathedral's staff could read the login.” Carry the same exception into the promise in §30.13. An enclave’s copy and its use as an exit are separate choices.
 
@@ -18901,7 +12136,7 @@ Add the tests below to section 10 after entry 25. All run in the second pass on 
 
 ##### DEC-9. The Cathedral disclosure precedes any login copy
 
-*P0 · second pass, on M14 · stack (fake rooms and indexer) · from CO-140, QD-1769*
+*P0 · second pass, on M14 · stack (fake rooms and indexer) · from CO-143, QD-1769*
 
 **Who** — A sponsor, two fake Cathedral rooms and a mail indexer.
 
@@ -19328,7 +12563,7 @@ The seventeen MERGE cases add fourteen P0 and three P1 tests in one area. With e
 
 ### Owner statements and precedence
 
-**CO-141.** These are the owner’s words for the simplification review, grouped by subject. The earlier plan used CO-58, now assigned to Amplifiers. The plan’s earlier CO-57 for Cathedral is entry 26’s CO-140. The decisions here retain their own QD ids. Where two answers had the same wording, each id names its own question.
+**CO-144.** These are the owner’s words for the simplification review, grouped by subject. The earlier plan used CO-58, now assigned to Amplifiers. The plan’s earlier CO-57 for Cathedral is entry 26’s CO-143. The decisions here retain their own QD ids. Where two answers had the same wording, each id names its own question.
 
 | Subject | Decisions and the owner’s words |
 |---|---|
@@ -19369,7 +12604,7 @@ QD-1650, “Simplify (Recommended), a defect fix under the standing acceptance�
 
 #### Enclaves and listeners
 
-4. **DESIGN-COMPUTE §§2.6, 2.8, 4.4, 4.7, 11.3, 11.5, 11.10–11.11, 19 and Appendix H (QD-1632, QD-1633, QD-1689).** Keep entry 26 item 12 and CO-140’s launch choices. In DESIGN-UI B10 and T3 replace “the only enclave offered” and update Q-UI-9’s earlier Hippius target for launch. A person can use their own Google Cloud or AWS account, or Cathedral as offered. On the broker path provide orchestration and charging for Cathedral alone at launch. The hold on the other Bittensor enclave work supersedes QD-1484 there. It covers the other provider adapters, GPU enclaves and limits, reference provider, gate suite, A2 custody label and Bittensor indexer placement until a provider commits in writing. It does not hold the shared work Cathedral needs.
+4. **DESIGN-COMPUTE §§2.6, 2.8, 4.4, 4.7, 11.3, 11.5, 11.10–11.11, 19 and Appendix H (QD-1632, QD-1633, QD-1689).** Keep entry 26 item 12 and CO-143’s launch choices. In DESIGN-UI B10 and T3 replace “the only enclave offered” and update Q-UI-9’s earlier Hippius target for launch. A person can use their own Google Cloud or AWS account, or Cathedral as offered. On the broker path provide orchestration and charging for Cathedral alone at launch. The hold on the other Bittensor enclave work supersedes QD-1484 there. It covers the other provider adapters, GPU enclaves and limits, reference provider, gate suite, A2 custody label and Bittensor indexer placement until a provider commits in writing. It does not hold the shared work Cathedral needs.
 
     Explain the Cathedral exception to I-2 and D-TRUST-4 wherever someone chooses or uses it. Multiple networks’ containers share one VM, restart with its host and have no per-room attestation. URnetwork’s account key and Cathedral can run commands inside and read the contents. For the mail indexer explicitly include password-reset mail. Keep the approved disclosure, with no TEE label or new provider gate for this offering.
 
@@ -19978,7 +13213,7 @@ The seventeen ATTACH cases add eleven P0 and six P1 tests in one area. Through e
 
 - In the launch plan on 27 November 2026 the owner answered Q-OB-23 “Disclose; retire it at Bot launch”. On 30 November the answer to QD-1498 was “Split by repo again (Recommended)”. Only the disclosure and product boundary belong here.
 - For QD-1628 on 2 December the owner chose “option 1”. Keep DESIGN §4.7’s “shared modules match connect, sdk and server” and entry 27 item 4. The integration instruction to take server main’s dependency versions once merged adds no product setting or new pin.
-- **CO-142, QD-1697, 2 December 2026.** The owner’s words for DESIGN-COMPUTE §19, CA-181, were “i think we should just lock in version 1 with what we have, and defer these until a future version”. Item 1 records which work this meant. Keep subsequent express decisions about the current build.
+- **CO-145, QD-1697, 2 December 2026.** The owner’s words for DESIGN-COMPUTE §19, CA-181, were “i think we should just lock in version 1 with what we have, and defer these until a future version”. Item 1 records which work this meant. Keep subsequent express decisions about the current build.
 - On QD-1722 the owner confirmed option 1 on 8 December. The option starts “Give a person left with no network a new, empty personal network, and make deletion work by role.” The account stranded without a network in the question’s opening example describes the problem. The confirmed option and its full resolution govern.
 - For Q-UI-49 the owner said “Keep it generic”, then “Yes keep it generic because we want to move to our own private open models soon.” For Q-OB-21 the owner said “Yes to both (Recommended)” and “I want to be clear that a human drives and reviews the support loop every day, and that a human is cc'd on every support inbox message.” Keep the whole disclosure and the signed version change in entry 26 item 11.
 
@@ -20004,7 +13239,7 @@ The following recommendations carry the owner’s standing acceptance. They were
 
     Apply entry 10’s later, specific decision for TEE inference before the merge, including its provider and verification gates. That exception leaves the other GPU enclave work deferred. Keep entry 21’s holder rules, entry 28’s support conversation and all other express pre-merge decisions in HANDOFF §11. SCOPE-15 remains a second-pass test of the later adapter. Do not turn these proposed tests into version 0 gates.
 
-    QD-1784 of 8 December and QD-1824 of 14 December read Gemini CLI’s and Copilot CLI’s hooks, and each keeps its adapter off the install list until a live run at a pinned release confirms the reading (entry 26 item 20, entry 29 item 1). Those readings stand. Such a run meets only that condition: under CO-142 both harnesses still come after v1.
+    QD-1784 of 8 December and QD-1824 of 14 December read Gemini CLI’s and Copilot CLI’s hooks, and each keeps its adapter off the install list until a live run at a pinned release confirms the reading (entry 26 item 20, entry 29 item 1). Those readings stand. Such a run meets only that condition: under CO-145 both harnesses still come after v1.
 
 2. **DESIGN-COMPUTE §§20.4 and 22, R-FETCH-3, launch plan §7, Q-OB-22 and Q-OB-23 (QD-1496, QD-1497, QD-1498).** Beside “urnetwork/skill: the published copy” identify the earlier MCP `fetch` service separately. The published skill, `server.json`, plugin manifests and ur.io’s `agents.md` explain that it runs on URnetwork’s server, which reads the page and its cookies, and that it goes away at Bot launch. At that launch retire `fetch` and its `mcp:fetch` scope, remove the tool from the skill and registries, and keep `providerLocations`. The device’s `web_fetch` follows §22. Never extend its privacy claim to the server tool.
 
@@ -20085,7 +13320,7 @@ Use synthetic accounts, local clocks, a scripted browser and an in-memory messag
 
 ##### NOTICE-1. Readiness alone does not change launch scope
 
-*P1 · second pass, on M13a · stack (two release manifests and a local catalog) · from QD-1697, CO-142*
+*P1 · second pass, on M13a · stack (two release manifests and a local catalog) · from QD-1697, CO-145*
 
 **Who** — A reviewer with an engine that passed its spike, completed screens and a willing provider.
 

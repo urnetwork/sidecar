@@ -447,6 +447,13 @@ func (self *SmtpSender) Send(ctx context.Context, message *SmtpOutboundMessage) 
 
 // A member outbox supplies the verified signed body. A direct caller uses the canonical encoding of its message.
 func (self *SmtpSender) send(ctx context.Context, message *SmtpOutboundMessage, signedBody []byte) (*SmtpSendResult, error) {
+	return self.sendClaimed(ctx, message, signedBody, nil)
+}
+
+// send whose first write of or/, the queued outcomes before any connection, is claim's at the holder where claim is not
+// nil (smtpOutcomeBoard.claim; D-SMTP-24): its ErrSmtpMailboxHolderAway or ErrSmtpMailboxNotTaken ends the send there,
+// nothing sent.
+func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMessage, signedBody []byte, claim *smtpOutboxClaim) (*SmtpSendResult, error) {
 	plan, err := self.plan(message)
 	if err != nil {
 		return nil, err
@@ -511,9 +518,14 @@ func (self *SmtpSender) send(ctx context.Context, message *SmtpOutboundMessage, 
 		outcomes.set(&SmtpDomainOutcome{Domain: domainPlan.domain, Outcome: SmtpOutcomeQueued, UpdateTime: now, progress: progress.record}, earlier)
 		toSend = append(toSend, domainPlan)
 	}
-	// queued as each starts, before any connection, so a crash between MAIL and the result is seen
+	// queued as each starts, before any connection, so a crash between MAIL and the result is seen; at the holder where
+	// the outbox claims it there
 	if len(toSend) != 0 {
-		if err := outcomes.write(ctx); err != nil {
+		write := outcomes.write
+		if claim != nil {
+			write = func(ctx context.Context) error { return outcomes.claim(ctx, claim) }
+		}
+		if err := write(ctx); err != nil {
 			return nil, err
 		}
 	}

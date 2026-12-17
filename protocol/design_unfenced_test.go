@@ -1226,6 +1226,9 @@ var testFenceAdditions = []struct {
 	{message: "AclRule", field: testFenceField{name: "visitor_pays", number: 14, typeName: "AclVisitorPays"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{message: "CanonicalAction", field: testFenceField{name: "open_routes", number: 120, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{message: "CanonicalAction", field: testFenceField{name: "visitor_pays", number: 121, typeName: "uint32"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
+	// a version-7 re-file's predecessor and publication (QD-1867)
+	{message: "CanonicalAction", field: testFenceField{name: "predecessor_grant_id", number: 122, typeName: "bytes"}, question: "tls-signin-br5-atomic-refile-action (QD-1867)"},
+	{message: "CanonicalAction", field: testFenceField{name: "publish_generation", number: 123, typeName: "bytes"}, question: "tls-signin-br5-atomic-refile-action (QD-1867)"},
 	{message: "CanonicalAction", field: testFenceField{name: "device_action", number: 90, typeName: "DeviceActionFields"}, question: "simplify-s-gov-6 (QD-1675)"},
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
@@ -1263,6 +1266,24 @@ var testFenceReservedAdditions = []testFenceReservedAddition{
 		101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
 		111, 112, 113, 114, 115, 116, 117, 118, 119,
 	}, question: "simplify-s-gov-6 (QD-1675)"},
+}
+
+// Numbers an owner's answer reserves in an enum the design fences, ahead of design-records' fold, with the question or
+// decision that holds its answer.
+type testFenceEnumReservedAddition struct {
+	enum     string
+	numbers  []int32
+	question string
+}
+
+// Numbers the owner's answers reserve in enums the design fences, ahead of design-records' fold: a value withdrawn from
+// an enum whose fence writes only some of its values, as SignedType's writes its zero and a comment (§6.11), so
+// testFenceValueReservations, which takes out a value the fence writes, cannot hold it. Each joins the reservations of
+// the fence it extends, and one the design comes to write or reserve fails until its line here leaves.
+var testFenceEnumReservedAdditions = []testFenceEnumReservedAddition{
+	// 0x1A02, an agent subkey's certificate, which §6.11's comment writes as withdrawn: an AgentCert carries no
+	// signature of its own (§5.5)
+	{enum: "SignedType", numbers: []int32{0x1A02}, question: "owner decision 821 (sig-agent-cert)"},
 }
 
 // One field an owner's answer takes out of a message the design fences, its number reserved.

@@ -206,6 +206,13 @@ type tlsPublishBackend interface {
 	serve(ctx context.Context, target *TlsFrontTarget, settings *SocketListenSettings) (tlsPublishEndpoint, error)
 	// AclGrantFiler.Revoke as the grant's subject, an own-resource filing from any origin (§8.8).
 	revokeGrant(ctx context.Context, grantId []byte, origin SidecarActOrigin) error
+	// A re-file's precondition at the newest state this device's engine holds (AclState.tlsPublishRefilePredecessor):
+	// the expiry and the visitors-pay mode of grantId, this sidecar's exact live grant for name, or why it is none
+	// (tls_publish_refile.go).
+	refilePredecessor(name string, grantId []byte, now time.Time) (expiresMs int64, visitorPays protocol.AclVisitorPays, err error)
+	// Whether this device's engine holds successor active at now and predecessor no more: a re-file's verified
+	// cutover.
+	refileCurrent(successor []byte, predecessor []byte, now time.Time) bool
 	// Where a raw link's client-certificate file goes.
 	clientCertificateDirectory() (string, error)
 	now() time.Time
@@ -226,6 +233,13 @@ type tlsPublish struct {
 	host         string
 	port         int
 	localAddress netip.AddrPort
+	// the ALPN ids its request bound, which a re-file's request binds again
+	alpn []string
+	// 16 random bytes naming this one live publication, which a re-file's action carries (publish_generation; QD-1867)
+	generation []byte
+	// a re-file turned its visitors' paying off and api has not ended the endpoint's charges yet (QD-1868); under the
+	// publisher's stateLock
+	chargesToEnd bool
 }
 
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action
@@ -251,6 +265,8 @@ type tlsPublisher struct {
 	settings *SidecarTlsSettings
 	// each publish's action as its request was filed (the file header's step 2)
 	kept *GrantActionKeeper[tlsPublishActionKey]
+	// each re-file's action as its request was filed (tls_publish_refile.go)
+	refiles *GrantActionKeeper[tlsRefileActionKey]
 
 	stateLock sync.Mutex
 	// by registration name; nil while a publish of the name is on its way
@@ -262,7 +278,10 @@ func newTlsPublisher(backend tlsPublishBackend, settings *SidecarTlsSettings) *t
 	if settings == nil {
 		settings = DefaultSidecarTlsSettings()
 	}
-	return &tlsPublisher{backend: backend, settings: settings, kept: NewGrantActionKeeper[tlsPublishActionKey](), publishes: map[string]*tlsPublish{}}
+	return &tlsPublisher{
+		backend: backend, settings: settings, kept: NewGrantActionKeeper[tlsPublishActionKey](),
+		refiles: NewGrantActionKeeper[tlsRefileActionKey](), publishes: map[string]*tlsPublish{},
+	}
 }
 
 // A publish's settings checked and resolved, before anything is filed.
@@ -749,7 +768,15 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	}
 
 	// step 4
-	publish = &tlsPublish{result: result, endpoint: endpoint, key: key, host: plan.host, port: plan.port, localAddress: plan.localAddress}
+	generation := make([]byte, canonicalActionPublishGenerationByteCount)
+	if _, err := cryptorand.Read(generation); err != nil {
+		endpoint.Close()
+		return nil, err
+	}
+	publish = &tlsPublish{
+		result: result, endpoint: endpoint, key: key, host: plan.host, port: plan.port, localAddress: plan.localAddress,
+		alpn: slices.Clone(plan.alpn), generation: generation,
+	}
 	copied := *result
 	return &copied, nil
 }
@@ -976,6 +1003,26 @@ func (self *sidecarTlsPublishBackend) standingGrant(action *StoredCanonicalActio
 		return false
 	}
 	return self.args.Grants.engine.ActiveGrant(action, sidecarId, now)
+}
+
+// See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.
+func (self *sidecarTlsPublishBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+		return 0, 0, fmt.Errorf("%w: no grant filer", ErrTlsPublishUnavailable)
+	}
+	_, sidecarId, err := self.identity()
+	if err != nil {
+		return 0, 0, err
+	}
+	return tlsRefilePredecessorAt(self.args.Grants.engine.State(), sidecarId, name, grantId, now)
+}
+
+// See tlsPublishBackend, on the grant filer's engine. False with no filer or no state.
+func (self *sidecarTlsPublishBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+		return false
+	}
+	return tlsRefileCurrentAt(self.args.Grants.engine.State(), successor, predecessor, now)
 }
 
 // See tlsPublishBackend: AclGrantFiler.priorGrant. None with no filer.

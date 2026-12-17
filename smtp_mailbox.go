@@ -10,6 +10,12 @@
 // too, stored at step 2; its I-11 label is the tls_level of its or/ outcomes, so WriteOutcomes is how a
 // send labels it, and no second write can disagree with what or/ says.
 //
+// On Community a device that does not hold the member's store reaches it through §11.11's cache and write queue
+// (D-SMTP-24; owner decision 816), and its mailbox is also an SmtpHolderMailbox: or/ written at the holder or not at
+// all, which a prover host's hand-off commits through (§14.5), and the o/ entries this device's queue holds, its own
+// sends, which are all it can read while the holder is away. A mailbox that is no SmtpHolderMailbox is one no other
+// device holds, whose every write commits where it is made.
+//
 // Off the sidecar_http leg: a page Worker sends no mail (§18.10).
 
 package sidecar
@@ -20,9 +26,18 @@ import (
 	"io"
 )
 
-// No such entry. A caller that lists and then reads may meet it when another host removed the entry
-// in between, and treats it as gone.
-var ErrSmtpMailboxNotFound = errors.New("smtp mailbox entry not found")
+var (
+	// No such entry. A caller that lists and then reads may meet it when another host removed the entry
+	// in between, and treats it as gone.
+	ErrSmtpMailboxNotFound = errors.New("smtp mailbox entry not found")
+	// The holder of the mailbox's store has not taken a write that must commit there: it could not be reached, or
+	// this device's write queue still holds an earlier change of the record, which the holder has not had. Nothing was
+	// written. An *EvsHolderOfflineError is in it where the holder was asked and was away.
+	ErrSmtpMailboxHolderAway = errors.New("smtp mailbox: the store's holder has not taken the write")
+	// The record the holder has is one the writer's take refused, or another host's write moved it first: nothing was
+	// written, and the entry is that host's.
+	ErrSmtpMailboxNotTaken = errors.New("smtp mailbox: the record at the holder was not taken")
+)
 
 // One o/<h>/<effect_key> entry as MAIL stored it (plan-SMTP-wire-gaps#4): u32be(length) ‖ Signed ‖
 // message bytes, taken apart and not verified. The reader checks the Signed's signature against an
@@ -100,4 +115,27 @@ type SmtpMailbox interface {
 	// message is deposited (§15.10's last line). One effect key may get several DSNs, one per send
 	// that ended in one.
 	DepositDsn(ctx context.Context, effectKey []byte, dsn []byte) error
+}
+
+// What a mailbox adds where another device may hold its store, MAIL's on Community (D-SMTP-24; owner decision 816).
+// Safe for concurrent use.
+type SmtpHolderMailbox interface {
+	SmtpMailbox
+	// Replaces or/<h>/<effect_key> with outcomes at the holder of the mailbox's store, never through this device's
+	// write queue and never judged from its cache: the record read at the holder, take asked whether this host still
+	// takes the entry over what the holder has (nil for no record), and the write held to that read, so a host starts
+	// an entry, or takes one over, only once its queued record has committed at the holder (§14.5). Answers
+	// ErrSmtpMailboxHolderAway or ErrSmtpMailboxNotTaken with nothing written, else the mailbox's own error.
+	WriteOutcomesAtHolder(ctx context.Context, effectKey []byte, outcomes []*SmtpDomainOutcome, take func(standing []*SmtpDomainOutcome) bool) error
+	// The effect keys of the o/ entries this device's write queue holds and the holder has not had, in no promised
+	// order: while the holder is away the only entries this device can read, its own sends (§14.4's desktop sending its
+	// own mail). None where nothing waits.
+	ListQueuedOutbox(ctx context.Context) ([][]byte, error)
+}
+
+// Whether err says the holder of a mailbox's store has not taken a write or a read (ErrSmtpMailboxHolderAway, or the
+// holder's absence as evs answers it, EVS_HOLDER_OFFLINE).
+func SmtpMailboxHolderAway(err error) bool {
+	_, offline := EvsHolderOfflineOf(err)
+	return offline || errors.Is(err, ErrSmtpMailboxHolderAway)
 }

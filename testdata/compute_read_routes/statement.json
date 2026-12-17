@@ -13,6 +13,7 @@
         "input_tokens": 12000,
         "output_tokens": 3000,
         "cached_tokens": 0,
+        "cache_write_tokens": 900,
         "seconds": 0,
         "egress_bytes": 0,
         "searches": 0
@@ -30,6 +31,7 @@
         "input_tokens": 0,
         "output_tokens": 0,
         "cached_tokens": 0,
+        "cache_write_tokens": 0,
         "seconds": 0,
         "egress_bytes": 0,
         "searches": 0

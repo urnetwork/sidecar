@@ -12,6 +12,10 @@
 // fake api hands each token and auth key it mints to the capture as a secret, so a scan looks for them on every leg,
 // sidecar_testhooks or not. A test's sidecar sees no credential store of this host's (D-TRUST-3): its host reports
 // none, so the build machine's own app state never decides a test.
+//
+// On a Net given NetSettings.Sidecars (net_sidecars.go) a sidecar runs on that tier instead: its api, its auth keys,
+// its client generations and its network's log are the tier's, on T3 server's, and everything else here is the same,
+// its clock, log, memory instance and key store the Net's.
 
 package sidecartest
 
@@ -197,9 +201,11 @@ func (self *testSidecarLogger) V(level int32) sidecar.Verbose {
 type TestSidecar struct {
 	Name     string
 	Settings *sidecar.SidecarSettings
-	Api      *FakeApi
+	// The FakeApi it enrolls through, nil on a sidecar tier (net_sidecars.go), whose api is the tier's.
+	Api *FakeApi
 
-	net      *Net
+	net *Net
+	// the exchange as its platform, nil on a sidecar tier, whose platform is the tier's
 	platform *netSidecarPlatform
 	backend  sidecar.SidecarStoreBackend
 	keyStore sidecar.SidecarKeyStore
@@ -234,8 +240,12 @@ func (self *TestSidecar) NetworkId() sidecar.Id {
 	return self.networkId
 }
 
-// The newest generation's client on the exchange, nil before one opened.
+// The newest generation's client on the exchange, nil before one opened, and always nil on a sidecar tier, whose
+// clients are on the tier's platform.
 func (self *TestSidecar) Client() *NetClient {
+	if self.platform == nil {
+		return nil
+	}
 	return self.platform.newest.Value()
 }
 
@@ -260,14 +270,23 @@ func (self *TestSidecar) SetHostCredentialStores(stores []sidecar.SidecarHostCre
 	host.stores = append([]sidecar.SidecarHostCredentialStore{}, stores...)
 }
 
-// Lets the sidecar's clients reach the platform, or cuts them off: Online and Offline follow.
+// Lets the sidecar's clients reach the platform, or cuts them off: Online and Offline follow. A sidecar tier's platform
+// takes no such cut, so there it is kept as unapplied (Net.Unapplied), and fault.Run fails the row.
 func (self *TestSidecar) SetPlatformReachable(reachable bool) {
+	if self.platform == nil {
+		self.net.refuseOnSidecarTier(fmt.Sprintf("%s's platform reachability (%t) on the sidecar tier", self.Name, reachable))
+		return
+	}
 	self.platform.setReachable(reachable)
 }
 
 // Reports a refused credential on the newest client's connection, as connect's transport does when the platform
 // closes it for its authorization (connect.AuthorizationCloseRejected): the sidecar's refresher refreshes at once.
 func (self *TestSidecar) CloseAuthorization() {
+	if self.platform == nil {
+		self.net.refuseOnSidecarTier(fmt.Sprintf("a refused credential on %s's newest client on the sidecar tier", self.Name))
+		return
+	}
 	self.platform.stateLock.Lock()
 	authorizationClosed := self.platform.authorizationClosed
 	self.platform.stateLock.Unlock()
@@ -276,14 +295,21 @@ func (self *TestSidecar) CloseAuthorization() {
 	}
 }
 
-// Enrolls in networkId from a one-use auth key the api mints for it, as `ur connect --token` does.
+// Enrolls in networkId from a one-use auth key the Net's api, or its sidecar tier, mints for it, as `ur connect
+// --token` does.
 func (self *TestSidecar) Enroll(ctx context.Context, networkId sidecar.Id) error {
-	authKey := self.Api.NewAuthKey(&FakeApiAuthKeyArgs{NetworkId: networkId})
+	authKey, err := self.net.NewAuthKey(ctx, &FakeApiAuthKeyArgs{NetworkId: networkId})
+	if err != nil {
+		return fmt.Errorf("%s has no auth key: %w", self.Name, err)
+	}
 	return self.EnrollWith(ctx, &sidecar.SidecarEnrollCredential{AuthKey: authKey})
 }
 
 // Enrolls from credential, which Enroll erases.
 func (self *TestSidecar) EnrollWith(ctx context.Context, credential *sidecar.SidecarEnrollCredential) error {
+	if self.Api == nil {
+		return self.enrollOnTier(ctx, credential)
+	}
 	authKey := credential.AuthKey
 	networkId := sidecar.Id{}
 	if parsed, err := sidecar.ParseAuthKey(authKey, nil); err == nil {
@@ -301,8 +327,44 @@ func (self *TestSidecar) EnrollWith(ctx context.Context, credential *sidecar.Sid
 	return nil
 }
 
-// Waits until the sidecar's state is state, or ctx ends.
+// EnrollWith on a sidecar tier, whose api alone knows a key's network: the network sidecar.json records once the
+// enrollment succeeded, as a fresh sidecar holds one. The enrollment's own wait gives up the caller's baton
+// (BarrierDriver.Blocking), since it is real I/O to the tier's api.
+func (self *TestSidecar) enrollOnTier(ctx context.Context, credential *sidecar.SidecarEnrollCredential) error {
+	running := self.Sidecar()
+	var err error
+	self.net.barriers.Blocking(func() {
+		err = running.Enroll(ctx, credential)
+	})
+	if err != nil {
+		return err
+	}
+	records := self.Instance().Networks()
+	if len(records) != 1 {
+		return fmt.Errorf("%s enrolled, and sidecar.json records %d networks, not one", self.Name, len(records))
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkId = records[0].NetworkId
+	return nil
+}
+
+// Waits until the sidecar's state is state, or ctx ends. On a sidecar tier the wait gives up the caller's baton
+// (BarrierDriver.Blocking), since the sidecar moves there on real I/O to the tier's api and platform that no barrier
+// sees; on T2 it keeps it, so a T2 row's order is unchanged.
 func (self *TestSidecar) AwaitState(ctx context.Context, state sidecar.SidecarState) error {
+	if self.platform != nil {
+		return self.awaitState(ctx, state)
+	}
+	var err error
+	self.net.barriers.Blocking(func() {
+		err = self.awaitState(ctx, state)
+	})
+	return err
+}
+
+// AwaitState's wait.
+func (self *TestSidecar) awaitState(ctx context.Context, state sidecar.SidecarState) error {
 	running := self.Sidecar()
 	changed := make(chan struct{}, 1)
 	// subscribed before the read, so a move between them wakes the wait
@@ -502,26 +564,47 @@ func (self *Net) fillTestSidecarSettings(name string, settings *sidecar.SidecarS
 	settings.Connect.Platform = platform
 }
 
-// A running sidecar on its own memory instance, Unenrolled, on the Net's api and exchange. settings nil takes
-// DefaultSidecarSettings; either way fillTestSidecarSettings sets what ties it to this Net. The Net closes it.
+// What a sidecar on a tier takes from the Net before the tier fills the rest: the Net's clock, the capture's logger and a
+// keychain that never auto-locks, as fillTestSidecarSettings gives a T2 sidecar. Its connect client settings stay its
+// own, since its clients run on the tier's platform, not the exchange.
+func (self *Net) fillTierSidecarSettings(name string, settings *sidecar.SidecarSettings) {
+	settings.Clock = self.clock
+	settings.Log = &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
+	settings.KeychainSettings.AutoLockTimeout = 0
+}
+
+// A running sidecar on its own memory instance, Unenrolled, on the Net's api and exchange, or on a Net given
+// NetSettings.Sidecars on that tier's api and platform. settings nil takes DefaultSidecarSettings; either way
+// fillTestSidecarSettings, or the tier, sets what ties it to this Net. The Net closes it.
 func (self *Net) StartSidecar(name string, settings *sidecar.SidecarSettings) (*TestSidecar, error) {
-	api, err := self.Api()
-	if err != nil {
-		return nil, err
-	}
 	if settings == nil {
 		settings = sidecar.DefaultSidecarSettings()
 	}
-	platform := newNetSidecarPlatform(self, name, api)
-	self.fillTestSidecarSettings(name, settings, api, platform)
+	tier, err := self.sidecarTier()
+	if err != nil {
+		return nil, err
+	}
 	testSidecar := &TestSidecar{
 		Name:     name,
 		Settings: settings,
-		Api:      api,
 		net:      self,
-		platform: platform,
 		backend:  sidecar.NewSidecarMemoryBackend(),
 		keyStore: sidecar.NewSidecarMemoryKeyStore(),
+	}
+	if tier != nil {
+		self.fillTierSidecarSettings(name, settings)
+		if err := tier.FillSidecarSettings(name, settings); err != nil {
+			return nil, fmt.Errorf("the sidecar tier refused %s: %w", name, err)
+		}
+	} else {
+		api, err := self.Api()
+		if err != nil {
+			return nil, err
+		}
+		platform := newNetSidecarPlatform(self, name, api)
+		self.fillTestSidecarSettings(name, settings, api, platform)
+		testSidecar.Api = api
+		testSidecar.platform = platform
 	}
 	if err := testSidecar.start(); err != nil {
 		return nil, err
@@ -537,8 +620,9 @@ func (self *Net) AddSidecar(name string, settings *sidecar.SidecarSettings) (*Te
 	return self.AddSidecarIn(name, self.DefaultNetworkId(), settings)
 }
 
-// A sidecar enrolled in networkId through the Net's api, from a one-use auth key, and Online on the exchange, its
-// first client generation bound. Nothing is admitted: a SidecarAdmit is the config repo's (§5.6).
+// A sidecar enrolled in networkId through the Net's api, or its sidecar tier's, from a one-use auth key, and Online on
+// the exchange, or the tier's platform, its first client generation bound. Nothing is admitted: a SidecarAdmit is the
+// config repo's (§5.6).
 func (self *Net) AddSidecarIn(name string, networkId sidecar.Id, settings *sidecar.SidecarSettings) (*TestSidecar, error) {
 	testSidecar, err := self.StartSidecar(name, settings)
 	if err != nil {

@@ -29,12 +29,33 @@ func newDaemonSearchReaderWorld(t *testing.T, networkCount int, separateMember b
 
 func newDaemonSearchReaderWorldInFormat(t *testing.T, networkCount int, separateMember bool, format uint32) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
+	return newDaemonReaderWorldComposed(t, networkCount, separateMember, format, false)
+}
+
+// newDaemonSearchReaderWorld's world with each device composed as a daemon on a hosted network
+// (testUrHostedDaemonSettings, testUrHostedTier), for a test whose second device reads the writer's history.
+func newDaemonHostedReaderWorld(t *testing.T, networkCount int, separateMember bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
+	t.Helper()
+	return newDaemonReaderWorldComposed(t, networkCount, separateMember, sidecar.EvsRepoFormat2, true)
+}
+
+// The reader worlds above, each device a hosted daemon where hosted says.
+func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember bool, format uint32, hosted bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
+	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Gkm.LateDeliverJitter = time.Nanosecond
+		if hosted {
+			return testUrHostedDaemonSettings(settings)
+		}
 		return settings
 	}
 	world := newTestUrFollowWorldWithSettings(t, networkCount, settings)
+	if hosted {
+		for _, network := range world.networks {
+			testUrHostedTier(world, network.NetworkId())
+		}
+	}
 	engineSettings := enginenet.DefaultEnginesSettings()
 	engineSettings.EvsInstanceFormat = format
 	engineSettings.FollowBeforeExchange = true

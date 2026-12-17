@@ -11,8 +11,8 @@
 //	ComputeChargePartitionDropInTx    a partition past its retention dropped, with the kept operation rows that name its
 //	                                  charges and the charges' lot draws
 //
-// A day row's sums are what compute_settle adds for each charge (ComputeRollupAddOf): typed units, the amount net of
-// refunds and a count of one; a refund, a negative charge of the kind it returns, adds its negative amount, its size
+// A day row's sums are what compute_settle adds for each charge (ComputeRollupAddOf): typed units, the cache writes'
+// lifetimes summed in cache_write_tokens (§50.11), the amount net of refunds and a count of one; a refund, a negative charge of the kind it returns, adds its negative amount, its size
 // to refunded, and neither a count nor units; a support credit, a negative adjustment, counts as a charge. The
 // re-derivation reads the same columns the booking wrote, so the two agree in every snapshot unless a row was changed
 // by hand or by a bug, which is what the job alarms on.
@@ -71,13 +71,15 @@ func ComputeRollupNetworks(env operator.Env, ctx context.Context, after *operato
 	return networkIds, err
 }
 
-// One day row's columns from rows: its key, then the typed units, amount, refunded and count.
+// One day row's columns from rows: its key, then the typed units, amount, refunded and count, then the cache writes
+// (§50.11), every lifetime summed as the rollups keep them.
 func computeRollupDayScan(rows operator.DbRows, day time.Time) (*ComputeChargeDay, error) {
 	row := &ComputeChargeDay{Day: day}
 	var kind int16
 	err := rows.Scan(&row.NetworkId, &kind, &row.SidecarId, &row.AgentId, &row.CatalogId, &row.MemberId, &row.Provider,
 		&row.EnclaveId, &row.Units.InputTokens, &row.Units.OutputTokens, &row.Units.CachedTokens, &row.Units.Seconds,
-		&row.Units.EgressBytes, &row.Units.Searches, &row.AmountNanoUsd, &row.RefundedNanoUsd, &row.Count)
+		&row.Units.EgressBytes, &row.Units.Searches, &row.AmountNanoUsd, &row.RefundedNanoUsd, &row.Count,
+		&row.Units.CacheWriteTokens)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +121,8 @@ func ComputeRollupDerivedDayInTx(env operator.Env, ctx context.Context, tx opera
 			`+unit("seconds")+`, `+unit("egress_bytes")+`, `+unit("searches")+`,
 			sum(amount_nano_usd)::bigint,
 			sum(CASE WHEN refund THEN -amount_nano_usd ELSE 0 END)::bigint,
-			sum(CASE WHEN refund THEN 0 ELSE 1 END)::bigint
+			sum(CASE WHEN refund THEN 0 ELSE 1 END)::bigint,
+			`+unit("cache_write_tokens")+`
 		FROM (
 			SELECT network_id, kind, sidecar_id, agent_id, catalog_id, member_id, provider, enclave_id, units, amount_nano_usd,
 				(amount_nano_usd < 0 AND kind <> $4) AS refund
@@ -139,7 +142,7 @@ func ComputeRollupStoredDayInTx(env operator.Env, ctx context.Context, tx operat
 	return computeRollupDayQuery(ctx, tx, start, `
 		SELECT network_id, kind, sidecar_id, agent_id, catalog_id, member_id, provider, enclave_id,
 			input_tokens, output_tokens, cached_tokens, seconds, egress_bytes, searches,
-			amount_nano_usd, refunded_nano_usd, count
+			amount_nano_usd, refunded_nano_usd, count, cache_write_tokens
 		FROM compute_charge_day
 		WHERE network_id = ANY($1::uuid[]) AND day = $2::date
 	`, computeIdTexts(networkIds), start.Format(computeDayLayout))
@@ -261,7 +264,7 @@ func ComputeRollupSumsInTx(env operator.Env, ctx context.Context, tx operator.Db
 	}
 	figures := `sum(input_tokens)::bigint, sum(output_tokens)::bigint, sum(cached_tokens)::bigint, sum(seconds)::bigint,
 		sum(egress_bytes)::bigint, sum(searches)::bigint, sum(amount_nano_usd)::bigint, sum(refunded_nano_usd)::bigint,
-		sum(count)::bigint`
+		sum(count)::bigint, sum(cache_write_tokens)::bigint`
 	read := func(table string, target func(sums *ComputeRollupSums) *ComputeRollupFigures) error {
 		rows, err := tx.Query(ctx, `
 			SELECT network_id, kind, `+figures+` FROM `+table+`
@@ -278,7 +281,7 @@ func ComputeRollupSumsInTx(env operator.Env, ctx context.Context, tx operator.Db
 			figure := ComputeRollupFigures{}
 			err := rows.Scan(&networkId, &kind, &figure.Units.InputTokens, &figure.Units.OutputTokens, &figure.Units.CachedTokens,
 				&figure.Units.Seconds, &figure.Units.EgressBytes, &figure.Units.Searches, &figure.AmountNanoUsd,
-				&figure.RefundedNanoUsd, &figure.Count)
+				&figure.RefundedNanoUsd, &figure.Count, &figure.Units.CacheWriteTokens)
 			if err != nil {
 				return err
 			}

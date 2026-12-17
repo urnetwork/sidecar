@@ -14,14 +14,16 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-39, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-42, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
 // its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
 // picker (CO-89 to CO-92; §40, folded in from its entry 12), IC-31 to IC-34 with program templates (CO-93, CO-94;
 // §41, folded in from its entry 13), IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
-// from its entry 14), and IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
-// entry 15), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// from its entry 14), IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
+// entry 15), IC-40 with direct-call overruns (CO-103, CO-104; §44, folded in from its entry 16), IC-41 with Linux
+// updates (CO-105; §45, folded in from its entry 17), and IC-42 with Google AI plans (CO-108, CO-109; §46, folded in
+// from its entry 18), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
@@ -50,6 +52,20 @@
 // that runs nothing, `ur install`'s placement only in the container, the person's Update, the licence check, the
 // delisting's warning, and the approvals an import's messages, pull requests and writes outside its branches take; the
 // plan has no tasks for §43, and their tests come with them (INTEGRATION.md's IMP).
+// IC-40's rows are §44's, built in the second pass on M12b's direct path after entry 15's (§44.17) by track C's and the
+// apps' engineers (§19.4's effort): track C, the compute service's, owns the broker's five counters in computeservice
+// and their registration, the inference dashboard and the overrun signal in the server repo (§44.9 to §44.11); the
+// plan has no tasks for §44, and their tests come with them (INTEGRATION.md's OVR).
+// IC-41's rows are §45's, which the owner had built before the merge, with DESIGN's M6 (CO-107; §19.1's Linux updates;
+// §45.19), not in the second pass, by the developer of `ur`'s CLI, its daemon and the release tooling whom
+// UPDATES-HANDOFF.md hands it to: the check's trust in the root package beside `ur release verify`'s, and `ur update`'s
+// switch and package managers in the cli. So their milestone is M6's part for §45, which no compute milestone orders and
+// which the mark's floor predates (computeMilestoneM6Updates); the plan has no tasks for §45, and their tests come with
+// them (INTEGRATION.md's UPD).
+// IC-42's rows are §46's, built in the second pass after entry 17's (§46.20) by track H's and the apps' engineers
+// (§19.4's effort), so H owns them, in the root package beside the Harness and attached sessions: the managed
+// Antigravity's sign-in and the sign-in relay, its plan's container in the enclave, and the whole tasks it is given with
+// the gateway's refusal; the plan has no tasks for §46, and their tests come with them (INTEGRATION.md's GPLAN).
 
 package sidecar
 
@@ -79,6 +95,9 @@ type computeMilestone int
 const (
 	// DESIGN.md's last milestone: no compute milestone's exit has passed
 	computeMilestoneM10 computeMilestone = iota
+	// DESIGN's M6 for §45, Linux updates, which the owner had built before the merge (CO-107; §19.1): M10's floor
+	// predates it, and its exit, M6's again with INTEGRATION.md's UPD tests passing, comes before M11's
+	computeMilestoneM6Updates
 	computeMilestoneM11
 	computeMilestoneM12a
 	computeMilestoneM13a
@@ -94,6 +113,7 @@ const (
 // Each milestone's name, as §19.1 writes it.
 var computeMilestoneNames = map[computeMilestone]string{
 	computeMilestoneM10:        "M10",
+	computeMilestoneM6Updates:  "M6",
 	computeMilestoneM11:        "M11",
 	computeMilestoneM12a:       "M12a",
 	computeMilestoneM13a:       "M13a",
@@ -113,8 +133,8 @@ func (self computeMilestone) String() string {
 	return fmt.Sprintf("computeMilestone(%d)", int(self))
 }
 
-// The milestone's number, which a plan task's id carries: 12 for M12a and M12b, and 0 for the second pass, which no plan
-// task's id carries.
+// The milestone's number, which a plan task's id carries: 12 for M12a and M12b, 6 for M6's part for §45, and 0 for the
+// second pass, which no plan task's id carries.
 func (self computeMilestone) number() int {
 	number, _ := strconv.Atoi(strings.TrimRight(strings.TrimPrefix(self.String(), "M"), "ab"))
 	return number
@@ -132,12 +152,13 @@ const (
 
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
-// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, and §43's IMP, which
-// IC-37 to IC-39 name; no invariant names the sections between.
+// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
+// IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, and §46's GPLAN, which IC-42 names;
+// no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
@@ -145,11 +166,15 @@ var computeInvariantAreaCodes = []string{
 // Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
 // §39's files and `open`, §40's model picker and §41's program templates, track H's and the apps' engineers', and
 // §42's strong and weak harnesses, track H's; §43's import and Featured skills are track E's, track H's and the apps'
-// engineers'.
+// engineers'; §44's direct-call overruns are track C's, the compute service's, and the apps' engineers'; §45's Linux
+// updates are the updates track's, UPDATES-HANDOFF.md's build of the CLI, its daemon and the release tooling, with
+// DESIGN's M6; and §46's Google AI plans are track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN"},
 	"E":             {"IMP"},
+	"C":             {"OVR"},
+	"updates":       {"UPD"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1700,6 +1725,85 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 		},
 	},
+	{
+		id:      "IC-40",
+		summary: "no direct-call overrun metric, dashboard query or monitor alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not: each counts by provider and model alone, and the monitor counts networks inside PostgreSQL without naming them",
+		areas:   []string{"OVR"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "OVR",
+				point:     "the broker counts direct calls settled, mismatched and overrun, the amounts overrun and the questions' answers and pauses through Env.Metrics(), labelled by provider and model, or provider and answer, a model outside the catalog as other, never by an id",
+				pkg:       "computeservice",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
+			},
+			{
+				area:      "OVR",
+				point:     "the inference dashboard reads only the five counters, and no expression or description holds an id",
+				repo:      computeInvariantRepoServer,
+				pkg:       "grafana",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
+			},
+			{
+				area:      "OVR",
+				point:     "the inference-overruns probe counts networks inside PostgreSQL, and no alert, target or symptom carries an id planted in the charge rows",
+				repo:      computeInvariantRepoServer,
+				pkg:       "monitor",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
+			},
+		},
+	},
+	{
+		id:      "IC-41",
+		summary: "ur update installs only a release whose sums both release keys sign, checked against the keys built into the running ur, never one older than it runs, and writes no file a package owns",
+		areas:   []string{"UPD"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "UPD",
+				point:     "nothing is used until the RSA-4096 key's SSH signature and the ML-DSA-87 signature over the sums both verify under the keys built into the running ur, never the keys ur.io publishes, with latest.json and the needed file listed in them; a new key pair only through key statements read in order; a statement or release below the floor, or below the running release, refused",
+				pkg:       ".",
+				milestone: computeMilestoneM6Updates,
+				task:      "updates",
+			},
+			{
+				area:      "UPD",
+				point:     "ur update unpacks nothing until the archive's second check in root's folder, switches a script install by one rename and back on a failed self-test, and updates a package install only through its own manager under sudo, writing no file the package owns",
+				pkg:       "cli",
+				milestone: computeMilestoneM6Updates,
+				task:      "updates",
+			},
+		},
+	},
+	{
+		id:      "IC-42",
+		summary: "sidecar never reads, holds, copies or moves a Google login: a managed Antigravity signs in through Google's own page where it runs and keeps its login there, in the enclave in a container no agent reaches; Google's sign-in code crosses only the person's own devices and is kept nowhere; and a managed Antigravity is given only whole tasks and never offered through the gateway",
+		areas:   []string{"GPLAN"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "GPLAN",
+				point:     "a managed Antigravity signs in only by its own sign-in, through Google's page on that machine, and sidecar opens no file of its login and carries none across machines or incarnations; the sign-in relay carries over the person's own attach link only the address Antigravity prints and the code the person pastes back, and keeps neither",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "GPLAN",
+				point:     "in the enclave the managed Antigravity runs in the plan's container, which holds its home and shares only the run's folder with the agents' container; a new incarnation signs in again",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "GPLAN",
+				point:     "a managed Antigravity gets only whole tasks, each an ACP prompt in a session of its own loop, never another loop's context, system prompt or tool definitions; the gateway never lists the plan's models, and ur plan gateway google is refused",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
 }
 
 // Whether name is one go test runs: Test, then nothing or a character no lowercase letter (go help testfunc).
@@ -1871,7 +1975,8 @@ func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []s
 			if row.pkg == "" || path.IsAbs(row.pkg) || path.Clean(row.pkg) != row.pkg || strings.HasPrefix(row.pkg, "..") {
 				findings = append(findings, fmt.Sprintf("%s: %q is no package directory of its module", label, row.pkg))
 			}
-			if row.milestone < computeMilestoneM11 || computeMilestoneSecondPass < row.milestone {
+			computeOnes := computeMilestoneM11 <= row.milestone && row.milestone <= computeMilestoneSecondPass
+			if !computeOnes && row.milestone != computeMilestoneM6Updates {
 				findings = append(findings, fmt.Sprintf("%s: %s is no compute milestone", label, row.milestone))
 			}
 			if match := computeInvariantTaskPattern.FindStringSubmatch(row.task); match != nil {

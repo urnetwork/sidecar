@@ -29,7 +29,17 @@
 //	compute_terms             the compute terms' clauses a network accepted, by whom and when (compute-2; QD-1252)
 //	compute_direct_mismatch   each direct call whose provider served another model than the declared entry, and its
 //	                          review (compute-1; QD-1476), compute_hold_direct.go's ComputeDirectMismatchMigrations
-//	                          (BAL-M12-21), before compute_charge's overrun column, the last step
+//	                          (BAL-M12-21), before compute_charge's overrun column
+//
+// Then entries 23 and 25 of DESIGN-SECOND-PASS.md, built before the second pass folds them in as DESIGN-COMPUTE §48 and
+// §50 (tier-ledger-schema-1216), each a step after the overrun column, §48.17's SQL as printed:
+//
+//	cache_write_tokens        compute_charge_day's and compute_charge_total's cache-write tokens, every lifetime summed
+//	                          (§50.11), a count within compute-1's and compute-3's units
+//	compute_tier              a network's compute tier, its market and period (§48.5; compute-6)
+//	compute_reserve           credit set aside: an enclave's month (kind 1, §48.13) or a network's storage retention
+//	                          (kind 2, §48.11), one storage row a network by compute_reserve_storage (compute-4)
+//	compute_paygo             a network's pay as you go (§48.9; compute-6)
 //
 // Traps the statements keep: money is bigint nano-USD, never a float or numeric; times are timestamptz, and a day is
 // a date counted in UTC, so a partition's bounds are written at +00 and today is (now() AT TIME ZONE 'UTC')::date,
@@ -76,7 +86,7 @@ func ComputeChargePartitionStatement(day time.Time) string {
 }
 
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
-// record's steps (QD-1476) and then compute_charge's overrun column (QD-1713) close it.
+// record's steps (QD-1476), compute_charge's overrun column (QD-1713), then entries 23's and 25's steps close it.
 func ComputeLedgerMigrations() []*operator.Migration {
 	return append([]*operator.Migration{
 		{
@@ -515,7 +525,7 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
 			`,
 		},
-	}, append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)...)
+	}, append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...)...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct
@@ -529,6 +539,110 @@ func computeChargeOverrunMigrations() []*operator.Migration {
 			Id: "compute_charge_overrun",
 			Sql: `
 				ALTER TABLE compute_charge ADD COLUMN overrun_nano_usd bigint NOT NULL DEFAULT 0
+			`,
+		},
+	}
+}
+
+// Entries 23's and 25's steps (DESIGN-SECOND-PASS.md §48.17 and §50.11; tier-ledger-schema-1216), after the overrun
+// column, in order:
+//
+//   - the rollups' cache_write_tokens, a typed count within compute-1's and compute-3's units, zero for every row
+//     booked before it: what each kind 1 charge's units name as cache writes at every lifetime (§50.11's "a
+//     cache_write_tokens column, so a statement adds up to what the provider billed");
+//   - compute_tier, a network's tier: its market, as a lot's (1 stripe, 2 app_store, 3 google_play), the market's
+//     reference (Stripe's subscription id, the store's original transaction or purchase), its period, ending at its
+//     next renewal, and its state (ComputeTierState);
+//   - compute_reserve, credit set aside, keyed by its own id: kind 1, an enclave's month, names its enclave, a period
+//     that ends 30 days on or at the tier's next renewal, and that period's price as its amount, one a period by
+//     UNIQUE (enclave_id, period_start); kind 2, a network's storage retention, names no enclave and no period's end,
+//     its period_start when the hosted store first held bytes, its amount what it holds now, and its target and held
+//     bytes at the last hourly recompute; both keep what their charges drew, what they returned, when they ended, the
+//     source of their period (ComputeReserveSource) and whether they renew;
+//   - compute_reserve_storage, the partial unique index that keeps one storage reserve a network (Q-TIER-32);
+//   - compute_paygo, a network's pay as you go: its metered Stripe subscription (a Team's own), T, the billing
+//     threshold, the month's cap, the period and its blocks so far, whether its first invoice was paid, and its state
+//     (ComputePaygoState).
+//
+// §48.17 writes a column's PRIMARY KEY on its line; the steps write it as the table's constraint, as every MG-C1 step
+// does, and §48.17's comments are the row types' (compute_rows.go). A reading: the rollups' column is a step of its
+// own, NOT NULL with a zero default, as compute_charge's overrun is, since MG-C1's earlier steps never change.
+func computeTierLedgerMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_charge_day_cache_write",
+			Sql: `
+				ALTER TABLE compute_charge_day ADD COLUMN cache_write_tokens bigint NOT NULL DEFAULT 0
+			`,
+		},
+		{
+			Id: "compute_charge_total_cache_write",
+			Sql: `
+				ALTER TABLE compute_charge_total ADD COLUMN cache_write_tokens bigint NOT NULL DEFAULT 0
+			`,
+		},
+		{
+			Id: "compute_tier",
+			Sql: `
+				CREATE TABLE compute_tier (
+					network_id uuid NOT NULL,
+					tier smallint NOT NULL,
+					market smallint NOT NULL,
+					market_ref text NOT NULL,
+					period_start timestamptz NOT NULL,
+					period_end timestamptz NOT NULL,
+					state smallint NOT NULL,
+					update_time timestamptz NOT NULL,
+					PRIMARY KEY (network_id)
+				)
+			`,
+		},
+		{
+			Id: "compute_reserve",
+			Sql: `
+				CREATE TABLE compute_reserve (
+					reserve_id uuid NOT NULL,
+					kind smallint NOT NULL,
+					enclave_id uuid,
+					period_start timestamptz NOT NULL,
+					network_id uuid NOT NULL,
+					period_end timestamptz,
+					amount_nano_usd bigint NOT NULL,
+					target_nano_usd bigint,
+					held_bytes bigint,
+					drawn_nano_usd bigint NOT NULL,
+					returned_nano_usd bigint,
+					end_time timestamptz,
+					source smallint NOT NULL,
+					renew boolean NOT NULL,
+					PRIMARY KEY (reserve_id),
+					UNIQUE (enclave_id, period_start)
+				)
+			`,
+		},
+		{
+			// one storage retention reserve a network (§48.11, Q-TIER-32)
+			Id: "compute_reserve_storage",
+			Sql: `
+				CREATE UNIQUE INDEX compute_reserve_storage ON compute_reserve (network_id) WHERE kind = 2
+			`,
+		},
+		{
+			Id: "compute_paygo",
+			Sql: `
+				CREATE TABLE compute_paygo (
+					network_id uuid NOT NULL,
+					stripe_sub text NOT NULL,
+					threshold_nano_usd bigint NOT NULL,
+					bill_at_nano_usd bigint NOT NULL,
+					cap_nano_usd bigint NOT NULL,
+					period_start timestamptz NOT NULL,
+					period_blocks_nano_usd bigint NOT NULL,
+					first_paid boolean NOT NULL,
+					state smallint NOT NULL,
+					update_time timestamptz NOT NULL,
+					PRIMARY KEY (network_id)
+				)
 			`,
 		},
 	}
