@@ -296,6 +296,8 @@ type sessionContinueNode struct {
 // What planning a continuation found.
 type sessionContinueWork struct {
 	plan *SessionContinuePlan
+	// The program on the selected run's own verified root, never an earlier run or an argument.
+	program *Id
 	// root first
 	path    []*sessionContinueNode
 	context []*sessionContinueNode
@@ -688,6 +690,21 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		AgentId: self.agentOf(view, writerId), Cut: cut,
 	}
 	work := &sessionContinueWork{plan: plan, path: path, tip: path[len(path)-1]}
+	for _, node := range path {
+		if node.runId != spec.RunId {
+			continue
+		}
+		body := node.read.Body
+		if program := body.GetProgramId(); len(program) != 0 {
+			id, err := IdFromBytes(program)
+			if err != nil || id == (Id{}) || node.read.Source != RecordSourceObserved ||
+				len(body.GetSameAs()) != 0 || !nativeProgramRunRoot(spec.RunId, body) {
+				return nil, ErrSessionContinueRefused
+			}
+			work.program = &id
+		}
+		break
+	}
 	marks := uint32(0)
 	for _, node := range append(slices.Clone(system), messages...) {
 		if node == nil {
@@ -799,7 +816,7 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 	if plan.LimitedUse {
 		continuation.Marks |= HarnessMarkLimitedUse
 	}
-	agent, err := self.harness.Continue(ctx, &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal}, continuation)
+	agent, err := self.harness.Continue(ctx, &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal, Program: work.program}, continuation)
 	if err != nil {
 		return nil, err
 	}
