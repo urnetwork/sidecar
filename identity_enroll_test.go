@@ -108,6 +108,9 @@ type testEnrollApi struct {
 	clients  []Id
 	removed  []Id
 	removers []string
+	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
+	// act's request, so kept apart from paths, and answered 404
+	limitsBearers []string
 }
 
 // A refusal: its status and coded body.
@@ -142,6 +145,10 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	bearer := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if request.Method == http.MethodGet && request.URL.Path == "/sidecar/limits" {
+		self.limitsBearers = append(self.limitsBearers, bearer)
+		return testApiAnswer(http.StatusNotFound, map[string]string{"error": "not found"})
+	}
 	self.paths = append(self.paths, request.URL.Path)
 	self.bodies = append(self.bodies, body)
 	self.bearers = append(self.bearers, bearer)
@@ -240,6 +247,10 @@ func (self *testEnrollApi) everythingSent() string {
 		sent.WriteString(self.paths[i])
 		sent.WriteString(self.bearers[i])
 		sent.Write(self.bodies[i])
+	}
+	for _, bearer := range self.limitsBearers {
+		sent.WriteString("/sidecar/limits")
+		sent.WriteString(bearer)
 	}
 	return sent.String()
 }
