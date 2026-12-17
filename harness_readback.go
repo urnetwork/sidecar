@@ -83,7 +83,15 @@ func (self *ServiceComponent) verifyMutation(ctx context.Context, env *ServiceTo
 		return
 	}
 	switch call.Method {
-	case http.MethodPut, http.MethodPatch, http.MethodDelete:
+	case http.MethodDelete:
+	case http.MethodPut, http.MethodPatch:
+		// A read cannot verify an empty patch or an opaque payload. Do not
+		// fetch a resource when there is no submitted field to compare.
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(write.Request, &fields) != nil || len(fields) == 0 {
+			env.readback.unknown++
+			return
+		}
 	default:
 		env.readback.unknown++
 		return
@@ -132,4 +140,23 @@ func (self *harnessReadback) service(write, read *ServiceCallDetails) {
 		}
 	}
 	self.verified++
+}
+
+// Observe only this invocation's check, separately from the delivery result.
+// The mail client never acquires a second send or a wider mailbox permission.
+func mailSentCopyObserver(ctx context.Context) func(string) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	return func(status string) {
+		switch status {
+		case "verified":
+			call.readback.verified++
+		case "different":
+			call.readback.different++
+		default:
+			call.readback.unknown++
+		}
+	}
 }

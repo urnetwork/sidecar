@@ -8,9 +8,14 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+// The act is the person's alone: confirmed on /dev/tty or in an app's UI, with no harness process among the
+// caller's ancestors.
+var ErrHarnessPersonOnly = errors.New("this is the person's own act, from a terminal or the app with no harness process among its ancestors")
 
 // The confirmed command. An empty scope selects the member's default.
 type HarnessMentorParams struct {
