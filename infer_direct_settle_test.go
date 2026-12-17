@@ -277,6 +277,37 @@ func TestDirectSettlementSendsWhatTheCallKept(t *testing.T) {
 	}
 }
 
+// A settled answer's cache writes by lifetime reach the call's charge and the charge's check (DESIGN-SECOND-PASS.md entry
+// 25 §50.11, QD-1884), beside its other counts; an answer whose longer-lived writes pass its writes gives a charge
+// whose do not.
+func TestDirectChargeCarriesTheSettledCacheWrites(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	writes := func(write uint64, longWrite uint64) func(request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+		return func(request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+			answer, err := testSettleSettled(request)
+			answer.Usage.CachedTokens, answer.Usage.CacheWriteTokens, answer.Usage.CacheWriteLongTokens = 4, write, longWrite
+			answer.Usage.ReasoningTokens = 1
+			return answer, err
+		}
+	}
+	broker := newTestSettleBroker(writes(12, 5), writes(12, 30))
+	checks := &testChargeChecks{}
+	keeper, ctx := newTestSettleKeeper(t, clock, broker, checks)
+	charge := keeper.Keep(ctx, testSettleCall(clock, "writes"))
+	if charge == nil || charge.Usage.InputTokens != 20 || charge.Usage.CachedTokens != 4 || charge.Usage.CacheWriteTokens != 12 ||
+		charge.Usage.CacheWriteLongTokens != 5 || charge.Usage.OutputTokens != 2 || charge.Usage.ReasoningTokens != 1 ||
+		charge.Usage.ProviderChargeNanoUsd != 1_400_000_000 || charge.ServedModelId != testDirectPathModel {
+		t.Fatalf("the charge %+v", charge)
+	}
+	past := keeper.Keep(ctx, testSettleCall(clock, "past"))
+	if past == nil || past.Usage.CacheWriteTokens != 12 || past.Usage.CacheWriteLongTokens != 12 {
+		t.Fatalf("longer-lived writes past the writes: %+v", past)
+	}
+	if found := checks.checked(); len(found) != 2 || found[0].Usage.CacheWriteTokens != 12 || found[0].Usage.CacheWriteLongTokens != 5 {
+		t.Fatalf("the charge's check was given %+v", found)
+	}
+}
+
 // The charge's checks a test reads.
 type testChargeChecks struct {
 	stateLock sync.Mutex
