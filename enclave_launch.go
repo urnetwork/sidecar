@@ -259,7 +259,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 }
 
 // Resolve the device, member and network again at every step. The feature is
-// normally on from genesis. An indexer additionally requires an AdminSet writer.
+// normally on from genesis. Only an Owner or Admin may set up network mail.
 func (self *EnclaveLauncher) actor(review *EnclaveLaunchReview) error {
 	state, err := self.state()
 	if err != nil {
@@ -277,7 +277,11 @@ func (self *EnclaveLauncher) actor(review *EnclaveLaunchReview) error {
 	if !ok || !member || configRowEnclave(row) {
 		return ErrSidecarGateDenied
 	}
-	if review.Role == "indexer" && !state.IsConfigWriter(deviceId) {
+	acl, err := state.Acl()
+	if err != nil || acl == nil || !acl.ApprovalCapable(deviceId) {
+		return ErrSidecarGateDenied
+	}
+	if review.Role == "indexer" && !configRoleAdmitsMembers(state.Member(memberId).GetRole()) {
 		return ErrEnclaveIndexerAdmin
 	}
 	review.DeviceId, review.MemberId, review.NetworkId = deviceId, memberId, state.NetworkId()
