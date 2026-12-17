@@ -1016,7 +1016,14 @@ func mailSendStripBccHeader(header []byte) []byte {
 // Keeps the sent copy's body, index row and label in one create-once push. A retry can recognize the entire copy by
 // its exact body, by SHA-256 (sum) over a read back into a blob, never two copies in memory, without duplicating a flag
 // or resurrecting a removed message. The body is written from message itself, read at offsets (owner decision 815).
+//
+// The copy's segments are found by the holder's listing alone (mailStoreListedAtHolder), so while the holder of a
+// Community store is away the copy fails closed and nothing is sent, as before evs listed from the cache: a copy
+// planned from the cache's listing is held to segments the receiver appends to at the holder, so its queued push would
+// meet PATH_CONFLICT at delivery while the send's o/ entry, a change of its own, still delivered, and the mail would go
+// out with no copy kept, against §15.10's step 2 (question storage-mail-outbox-away-list-sent-copy-conflict).
 func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message BlobSource, sum func() ([]byte, error), fromAddress string, now time.Time, resuming bool) error {
+	store = &mailStoreListedAtHolder{mailStore: store}
 	parseSettings := self.settings.Ingest.Parse
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
