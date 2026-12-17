@@ -21,7 +21,7 @@ Each unique track counts once. Only landed and verified records advance the bar.
 
 Use one worker per active lane and one batch lander. Assign ready work as capacity permits within the 30-lane limit and the machine guards in FINALIZE2. Recheck dependencies and each grouped track on every pass. No earlier session or cached journal is required.
 
-The JavaScript files use the Claude Workflow runtime. Pass board-progress --launch arguments to workflows/fm1-lane-v2.js. It reads live membership, requests verification separately and retries actionable gaps. A repeated unchanged result or provider interruption returns unresolved evidence for the coordinator. Resolve its cause and relaunch from the live board. Start workflows/fm1-batch-lander.js once. It detects the next free batch number and resumes outstanding claims first. The remaining scripts cover dedicated fixes, remaining merges and ordered folds.
+The JavaScript files use the Claude Workflow runtime. Pass board-progress --launch arguments to workflows/fm1-lane-v2.js. It reads live membership, requests verification separately and retries actionable gaps. A repeated unchanged result or provider interruption returns unresolved evidence for the coordinator. Resolve its cause and relaunch from the live board. Start workflows/fm1-batch-lander.js once. It detects the next free batch number and resumes outstanding claims first. Empty polls keep it available until the board contains only completed and explicitly held work. Pass maxIdle for a bounded observation window. The remaining scripts cover dedicated fixes, remaining merges and ordered folds.
 
 Without Workflow, give the same objectives and acceptance checks to local workers per FINALIZE2 §6.5. The coordinator watches the board and claims, inspects stalled work, resolves questions, runs tip checks and reports progress. The watch command only observes state.
 
@@ -31,9 +31,13 @@ Without Workflow, give the same objectives and acceptance checks to local worker
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
 python3 -I handoff/fm1/test_item.py
+python3 -I handoff/fm1/test_decisions.py
+python3 -I handoff/fm1/check_decisions.py ../.stack/decisions/LEDGER.json
 node --test handoff/fm1/test_workflow.mjs
 ```
 
+The decision check reads the live ledger and matches each post-handoff recommendation to one design entry. Use the existing QD bullet format in the relevant design document. Check the substance against the recorded recommendation and tested behavior.
+
 Tests use isolated boards, a local Git fixture and deterministic Workflow responses. Live builds and the five tip shards remain separate acceptance checks.
 
-To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane-v2.js entry point from workflows/fm1-lane-v2.js. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
+To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
