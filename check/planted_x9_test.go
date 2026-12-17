@@ -158,11 +158,13 @@ func TestX9KeepsMainWhenTheBranchesDiverge(t *testing.T) {
 	wantFindings(t, fixture.open().x9ProtoFindings(t), "removes field bringyour.Seal.source = 1")
 }
 
+// Reserving a field in sidecar cannot authorize removing it while main still declares it.
 func TestX9FailsOnASidecarOnlyRetirement(t *testing.T) {
 	fixture := plantConnectProto(t, "message Seal { bytes source = 1; }", "message Seal { reserved 1; reserved \"source\"; }")
 	wantFindings(t, fixture.open().x9ProtoFindings(t), "removes field bringyour.Seal.source = 1")
 }
 
+// A replacement cannot reuse either the name or the number, even if the other stays reserved.
 func TestX9KeepsMainReservations(t *testing.T) {
 	for _, entry := range []struct {
 		head string

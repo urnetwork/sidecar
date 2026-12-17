@@ -477,10 +477,25 @@ func (self *x9ConnectScan) readDescriptors() {
 	// main's own history and only as far as the checkout has actually merged.
 	// Pin the commit for the listing and every subsequent read of a proto.
 	base := strings.TrimSpace(string(main))
-	if upstream, err := runX9Git(self.gitDirectory, "merge-base", "HEAD", "refs/remotes/origin/main"); err == nil {
-		merged := strings.TrimSpace(string(upstream))
-		if _, err := runX9Git(self.gitDirectory, "merge-base", "--is-ancestor", base, merged); err == nil {
-			base = merged
+	// A release fixture has only local main. Where a remote exists, a divergent
+	// branch cannot displace local main, and a failed ancestry check is a finding.
+	if remote, err := runX9Git(self.gitDirectory, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"); err == nil {
+		upstream, err := runX9Git(self.gitDirectory, "merge-base", "--all", "HEAD", strings.TrimSpace(string(remote)))
+		if err != nil {
+			self.problems = append(self.problems, findingf("reading connect's merged origin/main: %v", err))
+			return
+		}
+		commits := strings.Fields(string(upstream))
+		if len(commits) != 1 {
+			self.problems = append(self.problems, findingf("connect has %d merge bases with origin/main, want one", len(commits)))
+			return
+		}
+		var exitError *exec.ExitError
+		if _, err := runX9Git(self.gitDirectory, "merge-base", "--is-ancestor", base, commits[0]); err == nil {
+			base = commits[0]
+		} else if !errors.As(err, &exitError) || exitError.ExitCode() != 1 {
+			self.problems = append(self.problems, findingf("checking connect's main ancestry: %v", err))
+			return
 		}
 	}
 	listed, err := runX9Git(self.gitDirectory, "ls-tree", "--name-only", base, "--", "protocol/")
@@ -723,17 +738,17 @@ func (self *repository) x9ProtoFindings(t testing.TB) []string {
 				number = head.GetReservedRange()[index].GetEnd()
 			}
 		}
-		fields := map[string]*descriptorpb.FieldDescriptorProto{}
-		numbers := map[int32]string{}
+		fieldNameDescriptors := map[string]*descriptorpb.FieldDescriptorProto{}
+		fieldNumberNames := map[int32]string{}
 		for _, field := range head.GetField() {
-			fields[field.GetName()] = field
-			numbers[field.GetNumber()] = field.GetName()
+			fieldNameDescriptors[field.GetName()] = field
+			fieldNumberNames[field.GetNumber()] = field.GetName()
 		}
 		for _, field := range message.GetField() {
-			shape, found := fields[field.GetName()]
+			shape, found := fieldNameDescriptors[field.GetName()]
 			switch {
 			case !found:
-				if other, taken := numbers[field.GetNumber()]; taken {
+				if other, taken := fieldNumberNames[field.GetNumber()]; taken {
 					findings = append(findings, findingf("connect's HEAD removes field %s.%s = %d, which main holds, and gives its number to %s (D-REPO-5)", fullName, field.GetName(), field.GetNumber(), other))
 				} else {
 					findings = append(findings, findingf("connect's HEAD removes field %s.%s = %d, which main holds (D-REPO-5)", fullName, field.GetName(), field.GetNumber()))
