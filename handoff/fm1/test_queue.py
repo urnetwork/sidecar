@@ -37,10 +37,18 @@ class QueueTest(unittest.TestCase):
             path.write_text(json.dumps(dict(track=track)))
             os.utime(path, (10 + i, 10 + i))
         batch = self.claim()
-        self.assertEqual(batch, dict(tracks=["old", "new"], next=43, error=""))
+        self.assertEqual(batch, dict(tracks=["old", "new"], next=43, error="", complete=False))
         (self.queue / "later.json").write_text('{"track":"later"}')
         self.assertEqual(batch, self.claim())
         self.assertTrue((self.queue / "later.json").exists())
+
+    def test_empty_queue_is_not_completion(self):
+        """Only completed or explicitly held tracks end a quiet landing run."""
+        self.assertFalse(self.claim()["complete"])
+        subprocess.run([self.fm / "done", "new", "waiting", "dep"], check=True)
+        self.assertFalse(self.claim()["complete"])
+        subprocess.run([self.fm / "done", "new", "deferred", "owner hold"], check=True)
+        self.assertTrue(self.claim()["complete"])
 
     def test_dependency_wait(self):
         """An absent prerequisite cannot cause an implementation retry."""
