@@ -136,7 +136,118 @@
         ],
         "whole": false,
         "seconds": 600,
-        "holds": true
+        "holds": true,
+        "when": "biome-check"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Biome",
+        "version": "2.6.10",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "biome",
+          "format",
+          "--max-diagnostics=none",
+          "--reporter=json",
+          "."
+        ],
+        "reader": "biome",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "biome-format"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Biome",
+        "version": "2.6.10",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "biome",
+          "lint",
+          "--max-diagnostics=none",
+          "--reporter=json",
+          "."
+        ],
+        "reader": "biome",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "biome-lint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Prettier",
+        "version": "3.10.2",
+        "licence": "MIT",
+        "command": [
+          "prettier",
+          "--list-different",
+          "."
+        ],
+        "reader": "format-diff",
+        "config": [
+          ".prettierrc"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "prettier"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "ESLint",
+        "version": "10.16.0",
+        "licence": "MIT",
+        "command": [
+          "eslint",
+          "--format",
+          "json",
+          "--report-unused-disable-directives-severity",
+          "error",
+          "--suppressions-location",
+          "eslint-suppressions.json",
+          "."
+        ],
+        "reader": "eslint",
+        "config": [
+          "eslint.config.mjs",
+          "eslint-suppressions.json"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "eslint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "typescript-eslint",
+        "version": "8.75.0",
+        "licence": "MIT",
+        "command": [
+          "eslint",
+          "--format",
+          "json",
+          "--config",
+          ".ur/guardrails/typescript-eslint.mjs",
+          "."
+        ],
+        "reader": "eslint",
+        "config": [
+          ".ur/guardrails/typescript-eslint.mjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "eslint"
       },
       {
         "language": "TypeScript and JavaScript",
@@ -199,6 +310,26 @@
       },
       {
         "language": "Python",
+        "tool": "Black",
+        "version": "26.12.0",
+        "licence": "MIT",
+        "command": [
+          "black",
+          "--check",
+          "--diff",
+          "."
+        ],
+        "reader": "format-diff",
+        "config": [
+          "pyproject.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "black"
+      },
+      {
+        "language": "Python",
         "tool": "Ruff",
         "version": "0.17.6",
         "licence": "MIT",
@@ -209,13 +340,35 @@
           "--diff",
           "."
         ],
-        "reader": "paths",
+        "reader": "format-diff",
         "config": [
           "ruff.toml"
         ],
         "whole": false,
         "seconds": 600,
-        "holds": true
+        "holds": true,
+        "when": "ruff-format"
+      },
+      {
+        "language": "Python",
+        "tool": "mypy",
+        "version": "2.4.1",
+        "licence": "MIT",
+        "command": [
+          "mypy",
+          "--output",
+          "json",
+          "."
+        ],
+        "reader": "json-lines",
+        "config": [
+          "mypy.ini",
+          "pyproject.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "mypy"
       },
       {
         "language": "Python",
@@ -232,7 +385,8 @@
         ],
         "whole": false,
         "seconds": 600,
-        "holds": true
+        "holds": true,
+        "when": "basedpyright"
       },
       {
         "language": "Python",
@@ -278,7 +432,10 @@
           "cargo",
           "clippy",
           "--locked",
-          "--message-format=json"
+          "--message-format=json",
+          "--",
+          "-W",
+          "clippy::allow_attributes_without_reason"
         ],
         "reader": "cargo",
         "config": [
@@ -323,7 +480,8 @@
         "language": "TypeScript and JavaScript",
         "path": "biome.json",
         "strategy": "beside",
-        "content": "{\"formatter\":{\"enabled\":true},\"linter\":{\"enabled\":true,\"rules\":{\"recommended\":true}}}\n"
+        "content": "{\"formatter\":{\"enabled\":true},\"linter\":{\"enabled\":true,\"rules\":{\"recommended\":true}}}\n",
+        "when": "biome"
       },
       {
         "language": "TypeScript and JavaScript",
@@ -359,7 +517,21 @@
         "language": "Any",
         "path": ".ur/guardrails/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"gofumpt\": \"0.12.0\",\n  \"golangci-lint\": \"2.15.0\",\n  \"staticcheck\": \"2026.2.2\",\n  \"nolintlint\": \"2.15.0\",\n  \"depguard\": \"2.15.0\",\n  \"Biome\": \"2.6.10\",\n  \"TypeScript\": \"7.0.2\",\n  \"dependency-cruiser\": \"18.9.1\",\n  \"Ruff\": \"0.17.6\",\n  \"basedpyright\": \"1.40.2\",\n  \"import-linter\": \"2.17\",\n  \"rustfmt\": \"1.100.1\",\n  \"Clippy\": \"1.100.1\",\n  \"cargo-deny\": \"0.22.3\"\n}\n"
+        "content": "{\n  \"gofumpt\": \"0.12.0\",\n  \"golangci-lint\": \"2.15.0\",\n  \"staticcheck\": \"2026.2.2\",\n  \"nolintlint\": \"2.15.0\",\n  \"depguard\": \"2.15.0\",\n  \"Biome\": \"2.6.10\",\n  \"Prettier\": \"3.10.2\",\n  \"ESLint\": \"10.16.0\",\n  \"typescript-eslint\": \"8.75.0\",\n  \"TypeScript\": \"7.0.2\",\n  \"dependency-cruiser\": \"18.9.1\",\n  \"Ruff\": \"0.17.6\",\n  \"Black\": \"26.12.0\",\n  \"mypy\": \"2.4.1\",\n  \"basedpyright\": \"1.40.2\",\n  \"import-linter\": \"2.17\",\n  \"rustfmt\": \"1.100.1\",\n  \"Clippy\": \"1.100.1\",\n  \"cargo-deny\": \"0.22.3\"\n}\n"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": ".ur/guardrails/typescript-eslint.mjs",
+        "content": "import tseslint from \"typescript-eslint\";\nexport default [...tseslint.configs.recommended, { linterOptions: { reportUnusedDisableDirectives: \"error\" } }];\n",
+        "strategy": "beside",
+        "when": "eslint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": "eslint-suppressions.json",
+        "content": "{}\n",
+        "strategy": "adopt",
+        "when": "eslint"
       }
     ],
     "evals": []

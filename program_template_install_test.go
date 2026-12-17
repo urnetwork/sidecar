@@ -26,6 +26,7 @@ type templateFixture struct {
 	opens    int
 	checks   int
 	tamper   bool
+	repin    bool
 	broken   bool
 	extra    bool
 	delivery *sidecar.ProgramTemplateDelivery
@@ -54,6 +55,9 @@ func (self *templateFixture) Tool(ctx context.Context, tool, version string) (io
 	hash := sha256.Sum256([]byte(contents))
 	if self.tamper {
 		contents += "!"
+		if self.repin {
+			hash = sha256.Sum256([]byte(contents))
+		}
 	}
 	return io.NopCloser(strings.NewReader(contents)), hash, nil
 }
@@ -81,6 +85,8 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`{"Issues":[]}`), 0, nil
 	case "test2json":
 		return []byte(`{"Action":"pass","Package":"example","Test":"Example"}`), 0, nil
+	case "eslint":
+		return []byte(`[{"filePath":"web.ts","messages":[]}]`), 0, nil
 	case "vitest":
 		return []byte(`{"testResults":[{"assertionResults":[{"fullName":"example","status":"passed"}]}]}`), 0, nil
 	case "junit":
@@ -121,6 +127,9 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 	t.Helper()
 	world := newTestStandingWorld(t)
 	host := &templateFixture{snapshot: sidecar.ProgramTemplateRepository{
+		ReleaseTool: func(tool, version string) (sidecar.ProgramSha256, bool) {
+			return sha256.Sum256([]byte(tool + " " + version)), true
+		},
 		Base: "base", Files: map[string]string{"go.mod": "", ".golangci.yml": "# keep\nversion: \"2\"\nlinters:\n  enable: [custom]\n", "mix.exs": ""},
 		RunnerId: sidecar.NewId(), Runner: "build1", Zone: "America/Chicago", Model: "example-model", Hosted: true, Actions: true,
 	}}
@@ -213,7 +222,12 @@ func TestProgramTemplateEnclaveRefusals(t *testing.T) {
 	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || host.checks != 0 || host.delivery != nil {
 		t.Fatal("tampered tool", err)
 	}
+	host.repin = true
+	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || host.checks != 0 || host.delivery != nil {
+		t.Fatal("workspace substituted a matching hash", err)
+	}
 	host.tamper = false
+	host.repin = false
 	host.broken = true
 	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || host.checks == 0 || host.delivery != nil {
 		t.Fatal("broken output", err)
@@ -247,5 +261,123 @@ func TestProgramTemplateLanguages(t *testing.T) {
 				t.Fatalf("%s: missing aggregate", marker)
 			}
 		}
+	}
+}
+
+// A pending update reconstructs the same diff against its predecessor on the next call.
+// A subsequent personal edit always changes the next update into a proposal.
+func TestProgramTemplateUpdateRetry(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	initial, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := world.store.Get(ctx, initial.Program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recreate a standing definition as saved by an earlier release.
+	old := previous.Program
+	old.Template.Version = "0.9"
+	old.Template.Checks[0].Version = "previous"
+	old.Template.Selection.Original = ""
+	digest, err := sidecar.ProgramManifestSha256(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
+	world.put(old, &previous.EntryId, sidecar.RecordSourceApprover)
+	world.gate.approvalId = sidecar.NewId()
+	world.gate.approved = false
+	request.Update = true
+	request.PreviewSha256 = ""
+	preview, err = standing.PreviewTemplate(ctx, request)
+	if err != nil || preview.Previous != "0.9" || !preview.CanInstall || preview.Proposal || len(preview.Changes) == 0 || host.opens != 1 {
+		t.Fatalf("update preview %v %v", preview, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	pending, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil || pending.Pending == "" || pending.Schedule != initial.Schedule || pending.Program != initial.Program || host.opens != 1 {
+		t.Fatalf("pending %+v %v", pending, err)
+	}
+	world.gate.approved = true
+	updated, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil || updated.Branch != "ur/guardrails/update" || !strings.HasPrefix(host.delivery.Title, "Changes checks:") || updated.Schedule != initial.Schedule || host.opens != 2 {
+		t.Fatalf("updated %+v %v", updated, err)
+	}
+	if len(world.gate.presented) != 3 || !bytes.Equal(world.gate.presented[1], world.gate.presented[2]) {
+		t.Fatal("update changed while awaiting approval")
+	}
+	current, err := world.store.Get(ctx, updated.Program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Program.Agents[0].Spec.Instructions += "Keep my rules."
+	world.put(current.Program, &current.EntryId, sidecar.RecordSourceApprover)
+	request.PreviewSha256 = ""
+	preview, err = standing.PreviewTemplate(ctx, request)
+	if err != nil || !preview.Proposal || preview.CanInstall || host.opens != 2 {
+		t.Fatalf("personal edit %v %v", preview, err)
+	}
+}
+
+// An existing formatter and linter stay in charge. The release adds its own
+// TypeScript check without overwriting either repository configuration.
+func TestProgramTemplateAdoptsExistingTools(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	world.gate.approved = true
+	host.snapshot.Files = map[string]string{
+		"package.json":      `{"devDependencies":{"eslint":"10.16.0","prettier":"3.10.2"}}`,
+		"eslint.config.mjs": "export default []", ".prettierrc": "{}", "pyproject.toml": "[tool.black]\n[tool.mypy]\n",
+	}
+	preview, err := standing.PreviewTemplate(t.Context(), request)
+	if err != nil || !preview.CanInstall {
+		t.Fatalf("review %+v %v", preview, err)
+	}
+	var selected []string
+	for _, check := range preview.Checks {
+		selected = append(selected, check.Tool)
+	}
+	for _, tool := range []string{"typescript-eslint", "ESLint", "Prettier", "Black", "mypy", "Ruff"} {
+		if !slices.Contains(selected, tool) {
+			t.Fatalf("no %s among %v", tool, selected)
+		}
+	}
+	if slices.Contains(selected, "Biome") || slices.Contains(selected, "basedpyright") {
+		t.Fatal(selected)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	result, err := standing.InstallTemplate(t.Context(), request, true)
+	if err != nil || result.Parked {
+		t.Fatalf("%+v %v", result, err)
+	}
+	for _, name := range []string{"eslint.config.mjs", ".prettierrc", "biome.json", "pyproject.toml"} {
+		if _, ok := host.delivery.Files[name]; ok {
+			t.Fatalf("unexpected write to %s", name)
+		}
+	}
+	if !strings.Contains(host.delivery.Files[".ur/guardrails/typescript-eslint.mjs"], "reportUnusedDisableDirectives") {
+		t.Fatal("unused suppression check missing")
+	}
+}
+
+// No binary may supply its own trust. A release without checksums still allows inspection.
+func TestProgramTemplateMissingReleasePins(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	host.snapshot.ReleaseTool = nil
+	preview, err := standing.PreviewTemplate(t.Context(), request)
+	if err != nil || preview.CanInstall || len(preview.MissingPins) == 0 || len(preview.ToolPins) != 0 {
+		t.Fatalf("unpinned preview %+v %v", preview, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	if _, err := standing.InstallTemplate(t.Context(), request, true); !errors.Is(err, sidecar.ErrProgramTemplateUnavailable) || len(world.gate.presented) != 0 || host.opens != 0 {
+		t.Fatal(err)
 	}
 }

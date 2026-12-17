@@ -15,6 +15,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The enclave verifies its signed tool pins independently of the repository. A workspace
@@ -96,6 +97,9 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		}
 	}
 	selected.Files = append(selected.Files, preview.Baseline)
+	for name := range preview.Lockfiles {
+		selected.Files = append(selected.Files, name)
+	}
 	slices.Sort(selected.Files)
 	program.Id = NewId()
 	program.Trusted = true
@@ -197,7 +201,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		digest := sha256.New()
 		count, err := io.Copy(digest, io.LimitReader(artifact, self.TemplateToolMaxByteCount+1))
 		closeErr := artifact.Close()
-		if err != nil || closeErr != nil || count == 0 || count > self.TemplateToolMaxByteCount || ProgramSha256(digest.Sum(nil)) != expected {
+		if err != nil || closeErr != nil || count == 0 || count > self.TemplateToolMaxByteCount || ProgramSha256(digest.Sum(nil)) != expected || expected != preview.ToolPins[key] || expected == (ProgramSha256{}) {
 			return fmt.Errorf("%w: %s failed verification", ErrProgramInvalid, check.Tool)
 		}
 		verified[key] = expected
@@ -214,7 +218,12 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	baseline := map[string][]string{}
 	for _, check := range preview.Checks {
 		environment := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
-		output, exit, err := workspace.Check(ctx, check, verified[check.Tool+"@"+check.Version], environment)
+		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
+		output, exit, err := workspace.Check(checkCtx, check, verified[check.Tool+"@"+check.Version], environment)
+		if err == nil {
+			err = checkCtx.Err()
+		}
+		cancel()
 		if err != nil {
 			return err
 		}
@@ -236,8 +245,19 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		return err
 	}
 	actual = maps.Clone(actual)
-	if actual == nil {
+	if actual == nil || len(actual) >= self.EntryMaxCount {
 		return ErrProgramInvalid
+	}
+	for name := range actual {
+		if !templatePath(name) || len(name) > self.NameMaxByteCount {
+			return ErrProgramInvalid
+		}
+	}
+	for name, before := range preview.baseLocks {
+		after, changed := actual[name]
+		if changed && len(after) <= self.TemplateMaxByteCount && preview.Lockfiles[name] == sha256.Sum256([]byte(before)) && templateLockAddsOnly(name, before, after) {
+			planned[name] = after
+		}
 	}
 	result.Parked = !maps.Equal(actual, planned)
 	if _, exists := actual[preview.Baseline]; exists {

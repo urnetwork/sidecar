@@ -34,6 +34,8 @@ type ProgramTemplateRequest struct {
 // The trusted base and runner at the time of preview. Only the text of known configuration
 // files is needed. An empty string suffices for language markers.
 type ProgramTemplateRepository struct {
+	// Looks up the verified release's platform-specific artifact. Never reads the repository.
+	ReleaseTool        func(tool, version string) (ProgramSha256, bool)
 	Base               string
 	Files              map[string]string
 	Model              string
@@ -56,17 +58,22 @@ type ProgramTemplateChange struct {
 
 // One immutable view returned to all surfaces. The hash excludes only itself.
 type ProgramTemplatePreview struct {
-	Template           string                  `json:"template"`
-	Name               string                  `json:"name"`
-	Version            string                  `json:"version"`
-	Sha256             string                  `json:"sha256"`
-	Repository         string                  `json:"repository"`
-	Base               string                  `json:"base"`
-	Languages          []string                `json:"languages"`
-	Unsupported        []string                `json:"unsupported"`
-	Checks             []ProgramTemplateCheck  `json:"checks"`
-	Files              []ProgramTemplateChange `json:"files"`
-	Baseline           string                  `json:"baseline"`
+	Template    string                   `json:"template"`
+	Name        string                   `json:"name"`
+	Version     string                   `json:"version"`
+	Sha256      string                   `json:"sha256"`
+	Repository  string                   `json:"repository"`
+	Base        string                   `json:"base"`
+	Languages   []string                 `json:"languages"`
+	Unsupported []string                 `json:"unsupported"`
+	Checks      []ProgramTemplateCheck   `json:"checks"`
+	Files       []ProgramTemplateChange  `json:"files"`
+	Baseline    string                   `json:"baseline"`
+	Lockfiles   map[string]ProgramSha256 `json:"lockfiles,omitempty"`
+	ToolPins    map[string]ProgramSha256 `json:"tool_pins,omitempty"`
+	MissingPins []string                 `json:"missing_pins,omitempty"`
+	// Only installed in the daemon after hashing. Lock contents stay out of the returned JSON.
+	baseLocks          map[string]string
 	Instructions       string                  `json:"instructions"`
 	Prefix             string                  `json:"prefix"`
 	Trigger            string                  `json:"trigger"`
@@ -193,6 +200,53 @@ func templateLanguages(files map[string]string) []string {
 	return slices.Sorted(maps.Keys(found))
 }
 
+// Resolve mutually exclusive release options from existing configuration only.
+// The detector never loads JavaScript, Python or any project extension.
+func templateOptions(files map[string]string) map[string]bool {
+	selected := map[string]bool{"": true}
+	for name := range files {
+		if path.Dir(name) != "." {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(name, "eslint.config.") || strings.HasPrefix(name, ".eslintrc"):
+			selected["eslint"] = true
+		case strings.HasPrefix(name, "prettier.config.") || strings.HasPrefix(name, ".prettierrc"):
+			selected["prettier"] = true
+		case name == "mypy.ini" || name == ".mypy.ini":
+			selected["mypy"] = true
+		}
+	}
+	var metadata struct {
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+		EslintConfig    json.RawMessage   `json:"eslintConfig"`
+		Prettier        json.RawMessage   `json:"prettier"`
+	}
+	if json.Unmarshal([]byte(files["package.json"]), &metadata) == nil {
+		for _, tool := range []string{"eslint", "prettier"} {
+			selected[tool] = selected[tool] || metadata.Dependencies[tool] != "" || metadata.DevDependencies[tool] != ""
+		}
+		selected["eslint"] = selected["eslint"] || len(metadata.EslintConfig) > 0
+		selected["prettier"] = selected["prettier"] || len(metadata.Prettier) > 0
+	}
+	for line := range strings.Lines(files["pyproject.toml"]) {
+		switch strings.TrimSpace(line) {
+		case "[tool.black]":
+			selected["black"] = true
+		case "[tool.mypy]":
+			selected["mypy"] = true
+		}
+	}
+	selected["biome"] = !selected["eslint"] || !selected["prettier"]
+	selected["biome-check"] = !selected["eslint"] && !selected["prettier"]
+	selected["biome-format"] = selected["eslint"] && !selected["prettier"]
+	selected["biome-lint"] = !selected["eslint"] && selected["prettier"]
+	selected["ruff-format"] = !selected["black"]
+	selected["basedpyright"] = !selected["mypy"]
+	return selected
+}
+
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
 func (self *ProgramStanding) PreviewTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, error) {
 	preview, _, _, err := self.planTemplate(ctx, request)
@@ -299,18 +353,45 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 			preview.Unsupported = append(preview.Unsupported, language)
 		}
 	}
+	options := templateOptions(snapshot.Files)
 	for _, check := range template.Checks {
-		if check.Language == "Any" || slices.Contains(preview.Languages, check.Language) {
+		if options[check.When] && (check.Language == "Any" || slices.Contains(preview.Languages, check.Language)) {
 			preview.Checks = append(preview.Checks, check)
 		}
 	}
 	if len(preview.Checks) != 0 {
 		files := slices.Clone(template.Install)
+		for _, check := range preview.Checks {
+			key := check.Tool + "@" + check.Version
+			if _, known := preview.ToolPins[key]; known || slices.Contains(preview.MissingPins, key) {
+				continue
+			}
+			var digest ProgramSha256
+			var found bool
+			if snapshot.ReleaseTool != nil {
+				digest, found = snapshot.ReleaseTool(check.Tool, check.Version)
+			}
+			if !found || digest == (ProgramSha256{}) {
+				preview.MissingPins = append(preview.MissingPins, key)
+				continue
+			}
+			if preview.ToolPins == nil {
+				preview.ToolPins = map[string]ProgramSha256{}
+			}
+			preview.ToolPins[key] = digest
+		}
+		if len(preview.MissingPins) == 0 {
+			manifest, err := programCanonicalJson(preview.ToolPins)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
+		}
 		if preview.Actions {
 			files = append(files, ProgramTemplateFile{Path: ".github/workflows/ur-" + template.Id + ".yml", Strategy: "beside", Language: "Any", Content: templateWorkflow(preview)})
 		}
 		for _, file := range files {
-			if file.Language != "Any" && !slices.Contains(preview.Languages, file.Language) {
+			if !options[file.When] || file.Language != "Any" && !slices.Contains(preview.Languages, file.Language) {
 				continue
 			}
 			change := ProgramTemplateChange{Path: file.Path, After: file.Content, Action: "new"}
@@ -338,12 +419,23 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 			preview.Files = append(preview.Files, change)
 		}
 	}
-	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && !preview.Proposal
+	locks := map[string]string{}
+	for _, name := range []string{"go.sum", "package-lock.json"} {
+		if text, ok := snapshot.Files[name]; ok && text != "" && len(text) <= self.program.TemplateMaxByteCount {
+			if preview.Lockfiles == nil {
+				preview.Lockfiles = map[string]ProgramSha256{}
+			}
+			preview.Lockfiles[name] = sha256.Sum256([]byte(text))
+			locks[name] = text
+		}
+	}
+	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
 	raw, err := programCanonicalJson(preview)
 	if err != nil || len(raw) > self.program.TemplateMaxByteCount {
 		return nil, ErrProgramInvalid
 	}
 	preview.PreviewSha256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	preview.baseLocks = locks
 	return preview, nil
 }
 
@@ -371,12 +463,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: |
           set -euo pipefail
-          mise install --locked
+          if [ -f mise.lock ]; then mise install --locked; fi
 `)
 	for _, check := range preview.Checks {
-		result.WriteString("          " + strings.Join(check.Command, " ") + "\n")
+		command := strings.Join(check.Command, " ")
+		if check.Tool == "golangci-lint" {
+			result.WriteString("          if [ -n \"${GITHUB_BASE_REF:-}\" ]; then\n            " + command + " --new-from-merge-base=\"origin/$GITHUB_BASE_REF\"\n          else\n            " + command + "\n          fi\n")
+		} else {
+			result.WriteString("          " + command + "\n")
+		}
 	}
 	if preview.Template == "ci-gate" {
 		result.WriteString(`  ur-gate:

@@ -34,6 +34,7 @@ type ProgramTemplate struct {
 
 // A check runs only on a matching language. Its reader chooses the verdict, including on exit zero.
 type ProgramTemplateCheck struct {
+	When     string   `json:"when,omitempty"`
 	Language string   `json:"language"`
 	Tool     string   `json:"tool"`
 	Version  string   `json:"version"`
@@ -48,6 +49,7 @@ type ProgramTemplateCheck struct {
 
 // A file supplied by the release. The archive carries its contents separately under install/.
 type ProgramTemplateFile struct {
+	When     string `json:"when,omitempty"`
 	Path     string `json:"path"`
 	Language string `json:"language"`
 	Strategy string `json:"strategy"`

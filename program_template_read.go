@@ -113,13 +113,32 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-	case "paths":
+	case "eslint":
+		var files []struct {
+			FilePath string
+			Messages []json.RawMessage
+		}
+		if json.Unmarshal(output, &files) != nil || files == nil {
+			return nil, errTemplateReport
+		}
+		for _, file := range files {
+			if file.FilePath == "" || file.Messages == nil {
+				return nil, errTemplateReport
+			}
+			for _, message := range file.Messages {
+				if !bytes.HasPrefix(message, []byte("{")) {
+					return nil, errTemplateReport
+				}
+				findings = append(findings, file.FilePath+" "+string(message))
+			}
+		}
+	case "paths", "format-diff":
 		for line := range strings.Lines(string(output)) {
 			if text := strings.TrimSpace(line); text != "" {
 				findings = append(findings, text)
 			}
 		}
-		if exit != 0 {
+		if exit != 0 && (reader != "format-diff" || exit != 1) {
 			return nil, errTemplateReport
 		}
 	case "json-lines", "cargo":
