@@ -980,6 +980,7 @@ func (self *harnessAgent) Close() {
 	<-idle
 	if self.run != nil {
 		self.run.ScrubFills().Clear()
+		self.run.humanInput.Swap(nil).EndRun(self.run.Id())
 	}
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()

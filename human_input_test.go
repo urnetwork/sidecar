@@ -1,0 +1,245 @@
+// Human-only input (§37.14 to §37.20). The private host is a fixture,
+// separate from the agent. All material in these tests is synthetic.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A host that signs the data it was actually shown. It never signs a
+// different destination, altered deadline or changed reuse choice.
+type testHumanHost struct {
+	text        string
+	use         string
+	prompt      *HumanInputRequest
+	calls       int
+	declined    bool
+	wrongDevice bool
+	changed     bool
+	held        []byte
+}
+
+// Captures a request exactly as a local dialog sees it.
+func (self *testHumanHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	self.calls++
+	self.prompt = request
+	if self.declined {
+		return nil, ErrHumanInputDeclined
+	}
+	result := &HumanInputAnswer{DeviceId: request.DeviceId}
+	for _, field := range request.Fields {
+		value := []byte(self.text)
+		if field.Saved {
+			value = nil
+		}
+		self.held = value
+		result.Values = append(result.Values, value)
+		result.Uses = append(result.Uses, self.use)
+	}
+	if self.wrongDevice {
+		result.DeviceId = NewId()
+	}
+	if self.changed {
+		request.Call = "altered"
+	}
+	result.Proof, _ = request.Approval(result.Uses)
+	return result, nil
+}
+
+// Only an identical request is approved by the fixture.
+func (self *testHumanHost) Verify(_ context.Context, _ Id, message, proof []byte) error {
+	if !bytes.Equal(message, proof) {
+		return ErrHumanInputDeclined
+	}
+	return nil
+}
+
+// The dialog fixture always has a device and a host.
+func newTestHuman(t *testing.T, host *testHumanHost) *HumanInput {
+	t.Helper()
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
+// Escaped delimiters, duplicate keys and an unsupported field must
+// fail before a tool has any opportunity to ask for a value.
+func TestHumanInputFields(t *testing.T) {
+	tests := []struct {
+		tool     string
+		data     string
+		accepted bool
+	}{
+		{tool: "bash", data: `{"command":"read < ⟦ask:password:Docker Hub⟧"}`, accepted: true},
+		{tool: "service_call", data: `{"body":{"x":["⟦ask:code:First⟧","⟦secret:other⟧"]}}`, accepted: true},
+		{tool: "service_call", data: `{"query":{"x":"\u27e6ask:password:Docker\u27e7"}}`},
+		{tool: "service_call", data: `{"body":{"⟦ask:code:Name⟧":"x"}}`},
+		{tool: "service_call", data: `{"body":"ok","body":"⟦ask:code:Name⟧"}`},
+		{tool: "service_call", data: `{"headers":{"X-Name":"⟦ask:text:Name⟧"}}`},
+		{tool: "web_fetch", data: `{"url":"⟦ask:text:Name⟧"}`},
+		{tool: "bash", data: `{"command":"⟦ask:password:a;exit⟧"}`},
+		{tool: "bash", data: `{"command":"⟦ask:password:name"}`},
+		{tool: "bash", data: `{"command":"⟦ask:code: ⟧"}`},
+	}
+	for i, test := range tests {
+		if (CheckHumanInput(test.tool, []byte(test.data)) == nil) != test.accepted {
+			t.Fatalf("field case %d", i)
+		}
+	}
+}
+
+// A request binds its destination, deadline and the submitting device.
+// Two explicit declines end further prompts for the same field.
+func TestHumanInputPresence(t *testing.T) {
+	host := &testHumanHost{text: "fictional value"}
+	input := newTestHuman(t, host)
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443"}}
+	defer input.EndRun(request.RunId)
+	fields := []HumanInputField{{Kind: "code", Label: "Code"}}
+	check := func(want error) {
+		t.Helper()
+		values, err := input.resolve(t.Context(), request, fields)
+		if values != nil || !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	}
+	host.wrongDevice = true
+	check(ErrHumanInputUnavailable)
+	host.wrongDevice = false
+	host.changed = true
+	check(ErrHumanInputUnavailable)
+	host.changed = false
+	host.use = HumanInputUseRun
+	check(ErrHumanInputField)
+	if !bytes.Equal(host.held, make([]byte, len(host.held))) {
+		t.Fatal("dialog buffer retained")
+	}
+	request.NotAfterMs = time.Unix(1, 0).UnixMilli()
+	check(ErrHumanInputDeclined)
+	request.NotAfterMs = 0
+	host.declined = true
+	check(ErrHumanInputDeclined)
+	check(ErrHumanInputDeclined)
+	before := host.calls
+	check(ErrHumanInputRepeated)
+	if host.calls != before {
+		t.Fatal("asked again")
+	}
+}
+
+// A run grant never follows an account change, taint or the run's end.
+// The returned body, its JSON escapes and an encoded echo are all checked.
+func TestHumanInputReuseAndEcho(t *testing.T) {
+	host := &testHumanHost{text: "fictional violet 12345", use: HumanInputUseRun}
+	input := newTestHuman(t, host)
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Call: "⟦ask:password:Secret⟧", Destination: HumanDestination{Origin: "https://demo.example:443"}}
+	defer input.EndRun(request.RunId)
+	field := HumanInputField{Kind: "password", Label: "Secret"}
+	check := func(want int) {
+		t.Helper()
+		values, err := input.resolve(t.Context(), request, []HumanInputField{field})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer values.close()
+		if host.calls != want || string(values.byField[field]) != host.text {
+			t.Fatal("unexpected reuse")
+		}
+		encoded := base64.StdEncoding.EncodeToString([]byte(host.text))
+		for _, echo := range []string{host.text, encoded, `{"x":"fictional \u0076iolet 12345"}`} {
+			if masked := values.maskBody([]byte(echo)); !bytes.Contains(masked, []byte("[REDACTED:")) || bytes.Contains(masked, []byte(host.text)) {
+				t.Fatal("echo survived")
+			}
+		}
+		card, _ := json.Marshal(host.prompt)
+		if strings.Contains(string(card), host.text) {
+			t.Fatal("dialog captured the value")
+		}
+	}
+	check(1)
+	check(1)
+	request.Destination.ConnectionId = NewId()
+	check(2)
+	request.Tainted = true
+	check(3)
+	request.Tainted = false
+	input.EndRun(request.RunId)
+	check(4)
+}
+
+// A synthetic owner-bound repository. Only the matching destination can
+// open its fixture, and every open returns a new, caller-owned buffer.
+type testHumanVault struct {
+	destination HumanDestination
+	name        string
+	value       []byte
+	opens       int
+}
+
+// Keeps a private fixture copy for the duration of the test.
+func (self *testHumanVault) Save(ctx context.Context, destination HumanDestination, field HumanInputField, value []byte) error {
+	self.destination = destination
+	self.name = field.Label
+	self.value = bytes.Clone(value)
+	return nil
+}
+
+// An absent name or changed destination denies the call.
+func (self *testHumanVault) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
+	if destination != self.destination || name != self.name {
+		return nil, ErrHumanInputUnavailable
+	}
+	self.opens++
+	return bytes.Clone(self.value), nil
+}
+
+// A saved name asks once per run. No proof or a changed account must
+// never open the saved value for a second destination.
+func TestHumanInputSaved(t *testing.T) {
+	host := &testHumanHost{text: "synthetic violet", use: HumanInputSave}
+	vault := &testHumanVault{}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	settings.Vault = vault
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
+	defer input.EndRun(request.RunId)
+	named := HumanInputField{Kind: "text", Label: "Demo"}
+	values, err := input.resolve(t.Context(), request, []HumanInputField{named})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values.close()
+	host.use = ""
+	named = HumanInputField{Label: "Demo", Saved: true}
+	for range 2 {
+		values, err = input.resolve(t.Context(), request, []HumanInputField{named})
+		if err != nil || string(values.byField[named]) != host.text {
+			t.Fatal("saved entry missing", err)
+		}
+		values.close()
+	}
+	if host.calls != 2 || vault.opens != 1 {
+		t.Fatal("wrong saved confirmation count")
+	}
+	request.Destination.ConnectionId = NewId()
+	if _, err := input.resolve(t.Context(), request, []HumanInputField{named}); !errors.Is(err, ErrHumanInputUnavailable) {
+		t.Fatal("changed account accepted")
+	}
+}

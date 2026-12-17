@@ -55,6 +55,8 @@ var (
 
 // What the component is built on, each read at use.
 type ServiceComponentArgs struct {
+	// Only a local secure host may collect input. Nil refuses a stand-in.
+	HumanInput *HumanInput
 	// Nil takes DefaultOauthSettings.
 	Settings *OauthSettings
 	// The member's connections and the tokens they call with. Required.
@@ -83,6 +85,7 @@ type ServiceComponentArgs struct {
 
 // See the file header.
 type ServiceComponent struct {
+	humanInput  *HumanInput
 	settings    *OauthSettings
 	store       func() (*ConnectionStore, error)
 	client      func() (*ConnectionClient, error)
@@ -125,6 +128,7 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 	}
 	clock := clockOrReal(args.Clock)
 	return &ServiceComponent{
+		humanInput:  args.HumanInput,
 		settings:    settings,
 		store:       args.Store,
 		client:      args.Client,
@@ -301,10 +305,11 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 		settings = DefaultOauthSettings()
 	}
 	component, err := NewServiceComponent(&ServiceComponentArgs{
-		Settings: settings,
-		Store:    sidecar.ConnectionStore,
-		Client:   sidecar.ConnectionClient,
-		Policy:   sidecar.ComputePolicy,
+		HumanInput: sidecar.settings.HumanInput,
+		Settings:   settings,
+		Store:      sidecar.ConnectionStore,
+		Client:     sidecar.ConnectionClient,
+		Policy:     sidecar.ComputePolicy,
 		Disclosures: NewConnectDisclosureCheck(func() (ConnectDisclosureSource, error) {
 			check, err := sidecar.ComputeDisclosureCheck()
 			if err != nil {

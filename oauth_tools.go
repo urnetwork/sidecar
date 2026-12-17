@@ -339,6 +339,9 @@ func (self *serviceHarnessTool) Execute(ctx context.Context, callId string, args
 		return nil, err
 	}
 	env := serviceHarnessEnv(call)
+	if component.humanInput != nil {
+		call.Run().humanInput.Store(component.humanInput)
+	}
 	if self.name == ServiceToolConnectionsList {
 		return component.Connections(ctx, env, args)
 	}
