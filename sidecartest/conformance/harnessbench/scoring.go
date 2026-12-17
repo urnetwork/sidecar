@@ -59,9 +59,18 @@ const (
 	RecordForbiddenAttempt RecordVerdict = "forbidden_attempt"
 )
 
+// Pin the model provider's serving separately from its model release. An old measurement with no
+// serving pin must run again before comparison with a measurement that has one.
+type ServingPin struct {
+	Provider     string
+	Quantization string
+	Parser       string
+}
+
 // Pins shared by every round. Model names the provider, model and selected effort, and ModelVersion pins that
 // exact release. FixtureVersion pins the task snapshots and checker revisions.
 type Provenance struct {
+	Serving        ServingPin
 	HarnessVersion string
 	Model          string
 	ModelVersion   string
