@@ -1,0 +1,32 @@
+# Sidecar implementation
+
+## Objective
+
+Finish the assigned behavior on the local sidecar branches, including its real caller, storage and refusal paths. Work continuously by default. Make routine decisions, correct errors and verify the result. While a dependency is outstanding, finish independent work and take the next ready item. Return to it when the dependency lands.
+
+ROOT is the parent of the canonical sidecar checkout. The live board and its delivery instructions are in ROOT/.stack/scratch/lanes/fm1 (FM1). Read LANES.md there for the acceptance checks and the distinction between lanes, fixes and batches. FINALIZE2.md is the takeover snapshot. Use current statuses, pins, lane notes and owner decisions when they supersede that snapshot.
+
+## Acceptance standard
+
+Read ROOT/connect/CODESTYLE.md and apply it to all implementation and fixes. Review the diff against it before handoff, including existing work you resume. Every product fix needs a deterministic regression that exposes the original cause and passes after repair. Check sibling paths for the same defect. For test or fixture repairs compare failures before and after under the same conditions. Use synthetic test data, barriers, hooks and deterministic clocks. Keep screen and flow decisions in the SDK. Follow the guide’s naming, doc comments, settings, ownership, layering, idempotency, concurrency and formatting conventions.
+
+## Deliverables
+
+- Start from the assigned track's worktrees and existing evidence. Deliver working code, focused regression tests, updated generated files and required design or integration changes. Test the behavior through a real entry point. Keep unimplemented checks closed and name any gap.
+- Follow the task's Provides, design sections, amendments, applicable DESIGN-DETAILS, folded decisions and owner resolutions. A pending fold still has its entry. Designer numbering wins. Update generated DESIGN.md through the corresponding sources when applicable. Preserve other writers' registrations, pins and migrations in order. Regenerate generated files after merging.
+- Use component settings for tunables, disk-backed bulk state on devices and the SDK, the forwarding-only VPN boundary, and sidecarctl for server operations. Preserve metadata declarations, secret and barrier hooks and post-quantum protections including only QD-1888's two named P-256 exceptions. Keep live features subject to their designated gates. Partner P stays deferred (QD-1836).
+- Report commits, changed behavior, exact checks and outcomes, residual failures and genuine holds. Draft delivery covers functional Provides and refusal tests. Record deferred review, soaks, device tests and any other outstanding coverage honestly.
+
+## Decisions
+
+Use the live ledger in ROOT/.stack/decisions. Apply the recommended approach to every new question under the owner's standing instruction. Continue implementation and tests. Preserve decisions already made. Write the track, context, numbered options and recommendation in ROOT/.stack/questions/<track>-<slug>.md using a Track: line, **Options.** and **Recommendation.** headings.
+
+The coordinator records each recommendation with record_auto.py and documents its QD number, behavior and acceptance conditions in DESIGN-COMPUTE.md or DESIGN-UI.md. Relay the outcome to affected tracks. Keep actual external actions subject to their existing approvals. Account access, private test material, legal signoff and live results require real evidence. Continue local work when those inputs are missing.
+
+## Work boundaries
+
+- Use ROOT/.stack/tools/track-new and track-sync. Edit only your own worktrees on sc/<track> and notes in ROOT/.stack/scratch/<track>. Siblings may be symlinks to canonical checkouts. Add a repo to the track before writing there. Use GIT_LFS_SKIP_SMUDGE=1. Merge histories and preserve both intents. No rebase, force, reset of existing work or cherry-pick of merged history. Plain commit messages without attribution. Keep files below 50 MB. Build sdk/cgo to a temporary output.
+- Only track-land advances canonical sidecar branches. Keep main read-only. No external publication, deployment, release, account creation, messages or uploads. A checkpoint push requires fresh, explicit owner authorization through the coordinator and separate consent for connect.
+- Protect private information. Exclude ROOT/vault and ROOT/.tests.yml from all inspection and tools. Leave production and its tunnels alone (localhost 5432, 6432 and 6379–6427). Preserve attestations, guards and git hooks. Use only ROOT/.stack/server-test.sh for database tests with the isolated sidecar-test containers. Avoid whole-suite test.sh and other developers' locks.
+- Preserve evidence, existing work, locks and slot files. Use Extend for temporary files and caches. Stop only processes you own, by exact ID. Leave resource guards and the coordinator's long-running jobs to the coordinator.
+- Go commands use ROOT/.stack/tools/lowgo. Preserve the Go versions, release lock, proxy, sum checks and compile gate. Downloads are limited to modules named in go.mod through lowgo, plus the authorized public advisory reads by the existing govulncheck (QD-1934). Reuse already approved local assets. Keep Gradle offline.
