@@ -225,6 +225,8 @@ type computeCachedPriceListed struct {
 // once, the month's served sums once. An error where the month is not a closed UTC month whose delay has passed at
 // asOf, or the served sums do not read; a seller's bill that does not read is reported Unavailable, not an error.
 func (self *ComputeCachedPriceCheck) Check(ctx context.Context, month time.Time, asOf time.Time, answer *protocol.InferCatalogAnswer, providers []ComputeProviderId) (*ComputeCachedPriceCheckReport, error) {
+	// Add calendar months in UTC even if the caller passed the same instant in another zone.
+	month = month.UTC()
 	if month.IsZero() || !month.Equal(model.ComputeUtcMonth(month)) || asOf.Before(month.AddDate(0, 1, 0).Add(self.settings.Delay)) {
 		return nil, fmt.Errorf("%w: a UTC month that closed %s ago", ErrComputeCachedPriceCheck, self.settings.Delay)
 	}

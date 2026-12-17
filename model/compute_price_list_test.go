@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -507,8 +508,9 @@ func TestComputePriceListMarksACachedPriceTheBillConfirmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Check the word in the copy. The frontier card's multiple_tenths is a unit for ratios.
 	if !strings.Contains(string(encoded), `"cached_billed":true,"cached_billed_month_ms":1767225600000`) ||
-		strings.Contains(strings.ToLower(string(encoded)), "tenth") {
+		regexp.MustCompile(`(?i)\btenth\b`).Match(encoded) {
 		t.Errorf("the list's JSON: %s", encoded)
 	}
 }

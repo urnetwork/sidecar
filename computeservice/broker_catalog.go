@@ -797,17 +797,15 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 	return pruned, reasons, 0 < len(reasons)
 }
 
-// Whether a TEE entry's cached price stands on the seller's bill (D-CACHE-25) while the read's listed cached price is
-// the one the bill was confirmed against: the bill, not the listed price, is then what a cached token costs, so a
-// listed price above the billed one prunes nothing. A changed listed price lapses the confirmation at the next build,
-// and meanwhile the entry is held to the listed cost as any other.
+// The hourly prune can keep a TEE model at a discount only while both the input and cached prices
+// the bill confirmed still stand, as in the full build (D-CACHE-25).
 func computeCatalogCachedCheckStands(catalogModel *protocol.InferCatalogModel, providerModel *ComputeProviderModel, gammaNanoUsd int64, ledger *model.ComputeLedgerSettings) bool {
 	check := catalogModel.GetCachedPriceCheck()
 	if check == nil || catalogModel.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE {
 		return false
 	}
-	_, _, listed, err := computeCatalogRetailPrices(providerModel, gammaNanoUsd, ledger)
-	return err == nil && listed == check.GetListedNanoUsdPerMillion()
+	input, _, listed, err := computeCatalogRetailPrices(providerModel, gammaNanoUsd, ledger)
+	return err == nil && input == catalogModel.GetInputNanoUsdPerMillion() && listed == check.GetListedNanoUsdPerMillion()
 }
 
 // Each direct provider's costliest worst case over its whole list as the hour's reads gave it (§6.6, §9.7), at the
@@ -1124,6 +1122,15 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		cachedChecks = computeCatalogCachedChecksOf(current.Answer)
 	}
 	cachedConfirmed := self.checkCachedPrices(ctx, now, current)
+	// A failed catalog read cannot apply a confirmation. Leave it pending for the next successful read
+	// and avoid forcing a rebuild that would drop the seller's otherwise eligible models.
+	for _, read := range reads {
+		if read.Catalog == nil {
+			maps.DeleteFunc(cachedConfirmed, func(key computeCatalogCachedKey, _ *computeCatalogCachedCheck) bool {
+				return key.provider == read.Provider
+			})
+		}
+	}
 	computeCatalogCachedChecksMerge(cachedChecks, cachedConfirmed)
 	buildArgs := &computeCatalogBuildArgs{
 		Reads:         reads,

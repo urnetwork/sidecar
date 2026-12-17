@@ -19,6 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/work"
 )
 
 // A seller's bill a test writes month by month, each read recorded; an unwritten month has not closed.
@@ -129,17 +130,17 @@ func newTestCachedPriceWorld(t *testing.T) *testCachedPriceWorld {
 	self.policy = testPriceListSourcePolicy(t, sidecartest.DefaultClockStart(), rows, self.parts)
 	readPolicy := func() *sidecar.ComputePolicy { return self.policy }
 	self.job = newTestCatalogTeeJob(t, self.policy, nil)
-	self.job.job.args.Policy = readPolicy
-	check, err := NewComputeCachedPriceCheck(&ComputeCachedPriceCheckArgs{
+	args := self.job.job.args
+	args.Policy = readPolicy
+	args.CachedPriceCheck = &ComputeCachedPriceCheckArgs{
 		Bills:  map[ComputeProviderId]ComputeSellerBill{ComputeProviderIdChutes: self.bill},
 		Served: self.served.read,
-	}, nil)
+	}
+	job, err := NewComputeProviderPricesJob(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	self.job.job.cachedCheck = check
-	self.job.job.cachedChecked = map[ComputeProviderId]time.Time{}
-	self.job.job.cachedConfirmed = map[computeCatalogCachedKey]*computeCatalogCachedCheck{}
+	self.job.job = job
 	self.source = testPriceListSourceOver(t, self.job, readPolicy, rows)
 	return self
 }
@@ -207,9 +208,19 @@ func TestComputeCachedPriceCheckMovesTheListToTheBill(t *testing.T) {
 		t.Fatal("a check from a month that billed nothing")
 	}
 
-	// 2026-02-03 02:04, 23 hours on: January has closed 48 hours ago, its bill is read, and the version follows it at
-	// once, a day's rebuild not yet due
-	world.runAfter(23*time.Hour, nil)
+	// At the next due hour taskworker dispatches the registered job over the same catalog. January closed
+	// over 48 hours ago and the daily rebuild is still an hour away.
+	world.job.clock.Advance(23 * time.Hour)
+	world.policy = testPriceListSourcePolicy(t, world.job.clock.Now(), world.rows, world.parts)
+	remove := work.InstallComputeProviderPrices(world.job.job.Run)
+	defer remove()
+	registered := work.RegisteredJob(work.ComputeJobProviderPrices)
+	if registered == nil {
+		t.Fatal("provider prices job is missing")
+	}
+	if next, err := registered.Run(t.Context(), nil); err != nil || next != nil {
+		t.Fatalf("provider prices job returned %v and %v", next, err)
+	}
 	if reads := world.bill.readMonths(); !slices.Equal(reads, []time.Time{december, january}) {
 		t.Fatalf("bills read %v, want December's then January's", reads)
 	}
@@ -492,5 +503,89 @@ func TestComputeCachedPriceCheckRefusals(t *testing.T) {
 	}
 	if due := check.DueMonth(month.AddDate(0, 1, 0).Add(48 * time.Hour)); !due.Equal(month) {
 		t.Errorf("due at the delay: %v", due)
+	}
+}
+
+// If the seller's catalog fails to read just when its bill closes, the hourly prune keeps its eligible models.
+// The first successful read publishes the confirmation without asking for the same bill again.
+func TestComputeCachedPriceCheckWaitsForTheCatalogRead(t *testing.T) {
+	world := newTestCachedPriceWorld(t)
+	january := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	id := "Qwen/Qwen3.5-27B-TEE"
+	world.runAfter(0, nil)
+	world.bill.set(january.AddDate(0, -1, 0))
+	world.runAfter(31*24*time.Hour, nil)
+	world.served.months[january] = testCachedServedSums(ComputeProviderIdChutes, map[string]int64{
+		"chutes-" + world.parts[id]: 1_000_000,
+	})
+	world.bill.set(january, &ComputeSellerBillLine{ModelId: id, CachedTokens: 1_000_000, CachedNanoUsd: 90_000_000})
+	world.job.clock.Advance(22 * time.Hour)
+	world.policy = testPriceListSourcePolicy(t, world.job.clock.Now(), world.rows, world.parts)
+	world.job.run(&computeProviderCatalogRead{Provider: ComputeProviderIdChutes, Err: errors.New("synthetic catalog outage")})
+	if entry := world.entry(id); entry == nil || entry.GetCachedPriceCheck() != nil || entry.GetCachedInputNanoUsdPerMillion() != 54_000_000 {
+		t.Errorf("the failed catalog read changed the listed price: %v", entry)
+	}
+	world.runAfter(time.Hour, nil)
+	if entry := world.entry(id); entry.GetCachedPriceCheck().GetMonthMs() != january.UnixMilli() || entry.GetCachedInputNanoUsdPerMillion() != 108_000_000 {
+		t.Errorf("the recovered read lost the billed price: %v", entry)
+	}
+	if reads := world.bill.readMonths(); !slices.Equal(reads, []time.Time{january.AddDate(0, -1, 0), january}) {
+		t.Errorf("bills read %v", reads)
+	}
+}
+
+// The seller's cached cost can exceed the billed price only while both prices the bill was checked against stand.
+// If input alone changes, the hourly prune must hold the model to its listed cached cost again.
+func TestComputeCachedPriceCheckPruneRechecksInput(t *testing.T) {
+	world := newTestCachedPriceWorld(t)
+	january := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	id := "Qwen/Qwen3.5-27B-TEE"
+	world.runAfter(0, nil)
+	world.bill.set(january.AddDate(0, -1, 0))
+	world.runAfter(31*24*time.Hour, nil)
+	world.served.months[january] = testCachedServedSums(ComputeProviderIdChutes, map[string]int64{
+		"chutes-" + world.parts[id]: 1_000_000,
+	})
+	world.bill.set(january, &ComputeSellerBillLine{ModelId: id, CachedTokens: 1_000_000, CachedNanoUsd: 20_000_000})
+	world.runAfter(23*time.Hour, nil)
+	if entry := world.entry(id); entry.GetCachedInputNanoUsdPerMillion() != 24_000_000 {
+		t.Fatalf("expected a confirmed discount: %v", entry)
+	}
+	world.runAfter(time.Hour, func(providerModel *ComputeProviderModel) {
+		if providerModel.ModelId == id {
+			providerModel.InputNanoGammaPerMillion = testPriceListSourceProviderPrice(2.28)
+		}
+	})
+	if world.entry(id) != nil {
+		t.Fatal("the prune kept a discount after the seller changed its input price")
+	}
+}
+
+// January 31 in a western time zone can already be February 1 UTC. Adding a calendar month in that zone
+// would scan into March and postpone the check past the bill's actual due date.
+func TestComputeCachedPriceCheckUsesUtcBoundaries(t *testing.T) {
+	month := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
+	end := month.AddDate(0, 1, 0)
+	bill := newTestCachedBill()
+	bill.set(month)
+	check, err := NewComputeCachedPriceCheck(&ComputeCachedPriceCheckArgs{
+		Bills: map[ComputeProviderId]ComputeSellerBill{ComputeProviderIdChutes: bill},
+		Served: func(ctx context.Context, start time.Time, until time.Time) ([]*model.ComputeServedCachedTokens, error) {
+			if start != month || until != end {
+				t.Fatalf("served window [%s,%s), want [%s,%s)", start, until, month, end)
+			}
+			return nil, nil
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := month.In(time.FixedZone("west", -6*60*60))
+	report, err := check.Check(context.Background(), local, end.Add(check.Settings().Delay), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Month != month || !slices.Equal(report.Read, []ComputeProviderId{ComputeProviderIdChutes}) {
+		t.Errorf("check read %+v", report)
 	}
 }
