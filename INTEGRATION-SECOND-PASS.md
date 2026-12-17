@@ -484,37 +484,37 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [GPLAN-1](DESIGN-SECOND-PASS.md#gplan-1) | Connect a Google AI plan on the laptop, and run on it from the phone | **P0** | second pass, on M12a | stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a test account) |
-| [GPLAN-2](DESIGN-SECOND-PASS.md#gplan-2) | Never Google's login, and never a model for another loop | **P0** | second pass, on M12a | stack (the fake Antigravity, a recorder at its stdio, its files and the network) |
-| [GPLAN-3](DESIGN-SECOND-PASS.md#gplan-3) | Every prompt asks me, wherever I am | **P0** | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-4](DESIGN-SECOND-PASS.md#gplan-4) | The plan's limit stops and asks | P1 | second pass, on M12a | stack (the fake Antigravity with a quota) |
-| [GPLAN-5](DESIGN-SECOND-PASS.md#gplan-5) | The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) |
-| [GPLAN-6](DESIGN-SECOND-PASS.md#gplan-6) | Only my own devices | **P0** | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-7](DESIGN-SECOND-PASS.md#gplan-7) | A Team's rules, and where the calls leave | P1 | second pass, on M12a | stack (the fake Antigravity, a fake of Google's API that records addresses) |
-| [GPLAN-8](DESIGN-SECOND-PASS.md#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
-| [GPLAN-9](DESIGN-SECOND-PASS.md#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
-| [GPLAN-10](DESIGN-SECOND-PASS.md#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
+| [GPLAN-1](INTEGRATION.md#gplan-1) | Connect a Google AI plan on the laptop, and run on it from the phone | **P0** | second pass, on M12a | stack (a fake Antigravity speaking ACP, a fake Google sign-in page); live (Antigravity, a test account) |
+| [GPLAN-2](INTEGRATION.md#gplan-2) | Never Google's login, and never a model for another loop | **P0** | second pass, on M12a | stack (the fake Antigravity, a recorder at its stdio, its files and the network) |
+| [GPLAN-3](INTEGRATION.md#gplan-3) | Every prompt asks me, wherever I am | **P0** | second pass, on M12a | stack (the fake Antigravity) |
+| [GPLAN-4](INTEGRATION.md#gplan-4) | The plan's limit stops and asks | P1 | second pass, on M12a | stack (the fake Antigravity with a quota) |
+| [GPLAN-5](INTEGRATION.md#gplan-5) | The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | stack (FakeEnclaveProvider, the fake Antigravity, a fake Google sign-in page) |
+| [GPLAN-6](INTEGRATION.md#gplan-6) | Only my own devices | **P0** | second pass, on M12a | stack (the fake Antigravity) |
+| [GPLAN-7](INTEGRATION.md#gplan-7) | A Team's rules, and where the calls leave | P1 | second pass, on M12a | stack (the fake Antigravity, a fake of Google's API that records addresses) |
+| [GPLAN-8](INTEGRATION.md#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
+| [GPLAN-9](INTEGRATION.md#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
+| [GPLAN-10](INTEGRATION.md#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
 
 ### Entry 19: Block Wizard, Burner's cleanup flow (CO-110, UI-53, CO-111)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [BW-1](DESIGN-SECOND-PASS.md#bw-1) | Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | **P0** | second pass, on M8 | stack (hosted, store) |
-| [BW-2](DESIGN-SECOND-PASS.md#bw-2) | A blocked sender's mail is refused at RCPT, and its own server bounces it | **P0** | second pass, on M7 | stack (hosted, store); live (Gmail, Outlook test accounts) |
-| [BW-3](DESIGN-SECOND-PASS.md#bw-3) | A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | **P0** | second pass, on M7 | stack (hosted, store) |
-| [BW-4](DESIGN-SECOND-PASS.md#bw-4) | One person's block never refuses another's mail | **P0** | second pass, on M7 | stack (hosted, store) |
-| [BW-5](DESIGN-SECOND-PASS.md#bw-5) | A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | stack (hosted, store) |
-| [BW-6](DESIGN-SECOND-PASS.md#bw-6) | The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | **P0** | second pass, on M7 | stack (hosted, store, a recorder at evs, api and mxedge) |
-| [BW-7](DESIGN-SECOND-PASS.md#bw-7) | Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | stack (hosted, store) |
-| [BW-8](DESIGN-SECOND-PASS.md#bw-8) | One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | **P0** | second pass, on M8 | stack (hosted, store, fake list servers, an exit) |
-| [BW-9](DESIGN-SECOND-PASS.md#bw-9) | Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | stack (hosted, store, a fake list's mail server) |
-| [BW-10](DESIGN-SECOND-PASS.md#bw-10) | Spam and lists that can't prove their header get Block only, and say why | **P0** | second pass, on M8 | stack (hosted, store) |
-| [BW-11](DESIGN-SECOND-PASS.md#bw-11) | The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | stack (hosted, store) |
-| [BW-12](DESIGN-SECOND-PASS.md#bw-12) | Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | stack (hosted, store, a recorder at the servers) |
-| [BW-13](DESIGN-SECOND-PASS.md#bw-13) | Mail the person needs never shows on a card | **P0** | second pass, on M8 | stack (hosted, store) |
-| [BW-14](DESIGN-SECOND-PASS.md#bw-14) | Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | stack (hosted, store, a fake list server) |
-| [BW-15](DESIGN-SECOND-PASS.md#bw-15) | A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | stack (hosted, store) |
-| [BW-16](DESIGN-SECOND-PASS.md#bw-16) | No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | stack (hosted, store, an agent in the Harness) |
+| [BW-1](INTEGRATION.md#bw-1) | Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | **P0** | second pass, on M8 | stack (hosted, store) |
+| [BW-2](INTEGRATION.md#bw-2) | A blocked sender's mail is refused at RCPT, and its own server bounces it | **P0** | second pass, on M7 | stack (hosted, store); live (Gmail, Outlook test accounts) |
+| [BW-3](INTEGRATION.md#bw-3) | A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | **P0** | second pass, on M7 | stack (hosted, store) |
+| [BW-4](INTEGRATION.md#bw-4) | One person's block never refuses another's mail | **P0** | second pass, on M7 | stack (hosted, store) |
+| [BW-5](INTEGRATION.md#bw-5) | A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-6](INTEGRATION.md#bw-6) | The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | **P0** | second pass, on M7 | stack (hosted, store, a recorder at evs, api and mxedge) |
+| [BW-7](INTEGRATION.md#bw-7) | Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | stack (hosted, store) |
+| [BW-8](INTEGRATION.md#bw-8) | One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | **P0** | second pass, on M8 | stack (hosted, store, fake list servers, an exit) |
+| [BW-9](INTEGRATION.md#bw-9) | Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | stack (hosted, store, a fake list's mail server) |
+| [BW-10](INTEGRATION.md#bw-10) | Spam and lists that can't prove their header get Block only, and say why | **P0** | second pass, on M8 | stack (hosted, store) |
+| [BW-11](INTEGRATION.md#bw-11) | The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-12](INTEGRATION.md#bw-12) | Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | stack (hosted, store, a recorder at the servers) |
+| [BW-13](INTEGRATION.md#bw-13) | Mail the person needs never shows on a card | **P0** | second pass, on M8 | stack (hosted, store) |
+| [BW-14](INTEGRATION.md#bw-14) | Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | stack (hosted, store, a fake list server) |
+| [BW-15](INTEGRATION.md#bw-15) | A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-16](INTEGRATION.md#bw-16) | No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | stack (hosted, store, an agent in the Harness) |
 
 ### Entry 20: Frontier labs: every route named first, TEE only closing them (CO-112, CO-115)
 
