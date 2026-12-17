@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 400 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 413 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -47,8 +47,9 @@ This document refers to it rather than repeating it.
   email-security records (CO-86, CO-88), PICK-1 to PICK-18, added the same day for the model picker (CO-89,
   CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), HSTR-1 to HSTR-19,
   added the same day for strong and weak harnesses (CO-95, CO-96), IMP-1 to IMP-23, added on 2026-12-09 for
-  import and Featured skills (CO-98 to CO-102), and OVR-1 to OVR-10, added the same day for direct-call overruns
-  (CO-103, CO-104), which gate the second pass instead (section 10.7).
+  import and Featured skills (CO-98 to CO-102), OVR-1 to OVR-10, added the same day for direct-call overruns
+  (CO-103, CO-104), and UPD-12, added the same day for `ur doctor`'s and the uninstall script's part of Linux
+  updates (CO-105), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -573,7 +574,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **400 tests** in 36 areas: 157 P0, 228 P1 and 15 P2. It assumes the first version is all of
+This section plans **413 tests** in 37 areas: 165 P0, 233 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -637,7 +638,10 @@ to IMP-23, which gate the second pass, after the HSTR tests. No test already in 
 joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
 whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
 the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
-hold and its sources.
+hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
+updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
+addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
+uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
 
 ### 10.1 What a test is, and is not
 
@@ -1357,6 +1361,24 @@ parentheses.
 | [OVR-9](#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
 | [OVR-10](#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
 
+**UPD.** Linux updates: `ur` checks the signed sums and updates itself
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [UPD-1](#upd-1) | A script install updates itself after one yes | P0 | M6 | stack (Linux containers) |
+| [UPD-2](#upd-2) | Both signatures, or nothing | P0 | M6 | stack (Linux containers) |
+| [UPD-3](#upd-3) | No older release, and a withheld one noticed | P0 | M6 | stack (Linux containers) |
+| [UPD-4](#upd-4) | A bad release goes back, and a cut-off update leaves `ur` working | P0 | M6 | stack (Linux containers) |
+| [UPD-5](#upd-5) | A package install updates through its own manager | P0 | M6 | stack (Linux containers) |
+| [UPD-6](#upd-6) | Each other install's own way, named | P1 | M6 | stack (Linux containers); device (macOS, Windows) |
+| [UPD-7](#upd-7) | When the release keys change | P1 | M6 | stack (Linux containers) |
+| [UPD-8](#upd-8) | A check names no one | P0 | M6 | stack (Linux containers) |
+| [UPD-9](#upd-9) | Turning the checks off | P1 | M6 | stack (Linux containers) |
+| [UPD-10](#upd-10) | Only the person updates `ur`, never root or an agent | P0 | M6 | stack (Linux containers) |
+| [UPD-11](#upd-11) | install.sh's layout, and harnesses on the stable path | P1 | M6 | stack (Linux containers) |
+| [UPD-12](#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
+| [UPD-13](#upd-13) | Every download stops at a size it can't pass | P0 | M6 | stack (Linux containers) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1518,11 +1540,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12), [HSTR-17](#hstr-17) |
 | CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
 | CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [HSTR-17](#hstr-17) |
-| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2), [IMP-18](#imp-18) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2), [IMP-18](#imp-18), [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12) |
 | CO-78 | Files: names indexed, every mention linked, found by how they were described; `open` and an editor that loses no edit | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-10](#open-10) |
 | CO-79 | The owner's answers on getting started: every change for all the harnesses picked shown in one preview, then one approval, and `ur install <name>` as today; `ur setup`, which is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, `--purge` signing the device out first, and a store held only on the device keeps owner decision 816's confirmation | [INST-3](#inst-3), [INST-8](#inst-8), [INST-17](#inst-17) |
 | CO-80 | The owner's answers on files: the names index covers what sidecar touches, the person's repos, every session's workspace and the folders they add, never the whole home folder; at a terminal `open` uses the person's own editor where one is set and ur's otherwise; the apps always use ur's, which has Share and Export | [FILE-1](#file-1), [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-10](#open-10) |
-| CO-81 | `ur doctor` fixes the local setup and install | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
+| CO-81 | `ur doctor` fixes the local setup and install | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [UPD-12](#upd-12) |
 | CO-82 | A second TEE inference provider, Partner P, ready at launch, paid directly since it has no subnet | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10) |
 | CO-83 | The owner's answers on Partner P and Chutes: a codename until Partner P agrees to be named, and none of its models reaches a person before then; its models at launch, at AP if its evidence proves only its base image, not held for the external audit, the disclosure saying it is pending; Chutes' adapter built now, and Chutes under its public terms with no signed agreement; entry 10 built before the merge, its tests gating version 0, and launch holding until Partner P or Chutes passes | [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | CO-84 | Chutes for launch too, joining once its gate passes | [MODEL-4](#model-4), [TEEP-11](#teep-11) |
@@ -1546,7 +1568,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-102 | An import checks its licence against the expected one only at install and upgrade, never after | [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-23](#imp-23) |
 | CO-103 | Direct calls charged past their budgets, in full, with URnetwork absorbing nothing | [MODEL-3](#model-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-10](#ovr-10) |
 | CO-104 | Ask whether to keep a provider that charged past a budget; a dashboard and a monitor signal for overruns | [MODEL-3](#model-3), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
+| CO-105 | Linux updates: ur checks the signed sums and updates itself | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | CO-106 | The owner's answer on direct-call overruns: built in the second pass, on M12b, which until then builds the absorption and the second-mismatch refusal the current design describes | [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5) |
+| CO-107 | The owner's answer on Linux updates: built before the merge, with DESIGN's M6, so the first release anyone installs on Linux already updates itself | [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-11](#upd-11) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1641,11 +1665,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Decision 812 | Visitors paying for their own data | [WEB-2](#web-2) |
 | Decision 813 | A visitor's grant has no cap | [WEB-2](#web-2) |
 | Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26), [TMPL-19](#tmpl-19) |
-| Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](#enc-5), [ENC-6](#enc-6), [UPD-6](#upd-6) |
 | Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6), [INST-1](#inst-1), [INST-4](#inst-4), [IMP-4](#imp-4), [IMP-6](#imp-6) |
 | Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6), [INST-1](#inst-1), [INST-3](#inst-3), [INST-11](#inst-11), [IMP-17](#imp-17), [IMP-21](#imp-21) |
 | Decision 820 | recurd.dev and ur.network's root go to ur.io/app | [SITE-1](#site-1), [SITE-5](#site-5) |
-| Decision 821 | Double signatures; nothing rests on a 256-bit curve alone | [SAFE-3](#safe-3) |
+| Decision 821 | Double signatures; nothing rests on a 256-bit curve alone | [SAFE-3](#safe-3), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-7](#upd-7) |
 
 **PLAN.md's services.**
 
@@ -1722,6 +1746,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `Compute` | 30 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
 | `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| `GetState` | 19 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `Disclosures` | 15 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11) |
@@ -1735,7 +1760,6 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
-| `GetState` | 6 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27) |
 | `HarnessRuns` | 6 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
@@ -1952,7 +1976,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur directory` | 1 | [TEAM-6](#team-6) |
 | `ur disclosures` | 6 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
-| `ur doctor` | 9 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
+| `ur doctor` | 10 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [UPD-12](#upd-12) |
 | `ur enclave` | 6 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7) |
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
@@ -1966,7 +1990,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur import` | 12 | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-19](#imp-19) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
 | `ur infer` | 10 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
-| `ur install` | 26 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18) |
+| `ur install` | 27 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
 | `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
@@ -1990,18 +2014,19 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur secrets` | 1 | [HUMAN-4](#human-4) |
-| `ur setup` | 8 | [SITE-7](#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18) |
+| `ur setup` | 9 | [SITE-7](#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18), [UPD-11](#upd-11) |
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
-| `ur status` | 12 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [OVR-3](#ovr-3), [OVR-9](#ovr-9) |
+| `ur status` | 14 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [OVR-3](#ovr-3), [OVR-9](#ovr-9), [UPD-1](#upd-1), [UPD-3](#upd-3) |
 | `ur storage` | 7 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `ur support` | 1 | [HELP-1](#help-1) |
 | `ur threads` | 15 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
 | `ur tun` | 3 | [TEAM-3](#team-3), [NET-1](#net-1), [NET-7](#net-7) |
-| `ur uninstall` | 10 | [REC-1](#rec-1), [REC-6](#rec-6), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19) |
+| `ur uninstall` | 11 | [REC-1](#rec-1), [REC-6](#rec-6), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [UPD-12](#upd-12) |
 | `ur uninstall-daemon` | 4 | [INST-14](#inst-14), [INST-15](#inst-15), [INST-17](#inst-17), [INST-19](#inst-19) |
 | `ur unlock` | 2 | [START-6](#start-6), [INST-24](#inst-24) |
+| `ur update` | 13 | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | `ur web-search` | 1 | [TOOL-1](#tool-1) |
 
 Names of `ur` in the designs that no test uses, and why:
@@ -2016,10 +2041,10 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 359 |
-| evs | 280 |
+| api | 372 |
+| evs | 282 |
 | compute | 163 |
-| connect | 87 |
+| connect | 89 |
 | gkm | 59 |
 | push | 43 |
 | dns | 34 |
@@ -2053,7 +2078,7 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
 | FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
 | GNU grep | [FIND-3](#find-3) |
-| Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27) |
+| Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Node | [HSTR-2](#hstr-2) |
@@ -2081,14 +2106,16 @@ Names of `ur` in the designs that no test uses, and why:
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
 | a process monitor | [HSTR-18](#hstr-18) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9), [UPD-10](#upd-10), [UPD-12](#upd-12) |
 | a reports feed | [LIFE-1](#life-1) |
 | a request recorder | [IMP-13](#imp-13), [IMP-20](#imp-20) |
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
+| a stand-in GitHub release | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-11](#upd-11), [UPD-13](#upd-13) |
+| a stand-in for ur.io | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
 | a test catalog | [IMP-22](#imp-22) |
-| a test clock | [IMP-5](#imp-5) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12) |
 | a test policy | [IMP-13](#imp-13) |
 | a test release | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-23](#imp-23) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-18](#maildns-18) |
@@ -2103,7 +2130,7 @@ Names of `ur` in the designs that no test uses, and why:
 | fixture packs | [IMP-16](#imp-16) |
 | fixture scanners | [IMP-23](#imp-23) |
 | promtool | [OVR-7](#ovr-7) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
 | stand-in harnesses | [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-9](#imp-9) |
@@ -2119,6 +2146,7 @@ Names of `ur` in the designs that no test uses, and why:
 | the mail and CalDAV fakes | [SAFE-4](#safe-4) |
 | the monitor | [OVR-8](#ovr-8) |
 | the platform mailbox | [LIFE-1](#life-1) |
+| the test release keys | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-7](#upd-7) |
 
 **The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
 itself (10.1).
@@ -2254,7 +2282,7 @@ itself (10.1).
 | Storage | ST16 | [HOME-6](#home-6) |
 | Storage | ST17 | [ENC-4](#enc-4) |
 | Storage | ST18 | [HOME-2](#home-2) |
-| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-14](#thr-14), [SCRUB-12](#scrub-12) |
+| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-14](#thr-14), [SCRUB-12](#scrub-12), [UPD-1](#upd-1) |
 | Console | CN2 | [BOT-13](#bot-13) |
 | Console | CN3 | [BOT-13](#bot-13), [SCRUB-9](#scrub-9) |
 | Console | CN4 | [BOT-13](#bot-13) |
@@ -2274,6 +2302,7 @@ itself (10.1).
 | Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
 | Console | CN19 | [TMPL-18](#tmpl-18) |
 | Console | CN20 | [IMP-19](#imp-19) |
+| Console | CN21 | [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-10](#upd-10) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -2292,8 +2321,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 157 |
-| P1 | every other use case, at its milestone | 228 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 165 |
+| P1 | every other use case, at its milestone | 233 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2303,12 +2332,12 @@ features a test needs, P0 before P1 before P2:
 |---|---|---|
 | 1 | M0 to M3: people, storage, git, the record | **P0** [START-1](#start-1), [START-2](#start-2), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [REC-1](#rec-1), [REC-2](#rec-2), [SAFE-3](#safe-3), [LIFE-6](#life-6); **P1** [START-6](#start-6), [START-7](#start-7), [STORE-2](#store-2), [STORE-5](#store-5), [WEB-5](#web-5), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-5](#life-5); **P2** [STORE-3](#store-3) |
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
-| 3 | M6 and M7: teams, receiving mail | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4); **P2** [TEAM-9](#team-9) |
+| 3 | M6 and M7: teams, receiving mail, updates | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-10](#upd-10), [UPD-13](#upd-13); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-9](#upd-9), [UPD-11](#upd-11); **P2** [TEAM-9](#team-9) |
 | 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §44 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §45 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12 | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2323,23 +2352,25 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 679 `stack` leg-runs take at most 90 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 60 shards a night and 68 a week at the bounds,
+All 692 `stack` leg-runs take at most 91 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 61 shards a night and 69 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when its 159 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19, IMP-1 to IMP-23 and OVR-1 to OVR-10 gate the second pass alone, by the same rule: neither version 0 nor a
-  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
-  orders them.
+  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12 gate the second pass alone, by the same rule: neither version 0
+  nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and
+  wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
+- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
+  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -2392,7 +2423,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23 and OVR-1 to OVR-10, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -16182,6 +16213,409 @@ bot tools: `compute_balance`; services: compute, api; outside: FakeInferenceProv
 
 *In* `user_overrun_test.go`, `TestE2eUserOvr10`. *Builds on* DESIGN-COMPUTE §44.12, §9.10, §14.6 (compute-3,
 compute-6), §2.8; Q-OVR-15.
+
+#### UPD. Linux updates: `ur` checks the signed sums and updates itself
+
+<a id="upd-1"></a>
+
+##### UPD-1. A script install updates itself after one yes
+
+*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D821*
+
+On a Linux computer where install.sh installed `ur`, the daily check finds a newer promoted release; `ur update` shows
+one preview and asks once, runs each root step through `sudo`, and moves the link in one rename; harnesses, units and
+the daemon carry on with the new release.
+
+**Who:** dana (a Debian container with install.sh's `ur` 0.4.2, its daemon's systemd user unit, Claude Code set up,
+and a sudoers entry that asks her password), a stand-in for ur.io serving a test release's signed `latest.json` and
+sums for 0.4.3, a stand-in GitHub release with its archives, and the test release keys.
+
+1. The daemon's daily check, at its drawn minute, reads `latest.json` and the signed sums; `ur status` reads "ur 0.4.3
+   is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
+2. Dana runs `ur update`: the preview names 0.4.2 to 0.4.3, "script install", "signed by both release keys", each
+   `sudo` step as it will run, and the daemon's restart at its next idle minute; she answers y and types her password.
+3. The archive is copied into `/usr/local/lib/ur/.incoming/`, checked again there, unpacked into
+   `/usr/local/lib/ur/0.4.3/`, and the new link renamed over `/usr/local/bin/ur`; the self-test passes, and 0.4.2's
+   folder stays.
+4. A Claude Code session that was running calls ur's tools before and after the switch; the daemon restarts at its
+   first idle minute.
+
+**Holds**
+
+- Every program that started `ur` during the update got 0.4.2 or 0.4.3, never neither, and Claude Code's entries and
+  the unit still name `/usr/local/bin/ur`, unchanged.
+- No `ur` command ran as root, and `sudo` ran only the steps the preview named.
+- `ur --version` and `ur status` name 0.4.3, and so does the daemon after its restart.
+
+**Also:** Dana answers N: nothing changes. A second person on the computer: their daemon restarts at its own idle
+minute, and their `ur status` says when.
+
+*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api, connect; outside: Linux containers, a stand-in
+for ur.io, a stand-in GitHub release, the test release keys.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd1`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8, D-UPD-9);
+DESIGN §4.10.
+
+<a id="upd-2"></a>
+
+##### UPD-2. Both signatures, or nothing
+
+*P0 · M6 · stack (Linux containers) · from CO-105, D821*
+
+`ur update` uses a release only when both release keys' signatures over the sums verify under the keys built into it
+and the file it needs is listed there; any failure changes nothing and names what failed.
+
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, and test releases each broken one way.
+
+1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose RSA signature another key made;
+   an ML-DSA-87 signature under another context; signed sums whose line for `latest.json` doesn't match the file
+   served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
+   `release-key.pub`.
+2. Dana runs `ur update` after each.
+
+**Holds**
+
+- Each is refused before anything is unpacked or run, naming the check that failed; nothing under `/usr/local/`
+  changes, and no `sudo` runs.
+- `ur` never reads the keys ur.io publishes: replacing them changes nothing.
+
+**Also:** The sums verify, but the cached archive is changed between the first check and the copy: the copy in
+`.incoming` fails its second check, and nothing is unpacked.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
+GitHub release, the test release keys.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd2`. *Builds on* DESIGN-COMPUTE §45.7, §45.8 (D-UPD-2, D-UPD-8); IC-41.
+
+<a id="upd-3"></a>
+
+##### UPD-3. No older release, and a withheld one noticed
+
+*P0 · M6 · stack (Linux containers) · from CO-105*
+
+`ur update` never installs a release below the one running and refuses a statement older than one it has seen; a
+statement past its signed expiry still moves `ur` forward, and `ur` says it can't confirm it's current.
+
+**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for ur.io, and a test clock.
+
+1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "ur.io sent an
+   older release statement than one already seen".
+2. It serves 0.4.2's statement to sam, whose `ur` runs 0.4.3: nothing is offered.
+3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest release statement ur can
+   find expired on …", and `ur update` still installs 0.4.5 over 0.4.3, after the same preview.
+4. Dana's computer clock is set 90 days back: the statement is still named expired, judged by the api's time, and
+   `ur status` says the clock is behind; set 5 days ahead of the api's time, a fresh statement isn't called expired,
+   and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
+
+**Holds**
+
+- The floor survives a restart and a reboot, in the person's update state.
+- No statement ever moves `ur` backward, whatever the clock says.
+
+**Also:** The holders promote 0.4.5 again with a fresh `expires`: the warning clears.
+
+*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for ur.io,
+a test clock.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd3`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-3, D-UPD-4).
+
+<a id="upd-4"></a>
+
+##### UPD-4. A bad release goes back, and a cut-off update leaves `ur` working
+
+*P0 · M6 · stack (Linux containers) · from CO-105*
+
+A new release that fails its self-test is switched back at once; `ur update --rollback` returns to the kept release;
+an update cut off between any two steps leaves the release in use working, and the next `ur update` cleans up first.
+
+**Who:** dana (install.sh's `ur` 0.4.2), a test release 0.4.3 whose binary exits at start, a good 0.4.4, and a harness
+that kills `ur update` between steps.
+
+1. `ur update` to 0.4.3: the self-test fails, the link is renamed back to 0.4.2 at once, and `ur` says so; 0.4.3's
+   folder is removed.
+2. 0.4.4 is promoted; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
+   runs 0.4.2, and the next `ur update` names what it cleans first, then finishes.
+3. Dana runs `ur update --rollback` and answers y: the link names 0.4.2 again, and `ur update` then offers 0.4.4
+   again.
+
+**Holds**
+
+- At every moment `/usr/local/bin/ur` names a release folder that is whole.
+- The release before the one in use is kept, and no older one.
+
+**Also:** The disk fills during the unpack: the new folder is removed, and nothing in use changes.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
+GitHub release.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd4`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8).
+
+<a id="upd-5"></a>
+
+##### UPD-5. A package install updates through its own manager
+
+*P0 · M6 · stack (Linux containers) · from CO-105, CO-77*
+
+For a `.deb`, `.rpm` or `.pkg.tar.zst` install, `ur update` fetches and checks the next package of the same kind,
+copies it into `/var/cache/ur/`, checks it there again, and runs the package manager through `sudo`; `ur` writes no
+file a package owns.
+
+**Who:** four containers, Debian with the `.deb`, Fedora with the `.rpm`, a Fedora-like one with `rpm` and no `dnf`,
+and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-ins for ur.io and
+GitHub.
+
+1. In each, the person runs `ur update`: the preview names the package and the command as it will run,
+   `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
+   `sudo pacman -U …`; they answer y.
+2. Afterward the package database names 0.4.3, and the cached package is gone.
+
+**Holds**
+
+- Every file the package owns changed only through its manager: a watch on `/usr/bin/` sees no write by a process of
+  `ur`'s.
+- `ur update --rollback` names the package manager's way back and changes nothing.
+
+**Also:** A `ur` package of another vendor owns `/usr/bin/ur`: named, "not URnetwork's", and left alone.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
+GitHub release.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
+
+<a id="upd-6"></a>
+
+##### UPD-6. Each other install's own way, named
+
+*P1 · M6 · stack (Linux containers); device (macOS, Windows) · from CO-105, D817*
+
+For a snap, Homebrew, a cloud VM's image and a build from source, and on macOS and Windows, `ur update` checks and
+names who updates that `ur`, and changes nothing.
+
+**Who:** Linux containers with `ur` in a snap's layout with `$SNAP` set, under Homebrew's prefix, in an indexer image
+with `/etc/ur/image`, and built from source; a Mac with install.sh's `ur.app`; and a Windows computer with the zip's
+folder.
+
+1. In each, `ur update` runs while 0.4.3 is out.
+
+**Holds**
+
+- Each prints one line naming its way: "snapd updates it: snap refresh", "brew upgrade ur", the apps' cloud wizard's
+  planned move, "A development build doesn't update itself.", install.sh again or the next `.pkg`, and the next zip.
+- Nothing is written and no `sudo` runs.
+
+**Also:** `ur update --check` in each exits 2, a newer release being out.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
+
+<a id="upd-7"></a>
+
+##### UPD-7. When the release keys change
+
+*P1 · M6 · stack (Linux containers) · from CO-105, D821*
+
+A `ur` built with key pair n trusts a newer pair only through key statements, each signed by both keys of the pair
+before it and of the new pair, read in order; a broken statement stops the update.
+
+**Who:** dana (install.sh's `ur` 0.4.2, built with test pair 1), the stand-in for ur.io serving key statements 2 and
+3, and 0.4.5's sums signed by pair 3.
+
+1. `ur update` reads statement 2, then 3, each verified under the pair before it, then 0.4.5's sums under pair 3, and
+   updates; 0.4.5 is built with pair 3.
+2. Statement 3 is served with one of its four signatures broken: the update stops, naming it.
+3. Statement 2 is withheld: pair 3's sums are refused, "signed by release keys this ur can't reach from its own".
+
+**Holds**
+
+- No sums signed only by a pair `ur` reached no other way are ever used.
+
+**Also:** After the update, the new `ur` refuses sums pair 1 signs.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, the test
+release keys.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
+
+<a id="upd-8"></a>
+
+##### UPD-8. A check names no one
+
+*P0 · M6 · stack (Linux containers) · from CO-105*
+
+The daily check is one GET of a public file at a random minute, with no cookie, query, id or version; downloads name
+only their file; nothing about updates is reported anywhere.
+
+**Who:** dana and sam on one computer with three instances between them, the stand-ins for ur.io and GitHub recording
+every request, and a test clock over 30 days.
+
+1. Over 30 days the daemons check: each person once a day, at a minute that differs from day to day, one of dana's two
+   daemons checking for both.
+2. Dana updates once, and her download is recorded.
+
+**Holds**
+
+- Each request is a GET of `latest.json`, the sums or the archive, with User-Agent `ur`, no cookie, no query string
+  and no header naming a version, account, token, sidecar or device.
+- URnetwork's services receive nothing about a check or an update.
+
+**Also:** `HTTPS_PROXY` is set: the checks go through it. An exit of the network is on for model calls: the checks
+don't use it.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for ur.io, a
+stand-in GitHub release, a test clock.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12); DESIGN
+§2.8's ext-11, ext-17.
+
+<a id="upd-9"></a>
+
+##### UPD-9. Turning the checks off
+
+*P1 · M6 · stack (Linux containers) · from CO-105*
+
+`ur update --daily off` stops a person's daily checks, `/etc/ur/update.json` stops everyone's and wins, and
+`ur update` still checks when a person runs it.
+
+**Who:** dana and sam on one computer, the stand-in for ur.io recording requests, and a test clock.
+
+1. Dana runs `ur update --daily off`: her daemons make no request for 7 days, while sam's check daily.
+2. An administrator writes `/etc/ur/update.json` with `{"daily": "off"}`: sam's checks stop too, and sam's
+   `ur update --daily on` is refused, naming the file.
+3. Dana runs `ur update --check`: one check, exit 2, 0.4.3 being out.
+
+**Holds**
+
+- With checks off, no request reaches the stand-in but those a person ran.
+
+**Also:** Dana turns her checks on again with the administrator's file gone: the next check comes within the day.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a test
+clock.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
+
+<a id="upd-10"></a>
+
+##### UPD-10. Only the person updates `ur`, never root or an agent
+
+*P0 · M6 · stack (Linux containers) · from CO-105, CO-77*
+
+`ur update` installs only after the person's yes on /dev/tty, or `--yes` where `sudo -n` needs no password; it refuses
+a caller with a harness process among its ancestors and refuses to run as root.
+
+**Who:** dana (install.sh's `ur`, Claude Code with an agent), a container where her sudoers entry asks a password and
+one where it doesn't.
+
+1. The agent runs `ur update --yes` and `ur update` from its shell: both are refused, naming the rule, and
+   `ur update --check` answers.
+2. Dana runs `sudo ur update`: "Run ur update as yourself. It asks sudo for the steps that need root."
+3. From a cron entry of hers, with no terminal, `ur update --yes` is refused in the first container, `sudo` needing a
+   password, and completes in the second.
+
+**Holds**
+
+- No update began without the person's own act, and `ur` never ran as root.
+
+**Also:** `ur update` with no terminal and no `--yes` checks and says, changing nothing.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a pseudo-terminal, recorded
+harnesses.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd10`. *Builds on* DESIGN-COMPUTE §45.12 (D-UPD-13); DESIGN §5.8.
+
+<a id="upd-11"></a>
+
+##### UPD-11. install.sh's layout, and harnesses on the stable path
+
+*P1 · M6 · stack (Linux containers) · from CO-105, CO-77*
+
+install.sh puts each release in its own folder with the links and names the daily check; `ur install`,
+`install-daemon` and the native host's manifests write the stable path; after updates and the oldest folder's removal,
+every entry still works.
+
+**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-ins for ur.io and GitHub.
+
+1. Dana runs install.sh: `/usr/local/lib/ur/0.4.2/` and the three links are in place, and its last lines read "Next:
+   ur setup" and "ur checks for updates once a day: ur update --daily off turns that off".
+2. `ur setup` sets up both harnesses; Dana updates to 0.4.3, then 0.4.4, and 0.4.2's folder goes.
+
+**Holds**
+
+- Every harness entry, seal, unit and manifest names `/usr/local/bin/ur`, and each harness's next session calls ur's
+  tools with no change.
+- `ur setup` prints nothing about updates of its own.
+
+**Also:** Dana runs install.sh again over the layout: the release in use and the one before stay, and the links are
+made again.
+
+*Uses* sdk: `GetState`; CLI: `ur update`, `ur setup`, `ur install`; services: api, evs; outside: Linux containers,
+recorded harnesses, a stand-in for ur.io, a stand-in GitHub release.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14); DESIGN
+§4.10, §5.8, §16.7.
+
+<a id="upd-12"></a>
+
+##### UPD-12. `ur doctor` and the uninstall script know the layout
+
+*P1 · second pass, on M3 · stack (Linux containers) · from CO-105, CO-81, CO-77*
+
+`ur doctor`'s Updates check names stale checks, an expired statement, a cut-off update and a release folder in an
+entry, and fixes what it may; the uninstall script removes `/usr/local/lib/ur/` with every kept release and each
+person's update state, and keeps `/etc/ur/update.json`.
+
+**Who:** dana (install.sh's `ur` with 0.4.2 and 0.4.3 kept, a Codex entry naming `/usr/local/lib/ur/0.4.2/ur`, and a
+cut-off update's `.incoming`), an administrator's `/etc/ur/update.json`, and a test clock.
+
+1. The clock passes 8 days with the stand-in for ur.io unreachable: `ur doctor`'s Updates check fails, "the last good
+   check was 8 days ago", naming `ur update --check`.
+2. `ur doctor` lists the Codex entry and the cut-off update: after one approval it writes Codex's entry again with the
+   stable path, and it prints the `sudo` commands that clean `.incoming`, running none.
+3. Dana runs uninstall.sh and answers y: `/usr/local/lib/ur/` goes whole with the links, and so do her update state
+   and cache; `/etc/ur/update.json` is named and kept.
+
+**Holds**
+
+- `ur doctor` ran no `sudo`, and the uninstall script's `sudo` steps were its plan's.
+
+**Also:** uninstall.sh `--dry-run` names `/usr/local/lib/ur/` with both releases and changes nothing.
+
+*Uses* sdk: `GetState`; CLI: `ur doctor`, `ur update`, `ur uninstall`; services: api, evs; outside: Linux containers,
+a pseudo-terminal, recorded harnesses, a test clock.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd12`. *Builds on* DESIGN-COMPUTE §45.13 (D-UPD-14), §38.14, §38.16.
+
+<a id="upd-13"></a>
+
+##### UPD-13. Every download stops at a size it can't pass
+
+*P0 · M6 · stack (Linux containers) · from CO-105*
+
+What `ur update` reads before verifying has fixed caps, and each archive or package stops at the size the signed
+`latest.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
+downloads the same way.
+
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, set to send without end, and a fresh
+Debian container for install.sh.
+
+1. The stand-in for ur.io sends a `latest.json` that never ends: the check stops at 64 KiB and fails, naming the file
+   and its limit; so do the sums at 1 MiB, a signature at 16 KiB and a key statement at 64 KiB.
+2. With a valid statement listing 0.4.3's archive and its size, the stand-in GitHub release sends the archive with
+   bytes after it, then without end: each download stops as it passes the listed size, and the part kept is removed.
+3. In the fresh container, install.sh meets the same endless archive: it stops past the listed size and refuses.
+
+**Holds**
+
+- No download wrote more than its cap or its listed size, and nothing was unpacked or run.
+- Against an honest stand-in, the next check and update go on as usual.
+
+**Also:** An archive shorter than its listed size fails its SHA-256 check and is removed.
+
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
+GitHub release.
+
+*In* `user_upd_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 

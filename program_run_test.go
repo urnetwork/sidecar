@@ -230,8 +230,10 @@ func TestProgramRunFromManifestNotHistory(t *testing.T) {
 		t.Fatalf("the new run called the model with %+v", request)
 	}
 	system, prompt := request.Messages[0].Text(), request.Messages[len(request.Messages)-1].Text()
-	if !strings.Contains(system, program.Agents[0].Spec.Instructions) || strings.Contains(system, "Old instructions.") {
-		t.Fatalf("the system message: %q", system)
+	// the manifest's instructions open the agent's first message, after the shared head (entry 25 §50.4, D-CACHE-5)
+	if strings.Contains(system, program.Agents[0].Spec.Instructions) || strings.Contains(system, "Old instructions.") ||
+		request.Messages[1].Role != InferRoleUser || request.Messages[1].Text() != program.Agents[0].Spec.Instructions {
+		t.Fatalf("the system message: %q, then %q", system, request.Messages[1].Text())
 	}
 	if !strings.Contains(prompt, "goal (text): Sales in the north region") || !strings.Contains(prompt, "week (date): 2026-12-14") {
 		t.Fatalf("the first prompt: %q", prompt)
