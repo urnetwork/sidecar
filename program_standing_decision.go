@@ -31,10 +31,22 @@ type programStandingDecision struct {
 // an unrelated operation into a covered one or extend its own scope.
 func programStandingActionCovered(scope *ProgramStandingApproval, tool string, action *protocol.CanonicalAction, tainted bool) bool {
 	if tainted || scope == nil || action == nil || action.GetScope() || len(action.GetTaintReasons()) != 0 ||
-		!scope.CoversTool(tool) || action.GetAuto().GetBasis() == approvalComputeAutoBasisTaint || len(action.GetAuto().GetRules()) != 0 {
+		!scope.CoversTool(tool) || action.GetAuto().GetBasis() == approvalComputeAutoBasisTaint {
 		return false
 	}
-	switch SidecarActionKind(action.GetKind()) {
+	kind := SidecarActionKind(action.GetKind())
+	rules := action.GetAuto().GetRules()
+	// An invitation on this approved calendar is covered by §29.10.
+	// Any other reason for a review stays with the person, even if the
+	// invitation would otherwise match.
+	if kind == SidecarActionCalendarWrite {
+		if action.GetAuto().GetBasis() != approvalComputeAutoBasisAlways || len(rules) != 1 || rules[0] != uint32(SafetyRuleReachesPeople) {
+			return false
+		}
+	} else if len(rules) != 0 {
+		return false
+	}
+	switch kind {
 	case SidecarActionMail:
 		if tool != "mail_send" || len(action.GetRecipients()) == 0 {
 			return false
@@ -56,7 +68,11 @@ func programStandingActionCovered(scope *ProgramStandingApproval, tool string, a
 			!scope.CoversCalendar(recordIdOf(action.GetCalendarLink()), [sha256.Size]byte(action.GetCalendarTarget())) {
 			return false
 		}
+		reachesPeople := false
 		for _, event := range events {
+			if len(event.GetAttendees()) != 0 || len(event.GetBefore().GetAttendees()) != 0 || len(event.GetMails()) != 0 {
+				reachesPeople = true
+			}
 			switch event.GetOperation() {
 			case approvalComputeEventOperationAdd:
 				if tool != CalendarToolAdd {
@@ -74,7 +90,7 @@ func programStandingActionCovered(scope *ProgramStandingApproval, tool string, a
 				return false
 			}
 		}
-		return true
+		return reachesPeople
 	}
 	return false
 }

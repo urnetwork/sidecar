@@ -60,7 +60,12 @@ func TestChannel5EffectiveScope(t *testing.T) {
 	fetch.TaintReasons = nil
 	fetch.Scope = true
 	check(WebFetchToolName, fetch, false)
+	check(CalendarToolAdd, calendar, false)
+	calendar.Auto = &protocol.AutoFields{Basis: approvalComputeAutoBasisAlways, Rules: []uint32{uint32(SafetyRuleReachesPeople)}}
 	check(CalendarToolAdd, calendar, true)
+	calendar.CalendarEvents[0].Attendees = nil
+	check(CalendarToolAdd, calendar, false)
+	calendar.CalendarEvents[0].Attendees = []string{"a@example.test"}
 	check(CalendarToolDelete, calendar, false)
 	calendar.CalendarEvents = append(calendar.CalendarEvents, &protocol.CalendarEventAction{Operation: approvalComputeEventOperationRemove})
 	check(CalendarToolAdd, calendar, false)
