@@ -199,31 +199,7 @@ func ComputeEnclaveReserveMonth(env operator.Env, ctx context.Context, settings 
 			answer.NeedNanoUsd = open.AmountNanoUsd
 			return nil
 		}
-		available, err := computeEnclaveReserveAvailableInTx(env, ctx, tx, settings, request.NetworkId)
-		if err != nil {
-			return err
-		}
-		answer.AvailableNanoUsd = available
-		if available < amount {
-			answer.Unfunded = true
-			return nil
-		}
-		enclaveId := request.EnclaveId
-		reserve := &model.ComputeReserve{
-			ReserveId: sidecar.NewId(), Kind: model.ComputeReserveKindEnclaveMonth, EnclaveId: &enclaveId,
-			PeriodStart: start, NetworkId: request.NetworkId, PeriodEnd: &end, AmountNanoUsd: amount,
-			Source: request.Source, Renew: request.Renew,
-		}
-		if err := model.ComputeEnclaveReserveInsertInTx(env, ctx, tx, reserve); err != nil {
-			return err
-		}
-		// settled does not move: the version alone, so the projection takes the month out of what it admits on
-		if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, request.NetworkId, 0, nil, now); err != nil {
-			return err
-		}
-		answer.Reserve = reserve
-		answer.Made = true
-		return nil
+		return computeEnclaveReserveFundInTx(env, ctx, tx, settings, request, start, end, now, answer)
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
@@ -233,6 +209,44 @@ func ComputeEnclaveReserveMonth(env operator.Env, ctx context.Context, settings 
 		computeStateReview(env, ctx, settings, request.NetworkId)
 	}
 	return answer, nil
+}
+
+// Fund one priced period while holding the network fence after checking or ending the previous open month.
+// A failed renewal must roll back the end as well so the next pass can find and retry it.
+func computeEnclaveReserveFundInTx(
+	env operator.Env,
+	ctx context.Context,
+	tx operator.DbTx,
+	settings *model.ComputeLedgerSettings,
+	request *ComputeEnclaveReserveRequest,
+	start, end, now time.Time,
+	answer *ComputeEnclaveReserveAnswer,
+) error {
+	available, err := computeEnclaveReserveAvailableInTx(env, ctx, tx, settings, request.NetworkId)
+	if err != nil {
+		return err
+	}
+	answer.AvailableNanoUsd = available
+	if available < answer.NeedNanoUsd {
+		answer.Unfunded = true
+		return nil
+	}
+	enclaveId := request.EnclaveId
+	reserve := &model.ComputeReserve{
+		ReserveId: sidecar.NewId(), Kind: model.ComputeReserveKindEnclaveMonth, EnclaveId: &enclaveId,
+		PeriodStart: start, NetworkId: request.NetworkId, PeriodEnd: &end, AmountNanoUsd: answer.NeedNanoUsd,
+		Source: request.Source, Renew: request.Renew,
+	}
+	if err := model.ComputeEnclaveReserveInsertInTx(env, ctx, tx, reserve); err != nil {
+		return err
+	}
+	// settled does not move: the version alone, so the projection takes the month out of what it admits on
+	if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, request.NetworkId, 0, nil, now); err != nil {
+		return err
+	}
+	answer.Reserve = reserve
+	answer.Made = true
+	return nil
 }
 
 // What ending a month came to.
@@ -523,19 +537,16 @@ func computeEnclaveReserveStands(facts *model.ComputeEnclaveReserveFacts) bool {
 	return facts.State < 7
 }
 
-// reserve's renewal at now: ended at its period's end in one transaction under the network's fence, and where it
-// renews and its enclave stands, the next month asked from the balance at the enclave's current price.
+// End the due reserve and fund its successor in the same fenced transaction. Only publish the final balance,
+// so a competing hold cannot spend a transient refund and a stopped enclave cannot be renewed by a stale run.
 func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, reserve *model.ComputeReserve, now time.Time) (*computeEnclaveReserveRenewStep, error) {
 	db, err := env.Db()
 	if err != nil {
 		return nil, err
 	}
 	step := &computeEnclaveReserveRenewStep{}
-	var facts *model.ComputeEnclaveReserveFacts
-	renew := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		*step = computeEnclaveReserveRenewStep{}
-		facts = nil
 		if err := model.ComputeFenceInTx(env, ctx, tx, reserve.NetworkId); err != nil {
 			return err
 		}
@@ -549,42 +560,39 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 		}
 		step.ended = true
 		step.returnedNanoUsd = returned
-		renew = open.Renew
-		if renew {
-			facts, err = model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, open.NetworkId, *open.EnclaveId)
-			if err != nil {
-				return err
-			}
+		if !open.Renew {
+			return nil
 		}
+		facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, open.NetworkId, *open.EnclaveId)
+		if err != nil || !computeEnclaveReserveStands(facts) {
+			return err
+		}
+		// Account for intervals since the boundary unless this pass is a full month late.
+		at := *open.PeriodEnd
+		if !at.After(now.Add(-settings.MonthReserveTime)) {
+			at = now
+		}
+		start, end := computeEnclaveReservePeriod(settings, at, nil)
+		amount, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, start, end)
+		if err != nil {
+			return err
+		}
+		answer := &ComputeEnclaveReserveAnswer{NeedNanoUsd: amount}
+		request := &ComputeEnclaveReserveRequest{
+			NetworkId: open.NetworkId, EnclaveId: *open.EnclaveId, PricePerHourNanoUsd: facts.PricePerHourNanoUsd,
+			Source: model.ComputeReserveSourceBalanceRenewal, Renew: true,
+		}
+		if err := computeEnclaveReserveFundInTx(env, ctx, tx, settings, request, start, end, now, answer); err != nil {
+			return err
+		}
+		step.renewed, step.unfunded = answer.Made, answer.Unfunded
 		return nil
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
 	}
-	if !step.ended {
-		return step, nil
-	}
-	computeProjectionRefresh(env, ctx, settings, reserve.NetworkId, now, false)
-	if !renew || !computeEnclaveReserveStands(facts) {
-		computeStateReview(env, ctx, settings, reserve.NetworkId)
-		return step, nil
-	}
-	// the next month runs on from where this one ended, so the intervals between draw it, unless the job ran a
-	// month late
-	at := time.Time{}
-	if reserve.PeriodEnd != nil && !reserve.PeriodEnd.After(now) && reserve.PeriodEnd.After(now.Add(-settings.MonthReserveTime)) {
-		at = *reserve.PeriodEnd
-	}
-	answer, err := ComputeEnclaveReserveMonth(env, ctx, settings, &ComputeEnclaveReserveRequest{
-		NetworkId: reserve.NetworkId, EnclaveId: *reserve.EnclaveId, PricePerHourNanoUsd: facts.PricePerHourNanoUsd,
-		Source: model.ComputeReserveSourceBalanceRenewal, Renew: true, At: at,
-	})
-	if err != nil {
-		return step, err
-	}
-	step.renewed = answer.Made
-	step.unfunded = answer.Unfunded
-	if !answer.Made {
+	if step.ended {
+		computeProjectionRefresh(env, ctx, settings, reserve.NetworkId, now, step.renewed)
 		computeStateReview(env, ctx, settings, reserve.NetworkId)
 	}
 	return step, nil
@@ -605,6 +613,10 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		owed = false
 		if err := model.ComputeFenceInTx(env, ctx, tx, reserve.NetworkId); err != nil {
+			return err
+		}
+		open, err := model.ComputeEnclaveReserveOpenInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId, true)
+		if err != nil || open == nil || open.ReserveId != reserve.ReserveId || !open.Renew {
 			return err
 		}
 		facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId)
