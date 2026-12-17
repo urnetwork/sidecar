@@ -27,7 +27,7 @@ func TestHarnessUrEvsUsesAdmittedRemote(t *testing.T) {
 		}
 		return agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
 	}
-	for _, line := range []string{"evs write ur://other/notes/today.md", "evs write ur://acme/notes/../today.md", "evs write ur://acme/notes/a --repo other"} {
+	for _, line := range []string{"evs write ur://other/notes/today.md", "evs write ur://acme/notes/../today.md", "evs write ur://acme/notes/./today.md", "evs write ur://acme/notes/today//file", "evs write ur://acme/notes/a --repo other"} {
 		if _, err := resolve(line); err == nil {
 			t.Fatalf("resolved %q", line)
 		}
