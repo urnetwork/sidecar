@@ -38,10 +38,17 @@ python3 -I handoff/fm1/test_answers.py
 python3 -I handoff/fm1/test_decisions.py
 python3 -I handoff/fm1/check_decisions.py ../.stack/decisions/LEDGER.json
 node --test handoff/fm1/test_workflow.mjs
+/bin/bash handoff/fm1/test_keeper.sh
 ```
 
 The decision check reads the live ledger and matches each post-handoff recommendation to one design entry. Use the existing QD bullet format in the relevant design document. Check the substance against the recorded recommendation and tested behavior.
 
 Tests use isolated boards, a local Git fixture and deterministic Workflow responses. Live builds and the five tip shards remain separate acceptance checks.
 
-To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, landq-batch-claim, wait-any and workflows/ under FM1. Keep the four commands executable. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
+To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, land-enqueue, landq-batch-claim, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
+
+## Long compiler waits
+
+A waiting compiler can name a work directory without holding an open file there. The disk keeper's `in_use` predicate is preserved in [keeper-in-use.sh](keeper-in-use.sh). Check that the installed predicate matches and is used for the Go work directories and TLC state. The test exercises synthetic process lists, including an early match on a long list, a failed inspection and an idle directory. It never invokes the cleanup loop. Keep the machine's existing thresholds, guards and directory boundaries.
+
+For a quick local diagnostic from a sidecar worktree, the current machine has `ROOT/.stack/scratch/finalize2-decisions/preflight/check` and its Go source and tests. Add `--hooks` for the tagged profile. It reads the native package list and dependency exports through lowgo and checks functions and internal test files with Go's type checker. External tests, linking, vet and runtime behavior still need their respective checks. It provides no acceptance evidence.
