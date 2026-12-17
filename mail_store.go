@@ -42,12 +42,14 @@
 //	         reads absent. Every other read asks not to wait (EvsReadArgs.NoWait): what the cache cannot answer while the
 //	         holder is away answers EVS_HOLDER_OFFLINE at once
 //	list     a listing away from the holder is evs's from the cache (evs_list_offline.go; QD-1886): the listing this
-//	         device verified at the newest head, with its own waiting changes over it, so the sent copy's writers
-//	         (MailIndexWriter, MailFlagWriter) find the month's newest segments and write them through the queue; a
-//	         segment another device wrote meanwhile meets PATH_CONFLICT at delivery and the writer reads again
+//	         device verified at the newest head, with its own waiting changes over it, for every reader but the two
+//	         the holder row names. A write held to what it showed meets PATH_CONFLICT at delivery
 //	holder   readAtHolder, writeAtHolder and listAtHolder (mailStoreAtHolder) read, write and list at the holder alone,
 //	         never the cache or the queue: what or/'s hand-off commits through (mail_smtp_mailbox.go's
-//	         WriteOutcomesAtHolder), and what o/ and or/ list, so no prover host judges an entry from the cache
+//	         WriteOutcomesAtHolder), and what o/ and or/ list, so no prover host judges an entry from the cache; and
+//	         what the sent copy's writers list through (mailStoreListedAtHolder), so no copy is planned from the cache's
+//	         listing and a send away from the holder fails closed at the copy (question
+//	         storage-mail-outbox-away-list-sent-copy-conflict)
 //	queued   queuedPaths names the paths a waiting change of this repo and ref writes: what o/ lists while the holder
 //	         is away (SmtpHolderMailbox.ListQueuedOutbox)
 //
