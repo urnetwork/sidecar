@@ -251,19 +251,27 @@ func TestInstallReleaseSkillsPerHarness(t *testing.T) {
 	}
 }
 
+// The release's settings with the core and Git alone selected, the set these tests retire Git from; the release's own
+// set carries every built area (QD-1869), which retiring Git would leave in place.
+func testCoreAndGitSettings() *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Skill.Installed = []string{sidecar.SkillName, sidecar.SkillGitName}
+	return settings
+}
+
 // A complete Core and Git user install under disposable home and state directories.
 func testReleaseInstall(t *testing.T) (*HarnessInstallArgs, string, *HarnessInstallPlan) {
 	t.Helper()
 	home := testHarnessHome(t, codexHookHarness)
 	args := testHarnessArgs(codexHookHarness, home, t.TempDir())
-	args.SetSkills(sidecar.DefaultSidecarSettings())
+	args.SetSkills(testCoreAndGitSettings())
 	return args, filepath.Join(home, ".agents", "skills", sidecar.SkillGitName, "SKILL.md"), testInstallHarness(t, args)
 }
 
 // A tier change withholding Git, with no file changes yet.
 func testReleaseWithoutGit(t *testing.T, args *HarnessInstallArgs) *HarnessInstallPlan {
 	t.Helper()
-	settings := sidecar.DefaultSidecarSettings()
+	settings := testCoreAndGitSettings()
 	settings.Skill.Tiers[sidecar.SkillGitName] = []string{"team"}
 	settings.Skill.NetworkTiers = []string{"free"}
 	args.SetSkills(settings)
@@ -766,7 +774,7 @@ func testInstalledProjectSkill(t *testing.T) (*HarnessInstallArgs, string, *Harn
 	t.Helper()
 	args := testHarnessArgs(codexHookHarness, testHarnessHome(t, codexHookHarness), t.TempDir())
 	args.ProjectDirectory = t.TempDir()
-	args.SetSkills(sidecar.DefaultSidecarSettings())
+	args.SetSkills(testCoreAndGitSettings())
 	return args, filepath.Join(args.ProjectDirectory, ".agents", "skills", sidecar.SkillGitName, "SKILL.md"), testInstallHarness(t, args)
 }
 
@@ -902,7 +910,7 @@ func TestProjectSkillKeepsPublishedStage(t *testing.T) {
 func TestInstallMirroredSkillsKeepOneRecordEntry(t *testing.T) {
 	home, state := t.TempDir(), t.TempDir()
 	args := testAgyArgs(home, state)
-	args.SetSkills(sidecar.DefaultSidecarSettings())
+	args.SetSkills(testCoreAndGitSettings())
 	first := testInstallHarness(t, args)
 	for _, name := range args.Skills {
 		for _, path := range testAgySkills(home, name) {
@@ -925,7 +933,7 @@ func TestInstallMirroredSkillsKeepOneRecordEntry(t *testing.T) {
 	if changed, err := again.Changed(); err != nil || changed {
 		t.Fatalf("second install changes files: %t %v", changed, err)
 	}
-	settings := sidecar.DefaultSidecarSettings()
+	settings := testCoreAndGitSettings()
 	settings.Skill.Tiers[sidecar.SkillGitName] = []string{"team"}
 	settings.Skill.NetworkTiers = []string{"free"}
 	args.SetSkills(settings)
