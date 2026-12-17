@@ -236,6 +236,24 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "at most 24 h open; charge rows 90 days; prepaid USDC request rows 90 days after settlement or release; daily rollups",
 	},
 	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "compute_usdc_request (MG-C2); Redis {cmp_<network_id>}",
+		list:     "compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>}",
+	},
+	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "never a direct call's nonce or hash; per call against a prepaid USDC account:",
+		list:     "never a direct call's nonce or hash; for a TEE prepare, the provider-instance-nonce, public key and admission digests and grant times, then a network-request digest, recovery id, operation key, admitted terms, dispatch state, decision and finish time, never a raw key, prompt or answer; per call against a prepaid USDC account:",
+	},
+	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "prepaid USDC request rows 90 days after settlement or release; daily rollups",
+		list:     "prepaid USDC request rows 90 days after settlement or release; unused TEE grants one day past expiry, pending operations through reconciliation, finished receipts 90 days; daily rollups",
+	},
+	{
 		// compute-7 stores the prepaid USDC account under its existing 7-year retention.
 		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
 		block:    "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",

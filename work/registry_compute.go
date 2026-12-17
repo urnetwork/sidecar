@@ -299,6 +299,8 @@ var ErrComputeJobDepsNotInstalled = errors.New("work: this process installed not
 
 // What a process gives the compute jobs that sidecar/work cannot reach itself.
 type ComputeJobDeps struct {
+	// The deployment's authenticated TEE reconciliation, absent until K-112.
+	TeeRecoverRun func(context.Context) error
 	// The settings the runs read; nil for the defaults.
 	Settings *ComputeJobSettings
 	// The api's model mirror's objects, server's ComputeModelBlobStore over its blob store; nil where the process holds

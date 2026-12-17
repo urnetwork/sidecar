@@ -24,6 +24,8 @@ type ComputeTeeBrokerClientTestArgs struct {
 	CatalogVersion uint64
 	// Nil reads DefaultInferSettings.
 	Settings *InferSettings
+	// The same clock as the fixture's policy and certificate verifier. Nil reads real time.
+	Clock Clock
 }
 
 // The device's client of the broker's TEE routes, for a test.
@@ -75,6 +77,7 @@ func NewComputeTeeBrokerClientForTest(args *ComputeTeeBrokerClientTestArgs) (*Co
 		Credentials: &computeTeeTestCredentials{accessToken: args.Token},
 		Settings:    settings,
 		HttpClient:  args.HttpClient,
+		Clock:       args.Clock,
 	})
 	if err != nil {
 		return nil, err
@@ -82,6 +85,7 @@ func NewComputeTeeBrokerClientForTest(args *ComputeTeeBrokerClientTestArgs) (*Co
 	catalog := &computeTeeTestCatalog{version: args.CatalogVersion}
 	broker, err := newInferComputeTeeBroker(&inferComputeTeeBrokerArgs{
 		Settings: settings,
+		Clock:    args.Clock,
 		Client:   func() (*ComputeServiceClient, error) { return client, nil },
 		Catalog:  func() (inferTeeCatalogVersions, error) { return catalog, nil },
 	})

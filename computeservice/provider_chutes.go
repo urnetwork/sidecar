@@ -12,9 +12,8 @@
 //	Evidence      GET https://<evidence.host><evidence.path, {model} the chute>?nonce=<hex>, sent without URnetwork's
 //	              key as a device sends it (attest_chutes.go), and the one entry of the answer's evidence[] naming the
 //	              instance asked, relayed byte for byte under chutes-e2e-v1. The broker verifies none of it (§5.6)
-//	Usage         refused: Chutes documents no usage lookup by invocation (§10.7's table names only its exports and
-//	              the fall of its balance), and an unknown answer would release a hold the call may have run under
-//	              (N2). The broker's settlement reads its billing authority (computeTeeAuthority), which none installs
+//	Usage         through the deployment's authenticated read by invocation. Absent that K-112 read the provider
+//	              refuses. Settlement separately authenticates the pre-dispatch binding and exact billed units.
 //	Catalog       refused: no read of Chutes' models and gamma prices is built for the adapter, so a deployment that
 //	              enabled Chutes would list none of its models (the hourly read keeps its last for it)
 //	Payment       none, and Balance not offered: Chutes paid in gamma (CO-97) is chutes-gamma-first's (AU-30)
@@ -96,7 +95,11 @@ func (self *ComputeChutesProviderSettings) Validate() error {
 // Registers Chutes' adapter, which refuses to build on the defaults (the file header).
 func init() {
 	registerComputeProvider(ComputeProviderIdChutes, func(args *ComputeProviderArgs) (ComputeProvider, error) {
-		provider, err := newChutesProvider(args, DefaultComputeChutesProviderSettings())
+		settings := DefaultComputeChutesProviderSettings()
+		if args != nil && args.Settings != nil && args.Settings.Chutes != nil {
+			settings = args.Settings.Chutes
+		}
+		provider, err := newChutesProvider(args, settings)
 		if err != nil {
 			return nil, err
 		}
@@ -324,9 +327,18 @@ func (self *chutesProvider) Evidence(ctx context.Context, modelId string, instan
 	return &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(found)}, nil
 }
 
-// See ComputeProvider: refused (the file header's Usage row), never answered unknown.
+// Query the deployment's authenticated lookup. A missing binding or a mismatched reply
+// never answers unknown, which could cause a premature release.
 func (self *chutesProvider) Usage(ctx context.Context, requestId string) (*ComputeUsage, error) {
-	return nil, fmt.Errorf("%w: Chutes documents no usage lookup by invocation; the broker's billing authority settles", errComputeChutesProvider)
+	if self.args.TeeAuthority == nil || !computePrepareTokenValid(requestId, self.settings.Tee.InvocationIdMaxByteCount) {
+		return nil, fmt.Errorf("%w: no authenticated invocation lookup", errComputeChutesProvider)
+	}
+	usage, err := self.args.TeeAuthority.Usage(ctx, requestId)
+	if err != nil || usage == nil || usage.RequestId != requestId || usage.State != ComputeUsageFinished || usage.ModelId == "" {
+		return nil, fmt.Errorf("%w: usage unconfirmed", errComputeChutesProvider)
+	}
+	answer := *usage
+	return &answer, nil
 }
 
 // See ComputeProvider: refused (the file header's Catalog row).

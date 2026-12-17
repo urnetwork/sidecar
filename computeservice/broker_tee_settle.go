@@ -281,7 +281,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 // additional cross-check, never the recovery authority. Reconciliation may have no reply id.
 // The ledger compares the entire operation to its committed admission before recording a decision.
 func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation, replyId string) (*computeTeeCharge, error) {
-	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
+	if !self.canSettle() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
 		return nil, errComputeTeePending
 	}
 	if !computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) {
