@@ -441,6 +441,36 @@ func TestHeadCheckExchangeWitnessesBothWays(t *testing.T) {
 	}
 }
 
+// AwaitHeadCheckResponders joins the responder's half with HeadCheck still attached: once it returns, the
+// responder's witness is in at the exchange's time, so a clock move after it moves no witnessed_at, and the
+// next exchange runs and is joined the same way. With no HeadCheck attached it returns at once.
+func TestHeadCheckAwaitRespondersJoinsTheResponderAttached(t *testing.T) {
+	world := newTestHeadCheckWorldOf(t, 10)
+	a := world.add(testMainChain, 10, nil)
+	b := world.add(testMainChain, 10, nil)
+	for exchange := 1; exchange <= 2; exchange += 1 {
+		exchangedAt := b.clock.Now()
+		witnessed, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId))
+		if err != nil || !witnessed {
+			t.Fatalf("exchange %d witnessed %t: %v", exchange, witnessed, err)
+		}
+		if err := b.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
+			t.Fatalf("exchange %d: %v", exchange, err)
+		}
+		if count := b.subprotocol.headCheck.Load().responderCount.Value(); count != 0 {
+			t.Fatalf("exchange %d: %d responders still running once joined", exchange, count)
+		}
+		b.clock.Advance(time.Minute)
+		if !b.stop.WitnessedAt().Equal(exchangedAt) {
+			t.Errorf("exchange %d: the responder's witnessed_at %s, not the exchange's %s", exchange, b.stop.WitnessedAt(), exchangedAt)
+		}
+	}
+	b.detach()
+	if err := b.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
+		t.Errorf("with no HeadCheck attached: %v", err)
+	}
+}
+
 // A ref fork past one message's 16 shows within ceil(refs/16) exchanges: 40 shared refs, the 37th forked
 // at the same version, show at the third, and no message carries more than 16.
 func TestHeadCheckRotationShowsARefForkWithinCeilExchanges(t *testing.T) {
