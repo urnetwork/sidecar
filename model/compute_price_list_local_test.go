@@ -40,7 +40,7 @@ func TestComputePriceListIncludesTheCatalogAndPackageLimits(t *testing.T) {
 // Source builds have an empty manifest. At release every listed context
 // must match a package that the native engine actually loads.
 func TestComputePriceListMatchesPinnedLocalPackages(t *testing.T) {
-	manifest, err := sidecar.InferReleaseManifest(nil)
+	manifest, err := sidecar.InferReleaseManifest(sidecar.DefaultInferSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
