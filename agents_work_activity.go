@@ -569,6 +569,8 @@ func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferReque
 // selection its context was built from, and carries its dispatch observation on the native path; another router
 // takes it as Infer does, its agents running guided (harness_mode_dispatch.go).
 func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, activity string, receive func(*InferEvent), observed *inferDispatchedCall) error {
+	// the live check: no value the person chose to redact, and none of ur's formats, reaches the model (harness_scrub.go)
+	request = self.liveCheckRequest(request, expected)
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
@@ -596,6 +598,7 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 	if !ok || router == nil {
 		return newInferError(InferErrorModelRefused, "the Harness router cannot bind the selected model")
 	}
+	request = self.liveCheckRequest(request, expected)
 	events, err := router.infer(ctx, request, expected)
 	if err != nil {
 		return err
@@ -607,6 +610,7 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 // Measures and forwards an accepted inference stream.
 func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity string, receive func(*InferEvent)) {
 	var operation *agentWorkOperation
+	stream := self.newScrubStream(receive)
 	for event := range events {
 		switch event.Kind {
 		case InferEventStart:
@@ -618,8 +622,9 @@ func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity
 				operation.finish()
 			}
 		}
-		receive(event)
+		stream.accept(event)
 	}
+	stream.flush()
 	if operation != nil {
 		operation.finish()
 	}

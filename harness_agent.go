@@ -281,6 +281,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
 	}
+	if list := self.liveCheck.activeList(); list != nil && list.settings.Environment != nil {
+		if err := list.NoteVariables(list.settings.Environment()); err != nil {
+			return nil, err
+		}
+	}
 	// Own the initial tool ceiling before startup callbacks.
 	toolCeiling := slices.Clone(spec.Tools)
 	// the enclave profile runs only in an enclave's Harness, outside the agents' container (harness_container.go)
@@ -973,6 +978,9 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	if self.run != nil {
+		self.run.ScrubFills().Clear()
+	}
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
