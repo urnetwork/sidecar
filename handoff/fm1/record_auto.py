@@ -20,7 +20,7 @@ def record(stem):
     if [match[1] for match in headings] != ["Options", "Recommendation"]:
         sys.exit(f"{stem}: missing or ambiguous headings")
     start, end = headings
-    options = text[start.end():end.start()]
+    options = text[start.end():end.start()].strip()
     rationale = text[end.end():]
     recommendation = re.match(r"\s*(?:Option[ \t]+)?(\d+|[A-Z])\b", rationale)
     if not recommendation:
@@ -30,6 +30,17 @@ def record(stem):
     if re.match(r"[ \t]*(?:or\b|and\b|/|,)[ \t]*(?:[Oo]ption[ \t]+)?(?:\d+|[A-Z])\b", remainder):
         sys.exit(f"{stem}: ambiguous recommendation")
     labels = list(re.finditer(r"^(\d+|[A-Z])[.)][ \t]*", options, re.M))
+    if "\n" not in options:
+        inline = list(re.finditer(r"(?<!\S)([0-9]+)[.)](?=[ \t]|$)", options))
+        if len(inline) > 1:
+            # Require consecutive labels at sentence boundaries. A decimal in a
+            # product name or section number must remain within its own option.
+            for index, label in enumerate(inline):
+                prefix = options[:label.start()].rstrip()
+                if label[1] != str(index + 1) or (not index and prefix) or (
+                        index and not prefix.endswith((".", "?", "!"))):
+                    sys.exit(f"{stem}: ambiguous inline options")
+            labels = inline
     choices = {}
     for i, match in enumerate(labels):
         stop = labels[i + 1].start() if i + 1 < len(labels) else len(options)

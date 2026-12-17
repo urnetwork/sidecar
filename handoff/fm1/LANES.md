@@ -20,7 +20,7 @@ Record commands, selectors, profiles, actual exit codes and log paths. Confirm e
 
       "$T/heavy-slot" "$T/lowgo" test -count=1 -tags sidecar_check -run 'TestBarrierInventory|TestHygiene|TestSupportLogEventsAreDeclared' -skip '^TestHygieneGovulncheck$' .
 
-- Run "$T/heavy-slot" "$T/landcheck" <track> for go.mod, go.sum, check/ or changes without a meaningful quick check. Use heavy-slot for rules, full root suites, gomobile, AAR and Gradle. Keep root profiles sequential within an item. The compile gate admits 3 big and 6 small compiles. A queued compile may wait.
+- Run "$T/heavy-slot" "$T/landcheck" <track> for go.mod, go.sum, check/ or changes without a meaningful quick check. Use heavy-slot for rules, full root suites, gomobile, AAR and Gradle. Ordinary lowgo builds, package vet and focused tests outside those suites use the compile gate directly. Keep root profiles sequential within an item. The compile gate admits 3 big and 6 small compiles. A queued compile may wait.
 - Use $S/scratch/go-toolchain-1-27-5/durable-test.sh for durable-volume tests. For sdk/build export GOMODCACHE=/Volumes/Extend/urnetwork-sidecar/work/gomodcache. For connect/api/bringyour.yml use PYTHONPATH=/Volumes/Extend/urnetwork-sidecar/pydeps/pyyaml-6.0.4/lib with python3 api/test_spec.py and check-routes.sh. For other repos run their named offline checks. Preserve real-device and external evidence holds in FINALIZE2 §11.2.
 
 ## Delivery and verification

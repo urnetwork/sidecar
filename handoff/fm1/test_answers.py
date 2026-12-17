@@ -63,6 +63,17 @@ class AnswersTest(unittest.TestCase):
         self.assertNotIn("Drop", event["decision"])
         self.assertTrue(question.read_text().endswith(text.partition("\n")[2]))
 
+    def test_inline_options_preserve_the_approved_effect(self):
+        """A single-line list retains the exact middle choice and original question."""
+        question = self.questions / "inline.md"
+        body = ("Track: retry\n**Options.** 1. Ask again. 2. Keep the entry 2.1 target. "
+                "Try once. 3. Clear every entry.\n**Recommendation.** Option 2. Respect the selection.\n")
+        question.write_text("# Which request?\n" + body)
+        subprocess.run([sys.executable, "-I", self.lanes / "record_auto.py", "inline"], check=True)
+        event = json.loads((self.lanes / "lq/inline.json").read_text())
+        self.assertEqual(event["decision"], "Option 2. Keep the entry 2.1 target. Try once. Respect the selection.")
+        self.assertTrue(question.read_text().endswith(body))
+
     def test_lettered_choices(self):
         """Lettered recommendations keep their original label and exact scope."""
         question = self.questions / "letters.md"
@@ -80,6 +91,10 @@ class AnswersTest(unittest.TestCase):
         for options, recommendation in [
             ("1. One\n1. Two", "1"),
             ("1. One", "2"),
+            ("1. One. 3. Three.", "1"),
+            ("1. One. 1. Two.", "1"),
+            ("1. One. 2.   ", "1"),
+            ("1. Unfinished 2. Two.", "1"),
             ("1.   \n2. Two", "1"),
             ("1. One\n2. Two", "1 or 2"),
             ("1. One", "1. Yes.\n**Recommendation.** Option 2."),
