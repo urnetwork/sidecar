@@ -1,0 +1,18 @@
+{
+  "track": "sig-p384-dns",
+  "repos": "sidecar server",
+  "after": "sig-measure (step 8 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/dnsservice/keyset.go",
+    "sidecar/dnsservice/ceremony.go",
+    "sidecar/dnsservice/key_window.go",
+    "sidecar/dnsservice/sign.go",
+    "sidecar/dnsservice/signer_wire.go",
+    "sidecar/dnsservice/zsk_local.go",
+    "server/cli/dns",
+    "server/cli/dnssigner"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. DNSSEC uses ECDSA P-384 (algorithm 14) (§12.6, D-DNS-5). The zone's key sets, the ceremony's files, the signer's wire and the probe's check take algorithm 14 alone; the KSK ceremony file format keeps its fields. Tests: conformance against bind and knot-resolver with a P-384 zone (local containers, as the runner does)."
+}
