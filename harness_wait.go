@@ -236,22 +236,28 @@ func (self *harnessWaitMeter) open(record *HarnessWaitRecord, runCount int) {
 		run = &harnessRunWaitMeter{byCause: map[HarnessWaitCause]time.Duration{}, open: map[uint64]*HarnessWaitRecord{}}
 		self.runs[record.RunId] = run
 		self.order = append(self.order, record.RunId)
-		for i := 0; max(runCount, 1) < len(self.order) && i < len(self.order); {
-			runId := self.order[i]
-			if 0 < len(self.runs[runId].open) || runId == record.RunId {
-				i += 1
-				continue
-			}
-			delete(self.runs, runId)
-			self.order = slices.Delete(self.order, i, i+1)
-		}
 	}
 	copied := *record
 	run.open[record.Id] = &copied
+	self.trim(runCount)
+}
+
+// Drop only runs with no open waits. If more than runCount runs are
+// concurrently waiting, the next completion can make a run eligible.
+func (self *harnessWaitMeter) trim(runCount int) {
+	for i := 0; max(runCount, 1) < len(self.order) && i < len(self.order); {
+		runId := self.order[i]
+		if len(self.runs[runId].open) > 0 {
+			i++
+			continue
+		}
+		delete(self.runs, runId)
+		self.order = slices.Delete(self.order, i, i+1)
+	}
 }
 
 // Closes record's wait, counting its time to its cause.
-func (self *harnessWaitMeter) close(record *HarnessWaitRecord) {
+func (self *harnessWaitMeter) close(record *HarnessWaitRecord, elapsed time.Duration, runCount int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	run := self.runs[record.RunId]
@@ -259,7 +265,8 @@ func (self *harnessWaitMeter) close(record *HarnessWaitRecord) {
 		return
 	}
 	delete(run.open, record.Id)
-	run.byCause[record.Cause] += time.Duration(record.DurationMs) * time.Millisecond
+	run.byCause[record.Cause] += elapsed
+	self.trim(runCount)
 }
 
 // A copy of runId's waits.
@@ -395,9 +402,10 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	end := *record
 	end.Phase = HarnessWaitPhaseEnd
 	end.Ended = ended
-	end.DurationMs = max(self.clock.Now().Sub(started), 0).Milliseconds()
+	elapsed := max(self.clock.Now().Sub(started), 0)
+	end.DurationMs = elapsed.Milliseconds()
 	if self.waits != nil {
-		self.waits.close(&end)
+		self.waits.close(&end, elapsed, self.settings.WaitRunCount)
 		self.emitWait(checked.AgentId, &end)
 	}
 	if ended == HarnessWaitDeadline {

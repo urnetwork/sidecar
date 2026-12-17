@@ -569,3 +569,26 @@ func TestHarnessParallelQuestionReopen(t *testing.T) {
 		t.Fatal("the answering prompt did not settle exactly once")
 	}
 }
+
+// Concurrent runs can temporarily exceed the retention limit. The first one
+// to finish then releases its place, and short waits still count toward time.
+func TestHarnessWaitMeterKeepsActiveRuns(t *testing.T) {
+	meter := newHarnessWaitMeter()
+	a := &HarnessWaitRecord{RunId: NewId(), Cause: HarnessWaitJob}
+	b := &HarnessWaitRecord{RunId: NewId(), Cause: HarnessWaitAgent}
+	meter.open(a, 1)
+	meter.open(b, 1)
+	if len(meter.of(a.RunId).Open) != 1 || len(meter.of(b.RunId).Open) != 1 {
+		t.Fatal("an active wait was evicted")
+	}
+	meter.close(a, time.Second, 1)
+	if meter.of(a.RunId).Total() != 0 || len(meter.of(b.RunId).Open) != 1 {
+		t.Fatal("closing the old wait did not release its place")
+	}
+	meter.close(b, 750*time.Microsecond, 1)
+	meter.open(b, 1)
+	meter.close(b, 750*time.Microsecond, 1)
+	if got := meter.of(b.RunId).Total(); got != 1500*time.Microsecond {
+		t.Fatalf("short waits totaled %s", got)
+	}
+}
