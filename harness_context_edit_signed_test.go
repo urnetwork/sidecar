@@ -263,7 +263,7 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*
 		scope := body.GetContext()
 		request := calls[i].Request
 		hash, err := SessionRequestSha256Of(request)
-		if err != nil || !scope.GetExact() || scope.GetRenderer() != SessionRendererHarness2 ||
+		if err != nil || !scope.GetExact() || scope.GetRenderer() != SessionRendererHarness3 ||
 			!bytes.Equal(scope.GetRequestSha256(), hash[:]) || !bytes.Equal(scope.GetSystemNodeId(), system.GetNodeId()) ||
 			!bytes.Equal(scope.GetInputNodeId(), inputs[i].GetNodeId()) || !bytes.Equal(assistants[i].GetParentNodeId(), inputs[i].GetNodeId()) ||
 			len(scope.GetOutputNodeIds()) != 1 || !bytes.Equal(scope.GetOutputNodeIds()[0], assistants[i].GetNodeId()) ||
