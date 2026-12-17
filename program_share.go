@@ -1,4 +1,4 @@
-//go:build !js && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // Sharing a program (PROG-M13-15; DESIGN-COMPUTE §29.11, §29.13; R-PROG-4, R-PROG-6, R-PROG-7, D-PROG-8; QD-1511,
 // QD-1514, QD-1516, QD-1517, QD-1642, QD-1675), the person's acts on their own device, never an agent's (§29.6):

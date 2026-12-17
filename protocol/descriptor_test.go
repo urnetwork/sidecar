@@ -809,6 +809,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 	decidedEnumReservations := map[protoreflect.Name][]int32{
 		// QD-1034: the restored kinds, gone with restored recovery bindings
 		"ProposalKind": {3, 4},
+		// owner decision 821: SIGNED_AGENT_CERT, withdrawn, an AgentCert carrying no signature of its own (§5.5)
+		"SignedType": {0x1A02},
 	}
 	for _, path := range []string{"protocol/bridge/auth.proto", "protocol/bridge/signed.proto", "protocol/config.proto"} {
 		file := testFile(t, path)

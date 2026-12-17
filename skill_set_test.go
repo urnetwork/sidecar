@@ -149,7 +149,9 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			"- Read `sidecar-search` for index and web search, and reading web pages.\n" +
 			"- Read `sidecar-calendar` for listing and changing calendar events.\n" +
 			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
-			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n"
+			"- Read `sidecar-connections` for connected service accounts, features, and approvals.\n" +
+			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n" +
+			"- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
 		}
@@ -158,7 +160,8 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			strings.Contains(withoutAreas, "`sidecar-network`") || strings.Contains(withoutAreas, "`sidecar-sharing`") ||
 			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-mail`") ||
 			strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
-			strings.Contains(withoutAreas, "`sidecar-programs`") || strings.Contains(withoutAreas, "`sidecar-support`") {
+			strings.Contains(withoutAreas, "`sidecar-programs`") || strings.Contains(withoutAreas, "`sidecar-connections`") ||
+			strings.Contains(withoutAreas, "`sidecar-support`") || strings.Contains(withoutAreas, "`sidecar-enclaves`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
 		}
 	}

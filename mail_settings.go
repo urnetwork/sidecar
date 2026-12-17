@@ -44,6 +44,9 @@ type MailSettings struct {
 	Search *MailSearchSettings
 	// The apps' inbox calls (mail_inbox.go): their scans and flag changes; nil takes DefaultMailInboxSettings.
 	Inbox *MailInboxSettings
+	// Remote mail on a Community device paired with the receiver, and the receiver's route (mail_remote.go); nil takes
+	// DefaultMailRemoteSettings.
+	Remote *MailRemoteSettings
 	// Community's one receiver and its readers' re-list (mail_receiver_community.go).
 	Community *MailCommunitySettings
 	// The host this runs on, which says when it receives and whether it may be a mail indexer (mail_host.go): a daemon
@@ -94,6 +97,7 @@ func DefaultMailSettings() *MailSettings {
 		Burner:                      DefaultMailBurnerSettings(),
 		Search:                      DefaultMailSearchSettings(),
 		Inbox:                       DefaultMailInboxSettings(),
+		Remote:                      DefaultMailRemoteSettings(),
 		Community:                   DefaultMailCommunitySettings(),
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
@@ -119,6 +123,7 @@ func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Codes.valid() && self.Burner.valid() &&
 		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
+		(self.Remote == nil || self.Remote.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout

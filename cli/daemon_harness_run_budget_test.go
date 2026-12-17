@@ -188,7 +188,10 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 			if err := daemon.AddSidecar(networkId, device); err != nil {
 				t.Fatal(err)
 			}
-			for _, method := range sidecar.HarnessDaemonMethods() {
+			// as ur daemon registers them (cmd_harness.go's urHarnessMethods): over its hosted networks, so a view at
+			// the person's terminal is the person's, which the failure choice asks (HarnessUiBroker.Attached); with no
+			// hosted networks every caller reads as under a harness and no choice is asked
+			for _, method := range sidecar.HarnessDaemonMethods(daemon.Sidecars) {
 				if err := daemon.RegisterMethod(method); err != nil {
 					t.Fatal(err)
 				}

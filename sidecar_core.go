@@ -253,13 +253,18 @@ func (self *Sidecar) connectInstanceIdOf(networkId Id) (Id, bool) {
 	return record.ConnectInstanceId, ok
 }
 
-// Points the sidecar at secrets and the identity they hold, nil for none.
+// Points the sidecar at secrets and the identity they hold, nil for none. An identity equal to the installed one keeps
+// the installed value: the run loop reads the keychain's identity again at every reconcile, and a read that sampled
+// the identity (safetyApprovalScope, the browser's standing-instructions read) ends only when it changes.
 func (self *Sidecar) setIdentity(secrets SidecarSecrets, identity *SidecarIdentity) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.coreSecrets = secrets
 	if identity == nil {
 		self.identity = nil
+		return
+	}
+	if self.identity != nil && self.identity.equal(identity) {
 		return
 	}
 	self.identity = identity.clone()

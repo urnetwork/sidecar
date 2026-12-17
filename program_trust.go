@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Trust (DESIGN-COMPUTE §29.9, §29.13; R-PROG-11, D-PROG-5; PROG-M13-10): an imported program, and a derived one a
 // tainted run wrote, is untrusted, and every run of it starts tainted (PROG-M13-05), until the person, having read its

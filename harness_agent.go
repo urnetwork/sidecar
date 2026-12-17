@@ -384,10 +384,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 }
 
 // Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
-// the person's standing instructions, the spec's instructions, each tool's schema), a root, or for a continuation
-// hanging from the continued run's node, or for a launched child hanging from its root link back to the parent (§24.4);
-// the system messages adding the tools past HarnessSettings.SystemToolByteCount, each hanging from the one before; and
-// the run's first model_change.
+// the person's standing instructions, each tool's schema), a root, or for a continuation hanging from the continued
+// run's node, or for a launched child hanging from its root link back to the parent (§24.4); the system messages adding
+// the tools past HarnessSettings.SystemToolByteCount, each hanging from the one before; the run's first model_change;
+// and the opening that carries the spec's instructions into the first message (harness_prefix.go).
 func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingInstructions string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
 	saltLine, err := harnessCacheSaltLine(continuation)
 	if err != nil {
@@ -395,10 +395,10 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	}
 	self.saltLine = saltLine
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the agent's
-	// tools come with, after the sidecar skill (§28.4's support), the person's standing instructions and the spec's
-	// instructions. A continuation's system message patches the original, so its person's section is always written:
-	// an empty one clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, standingInstructions, continuation != nil, self.spec.Instructions)
+	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
+	// continuation's system message patches the original, so its person's section is always written: an empty one
+	// clears the instructions the continued run started with.
+	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(self.toolSet), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -446,7 +446,10 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		parentRunId = nil
 	}
 	self.systemNodeId = systemNodeId
-	return self.journalWith(ctx, change, nil, false, "")
+	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
+		return err
+	}
+	return self.journalOpening(ctx, continuation != nil)
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot
@@ -517,7 +520,17 @@ func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 	if err != nil {
 		return 0
 	}
-	return harnessEstimateTokens(self.harness.settings, len(encoded)+meterBytes)
+	// a result past the model's cap takes its view's bytes, not its whole text's (harness_tool_result.go)
+	viewBytes := 0
+	if message := entry.Message(); message != nil {
+		if cut := harnessResultCapRead(message); cut != nil {
+			text := message.Text()
+			if shown, notice, ok := cut.view(text, entry.Id()); ok {
+				viewBytes = len(shown) + 1 + len(notice) - len(text)
+			}
+		}
+	}
+	return harnessEstimateTokens(self.harness.settings, max(len(encoded)+meterBytes+viewBytes, 0))
 }
 
 // Journals entry as the run's next node, hanging from the leaf (its parent set at its build), and makes it the leaf.

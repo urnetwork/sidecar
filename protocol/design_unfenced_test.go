@@ -62,7 +62,7 @@ message HarnessAttachOrigin {
 // §6.5: each result has its request's fields.
 message HelloResult {
   uint32 min_version = 1; uint32 max_version = 2; uint32 secure_version = 3; uint64 features = 4;
-  uint32 max_body_byte_count = 5; uint32 initial_window = 6; bytes binding = 7;
+  uint32 max_body_byte_count = 5; uint32 initial_window = 6; bytes binding = 7; bytes session_proof = 8;
 }
 message HeadCheckResult {
   bytes network_id = 1; AuthPin auth = 2; repeated GroupHead groups = 3; repeated GenHead gens = 4;
@@ -1265,6 +1265,24 @@ var testFenceReservedAdditions = []testFenceReservedAddition{
 	}, question: "simplify-s-gov-6 (QD-1675)"},
 }
 
+// Numbers an owner's answer reserves in an enum the design fences, ahead of design-records' fold, with the question or
+// decision that holds its answer.
+type testFenceEnumReservedAddition struct {
+	enum     string
+	numbers  []int32
+	question string
+}
+
+// Numbers the owner's answers reserve in enums the design fences, ahead of design-records' fold: a value withdrawn from
+// an enum whose fence writes only some of its values, as SignedType's writes its zero and a comment (§6.11), so
+// testFenceValueReservations, which takes out a value the fence writes, cannot hold it. Each joins the reservations of
+// the fence it extends, and one the design comes to write or reserve fails until its line here leaves.
+var testFenceEnumReservedAdditions = []testFenceEnumReservedAddition{
+	// 0x1A02, an agent subkey's certificate, which §6.11's comment writes as withdrawn: an AgentCert carries no
+	// signature of its own (§5.5)
+	{enum: "SignedType", numbers: []int32{0x1A02}, question: "owner decision 821 (sig-agent-cert)"},
+}
+
 // One field an owner's answer takes out of a message the design fences, its number reserved.
 type testFenceReservation struct {
 	message  string
@@ -1420,7 +1438,6 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"Hello", testFenceField{name: "session_proof", number: 8, typeName: "bytes"}, "", "sig-session-proof"},
 	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 }
 
@@ -1453,22 +1470,5 @@ func testOwner821WireFences(fences *testFences) (*testFences, []string) {
 		current.messages[gap.message] = &copy
 	}
 
-	// sig-session-proof adds the entire SessionProof declaration.
-	proofFields := []testFenceField{
-		{name: "network_id", number: 1, typeName: "bytes"},
-		{name: "sidecar_id", number: 2, typeName: "bytes"},
-		{name: "client_id", number: 3, typeName: "bytes"},
-		{name: "peer_client_id", number: 4, typeName: "bytes"},
-		{name: "exporter", number: 5, typeName: "bytes"},
-	}
-	proof := current.messages["SessionProof"]
-	if proof == nil || proof.path != "protocol/envelope.proto" || !slices.Equal(proof.fields, proofFields) ||
-		len(proof.reservedNumbers) != 0 || len(proof.reservedNames) != 0 {
-		findings = append(findings, "owner decision 821: SessionProof differs from the planned declaration (sig-session-proof)")
-	} else {
-		copy := *proof
-		copy.pendingTrack = "sig-session-proof"
-		current.messages["SessionProof"] = &copy
-	}
 	return &current, findings
 }

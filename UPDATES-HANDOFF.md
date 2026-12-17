@@ -2,13 +2,15 @@
 
 *2026-12-09. For the developer who builds `ur`'s CLI, its daemon and the release tooling. The design is entry 17 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md#17-linux-updates-ur-checks-the-signed-sums-and-updates-itself-co-105). It adds DESIGN-COMPUTE.md §45 and changes DESIGN.md §2.8, §4.10, §4.14, §4.16 to §4.18, §5.8, §16.7 and §18.9, DESIGN-DEFER.md's entry for apt and yum repositories, and DESIGN-COMPUTE.md §11.3, §38 and the registers. Like entry 10, it is built now, with DESIGN's M6, before the merge. No code has changed. The end-to-end tests are the integration test developer's: [UPDATES-E2E-HANDOFF.md](UPDATES-E2E-HANDOFF.md).*
 
+*2026-12-16: entry 17 is folded in, in commit c8f8f8efc (QD-1838): §45 now stands in DESIGN-COMPUTE.md, under the headings the links below name, its changes in DESIGN.md, DESIGN-DEFER.md and DESIGN-UI.md, and UPD-1 to UPD-13 in [INTEGRATION.md](INTEGRATION.md#upd-1) section 10. The entry's own text, its Summary, "When it lands" and numbered items among it, is DESIGN-SECOND-PASS.md as of that commit.*
+
 ## What was decided
 
 On 2026-12-09 the owner answered Q-REPO-6, how Linux users update `ur` when version 1 ships no apt or yum repository ([owner decision 213](DESIGN.md#od-213)). The owner chose "A self-updater", whose option read: "`ur` checks the signed SHA256SUMS file and updates itself." (CO-105). The recommended answer, re-running install.sh, had stood as the design, marked "proposed".
 
 Asked when to build it, the owner chose "Before the merge, with M6 (Recommended)", whose option read: "`ur update`, the daily check and the release layout ship in the first release, so every Linux install can update itself from the start. About 1 to 1.5 engineer-months, and 11 of its 12 tests gate version 0." (CO-107). A thirteenth test, UPD-13, joined afterward and gates version 0 too.
 
-What the design does with that ([§45](DESIGN-SECOND-PASS.md#455-how-ur-came-and-who-updates-it)):
+What the design does with that ([§45](DESIGN-COMPUTE.md#455-how-ur-came-and-who-updates-it)):
 - **Trust.** Nothing is used until both release keys' signatures over the sums verify, RSA-4096 and ML-DSA-87, under the keys built into the running `ur`. The keys ur.io publishes are never read (D-UPD-2).
 - **Never backward.** The person's update state keeps the highest version a verified statement named. An older statement is refused, and no release below the running one is installed (D-UPD-3).
 - **Freshness.** `latest.json` carries `signed`, `expires` (60 days after `signed`) and `sizes`. The holders promote the newest release again when 30 days pass without a promotion. An expired statement still moves `ur` forward, with a warning (D-UPD-4). Age is judged by the latest of the computer's clock, the api's time and `signed` (D-UPD-16).
@@ -24,9 +26,9 @@ What the design does with that ([§45](DESIGN-SECOND-PASS.md#455-how-ur-came-and
 ## Read first
 
 1. Entry 17's Summary and "When it lands".
-2. [§45.5](DESIGN-SECOND-PASS.md#455-how-ur-came-and-who-updates-it) to [§45.9](DESIGN-SECOND-PASS.md#459-updating-a-package-install): who updates which install, the layout, the check's trust with the clock and the caps, and the two ways to apply.
-3. [§45.10](DESIGN-SECOND-PASS.md#4510-when-it-checks) to [§45.13](DESIGN-SECOND-PASS.md#4513-what-changes-around-it): the daily check, what it shows, the command and what changes around it.
-4. [§45.16](DESIGN-SECOND-PASS.md#4516-decisions-proposed) and [§45.17](DESIGN-SECOND-PASS.md#4517-questions): D-UPD-1 to D-UPD-17 and Q-UPD-1 to Q-UPD-17.
+2. [§45.5](DESIGN-COMPUTE.md#455-how-ur-came-and-who-updates-it) to [§45.9](DESIGN-COMPUTE.md#459-updating-a-package-install): who updates which install, the layout, the check's trust with the clock and the caps, and the two ways to apply.
+3. [§45.10](DESIGN-COMPUTE.md#4510-when-it-checks) to [§45.13](DESIGN-COMPUTE.md#4513-what-changes-around-it): the daily check, what it shows, the command and what changes around it.
+4. [§45.16](DESIGN-COMPUTE.md#4516-decisions-proposed) and [§45.17](DESIGN-COMPUTE.md#4517-questions): D-UPD-1 to D-UPD-17 and Q-UPD-1 to Q-UPD-17.
 5. The entry's items 8 to 13 (DESIGN.md §4.10), 19 to 22 (§5.8, §16.7, §18.9), 37 and 38 (§11.3, D-ENC-22), and 42 to 47 (§38, with entry 8).
 6. The entry's Tests: UPD-1 to UPD-13. These are the end-to-end tests your code has to pass.
 

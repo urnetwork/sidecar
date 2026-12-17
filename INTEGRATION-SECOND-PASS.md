@@ -423,62 +423,62 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [IMP-1](DESIGN-SECOND-PASS.md#imp-1) | Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-2](DESIGN-SECOND-PASS.md#imp-2) | A link import's review: sources and formats in their order, what carries over, and nothing run | **P0** | second pass, on M14 | stack (a fake git host, a fake site, fixture archives) |
-| [IMP-3](DESIGN-SECOND-PASS.md#imp-3) | Sharing an import shares a reference, which the receiver checks by its digest | P1 | second pass, on M14 | stack (a fake git host, a pseudo-terminal) |
-| [IMP-4](DESIGN-SECOND-PASS.md#imp-4) | Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy) |
-| [IMP-5](DESIGN-SECOND-PASS.md#imp-5) | An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test clock) |
-| [IMP-6](DESIGN-SECOND-PASS.md#imp-6) | Any harness that passes its conformance run, on gateway models alone | **P0** | second pass, on M14; grok, copilot and agy as each passes its conformance run | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release) |
-| [IMP-7](DESIGN-SECOND-PASS.md#imp-7) | Talking to an import: a remote harness by its name, with its commands, questions and prompts | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, stand-in harnesses) |
-| [IMP-8](DESIGN-SECOND-PASS.md#imp-8) | An import's messages reach other agents only by the person's approval | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
-| [IMP-9](DESIGN-SECOND-PASS.md#imp-9) | The repo named comes through the local tier's git pipe, and a pull request waits for one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) |
-| [IMP-10](DESIGN-SECOND-PASS.md#imp-10) | Writes outside an import's own branches, and its sends, wait for the person | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
-| [IMP-11](DESIGN-SECOND-PASS.md#imp-11) | What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) |
-| [IMP-12](DESIGN-SECOND-PASS.md#imp-12) | An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-13](DESIGN-SECOND-PASS.md#imp-13) | A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a test policy, a request recorder) |
-| [IMP-14](DESIGN-SECOND-PASS.md#imp-14) | Remove deletes the enclave and its snapshot, and keeps the record | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
-| [IMP-15](DESIGN-SECOND-PASS.md#imp-15) | Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-16](DESIGN-SECOND-PASS.md#imp-16) | Telemetry off by env presets, and env refuses names that could take over the harness | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) |
-| [IMP-17](DESIGN-SECOND-PASS.md#imp-17) | Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-18](DESIGN-SECOND-PASS.md#imp-18) | `ur install`'s checklist offers featured skills, in one preview with one question | P1 | second pass, on M14 | stack (fixture homes, a pseudo-terminal, a test release) |
-| [IMP-19](DESIGN-SECOND-PASS.md#imp-19) | The CLI's `ur import`, always the person's own act | P1 | second pass, on M14 | stack (a pseudo-terminal, a fake git host, a test release) |
-| [IMP-20](DESIGN-SECOND-PASS.md#imp-20) | Nothing of an import reaches a URnetwork server | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a request recorder) |
-| [IMP-21](DESIGN-SECOND-PASS.md#imp-21) | An imported pack runs only in its import's container | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, fixture homes) |
-| [IMP-22](DESIGN-SECOND-PASS.md#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
-| [IMP-23](DESIGN-SECOND-PASS.md#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
+| [IMP-1](INTEGRATION.md#imp-1) | Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-2](INTEGRATION.md#imp-2) | A link import's review: sources and formats in their order, what carries over, and nothing run | **P0** | second pass, on M14 | stack (a fake git host, a fake site, fixture archives) |
+| [IMP-3](INTEGRATION.md#imp-3) | Sharing an import shares a reference, which the receiver checks by its digest | P1 | second pass, on M14 | stack (a fake git host, a pseudo-terminal) |
+| [IMP-4](INTEGRATION.md#imp-4) | Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy) |
+| [IMP-5](INTEGRATION.md#imp-5) | An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test clock) |
+| [IMP-6](INTEGRATION.md#imp-6) | Any harness that passes its conformance run, on gateway models alone | **P0** | second pass, on M14; grok, copilot and agy as each passes its conformance run | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release) |
+| [IMP-7](INTEGRATION.md#imp-7) | Talking to an import: a remote harness by its name, with its commands, questions and prompts | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, stand-in harnesses) |
+| [IMP-8](INTEGRATION.md#imp-8) | An import's messages reach other agents only by the person's approval | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-9](INTEGRATION.md#imp-9) | The repo named comes through the local tier's git pipe, and a pull request waits for one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) |
+| [IMP-10](INTEGRATION.md#imp-10) | Writes outside an import's own branches, and its sends, wait for the person | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-11](INTEGRATION.md#imp-11) | What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) |
+| [IMP-12](INTEGRATION.md#imp-12) | An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-13](INTEGRATION.md#imp-13) | A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a test policy, a request recorder) |
+| [IMP-14](INTEGRATION.md#imp-14) | Remove deletes the enclave and its snapshot, and keeps the record | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [IMP-15](INTEGRATION.md#imp-15) | Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-16](INTEGRATION.md#imp-16) | Telemetry off by env presets, and env refuses names that could take over the harness | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) |
+| [IMP-17](INTEGRATION.md#imp-17) | Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-18](INTEGRATION.md#imp-18) | `ur install`'s checklist offers featured skills, in one preview with one question | P1 | second pass, on M14 | stack (fixture homes, a pseudo-terminal, a test release) |
+| [IMP-19](INTEGRATION.md#imp-19) | The CLI's `ur import`, always the person's own act | P1 | second pass, on M14 | stack (a pseudo-terminal, a fake git host, a test release) |
+| [IMP-20](INTEGRATION.md#imp-20) | Nothing of an import reaches a URnetwork server | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a request recorder) |
+| [IMP-21](INTEGRATION.md#imp-21) | An imported pack runs only in its import's container | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, fixture homes) |
+| [IMP-22](INTEGRATION.md#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
+| [IMP-23](INTEGRATION.md#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
 
 ### Entry 16: Direct-call overruns (CO-103, CO-104, UI-52, CO-106)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [OVR-1](DESIGN-SECOND-PASS.md#ovr-1) | A direct call is charged past its budget, in full | **P0** | second pass, on M12b | stack |
-| [OVR-2](DESIGN-SECOND-PASS.md#ovr-2) | At most $5 passes a network's budgets at once | **P0** | second pass, on M12b | stack |
-| [OVR-3](DESIGN-SECOND-PASS.md#ovr-3) | The network's admins are asked whether to keep using the provider | **P0** | second pass, on M12b | stack |
-| [OVR-4](DESIGN-SECOND-PASS.md#ovr-4) | Stop using takes the provider off the direct path, and Use again brings it back | **P0** | second pass, on M12b | stack |
-| [OVR-5](DESIGN-SECOND-PASS.md#ovr-5) | With no answer, a second overrun pauses that provider alone | **P0** | second pass, on M12b | stack |
-| [OVR-6](DESIGN-SECOND-PASS.md#ovr-6) | After Keep using, a notice at most once a day | P1 | second pass, on M12b | stack |
-| [OVR-7](DESIGN-SECOND-PASS.md#ovr-7) | Overruns counted by provider and model, never by network | **P0** | second pass, on M12b | stack |
-| [OVR-8](DESIGN-SECOND-PASS.md#ovr-8) | The monitor raises overruns, WARN and PAGE, naming no network | **P0** | second pass, on M12b | stack |
-| [OVR-9](DESIGN-SECOND-PASS.md#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
-| [OVR-10](DESIGN-SECOND-PASS.md#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
+| [OVR-1](INTEGRATION.md#ovr-1) | A direct call is charged past its budget, in full | **P0** | second pass, on M12b | stack |
+| [OVR-2](INTEGRATION.md#ovr-2) | At most $5 passes a network's budgets at once | **P0** | second pass, on M12b | stack |
+| [OVR-3](INTEGRATION.md#ovr-3) | The network's admins are asked whether to keep using the provider | **P0** | second pass, on M12b | stack |
+| [OVR-4](INTEGRATION.md#ovr-4) | Stop using takes the provider off the direct path, and Use again brings it back | **P0** | second pass, on M12b | stack |
+| [OVR-5](INTEGRATION.md#ovr-5) | With no answer, a second overrun pauses that provider alone | **P0** | second pass, on M12b | stack |
+| [OVR-6](INTEGRATION.md#ovr-6) | After Keep using, a notice at most once a day | P1 | second pass, on M12b | stack |
+| [OVR-7](INTEGRATION.md#ovr-7) | Overruns counted by provider and model, never by network | **P0** | second pass, on M12b | stack |
+| [OVR-8](INTEGRATION.md#ovr-8) | The monitor raises overruns, WARN and PAGE, naming no network | **P0** | second pass, on M12b | stack |
+| [OVR-9](INTEGRATION.md#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
+| [OVR-10](INTEGRATION.md#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
 
 ### Entry 17: Linux updates (CO-105, CO-107)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [UPD-1](DESIGN-SECOND-PASS.md#upd-1) | A script install updates itself after one yes | **P0** | M6 | stack (Linux containers) |
-| [UPD-2](DESIGN-SECOND-PASS.md#upd-2) | Both signatures, or nothing | **P0** | M6 | stack (Linux containers) |
-| [UPD-3](DESIGN-SECOND-PASS.md#upd-3) | No older release, and a withheld one noticed | **P0** | M6 | stack (Linux containers) |
-| [UPD-4](DESIGN-SECOND-PASS.md#upd-4) | A bad release goes back, and a cut-off update leaves `ur` working | **P0** | M6 | stack (Linux containers) |
-| [UPD-5](DESIGN-SECOND-PASS.md#upd-5) | A package install updates through its own manager | **P0** | M6 | stack (Linux containers) |
-| [UPD-6](DESIGN-SECOND-PASS.md#upd-6) | Each other install's own way, named | P1 | M6 | stack (Linux containers); device (macOS, Windows) |
-| [UPD-7](DESIGN-SECOND-PASS.md#upd-7) | When the release keys change | P1 | M6 | stack (Linux containers) |
-| [UPD-8](DESIGN-SECOND-PASS.md#upd-8) | A check names no one | **P0** | M6 | stack (Linux containers) |
-| [UPD-9](DESIGN-SECOND-PASS.md#upd-9) | Turning the checks off | P1 | M6 | stack (Linux containers) |
-| [UPD-10](DESIGN-SECOND-PASS.md#upd-10) | Only the person updates `ur`, never root or an agent | **P0** | M6 | stack (Linux containers) |
-| [UPD-11](DESIGN-SECOND-PASS.md#upd-11) | install.sh's layout, and harnesses on the stable path | P1 | M6 | stack (Linux containers) |
-| [UPD-12](DESIGN-SECOND-PASS.md#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
-| [UPD-13](DESIGN-SECOND-PASS.md#upd-13) | Every download stops at a size it can't pass | **P0** | M6 | stack (Linux containers) |
+| [UPD-1](INTEGRATION.md#upd-1) | A script install updates itself after one yes | **P0** | M6 | stack (Linux containers) |
+| [UPD-2](INTEGRATION.md#upd-2) | Both signatures, or nothing | **P0** | M6 | stack (Linux containers) |
+| [UPD-3](INTEGRATION.md#upd-3) | No older release, and a withheld one noticed | **P0** | M6 | stack (Linux containers) |
+| [UPD-4](INTEGRATION.md#upd-4) | A bad release goes back, and a cut-off update leaves `ur` working | **P0** | M6 | stack (Linux containers) |
+| [UPD-5](INTEGRATION.md#upd-5) | A package install updates through its own manager | **P0** | M6 | stack (Linux containers) |
+| [UPD-6](INTEGRATION.md#upd-6) | Each other install's own way, named | P1 | M6 | stack (Linux containers); device (macOS, Windows) |
+| [UPD-7](INTEGRATION.md#upd-7) | When the release keys change | P1 | M6 | stack (Linux containers) |
+| [UPD-8](INTEGRATION.md#upd-8) | A check names no one | **P0** | M6 | stack (Linux containers) |
+| [UPD-9](INTEGRATION.md#upd-9) | Turning the checks off | P1 | M6 | stack (Linux containers) |
+| [UPD-10](INTEGRATION.md#upd-10) | Only the person updates `ur`, never root or an agent | **P0** | M6 | stack (Linux containers) |
+| [UPD-11](INTEGRATION.md#upd-11) | install.sh's layout, and harnesses on the stable path | P1 | M6 | stack (Linux containers) |
+| [UPD-12](INTEGRATION.md#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
+| [UPD-13](INTEGRATION.md#upd-13) | Every download stops at a size it can't pass | **P0** | M6 | stack (Linux containers) |
 
 ### Entry 18: Google AI plans through the person's own Antigravity (CO-108)
 
