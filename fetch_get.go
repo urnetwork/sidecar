@@ -343,6 +343,10 @@ func SidecarEgressFetchOpener(egress *SidecarEgress, route *ComputeRoutePolicy) 
 	}
 }
 
+// A filled request is authorized for one hop only. A redirect may repeat its
+// query string in a different origin, even when the first host is trusted.
+type fetchFilledRequest struct{}
+
 // One fetch's state across its hops.
 type fetchState struct {
 	session  FetchSession
@@ -424,6 +428,9 @@ func (self *FetchClient) fetchPage(ctx context.Context, callerCtx context.Contex
 			return nil, self.timedOutOr(callerCtx, state, err)
 		}
 		if location, ok := fetchRedirectLocation(response); ok {
+			if ctx.Value(fetchFilledRequest{}) != nil {
+				return nil, fetchRefusal(FetchCodeRedirectRefused, nil, "a request carrying a private value cannot redirect")
+			}
 			if self.settings.FetchRedirectMaxCount <= redirects {
 				return nil, fetchRefusal(FetchCodeRedirectRefused, nil, "more than %d redirects", self.settings.FetchRedirectMaxCount)
 			}

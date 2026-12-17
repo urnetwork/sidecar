@@ -30,6 +30,9 @@ type redactRule struct {
 	allowMatch []string
 	// A PII rule: run only while the harness config hashes PII, and never by Scan, since PII is no credential.
 	pii bool
+	// The rule's class (scrub_rules.go); empty derives it: always for ur's formats and private keys, pii for PII,
+	// vendor for every other rule here.
+	class ScrubClass
 }
 
 // gitleaks' trailing delimiter, which keeps a token from matching inside a longer word.
