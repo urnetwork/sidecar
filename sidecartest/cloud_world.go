@@ -679,8 +679,10 @@ func (self *CloudWorld) StartupMetadata() map[sidecar.Id][]byte {
 	return metadata
 }
 
-// The world's mint of a VM's invite: a one-use auth key in the device's network on the Net's api, or its sidecar tier
-// (net_sidecars.go), which lapses after lifetime, as POST /network/auth-keys mints one (cloud_invite.go).
+// The world's mint of a VM's invite: a one-use auth key in the device's network, which lapses after lifetime. On a tier
+// that runs admin commands (NetSidecarTierAdminCommands, T3's) it is the product's own minter,
+// sidecar.NewCloudAdminInviteMinter, running POST /network/auth-keys as the owner's admin command (cloud_invite.go,
+// QD-1539); on T2's FakeApi, which runs none, the Net's NewAuthKey stands in for it.
 type cloudWorldMinter struct {
 	world *CloudWorld
 }
@@ -688,14 +690,28 @@ type cloudWorldMinter struct {
 // Mints the invite's key and keeps its handle and lapse.
 func (self *cloudWorldMinter) MintCloudInvite(ctx context.Context, lifetime time.Duration) (*sidecar.AuthKey, error) {
 	now := self.world.net.Clock().Now()
-	bearer, err := self.world.net.NewAuthKey(ctx, &FakeApiAuthKeyArgs{NetworkId: self.world.Admission().NetworkId(), Timeout: lifetime})
+	networkId := self.world.Admission().NetworkId()
+	runner, err := self.world.net.AdminCommands(ctx, networkId)
 	if err != nil {
 		return nil, err
 	}
-	key, err := sidecar.ParseAuthKey(bearer, nil)
-	if err != nil {
-		return nil, err
+	var key *sidecar.AuthKey
+	if runner != nil {
+		key, err = sidecar.NewCloudAdminInviteMinter(runner).MintCloudInvite(ctx, lifetime)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		bearer, err := self.world.net.NewAuthKey(ctx, &FakeApiAuthKeyArgs{NetworkId: networkId, Timeout: lifetime})
+		if err != nil {
+			return nil, err
+		}
+		key, err = sidecar.ParseAuthKey(bearer, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
+	bearer := key.Bearer()
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	self.world.invites = append(self.world.invites, &CloudWorldInvite{Handle: cloudWorldInviteHandle(bearer), IssuedAt: now, ExpiresAt: now.Add(lifetime)})

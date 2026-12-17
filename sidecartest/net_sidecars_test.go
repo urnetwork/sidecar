@@ -9,11 +9,13 @@ package sidecartest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -340,5 +342,95 @@ func TestTheNetClosesItsTierAfterItsSidecars(t *testing.T) {
 	}
 	if tier.openAtClose != 0 {
 		t.Errorf("%d sidecars were still open when the tier closed", tier.openAtClose)
+	}
+}
+
+// A stand-in tier that also runs admin commands (NetSidecarTierAdminCommands): POST /network/auth-keys mints the
+// Net's FakeApi key the command's body asks for, each command recorded, and any other command is refused.
+type testAdminSidecarTier struct {
+	*testSidecarTier
+}
+
+func (self *testAdminSidecarTier) AdminCommands(ctx context.Context, networkId sidecar.Id) (sidecar.EnclaveAdminCommandRunner, error) {
+	self.record("admin " + networkId.String())
+	return &testTierAdminCommands{tier: self.testSidecarTier, networkId: networkId}, nil
+}
+
+type testTierAdminCommands struct {
+	tier      *testSidecarTier
+	networkId sidecar.Id
+}
+
+func (self *testTierAdminCommands) RunAdminCommand(ctx context.Context, command *sidecar.AdminCommand) ([]byte, error) {
+	self.tier.record("run " + command.Method + " " + command.Path)
+	if command.Method != "POST" || command.Path != "/network/auth-keys" {
+		return nil, errors.New("the stand-in tier runs no other admin command")
+	}
+	args := struct {
+		DurationSeconds int64 `json:"duration_seconds"`
+		MaxUses         int   `json:"max_uses"`
+	}{}
+	if err := json.Unmarshal(command.Body, &args); err != nil {
+		return nil, err
+	}
+	bearer := self.tier.api.NewAuthKey(&FakeApiAuthKeyArgs{NetworkId: self.networkId, UseCount: args.MaxUses, Timeout: time.Duration(args.DurationSeconds) * time.Second})
+	return json.Marshal(map[string]string{"auth_key": bearer})
+}
+
+// A Net whose sidecars run on a stand-in tier that runs admin commands, closed at the test's end.
+func newTestAdminTierNet(t *testing.T) *Net {
+	settings := DefaultNetSettings()
+	settings.Sidecars = func(ctx context.Context, net *Net) (NetSidecarTier, error) {
+		api, err := net.Api()
+		if err != nil {
+			return nil, err
+		}
+		tier := &testAdminSidecarTier{testSidecarTier: &testSidecarTier{net: net, api: api, routes: map[sidecar.Id]AdmissionApi{}}}
+		tier.record("build")
+		return tier, nil
+	}
+	net := NewNet(t.Context(), settings)
+	t.Cleanup(net.Close)
+	return net
+}
+
+// An admin command run through the Net goes to a tier that runs them, and its answer comes back; a tier that runs
+// none, and T2's FakeApi, give no runner and no error, so a world keeps to NewAuthKey there.
+func TestNetAdminCommandsGoThroughATierThatRunsThem(t *testing.T) {
+	net := newTestAdminTierNet(t)
+	networkId := sidecar.NewId()
+	runner, err := net.AdminCommands(t.Context(), networkId)
+	if err != nil || runner == nil {
+		t.Fatalf("the tier's runner: %v, %v", runner, err)
+	}
+	answer, err := runner.RunAdminCommand(t.Context(), &sidecar.AdminCommand{Method: "POST", Path: "/network/auth-keys", Body: []byte(`{"duration_seconds":900,"max_uses":1}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := struct {
+		AuthKey string `json:"auth_key"`
+	}{}
+	if err := json.Unmarshal(answer, &result); err != nil || !strings.HasPrefix(result.AuthKey, "ur-authkey-") {
+		t.Fatalf("the command's answer: %v", err)
+	}
+	if _, err := runner.RunAdminCommand(t.Context(), &sidecar.AdminCommand{Method: "POST", Path: "/network/member-remove", Body: []byte(`{}`)}); err == nil {
+		t.Error("the tier's refusal did not come back")
+	}
+	tier, err := net.sidecarTier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"build", "admin " + networkId.String(), "run POST /network/auth-keys", "run POST /network/member-remove"}
+	if events := tier.(*testAdminSidecarTier).Events(); !slices.Equal(events, want) {
+		t.Errorf("the tier saw %v, want %v", events, want)
+	}
+
+	plain := newTestTierNet(t)
+	if runner, err := plain.AdminCommands(t.Context(), networkId); runner != nil || err != nil {
+		t.Errorf("a tier that runs no admin command gave %v, %v", runner, err)
+	}
+	t2 := newTestNet(t)
+	if runner, err := t2.AdminCommands(t.Context(), networkId); runner != nil || err != nil {
+		t.Errorf("T2 gave %v, %v", runner, err)
 	}
 }
