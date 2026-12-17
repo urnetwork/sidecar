@@ -15,6 +15,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -93,10 +94,10 @@ type EnclaveLaunchRequest struct {
 	Tier                string
 	// Zero means the bank's new-account CPU cap no longer applies.
 	AccountCpuMaxCount int
-	// Reserve the enclave's month before its first interval (§48.13): the caller's choice, on by default for the
-	// network's indexer enclave and an enclave with a keeper (controller.ComputeEnclaveReserveDefault), and named by
-	// the start's approval (kind 19). Ignored where the orchestrator has no EnclaveMonthReserve.
-	ReserveMonth bool
+	// A keeper will restart this enclave.
+	Kept bool
+	// The person's choice on the start's approval (kind 19). A nil choice takes the default for the role and keeper.
+	ReserveMonth *bool
 }
 
 // The broker's granted stores, clock and resolved Cathedral adapter.
@@ -105,7 +106,7 @@ type EnclaveOrchestratorArgs struct {
 	Redis     sidecar.Redis
 	Provider  ComputeProvider
 	FirstHold EnclaveFirstHold
-	// The enclaves' months; nil reserves and ends none.
+	// A launch that requires a month refuses to run without this ledger.
 	MonthReserve EnclaveMonthReserve
 	Clock        sidecar.Clock
 	Settings     *EnclaveOrchestratorSettings
@@ -183,6 +184,15 @@ func (self *EnclaveOrchestrator) Start(ctx context.Context, request *EnclaveLaun
 // the requested row and its hold stand.
 func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLaunchRequest, start bool) (*EnclaveRecord, error) {
 	if request == nil || request.Spec == nil || request.Shape == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	reserveMonth := controller.ComputeEnclaveReserveDefault(controller.ComputeEnclaveReserveDefaultArgs{
+		Indexer: request.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, Kept: request.Kept,
+	})
+	if request.ReserveMonth != nil {
+		reserveMonth = *request.ReserveMonth
+	}
+	if reserveMonth && self.monthly == nil {
 		return nil, ErrEnclaveInvalid
 	}
 	spec := *request.Spec
@@ -263,7 +273,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		}
 		// the month first, so the first interval is held from it (§48.13)
 		var reserveErr error
-		if request.ReserveMonth && self.monthly != nil {
+		if reserveMonth {
 			reserveErr = self.monthly.Reserve(ctx, current)
 		}
 		holdErr := reserveErr

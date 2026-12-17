@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A month reserve that records its calls in order with the first holds'.
@@ -46,7 +48,7 @@ func TestEnclaveMonthIsReservedBeforeTheFirstHoldAndEndedAtStop(t *testing.T) {
 	monthly := &testEnclaveMonthReserve{calls: &calls}
 	orchestrator.monthly = monthly
 	orchestrator.firstHold = &testEnclaveOrderedHold{calls: &calls}
-	request.ReserveMonth = true
+	request.ReserveMonth = new(true)
 	created, err := orchestrator.Create(t.Context(), request)
 	if err != nil || created == nil || provider.createCount != 1 {
 		t.Fatalf("create: %+v, %v", created, err)
@@ -68,7 +70,7 @@ func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
 	calls := []string{}
 	monthly := &testEnclaveMonthReserve{calls: &calls, reserveErr: fmt.Errorf("%w: synthetic", ErrEnclaveReserveUnfunded)}
 	orchestrator.monthly = monthly
-	request.ReserveMonth = true
+	request.ReserveMonth = new(true)
 	failed, err := orchestrator.Create(t.Context(), request)
 	if !errors.Is(err, ErrEnclaveReserveUnfunded) || errors.Is(err, ErrEnclaveFirstHold) || failed == nil ||
 		failed.State != enclaveFailed || provider.createCount != 0 || holds.holds != 0 || holds.releases != 1 {
@@ -88,5 +90,39 @@ func TestEnclaveTaskStartReservesNoMonth(t *testing.T) {
 	}
 	if len(calls) != 0 {
 		t.Fatalf("a task's start reserved: %v", calls)
+	}
+}
+
+func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
+	for _, c := range []struct {
+		indexer, kept bool
+		choice        *bool
+		want          bool
+	}{
+		{indexer: true, want: true},
+		{kept: true, want: true},
+		{indexer: true, choice: new(false)},
+		{kept: true, choice: new(false)},
+	} {
+		orchestrator, _, provider, _, _, request := newTestEnclaveLifecycle(t)
+		calls := []string{}
+		orchestrator.monthly = &testEnclaveMonthReserve{calls: &calls}
+		request.Kept, request.ReserveMonth = c.kept, c.choice
+		if c.indexer {
+			request.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: request.Spec.Incarnation}
+			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, orchestrator.settings.Enclave.Formats)
+		}
+		if _, err := orchestrator.Create(t.Context(), request); err != nil || provider.createCount != 1 || (len(calls) == 1) != c.want {
+			t.Fatalf("launch %+v, calls %v, provider calls %d, error %v", c, calls, provider.createCount, err)
+		}
+	}
+}
+
+func TestEnclaveMonthCannotBeSkippedWhenTheLedgerIsMissing(t *testing.T) {
+	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
+	request.ReserveMonth = new(true)
+	if _, err := orchestrator.Create(t.Context(), request); !errors.Is(err, ErrEnclaveInvalid) || provider.createCount != 0 || holds.holds != 0 {
+		t.Fatalf("missing month ledger, provider calls %d, holds %d, error %v", provider.createCount, holds.holds, err)
 	}
 }
