@@ -124,6 +124,14 @@ func threadEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *Thr
 	}
 	where := &thread.Where
 	switch thread.What {
+	case ThreadWhatPullRequest:
+		if held := scan.ClosedPulls[where.PullRequest]; held != nil {
+			copied := *held
+			if held.Evidence == ThreadEvidenceMergedPullRequest {
+				return ThreadStateFinished, &copied
+			}
+			return ThreadStateGoneUnmerged, &copied
+		}
 	case ThreadWhatUnreadable:
 		return cleared("the repository reads again")
 	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatChildBranch:

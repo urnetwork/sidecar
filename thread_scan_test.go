@@ -497,3 +497,22 @@ func TestThreadStoreNewestHoldsAcrossAFork(t *testing.T) {
 		t.Fatalf("the fork: %+v, %v", held, err)
 	}
 }
+
+// A drop covers only the changes the person saw, even if the branch has not moved.
+func TestThreadStoreRefilesChangedContentAtTheSameHead(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	oid := EvsGitOid{1}
+	thread := &Thread{Kind: ThreadKindWork, What: ThreadWhatUncommitted, Title: "Uncommitted changes", Where: ThreadWhere{Repository: "/example", Worktree: "/example", Oid: &oid, Fingerprint: make([]byte, 32)}}
+	filed, err := store.File(t.Context(), &ThreadFileArgs{Thread: thread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Close(t.Context(), filed.Version.Thread.Id, ThreadStateDropped, &ThreadClose{By: ThreadCloserPerson, Evidence: ThreadEvidenceDropped, AtMillis: store.Now().UnixMilli()}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	thread.Where.Fingerprint[0] = 1
+	next, err := store.File(t.Context(), &ThreadFileArgs{Thread: thread})
+	if err != nil || !next.Opened || next.Version.Thread.Id == filed.Version.Thread.Id {
+		t.Fatalf("changed work after drop: %+v, %v", next, err)
+	}
+}

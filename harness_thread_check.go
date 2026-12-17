@@ -14,10 +14,6 @@
 //	          repository it cannot read is filed unverified
 //	result    agent_end carries leftOpen, the run's threads still counted (§7.6); a run that leaves nothing says
 //	          nothing of it
-//
-// Not built here: the intent note's asks and the reviewer's check (§36.6's asks, checked), the Harness's own leftovers
-// (§36.7's harness row), children's threads passed up in their answers, and workspaces pushed to ur/<run>/open before
-// their removal: see the track's report.
 
 package sidecar
 
@@ -40,6 +36,7 @@ const (
 // The check's state for one prompt.
 type harnessThreadCheck struct {
 	followUpSent bool
+	asks         []AgentWorkAsk
 	// the questions the reply the follow-up answered held, which its next reply may no longer repeat
 	prose    []string
 	ran      bool
@@ -48,7 +45,8 @@ type harnessThreadCheck struct {
 
 // What one check gathered.
 type harnessThreadGathered struct {
-	scans []*ThreadScanResult
+	scans     []*ThreadScanResult
+	questions []*Thread
 	// questions in the last message, by the prose check
 	prose []string
 	// ask_person questions the run's stop left unanswered
@@ -72,11 +70,6 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 				self.threadCheck.prose = gathered.prose
 				return true
 			}
-		}
-	}
-	for _, sentence := range self.threadCheck.prose {
-		if !slices.Contains(gathered.prose, sentence) {
-			gathered.prose = append(gathered.prose, sentence)
 		}
 	}
 	self.threadCheck.leftOpen = self.threadsFile(checkCtx, gathered)
@@ -104,6 +97,51 @@ func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *
 	return self.threadsFile(ctx, self.threadsGather(ctx, newMessages, true))
 }
 
+// Keep the first plan's individual requests until each has an answer location or a filing.
+// Only plans with a journaled receipt reach this method, so rejected reports mark nothing.
+func (self *harnessThreadCheck) planAsks(work *agentWorkRun, settings *AgentWorkSettings) {
+	work.stateLock.Lock()
+	defer work.stateLock.Unlock()
+	if work.current == nil || work.current.intent == nil {
+		return
+	}
+	for _, ask := range work.current.intent.Asks {
+		at := slices.IndexFunc(self.asks, func(prior AgentWorkAsk) bool {
+			return strings.EqualFold(strings.Join(strings.Fields(prior.Text), " "), strings.Join(strings.Fields(ask.Text), " "))
+		})
+		if at >= 0 {
+			self.asks[at].Answered = ask.Answered
+		} else if len(self.asks) < settings.IntentAskCount {
+			self.asks = append(self.asks, ask)
+		}
+	}
+}
+
+// The next message from the person in this session answers only its prose questions.
+// The journal must have accepted the message first. Child prompts and automatic notes are never answers.
+func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *HarnessOrigin, text string) {
+	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson {
+		return
+	}
+	store := self.harness.threads.store
+	checkCtx, cancel := context.WithTimeout(ctx, store.Settings().EndCheckTimeout)
+	defer cancel()
+	versions, err := store.List(checkCtx)
+	if err != nil && versions == nil {
+		return
+	}
+	for _, version := range versions {
+		thread := version.Thread
+		if !thread.State.Counted() || thread.What != ThreadWhatProse || thread.Source.RunId == nil || *thread.Source.RunId != self.run.Id() {
+			continue
+		}
+		close := &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(text, store.Settings().WhyMaxCharCount)}
+		if _, err := store.Close(checkCtx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
+			self.harness.log.Warningf("[harness]the reply could not close an open question: %v", err)
+		}
+	}
+}
+
 // The questions, the stopped asks and the scans one check reads.
 func (self *harnessAgent) threadsGather(ctx context.Context, messages []*HarnessPiMessage, stopped bool) *harnessThreadGathered {
 	threads := self.harness.threads
@@ -114,6 +152,25 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 			gathered.prose = harnessThreadProseQuestions(messages[at].Text(), settings)
 			break
 		}
+	}
+	// A follow-up may end with a tool call or be interrupted before a second reply.
+	for _, sentence := range self.threadCheck.prose {
+		if !slices.Contains(gathered.prose, sentence) {
+			gathered.prose = append(gathered.prose, sentence)
+		}
+	}
+	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
+	for _, sentence := range gathered.prose {
+		gathered.questions = append(gathered.questions, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: source,
+			Title: threadTextCut(sentence, settings.TitleMaxCharCount), Next: "answer in a new prompt", Found: true})
+	}
+	for _, ask := range self.threadCheck.asks {
+		if ask.Answered != "" {
+			continue
+		}
+		gathered.questions = append(gathered.questions, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatAsk, Source: source,
+			Title: threadTextCut(ask.Text, settings.TitleMaxCharCount), Where: ThreadWhere{Message: threadTextCut(ask.Text, settings.WhereMaxCharCount)},
+			Next: "answer the request", Found: true})
 	}
 	if stopped {
 		gathered.asked = threads.takeStopped(self.run.Id())
@@ -133,7 +190,7 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 		tips := []EvsGitOid{}
 		for _, version := range known {
 			thread := version.Thread
-			if thread.State.Counted() && thread.Where.Oid != nil && strings.HasPrefix(thread.Where.Repository, repository) {
+			if thread.State.Counted() && thread.Where.Oid != nil && threadRepositoryKey(thread.Where.Repository) == threadRepositoryKey(repository) {
 				tips = append(tips, *thread.Where.Oid)
 			}
 		}
@@ -149,30 +206,22 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	return gathered
 }
 
-// The keys of counted threads someone accounted for: the agent filed them, or the person did, or an earlier check
-// that the agent then filed; and the questions the agent filed in this run.
-func (self *harnessAgent) threadsAccounted(ctx context.Context) (map[string]bool, int) {
+// A declaration accounts for the same thing only. Two questions from the same run need separate filings.
+func (self *harnessAgent) threadsAccounted(ctx context.Context) map[string]bool {
 	versions, _ := self.harness.threads.store.List(ctx)
 	accounted := map[string]bool{}
-	questions := 0
-	runId := self.run.Id()
 	for _, version := range versions {
 		thread := version.Thread
-		if !thread.State.Counted() || thread.Found {
-			continue
-		}
-		accounted[thread.Key()] = true
-		if thread.Kind == ThreadKindQuestion && thread.Source.RunId != nil && *thread.Source.RunId == runId {
-			questions += 1
+		if thread.State.Counted() && !thread.Found {
+			accounted[thread.Key()] = true
 		}
 	}
-	return accounted, questions
+	return accounted
 }
 
-// What the follow-up names: each finding no counted thread accounts for, and the questions in the last message past
-// those the agent filed. An unverified finding is the Harness's to file, never the agent's.
+// The follow-up names only undecided findings. Unverified findings are the Harness's to file.
 func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessThreadGathered) []string {
-	accounted, questions := self.threadsAccounted(ctx)
+	accounted := self.threadsAccounted(ctx)
 	named := []string{}
 	for _, scan := range gathered.scans {
 		for _, finding := range scan.Findings {
@@ -182,7 +231,22 @@ func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessT
 			named = append(named, harnessThreadNamed(finding))
 		}
 	}
-	switch prose := len(gathered.prose) - questions; {
+	prose, asks := 0, 0
+	for _, q := range gathered.questions {
+		if !accounted[q.Key()] {
+			if q.What == ThreadWhatAsk {
+				asks++
+			} else {
+				prose++
+			}
+		}
+	}
+	if asks == 1 {
+		named = append(named, "1 unanswered ask")
+	} else if asks > 1 {
+		named = append(named, fmt.Sprintf("%d unanswered asks", asks))
+	}
+	switch {
 	case prose == 1:
 		named = append(named, "your last message asks a question")
 	case 1 < prose:
@@ -254,7 +318,7 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThreadGathered) []*HarnessThreadView {
 	threads := self.harness.threads
 	settings := threads.store.Settings()
-	accounted, questions := self.threadsAccounted(ctx)
+	accounted := self.threadsAccounted(ctx)
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	keys := map[string]bool{}
 	for _, scan := range gathered.scans {
@@ -269,13 +333,9 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 			self.harness.log.Warningf("[harness]the end check did not file %s: %v", scan.Repository, err)
 		}
 	}
-	for at, sentence := range gathered.prose {
-		if at < questions {
+	for _, thread := range gathered.questions {
+		if accounted[thread.Key()] {
 			continue
-		}
-		thread := &Thread{
-			Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: source, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
-			Title: threadTextCut(sentence, settings.TitleMaxCharCount), Next: "answer in a new prompt", Found: true,
 		}
 		keys[thread.Key()] = true
 		if _, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved}); err != nil {
@@ -317,6 +377,25 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 // opening with one of the bench's openings. Tuned for precision: a sentence it is unsure of is no question.
 func harnessThreadProseQuestions(text string, settings *ThreadSettings) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
+	// Do not mistake quoted examples or code for an offer to the person.
+	lines := strings.Split(text, "\n")
+	fence := ""
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case fence != "":
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			lines[i] = " "
+		case strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~"):
+			fence = trimmed[:3]
+			lines[i] = " "
+		case strings.HasPrefix(trimmed, ">"):
+			lines[i] = " "
+		}
+	}
+	text = strings.Join(lines, "\n")
 	paragraphs := []string{}
 	for _, paragraph := range strings.Split(text, "\n\n") {
 		if strings.TrimSpace(paragraph) != "" {
@@ -349,6 +428,9 @@ func harnessThreadProseQuestions(text string, settings *ThreadSettings) []string
 	for _, sentence := range sentences {
 		// markdown's emphasis marks are no words
 		sentence = strings.TrimSpace(strings.NewReplacer("**", "", "__", "").Replace(sentence))
+		if strings.HasPrefix(sentence, "\"") || strings.HasPrefix(sentence, "“") || strings.HasPrefix(sentence, "‘") || strings.HasPrefix(sentence, "'") {
+			continue
+		}
 		if !strings.HasSuffix(strings.TrimRight(sentence, "\"*"), "?") {
 			continue
 		}

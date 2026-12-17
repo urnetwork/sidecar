@@ -273,10 +273,19 @@ func (self *Thread) Key() string {
 	run := ""
 	if self.Source.RunId != nil {
 		run = self.Source.RunId.String()
+	} else if self.Source.Kind == ThreadSourceSession {
+		run = fmt.Sprintf("session|%s|%s", self.Source.Harness, self.Source.Session)
 	}
 	where := &self.Where
 	switch self.Kind {
 	case ThreadKindQuestion:
+		if self.What == ThreadWhatAsk {
+			text := where.Message
+			if text == "" {
+				text = self.Title
+			}
+			return fmt.Sprintf("ask|%s|%s", run, normal(text))
+		}
 		if where.Message != "" {
 			return fmt.Sprintf("question|%s|%s", run, where.Message)
 		}
@@ -300,7 +309,9 @@ func (self *Thread) Key() string {
 			return fmt.Sprintf("work|%s|pull|%s", repository, where.PullRequest)
 		case ThreadWhatUnreadable:
 			return fmt.Sprintf("work|%s|unreadable", repository)
-		case ThreadWhatLaterList, ThreadWhatParkedCall, ThreadWhatJobResult, ThreadWhatCheckpoint, ThreadWhatWorkspace:
+		case ThreadWhatWorkspace:
+			return fmt.Sprintf("workspace|%s|%s|%s", run, repository, where.Branch)
+		case ThreadWhatLaterList, ThreadWhatParkedCall, ThreadWhatJobResult, ThreadWhatCheckpoint:
 			return fmt.Sprintf("work|%s|%d|%s|%s", run, self.What, where.Message, where.Branch)
 		}
 		if where.Branch != "" {
@@ -319,13 +330,13 @@ func threadRepositoryKey(repository string) string {
 // Whether the thing a dropped thread named stands as it was when it was dropped (§36.9's again): the same tip, stash
 // or uncommitted state. A thread with neither oid nor fingerprint stands as it was by its key alone.
 func (self *Thread) sameStateAs(other *Thread) bool {
-	if self.Where.Oid != nil || other.Where.Oid != nil {
-		return self.Where.Oid != nil && other.Where.Oid != nil && *self.Where.Oid == *other.Where.Oid
+	if !bytes.Equal(self.Where.Fingerprint, other.Where.Fingerprint) {
+		return false
 	}
-	if len(self.Where.Fingerprint) != 0 || len(other.Where.Fingerprint) != 0 {
-		return bytes.Equal(self.Where.Fingerprint, other.Where.Fingerprint)
+	if self.Where.Oid == nil || other.Where.Oid == nil {
+		return self.Where.Oid == other.Where.Oid
 	}
-	return true
+	return *self.Where.Oid == *other.Where.Oid
 }
 
 // How long the thread has waited on the person (§36.11): from its last activity, and only while it waits on the person

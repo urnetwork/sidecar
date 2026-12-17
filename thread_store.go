@@ -51,6 +51,17 @@ type ThreadVersion struct {
 	Pending bool
 }
 
+// The caller, the pending overlay and every subscriber own separate copies.
+func (self *ThreadVersion) clone() *ThreadVersion {
+	copied := *self
+	copied.Thread = self.Thread.Clone()
+	if self.Replaces != nil {
+		id := *self.Replaces
+		copied.Replaces = &id
+	}
+	return &copied
+}
+
 // What one filing came to.
 type ThreadFiling struct {
 	Version *ThreadVersion
@@ -197,9 +208,7 @@ func (self *ThreadStore) newest(ctx context.Context) (map[Id]*ThreadVersion, err
 				delete(self.written, entryId)
 				continue
 			}
-			copied := *version
-			copied.Thread = version.Thread.Clone()
-			versions[entryId] = &copied
+			versions[entryId] = version.clone()
 		}
 	}()
 	return threadNewestVersions(versions), syncErr, nil
@@ -238,13 +247,19 @@ func threadNewestVersions(versions map[Id]*ThreadVersion) map[Id]*ThreadVersion 
 
 // Appends one version of a thread to the person's vault, durable in the writer's journal when this returns.
 func (self *ThreadStore) Put(ctx context.Context, args *ThreadPutArgs) (*ThreadVersion, error) {
+	var notify func()
+	defer func() {
+		if notify != nil {
+			notify()
+		}
+	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	return self.putWithWriteLock(ctx, args)
+	return self.putWithLock(ctx, &notify, args)
 }
 
 // Put with writeLock held.
-func (self *ThreadStore) putWithWriteLock(ctx context.Context, args *ThreadPutArgs) (*ThreadVersion, error) {
+func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *ThreadPutArgs) (*ThreadVersion, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -275,18 +290,21 @@ func (self *ThreadStore) putWithWriteLock(ctx context.Context, args *ThreadPutAr
 		Thread: thread, EntryId: entryId, Replaces: replaces, WriterSidecarId: writerId,
 		TimeMillis: self.clock.Now().UnixMilli(), Pending: true,
 	}
+	if recordLog, ok := self.log.(*threadRecordLog); ok && thread.Source.RunId != nil {
+		version.Flagged = recordLog.record.writer.runs.RunTainted(*thread.Source.RunId)
+	}
 	listeners := func() []func(*ThreadVersion) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.written[version.EntryId] = version
 		return slices.Collect(maps.Values(self.listeners))
 	}()
-	for _, listener := range listeners {
-		copied := *version
-		copied.Thread = version.Thread.Clone()
-		listener(&copied)
+	*notify = func() {
+		for _, listener := range listeners {
+			listener(version.clone())
+		}
 	}
-	return version, nil
+	return version.clone(), nil
 }
 
 // Files a thread (§36.10's filed, §36.7's scan), one thread for one thing: see the file header. A filing with no id
@@ -295,6 +313,12 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if args == nil || args.Thread == nil {
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
 	}
+	var notify func()
+	defer func() {
+		if notify != nil {
+			notify()
+		}
+	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	newest, _, err := self.newest(ctx)
@@ -325,7 +349,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		if !changed {
 			return &ThreadFiling{Version: counted}, nil
 		}
-		version, err := self.putWithWriteLock(ctx, &ThreadPutArgs{Thread: merged, Replaces: counted, Source: args.Source})
+		version, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: merged, Replaces: counted, Source: args.Source})
 		if err != nil {
 			return nil, err
 		}
@@ -353,7 +377,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if args.Agent {
 		filing.Found = false
 	}
-	version, err := self.putWithWriteLock(ctx, &ThreadPutArgs{Thread: filing, Source: args.Source})
+	version, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: filing, Source: args.Source})
 	if err != nil {
 		return nil, err
 	}
@@ -415,20 +439,21 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 		merged.Where.AtRisk = where.AtRisk
 		changed = true
 	}
-	if !agent && where.RefsReadMillis != merged.Where.RefsReadMillis {
-		merged.Where.RefsReadMillis = where.RefsReadMillis
-		changed = true
-	}
 	if filing.Unverified != merged.Unverified && !agent {
 		merged.Unverified = filing.Unverified
 		changed = true
 	}
-	if filing.WaitsOn != 0 && filing.WaitsOn != merged.WaitsOn {
+	if !agent && filing.WaitsOn != 0 && filing.WaitsOn != merged.WaitsOn {
 		merged.WaitsOn = filing.WaitsOn
 		changed = true
 	}
 	if changed {
 		merged.ActivityMillis = max(merged.ActivityMillis, nowMillis)
+	}
+	// Refreshing the remote refs is an observation, not activity by the person.
+	if !agent && where.RefsReadMillis != merged.Where.RefsReadMillis {
+		merged.Where.RefsReadMillis = where.RefsReadMillis
+		changed = true
 	}
 	if changed || time.Duration(nowMillis-merged.SeenMillis)*time.Millisecond >= settings.SeenRefresh {
 		merged.SeenMillis = nowMillis
@@ -440,6 +465,12 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 // Writes a change to one thread's newest version: change edits a copy, and a change that leaves it as it was writes
 // nothing.
 func (self *ThreadStore) Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error) {
+	var notify func()
+	defer func() {
+		if notify != nil {
+			notify()
+		}
+	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	newest, _, err := self.newest(ctx)
@@ -458,7 +489,7 @@ func (self *ThreadStore) Change(ctx context.Context, id Id, source RecordSource,
 	if proto.Equal(threadBodyOf(changed, nil), threadBodyOf(held.Thread, nil)) {
 		return held, nil
 	}
-	return self.putWithWriteLock(ctx, &ThreadPutArgs{Thread: changed, Replaces: held, Source: source})
+	return self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: changed, Replaces: held, Source: source})
 }
 
 // Closes a thread on its evidence, or by the person's act, as state (finished or dropped); a thread already closed is

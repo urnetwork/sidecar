@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
-// THR-1, THR-4 and THR-16's end check at both strengths (INTEGRATION.md §11.3.24), over a scripted model: a guided run
+// THR-1 to THR-4 and THR-13's end check at both strengths (INTEGRATION.md §11.3.24), over a scripted model: a guided run
 // with a branch it left unpushed and a question in its last message gets one follow-up, files the branch, and the
 // Harness files the rest, marked found; a lean run gets no follow-up and the Harness files it all; neither loops; a
 // stopped run's waiting question is filed; agent_end lists what was left. And thread_file's and threads_list's rules.
@@ -39,6 +39,7 @@ func newHarnessThreadTestWorld(t *testing.T, lean bool) *harnessThreadTestWorld 
 	router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
 	store, _ := newThreadTestStore(nil)
 	tools := map[string]*HarnessToolSpec{
+		AgentToolWorkPlan:     harnessToolSpecs[AgentToolWorkPlan],
 		HarnessToolThreadFile: harnessToolSpecs[HarnessToolThreadFile], HarnessToolThreadsList: harnessToolSpecs[HarnessToolThreadsList],
 	}
 	// the router admits each call as a binding router does, so the agent runs in its entry's mode
@@ -177,12 +178,17 @@ func TestThreadEndCheckLeanFilesItselfWithoutAFollowUp(t *testing.T) {
 	if len(harnessThreadTestLeftOpen(t, events)) != 2 {
 		t.Fatal("agent_end lists nothing left open")
 	}
-	// a second run that leaves nothing new says nothing new: seen again, one thread for one thing
+	// A new message from the person answers the question in view but leaves the branch alone.
 	world.router.script(harnessTextCall("Nothing else to do."))
-	harnessPromptIdle(t, world.agent, "Anything else?")
+	harnessPromptIdle(t, world.agent, "Leave it here.")
 	log.until(t, HarnessEventAgentSettled)
-	if counted := world.counted(t); len(counted) != 2 {
-		t.Fatalf("a second check opened another thread: %v", counted)
+	if next := world.counted(t); len(next) != 1 || next[branch.Title] == nil || next[branch.Title].Id != branch.Id {
+		t.Fatalf("a second prompt should leave the branch alone: %v", next)
+	}
+	held, err := world.store.Get(t.Context(), question.Id)
+	if err != nil || held.Thread.State != ThreadStateFinished || held.Thread.Close == nil ||
+		held.Thread.Close.Evidence != ThreadEvidenceNextMessage || held.Thread.Close.Text != "Leave it here." {
+		t.Fatalf("next message evidence: %+v, %v", held, err)
 	}
 }
 
@@ -280,6 +286,11 @@ func TestThreadsListShowsDroppedAndFlagsUntrustedTitles(t *testing.T) {
 func TestThreadProseCheckIsPrecise(t *testing.T) {
 	settings := DefaultThreadSettings()
 	for text, want := range map[string][]string{
+		"Done.\n\n> Should I merge it?":          nil,
+		"Done.\n\n“Should I merge it?”":          nil,
+		"Done.\n\n\"Should I merge it?\"":        nil,
+		"Done.\n\n```\nWant me to publish?\n```": nil,
+
 		"Done.\n\nShould I merge it? Want me to push it?":                {"Should I merge it?", "Want me to push it?"},
 		"Should I merge it?\n\nDone, it is merged.":                      nil,
 		"Done. Is the cache faster? It is, by 2x.":                       nil,
@@ -307,4 +318,57 @@ func TestThreadsTaughtOnlyInTheStrongHarness(t *testing.T) {
 	if without := newHarnessTestWorld(t, nil, nil, nil); without.harness.threadsTaught() != "" {
 		t.Fatal("a Harness with no thread store teaches thread_file")
 	}
+}
+
+// One declared question cannot hide another, including at an interrupted follow-up.
+func TestThreadEndCheckMatchesTheQuestionItFiled(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	filing := `{"threads":[{"kind":"question","title":"Which release?","why":"choose a release"}]}`
+	world.router.script(harnessToolsCall([3]string{"file", HarnessToolThreadFile, filing}), harnessTextCall("Done. Want me to push it?"))
+	if err := world.agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	counted := world.counted(t)
+	if counted["Which release?"] == nil || counted["Want me to push it?"] == nil || !counted["Want me to push it?"].Found {
+		t.Fatalf("left open: %+v", counted)
+	}
+}
+
+// The last plan marks each ask it answered. Clearing the plan cannot silently dispose of an earlier ask.
+func TestThreadEndCheckKeepsTheUnansweredAsk(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	first := `{"goal":"Review","done":"report","asks":[{"text":"Is the retry safe?"},{"text":"Why does it flake?"}],"steps":[]}`
+	last := `{"goal":"Review","done":"report","asks":[{"text":"Why does it flake?","answered":"last message"}],"steps":[]}`
+	world.router.script(harnessToolsCall([3]string{"first", AgentToolWorkPlan, first}), harnessToolsCall([3]string{"last", AgentToolWorkPlan, last}),
+		harnessTextCall("There is a race."), harnessTextCall("Filed the remaining work."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(t.Context(), "Is the retry safe? Why does it flake?", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventAgentSettled)
+	made := world.router.made()
+	if len(made) != 4 || !harnessThreadTestRequestHolds(made[3], "1 unanswered ask") {
+		t.Fatalf("wanted the one unanswered ask in the follow-up, %d calls", len(made))
+	}
+	counted := world.counted(t)
+	ask := counted["Is the retry safe?"]
+	if ask == nil || !ask.Found || ask.What != ThreadWhatAsk || counted["Why does it flake?"] != nil {
+		t.Fatalf("left open: %v", counted)
+	}
+	for _, event := range events {
+		if event.Type == HarnessEventAgentEnd {
+			var asks []struct {
+				Text     string
+				Answered string
+			}
+			if !event.Decode("asks", &asks) || len(asks) != 2 || asks[0].Text != ask.Title || asks[1].Answered != "last message" {
+				t.Fatalf("ask marks: %+v", asks)
+			}
+			return
+		}
+	}
+	t.Fatal("missing end")
 }

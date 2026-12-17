@@ -306,6 +306,20 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 		if err != nil {
 			return nil, err
 		}
+		if thread.What == ThreadWhatProse && agent != nil {
+			for _, ask := range agent.threadCheck.asks {
+				if strings.EqualFold(strings.TrimSpace(thread.Title), threadTextCut(ask.Text, settings.TitleMaxCharCount)) || (thread.Where.Message != "" && thread.Where.Message == ask.Text) {
+					thread.What = ThreadWhatAsk
+					thread.Where.Message = threadTextCut(ask.Text, settings.WhereMaxCharCount)
+					break
+				}
+			}
+		}
+		// Validate the entire batch before writing the first entry.
+		thread.Id = NewId()
+		if err := thread.validate(settings); err != nil {
+			return nil, err
+		}
 		built = append(built, thread)
 	}
 	lines := []string{}
@@ -463,6 +477,9 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 		if err := decoder.Decode(&request); err != nil {
 			return nil, errors.Join(ErrThreadInvalid, err)
 		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return nil, ErrThreadInvalid
+		}
 	}
 	settings := threads.store.Settings()
 	prefixes := []string{}
@@ -496,7 +513,7 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 			continue
 		}
 		inRun := thread.Source.RunId != nil && *thread.Source.RunId == runId
-		if !inRun && !harnessThreadUnder(thread, prefixes) {
+		if (!inRun || request.Where != "") && !harnessThreadUnder(thread, prefixes) {
 			continue
 		}
 		if settings.ListMaxCount <= shown {
@@ -520,13 +537,13 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 	return &HarnessToolResult{Text: strings.Join(lines, "\n"), Trust: trust}, nil
 }
 
-// Whether thread's repository, worktree or folder is under one of prefixes; with none, every thread is.
+// A leg with no workspace folder cannot use it to see other runs' threads.
 func harnessThreadUnder(thread *Thread, prefixes []string) bool {
-	if len(prefixes) == 0 {
-		return true
-	}
 	for _, prefix := range prefixes {
 		prefix = strings.TrimRight(prefix, "/")
+		if prefix == "" {
+			continue
+		}
 		for _, place := range []string{thread.Where.Repository, thread.Where.Worktree, thread.Source.Folder} {
 			if place != "" && (place == prefix || strings.HasPrefix(place, prefix+"/")) {
 				return true
@@ -553,7 +570,10 @@ func harnessThreadLine(version *ThreadVersion, now time.Time, dropped bool) stri
 		parts = append(parts, "where: "+strings.Join(where, " "))
 	}
 	if thread.ActivityMillis != 0 {
-		parts = append(parts, "age: "+harnessThreadAge(now.Sub(time.UnixMilli(thread.ActivityMillis))))
+		parts = append(parts, "age: "+harnessThreadAge(thread.Age(now)))
+	}
+	if thread.Where.RefsReadMillis > 0 {
+		parts = append(parts, "remote refs read "+harnessThreadAge(now.Sub(time.UnixMilli(thread.Where.RefsReadMillis)))+" ago")
 	}
 	source := harnessThreadSourceNames[thread.Source.Kind]
 	if thread.Source.Model != "" {

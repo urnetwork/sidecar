@@ -1,0 +1,197 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Before removing a local workspace, preserve outstanding work on its run's own EVS branch (§36.7).
+// Only worktrees of the bundled git qualify. Any refusal or incomplete save retains the directory.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The run's identity and the store that must take the saved branch before cleanup proceeds.
+type ThreadWorkspaceArgs struct {
+	Source     ThreadSource
+	Store      HarnessThreads
+	Committer  *GitCommitter
+	RunTainted bool
+}
+
+// Saves the current worktree, leaving the original branch tip untouched. A committed push whose
+// filing failed can be retried on the same branch without another commit or a force push.
+func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *ThreadWorkspaceArgs) (*ThreadFiling, error) {
+	if args == nil || args.Store == nil || args.Source.RunId == nil || args.Source.AgentId == nil || args.Committer == nil {
+		return nil, ErrThreadInvalid
+	}
+	if _, _, err := self.connected(); err != nil {
+		return nil, err
+	}
+	if gitMergeInProgress(self.fileSystem) {
+		return nil, ErrGitSwitchMerging
+	}
+	branch := "ur/" + args.Source.RunId.String() + "/open"
+	target := GitBranchPrefix + branch
+	head, err := self.refs.Head()
+	if err != nil {
+		return nil, err
+	}
+	if head.Symbolic != target {
+		if existing, err := self.refs.Read(target); err != nil {
+			return nil, err
+		} else if existing != nil {
+			return nil, ErrGitBranchExists
+		}
+		tip, err := self.refs.ResolveHead()
+		if err != nil {
+			return nil, err
+		}
+		if tip != nil {
+			if err := self.refs.Update(target, *tip, nil); err != nil {
+				return nil, err
+			}
+		}
+		if err := self.refs.SetHead(&GitHead{Symbolic: target}); err != nil {
+			return nil, err
+		}
+	}
+	status, err := self.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(status.Files)+len(status.Untracked) > 0 {
+		if err := self.Add(ctx, &GitAddArgs{All: true}); err != nil {
+			return nil, err
+		}
+		if _, err := self.Commit(ctx, &GitCommitArgs{Messages: []string{"Save the work left in the run workspace"}, Committer: args.Committer}); err != nil && !errors.Is(err, ErrGitCommitNothing) {
+			return nil, err
+		}
+	}
+	pushed, err := self.Push(ctx, &GitPushArgs{Branch: branch, RemoteBranch: branch, RunTainted: args.RunTainted, AgentId: args.Source.AgentId})
+	if err != nil {
+		return nil, err
+	}
+	if pushed.NewTip == nil {
+		return nil, ErrThreadInvalid
+	}
+	thread := &Thread{
+		Kind: ThreadKindWork, What: ThreadWhatWorkspace, Source: args.Source, Title: threadTextCut("Work saved on "+branch, args.Store.Settings().TitleMaxCharCount),
+		Next: "review the saved work", Where: ThreadWhere{Repository: self.Remote(), Branch: branch, Oid: pushed.NewTip}, Found: true,
+	}
+	return args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
+}
+
+// The run is idle. A failure leaves the original workspace in place for recovery, including when a
+// repository has independent branches or stashes that a snapshot of the checked-out files cannot carry.
+func (self *harnessAgent) closeThreadWorkspace() error {
+	if self.harness.threads == nil || self.profile != HarnessProfileLocal {
+		return self.workspace.Remove()
+	}
+	store := self.harness.threads.store
+	settings := store.Settings()
+	ctx, cancel := context.WithTimeout(context.Background(), settings.EndCheckTimeout)
+	defer cancel()
+	root := self.workspace.HostPath()
+	repos, err := ThreadFindRepositories(ctx, root, settings.FolderDepth, settings.Scan)
+	var held error
+	if err != nil {
+		held = err
+	}
+	for _, repo := range repos {
+		if err := self.saveThreadWorktree(ctx, repo, store); err != nil {
+			held = errors.Join(held, err)
+		}
+	}
+	if held != nil {
+		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.closeWorkspace(false))
+	}
+	return self.workspace.Remove()
+}
+
+// Recheck at cleanup, independently of the model. Only the registered git tool's client,
+// its ordinary listing rules, and an explicit write grant allow the run's open branch.
+func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, store HarnessThreads) error {
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings()})
+	if err != nil {
+		return err
+	}
+	if scan.Unverified != nil {
+		return scan.Unverified
+	}
+	if len(scan.Findings) == 0 {
+		return nil
+	}
+	for _, finding := range scan.Findings {
+		if finding.Unverified || finding.What == ThreadWhatStash || finding.What == ThreadWhatWorktree {
+			return ErrThreadInvalid
+		}
+	}
+	if self.harness.network == nil {
+		return ErrGitNotConnected
+	}
+	registered, _, ok := self.harness.tools.Tool(HarnessToolGit, HarnessProfileLocal)
+	tool, git := registered.(*GitTool)
+	if !ok || !git || tool == nil {
+		return ErrGitNotConnected
+	}
+	clientId := tool.clientOf()
+	if clientId == nil {
+		return ErrGitCommitNoCommitter
+	}
+	relative, err := filepath.Rel(self.workspace.HostPath(), path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return ErrThreadInvalid
+	}
+	fileSystem, release, err := newGitWorkspaceFileSystem(self.workspace, filepath.ToSlash(relative))
+	if err != nil {
+		return err
+	}
+	defer release()
+	if _, err := fileSystem.Lstat(gitStateName); err != nil {
+		return err
+	}
+	repo, err := OpenGitRepository(ctx, &GitOpenArgs{FileSystem: fileSystem, Settings: tool.settings})
+	if err != nil {
+		return err
+	}
+	head, err := repo.refs.Head()
+	if err != nil {
+		return err
+	}
+	current := strings.TrimPrefix(head.Symbolic, GitBranchPrefix)
+	save := false
+	for _, finding := range scan.Findings {
+		if finding.What == ThreadWhatUnpushed && finding.Where.Branch != current {
+			return ErrThreadInvalid
+		}
+		if finding.What == ThreadWhatUncommitted || finding.What == ThreadWhatUnpushed {
+			save = true
+		}
+	}
+	if !save {
+		return nil
+	}
+	remote, err := ParseGitRemoteUrl(repo.Remote())
+	if err != nil {
+		return err
+	}
+	if err := harnessDesignAllow(self.harness.network, self.harness.clock.Now(), harnessDesignRepoAccess(remote.RepoId, protocol.AclAction_ACL_ACTION_WRITE)); err != nil {
+		return err
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, AgentName: self.name, Profile: self.profile, ToolName: HarnessToolGit, Workspace: self.workspace})
+	client, err := tool.evsOf(ctx, call, remote)
+	if err != nil {
+		return err
+	}
+	if err := repo.Connect(&GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error { return self.run.Taint(ctx, RunTaintUntrustedData) }}); err != nil {
+		return err
+	}
+	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
+	_, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
+	return err
+}

@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"hash"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -93,10 +94,33 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 	}
 }
 
+// A single read through a policy-approved connection (§36.8). Heads includes other people's branches
+// for push evidence only. The connection limits pull requests to those belonging to the member's work.
+type ThreadRemoteSnapshot struct {
+	DefaultBranch  string
+	Heads          map[string]EvsGitOid
+	PushedByMember map[string]bool
+	PullRequests   []ThreadPullRequest
+}
+
+// A pull request read through the person's connection. Closed but unmerged remains counted.
+type ThreadPullRequest struct {
+	Id      string
+	Branch  string
+	Tip     EvsGitOid
+	WaitsOn ThreadWaitsOn
+	Merged  bool
+	Closed  bool
+	By      ThreadCloser
+	Who     string
+}
+
 // What one scan reads.
 type ThreadScanArgs struct {
 	// Any worktree of the repository.
 	Path string
+	// Nil when the signed policy has no read connection. Never run a local credential helper.
+	Remote *ThreadRemoteSnapshot
 	// The person's default branch for it (Settings › Agents), "" for the remote's HEAD, then main, then master.
 	DefaultBranch string
 	// Tips of threads filed before whose branch may be gone: how each stands now (ThreadScanResult.Tips).
@@ -126,6 +150,8 @@ type ThreadScanResult struct {
 	Branches map[string]EvsGitOid
 	// The branches read merged, with the evidence (§36.7's merged).
 	Merged map[string]*ThreadClose
+	// The disposition of each closed pull request, keyed by its host id.
+	ClosedPulls map[string]*ThreadClose
 	// The stash entries.
 	Stashes map[EvsGitOid]bool
 	// The worktrees read, by folder, and whether each held nothing open.
@@ -207,7 +233,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		return nil, err
 	}
 	result := &ThreadScanResult{
-		Repository: repository, Branches: map[string]EvsGitOid{}, Merged: map[string]*ThreadClose{},
+		Repository: repository, Branches: map[string]EvsGitOid{}, Merged: map[string]*ThreadClose{}, ClosedPulls: map[string]*ThreadClose{},
 		Stashes: map[EvsGitOid]bool{}, Worktrees: map[string]bool{}, Tips: map[EvsGitOid]ThreadTipState{},
 	}
 	branches, err := self.refs.List(GitBranchPrefix)
@@ -221,6 +247,24 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	if err != nil {
 		return nil, err
 	}
+	named := args.DefaultBranch
+	if snapshot := args.Remote; snapshot != nil {
+		if named == "" {
+			named = snapshot.DefaultBranch
+		}
+		// A connected scan replaces stale tracking refs in memory only.
+		remotes = nil
+		names := slices.Sorted(maps.Keys(snapshot.Heads))
+		if len(names) > self.scan.BranchCount {
+			return nil, fmt.Errorf("more than %d remote branches", self.scan.BranchCount)
+		}
+		for _, name := range names {
+			if err := GitCheckRefName(GitBranchPrefix + name); err != nil {
+				return nil, err
+			}
+			remotes = append(remotes, GitRef{Name: GitRemotePrefix + name, Oid: snapshot.Heads[name]})
+		}
+	}
 	tags, err := self.refs.List(GitTagPrefix)
 	if err != nil {
 		return nil, err
@@ -233,10 +277,10 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		remoteTips = append(remoteTips, remote.Oid)
 	}
 	refsReadMillis := int64(0)
-	if 0 < len(remotes) {
+	if args.Remote == nil && 0 < len(remotes) {
 		refsReadMillis = self.refsReadMillis()
 	}
-	defaultName, defaultTips := self.defaultBranch(args.DefaultBranch, branches, remotes)
+	defaultName, defaultTips := self.defaultBranch(named, branches, remotes)
 	result.DefaultBranch = defaultName
 	tagTips, err := self.peelAll(threadRefOids(tags))
 	if err != nil {
@@ -264,15 +308,58 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		result.Findings = append(result.Findings, findings...)
 	}
 
+	// Remote-only work belongs to this member only when their own push is known.
+	if snapshot := args.Remote; snapshot != nil {
+		for _, remote := range remotes {
+			name := strings.TrimPrefix(remote.Name, GitRemotePrefix)
+			if _, local := result.Branches[name]; !local && snapshot.PushedByMember[name] {
+				branches = append(branches, GitRef{Name: GitBranchPrefix + name, Oid: remote.Oid})
+				result.Branches[name] = remote.Oid
+			}
+		}
+		for _, pull := range snapshot.PullRequests {
+			if pull.Id == "" || pull.Branch == "" {
+				return nil, ErrThreadInvalid
+			}
+			switch {
+			case pull.Merged:
+				result.ClosedPulls[pull.Id] = &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidenceMergedPullRequest, Text: threadTextCut("merged as "+pull.Id, self.settings.WhyMaxCharCount)}
+			case pull.Closed:
+				by := pull.By
+				if by == 0 {
+					by = ThreadCloserUnknown
+				}
+				result.ClosedPulls[pull.Id] = &ThreadClose{By: by, Who: threadTextCut(pull.Who, self.settings.WhereMaxCharCount), Text: "pull request closed without merging"}
+			default:
+				waits := pull.WaitsOn
+				if waits == 0 {
+					waits = ThreadWaitsOnPerson
+				}
+				tip := pull.Tip
+				result.Findings = append(result.Findings, &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, State: ThreadStateOpen, WaitsOn: waits,
+					Title: threadTextCut(pull.Id+": "+pull.Branch, self.settings.TitleMaxCharCount), Next: "review the pull request",
+					Where: ThreadWhere{Repository: repository, Branch: pull.Branch, PullRequest: pull.Id, Oid: &tip}})
+			}
+		}
+	}
 	// the branches
 	for _, branch := range branches {
 		if err := self.ctx.Err(); err != nil {
 			return nil, err
 		}
 		name := strings.TrimPrefix(branch.Name, GitBranchPrefix)
-		finding, merged, err := self.branchFinding(repository, name, branch.Oid, defaultName, defaultTips, remoteTips, 0 < len(remotes))
+		finding, merged, err := self.branchFinding(repository, name, branch.Oid, defaultName, defaultTips, remoteTips, args.Remote != nil || 0 < len(remotes))
 		if err != nil {
 			return nil, err
+		}
+		if args.Remote != nil && (merged == nil || merged.Evidence != ThreadEvidenceReachable) {
+			for _, pull := range args.Remote.PullRequests {
+				if pull.Merged && (pull.Tip == branch.Oid || (pull.Tip == (EvsGitOid{}) && pull.Branch == name)) {
+					merged = result.ClosedPulls[pull.Id]
+					finding = nil
+					break
+				}
+			}
 		}
 		if merged != nil {
 			result.Merged[name] = merged

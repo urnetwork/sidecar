@@ -19,3 +19,8 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
 	return newHarnessMemoryWorkspace(args.CapByteCount), nil
 }
+
+// The browser has no on-disk worktrees.
+func (self *harnessAgent) closeThreadWorkspace() error {
+	return self.workspace.Remove()
+}
