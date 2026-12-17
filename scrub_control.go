@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The control protocol for the person's redactions. Both the desktop daemon and the
 // sdk use the same parameter types. The value travels only in a secret request.
