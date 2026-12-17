@@ -34,6 +34,14 @@ type PlanSettings struct {
 	// How often a signed-in device reads the plan's model list from the company: §30.7's daily. Read by the plan's
 	// models (PLAN-M12-08), which are not built yet.
 	ModelListInterval time.Duration
+
+	// A device's host id (§30.5's step 2, ext_agent_host_id): 16 random bytes it makes once and keeps, a format size
+	// the registration sends as hex (plan_store.go).
+	HostIdByteCount int
+	// How many times one call for an access token reads the login again after it moved under it (another device's
+	// renewal landing, a sign-in, a lost race), before it fails: 8, a reading past the three devices' renewal a
+	// person may race (plan_renew.go).
+	RenewalReadMaxCount int
 }
 
 // The plans area's defaults, the only place one is set: a two-plan policy line and the lists each provider can supply,
@@ -49,5 +57,7 @@ func DefaultPlanSettings() *PlanSettings {
 		EgressWaitMax:                20 * time.Second,
 		GatewayCallMaxCount:          2,
 		ModelListInterval:            24 * time.Hour,
+		HostIdByteCount:              16,
+		RenewalReadMaxCount:          8,
 	}
 }

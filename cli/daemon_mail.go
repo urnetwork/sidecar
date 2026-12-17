@@ -47,6 +47,13 @@
 // how the daemon tells a person's call from an agent's on the same-user socket). MailVault still refuses every device
 // that is not the owner's consented one, which answers the call's refusal.
 //
+// On a Community daemon whose store holds no mail repos (§15.4's paired mail; D-SDK-41; STORAGE-814.md T63) each of
+// these methods' MailClient calls is the receiver's: through it where this daemon is paired with it, its vault and
+// codes only for a daemon that is a consented device of the mailbox's owner, and MAIL_ON_RECEIVER where it is not
+// paired; an act while the receiver is away answers EVS_HOLDER_OFFLINE, never queued. A refusal's text carries either
+// code as the core's errors spell it, which the sdk's remote backend reads (sidecar_mail_place.go), and
+// mail.place (cmd_mail_place.go) says where the mail is.
+//
 // Params are read strictly. A reply carries ids, addresses, words, the person's own vault fields on a confirmed call,
 // and codes, never a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys and tokens. No
 // method logs an address, a password, a code or a secret, and no refusal names one.
