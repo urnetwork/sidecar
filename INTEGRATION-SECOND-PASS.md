@@ -608,18 +608,18 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [IREV-1](DESIGN-SECOND-PASS.md#irev-1) | The reviewer sees only the task, the result and the evidence | **P0** | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
-| [IREV-2](DESIGN-SECOND-PASS.md#irev-2) | It checks once, at delivery, before the outward action and before done | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world) |
-| [IREV-3](DESIGN-SECOND-PASS.md#irev-3) | A fail gets one retry with its reasons, counted among the three attempts | **P0** | second pass, on M13a | stack (ScriptedModel) |
-| [IREV-4](DESIGN-SECOND-PASS.md#irev-4) | Failing again, an unattended run's send waits for the person as kind 31 | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world, a test clock) |
-| [IREV-5](DESIGN-SECOND-PASS.md#irev-5) | On an attended run the person decides at once | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [IREV-6](DESIGN-SECOND-PASS.md#irev-6) | The default reviewer is of another family, under the run's floors | **P0** | second pass, on M12a | stack (FakeInferenceProvider, a test catalog) |
-| [IREV-7](DESIGN-SECOND-PASS.md#irev-7) | Labels and floors bind the reviewer | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [IREV-8](DESIGN-SECOND-PASS.md#irev-8) | The reviewer's reasons are untrusted, and change nothing by themselves | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [IREV-9](DESIGN-SECOND-PASS.md#irev-9) | Its cost is held when the run starts, on a line of its own | P1 | second pass, on M12a | stack (FakeInferenceProvider) |
-| [IREV-10](DESIGN-SECOND-PASS.md#irev-10) | Where it is on, and who turns it off | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [IREV-11](DESIGN-SECOND-PASS.md#irev-11) | With a reviewer set, the mentor's delivery consult is skipped | P1 | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
-| [IREV-12](DESIGN-SECOND-PASS.md#irev-12) | The mentor and the reviewer are named apart everywhere | P2 | second pass, on M12a | stack (a static check over the release's texts) |
+| [IREV-1](INTEGRATION.md#irev-1) | The reviewer sees only the task, the result and the evidence | **P0** | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
+| [IREV-2](INTEGRATION.md#irev-2) | It checks once, at delivery, before the outward action and before done | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world) |
+| [IREV-3](INTEGRATION.md#irev-3) | A fail gets one retry with its reasons, counted among the three attempts | **P0** | second pass, on M13a | stack (ScriptedModel) |
+| [IREV-4](INTEGRATION.md#irev-4) | Failing again, an unattended run's send waits for the person as kind 31 | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world, a test clock) |
+| [IREV-5](INTEGRATION.md#irev-5) | On an attended run the person decides at once | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [IREV-6](INTEGRATION.md#irev-6) | The default reviewer is of another family, under the run's floors | **P0** | second pass, on M12a | stack (FakeInferenceProvider, a test catalog) |
+| [IREV-7](INTEGRATION.md#irev-7) | Labels and floors bind the reviewer | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [IREV-8](INTEGRATION.md#irev-8) | The reviewer's reasons are untrusted, and change nothing by themselves | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [IREV-9](INTEGRATION.md#irev-9) | Its cost is held when the run starts, on a line of its own | P1 | second pass, on M12a | stack (FakeInferenceProvider) |
+| [IREV-10](INTEGRATION.md#irev-10) | Where it is on, and who turns it off | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [IREV-11](INTEGRATION.md#irev-11) | With a reviewer set, the mentor's delivery consult is skipped | P1 | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
+| [IREV-12](INTEGRATION.md#irev-12) | The mentor and the reviewer are named apart everywhere | P2 | second pass, on M12a | stack (a static check over the release's texts) |
 
 ### Entry 25: The prompt cache, maximized to minimize cost (CO-135 to CO-137)
 
