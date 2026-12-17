@@ -15,6 +15,8 @@ For shared lists, include the feature’s own entries and preserve other writers
 
 Record commands, selectors, profiles, actual exit codes and log paths. Confirm expected tests executed. A missing result, skipped test or empty selector provides no evidence.
 
+For Go overlays, build each key from the directory that `"$T/lowgo" list -find -f '{{.Dir}}' <package>` reports in the test environment. A worktree and its physical path can name the same file while Go applies only one spelling. Confirm the intended input with the same target, tags and overlay before interpreting a comparison. Prefer the actual merged checkout when available.
+
 For long checks, persist the entire script’s output and exit status independently of the terminal. Use `"$F/check-run" "$S/scratch/<track>/<attempt>" <command> ...` with a fresh directory, or an existing launcher that records equivalent evidence. Keep the normal wrappers inside the command. After an interruption inspect `"$F/check-run" --status <attempt-directory>`, the live process and the log before continuing. Let a live job finish. Recheck an unknown status and recover missing evidence only after confirming that the original job ended.
 
 - In each changed Go module use lowgo build ./..., vet the changed packages and run focused tests with -count=1 -run, both plain and -tags sidecar_testhooks. Include the relevant direct-path selector, success path and refusal cases. Check current tip failures for overlap. Keep sidecar and sdk root suites on the tip shards.
