@@ -102,8 +102,8 @@ type Engines struct {
 	bootstrapSigned map[[sha256.Size]byte]*bridge.Signed
 }
 
-// evs and gkm on net's host behind the real gate, the Net's api serving their origins and minting their scopes.
-// settings may be nil for the defaults.
+// evs and gkm on net's host behind the real gate, the Net's api serving their origins and minting their scopes, and
+// Pro's tier for every network the test does not set. settings may be nil for the defaults.
 func NewEngines(t testing.TB, net *sidecartest.Net, settings *EnginesSettings) *Engines {
 	t.Helper()
 	if settings == nil {
@@ -121,6 +121,10 @@ func NewEngines(t testing.TB, net *sidecartest.Net, settings *EnginesSettings) *
 		loads:    sidecar.NewMonitorValue(uint64(0)),
 	}
 	sidecartest.RegisterEvsTwins(net.Fakes().Redis)
+	// the engines are a hosted store, which only Pro and Team networks have: every network a test does not set answers
+	// Pro's tier, so a device, which learns its tier at its first generation on every host (QD-1887), reads hosted and
+	// stands on them; a test that means Community sets it
+	net.Fakes().Quota.SetDefaultLimits(&sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 
 	gateSettings := sidecar.DefaultAclGateSettings()
 	gateSettings.Log = sidecar.NewNoopLogger()
