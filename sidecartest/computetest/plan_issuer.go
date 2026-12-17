@@ -331,6 +331,14 @@ func (self *FakePlanIssuer) serveHttp(w http.ResponseWriter, incoming *http.Requ
 		return
 	}
 	switch request.URL.Path {
+	case fakeOauthDiscoveryPath:
+		// OIDC discovery at the issuer host's root too, where a plan's sign-in looks for it: the plans line names its
+		// issuer by origin alone (§30.4's hosts). The document is the realm's, its issuer the realm's URL on this host.
+		if request.Method == http.MethodGet {
+			request.URL.Path = strings.TrimPrefix(self.oauth.DiscoveryUrl(), "https://"+self.host)
+			self.oauth.serveHttp(w, request)
+			return
+		}
 	case fakePlanRegisterPath:
 		if self.kind == FakePlanChatGpt && request.Method == http.MethodPost {
 			self.serveRegistration(w, request)

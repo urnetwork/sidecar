@@ -11,7 +11,8 @@
 //	azp    the client id, where present (steps 4 and 5)
 //	exp    ahead of the device's clock
 //	iat    within IdTokenIssuedSkew of the device's clock, either way
-//	nonce  the flow's, compared in constant time (step 11)
+//	nonce  the flow's, compared in constant time (step 11); none at all for a device-code sign-in (RFC 8628), which
+//	       sends no authorization request to carry one (a plan's, plan_signin_grok.go)
 //	sub    present, plain text within the settings' string bound: with iss, the connection's identity (OIDC Core
 //	       section 5.7), which adding a feature, Use on this device and connecting again hold the new sign-in to
 //
@@ -159,6 +160,9 @@ type ConnectIdTokenExpect struct {
 	ClientId    string
 	// The flow's nonce.
 	Nonce string
+	// A device-code sign-in (RFC 8628) sends no authorization request to carry a nonce, its tokens coming to the device
+	// straight from the token endpoint over TLS: no nonce is expected, and a token that carries one is refused.
+	NonceAbsent bool
 	// The device's clock now.
 	Now time.Time
 	// IdTokenIssuedSkew.
@@ -169,7 +173,7 @@ type ConnectIdTokenExpect struct {
 
 // Holds the token to expect (see the file header); the refusal names the check, never a value.
 func (self *ConnectIdToken) Check(expect *ConnectIdTokenExpect) error {
-	if expect == nil || expect.ClientId == "" || expect.Nonce == "" {
+	if expect == nil || expect.ClientId == "" || (expect.Nonce == "") != expect.NonceAbsent {
 		return connectIdTokenRefusal("nothing to check it against")
 	}
 	issuerMatches := self.Iss != "" && (self.Iss == expect.Issuer || slices.Contains(expect.IssAlso, self.Iss))
@@ -196,7 +200,11 @@ func (self *ConnectIdToken) Check(expect *ConnectIdTokenExpect) error {
 	if self.Iat == 0 || self.Iat < now-skew || now+skew < self.Iat {
 		return connectIdTokenRefusal("iat is not within %s of now", expect.IssuedSkew)
 	}
-	if subtle.ConstantTimeCompare([]byte(self.Nonce), []byte(expect.Nonce)) != 1 {
+	if expect.NonceAbsent {
+		if _, present := self.claims["nonce"]; present {
+			return connectIdTokenRefusal("a nonce where the sign-in sent none")
+		}
+	} else if subtle.ConstantTimeCompare([]byte(self.Nonce), []byte(expect.Nonce)) != 1 {
 		return connectIdTokenRefusal("nonce is not the flow's")
 	}
 	if self.Sub == "" || !connectionTextValid(self.Sub, expect.StringMaxByteCount) {
