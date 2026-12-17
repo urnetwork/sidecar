@@ -295,6 +295,9 @@ func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *
 	}
 	var replaces *Id
 	if args.Replaces != nil {
+		if (args.Replaces.Thread.What == ThreadWhatEditorDraft) != (thread.What == ThreadWhatEditorDraft) {
+			return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
+		}
 		if args.Replaces.Thread.Id != thread.Id {
 			return nil, fmt.Errorf("%w: a version replacing another thread's", ErrThreadInvalid)
 		}
@@ -351,6 +354,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if args == nil || args.Thread == nil {
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
 	}
+	if args.Thread.What == ThreadWhatEditorDraft && (args.Agent || !args.Thread.isEditorDraft()) {
+		return nil, fmt.Errorf("%w: a draft must name the person's own sealed document", ErrThreadInvalid)
+	}
 	var notify func()
 	defer func() {
 		if notify != nil {
@@ -365,6 +371,10 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	now := self.clock.Now().UnixMilli()
 	filing := args.Thread.Clone()
+	if existing := newest[filing.Id]; existing != nil &&
+		(existing.Thread.What == ThreadWhatEditorDraft) != (filing.What == ThreadWhatEditorDraft) {
+		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
+	}
 	key := filing.Key()
 	var counted, dropped *ThreadVersion
 	for _, version := range newest {

@@ -933,8 +933,8 @@ message SupportMessageBody {                // support_message (M13b)
 message ThreadBody {                        // thread (second pass, entry 4)
   bytes thread_id = 1;                      // 16 bytes, the same in every version
   bytes replaces = 2;                       // the entry id of the version this one replaces, empty on the first
-  uint32 kind = 3;                          // 1 question, 2 work, 3 problem, 4 draft
-  uint32 what = 4;                          // what it is (thread.go's ThreadWhat)
+  uint32 kind = 3;                          // 1 question, 2 work (including editor drafts), 3 problem, 4 reserved (QD-1960)
+  uint32 what = 4;                          // what it is (thread.go's ThreadWhat), 26 an editor draft of kind 2
   ThreadSource source = 5;
   string title = 6;                         // at most 120 characters
   string why = 7;                           // at most 300, the agent's

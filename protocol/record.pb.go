@@ -8500,8 +8500,8 @@ type ThreadBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ThreadId      []byte                 `protobuf:"bytes,1,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"` // 16 bytes, the same in every version
 	Replaces      []byte                 `protobuf:"bytes,2,opt,name=replaces,proto3" json:"replaces,omitempty"`                 // the entry id of the version this one replaces, empty on the first
-	Kind          uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`                        // 1 question, 2 work, 3 problem, 4 draft
-	What          uint32                 `protobuf:"varint,4,opt,name=what,proto3" json:"what,omitempty"`                        // what it is (thread.go's ThreadWhat)
+	Kind          uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`                        // 1 question, 2 work (including editor drafts), 3 problem, 4 reserved (QD-1960)
+	What          uint32                 `protobuf:"varint,4,opt,name=what,proto3" json:"what,omitempty"`                        // what it is (thread.go's ThreadWhat), 26 an editor draft of kind 2
 	Source        *ThreadSource          `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"`
 	Title         string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"` // at most 120 characters
 	Why           string                 `protobuf:"bytes,7,opt,name=why,proto3" json:"why,omitempty"`     // at most 300, the agent's

@@ -34,14 +34,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What a thread is at the top: question, work, problem or draft (§36.5's kinds).
+// What a thread is at the top: question, work or problem (§36.5).
 type ThreadKind uint32
 
 const (
 	ThreadKindQuestion ThreadKind = 1
 	ThreadKindWork     ThreadKind = 2
 	ThreadKindProblem  ThreadKind = 3
-	ThreadKindDraft    ThreadKind = 4
+	// Reserved by QD-1960. An editor draft is work, with what 26.
+	ThreadKindDraft ThreadKind = 4
 )
 
 // What a thread names within its kind (§36.6, §36.7).
@@ -80,6 +81,8 @@ const (
 	ThreadWhatChildBranch ThreadWhat = 24
 	// a workspace's unsaved work, pushed to ur/<run>/open before its removal
 	ThreadWhatWorkspace ThreadWhat = 25
+	// The person's editor draft. The document itself stays separately sealed (§39.16, QD-1960).
+	ThreadWhatEditorDraft ThreadWhat = 26
 )
 
 // A thread's state (§36.5's states).
@@ -311,6 +314,8 @@ func (self *Thread) Key() string {
 			return fmt.Sprintf("work|%s|pull|%s", repository, where.PullRequest)
 		case ThreadWhatUnreadable:
 			return fmt.Sprintf("work|%s|unreadable", repository)
+		case ThreadWhatEditorDraft:
+			return fmt.Sprintf("editor|%x", self.Id[:])
 		case ThreadWhatWorkspace:
 			return fmt.Sprintf("workspace|%s|%s|%s", run, repository, where.Branch)
 		case ThreadWhatLaterList, ThreadWhatParkedCall, ThreadWhatJobResult, ThreadWhatCheckpoint:
@@ -392,6 +397,8 @@ type ThreadSettings struct {
 	FolderStable time.Duration
 	// How long an attached session idles before its folder is scanned: an hour (§36.8's sessions).
 	SessionIdle time.Duration
+	// Bound on pending session notifications while the scanner is busy reading a repository.
+	SessionQueueCount int
 	// The prose check's openings, lowercased: a sentence of the last paragraph put to the person, ending with a
 	// question mark and opening with one, is a question (§36.6's prose; the bench keeps the list, §33.12, tuned for
 	// precision, Q-THR-9).
@@ -423,6 +430,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
 		SessionIdle:         time.Hour,
+		SessionQueueCount:   128,
 		ProseOpenings: []string{
 			"should i", "shall i", "want me to", "do you want", "would you like", "do you want me to",
 			"would you prefer", "should we", "shall we", "can you confirm", "could you confirm", "which do you prefer",
@@ -474,15 +482,28 @@ func threadTextCut(text string, maxCharCount int) string {
 	return string(runes[:maxCharCount-1]) + "…"
 }
 
+// The id names the separately sealed draft. No file content, diff, git state or agent report belongs here.
+func (self *Thread) isEditorDraft() bool {
+	where := &self.Where
+	return self.Id != (Id{}) && self.Kind == ThreadKindWork && self.What == ThreadWhatEditorDraft &&
+		self.Source.AgentId == nil && self.Source.RunId == nil && !self.Found &&
+		self.Why == "" && self.Next == "" && self.DefaultChoice == "" && len(where.Paths) == 1 &&
+		where.Paths[0] != "" && where.Message == "" && where.PullRequest == "" && where.Oid == nil &&
+		where.Count == 0 && len(where.Fingerprint) == 0 && where.RefsReadMillis == 0 && !where.AtRisk
+}
+
 // Holds the thread to §36.5's rules before it is written.
 func (self *Thread) validate(settings *ThreadSettings) error {
 	refused := func(what string) error {
 		return fmt.Errorf("%w: %s", ErrThreadInvalid, what)
 	}
 	switch self.Kind {
-	case ThreadKindQuestion, ThreadKindWork, ThreadKindProblem, ThreadKindDraft:
+	case ThreadKindQuestion, ThreadKindWork, ThreadKindProblem:
 	default:
 		return refused("an unknown kind")
+	}
+	if self.What == ThreadWhatEditorDraft && !self.isEditorDraft() {
+		return refused("an editor draft needs a single target and no agent report")
 	}
 	if self.Kind == ThreadKindProblem && (self.Source.RunId == nil || self.Close != nil && self.Close.By != ThreadCloserPerson) {
 		return refused("only the person may close a reported problem")

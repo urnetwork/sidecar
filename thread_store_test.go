@@ -128,7 +128,7 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 	}
 	for _, each := range []pin{
 		{name: "kind question", value: uint32(sidecar.ThreadKindQuestion), want: 1}, {name: "kind work", value: uint32(sidecar.ThreadKindWork), want: 2},
-		{name: "kind problem", value: uint32(sidecar.ThreadKindProblem), want: 3}, {name: "kind draft", value: uint32(sidecar.ThreadKindDraft), want: 4},
+		{name: "kind problem", value: uint32(sidecar.ThreadKindProblem), want: 3}, {name: "kind draft reserved", value: uint32(sidecar.ThreadKindDraft), want: 4},
 		{name: "what asked", value: uint32(sidecar.ThreadWhatAsked), want: 1}, {name: "what prose", value: uint32(sidecar.ThreadWhatProse), want: 2},
 		{name: "what ask", value: uint32(sidecar.ThreadWhatAsk), want: 3}, {name: "what redacted", value: uint32(sidecar.ThreadWhatRedacted), want: 4},
 		{name: "what uncommitted", value: uint32(sidecar.ThreadWhatUncommitted), want: 10},
@@ -143,6 +143,7 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 		{name: "what checkpoint", value: uint32(sidecar.ThreadWhatCheckpoint), want: 23},
 		{name: "what child branch", value: uint32(sidecar.ThreadWhatChildBranch), want: 24},
 		{name: "what workspace", value: uint32(sidecar.ThreadWhatWorkspace), want: 25},
+		{name: "what editor draft", value: uint32(sidecar.ThreadWhatEditorDraft), want: 26},
 		{name: "source run", value: uint32(sidecar.ThreadSourceRun), want: 1}, {name: "source session", value: uint32(sidecar.ThreadSourceSession), want: 2},
 		{name: "source folder", value: uint32(sidecar.ThreadSourceFolder), want: 3},
 		{name: "state open", value: uint32(sidecar.ThreadStateOpen), want: 1}, {name: "state finishing", value: uint32(sidecar.ThreadStateFinishing), want: 2},

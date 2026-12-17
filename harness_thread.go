@@ -174,7 +174,7 @@ type HarnessThreadView struct {
 
 // The names a thread's fields show by.
 var (
-	harnessThreadKindNames  = map[ThreadKind]string{ThreadKindQuestion: "question", ThreadKindWork: "work", ThreadKindProblem: "problem", ThreadKindDraft: "draft"}
+	harnessThreadKindNames  = map[ThreadKind]string{ThreadKindQuestion: "question", ThreadKindWork: "work", ThreadKindProblem: "problem"}
 	harnessThreadStateNames = map[ThreadState]string{
 		ThreadStateOpen: "open", ThreadStateFinishing: "finishing", ThreadStateFinished: "finished", ThreadStateDropped: "dropped",
 		ThreadStateGoneUnmerged: "gone unmerged",
@@ -188,7 +188,7 @@ var (
 		ThreadWhatWorktree: "worktree", ThreadWhatStash: "stash", ThreadWhatPullRequest: "pull request",
 		ThreadWhatUnreadable: "unreadable", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",
 		ThreadWhatJobResult: "job result", ThreadWhatCheckpoint: "checkpoint", ThreadWhatChildBranch: "child branch",
-		ThreadWhatWorkspace: "workspace",
+		ThreadWhatWorkspace: "workspace", ThreadWhatEditorDraft: "editor draft",
 	}
 )
 

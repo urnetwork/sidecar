@@ -143,3 +143,50 @@ func TestThreadProblemReportsGroupByProgramAndWhat(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// QD-1960 keeps drafts as work. Two documents at the same path remain distinct, and the
+// record cannot become a side channel for an agent report or for the edited bytes.
+func TestThreadEditorDraftIsWorkKeyedByDocumentId(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	draft := &Thread{Id: NewId(), Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Title: "Draft of notes/123.md", Where: ThreadWhere{Paths: []string{"notes/123.md"}}}
+	for _, id := range []Id{draft.Id, NewId()} {
+		row := draft.Clone()
+		row.Id = id
+		filed, err := store.File(t.Context(), &ThreadFileArgs{Thread: row, Source: RecordSourceApprover})
+		if err != nil || !filed.Opened || filed.Version.Thread.Id != id {
+			t.Fatalf("new draft: %+v %v", filed, err)
+		}
+		view := harnessThreadViewOf(filed.Version)
+		if view.Kind != "work" || view.What != "editor draft" || !slices.Equal(view.Paths, row.Where.Paths) {
+			t.Fatalf("view: %+v", view)
+		}
+		decoded, _, err := threadFromBody(threadBodyOf(filed.Version.Thread, nil), store.Settings())
+		if err != nil || decoded.Id != id || decoded.What != ThreadWhatEditorDraft || decoded.Kind != ThreadKindWork {
+			t.Fatalf("round trip: %+v %v", decoded, err)
+		}
+		again, err := store.File(t.Context(), &ThreadFileArgs{Thread: row})
+		if err != nil || again.Opened || again.Version.Thread.Id != id {
+			t.Fatalf("repeat: %+v %v", again, err)
+		}
+	}
+	for name, change := range map[string]func(*ThreadFileArgs){
+		"reserved kind": func(a *ThreadFileArgs) { a.Thread.Kind = ThreadKindDraft; a.Thread.What = 0 },
+		"wrong kind":    func(a *ThreadFileArgs) { a.Thread.Kind = ThreadKindQuestion },
+		"no id":         func(a *ThreadFileArgs) { a.Thread.Id = Id{} },
+		"agent":         func(a *ThreadFileArgs) { a.Agent = true },
+		"agent report":  func(a *ThreadFileArgs) { a.Thread.Why = "draft bytes" },
+		"message":       func(a *ThreadFileArgs) { a.Thread.Where.Message = "draft bytes" },
+		"no target":     func(a *ThreadFileArgs) { a.Thread.Where.Paths = nil },
+	} {
+		args := &ThreadFileArgs{Thread: draft.Clone()}
+		// Rejected input cannot be hidden by a matching existing draft.
+		change(args)
+		if _, err := store.File(t.Context(), args); !errors.Is(err, ErrThreadInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	versions, err := store.List(t.Context())
+	if err != nil || len(versions) != 2 {
+		t.Fatalf("two drafts: %+v %v", versions, err)
+	}
+}
