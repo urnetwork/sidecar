@@ -172,6 +172,9 @@ type harnessAgent struct {
 	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
+	// D-CACHE-23; harness_cache_miss.go).
+	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	depth  int
