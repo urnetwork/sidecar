@@ -76,6 +76,8 @@ type InferProviderRequestArgs struct {
 	// 25 §50.6, D-CACHE-8): the half writes it where its API documents a key, prompt_cache_key on an OpenAI-shaped body,
 	// and nowhere else; empty sends none. A hint where to route, never a namespace: the salt line is the isolation.
 	CacheRoutingKey string
+	// Explicit opt-out for a one-shot request to a model whose API supports it.
+	CacheWriteOptOut bool
 	// On the direct path, 16 random bytes for the API's caller field, user in OpenAI's or metadata.user_id in
 	// Anthropic's, so the body's hash confirms no guess (§6.6); nil on the TEE path.
 	CallerValue []byte

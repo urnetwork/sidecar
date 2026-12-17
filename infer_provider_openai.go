@@ -125,6 +125,8 @@ type inferOpenAiBody struct {
 	// The run's routing key, where the path gives one (entry 25 §50.6, D-CACHE-8): a hint where to route the call, never
 	// a namespace; empty sends none.
 	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
+	// The dated Gemini 4 one-shot opt-out. Other automatic caches set no marker.
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 	// The provider's own reasoning parameter, from its half's table; empty sends none.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// engy's routing object, provider.zdr (Q-PROV-6); nil for a call without it.
@@ -303,6 +305,9 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		User:            hex.EncodeToString(args.CallerValue),
 		PromptCacheKey:  args.CacheRoutingKey,
 		ReasoningEffort: args.EffortParameter,
+	}
+	if args.CacheWriteOptOut {
+		body.CacheControl = json.RawMessage(`{"mode":"off"}`)
 	}
 	for _, tool := range request.Tools {
 		if tool == nil || tool.Name == "" {

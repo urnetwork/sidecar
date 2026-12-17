@@ -9,14 +9,14 @@
 //	            harness process holding the session its headers name, else the process's newest run
 //	session     an unbound call that names its harness's session (GatewaySettings.HarnessSessionHeaders) keeps one
 //	            instance for that session within the grant's run of unbound calls; the session is kept as its hash
-//	head        any other call keeps one by the hash of its head, its system text and tools in order, so every call
+//	head        any other call keeps one by the hash of its head, through the first usable marker or its system text and tools, so every call
 //	            of one harness conversation lands where the first wrote that head. A head no provider's cache would
 //	            keep, under the model's minimum prefix, keeps nothing, and the call draws per call
 //	            (InferAffinity.HeadTokenCount)
 //
 // An affinity is a placement hint, never an isolation: the salt the path adds to every remote call is the isolation
-// (D-ATTEST-4), and a harness's own cache key never reaches a provider of an account URnetwork shares (the fronts take
-// none into the router's request). The hashes stay in this process's memory with the pins and name nothing outside the
+// (D-ATTEST-4), and a harness's own cache key never reaches a provider of an account URnetwork shares (the provider form
+// substitutes the key derived from the run salt). The hashes stay in this process's memory with the pins and name nothing outside the
 // device. Pure functions, safe for concurrent use.
 
 package sidecar
@@ -66,28 +66,80 @@ func gatewayCacheAffinity(settings *GatewaySettings, binding *GatewayBinding, se
 	}
 }
 
-// The SHA-256 of request's head, its system text and its tools in order, each field length-prefixed so no two heads
-// hash alike, and the head's byte count; zero bytes for a request with neither.
+// Hashes the framed fields through the first usable marker, falling back
+// to the system text and tools. Returns the head's estimated byte count too.
 func gatewayCacheHead(request *InferRequest) ([]byte, int) {
 	digest := sha256.New()
 	gatewayCacheHeadField(digest, []byte(gatewayCacheAffinityHeadDomain))
 	byteCount := 0
-	for _, message := range request.Messages {
-		if message == nil || message.Role != InferRoleSystem {
-			continue
-		}
-		text := message.Text()
-		gatewayCacheHeadField(digest, []byte(text))
-		byteCount += len(text)
+	field := func(value []byte) {
+		gatewayCacheHeadField(digest, value)
+		byteCount += len(value)
 	}
+	// A tool marker falls before the salt on a shared account. Include all
+	// tool definitions in order, and stop at the first usable marker.
 	for _, tool := range request.Tools {
 		if tool == nil {
 			continue
 		}
-		gatewayCacheHeadField(digest, []byte(tool.Name))
-		gatewayCacheHeadField(digest, []byte(tool.Description))
-		gatewayCacheHeadField(digest, tool.Schema)
-		byteCount += len(tool.Name) + len(tool.Description) + len(tool.Schema)
+		field([]byte(tool.Name))
+		field([]byte(tool.Description))
+		field(tool.Schema)
+		if tool.deferLoading != nil {
+			if *tool.deferLoading {
+				field([]byte("defer"))
+			} else {
+				field([]byte("load"))
+			}
+		}
+	}
+	var fallback []byte
+	fallbackCount := 0
+	for _, message := range request.Messages {
+		if message == nil {
+			continue
+		}
+		if message.Role != InferRoleSystem && fallback == nil {
+			fallback = digest.Sum(nil)
+			fallbackCount = byteCount
+		}
+		gatewayCacheHeadField(digest, []byte(message.Role))
+		if message.ToolCallId != "" {
+			field([]byte(message.ToolCallId))
+		}
+		calls := message.ToolCalls
+		for i := 0; i <= len(message.Parts); i += 1 {
+			for len(calls) > 0 && (i == len(message.Parts) || calls[0] == nil || calls[0].afterParts <= i) {
+				call := calls[0]
+				calls = calls[1:]
+				if call == nil {
+					continue
+				}
+				field([]byte(call.Id))
+				field([]byte(call.Name))
+				field([]byte(call.Arguments))
+				if call.cacheMarker != "" && call.cacheMarker != "null" {
+					return digest.Sum(nil), byteCount
+				}
+			}
+			if i < len(message.Parts) && message.Parts[i] != nil {
+				part := message.Parts[i]
+				field([]byte(part.Text))
+				if part.Kind == InferPartImage {
+					field([]byte(part.MediaType))
+					field(part.Data)
+				}
+				if part.cacheMarker != "" && part.cacheMarker != "null" {
+					return digest.Sum(nil), byteCount
+				}
+			}
+		}
+		if message.cacheMarker != "" && message.cacheMarker != "null" {
+			return digest.Sum(nil), byteCount
+		}
+	}
+	if fallback != nil {
+		return fallback, fallbackCount
 	}
 	return digest.Sum(nil), byteCount
 }

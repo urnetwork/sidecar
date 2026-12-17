@@ -274,7 +274,9 @@ func InferCachePrefixOfBody(body []byte) (*InferCachePrefix, error) {
 			// input as one string
 			items = []json.RawMessage{parsed.Input}
 		}
-		blocks = inferCacheAppendBlocks(blocks, items)
+		for _, item := range items {
+			blocks = append(blocks, inferCacheWithoutMember(item, inferCacheBreakpointMember))
+		}
 	case inferCachePrefixPresent(parsed.System):
 		for _, tool := range parsed.Tools {
 			blocks = append(blocks, inferCacheWithoutMember(tool, inferCacheMarkerMember))

@@ -1,0 +1,180 @@
+//go:build !ios_extension && !sidecar_http
+
+// CACHE-10, CACHE-21 and CACHE-22 exercise wire bytes before any transport
+// opens. The provider cache tests also read the forms on repeated turns.
+package sidecar
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Synthetic direct model and request. The first lifetime costs 1.25 times input.
+func testCacheFormArgs(request *InferRequest) *InferProviderRequestArgs {
+	remote := &InferRemoteModel{InputNanoUsdPerMillion: 100, Cache: &InferRemoteCache{
+		Mode:      InferCacheModeMarked,
+		Lifetimes: []*InferRemoteCacheLifetime{{Seconds: 300, WriteNanoUsdPerMillion: 125}},
+	}}
+	return &InferProviderRequestArgs{Call: &InferCall{Request: request, Entry: &InferCatalogEntry{Remote: remote, MaxOutput: 400}},
+		ProviderModelId: "synthetic-6.2", CallerValue: []byte("synthetic-caller"), CacheSaltLine: "[ur:" + strings.Repeat("a", 64) + "]"}
+}
+
+// The body the provider would receive, written twice to check determinism.
+func testCacheFormBody(t *testing.T, form *InferCacheForm, args *InferProviderRequestArgs) string {
+	t.Helper()
+	first, err := form.BuildRequest(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := form.BuildRequest(args)
+	if err != nil || !bytes.Equal(first.Body, second.Body) {
+		t.Fatalf("unstable request on %s: %v", form.Api, err)
+	}
+	return string(first.Body)
+}
+
+// One text block.
+func testCacheFormText(role InferRole, text string) *InferMessage {
+	return &InferMessage{Role: role, Parts: []*InferPart{{Kind: InferPartText, Text: text}}}
+}
+
+// Only the latest of two summaries earns a mark. A turn with 25 tool results
+// must also find the previous tail, and the following short turn drops it.
+func TestCacheFormHarnessBoundaries(t *testing.T) {
+	for _, api := range []InferApiForm{InferApiMessages, InferApiResponses} {
+		form := &InferCacheForm{Api: api, Settings: DefaultInferCacheFormSettings()}
+		request := &InferRequest{Messages: []*InferMessage{
+			testCacheFormText(InferRoleSystem, "head"), testCacheFormText(InferRoleUser, "first")}}
+		args := testCacheFormArgs(request)
+		marker := inferCacheMarkerMember
+		if api == InferApiResponses {
+			marker = inferCacheBreakpointMember
+		}
+		for turn := 1; turn <= 30; turn += 1 {
+			if turn == 5 || turn == 7 {
+				summary := testCacheFormText(InferRoleUser, fmt.Sprintf("summary %d", turn))
+				summary.cacheSummary = true
+				request.Messages = append(request.Messages, summary)
+			}
+			assistant := testCacheFormText(InferRoleAssistant, "reply")
+			request.Messages = append(request.Messages, assistant)
+			if turn == 10 {
+				for i := range 25 {
+					id := fmt.Sprintf("call-%d", i)
+					assistant.ToolCalls = append(assistant.ToolCalls, &InferToolCall{Id: id, Name: "read", Arguments: `{"z":0,"a":1}`})
+					result := testCacheFormText(InferRoleTool, id)
+					result.ToolCallId = id
+					request.Messages = append(request.Messages, result)
+				}
+			}
+			request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, fmt.Sprintf("tail %d", turn)))
+			body := testCacheFormBody(t, form, args)
+			want := 2
+			if turn >= 5 {
+				want += 1
+			}
+			if turn == 10 {
+				want += 1
+			}
+			if got := strings.Count(body, `"`+marker+`"`); got != want {
+				t.Fatalf("%s turn %d: got %d markers, want %d", api, turn, got, want)
+			}
+			if api == InferApiResponses {
+				if strings.Contains(body, `"instructions"`) || !strings.Contains(body, `"role":"developer"`) ||
+					!strings.Contains(body, `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) ||
+					!strings.Contains(body, args.CacheSaltLine+`\nhead`) {
+					t.Fatalf("Responses turn %d lost the salted developer head", turn)
+				}
+			}
+		}
+		form.Settings.MarkerMaxCount = 1
+		if strings.Count(testCacheFormBody(t, form, args), marker) != 1 {
+			t.Fatalf("%s ignored the provider's limit", api)
+		}
+	}
+}
+
+// A premium write cannot pay on a one-shot call. A Kimi-priced write always
+// can. Automatic caches receive no markers and request the shortest lifetime.
+func TestCacheFormOneShotAndRetention(t *testing.T) {
+	request := &InferRequest{CacheOneShot: true, Messages: []*InferMessage{testCacheFormText(InferRoleUser, "title")}}
+	args := testCacheFormArgs(request)
+	form := &InferCacheForm{Settings: DefaultInferCacheFormSettings()}
+	cache := args.Call.Entry.Remote.Cache
+	for _, api := range []InferApiForm{InferApiMessages, InferApiResponses} {
+		form.Api = api
+		cache.Lifetimes[0].WriteNanoUsdPerMillion = 125
+		body := testCacheFormBody(t, form, args)
+		if strings.Contains(body, inferCacheMarkerMember) || strings.Contains(body, inferCacheBreakpointMember) ||
+			(api == InferApiResponses && !strings.Contains(body, `"mode":"explicit"`)) {
+			t.Fatalf("premium one-shot wrote: %s", body)
+		}
+		cache.Lifetimes[0].WriteNanoUsdPerMillion = 100
+		body = testCacheFormBody(t, form, args)
+		if !strings.Contains(body, inferCacheMarkerMember) && !strings.Contains(body, inferCacheBreakpointMember) {
+			t.Fatalf("no equal-price marks on %s", api)
+		}
+	}
+	cache.Mode = InferCacheModeAutomatic
+	args.ProviderModelId = "gpt-5.5"
+	body := testCacheFormBody(t, form, args)
+	if !strings.Contains(body, `"prompt_cache_retention":"in_memory"`) || strings.Contains(body, inferCacheBreakpointMember) {
+		t.Fatal(body)
+	}
+	form.Api = InferApiChatCompletions
+	args.ProviderModelId = "gemini-4-synthetic"
+	form.Now = form.Settings.GeminiWriteStart.Add(-time.Nanosecond)
+	if body := testCacheFormBody(t, form, args); strings.Contains(body, inferCacheMarkerMember) {
+		t.Fatal(body)
+	}
+	form.Now = form.Settings.GeminiWriteStart
+	if body := testCacheFormBody(t, form, args); !strings.Contains(body, `"cache_control":{"mode":"off"}`) {
+		t.Fatal(body)
+	}
+	request.CacheOneShot = false
+	if body := testCacheFormBody(t, form, args); strings.Contains(body, inferCacheMarkerMember) {
+		t.Fatal(body)
+	}
+}
+
+// An effort change remains after the old text and before the next turn across
+// retries. The callable subset does not remove an inherited tool declaration.
+func TestCacheFormInBandChange(t *testing.T) {
+	request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleSystem, "header"), testCacheFormText(InferRoleUser, "before")},
+		Tools: []*InferTool{{Name: "read"}, {Name: "write"}}, allowedTools: []string{"read"}}
+	request.noteCacheEffort("test-synth-low", "test-synth-high")
+	request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, "after"))
+	args := testCacheFormArgs(request)
+	args.EffortParameter = "high"
+	form := &InferCacheForm{Settings: DefaultInferCacheFormSettings(), Efforts: map[InferEffort]string{InferEffortLow: "low", InferEffortHigh: "high"}}
+	for _, api := range []InferApiForm{InferApiMessages, InferApiResponses} {
+		form.Api = api
+		body := testCacheFormBody(t, form, args)
+		update := "Reasoning effort: high"
+		if api == InferApiResponses {
+			update = "configuration_update"
+			if !strings.Contains(body, `"type":"allowed_tools"`) || strings.Count(body, `"name":"write"`) != 1 || strings.Count(body, `"name":"read"`) != 2 {
+				t.Fatal(body)
+			}
+		}
+		pos := strings.Index(body, update)
+		if !strings.Contains(body, `"effort":"low"`) || pos <= strings.Index(body, "before") || strings.Index(body, "after") <= pos {
+			t.Fatalf("%s moved settings into its prefix: %s", api, body)
+		}
+	}
+}
+
+// A translated request cannot leak marker and deferral metadata through JSON.
+func TestCacheFormMarkerMetadataIsPrivate(t *testing.T) {
+	deferred := true
+	request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleUser, "input")}, Tools: []*InferTool{{Name: "test", deferLoading: &deferred}}}
+	request.Messages[0].Parts[0].cacheMarker = `{"type":"ephemeral"}`
+	encoded, err := json.Marshal(request)
+	if err != nil || bytes.Contains(encoded, []byte("ephemeral")) || bytes.Contains(encoded, []byte("defer")) {
+		t.Fatalf("record contains transient hints: %s, %v", encoded, err)
+	}
+}
