@@ -5,6 +5,41 @@ QD-024). The owner's copy is to come in at `design/UI.md`, and its spellings win
 rename behind `registerUrCommand`. Until it does, this file records the commands DESIGN.md says it adds to `cli/UI.md`,
 in the spellings `ur` implements, one section a command, so `ur <command> -h` and this page agree.
 
+## ur
+
+Run `ur` on a foreground terminal to open the console on the signed-in daemon.
+`ur harness` opens it too. Use `--agent <name>` or `--model <name>` with
+`ur harness` to choose one. Use `ur --plain` for a line at a time, or
+`ur --help` for commands. Bare `ur` with piped input speaks MCP.
+
+The session starts with **Get more from your AI**. Type `/guide` to see it
+again. The prompt sits above a hint and the pills. A newer verified release
+can put `ur 2026.12.5-1 is out · ur update` in the hint once a day.
+The hint reads the last check on this device.
+
+| Key | Action |
+| --- | --- |
+| Esc | Return to the prompt with the draft intact. Leave a request unanswered. |
+| Ctrl-C | Clear the draft. |
+| Up, Down | Move through prompt history, the prompt and the pills, or between choices on an open screen. |
+| Left, Right | Move the cursor or move between pills. |
+| Enter | Send the prompt, steer a running agent, open a pill or choose the selected row. |
+| Ctrl-R | Search your own recorded prompts. Enter copies the selected result to the draft. |
+| Ctrl-D | Leave the run open. The daemon keeps the draft in memory for the next `ur`. |
+| PgUp, PgDn | Scroll the session. |
+| Tab | Complete a unique slash command, @name or local path. |
+| Alt-Enter | Insert a new line. |
+| Ctrl-G | Edit the draft full screen. Esc returns to the session. |
+
+**Session** shows runs and switches between open agents. **Model** lists
+models. Choose one to see the switching cost, then choose it again to
+confirm. **Harness** shows the active run and the enclave command.
+**Agents** shows the member's agents. **Balance** shows held and available
+credit. **Needs you** brings back a pending question, disclosure or approval.
+Requests restricted to another device say where to answer them. While work
+is running, choose **Stop** and press Enter on the turn to stop it.
+No keyboard shortcut stops a run.
+
 ## ur socket (§9.9)
 
 Sockets live in the daemon, which stays up while it holds any (§5.8). Each command returns once the daemon holds what
