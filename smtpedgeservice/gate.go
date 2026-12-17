@@ -19,9 +19,8 @@
 //	mail_send          §8's send grant for the ticket's sidecar (AclGateView.MaySendMail): DENIED, or QUOTA
 //	                   for a spent network
 //	from domain        a zone of the network (<net>.<root>, an alias's <alias>.<root>, a scope's
-//	                   <scope>.<net>.<root>), or one of its verified network_domain names while it may send
-//	                   From them (gate_custom_domain.go: DENIED custom_domain_withheld past §20.7's 14 days
-//	                   off the team tier); a burner's From is <blabel>.<zone> with the BURNER flag, and the flag
+//	                   <scope>.<net>.<root>), or one of its verified network_domain names on any known plan
+//	                   (gate_custom_domain.go). A burner's From is <blabel>.<zone> with the BURNER flag, and the flag
 //	                   only with one, and its label's word is screened (ScreenName): DENIED
 //	breaker            §21.5: restricted networks pause at level 1, Community at 2, all but trusted Team at
 //	                   3: HALTED

@@ -161,7 +161,7 @@ func TestSmtpGateBurnerUnderACustomDomainIsDenied(t *testing.T) {
 	g.expect(testCustomDomain, sidecar.SmtpFlagBurner, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
 }
 
-// The engine world's network on the team tier with testCustomDomain verified, strict as asked.
+// The engine world's network on the given plan with testCustomDomain verified, strict as asked.
 func newCustomDomainEngineWorld(t *testing.T, strict bool, limits *sidecar.QuotaLimits, withholdTime func(now time.Time) time.Time) *edgeWorld {
 	t.Helper()
 	return newTestEngineWorld(t, func(world *edgeWorld) {
@@ -206,7 +206,19 @@ func testDkimSelectorUnder(message []byte, domain string) string {
 // A verified domain sends through the engine on the team tier: the sidecar signs under a selector of the From's own
 // domain (Z5's d=), the preamble declares that selector, and MAIL FROM stays at the network's envelope.
 func TestSmtpSenderSendsFromATeamCustomDomainThroughTheEngine(t *testing.T) {
-	w := newCustomDomainEngineWorld(t, false, teamLimits(), nil)
+	testSmtpCustomDomainDelivery(t, teamLimits(), "t")
+}
+
+// A Community or Pro sender proves and signs the same domain to the MX. The recipient sees its real plan.
+func TestSmtpSenderPersonalCustomDomainThroughTheEngine(t *testing.T) {
+	testSmtpCustomDomainDelivery(t, communityLimits(), "c")
+	testSmtpCustomDomainDelivery(t, proLimits(), "p")
+}
+
+// Check the signed message, SMTP envelope and plan marker at the receiving end of a real engine send.
+func testSmtpCustomDomainDelivery(t *testing.T, limits *sidecar.QuotaLimits, marker string) {
+	t.Helper()
+	w := newCustomDomainEngineWorld(t, false, limits, nil)
 	dialer := &testEngineDialer{w: w}
 	sender, prover, senderLog := newTestEngineSender(t, w, dialer)
 	result, err := sender.Send(context.Background(), testCustomDomainMessage(w, 0x51, testCustomDomain, "b."+testLabel+"."+testRoot))
@@ -233,8 +245,7 @@ func TestSmtpSenderSendsFromATeamCustomDomainThroughTheEngine(t *testing.T) {
 	if preamble.HeaderFromDomain != testCustomDomain || preamble.DkimSelector != selector || preamble.EnvelopeDomain != "b."+testLabel+"."+testRoot {
 		t.Fatalf("the session's preamble %+v", preamble)
 	}
-	// Feedback-ID names the team tier
-	if !bytes.Contains(transactions[0].Message, []byte("Feedback-ID: n:t:")) {
+	if !bytes.Contains(transactions[0].Message, []byte("Feedback-ID: n:"+marker+":")) {
 		t.Errorf("the message as taken: %s", transactions[0].Message)
 	}
 }
@@ -263,8 +274,7 @@ func TestSmtpSenderStrictCustomDomainEnvelopeThroughTheEngine(t *testing.T) {
 	}
 }
 
-// An unverified domain on either plan are DENIED before any MX is dialed, and the sender fails the message with
-// a DSN rather than holding it.
+// An unverified domain is denied before any MX is dialed. The sender returns a DSN.
 func TestSmtpSenderCustomDomainRefusalsReachNoMx(t *testing.T) {
 	cases := []struct {
 		name         string
