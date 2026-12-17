@@ -1105,6 +1105,42 @@ enum AutoRule {
 }
 
 // sidecar/protocol/record.proto
+// The sealed reference and the person's exact choices in kind 19 (§43.13, QD-1950).
+message ImportFields {
+  string source = 1;
+  string ref = 2;
+  string commit = 3;
+  bytes tree_sha256 = 4;
+  repeated string formats = 5;
+  string harness = 6;
+  string model = 7;
+  string size = 8;
+  repeated string setup_hosts = 9;
+  string egress = 10;
+  repeated string runtime_hosts = 11;
+  repeated ImportEnv env = 12;
+  string repo = 13;
+  repeated string on = 14;
+  repeated string off = 15;
+  uint32 idle_stop = 16;
+  uint64 budget_month = 17;
+  FeaturedRef featured = 18;
+  repeated ImportLicence licences = 19;
+  string update_of = 20;
+}
+message ImportEnv {
+  string name = 1;
+  string value = 2;
+}
+message ImportLicence {
+  string path = 1;
+  string spdx = 2;
+}
+message FeaturedRef {
+  string name = 1;
+  string release = 2;
+  bytes sha256 = 3;
+}
 // DESIGN-COMPUTE.md §29.10's standing decision basis (QD-1520).
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
 
@@ -1212,6 +1248,8 @@ var testComputeEntryNames = []string{
 	"KeyPurpose.KEY_PURPOSE_SSH", "ProposalKind.PROPOSAL_KIND_ENCLAVE",
 	// testFenceValueAdditions' for DESIGN-COMPUTE.md §11.7's steps in the person's own cloud (QD-1543)
 	"MessageType.ENCLAVE_SETTINGS", "MessageType.ENCLAVE_SETTINGS_RESULT",
+	// Sealed program import references (§43.13).
+	"ImportFields", "ImportEnv", "ImportLicence", "FeaturedRef", "CanonicalActionDetail5.import",
 	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
 	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
@@ -1252,6 +1290,7 @@ var testFenceAdditions = []struct {
 	// a version-7 re-file's predecessor and publication (QD-1867)
 	{message: "CanonicalAction", field: testFenceField{name: "predecessor_grant_id", number: 122, typeName: "bytes"}, question: "tls-signin-br5-atomic-refile-action (QD-1867)"},
 	{message: "CanonicalAction", field: testFenceField{name: "publish_generation", number: 123, typeName: "bytes"}, question: "tls-signin-br5-atomic-refile-action (QD-1867)"},
+	{message: "CanonicalActionDetail5", field: testFenceField{name: "import", number: 5, typeName: "ImportFields"}, question: "imp-import-enclave-import-wire (QD-1950)"},
 	{message: "CanonicalAction", field: testFenceField{name: "device_action", number: 90, typeName: "DeviceActionFields"}, question: "simplify-s-gov-6 (QD-1675)"},
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
