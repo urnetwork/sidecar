@@ -291,7 +291,9 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 	}
 	rendered.Model = model
 	rendered.Budget = budget
-	self.run.bindInferRequest(rendered)
+	// on the agent's own affinity, so the fork goes where the agent's calls went and reads their prefix
+	// (harness_cache_affinity.go, D-CACHE-22)
+	self.bindRequest(rendered)
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
