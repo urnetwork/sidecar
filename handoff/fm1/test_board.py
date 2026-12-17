@@ -1,0 +1,122 @@
+"""Exercise dispatch, receipt checks and overlapping writers with isolated state."""
+import json
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+directory = Path(__file__).resolve().parent
+board = runpy.run_path(str(directory / "board-progress"))["Board"]
+record = runpy.run_path(str(directory / "done"))["record"]
+
+
+class BoardTest(unittest.TestCase):
+    """The fixtures never share state with a running lane."""
+
+    def setUp(self):
+        """Create two lanes with a moved item and a partly delivered group."""
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.lanes = self.root / ".stack/scratch/lanes/fm1/lanes"
+        self.state = self.root / ".stack/state/fm1"
+        self.status = self.state / "status"
+        self.lanes.mkdir(parents=True)
+        self.lane("01-old", [dict(track="move", note="Moved to lane 02")])
+        self.lane("02-active", [
+            dict(track="head", kind="component", tracks=["head", "child"]),
+            dict(track="move", kind="inventory", waitFor=["child"]),
+            dict(track="hold", kind="special"),
+        ])
+        record(self.status, "head", "verified", "same tree")
+        record(self.status, "hold", "deferred", "owner decision")
+
+    def lane(self, lid, items):
+        """Write a lane using the live board schema."""
+        (self.lanes / (lid + ".json")).write_text(json.dumps(dict(id=lid, items=items)))
+
+    def test_group_and_moved_item(self):
+        """A finished first member cannot hide its open sibling or schedule a second writer."""
+        snapshot = board(self.root)
+        self.assertEqual((snapshot.done, snapshot.total), (1, 4))
+        self.assertEqual(snapshot.work("01-old"), [])
+        work = snapshot.work("02-active")
+        self.assertEqual([item["tracks"] for item in work], [["child"], ["move"]])
+        self.assertEqual(work[1]["waitFor"], ["child"])
+
+    def test_queued_member_blocks_dependents(self):
+        """A queue file is authoritative even before done writes the queued status."""
+        queue = self.state / "landq"
+        queue.mkdir()
+        (queue / "child.json").write_text('{"track":"child"}')
+        snapshot = board(self.root)
+        self.assertEqual(snapshot.work("02-active")[0]["waitFor"], ["child"])
+        with self.assertRaisesRegex(ValueError, "handoff"):
+            snapshot.verify("child")
+        handoff = self.root / ".stack/scratch/child/LAND-HANDOFF.md"
+        handoff.parent.mkdir()
+        handoff.write_text("Checks and commits")
+        self.assertEqual(snapshot.verify("child"), "queued")
+        (queue / "claimed").mkdir()
+        (queue / "child.json").rename(queue / "claimed/child.json")
+        self.assertEqual(board(self.root).verify("child"), "claimed")
+
+    def test_late_status_cannot_reverse_landing(self):
+        """The lander can finish between land-enqueue and done queued."""
+        record(self.status, "child", "waiting", "earlier")
+        record(self.status, "child", "landed", "batch", "example@1234567")
+        record(self.status, "child", "queued", "late")
+        snapshot = board(self.root)
+        self.assertEqual(snapshot.status("child"), "landed")
+        self.assertEqual(len(snapshot.records["child"]["history"]), 2)
+        self.assertEqual(snapshot.work("02-active")[0]["waitFor"], [])
+        with self.assertRaisesRegex(ValueError, "not on sidecar"):
+            snapshot.verify("child")
+
+    def test_commit_in_another_branch_is_unverified(self):
+        """Reject a real revision until its receiving branch contains it."""
+        repo = self.root / "example"
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+        repo.mkdir()
+        git("init", "-q", "-b", "sidecar")
+        for branch in ("sidecar", "candidate"):
+            if branch == "candidate":
+                git("switch", "-q", "-c", branch)
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@unit.example",
+                "commit", "-qm", branch, "--allow-empty")
+        rev = git("rev-parse", "HEAD")
+        record(self.status, "child", "landed", "claimed", "example@" + rev)
+        snapshot = board(self.root)
+        with self.assertRaises(ValueError):
+            snapshot.verify("child")
+        git("switch", "-q", "sidecar")
+        git("merge", "-q", "--ff-only", rev)
+        self.assertEqual(snapshot.verify("child"), "landed")
+
+    def test_corrupt_status_is_not_new_work(self):
+        """Surface damaged evidence rather than dispatch a duplicate writer."""
+        (self.status / "child.json").write_text("{")
+        with self.assertRaises(ValueError):
+            board(self.root)
+
+    def test_hold_does_not_satisfy_dependency(self):
+        """Only delivery releases dependent work."""
+        record(self.status, "child", "blocked", "external")
+        self.assertEqual(board(self.root).work("02-active")[0]["waitFor"], ["child"])
+
+    def test_receipt_requires_a_queue_record(self):
+        """Reject a reported handoff whose queue entry is absent."""
+        record(self.status, "child", "queued", "waiting for batch")
+        handoff = self.root / ".stack/scratch/child/LAND-HANDOFF.md"
+        handoff.parent.mkdir()
+        handoff.write_text("Checks and commits")
+        with self.assertRaisesRegex(ValueError, "queue entry"):
+            board(self.root).verify("child")
+
+
+if __name__ == "__main__":
+    unittest.main()
