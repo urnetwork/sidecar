@@ -168,6 +168,9 @@ type SidecarStorageDeviceSettings struct {
 	JoinReadPageByteCount int64
 	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
 	JoinReadTimeout time.Duration
+	// 2^62 B: the largest cap or cache cap the person's storage acts take (storage.cap, storage.cache, an app's SetCap
+	// and SetCacheCap; storage_acts.go), past any disk, so a count read from a wire or a binding cannot overflow a sum.
+	ChoiceMaxByteCount int64
 }
 
 // D-CORE-24's defaults for this leg: a daemon's, but on the phone legs and js, which are app hosts and browsers, a
@@ -207,6 +210,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
+			ChoiceMaxByteCount:    int64(1) << 62,
 		},
 	}
 	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {

@@ -1,10 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
-// harness-2 renders a request from its journaled Pi v3 entries, their trust and
+// harness-3 renders a request from its journaled Pi v3 entries, their trust and
 // the call's params (DESIGN-COMPUTE §24.6). It adds the meter to the tool
-// result that holds it (§7.4). Contexts without a meter render as before.
-// Calls recorded with harness-1 remain in the record with their original
-// hash and renderer id. They read as unverifiable under QD-1631.
+// result that holds it (§7.4), its cached input with its share of all input
+// (DESIGN-SECOND-PASS.md entry 25 §50.5, Q-CACHE-1). Contexts without a meter
+// render as before. harness-2 renders the same with the meter as it was before
+// the share, `(cached %s)`, for calls recorded before it, and harness-1 replays
+// calls recorded before the meter.
 //
 //	context   the path from the input node to its root; the newest compaction on it, its summary first, then the
 //	          messages from its firstKeptEntryId on, the rest staying in the tree; system messages on the path up to
@@ -40,8 +42,10 @@ import (
 const (
 	// The id found on calls recorded before the meter.
 	SessionRendererHarness1 = "harness-1"
-	// This release's Harness renderer.
+	// The id found on calls recorded before the meter showed the run's cached share.
 	SessionRendererHarness2 = "harness-2"
+	// This release's Harness renderer.
+	SessionRendererHarness3 = "harness-3"
 )
 
 // A verified call carries the origin decision it used for these tool results.
@@ -55,7 +59,7 @@ type sessionHarnessCallParams struct {
 }
 
 // The same logical request shape with support for the packed work entry envelope.
-const sessionRendererHarnessWorkParts = "harness-2"
+const sessionRendererHarnessWorkParts = SessionRendererHarness3
 
 // The Pi entry member a node's trust rides in, and its sender's.
 const (
@@ -82,9 +86,10 @@ var sessionHarnessRequestFields = []string{
 	"binding", "budget",
 }
 
-// Registers this release's renderer of the Harness's calls.
+// Registers this release's renderer of the Harness's calls, and those that replay calls recorded before it.
 func init() {
 	RegisterSessionRenderer(sessionHarnessRenderer{})
+	RegisterSessionRenderer(sessionHarness2Renderer{})
 	RegisterSessionRenderer(sessionHarness1Renderer{})
 }
 
@@ -93,7 +98,25 @@ type sessionHarnessRenderer struct{}
 
 // Returns the renderer id recorded with a newly rendered Harness call.
 func (sessionHarnessRenderer) Id() string {
+	return SessionRendererHarness3
+}
+
+// Replays calls recorded before the meter showed its cached share: the current renderer's rows, the meter without it.
+type sessionHarness2Renderer struct{}
+
+// Returns the identifier those calls were recorded with.
+func (sessionHarness2Renderer) Id() string {
 	return SessionRendererHarness2
+}
+
+// See sessionHarnessRenderer.Context.
+func (sessionHarness2Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
+	return sessionHarnessContext(path, systemNodeId, true)
+}
+
+// See sessionHarnessRenderer.Render, the meter without its share.
+func (sessionHarness2Renderer) Render(context *SessionRenderContext) (*InferRequest, error) {
+	return sessionHarnessRender(context, SessionRendererHarness2, false)
 }
 
 // Stamps a Harness journal node's trust on its entry (the file header's trust row): an untrusted node's entry gains
@@ -144,13 +167,18 @@ func (sessionHarnessRenderer) Context(path []*SessionRenderNode, systemNodeId *I
 
 // The request (the file header's rows).
 func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferRequest, error) {
+	return sessionHarnessRender(context, SessionRendererHarness3, true)
+}
+
+// The request as the renderer of id renders it, its meters with their cached share where meterShare.
+func sessionHarnessRender(context *SessionRenderContext, id string, meterShare bool) (*InferRequest, error) {
 	params := &sessionHarnessCallParams{}
 	request := &params.InferRequest
 	if len(context.Params) != 0 {
 		decoder := json.NewDecoder(bytes.NewReader(context.Params))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(params); err != nil {
-			return nil, fmt.Errorf("%w: params harness-2 does not take: %v", ErrSessionRenderRefused, err)
+			return nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, id, err)
 		}
 		if request.Messages != nil || request.Tools != nil {
 			return nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
@@ -170,7 +198,7 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 		untrustedResults[id] = true
 	}
 	for _, node := range context.Nodes {
-		message, err := sessionHarnessMessage(node, untrustedResults[node.NodeId])
+		message, err := sessionHarnessMessage(node, untrustedResults[node.NodeId], meterShare)
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +340,8 @@ func sessionHarnessFence(item *SessionRenderItem, text string) string {
 }
 
 // The message a context node renders to, nil for none. A node is untrusted where its entry says so, or its caller does.
-func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*InferMessage, error) {
+// A meter shows its cached share where meterShare (harness-3), and not where harness-2 replays a call.
+func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterShare bool) (*InferMessage, error) {
 	entry, err := sessionHarnessEntryOf(item.Item)
 	if err != nil {
 		return nil, err
@@ -387,9 +416,18 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 			item = &marked
 		}
 		parts := sessionHarnessParts(message.Blocks(), item, true)
+		// a result past the model's cap: its view, then the Harness's notice (harness_tool_result.go)
+		if cut := harnessResultCapRead(message); cut != nil {
+			if shown, notice, ok := cut.view(message.Text(), entry.Id()); ok {
+				parts = sessionHarnessParts([]*HarnessPiBlock{NewHarnessPiTextBlock(shown)}, item, true)
+				if !untrustedWriter {
+					parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + notice})
+				}
+			}
+		}
 		if !untrustedWriter {
 			if meter := message.TurnMeter(); meter != nil {
-				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.text(meterShare)})
 			}
 		}
 		return &InferMessage{Role: InferRoleTool, ToolCallId: message.ToolCallId(), Parts: parts}, nil

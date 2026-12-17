@@ -119,15 +119,16 @@ func harnessInstructionsReadAcl(binding *harnessInstructionsReadBinding, place *
 	return authority.acl
 }
 
-// Cancels blocking vault I/O when the owner, replica, or follower lifetime ends.
-func (self *Sidecar) harnessInstructionsContext(ctx context.Context, replica *MemberReplica,
+// Cancels blocking vault I/O when the owner ends, or the scope's lifetime (an app's replica, the daemon's follower)
+// or follower standing changes.
+func (self *Sidecar) harnessInstructionsContext(ctx context.Context, lifetime context.Context,
 	instanceChanged, followerChanged <-chan struct{}) (context.Context, context.CancelFunc) {
 	operationCtx, cancel := context.WithCancel(ctx)
 	go func() {
 		select {
 		case <-instanceChanged:
 		case <-followerChanged:
-		case <-replica.ctx.Done():
+		case <-lifetime.Done():
 		case <-self.ctx.Done():
 		case <-operationCtx.Done():
 		}

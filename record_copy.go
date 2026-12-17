@@ -69,7 +69,9 @@ func recordOpeningVersion(version uint32) uint32 {
 
 // The kind's own message the opened body holds, read as Version says and never by how the bytes parse (QD-864), with
 // what an agent-signed entry's agent signature came to under identityPublicKey, the header's writer's identity key as
-// the caller admits it; a nil settings takes the defaults.
+// the caller admits it: the AgentCert carries no signature of its own (owner decision 821), so the agent reads
+// verified only where the header's double signature verifies under that key, and invalid where it does not; a nil
+// settings takes the defaults.
 //
 //	1      Body is the message, held to its kind's rules as the reader holds an opened body
 //	2, 3   Body is an AgentSignedBody, whose body is the message, held the same way, its subkey's signature checked
@@ -136,12 +138,16 @@ func (self *RecordOpened) kindBody(identityPublicKey []byte, settings *SidecarAg
 			settings = DefaultSidecarAgentSubkeySettings()
 		}
 		opened, err := recordAgentBodyStreamOpener(&recordAgentBodyOpenArgs{
-			header: self.Header, committed: committed, version: version, identityPublicKey: identityPublicKey, settings: settings, read: read,
+			header: self.Header, committed: committed, version: version, settings: settings, read: read,
 		})
 		if err != nil {
 			return nil, "", err
 		}
 		body, provenance = opened.Body, opened.Provenance
+		if provenance == RecordAgentProvenanceVerified && !self.headerSignedBy(identityPublicKey) {
+			// only the header's double signature vouches for the certificate, and it does not hold under the key given
+			provenance = RecordAgentProvenanceInvalid
+		}
 	default:
 		return nil, "", fmt.Errorf("%w: version %d", ErrRecordOpeningVersion, version)
 	}
@@ -163,6 +169,19 @@ func (self *RecordOpened) kindBody(identityPublicKey []byte, settings *SidecarAg
 		return nil, "", err
 	}
 	return body, provenance, nil
+}
+
+// Whether the header's Signed verifies as a record entry's under identityPublicKey, signed by the writer it names:
+// what vouches for an AgentCert in its body (owner decision 821). False for no key.
+func (self *RecordOpened) headerSignedBy(identityPublicKey []byte) bool {
+	if len(identityPublicKey) == 0 {
+		return false
+	}
+	_, signed, err := recordSignedHeader(self.SignedBytes)
+	if err != nil || !bytes.Equal(signed.GetSignerId(), self.Header.Header.GetWriterSidecarId()) {
+		return false
+	}
+	return bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, identityPublicKey) == nil
 }
 
 // A CopyBody of the entries given, each its sealed entry's Signed with the salt and body it was sealed with, and

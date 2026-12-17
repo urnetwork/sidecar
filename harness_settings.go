@@ -52,6 +52,19 @@ type HarnessSettings struct {
 	// summary.
 	CompactionKeepTokenCount int64
 	CompactionKeepFraction   float64
+	// The share of the working budget (§7.4's threshold until the bench sets one, §31.8) past which a compaction merges
+	// the summaries the run has appended into one, a planned break of its own, where it otherwise appends its summary
+	// after the last (entry 25 §50.4 rule 7, D-CACHE-6): a quarter. Not negative; 0 merges at every compaction.
+	CompactionSummaryMergeFraction float64
+
+	// §31.5's result cap (D-AMP-7, entry 25 §50.4 rule 6, D-CACHE-28): a tool result past the lesser of
+	// ResultCapByteCount and ResultCapFraction of the model's working budget (in bytes at TokenEstimateByteCount a
+	// token) reaches the model as its head, its tail and a notice, result_read reading the rest; an eighth of the budget
+	// and at most 256 KiB. ResultCapHeadFraction of the cap goes to the head and the rest to the tail: a half. 0 for
+	// either cap leaves the other alone; both 0 cap nothing.
+	ResultCapByteCount    int
+	ResultCapFraction     float64
+	ResultCapHeadFraction float64
 
 	// §7.4's tool budget: a request's tool schemas and the skill take at most this fraction of the model's window,
 	// where the catalog gives no tool budget of its own: a quarter, §6.3's. An agent whose spec names no tools gets
@@ -103,14 +116,17 @@ type HarnessSettings struct {
 	QuestionRecordByteCount int
 	// The longest model tool call id a question record keeps: 512 bytes. A call with a longer id is refused.
 	QuestionCallIdByteCount int
+	// §33.8's situation note, the trusted note that opens each new prompt before the person's words.
+	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
 
 	// §7.5's workspace: the most an agent's temp directory may hold, its files and git worktrees counted together,
-	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser (Later, Q-HARN-3).
-	// Non-positive refuses every write.
+	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser, whose workspace is
+	// memory and counts its entries' paths beside their bytes (harness_workspace_memory.go). Non-positive refuses
+	// every write.
 	WorkspaceDesktopByteCount int64
 	WorkspacePhoneByteCount   int64
 	WorkspaceBrowserByteCount int64
@@ -219,6 +235,19 @@ type HarnessSettings struct {
 	// The closed agents whose events the view still keeps, the oldest dropped past it, so a view sees a closed run's
 	// last events: 64. Non-positive keeps none once an agent closes.
 	DaemonViewClosedAgentCount int
+	// ur.io's page host (harness_page_host.go): the largest request the page may send it, 1 MiB, a prompt's text
+	// among it, past which it is refused unread. Non-positive refuses every request.
+	PageRequestByteCount int
+	// The longest correlation id a page request carries, 64 bytes of [A-Za-z0-9_-], the page Worker's
+	// (sidecarworker's RequestIdMaxByteCount). A longer one is refused, its reply naming no id.
+	PageRequestIdByteCount int
+	// The largest event the page host posts whole to the page: 4 MiB, the daemon view's. A larger one is posted as a
+	// stub naming its type, agent, seq and size. Non-positive stubs every event.
+	PageEventMaxByteCount int
+
+	// The cache miss labeler's bounds (entry 25 §50.5, D-CACHE-23; harness_cache_miss.go): the provider's reporting
+	// step, its minimum prefix and the shortfall a kept prefix may show. Nil takes DefaultInferCacheMissSettings.
+	CacheMiss *InferCacheMissSettings
 }
 
 // The component's defaults, the only place one is set.
@@ -230,15 +259,21 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RetryBase:        2 * time.Second,
 		HeldRetryCount:   3,
 
-		CompactionReserveTokenCount: 16384,
-		CompactionReserveFraction:   0.25,
-		CompactionKeepTokenCount:    20000,
-		CompactionKeepFraction:      0.25,
+		CompactionReserveTokenCount:    16384,
+		CompactionReserveFraction:      0.25,
+		CompactionKeepTokenCount:       20000,
+		CompactionKeepFraction:         0.25,
+		CompactionSummaryMergeFraction: 0.25,
+
+		ResultCapByteCount:    256 * 1024,
+		ResultCapFraction:     0.125,
+		ResultCapHeadFraction: 0.5,
 
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
+			HarnessToolResultRead,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -255,6 +290,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		QuestionLeanCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
 		QuestionCallIdByteCount: 512,
+		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 
@@ -307,5 +343,37 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,
 		DaemonViewWait:              25 * time.Second,
 		DaemonViewClosedAgentCount:  64,
+
+		PageRequestByteCount:   1024 * 1024,
+		PageRequestIdByteCount: 64,
+		PageEventMaxByteCount:  4 * 1024 * 1024,
+
+		CacheMiss: DefaultInferCacheMissSettings(),
+	}
+}
+
+// DESIGN-COMPUTE §33.8: the situation note's bounds on one prompt. Each is also a ceiling: a larger value takes the
+// default, since the design caps the note at 400 tokens.
+type HarnessSituationSettings struct {
+	// The most tokens the note takes, counted by the selected model's tokenizer where the network gives one, else by
+	// the Harness's estimate (TokenEstimateByteCount): 400. The note is withheld whole where it would pass this or
+	// what the model's window has left before its answer and the compaction reserve. Zero turns the note off.
+	TokenCount int64 `settings:"zero"`
+	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
+	// is left is left out.
+	ByteCount int
+	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
+	DeviceLabelByteCount int `settings:"zero"`
+	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
+	CommitCount int `settings:"zero"`
+}
+
+// The note's defaults, which are also its ceilings.
+func DefaultHarnessSituationSettings() *HarnessSituationSettings {
+	return &HarnessSituationSettings{
+		TokenCount:           400,
+		ByteCount:            400,
+		DeviceLabelByteCount: 63,
+		CommitCount:          3,
 	}
 }

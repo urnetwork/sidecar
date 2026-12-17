@@ -34,8 +34,8 @@ CARDS = [
      "Agents on your own devices with any model. They search, fetch, mail, run programs on a "
      "schedule and fix what your repo's checks find. Outward steps wait for your approval."),
     ('Enclaves', 'enclave · cloud', 'chip',
-     "Confidential VMs for your agents and an always-on indexer, from a provider or in your own "
-     "Google Cloud or AWS account, checked by your devices before they join."),
+     "Confidential VMs for your agents, the skill packs you import and an always-on indexer, from a "
+     "provider or in your own Google Cloud or AWS account, checked by your devices before they join."),
     ('Email and burners', 'mail', 'mail',
      "Your own mail server: a new address per site, sign-in codes caught, records checked daily and "
      "fixed with a tap. Inbound TLS ends on your devices; the edges keep nothing."),

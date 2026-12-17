@@ -1,17 +1,19 @@
 //go:build !sidecar_http && !sidecar_page && !js && !ios_extension
 
-// The apps' remote mail (D-SDK-41; STORAGE-814.md T63) on mail_remote_test.go's pair: a receiver R with the mail
-// repos, a vault and burner limits (mail_burner_test.go's world), and a device E whose own store holds none, its calls
+// The apps' remote mail (D-SDK-41; STORAGE-814.md T63) on mail_remote_test.go's pair: a receiver R with the mail repos,
+// a vault and burner limits (mail_burner_test.go's world), and a device E whose own store holds none, its calls
 // reaching R's route in process as a paired peer's stream would carry them. E makes a burner through R under its own
 // gate's use, R's gate asked nothing and a retry making nothing twice, then lists, pauses and burns it there; E reads
 // and updates R's vault and reads its codes only as a consented device of R's member, the mail codes alone otherwise;
-// E's group acts reach R; an unpaired E answers MAIL_ON_RECEIVER for every app call and an E whose receiver is away
-// answers EVS_HOLDER_OFFLINE for every act, never queued. FS-148's app-host case on T2's paired islands waits for the
-// Community mail world (storage-mail-receiver) and is sidecartest/fault's.
+// E's group member acts and a group address's removal reach R, the group E selected checked at each call, and its group
+// creation refuses with nothing asked; an unpaired E answers MAIL_ON_RECEIVER for every app call and an E whose
+// receiver is away answers EVS_HOLDER_OFFLINE for every act, never queued. FS-148's app-host case on T2's paired
+// islands is sidecartest/fault's fs148_apps_test.go.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -259,11 +261,125 @@ func TestMailRemoteAppsVaultCodesGroupsAndPeople(t *testing.T) {
 	if _, err := device.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true}); !errors.Is(err, ErrMailRemoteGroupAddress) {
 		t.Fatalf("E's group creation: %v", err)
 	}
-	if err := device.DeleteGroupAddress(ctx, "team", NewId(), MailConfigActionArgs{}); !errors.Is(err, ErrMailRemoteGroupAddress) {
-		t.Fatalf("E's group address removal: %v", err)
-	}
 	if len(pair.link.calls) != calls || len(pair.paired.gate.actions) != actions {
-		t.Fatalf("E's refused group acts asked R %v or reserved %d uses", pair.link.calls[calls:], len(pair.paired.gate.actions)-actions)
+		t.Fatalf("E's refused group creation asked R %v or reserved %d uses", pair.link.calls[calls:], len(pair.paired.gate.actions)-actions)
+	}
+}
+
+// E removes the address of a group R made through R as an alias's removal goes (alias_record, then alias_delete under
+// E's gate at the record's head), each call carrying the group repo E selected: an empty one is refused on E with
+// nothing asked, a stale one is refused by R's alias_record before E's gate reserves anything, an alias_delete whose
+// group R's record no longer delivers to removes nothing, and the selected group's removal retires the address alone,
+// under E's gate's use, R's gate asked nothing.
+func TestMailRemoteAppsRemovesAGroupAddressThroughTheReceiver(t *testing.T) {
+	ctx := context.Background()
+	pair, receiver := newMailRemoteAppsTestPair(t, false)
+	device := pair.paired.client
+	repo, err := receiver.client.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupRepoId := repo.RepoId()
+	receiver.configAuthority.own(groupRepoId, receiver.device)
+	groupCount := func() int {
+		t.Helper()
+		groups, err := receiver.client.Groups(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(groups)
+	}
+	if groupCount() != 1 {
+		t.Fatalf("R holds %d groups", groupCount())
+	}
+
+	calls := len(pair.link.calls)
+	pairedActions, _ := pair.paired.gate.counts()
+	if err := device.DeleteGroupAddress(ctx, "team", Id{}, MailConfigActionArgs{}); !errors.Is(err, ErrMailConfigInvalid) {
+		t.Fatalf("E's removal with an empty group repo: %v", err)
+	}
+	if len(pair.link.calls) != calls {
+		t.Fatalf("E's removal with an empty group repo asked R %v", pair.link.calls[calls:])
+	}
+	staleRepoId := NewId()
+	if err := device.DeleteGroupAddress(ctx, "team", staleRepoId, MailConfigActionArgs{}); !errors.Is(err, ErrMailConfigGroupChanged) {
+		t.Fatalf("E's removal of a stale group: %v", err)
+	}
+	if !slices.Equal(pair.link.calls[calls:], []string{MailRemoteCallAliasRecord}) {
+		t.Fatalf("E's removal of a stale group asked R %v", pair.link.calls[calls:])
+	}
+	if again, _ := pair.paired.gate.counts(); again != pairedActions || groupCount() != 1 {
+		t.Fatalf("E's removal of a stale group reserved %d uses, R holds %d groups", again-pairedActions, groupCount())
+	}
+
+	// R checks the group again at alias_delete: a record read for the group, a removal naming another, nothing removed
+	recordRequest, err := mailRemoteJson(&mailRemoteAliasRecordRequest{LocalPart: "team", ExpectedGroupRepoId: &groupRepoId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := mailRemoteTestPost(ctx, pair.handler, pair.peer, MailRemoteCallAliasRecord, recordRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := &mailRemoteAliasRecord{}
+	if err := mailRemoteReplyInto(reply, record); err != nil || !record.complete() || record.Alias != "team" {
+		t.Fatalf("R's group record %+v: %v", record, err)
+	}
+	refused := func(name string, request *mailRemoteAliasDeleteRequest, want error) {
+		t.Helper()
+		body, err := mailRemoteJson(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mailRemoteTestPost(ctx, pair.handler, pair.peer, MailRemoteCallAliasDelete, body); !errors.Is(err, want) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	refused("a removal of another group's address", &mailRemoteAliasDeleteRequest{
+		LocalPart: "team", Record: record, ExpectedGroupRepoId: &staleRepoId, EffectKey: []byte("a stale group's use"),
+	}, ErrMailConfigGroupChanged)
+	empty := Id{}
+	refused("a removal naming an empty group repo", &mailRemoteAliasDeleteRequest{
+		LocalPart: "team", Record: record, ExpectedGroupRepoId: &empty, EffectKey: []byte("an empty group's use"),
+	}, ErrMailClientInvalid)
+	if groupCount() != 1 {
+		t.Fatalf("a refused group removal removed: R holds %d groups", groupCount())
+	}
+
+	receiverActions, _ := pair.receiver.gate.counts()
+	pairedActions, runs := pair.paired.gate.counts()
+	if err := device.DeleteGroupAddress(ctx, "team", groupRepoId, MailConfigActionArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	if groupCount() != 0 || !mailRepoStands(receiver.repos.state().Repo(groupRepoId)) {
+		t.Fatal("E's group address removal did not retire only the address at R")
+	}
+	receiverActionsAfter, _ := pair.receiver.gate.counts()
+	pairedActionsAfter, runsAfter := pair.paired.gate.counts()
+	if receiverActionsAfter != receiverActions || pairedActionsAfter != pairedActions+1 || runsAfter != runs+1 {
+		t.Fatalf("the group removal's approval: R's gate saw %d, E's %d and ran %d", receiverActionsAfter-receiverActions,
+			pairedActionsAfter-pairedActions, runsAfter-runs)
+	}
+	stored, err := ParseStoredCanonicalAction(pair.paired.gate.actions[pairedActions].Canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := receiver.client.syncedConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := stored.Action
+	if SidecarActionKind(action.GetKind()) != SidecarActionAliasDelete || !bytes.Equal(action.GetRepoId(), config.store.RepoId().Bytes()) ||
+		action.GetPath() != record.Path || action.GetAlias() != "team" || action.GetBaseVersion() != record.BaseVersion {
+		t.Fatalf("E's group removal names %+v, R's record %+v", action, record)
+	}
+
+	// R holds no such address now: a second removal reserves nothing on E
+	if err := device.DeleteGroupAddress(ctx, "team", groupRepoId, MailConfigActionArgs{}); err == nil {
+		t.Fatal("a second group removal passed")
+	}
+	if again, _ := pair.paired.gate.counts(); again != pairedActionsAfter {
+		t.Fatalf("a second group removal reserved %d uses", again-pairedActionsAfter)
 	}
 }
 

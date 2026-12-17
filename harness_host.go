@@ -66,13 +66,13 @@ func (self *Harness) inForeground() bool {
 }
 
 // Where an agent starting now makes its workspace, and its cap: the host's directory and the phone's cap on a phone,
-// else the Harness's own.
+// else the leg's (the browser's on the js legs, whose workspace is memory), or the Harness's own with no host.
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
 		return &harnessWorkspaceArgs{Parent: self.workspaceParent, CapByteCount: self.workspaceCap}
 	}
-	args := &harnessWorkspaceArgs{Parent: host.WorkspaceDirectory(), CapByteCount: self.settings.WorkspaceDesktopByteCount}
+	args := &harnessWorkspaceArgs{Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
 	if args.Parent == "" {
 		args.Parent = self.workspaceParent
 	}

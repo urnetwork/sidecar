@@ -34,6 +34,8 @@ const (
 	urMethodBurnerList   = "burner.ls"
 	urMethodBurnerBurn   = "burner.burn"
 	urMethodBurnerPause  = "burner.pause"
+	// A remote-mode app's Burner alone (B13): no ur command sends it yet.
+	urMethodBurnerRotate = "burner.rotate"
 )
 
 func init() {
@@ -58,6 +60,11 @@ type urBurnerClient interface {
 	Burners(ctx context.Context) ([]*sidecar.MailBurnerInfo, error)
 }
 
+// The daemon's MailClient as burner.rotate uses it: *sidecar.MailClient is one.
+type urBurnerRotateClient interface {
+	RotateBurner(ctx context.Context, args *sidecar.MailBurnerRotateArgs) (*sidecar.MailBurnerRotated, error)
+}
+
 // A burner method's params.
 type urBurnerParams struct {
 	Network string `json:"network,omitempty"`
@@ -65,6 +72,8 @@ type urBurnerParams struct {
 	Site   string `json:"site,omitempty"`
 	Burner string `json:"burner,omitempty"`
 	Paused bool   `json:"paused,omitempty"`
+	// rotate's: the old address stops receiving and burns now, rather than after the keep (§15.9's Rotation).
+	StopNow bool `json:"stop_now,omitempty"`
 }
 
 // burner.create's, burn's and pause's reply: the burner, or the approval its creation waits on.
@@ -78,6 +87,11 @@ type urBurnerReply struct {
 	ApprovalId   *sidecar.Id `json:"approval_id,omitempty"`
 	// The burner was made but its vault entry was not: running create again for the same site completes it.
 	NoVaultEntry bool `json:"no_vault_entry,omitempty"`
+	// rotate's: the address the new one replaced, its label, and when it stops receiving and burns, ms since the
+	// epoch.
+	PreviousAddress string `json:"previous_address,omitempty"`
+	PreviousLabel   string `json:"previous_label,omitempty"`
+	EndsMs          int64  `json:"ends_ms,omitempty"`
 }
 
 // One burner as burner.ls lists it.
@@ -86,6 +100,13 @@ type urBurnerItem struct {
 	State     string `json:"state"`
 	Replying  bool   `json:"replying,omitempty"`
 	CreatedMs int64  `json:"created_ms"`
+	// §15.9's Rotation: the name its category's address keeps, the labels before and after it in its category, and,
+	// once rotated, when, and when it stops receiving and burns, ms since the epoch.
+	Name        string `json:"name,omitempty"`
+	Predecessor string `json:"predecessor,omitempty"`
+	Successor   string `json:"successor,omitempty"`
+	RotatedMs   int64  `json:"rotated_ms,omitempty"`
+	EndsMs      int64  `json:"ends_ms,omitempty"`
 }
 
 // burner.ls's reply.
@@ -107,7 +128,8 @@ func urBurnerState(state protocol.MailBurnerState) string {
 }
 
 // The burner methods over target, when it hosts Sidecars that run mail. burn is a Confirm method: only a control call
-// a person confirmed on the terminal runs it.
+// a person confirmed on the terminal runs it. rotate, a remote-mode app's Burner's (B13), is an outward action as
+// create is, held by the daemon's gate (I-8).
 func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	mail, ok := target.(urMailTarget)
 	if !ok {
@@ -170,6 +192,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				for _, info := range infos {
 					reply.Burners = append(reply.Burners, &urBurnerItem{
 						Label: info.Label, State: urBurnerState(info.State), Replying: info.Replying, CreatedMs: int64(info.CreatedMillis),
+						Name: info.Name, Predecessor: info.Predecessor, Successor: info.Successor,
+						RotatedMs: int64(info.RotatedMillis), EndsMs: int64(info.EndsMillis),
 					})
 				}
 				return reply, nil
@@ -187,6 +211,33 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return &urBurnerReply{}, nil
+			},
+		},
+		{
+			// an outward action as create is, so plain: the daemon's gate holds it for I-8
+			Name: urMethodBurnerRotate,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				burners, params, err := client(call)
+				if err != nil {
+					return nil, err
+				}
+				rotator, ok := burners.(urBurnerRotateClient)
+				if !ok {
+					return nil, errors.New("this daemon's mail rotates no burners")
+				}
+				rotated, err := rotator.RotateBurner(ctx, &sidecar.MailBurnerRotateArgs{Address: params.Burner, StopNow: params.StopNow})
+				var pending *sidecar.ApprovalPendingError
+				switch {
+				case errors.As(err, &pending):
+					approvalId := pending.ApprovalId
+					return &urBurnerReply{ApprovalId: &approvalId}, nil
+				case err != nil:
+					return nil, err
+				}
+				return &urBurnerReply{
+					Address: rotated.Address, Label: rotated.Label, PreviousAddress: rotated.PreviousAddress,
+					PreviousLabel: rotated.PreviousLabel, EndsMs: int64(rotated.EndsMillis),
+				}, nil
 			},
 		},
 		{

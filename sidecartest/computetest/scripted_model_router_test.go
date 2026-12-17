@@ -64,7 +64,7 @@ func (self *scriptedTestJournal) Journal(ctx context.Context, node *sidecar.Harn
 
 // The call's request, by the current renderer from the path ending at its input node.
 func (self *scriptedTestJournal) Render(ctx context.Context, args *sidecar.HarnessRenderArgs) (*sidecar.InferRequest, error) {
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness3)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (self *scriptedTestJournal) TurnEnd(ctx context.Context, runId sidecar.Id) 
 	return nil
 }
 
-// The recURd skill as a test fixes it: its text, and the name each agent asks for.
+// The sidecar skill as a test fixes it: its text, and the name each agent asks for.
 type scriptedTestSkill struct {
 	text string
 }
@@ -313,11 +313,15 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		if request.RunId == nil || *request.RunId != agent.Run().Id() || request.AgentId == nil || *request.AgentId != agent.Id() {
 			t.Fatalf("call %d names another run or agent", i+1)
 		}
-		// the run's cache salt is the first line, then the skill
+		// the run's cache salt is the first line, then the skill; the agent's own instructions open its first message,
+		// after the shared head, and never sit in it (entry 25 §50.4, D-CACHE-5)
 		system := request.Messages[0]
 		saltLine, text := sidecar.InferCacheSaltCut(system.Text())
-		if system.Role != sidecar.InferRoleSystem || saltLine == "" || !strings.HasPrefix(text, skill.text) || !strings.Contains(text, "Answer briefly.") {
+		if system.Role != sidecar.InferRoleSystem || saltLine == "" || !strings.HasPrefix(text, skill.text) || strings.Contains(text, "Answer briefly.") {
 			t.Fatalf("call %d's system text: %q", i+1, system.Text())
+		}
+		if len(request.Messages) < 2 || request.Messages[1].Text() != "Answer briefly." {
+			t.Fatalf("call %d's first message does not open with the agent's instructions", i+1)
 		}
 		if len(request.Tools) != 1 || request.Tools[0].Name != "lookup" {
 			t.Fatalf("call %d offered %d tools", i+1, len(request.Tools))
@@ -340,7 +344,7 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 	if original == nil || original.Kind != sidecar.InferPartText || original.Text != "the answer is 42" {
 		t.Fatalf("the original tool part changed: %+v", original)
 	}
-	const wantMeterPart = "\n[sidecar] turn 1 | context 20 of 32.8K | in 20 (cached 0) out 5 | local, no charge | 0 s"
+	const wantMeterPart = "\n[sidecar] turn 1 | context 20 of 32.8K | in 20 (cached 0, 0%) out 5 | local, no charge | 0 s"
 	if meter == nil || meter.Kind != sidecar.InferPartText || meter.Text != wantMeterPart {
 		t.Fatalf("the Harness's meter is not a separate tool-result part: %+v", meter)
 	}

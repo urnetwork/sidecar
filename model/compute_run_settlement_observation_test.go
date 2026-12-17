@@ -113,7 +113,7 @@ func TestComputeRunSettlementObservationRequiresExplicitAmount(t *testing.T) {
 		{name: "duplicate unit count", data: alter(`"input_tokens":12`, `"input_tokens":7,"input_tokens":12`)},
 		{name: "duplicate unit count hides null", data: alter(`"input_tokens":12`, `"input_tokens":null,"input_tokens":12`)},
 		{name: "unit case alias", data: alter(`"input_tokens":12`, `"input_tokens":12,"INPUT_TOKENS":12`)},
-		{name: "null units", data: alter(`"units":{"input_tokens":12,"output_tokens":6,"cached_tokens":2,"seconds":0,"egress_bytes":0,"searches":0}`, `"units":null`)},
+		{name: "null units", data: alter(`"units":{"input_tokens":12,"output_tokens":6,"cached_tokens":2,"cache_write_tokens":0,"seconds":0,"egress_bytes":0,"searches":0}`, `"units":null`)},
 		{name: "missing end time", data: alter(`"end_time":"2026-12-05T12:01:00Z",`, "")},
 		{name: "zero end time", data: alter(`"end_time":"2026-12-05T12:01:00Z"`, `"end_time":"0001-01-01T00:00:00Z"`)},
 		{name: "zero settle time", data: alter(`"settle_time":"2026-12-05T12:02:00Z"`, `"settle_time":"0001-01-01T00:00:00Z"`)},

@@ -1,16 +1,25 @@
 //go:build !ios_extension && !sidecar_http
 
-// Compaction (DESIGN-COMPUTE §7.4's Compaction row, §24.4): the context compacts when its tokens pass the model's
-// window less the reserve, the lesser of HarnessSettings.CompactionReserveTokenCount and CompactionReserveFraction of
-// the window, or when a provider refuses a request as too large; it keeps the newest messages up to the lesser of
-// CompactionKeepTokenCount and CompactionKeepFraction of the window, never splitting a call from its result, so a
-// 32k-token model compacts at 24,576 tokens and keeps 8,192.
+// Compaction (DESIGN-COMPUTE §7.4's Compaction row, §24.4; DESIGN-SECOND-PASS.md entry 25 §50.4 rules 5 and 7,
+// D-CACHE-6, D-CACHE-22): the context compacts when its tokens pass the model's window less the reserve, the lesser of
+// HarnessSettings.CompactionReserveTokenCount and CompactionReserveFraction of the window, or when a provider refuses a
+// request as too large; it keeps the newest messages up to the lesser of CompactionKeepTokenCount and
+// CompactionKeepFraction of the window, never splitting a call from its result, so a 32k-token model compacts at
+// 24,576 tokens and keeps 8,192.
 //
-// The summary comes from a call whose context is exactly what it replaced: the instruction to summarize is journaled
-// as a custom_message node hanging from the last replaced message, off the context's path, and the call renders from
-// it, so the record's model_call names a context that rebuilds exactly. Pi's compaction entry then joins the path at
-// the leaf with the summary, the first kept entry's id and the tokens before; the messages it replaced stay in the
-// tree. Tokens are estimated as Pi does, bytes over HarnessSettings.TokenEstimateByteCount.
+// The summary comes from a fork of the agent's own request: the instruction to summarize is journaled as a
+// custom_message node hanging from the leaf, off the context's path, and the call renders from it, so it sends the
+// same head, body and tail as the agent's next call would, its tools and system included, with the instruction as its
+// one new message, and the record's model_call names a context that rebuilds exactly. Its only fresh tokens are the
+// instruction's.
+//
+// The summary is then appended after the last summary on a branch of the record, and no earlier summary is edited
+// (harness_prefix.go): the head, the opening and every earlier summary stay byte for byte as the provider's cache holds
+// them, and the kept tail follows. Once the summaries pass CompactionSummaryMergeFraction of the working budget, the
+// summary call folds them into one, which takes their place. Where no branch can be planned, Pi's compaction entry
+// joins the path at the leaf with the summary, the first kept entry's id and the tokens before, as before; the
+// messages it replaced stay in the tree, and the opening is written again after it. Tokens are estimated as Pi does,
+// bytes over HarnessSettings.TokenEstimateByteCount.
 
 package sidecar
 
@@ -24,7 +33,29 @@ import (
 // The instruction a compaction call ends with.
 const harnessCompactionInstruction = "Summarize the conversation above for your own later use: the task, what was " +
 	"done and found, the decisions made, the files and records touched, and what remains. Keep identifiers exact. " +
-	"Write only the summary."
+	"Write only the summary, and call no tool."
+
+// What the instruction adds where summaries lead the context and stay, and where they are folded into the new one.
+const (
+	harnessCompactionAppendInstruction = "The summaries above stay as they are: cover only what came after the last of them."
+	harnessCompactionMergeInstruction  = "Fold the summaries above into this one, which takes their place."
+)
+
+// The instruction of a compaction with summaryCount summaries leading the context, merged where merge, and the
+// caller's extra instruction appended where given.
+func harnessCompactionInstructionFor(summaryCount int, merge bool, extra string) string {
+	instruction := harnessCompactionInstruction
+	switch {
+	case 0 < summaryCount && merge:
+		instruction += " " + harnessCompactionMergeInstruction
+	case 0 < summaryCount:
+		instruction += " " + harnessCompactionAppendInstruction
+	}
+	if extra != "" {
+		instruction += "\n\n" + extra
+	}
+	return instruction
+}
 
 // The customType of the node holding a compaction call's instruction.
 const harnessCompactionCustomType = "ur-harness-compaction"
@@ -87,6 +118,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 	if errors.Is(err, errHarnessNothingToCompact) {
 		return nil
 	}
+	if err == nil {
+		self.noteCacheBreak(InferCacheBreakCompaction)
+	}
 	return err
 }
 
@@ -121,7 +155,11 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
-	return self.compactWithSelection(ctx, reason, instructions, resolution)
+	if err := self.compactWithSelection(ctx, reason, instructions, resolution); err != nil {
+		return err
+	}
+	self.noteCacheBreak(InferCacheBreakCompaction)
+	return nil
 }
 
 // Threshold compaction keeps the selection that supplied its window through admission of the summary.
@@ -130,26 +168,56 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	if err := self.alignSelection(ctx, resolution); err != nil {
 		return err
 	}
-	_, keep := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+	threshold, keep := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
 	if reason == HarnessCompactionManual {
 		keep = 0
 	}
-	nodes := func() []*harnessContextNode {
+	nodes, leaf, system := func() ([]*harnessContextNode, string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return append([]*harnessContextNode{}, self.contextNodes...)
+		return append([]*harnessContextNode{}, self.contextNodes...), self.leafNodeId, self.systemNodeId
 	}()
+	// the working budget is §7.4's threshold until the bench sets one (§31.6, §31.8)
+	lead := harnessCompactionLeadOf(self.harness.settings, nodes, threshold)
 	cut := harnessCompactionCut(nodes, keep)
-	if cut == 0 {
+	if cut <= lead.pinned {
 		return errHarnessNothingToCompact
 	}
 	tokensBefore := self.contextTokens()
 	self.emit(NewHarnessCompactionStartEvent(reason))
-	summary, err := self.summarize(ctx, nodes[cut-1], instructions, resolution)
+	// a compaction that cannot branch replaces the summaries too, so its summary folds them in
+	branchable := self.planCompactionBranch(nodes, lead, cut, leaf, system, "") == nil
+	summary, err := self.summarize(ctx, harnessCompactionInstructionFor(lead.summaryCount, lead.merge || !branchable, instructions), resolution)
 	if err != nil {
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
+	firstKept := ""
+	if branchable {
+		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
+		if err != nil && !errors.Is(err, errHarnessCompactionNoBranch) {
+			self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
+			return err
+		}
+		branchable = err == nil
+	}
+	if !branchable {
+		firstKept, err = self.compactByEntry(ctx, nodes, cut, summary, tokensBefore)
+		if err != nil {
+			self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
+			return err
+		}
+	}
+	tokensAfter := self.contextTokens()
+	self.emit(NewHarnessCompactionEndEvent(reason, &HarnessCompactionResult{Summary: summary, FirstKeptEntryId: firstKept,
+		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter}, false, false, ""))
+	return nil
+}
+
+// Pi's compaction entry at the leaf (the file header's last paragraph): the context gives way to the summary up to
+// nodes[cut], and the openings it replaced are written again after it. Answers the first kept entry's id, the entry's
+// own where nothing is kept.
+func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessContextNode, cut int, summary string, tokensBefore int64) (string, error) {
 	firstKept := ""
 	if cut < len(nodes) {
 		firstKept = nodes[cut].entry.Id()
@@ -166,11 +234,9 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	}
 	entry := NewHarnessPiCompactionEntry(entryId, leaf, self.harness.clock.Now(), summary, firstKept, tokensBefore)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
-		self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
-		return err
+		return "", err
 	}
 	summaryNode := &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)}
-	tokensAfter := summaryNode.tokens
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -178,24 +244,26 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		// a node journaled since the copy stays
 		kept = append(kept, self.contextNodes[len(nodes):]...)
 		self.contextNodes = kept
-		for _, node := range kept[1:] {
-			tokensAfter += node.tokens
-		}
 	}()
-	self.emit(NewHarnessCompactionEndEvent(reason, &HarnessCompactionResult{Summary: summary, FirstKeptEntryId: firstKept,
-		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter}, false, false, ""))
-	return nil
+	for _, text := range harnessOpeningTexts(nodes[:cut]) {
+		if err := self.journalOpeningText(ctx, text); err != nil {
+			return "", err
+		}
+	}
+	return firstKept, nil
 }
 
-// Summarizes the context ending at last under selection, the model's selection its call is admitted under. The
-// instruction hangs from it in a separate branch, with the run's salt, or the system message of its newest mode
-// change, patched onto the branch when its context predates it.
-func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNode, instructions string, selection *InferCatalogResolution) (string, error) {
-	instruction := harnessCompactionInstruction
-	if instructions != "" {
-		instruction += "\n\n" + instructions
-	}
-	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), last.entry.Id(), self.harness.clock.Now(),
+// Summarizes the agent's context under selection, the model's selection its call is admitted under, with instruction
+// as one new message: a fork of the agent's own request (the file header). The instruction hangs from the leaf in a
+// branch of its own, and the call renders with the system in force, the tools and the params the agent's next call
+// would take.
+func (self *harnessAgent) summarize(ctx context.Context, instruction string, selection *InferCatalogResolution) (string, error) {
+	leaf, systemNodeId := func() (string, string) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.leafNodeId, self.systemNodeId
+	}()
+	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(),
 		harnessCompactionCustomType, instruction, false)
 	marks, err := self.run.Marks()
 	if err != nil {
@@ -208,45 +276,24 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	if err := journal(request); err != nil {
 		return "", fmt.Errorf("the compaction's context did not journal: %w", err)
 	}
-	systemNodeId := func() string {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.systemNodeId
-	}()
 	inputNodeId := request.Id()
-	if last.needsModePatch {
-		// the mode's sections carry the run's salt line
-		patch := self.newModePatch(inputNodeId)
-		if err := journal(patch); err != nil {
-			return "", fmt.Errorf("the compaction's mode did not journal: %w", err)
-		}
-		systemNodeId, inputNodeId = patch.Id(), patch.Id()
-	} else if last.needsCacheSaltPatch {
-		patch := self.newCacheSaltPatch(inputNodeId)
-		if err := journal(patch); err != nil {
-			return "", fmt.Errorf("the compaction's cache salt did not journal: %w", err)
-		}
-		systemNodeId, inputNodeId = patch.Id(), patch.Id()
-	} else if last.needsToolsLoadPatch {
-		// the system in force at the branch's node, which a later tools_load patch is not on the path to
-		patch := newHarnessToolsLoadBranchPatch(inputNodeId, self.harness.clock.Now())
-		if err := journal(patch); err != nil {
-			return "", fmt.Errorf("the compaction's system did not journal: %w", err)
-		}
-		systemNodeId, inputNodeId = patch.Id(), patch.Id()
-	}
 	model := selection.Name
+	agentId := self.id
+	var budget *InferBudgetRef
+	if self.spec.Budget != nil {
+		budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
+	}
+	// the params the agent's own call renders with (harness_turn.go's prepareTurnCall), so the fork's bytes are its
 	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
-		SystemNodeId: systemNodeId, Model: model})
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget})
 	if err != nil {
 		return "", err
 	}
 	rendered.Model = model
-	self.run.bindInferRequest(rendered)
-	rendered.Tools = nil
-	if self.spec.Budget != nil {
-		rendered.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
-	}
+	rendered.Budget = budget
+	// on the agent's own affinity, so the fork goes where the agent's calls went and reads their prefix
+	// (harness_cache_affinity.go, D-CACHE-22)
+	self.bindRequest(rendered)
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)

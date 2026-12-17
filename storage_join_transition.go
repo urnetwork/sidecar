@@ -278,7 +278,7 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	}
 	replica.Close()
 	return func() error {
-		_, err := self.openMemberReplicaWith(replica.hostCtx, replica.trustFirstUse, options)
+		_, err := self.openMemberReplicaWith(replica.hostCtx, replica.trustFirstUse, replica.pageConfigWrites, options)
 		return err
 	}
 }

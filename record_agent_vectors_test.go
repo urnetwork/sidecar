@@ -7,8 +7,9 @@
 // makes deterministically; and the AgentSignedBody the writer frames by hand around each body, the bytes proto.Marshal
 // writes. Then the refusals: version 3's signature presented as version 2 over its 32-byte hash, and version 2's over
 // that hash presented as version 3 over the body, each over the same message bytes, so that only the tags keep the
-// versions apart; and through RecordAgentBodyOpen, under a certificate the identity key signs, each signed body
-// verified at its own version and refused at the other's, and a body changed after signing refused at either. A format
+// versions apart; and through RecordAgentBodyOpen, under the subkey's AgentCert, which carries no signature of its own
+// (owner decision 821), each signed body verified at its own version and refused at the other's, and a body changed
+// after signing refused at either. A format
 // change regenerates the file:
 //
 //	go test -run TestRecordAgentSignedVectors . -args -update-record-agent-vectors
@@ -28,7 +29,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 //go:embed testdata/record/agent_signed.json
@@ -164,21 +164,12 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 		}
 	}
 
-	// through the reader's open, each signed body under a certificate the identity key signs for this subkey
-	identityKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, bridge.SigningSeedByteCount))
+	// through the reader's open, each signed body under this subkey's certificate, which the header's double signature
+	// would cover: the open takes a header its caller verified
 	writerId := Id(bytes.Repeat([]byte{0x11}, len(Id{})))
 	const timeMillis = 1762387200000
-	certBody, err := proto.Marshal(&protocol.AgentCert{
+	cert, err := proto.Marshal(&protocol.AgentCert{
 		SidecarId: writerId.Bytes(), AgentId: file.AgentId, PublicKey: publicKey, NotAfterMs: timeMillis + 24*60*60*1000,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert, err := proto.Marshal(&bridge.Signed{
-		Body:      certBody,
-		SignerId:  writerId.Bytes(),
-		Signature: testRecordSigningKey(identityKey).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, certBody),
-		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +187,6 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityPublicKey := testIdentityPublicKey(identityKey)
 	for _, vector := range computed.Vectors {
 		body := vector.body()
 		changed := append(bytes.Clone(body), '!')
@@ -218,7 +208,7 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 			{name: "version 2 over a body changed after signing", body: changed, signature: vector.V2Signature, version: 2, want: RecordAgentProvenanceInvalid},
 		} {
 			committed := testRecordAgentSignedBody(t, c.body, file.AgentId, keyId[:], c.signature, cert)
-			opened, err := RecordAgentBodyOpen(header, committed, c.version, identityPublicKey, nil)
+			opened, err := RecordAgentBodyOpen(header, committed, c.version, nil)
 			if err != nil || opened.Provenance != c.want || !bytes.Equal(opened.Body, c.body) {
 				t.Errorf("%s: %s reads %+v, not %q: %v", vector.Name, c.name, opened, c.want, err)
 			}

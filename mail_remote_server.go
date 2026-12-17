@@ -33,8 +33,9 @@
 //	         member's vault; the vault and its Used at, read and written only for a paired device that is itself a
 //	         consented device of this device's member, the mailbox's owner (§8.5, §15.8), and the one-time codes,
 //	         the vault's TOTP among them only for such a device and the mail codes alone otherwise; the groups and
-//	         people, and a group's member adds and removals. A group's creation and its address's removal are not
-//	         served (ErrMailRemoteGroupAddress on the paired device)
+//	         people, a group's member adds and removals, and its address's removal as an alias's is, alias_record and
+//	         alias_delete each checking that the address still delivers to the group the paired device selected. A
+//	         group's creation is no remote call (QD-1891; ErrMailRemoteGroupAddress on the paired device)
 //
 // Nothing here logs an address, a subject or the peer (I-13).
 
@@ -212,13 +213,36 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(&mailRemoteAliasResult{Lookup: lookup, EffectRef: act.effectRef()}, nil)
-	case MailRemoteCallAliasDelete:
-		request := &mailRemoteAliasDeleteRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
+	case MailRemoteCallAliasRecord:
+		request := &mailRemoteAliasRecordRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.LocalPart == "" || !mailRemoteExpectedGroupValid(request.ExpectedGroupRepoId) {
 			return nil, nil, ErrMailClientInvalid
 		}
+		config, err := self.syncedConfig(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		record, err := config.remoteAliasRecord(ctx, request.LocalPart, request.ExpectedGroupRepoId)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(record, nil)
+	case MailRemoteCallAliasDelete:
+		request := &mailRemoteAliasDeleteRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) || !request.Record.complete() ||
+			!mailRemoteExpectedGroupValid(request.ExpectedGroupRepoId) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// the act gate removes only the record the paired device's gate approved (mailRemoteActGate), and a group's
+		// address only while it still delivers to the group the paired device selected
+		ctx := withMailRemoteAliasRecord(ctx, request.Record)
 		act := &mailRemoteAct{kind: SidecarActionAliasDelete, effectKey: request.EffectKey}
-		err := self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
+		var err error
+		if request.ExpectedGroupRepoId != nil {
+			err = self.DeleteGroupAddress(withMailRemoteAct(ctx, act), request.LocalPart, *request.ExpectedGroupRepoId, MailConfigActionArgs{})
+		} else {
+			err = self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
+		}
 		self.noteRemoteServed()
 		if err != nil {
 			return nil, nil, err
@@ -271,9 +295,11 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return mailRemoteServeJson(&mailRemoteLookupResult{Found: true, State: outcome.State, EffectRef: outcome.EffectRef}, nil)
 		}
 		if request.Kind != SidecarActionAliasCreate {
-			// an alias delete's lookup needs the record's path and head, which the paired device's action names
-			// not: storage-mail-remote's review phase
-			return nil, nil, ErrMailRemoteRefused
+			// besides a creation, a removal is the one remote alias act: its action names the record's repo, path and
+			// head as alias_record read them, which this mailcfg's lookup reads (MailConfig.Lookup)
+			if request.Kind != SidecarActionAliasDelete {
+				return nil, nil, ErrMailRemoteRefused
+			}
 		}
 		config, err := self.syncedConfig(ctx)
 		if err != nil {
@@ -532,6 +558,41 @@ func (self *MailClient) remotePeerConsented(ctx context.Context) error {
 	return nil
 }
 
+// The record a removal of localPart would name, as deleteAddress reads it before it asks its gate: this mailcfg's repo,
+// the record's path and alias, and the head the removal is held to, with deleteAddress's refusals (no such address of
+// the zone, with expectedGroupRepoId one no longer delivering to that group, none a reader honors, one this device may
+// not change). A paired device's gate approves removing exactly that (mailRemoteCall.deleteAddress), and the act gate
+// refuses the removal once the record has moved.
+func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string, expectedGroupRepoId *Id) (*mailRemoteAliasRecord, error) {
+	if !mailRemoteExpectedGroupValid(expectedGroupRepoId) {
+		// an expected group repo of zero
+		return nil, ErrMailConfigInvalid
+	}
+	zone, _, err := self.zone()
+	if err != nil {
+		return nil, err
+	}
+	name, ok := mailConfigAddressName(zone, localPart+"@"+zone.Domain())
+	if !ok {
+		// no address of this zone
+		return nil, ErrMailConfigInvalid
+	}
+	replay, err := self.refresh(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
+		return nil, ErrMailConfigGroupChanged
+	}
+	if replay.record == nil || !replay.record.lifeHonored {
+		return nil, ErrMailConfigAddressAbsent
+	}
+	if !self.mayChange(replay.record.mailboxRepoId) {
+		return nil, ErrMailConfigNotOwner
+	}
+	return &mailRemoteAliasRecord{RepoId: self.store.RepoId().Bytes(), Path: name.path, Alias: name.alias, BaseVersion: replay.headVersion}, nil
+}
+
 // value as a reply's JSON, with body.
 func mailRemoteServeJson(value any, body io.Reader) ([]byte, io.Reader, error) {
 	payload, err := mailRemoteJson(value)
@@ -652,18 +713,30 @@ func (self *Sidecar) mountMailRemote(service *StorageService, network bool) erro
 	}))
 }
 
+// The judge over an island's pairings: pairedPeers answers the island's standing bit-5 admissions as
+// Sidecar.PairedPeers does, and peerRefused the peers its pairing engine refuses at once, as
+// Sidecar.IslandPairingPeerRefused does. A peer passes only under the key its admission names and while not refused.
+func mailRemotePairedJudge(pairedPeers func() []PairedPeer, peerRefused func(peerId Id) bool) MailRemoteJudge {
+	return func(ctx context.Context, peer *StoragePeer, call string) error {
+		if peerRefused(peer.SidecarId) {
+			return ErrMailRemoteRefused
+		}
+		keySha256 := bridge.SigningKeyHash(peer.IdentityPublicKey)
+		for _, paired := range pairedPeers() {
+			if paired.SidecarId == peer.SidecarId && paired.IdentityKeySha256 == keySha256 {
+				return nil
+			}
+		}
+		return ErrMailRemoteRefused
+	}
+}
+
 // The Sidecar's judge (see the file header's peer and judge rows): the peer is a paired peer of this island under
 // the key its admission names, not refused at once, and so a device of this device's member, judged as one for the
 // mail service alone.
 func (self *Sidecar) judgeMailRemote(ctx context.Context, peer *StoragePeer, call string) error {
-	if self.IslandPairingPeerRefused(peer.SidecarId) {
-		return ErrMailRemoteRefused
-	}
-	keySha256 := bridge.SigningKeyHash(peer.IdentityPublicKey)
-	for _, paired := range self.PairedPeers() {
-		if paired.SidecarId == peer.SidecarId && paired.IdentityKeySha256 == keySha256 {
-			return nil
-		}
+	if mailRemotePairedJudge(self.PairedPeers, self.IslandPairingPeerRefused)(ctx, peer, call) == nil {
+		return nil
 	}
 	return ErrMailRemoteRefused
 }

@@ -13,7 +13,8 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-// ur's own environment. A test replaces it.
+// ur's own environment, for each command that takes it whole and reads no variable by name (ur connect's key check,
+// the daemon's, ur claude's launch), so mcp's TestNoKeyInAgentEnv finds one reader here. A test replaces it.
 var urEnviron = os.Environ
 
 // Both of --token and --token-file were given.

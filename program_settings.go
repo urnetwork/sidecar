@@ -60,10 +60,46 @@ type ProgramSettings struct {
 	ShareIdByteCount int
 	// Base32 characters in the share host's member hash. The format requires a positive count.
 	HostHashCharCount int
+	// Declared steps a frozen share's page lists in one plain list. A longer declaration gets the compact layout.
+	// Zero gives every declaration with steps the compact layout.
+	ShareStepListMaxCount int
+	// To-do steps the compact layout shows beside the doing and blocked ones, in declaration order, before the rest
+	// fold into their state groups. Zero folds every to-do step.
+	ShareCompactTodoCount int
+	// Pieces a share's frozen .agentx is held in, session_blob entries (QD-1516's eight). A share naming more is not
+	// served. Zero serves no share.
+	SharePieceMaxCount int
+	// Bytes of one of those pieces (QD-1516's 8 MiB), which a serving device reads one at a time. A larger piece is
+	// not served. Zero serves no share.
+	SharePieceMaxByteCount int64
+	// Shares one share host serves at once, each two of its front's built-in routes; past it the newest by creation
+	// are served and the rest answer 404. Zero serves none.
+	ShareServeMaxCount int
+	// How often a serving device reads its vault's active shares again, registering a share host that gained one and
+	// withdrawing one that has none (§29.11); a page reads them again at each request. Zero is refused, since the
+	// server would never look again.
+	ShareServeRefreshInterval time.Duration
 	// Proposals per editor review. Zero allows none.
 	EditorProposalMaxCount int
 	// Lifetime of a review. Zero expires it at once.
 	ReviewTtl time.Duration
+	// Bytes of one request ur.io's page sends its programs (program_page_leg.go), a run's inputs included. A larger
+	// request is refused unread. Zero refuses every request.
+	PageRequestMaxByteCount int
+	// Bytes of a page request's correlation id, which a reply repeats. Zero refuses every request.
+	PageRequestIdMaxByteCount int
+	// Schedule reviews ur.io's page holds for their filing at once. Zero holds none, so the page schedules nothing.
+	PageScheduleReviewMaxCount int
+	// Status subscriptions ur.io's page holds at once (program_subscribe). Zero holds none, so the page follows no
+	// program's status live.
+	PageSubscriptionMaxCount int
+	// The least time between a page subscription's reads, so it posts each program's status at most twice a second
+	// (DESIGN-UI.md "Program progress and activity", UI-27), as the sdk's Subscribe does. Zero refuses every
+	// subscription.
+	PageStatusMinInterval time.Duration
+	// How often a page subscription reads the statuses again for what no change feed reaches, other devices' status
+	// files, as the sdk's Subscribe does over a local list. Zero refuses every subscription.
+	PageStatusCheckInterval time.Duration
 	// Age after which live status is stale. Zero makes it stale immediately.
 	StatusStaleAfter time.Duration
 	// How long a new session's prompt program's first version may take to write at its first prompt, before the run
@@ -94,38 +130,50 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		NameMaxCharCount:          80,
-		DescriptionMaxCharCount:   2000,
-		RoleMaxCharCount:          200,
-		AgentMaxCount:             64,
-		EdgeMaxCount:              512,
-		InputMaxCount:             16,
-		RunInputMaxByteCount:      256 * 1024,
-		RecentWindow:              30 * 24 * time.Hour,
-		CompressedMaxByteCount:    64 * 1024 * 1024,
-		ExpandedMaxByteCount:      512 * 1024 * 1024,
-		EntryMaxCount:             10_000,
-		NameMaxByteCount:          255,
-		ArchiveMemoryMaxByteCount: 1024 * 1024,
-		ScheduleMaxCount:          20,
-		ScheduleRunDayMaxCount:    24,
-		EveryMinHours:             DefaultProgramActionSettings().TriggerEveryMinHours,
-		EveryMaxHours:             DefaultProgramActionSettings().TriggerEveryMaxHours,
-		CatchUpDefault:            6 * time.Hour,
-		CatchUpMin:                0,
-		CatchUpMax:                24 * time.Hour,
-		PauseLimitDefault:         24 * time.Hour,
-		PauseLimitMin:             time.Hour,
-		PauseLimitMax:             72 * time.Hour,
-		ShareIdByteCount:          16,
-		HostHashCharCount:         8,
-		EditorProposalMaxCount:    3,
-		ReviewTtl:                 30 * time.Minute,
-		StatusStaleAfter:          15 * time.Minute,
-		PromptRecordTimeout:       10 * time.Second,
-		PromptWriteCount:          3,
-		FinishQueueMaxCount:       256,
-		FinishPendingMaxCount:     64,
+		NameMaxCharCount:           80,
+		DescriptionMaxCharCount:    2000,
+		RoleMaxCharCount:           200,
+		AgentMaxCount:              64,
+		EdgeMaxCount:               512,
+		InputMaxCount:              16,
+		RunInputMaxByteCount:       256 * 1024,
+		RecentWindow:               30 * 24 * time.Hour,
+		CompressedMaxByteCount:     64 * 1024 * 1024,
+		ExpandedMaxByteCount:       512 * 1024 * 1024,
+		EntryMaxCount:              10_000,
+		NameMaxByteCount:           255,
+		ArchiveMemoryMaxByteCount:  1024 * 1024,
+		ScheduleMaxCount:           20,
+		ScheduleRunDayMaxCount:     24,
+		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
+		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,
+		CatchUpDefault:             6 * time.Hour,
+		CatchUpMin:                 0,
+		CatchUpMax:                 24 * time.Hour,
+		PauseLimitDefault:          24 * time.Hour,
+		PauseLimitMin:              time.Hour,
+		PauseLimitMax:              72 * time.Hour,
+		ShareIdByteCount:           16,
+		HostHashCharCount:          8,
+		ShareStepListMaxCount:      12,
+		ShareCompactTodoCount:      3,
+		SharePieceMaxCount:         8,
+		SharePieceMaxByteCount:     8 * 1024 * 1024,
+		ShareServeMaxCount:         256,
+		ShareServeRefreshInterval:  time.Minute,
+		EditorProposalMaxCount:     3,
+		ReviewTtl:                  30 * time.Minute,
+		PageRequestMaxByteCount:    8 * 1024 * 1024,
+		PageRequestIdMaxByteCount:  64,
+		PageScheduleReviewMaxCount: 8,
+		PageSubscriptionMaxCount:   8,
+		PageStatusMinInterval:      500 * time.Millisecond,
+		PageStatusCheckInterval:    5 * time.Second,
+		StatusStaleAfter:           15 * time.Minute,
+		PromptRecordTimeout:        10 * time.Second,
+		PromptWriteCount:           3,
+		FinishQueueMaxCount:        256,
+		FinishPendingMaxCount:      64,
 
 		DeclaredWorkTitleMaxCharCount: 120,
 		DeclaredWorkNoteMaxCharCount:  200,

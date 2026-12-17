@@ -36,11 +36,42 @@ var skillPublishText string
 // name.
 const SkillPublishName = "sidecar-publish"
 
+//go:embed skill/sidecar-mail/SKILL.md
+var skillMailText string
+
+// The Mail area's directory and exact reader name.
+const SkillMailName = "sidecar-mail"
+
+//go:embed skill/sidecar-search/SKILL.md
+var skillSearchText string
+
+// The search area's (the indexes, web search and web fetch: DESIGN-COMPUTE §21, §22; DESIGN §16.10) directory and
+// exact reader name.
+const SkillSearchName = "sidecar-search"
+
+//go:embed skill/sidecar-calendar/SKILL.md
+var skillCalendarText string
+
+// The calendar area's (DESIGN-COMPUTE §23) directory and exact reader name.
+const SkillCalendarName = "sidecar-calendar"
+
 //go:embed skill/sidecar-programs/SKILL.md
 var skillProgramsText string
 
 // The programs' area (DESIGN-COMPUTE §29): its directory and the exact name a reader takes.
 const SkillProgramsName = "sidecar-programs"
+
+//go:embed skill/sidecar-connections/SKILL.md
+var skillConnectionsText string
+
+// The connected services' area (DESIGN-COMPUTE §25): its directory and the exact name a reader takes.
+const SkillConnectionsName = "sidecar-connections"
+
+//go:embed skill/sidecar-enclaves/SKILL.md
+var skillEnclavesText string
+
+// The enclaves' area (DESIGN-COMPUTE §11, owner decision 817): its directory and the exact name a reader takes.
+const SkillEnclavesName = "sidecar-enclaves"
 
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
@@ -73,10 +104,18 @@ var sidecarSkills = []SidecarSkill{
 		WhenToRead: "for publishing a local web service on the TLS edge and its sign-in",
 		source:     skillPublishText,
 	},
+	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
+	{Name: SkillSearchName, WhenToRead: "for index and web search, and reading web pages", source: skillSearchText},
+	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
 	{
 		Name:       SkillProgramsName,
 		WhenToRead: "for the program list and pages, and the actions that are the person's",
 		source:     skillProgramsText,
+	},
+	{
+		Name:       SkillConnectionsName,
+		WhenToRead: "for connected service accounts, features, and approvals",
+		source:     skillConnectionsText,
 	},
 	{
 		Name:       SupportSkillName,
@@ -86,6 +125,7 @@ var sidecarSkills = []SidecarSkill{
 			return settings != nil && settings.Support != nil && settings.Support.ServiceEnabled
 		},
 	},
+	{Name: SkillEnclavesName, WhenToRead: "for enclave data, egress, and local Harness controls", source: skillEnclavesText},
 }
 
 // Selects release skills according to the device's network tiers and feature switches.

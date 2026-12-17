@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -213,8 +214,9 @@ func TestUrProgramLsJson(t *testing.T) {
 	}
 }
 
-// ur program registers ls, show, run, favorite, stop and notify in its subcommand table, rejects anything else, relays
-// nothing through the native host, and asks on /dev/tty for a person's act only where the daemon refuses it unconfirmed.
+// ur program registers ls, show, run, favorite, stop, notify, export, import, trust, share and unshare in its subcommand
+// table, rejects anything else, relays nothing through the native host, and asks on /dev/tty for a person's act only
+// where the daemon refuses it unconfirmed.
 func TestUrProgramSubcommandTable(t *testing.T) {
 	words := []string{}
 	for _, subcommand := range urProgramSubcommands {
@@ -224,7 +226,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "ls", "notify", "run", "show", "stop"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "notify", "run", "share", "show", "stop", "trust", "unshare"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -286,5 +288,148 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "program", "favorite", program}); code == urExitOk || stdout.Len() != 0 ||
 		!slices.Equal(calls, []bool{false, false, true, false}) {
 		t.Fatalf("no terminal: exit %d, stdout %q, calls %v", code, stdout.String(), calls)
+	}
+}
+
+// A fake program list for ur program's status views: one program whose run on this device reports a plan with an item
+// list, and a page of that list's items.
+func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList, *sidecar.Program, sidecar.Id) {
+	t.Helper()
+	self := sidecar.NewId()
+	program := &sidecar.Program{Id: sidecar.NewId(), Kind: sidecar.ProgramKindPrompt, Name: "Repo\u202e migration", Entry: "migrator",
+		Trusted: true, Agents: []sidecar.ProgramAgent{{Spec: sidecar.HarnessAgentSpec{Name: "migrator", Model: "example-model",
+			Profile: sidecar.HarnessProfileLocal}, Role: "Migrator"}}}
+	runId, agentId := sidecar.NewId(), sidecar.NewId()
+	work := &sidecar.AgentWorkSnapshot{}
+	if err := json.Unmarshal([]byte(`{"goal":"Migrate the repos","goal_revision":1,"revision":2,"source":"agent",
+		"updated":"`+now.Add(-time.Minute).Format(time.RFC3339)+`","counts":{"done":1,"doing":1},
+		"steps":[{"id":"scan","title":"Scan","state":"done"},{"id":"migrate","title":"Migrate","state":"doing",
+		"items":{"known":2,"total":3,"counts":{"done":1,"failed":1},"problem_items":[{"id":"r2","name":"search-ui","state":"failed","note":"tests time out"}]}}]}`),
+		work); err != nil {
+		t.Fatal(err)
+	}
+	page := &sidecar.HarnessWorkItemPage{}
+	if err := json.Unmarshal([]byte(`{"summary":{"known":2,"total":3,"counts":{"done":1,"failed":1}},
+		"items":[{"id":"r1","name":"billing-api","state":"done"},{"id":"r2","name":"search-ui","state":"failed","note":"tests time out"}],
+		"cursor":"next-page"}`), page); err != nil {
+		t.Fatal(err)
+	}
+	fraction := 0.75
+	progress := sidecar.AgentWorkProgress{Kind: sidecar.AgentWorkProgressSteps, Goal: work.Goal, Done: 1, Open: 1, Total: 2,
+		Fraction: &fraction, Source: "agent", Updated: now.Add(-time.Minute)}
+	local := &sidecar.ProgramLocalAgent{
+		AgentId: agentId, Name: "migrator", Program: program.Id, Model: "example-model", Running: true, Abort: func() {},
+		RunId: runId,
+		Measured: &sidecar.AgentWorkMember{AgentId: agentId, RunId: runId, ScopeRunId: runId, DeviceId: self, Reachable: true,
+			Running: true, Busy: sidecar.AgentStateWorking, Activity: "running go test", LastActive: now, Progress: &progress,
+			Attention: []sidecar.AgentWorkAttention{{Kind: sidecar.AgentWorkAttentionApproval, Id: "approval-1", At: now}}},
+		Plan: func() (*sidecar.HarnessWorkUpdate, error) {
+			return &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, Work: work}, nil
+		},
+		Items: func(query sidecar.HarnessWorkItemQuery) (*sidecar.HarnessWorkItemPage, error) {
+			if query.Step != "migrate" {
+				return nil, errors.New("no such step")
+			}
+			return page, nil
+		},
+	}
+	list, err := sidecar.NewProgramList(&sidecar.ProgramListSources{
+		Definitions: func(ctx context.Context) ([]*sidecar.ProgramVersion, error) {
+			return []*sidecar.ProgramVersion{{Program: program, EntryId: sidecar.NewId()}}, nil
+		},
+		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return nil, nil },
+		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
+		Tagged:      func() bool { return false },
+		SidecarId:   self,
+		Now:         func() time.Time { return now },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list, program, runId
+}
+
+// ur program ls and show over the daemon's program methods print a program's busy dot, bar and words, Needs you, the
+// shown run's plan as a checklist with its failed items, and show --items pages a step's items; --json prints the
+// versioned status object and the item page, all terminal-safe.
+func TestUrProgramShowsStatusAndItems(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	list, program, runId := testUrProgramStatusList(t, now)
+	directory := shortTestDirectory(t)
+	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
+		for _, method := range sidecar.NewDaemonProgramMethods(&sidecar.DaemonProgramArgs{
+			List: func(ctx context.Context, call *sidecar.DaemonCall, network string) (*sidecar.ProgramList, error) {
+				return list, nil
+			},
+		}) {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.cwd = func() (string, error) { return directory, nil }
+	if code := cli.main(t.Context(), []string{"ur", "program", "ls", "--running"}); code != urExitOk {
+		t.Fatalf("ls exit %d, stderr %q", code, stderr.String())
+	}
+	if want := "  ● Working  [########--] 1 of 2 steps finished  needs you (1)\n"; !strings.Contains(stdout.String(), want) ||
+		!strings.Contains(stdout.String(), program.Id.String()+"  prompt  Repo migration  1 of 1 running") {
+		t.Fatalf("ls = %q", stdout.String())
+	}
+
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String()}); code != urExitOk {
+		t.Fatalf("show exit %d, stderr %q", code, stderr.String())
+	}
+	text := stdout.String()
+	for _, want := range []string{
+		"Status: ● Working  [########--] 1 of 2 steps finished  needs you (1)  running go test\n",
+		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
+		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("show lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.ContainsRune(text, '\u202e') {
+		t.Fatalf("show printed a raw direction control: %q", text)
+	}
+
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String(), "--json"}); code != urExitOk {
+		t.Fatalf("show --json exit %d, stderr %q", code, stderr.String())
+	}
+	page := struct {
+		Status map[string]json.RawMessage `json:"status"`
+		Work   *sidecar.AgentWorkSnapshot `json:"work"`
+	}{}
+	if err := json.Unmarshal(stdout.Bytes(), &page); err != nil || string(page.Status["v"]) != "1" ||
+		string(page.Status["run"]) != `"`+runId.String()+`"` || string(page.Status["needs_you"]) != "1" ||
+		page.Work == nil || page.Work.Goal != "Migrate the repos" {
+		t.Fatalf("show --json = %s, %v", stdout.String(), err)
+	}
+
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String(), "--items=migrate"}); code != urExitOk {
+		t.Fatalf("show --items exit %d, stderr %q", code, stderr.String())
+	}
+	if want := "Items of migrate in run " + runId.String() + " · 2 of 3 finished · 1 failed\n  [Done] billing-api\n" +
+		"  [Failed] search-ui · tests time out\nMore: ur program show " + program.Id.String() + " --items=migrate --cursor=next-page\n"; stdout.String() != want {
+		t.Fatalf("show --items = %q, want %q", stdout.String(), want)
+	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String(), "--items=migrate", "--json"}); code != urExitOk {
+		t.Fatalf("show --items --json exit %d, stderr %q", code, stderr.String())
+	}
+	items := &sidecar.ProgramItemsPage{}
+	if err := json.Unmarshal(stdout.Bytes(), items); err != nil || items.Run != runId || items.Step != "migrate" ||
+		items.Page == nil || len(items.Page.Items) != 2 || items.Page.Cursor != "next-page" {
+		t.Fatalf("show --items --json = %s, %v", stdout.String(), err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String(), "--items=absent"}); code == urExitOk ||
+		stdout.Len() != 0 || !strings.Contains(stderr.String(), "no such step") {
+		t.Fatalf("an unknown step: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }

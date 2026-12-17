@@ -207,6 +207,57 @@ func TestPageConnectGenerationOverCarrier(t *testing.T) {
 	}
 }
 
+// The compute service client of a page's Sidecar reaches the broker by the page's fetch, as api goes, never by a
+// transport of its own; an app's Sidecar keeps its own, held to §6.9's rule (DESIGN-COMPUTE §7.5; HARN-M13-04).
+func TestPageComputeClientGoesByThePageFetch(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestPagePlatform(t)
+	carrier := &testPageCarrier{platform: platform, asked: make(chan string, 16)}
+	fetch := &testPageFetch{}
+	settings := cheapKeychainSettings()
+	testPageSocketless(settings)
+	settings.Infer.ComputeServiceUrl = "https://compute.page.example"
+	if err := ApplyPageConnect(settings, carrier, fetch); err != nil {
+		t.Fatal(err)
+	}
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	compute, err := running.ComputeServiceClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, settings.Infer.ComputeServiceUrl+"/v1/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := compute.client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	fetch.stateLock.Lock()
+	urls := slices.Clone(fetch.urls)
+	fetch.stateLock.Unlock()
+	if !slices.Contains(urls, settings.Infer.ComputeServiceUrl+"/v1/models") {
+		t.Errorf("the broker was not reached by the page's fetch: %v", urls)
+	}
+	if _, ok := compute.client.Transport.(*serviceTlsTransport); ok {
+		t.Error("the page's compute client built a transport of its own")
+	}
+
+	appInstance, appEnrollment := newTestEnrolledInstance(t)
+	app := newTestRunningSidecar(t, appInstance, &appEnrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	appCompute, err := app.ComputeServiceClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := appCompute.client.Transport.(*serviceTlsTransport); !ok {
+		t.Errorf("an app's compute client is not held to §6.9's rule: %T", appCompute.client.Transport)
+	}
+	if redirect := compute.client.CheckRedirect; redirect == nil || redirect(request, nil) != http.ErrUseLastResponse {
+		t.Error("the page's compute client follows a broker's redirect")
+	}
+}
+
 // Nothing falls back to a socket: a page's platform with no carrier opens no client, and the page's connect client is
 // not put in settings without a carrier, without a fetch, or over another platform.
 func TestPageConnectRefusesWithoutItsCarrier(t *testing.T) {

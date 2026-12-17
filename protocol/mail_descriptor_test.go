@@ -81,19 +81,20 @@ var testMailMessageFields = map[string][]string{
 	"MailDeposit": {
 		"1 uint32 version", "2 MailIngress ingress", "3 MailAuthEvidence evidence", "4 bytes mail_from",
 		"5 bool require_tls", "6 repeated string recipients", "7 uint32 tls_version", "8 uint32 tls_suite",
-		"9 bytes receiver_sidecar_id",
+		"9 bytes receiver_sidecar_id", "10 IndexEntry merged",
 	},
 	"MailAddress": {
 		"1 MailAddressKind kind", "2 bytes mailbox", "3 repeated bytes members", "4 bytes creator", "5 bytes effect_key",
 	},
 	"MailBurner": {
 		"1 bytes mailbox", "2 MailBurnerState state", "3 bool replying", "4 uint64 created", "5 bytes effect_key",
+		"6 string name", "7 string predecessor", "8 string successor", "9 uint64 rotated", "10 uint64 ends",
 	},
 	"IndexEntry": {
 		"1 bytes id", "2 string address", "3 uint64 time", "4 string from", "5 string subject", "6 string snippet",
 		"7 string message_id", "8 bytes thread_key", "9 uint64 size", "10 repeated MailAttachment attachments",
 		"11 MailAuthResults auth_results", "12 MailTlsLabel tls_label", "13 MailTlsBasis tls_basis",
-		"14 uint32 spam_score", "15 string one_time_code",
+		"14 uint32 spam_score", "15 string one_time_code", "16 bool merged",
 	},
 	"MailAttachment": {"1 string name", "2 string type", "3 uint64 size"},
 	"MailAuthResults": {
@@ -218,6 +219,7 @@ var testMailIndexEntryWidths = map[string]int{
 	"IndexEntry.tls_basis":                 0,
 	"IndexEntry.spam_score":                0,
 	"IndexEntry.one_time_code":             32,
+	"IndexEntry.merged":                    0,
 	"MailAttachment.name":                  256,
 	"MailAttachment.type":                  128,
 	"MailAttachment.size":                  0,

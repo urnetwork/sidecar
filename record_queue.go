@@ -421,7 +421,7 @@ func (self *evsQueue) sendRecord(
 			return nil, ErrEvsQueueInvalid
 		}
 		attempt := record.Attempts[0]
-		reply, err := self.resumeRecord(ctx, record, attempt)
+		reply, err := self.resumeRecord(ctx, writer, plan, record, attempt)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
@@ -478,9 +478,9 @@ func (self *evsQueue) sendRecord(
 			return nil, err
 		}
 		if dispatch.mustReplay {
-			return self.resumeRecord(ctx, record, attempt)
+			return self.resumeRecord(ctx, writer, plan, record, attempt)
 		}
-		return self.postRecord(ctx, record, attempt, false)
+		return self.postRecord(ctx, writer, plan, record, attempt, false)
 	}
 	ctx = context.WithValue(ctx, recordEvsDispatchKey{}, dispatch)
 	return writer.send(ctx, plan)
@@ -489,7 +489,7 @@ func (self *evsQueue) sendRecord(
 // A writer can prove its own stream commit by id and statement hash in verified history. Only a head taken
 // after the commit window closes can prove absence. A deposit-only writer has no such read right.
 func (self *evsQueue) resumeRecord(
-	ctx context.Context, record *evsQueueRecord, attempt *evsQueueAttempt,
+	ctx context.Context, writer *recordWriter, plan *recordPushPlan, record *evsQueueRecord, attempt *evsQueueAttempt,
 ) (*protocol.EvsPushReply, error) {
 	uncertain := !attempt.ReplayUnapplied
 	if uncertain && !record.Record.Deposit {
@@ -507,13 +507,13 @@ func (self *evsQueue) resumeRecord(
 			return nil, errEvsQueuePending
 		}
 	}
-	return self.postRecord(ctx, record, attempt, uncertain)
+	return self.postRecord(ctx, writer, plan, record, attempt, uncertain)
 }
 
 // One POST per pump attempt. Do not let a new refusal close an earlier unanswered deposit: it may already have
 // been accepted and consumed. A pending revocation is never a refusal of the statement.
 func (self *evsQueue) postRecord(
-	ctx context.Context, record *evsQueueRecord, attempt *evsQueueAttempt, uncertain bool,
+	ctx context.Context, writer *recordWriter, plan *recordPushPlan, record *evsQueueRecord, attempt *evsQueueAttempt, uncertain bool,
 ) (*protocol.EvsPushReply, error) {
 	wire := record.Record.Request
 	if wire == nil || wire.ByteCount <= 0 {
@@ -535,6 +535,11 @@ func (self *evsQueue) postRecord(
 			if err := self.client.checkQueuedSend(ctx); err != nil {
 				return err
 			}
+			// A saved SENT request can skip the writer's normal send path. Recheck
+			// here, after revocations but before marking the attempt uncertain.
+			if err := writer.checkHistoryPlan(plan); err != nil {
+				return err
+			}
 			// A kill before this boundary can still replay the saved, definitely unsent request. Once the
 			// transport can see it, a restart must instead presume it could have committed.
 			if attempt.ReplayUnapplied {
@@ -548,6 +553,11 @@ func (self *evsQueue) postRecord(
 	err = self.client.http.callMessage(ctx, call, reply)
 	if err == nil {
 		return reply, nil
+	}
+	if errors.Is(err, errRecordHistoryHeld) {
+		// The local gate ran before transport. Keep the exact previous attempt state,
+		// including any uncertainty from an earlier POST.
+		return nil, err
 	}
 	refusal, refused := EvsErrorOf(err)
 	if uncertain || evsPushMayHaveCommitted(err) || refused && refusal.PushId != nil && *refusal.PushId != attempt.PushId {

@@ -38,8 +38,9 @@ import (
 // A provider's stable name: its slug, [a-z0-9]+, as canonical model names carry it (§6.3). Never a netuid.
 type ComputeProviderId string
 
-// The providers CO-28 names, the reference provider of development, CI and staging (§11.3), and web search's gateway,
-// whose row is SRCH's (§21): every slug this build knows.
+// The providers CO-28 names, the reference provider of development, CI and staging (§11.3), web search's gateway,
+// whose row is SRCH's (§21), and the person's own cloud on Google Cloud and AWS (D-ENC-20, owner decision 817): every
+// slug this build knows.
 const (
 	ComputeProviderIdChutes    ComputeProviderId = "chutes"
 	ComputeProviderIdEngy      ComputeProviderId = "engy"
@@ -49,6 +50,8 @@ const (
 	ComputeProviderIdCathedral ComputeProviderId = "cathedral"
 	ComputeProviderIdReference ComputeProviderId = "reference"
 	ComputeProviderIdParallel  ComputeProviderId = "parallel"
+	ComputeProviderIdGcp       ComputeProviderId = "gcp"
+	ComputeProviderIdAws       ComputeProviderId = "aws"
 )
 
 // A provider's fixed code, the smallint every provider column holds (§9.4).
@@ -66,6 +69,8 @@ const (
 	ComputeProviderCodeCathedral ComputeProviderCode = 6
 	ComputeProviderCodeReference ComputeProviderCode = 7
 	ComputeProviderCodeParallel  ComputeProviderCode = 8
+	ComputeProviderCodeGcp       ComputeProviderCode = 9
+	ComputeProviderCodeAws       ComputeProviderCode = 10
 )
 
 // What a provider serves, as compute_provider.kind holds it (§14.4).
@@ -78,6 +83,10 @@ const (
 	ComputeProviderKindEnclave ComputeProviderKind = 2
 	// Web search (§21): Parallel's gateway, which has a row and no adapter.
 	ComputeProviderKindSearch ComputeProviderKind = 3
+	// The person's own cloud, an enclave provider kind of its own (D-ENC-20, §11.3): the device creates and admits its
+	// confidential VMs itself, no broker takes part and the cloud bills the person, so it has a code and no adapter,
+	// gate or payment here.
+	ComputeProviderKindCloud ComputeProviderKind = 4
 )
 
 // The kind's word, as `sidecarctl compute provider ls` prints it.
@@ -89,6 +98,8 @@ func (self ComputeProviderKind) String() string {
 		return "enclave"
 	case ComputeProviderKindSearch:
 		return "search"
+	case ComputeProviderKindCloud:
+		return "cloud"
 	}
 	return fmt.Sprintf("kind %d", int16(self))
 }
@@ -96,14 +107,20 @@ func (self ComputeProviderKind) String() string {
 // G-PROV-any, every provider's re-check every 90 days (§4.7).
 const ComputeProviderGateAny = "G-PROV-any"
 
+// Whether kind is one no broker adapter reaches, so none is registered, enabled, gated or paid through the treasury:
+// web search, whose gateway devices pay themselves (§21), and the person's own cloud (D-ENC-20).
+func computeProviderKindAdapterless(kind ComputeProviderKind) bool {
+	return kind == ComputeProviderKindSearch || kind == ComputeProviderKindCloud
+}
+
 // One provider this build knows: its slug, code, kind and the gate that admits it (§4.7).
 type computeProviderSpec struct {
 	id   ComputeProviderId
 	code ComputeProviderCode
 	kind ComputeProviderKind
-	// The gate whose pass admits it: G-PROV-<slug> for an inference or enclave provider, G-SRCH-parallel for web search.
-	// The reference provider's is the plan's reading: ENC's gate suite run against it in staging (ENC-M14-19), which
-	// §4.7 does not name.
+	// The gate whose pass admits it: G-PROV-<slug> for an inference or enclave provider, G-SRCH-parallel for web search,
+	// none for the person's own cloud, whose gate is each incarnation's evidence (§11.3). The reference provider's is
+	// the plan's reading: ENC's gate suite run against it in staging (ENC-M14-19), which §4.7 does not name.
 	gate string
 }
 
@@ -117,6 +134,8 @@ var computeProviderSpecs = []*computeProviderSpec{
 	{id: ComputeProviderIdCathedral, code: ComputeProviderCodeCathedral, kind: ComputeProviderKindEnclave, gate: "G-PROV-cathedral"},
 	{id: ComputeProviderIdReference, code: ComputeProviderCodeReference, kind: ComputeProviderKindEnclave, gate: "G-PROV-reference"},
 	{id: ComputeProviderIdParallel, code: ComputeProviderCodeParallel, kind: ComputeProviderKindSearch, gate: "G-SRCH-parallel"},
+	{id: ComputeProviderIdGcp, code: ComputeProviderCodeGcp, kind: ComputeProviderKindCloud},
+	{id: ComputeProviderIdAws, code: ComputeProviderCodeAws, kind: ComputeProviderKindCloud},
 }
 
 // The spec of id, or nil for a slug this build does not know.
@@ -165,7 +184,8 @@ func ComputeProviderKindOf(id ComputeProviderId) (ComputeProviderKind, bool) {
 	return 0, false
 }
 
-// The gate whose pass admits id (§4.7), false for a slug this build does not know.
+// The gate whose pass admits id (§4.7), empty for the person's own cloud, which no gate admits; false for a slug this
+// build does not know.
 func ComputeProviderGateOf(id ComputeProviderId) (string, bool) {
 	if spec := computeProviderSpecOf(id); spec != nil {
 		return spec.gate, true
@@ -269,6 +289,37 @@ type ComputeProviderModel struct {
 	CapacityKnown bool
 	// For a TEE label, where §4.5 says the provider's serving code is not measured: "serving code measured: no".
 	ServingCodeUnmeasured bool
+	// Its prompt cache, per model (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16); nil where the provider says
+	// nothing of one, its writes then charged as plain input. Its read price is CachedInputNanoGammaPerMillion.
+	Cache *ComputeProviderCache
+}
+
+// A model's prompt cache as its provider documents it (§50.11): how it matches, its minimum prefix and reporting
+// step, its lifetimes with a write's price at each, whether a read renews them, its routing key, and for a TEE seller
+// whether it honors the salt, how it keeps affinity and what it reports and bills of cached tokens.
+type ComputeProviderCache struct {
+	Mode sidecar.InferCacheMode
+	// The shortest prefix it caches and the step its reads are reported in, in tokens; 0 where it names none.
+	MinPrefixTokens int64
+	StepTokens      int64
+	// Its lifetimes, shortest first; a charge's longer-lived writes are the last one's (QD-1884).
+	Lifetimes []*ComputeProviderCacheLifetime
+	// Whether a read renews an entry's lifetime.
+	ReadRenews bool
+	// The routing key it takes, none for "".
+	RoutingKey sidecar.InferCacheRoutingKey
+	// A TEE seller's facts.
+	HonorsSalt    bool
+	Affinity      sidecar.InferCacheAffinity
+	ReportsCached bool
+	BillsCached   bool
+}
+
+// One lifetime of a model's cache, and a write's price at it in nano-gamma per million tokens: 0 where the provider
+// charges none, as Chutes, a write then charged as plain input.
+type ComputeProviderCacheLifetime struct {
+	Seconds                  int64
+	WriteNanoGammaPerMillion int64
 }
 
 // One enclave shape of a provider's catalog (§11.5). Prices are in nano-gamma.
@@ -367,11 +418,17 @@ type ComputeUsage struct {
 	State ComputeUsageState
 	// The provider's own id for the model that served, which settlement compares with the declared one (§6.6).
 	ModelId string
-	// Tokens in, out (reasoning included), read from a cache, and spent reasoning.
+	// Tokens in, out (reasoning included), read from a cache, and spent reasoning. InputTokens is all the input: the
+	// reads, the writes and the fresh input together.
 	InputTokens       uint64
 	OutputTokens      uint64
 	CachedInputTokens uint64
 	ReasoningTokens   uint64
+	// The input written to the provider's cache, every lifetime's, and the part of it written at the model's longer
+	// lifetime, never more than CacheWriteTokens (entry 25 §50.11, QD-1884). A provider whose cache reports no writes,
+	// as Chat Completions' automatic caches, leaves both 0, its writes then in the fresh input.
+	CacheWriteTokens     uint64
+	CacheWriteLongTokens uint64
 	// The provider's own charge for it in nano-gamma, where it states one.
 	ChargeNanoGamma int64
 	// Whether every machine that received the prompt keeps no data (engy's served.zdr), where the provider says.

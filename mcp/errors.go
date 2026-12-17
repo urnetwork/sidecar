@@ -172,7 +172,8 @@ func mcpWireError(err error) error {
 		return mcpMailOnReceiverError(onReceiver).wire()
 	}
 	if errors.Is(err, sidecar.ErrMailOnReceiver) {
-		// the receiver said it no longer holds the mail: no receiver to name
+		// the receiver said it no longer holds the mail, or mail_enable on a device whose store holds none while
+		// mail is on elsewhere (mail_client.go's Enable): no receiver to name
 		return errMcpMailOnReceiver.wire()
 	}
 	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {

@@ -149,7 +149,7 @@ func TestComputeInferSettleRefusesBehindTheGuard(t *testing.T) {
 		http.StatusForbidden, ComputeRefusalScope)
 
 	bearer := fixture.token()
-	fixture.authState.load(fixture.networkId, ComputeAuthFeatureEnclaves)
+	fixture.authState.load(fixture.networkId, testComputeFeatureUnimplemented)
 	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, bearer, "", nil),
 		http.StatusServiceUnavailable, ComputeRefusalUpgradeRequired)
 	fixture.authState.load(fixture.networkId, ComputeAuthFeatureComputePolicy)

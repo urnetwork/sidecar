@@ -6,8 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 
@@ -36,6 +39,26 @@ type ImplicitTagInventoryPreview struct {
 // The implicit tag inventory an Owner's or Admin's review would sign, read from an accepted local head and its
 // published authorization state. A currently verified Owner or Admin device on the selected network is required.
 func (self *Sidecar) PreviewImplicitTagInventory(ctx context.Context, networkId Id) (*ImplicitTagInventoryPreview, error) {
+	review, err := self.reviewImplicitTagInventory(ctx, networkId)
+	if err != nil {
+		return nil, err
+	}
+	return review.preview, nil
+}
+
+// A preview with what it was read from: the checked head, the inventory and its commitment, the state, and the
+// authority and device that read it, which an activation files against.
+type implicitTagReview struct {
+	preview   *ImplicitTagInventoryPreview
+	checked   *configClientLocalHead
+	inventory *aclImplicitTagInventory
+	state     *ConfigState
+	authority *ConfigAuthority
+	identity  *SidecarIdentity
+}
+
+// PreviewImplicitTagInventory's read, keeping what the preview was made from.
+func (self *Sidecar) reviewImplicitTagInventory(ctx context.Context, networkId Id) (*implicitTagReview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -119,9 +142,121 @@ func (self *Sidecar) PreviewImplicitTagInventory(ctx context.Context, networkId 
 	case <-current.aclFollowerDone:
 	case <-client.ctx.Done():
 	default:
-		return result, nil
+		return &implicitTagReview{preview: result, checked: checked, inventory: inventory, state: state,
+			authority: scope.authority, identity: identity}, nil
 	}
 	return nil, implicitTagPreviewHeadError(ctx)
+}
+
+var (
+	// implicit_tag_owners turns on only by an Owner's or Admin's activation of the inventory they reviewed
+	// (ActivateImplicitTagOwners), never by a settings change or TurnOnAuthFeature: nothing was signed.
+	ErrImplicitTagActivationRequired = errors.New("implicit_tag_owners turns on only by activating a reviewed tag inventory")
+	// An activation no person confirmed, or one asked under a harness: nothing was signed.
+	ErrImplicitTagActivationUnconfirmed = fmt.Errorf("%w: activating implicit tag owners", ErrSidecarActMode)
+	// The inventory, its head or this device changed since the review the activation names: nothing was signed, and
+	// the person reviews again.
+	ErrImplicitTagReviewStale = fmt.Errorf("%w: the implicit tag inventory changed since its review", ErrConfigHeadMismatch)
+)
+
+// What activating implicit tag owners asks (QD-1754, QD-1801): the network, the review_sha256 of the preview the person
+// was shown (PreviewImplicitTagInventory), and the person's confirmation.
+type ImplicitTagActivationArgs struct {
+	NetworkId Id
+	// The preview's ReviewSha256, as shown.
+	ReviewSha256 string
+	// A person confirmed it on /dev/tty or in an app's UI (D-CORE-13).
+	Confirmed bool
+	// The caller has a harness process among its ancestors: refused.
+	HarnessAncestor bool
+}
+
+// Turns implicit_tag_owners on for a network with the inventory an Owner or Admin reviewed: the person's confirmed act
+// on an Owner's or Admin's standing, untagged device, bound to the preview's review digest. It reads the preview again
+// at the same accepted head and refuses, signing nothing, unless that preview's review_sha256 is the one the person was
+// shown; then it files the head's ServiceSettings with the bit set and implicit_tag_inventory_sha256 sealing that
+// inventory's commitment, through this network's config writer, on that very head (a head that moved refuses, for the
+// person to review again), so the base that names the head projects the reviewed list. A bit services serving the
+// network do not implement, as the current core answer says, is refused as TurnOnAuthFeature refuses it. With the bit
+// already on and this inventory already sealed, it files nothing. Answers the preview it filed.
+func (self *Sidecar) ActivateImplicitTagOwners(ctx context.Context, args *ImplicitTagActivationArgs) (*ImplicitTagInventoryPreview, error) {
+	if args == nil || !args.Confirmed || args.HarnessAncestor {
+		return nil, ErrImplicitTagActivationUnconfirmed
+	}
+	review, err := self.reviewImplicitTagInventory(ctx, args.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	return review.activate(ctx, args.ReviewSha256, AuthFeaturesImplemented(), self.authFeatureCore)
+}
+
+// ActivateImplicitTagOwners past the person's confirmation and the review, apart from the Sidecar, so a test supplies
+// the release's implemented features and the current core answer (nil while none is current), read only where the
+// feature is off: reviewSha256 is the review the person was shown.
+func (self *implicitTagReview) activate(ctx context.Context, reviewSha256 string, implemented AuthFeature, core func() *SidecarSyncCore) (*ImplicitTagInventoryPreview, error) {
+	if subtle.ConstantTimeCompare([]byte(self.preview.ReviewSha256), []byte(reviewSha256)) != 1 {
+		return nil, ErrImplicitTagReviewStale
+	}
+	if err := configServiceSettingsSigner(self.state, self.identity.SidecarId); err != nil {
+		return nil, err
+	}
+	current, _, err := self.checked.head.ServiceSettings()
+	if err != nil {
+		return nil, ErrConfigHeadUnavailable
+	}
+	commitment := self.inventory.commitment
+	if current.GetAuthFeatures()&uint32(AuthFeatureImplicitTagOwners) != 0 &&
+		aclImplicitTagSealMatches(current.GetImplicitTagInventorySha256(), commitment) {
+		return self.preview, nil
+	}
+	if !self.state.AuthFeatureOn(AuthFeatureImplicitTagOwners) {
+		if err := checkAuthFeaturesFiling(AuthFeatureImplicitTagOwners, implemented, core()); err != nil {
+			return nil, err
+		}
+	}
+	writer := self.authority.client.ConfirmedWriter()
+	if writer == nil {
+		return nil, errors.New("no config writer runs for this network on this device")
+	}
+	networkId := self.preview.NetworkId
+	expected := &ConfigHeadTip{Version: self.checked.version, Chain: self.checked.chain}
+	_, err = writer.publish(ctx, false, func(head *ConfigHead) (*ConfigHead, error) {
+		return configHeadWithImplicitTagSeal(head, networkId, commitment, writer.args.Sign)
+	}, expected)
+	if err != nil {
+		return nil, err
+	}
+	return self.preview, nil
+}
+
+// head with its ServiceSettings turning implicit_tag_owners on and sealing commitment, every other field kept, signed by
+// sign: refused where head's own tags file is not the inventory commitment names.
+func configHeadWithImplicitTagSeal(head *ConfigHead, networkId Id, commitment [sha256.Size]byte, sign ConfigSignFunction) (*ConfigHead, error) {
+	headCommitment, err := aclImplicitTagHeadCommitment(networkId, head)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrImplicitTagReviewStale, err)
+	}
+	if headCommitment != commitment {
+		return nil, ErrImplicitTagReviewStale
+	}
+	current, _, err := head.ServiceSettings()
+	if err != nil {
+		return nil, err
+	}
+	settings := &protocol.ServiceSettings{}
+	if current != nil {
+		settings = proto.Clone(current).(*protocol.ServiceSettings)
+	}
+	settings.AuthFeatures |= uint32(AuthFeatureImplicitTagOwners)
+	settings.ImplicitTagInventorySha256 = bytes.Clone(commitment[:])
+	if err := CheckServiceSettings(settings); err != nil {
+		return nil, err
+	}
+	signed, err := configSignRecord(sign, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings)
+	if err != nil {
+		return nil, err
+	}
+	return head.WithFile(ConfigHeadServiceSettingsPath, signed)
 }
 
 // Reads only the already published log and its exact checked base, without consulting a head provider.

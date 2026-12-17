@@ -22,3 +22,11 @@ func TestUrStatusNamesHarnessNotOnGateway(t *testing.T) {
 		t.Errorf("the lines:\n%s", text)
 	}
 }
+
+// A historical name still describes its transcript but supplies no install alias.
+func TestUrStatusDoesNotOfferLegacyGatewayInstall(t *testing.T) {
+	lines := urStatusContextLines(sidecar.NewId(), []*sidecar.SessionGatewayPartial{{Harness: "claude-code", RunId: sidecar.NewId()}})
+	if len(lines) != 1 || !strings.Contains(lines[0], "claude-code") || strings.Contains(lines[0], "ur install") {
+		t.Fatalf("legacy gateway advice %v", lines)
+	}
+}
