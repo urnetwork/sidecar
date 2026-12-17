@@ -305,6 +305,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if spec == nil || tool == nil || !slices.Contains(spec.Profiles, call.profile) {
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
 	}
+	if err := CheckHumanInput(call.toolName, args); err != nil {
+		return nil, err
+	}
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err

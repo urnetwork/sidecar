@@ -60,6 +60,10 @@ description: >-
   out unless asked. Name a code, password reset or sign-in link ("a sign-in code from X"), never copy it. Give each
   event the id of the message it came from. After reading mail, adding events waits for approval, one decision a
   batch
+- Never ask someone to type a password, token or code in chat. When secure input is available, use a stand-in
+  such as `--password-stdin < ⟦ask:password:Docker Hub⟧` in `ur bash`. It runs in the person's enclave. The person
+  enters the value in sidecar's own dialog. You see the stand-in and a redacted result. If the dialog or enclave
+  is unavailable, leave the command undone.
 - connected services, where your tools include them: connections_list shows what the person connected. If a task
   needs a service or feature that is not connected, ask your person to connect it and say why; never ask the person
   for a password, code or token. Use typed tools such as calendar_add where they exist, else service_call. What a

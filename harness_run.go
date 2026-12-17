@@ -146,6 +146,8 @@ type HarnessRun struct {
 	affinityRunId Id
 	// the markers the live check wrote in the run, with their values, in memory alone (DESIGN-COMPUTE §37.8)
 	fills ScrubRunFills
+	// Revoked on close, after all of this run's tool calls have settled.
+	humanInput atomic.Pointer[HumanInput]
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.

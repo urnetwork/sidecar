@@ -70,6 +70,9 @@ type serviceCallJson struct {
 
 // service_call's arguments as they read: the query encoded and the body serialized by the daemon.
 type serviceCallArguments struct {
+	// Only the ephemeral invocation has an input host and run.
+	env        *ServiceToolEnv
+	human      bool
 	connection string
 	method     string
 	path       string
@@ -81,6 +84,9 @@ type serviceCallArguments struct {
 // The arguments of raw, strictly: ErrServiceToolArgs for what does not hold to §25.9's schema, too_large past the
 // query's or the body's bound.
 func serviceCallArgumentsOf(raw []byte, settings *OauthSettings) (*serviceCallArguments, error) {
+	if err := CheckHumanInput("service_call", raw); err != nil {
+		return nil, ErrServiceToolArgs
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	read := &serviceCallJson{}
@@ -118,6 +124,7 @@ func serviceCallArgumentsOf(raw []byte, settings *OauthSettings) (*serviceCallAr
 			return nil, serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes", settings.RequestBodyMaxByteCount)
 		}
 		arguments.body, arguments.hasBody = serialized, true
+		arguments.human = strings.ContainsAny(serialized, humanOpen+humanClose)
 	}
 	return arguments, nil
 }
@@ -500,7 +507,7 @@ func (self *serviceAnswer) redirected() bool {
 
 // Sends call once with access's token through a session of the connection's egress, which lists the call's host alone,
 // and reads its answer; whether any byte of the request may have left, whatever the error.
-func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess) (*serviceAnswer, bool, error) {
+func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) (*serviceAnswer, bool, error) {
 	call := judgment.call
 	client, err := self.client()
 	if err != nil {
@@ -516,6 +523,11 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	if err != nil {
 		return nil, false, err
 	}
+	filled, values, err := self.humanBody(ctx, call, target, arguments)
+	if err != nil {
+		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
+	}
+	defer clear(filled)
 	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
 	defer end()
 	var sent atomic.Bool
@@ -524,7 +536,9 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		GotConn: func(info httptrace.GotConnInfo) { sent.Store(true) },
 	})
 	var body io.Reader
-	if call.HasBody {
+	if filled != nil {
+		body = bytes.NewReader(filled)
+	} else if call.HasBody {
 		body = strings.NewReader(call.Body)
 	}
 	request, err := http.NewRequestWithContext(callCtx, call.Method, target.String(), body)
@@ -550,10 +564,14 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	}
 	response, err := session.Do(request)
 	if err != nil {
+		if filled != nil {
+			return nil, sent.Load(), serviceRefusal(ServiceCodeUnreachable, nil, "the human-only request did not complete")
+		}
 		return nil, sent.Load(), failed(err)
 	}
 	defer response.Body.Close()
 	answer := &serviceAnswer{status: response.StatusCode, header: response.Header}
+	defer answer.maskHuman(values)
 	if answer.redirected() {
 		if host := ServiceRedirectHost(response); serviceHostName(host, self.settings) {
 			answer.redirectHost = host
@@ -562,6 +580,11 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	}
 	answer.body, err = io.ReadAll(io.LimitReader(response.Body, int64(self.settings.ResponseMaxByteCount)+1))
 	if err != nil {
+		if values != nil {
+			clear(answer.body)
+			answer.body = nil
+			err = nil
+		}
 		answer.bodyErr = failed(serviceRefusal(ServiceCodeUnreachable, err, "the answer did not arrive whole"))
 	}
 	if self.settings.ResponseMaxByteCount < len(answer.body) {
@@ -577,9 +600,12 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 	if err != nil {
 		return nil, nil, false, err
 	}
-	answer, sent, err := self.send(ctx, judgment, access)
+	answer, sent, err := self.send(ctx, judgment, access, arguments)
 	if err != nil || answer.status != http.StatusUnauthorized {
 		return answer, mask, sent, err
+	}
+	if arguments.human {
+		return nil, nil, false, self.unauthorized(ctx, access)
 	}
 	client, err := self.client()
 	if err != nil {
@@ -598,7 +624,7 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 	if err != nil {
 		return nil, nil, false, err
 	}
-	answer, sent, err = self.send(ctx, judgment, again)
+	answer, sent, err = self.send(ctx, judgment, again, arguments)
 	if err == nil && answer.status == http.StatusUnauthorized {
 		third, err := client.Unauthorized(ctx, again)
 		if err == nil {
@@ -637,6 +663,10 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 	}
 	if err != nil {
 		return nil, serviceToolErrorOf(err, "")
+	}
+	arguments.env = env
+	if arguments.human && self.humanInput == nil {
+		return nil, ErrServiceToolArgs
 	}
 	result, label, err := self.call(ctx, env, arguments)
 	if err != nil {
