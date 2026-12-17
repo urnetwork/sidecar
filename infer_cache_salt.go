@@ -23,21 +23,14 @@
 // The line is the system text's first, never appended (§6.6). A remote path takes a call's salt by SaltRequest, which
 // gives the line apart from the request, since a provider's half writes it first (InferProviderRequestArgs).
 //
-// The routing key (entry 25 §50.6 and §50.10, D-CACHE-8, D-CACHE-9; QD-1921's reading): the per-run opaque key a
-// provider that routes on one takes, OpenAI's prompt_cache_key among them, derived from the salt alone,
-// HKDF-SHA256(salt, info "urnetwork-sidecar-v1/compute-cache-key"), in hex (InferCacheSaltRoutingKey). It is per run,
-// shared by a root run's children exactly as the salt is, links nothing the salt does not, and needs no storage of its
-// own: a gateway run's lives in memory with its salt. It is a routing hint, never a namespace: the salt stays the
-// isolation (D-ATTEST-4), and nothing here relies on the key to keep one caller's prompts from another's cache.
+// A provider that routes on a key is sent one derived from the salt (infer_cache_routing_key.go); this file only draws.
 //
 // Functions here are safe for concurrent use, and so is an InferRunSalts. testHookSecret sees every salt drawn.
 
 package sidecar
 
 import (
-	"crypto/hkdf"
 	cryptorand "crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -56,18 +49,8 @@ const (
 	inferRunSaltsComponentName = "infer-run-salts"
 )
 
-// The routing key's derivation (§50.6 as QD-1921 reads it): HKDF-SHA256's info string and the key's size, which the
-// format fixes.
-const (
-	inferCacheRoutingKeyInfo      = "urnetwork-sidecar-v1/compute-cache-key"
-	inferCacheRoutingKeyByteCount = sha256.Size
-)
-
 // No salt was drawn: the random source gave too few bytes.
 var errInferCacheSalt = errors.New("no cache salt drawn")
-
-// No routing key derives from a line that is no salt's.
-var errInferCacheRoutingKey = errors.New("no cache routing key: the line is no cache salt's")
 
 // A fresh salt's line from 32 bytes of randomness. A nil reader uses crypto/rand.
 func NewInferCacheSalt(random io.Reader) (string, error) {
@@ -102,40 +85,6 @@ func InferCacheSaltCut(text string) (string, string) {
 		return "", text
 	}
 	return line, rest
-}
-
-// The routing key of the run whose salt's line is line (see the file header): the hex of
-// HKDF-SHA256(salt, info "urnetwork-sidecar-v1/compute-cache-key"), 64 characters, the same for every call that
-// carries the line and for no other. An error for a line that is no salt's, which sends no key.
-func InferCacheSaltRoutingKey(line string) (string, error) {
-	saltLine, rest := InferCacheSaltCut(line)
-	if saltLine == "" || saltLine != line || rest != "" {
-		return "", errInferCacheRoutingKey
-	}
-	saltHex := strings.TrimSuffix(strings.TrimPrefix(saltLine, inferCacheSaltLinePrefix), inferCacheSaltLineSuffix)
-	salt, err := hex.DecodeString(saltHex)
-	if err != nil {
-		return "", errInferCacheRoutingKey
-	}
-	key, err := hkdf.Key(sha256.New, salt, nil, inferCacheRoutingKeyInfo, inferCacheRoutingKeyByteCount)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", errInferCacheRoutingKey, err)
-	}
-	testHookSecret("cache_routing_key", key)
-	return hex.EncodeToString(key), nil
-}
-
-// The routing key a remote path sends for call under the salt line saltLine: the run's key where the catalog says the
-// model's provider takes prompt_cache_key, its only documented key, and none for any other model or a key of a word
-// this build does not know (D-CACHE-8; a key on such a model would be noise at best).
-func inferCacheRoutingKeyFor(call *InferCall, saltLine string) (string, error) {
-	if call == nil || call.Entry == nil || call.Entry.Remote == nil || call.Entry.Remote.Cache == nil {
-		return "", nil
-	}
-	if call.Entry.Remote.Cache.RoutingKey != InferCacheRoutingKeyPromptCacheKey {
-		return "", nil
-	}
-	return InferCacheSaltRoutingKey(saltLine)
 }
 
 // text with line, a salt's, as its first line.
