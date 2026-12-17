@@ -1,0 +1,73 @@
+{
+  "current": [
+    {
+      "track": "storage-conformance",
+      "task": "EVS1-M2-51"
+    },
+    {
+      "track": "storage-log-sequencer",
+      "task": "TEAM-M2-22"
+    },
+    {
+      "track": "storage-migrate-engine",
+      "task": "EVS1-M2-52"
+    },
+    {
+      "track": "storage-queue",
+      "task": "EVS1-M5-01"
+    }
+  ],
+  "legacy_source_rows": {
+    "plan/DAG.json": [
+      {
+        "id": "TEAM-M2-22",
+        "milestone": "M2",
+        "area": "TEAM",
+        "repos": [
+          "sidecar"
+        ],
+        "size": "L",
+        "deps": [],
+        "soft": [],
+        "tracks": [],
+        "questions": [
+          "storage-plan-task-ids.md"
+        ],
+        "group": "team-m2-22"
+      }
+    ],
+    "plan/TEAM.json": [
+      {
+        "id": "TEAM-M2-22",
+        "milestone": "M2",
+        "title": "One authorization-log sequencer for api and every Community holder, and FI-34's oracle",
+        "repos": [
+          "sidecar"
+        ],
+        "size": "L",
+        "spec": [
+          "D-TEAM-34",
+          "D-TEAM-36",
+          "D-TEAM-39",
+          "FS-135",
+          "FS-136",
+          "FI-34"
+        ],
+        "needs": [
+          "Nothing outside the storage-log-sequencer track prerequisite (storage-plan-task-ids)"
+        ],
+        "provides": [
+          "`sidecar.ConfigSequencer` and `ConfigLogRoutes`",
+          "verified authorization-log handoff, continuation and restore",
+          "FI-34's T2 oracle and FS-135/FS-136 log clauses"
+        ]
+      }
+    ],
+    "plan/EVS1.json": []
+  },
+  "absent_from_legacy_plan_json": [
+    "EVS1-M2-51",
+    "EVS1-M2-52",
+    "EVS1-M5-01"
+  ]
+}

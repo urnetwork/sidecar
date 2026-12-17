@@ -1,0 +1,16 @@
+{
+  "track": "sig-release",
+  "repos": "build sidecar",
+  "after": "sig-measure (step 9 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "build/all/ur-sign-release.zsh",
+    "build/all/ur-promote.zsh",
+    "build/all/ur-channels.zsh",
+    "build/all/ur_sign_release_test.go",
+    "sidecar/cli/cmd_release_verify.go",
+    "sidecar/cmd/ur-sign"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Release keys (§4.10, D-REPO-12): RSA-4096 (SSH signature by ssh-keygen under namespace `ur-release`) and ML-DSA-65 (FIPS 204 context `ur-release`), two offline two-person keys. `ur-sign`, a Go program of the sidecar repo that links only Go's standard library, makes the ML-DSA-65 signature. `ur-promote.zsh`, `ur-channels.zsh` and the signing script use both; RELEASE-KEY.pub (RSA) and RELEASE-KEY.mldsa are published, and a release without both signatures is refused. `ur release verify <dir>` checks both. `install.sh` on mmm (an owner item, see the outside-repo list) checks the RSA one. Tests: a bad ML-DSA signature refuses; a tampered sums file refuses; the old key file form is refused."
+}
