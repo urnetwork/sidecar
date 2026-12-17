@@ -1,0 +1,34 @@
+{
+  "sdk": {
+    "bundle": "sdk.bundle",
+    "bytes": 148123,
+    "commit": "70864ceb13b62489d6c801dc499af29b20aa8f3a",
+    "prerequisite": {
+      "bundle": "sdk.bundle",
+      "commit": "fb3bfeb99de68b00151246fa8786af80ada2338b",
+      "sha256": "84a0d9a7ee4122c21be67adaacd55bdf07992f26fa8dc085e532853cb08f2683",
+      "tree": "cb603cc2e6fca19355ebabdf25215541c4d02756"
+    },
+    "refs": {
+      "refs/heads/split1-sessions-base": "70864ceb13b62489d6c801dc499af29b20aa8f3a"
+    },
+    "sha256": "514e04580a135d83d6f11331eb49a2bc6c0d04acb01a4ab32003df7c70dee1db",
+    "tree": "279b5ef86b0eda4da1dd88c8da0236a8c65cd70a"
+  },
+  "sidecar": {
+    "bundle": "sidecar.bundle",
+    "bytes": 122924,
+    "commit": "0a06323f66309dc4ef1aaf7f407ee406327a6ae6",
+    "prerequisite": {
+      "bundle": "sidecar.bundle",
+      "commit": "932142ea48f837a1f7f5102784ebe9b3f4e9b72b",
+      "sha256": "b84cda2f69a9d37009918c1d4d846b2ffc7b91af4d0fd341f2ae04d17c7e2ca2",
+      "tree": "4d65c84cc9ce1ad64ca97ba42f3346c476cacdd1"
+    },
+    "refs": {
+      "refs/heads/split1-sessions-base": "0a06323f66309dc4ef1aaf7f407ee406327a6ae6"
+    },
+    "sha256": "92c66f4b73e45c3920fa6b1eceb55a176347c560e42b20349247bb2f1c8eade1",
+    "tree": "a5736f8840e4647d55429d46c94123410d559d19"
+  }
+}

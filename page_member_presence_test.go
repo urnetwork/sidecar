@@ -230,7 +230,13 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 		status.SidecarId != identity.SidecarId.String() || status.MemberId != world.memberId.String() {
 		t.Fatalf("status: %+v %v", status, err)
 	}
-	if _, err := channel.EnrollPresence(t.Context(), "0"+status.Confirmation[1:]); !errors.Is(err, ErrSidecarApprovalDecision) {
+	// another digest: the shown one with its first hex digit changed, never the shown one itself (a digest that
+	// already starts with 0 kept its value under a plain "0" prefix, one run in 16)
+	unconfirmed := "0" + status.Confirmation[1:]
+	if unconfirmed == status.Confirmation {
+		unconfirmed = "1" + status.Confirmation[1:]
+	}
+	if _, err := channel.EnrollPresence(t.Context(), unconfirmed); !errors.Is(err, ErrSidecarApprovalDecision) {
 		t.Fatalf("an unconfirmed enrollment: %v", err)
 	}
 	row := enrollTestPageKey(t, world, channel, browser)

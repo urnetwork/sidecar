@@ -31,6 +31,8 @@ type uploadFixture struct {
 	admin    sidecar.Id
 	reader   sidecar.Id
 	priorRun int
+	// every request's transfer counts, as the meter told them
+	transfers *testTransferRecords
 }
 
 func newUploadFixture(t *testing.T) *uploadFixture {
@@ -63,10 +65,12 @@ func newUploadFixtureWith(t *testing.T, settings *EvsSettings) *uploadFixture {
 	}
 	t.Cleanup(usage.Close)
 	auth := newFakeAuthState()
+	transfers := &testTransferRecords{}
 	engine, err := NewEvsEngine(ctx, host.ServiceHost(), settings, &EvsEngineDeps{
-		AuthState:  auth,
-		ServiceLog: &recordingServiceLog{},
-		Uploads:    &EvsUploadDeps{Keys: keys, Quota: gate, Hdd: hdd, Usage: usage},
+		AuthState:        auth,
+		ServiceLog:       &recordingServiceLog{},
+		Uploads:          &EvsUploadDeps{Keys: keys, Quota: gate, Hdd: hdd, Usage: usage},
+		TransferRecorder: transfers,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +86,7 @@ func newUploadFixtureWith(t *testing.T, settings *EvsSettings) *uploadFixture {
 		writer:     testId("upload writer"),
 		admin:      testId("upload admin"),
 		reader:     testId("upload reader"),
+		transfers:  transfers,
 	}
 	fixture.projectRepo(fixture.repoId, fixture.admin)
 	if code := fixture.putRepo(fixture.repoId, fixture.admin); code != http.StatusOK {

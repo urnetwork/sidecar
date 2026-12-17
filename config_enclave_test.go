@@ -30,12 +30,10 @@ type testEnclaveNet struct {
 
 func newTestEnclaveNet(t *testing.T) *testEnclaveNet {
 	t.Helper()
-	// every reader the test makes implements the feature beside what this build does
-	fragments := map[AuthFeature][]byte{}
-	for _, registration := range authFeatureRegistrations {
-		fragments[registration.feature] = registration.fragment
+	// every reader the test makes implements the feature as this build registers it (QD-1890), no seam beside it
+	if AuthFeaturesImplemented()&AuthFeatureEnclaves == 0 {
+		t.Fatal("this build does not implement the enclaves feature")
 	}
-	WithAuthFeaturesImplementedForTest(t, AuthFeaturesImplemented()|AuthFeatureEnclaves, fragments)
 	net := newTestConfigNet(t)
 	for configVersion := uint64(2); configVersion <= testEnclaveConfigVersionCount; configVersion += 1 {
 		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves)}
