@@ -127,10 +127,12 @@ type harnessAgent struct {
 	profile      HarnessProfile
 	run          *HarnessRun
 	workspace    *harnessWorkspace
-	toolSet      *harnessToolSet
-	subscribers  *harnessSubscribers
-	workEvents   harnessWorkEvents
-	maxTurns     int
+	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
+	threadCheck harnessThreadCheck
+	toolSet     *harnessToolSet
+	subscribers *harnessSubscribers
+	workEvents  harnessWorkEvents
+	maxTurns    int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc

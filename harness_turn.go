@@ -165,6 +165,10 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		}
 	}
 	ended := NewHarnessAgentEndEvent(newMessages, false)
+	// what the run left open (§36.10's result, §7.6): a run that ended otherwise is checked now
+	if leftOpen := self.threadsLeftOpen(newMessages, end); 0 < len(leftOpen) {
+		ended.fields.set(harnessThreadsLeftOpenMember, leftOpen)
+	}
 	if decisions := harnessQuestionDecisions(newMessages); len(decisions) != 0 {
 		ended.fields.set(harnessQuestionDecisionsMember, decisions)
 		self.harness.questions.emit(self.id, ended)
@@ -240,6 +244,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		turnCount = paused.turnCount
 	}
 	first := paused == nil
+	if paused == nil {
+		self.threadCheck = harnessThreadCheck{}
+	}
 	pending := []*harnessQueued{}
 	followUp := false
 	for {
@@ -343,9 +350,14 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		}
 		pending = self.takeFollowUps()
 		if len(pending) == 0 {
+			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
+			if self.threadsEndCheck(ctx, newMessages) {
+				continue
+			}
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
 		self.run.startPrompt()
+		self.threadCheck = harnessThreadCheck{}
 		followUp = true
 		turnCount = 0
 	}

@@ -49,7 +49,8 @@ func harnessModeSkillText(mode HarnessMode, skillText string) string {
 	if mode.effective() == HarnessModeLean {
 		return harnessLeanPrompt + "\n\n" + skillText
 	}
-	return skillText
+	// the strong harness's taught paragraphs (§36.10's, harness_thread.go)
+	return harnessThreadsTaught + "\n\n" + skillText
 }
 
 // The tools lean mode starts with: the small set, then its own additions, each named once.

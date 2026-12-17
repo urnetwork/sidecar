@@ -163,6 +163,7 @@ var testRecordKindAdditions = []testRecordKindAddition{
 	{number: 58, name: "program", class: "action", body: "ProgramBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
 	{number: 59, name: "program_schedule", class: "action", body: "ProgramScheduleBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
 	{number: 60, name: "program_share", class: "action", body: "ProgramShareBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
+	{number: 61, name: "thread", class: "action", body: "ThreadBody", source: "DESIGN-COMPUTE §36.5, Appendix D (question thr-thread-record-end-check-thread-body)"},
 }
 
 // One class DESIGN-COMPUTE.md adds to section 8 ahead of a design-records fold.

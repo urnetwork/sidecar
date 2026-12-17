@@ -1,0 +1,495 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+
+// THR-2 and THR-7's scan and evidence over a stock git fixture holding every kind of unmerged work (INTEGRATION.md
+// §11.3.24): uncommitted changes staged, unstaged and untracked beside an ignored file; a branch not pushed; a branch
+// pushed and not merged; branches merged by fast-forward, by rebase (patch ids) and by squash (the whole diff's patch
+// id); a branch with no merge base; a stash; a linked worktree under the temporary folder; objects and refs packed.
+// The scan writes nothing, and the evidence closes what it shows done.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Runs stock git in dir, isolated from the host's config, failing the test where it fails.
+func threadTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git on this host")
+	}
+	command := exec.Command(gitPath, append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+		"-c", "init.defaultBranch=main", "-c", "gc.auto=0", "-c", "commit.gpgsign=false"}, args...)...)
+	command.Dir = dir
+	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
+}
+
+// Writes a file under dir.
+func threadTestWrite(t *testing.T, dir string, name string, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every file under each root, by path: its bytes' hash, mode and time, to show a scan changed nothing.
+func threadTestSnapshot(t *testing.T, roots ...string) map[string]string {
+	t.Helper()
+	snapshot := map[string]string{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			held := info.Mode().String() + " " + info.ModTime().Format(time.RFC3339Nano)
+			if info.Mode().IsRegular() {
+				content, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				sum := sha256.Sum256(content)
+				held += " " + string(sum[:])
+			}
+			snapshot[path] = held
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return snapshot
+}
+
+// The fixture: a remote, a working clone holding every kind of unmerged work, and a linked worktree.
+type threadTestFixture struct {
+	remote   string
+	work     string
+	worktree string
+}
+
+func newThreadTestFixture(t *testing.T) *threadTestFixture {
+	t.Helper()
+	root := t.TempDir()
+	fixture := &threadTestFixture{
+		remote: filepath.Join(root, "remote.git"), work: filepath.Join(root, "work"), worktree: filepath.Join(t.TempDir(), "wt"),
+	}
+	threadTestGit(t, root, "init", "--bare", "-b", "main", fixture.remote)
+	threadTestGit(t, root, "clone", "-q", fixture.remote, fixture.work)
+	work := fixture.work
+	git := func(args ...string) string { return threadTestGit(t, work, args...) }
+	commit := func(name string, content string, message string) {
+		threadTestWrite(t, work, name, content)
+		git("add", name)
+		git("commit", "-q", "-m", message)
+	}
+	commit("base.txt", "base\n", "base")
+	git("push", "-q", "origin", "main")
+	git("remote", "set-head", "origin", "main")
+	// pushed, not merged
+	git("checkout", "-q", "-b", "pushed-unmerged")
+	commit("p.txt", "p\n", "pushed work")
+	git("push", "-q", "origin", "pushed-unmerged")
+	git("checkout", "-q", "main")
+	// not pushed
+	git("checkout", "-q", "-b", "unpushed")
+	commit("u.txt", "u\n", "unpushed work")
+	git("checkout", "-q", "main")
+	// merged by fast-forward
+	git("checkout", "-q", "-b", "merged")
+	commit("m.txt", "m\n", "merged work")
+	git("checkout", "-q", "main")
+	git("merge", "-q", "--ff-only", "merged")
+	// merged by rebase: the same change made again on main
+	git("checkout", "-q", "-b", "rebased")
+	commit("r.txt", "first\nsecond\n", "rebased work")
+	git("checkout", "-q", "main")
+	threadTestWrite(t, work, "base.txt", "base\nbase two\n")
+	git("commit", "-q", "-am", "base two")
+	git("cherry-pick", "rebased")
+	// merged by squash
+	git("checkout", "-q", "-b", "squashed")
+	commit("s.txt", "one\n", "squash one")
+	threadTestWrite(t, work, "s.txt", "one\ntwo\n")
+	git("commit", "-q", "-am", "squash two")
+	git("checkout", "-q", "main")
+	git("merge", "-q", "--squash", "squashed")
+	git("commit", "-q", "-m", "squash")
+	git("push", "-q", "origin", "main")
+	// no merge base
+	git("checkout", "-q", "--orphan", "gh-pages")
+	git("rm", "-q", "-rf", ".")
+	commit("index.html", "page\n", "pages")
+	git("push", "-q", "origin", "gh-pages")
+	git("checkout", "-q", "main")
+	// objects and refs packed, as a person's repository mostly holds them
+	git("gc", "-q")
+	// a stash
+	threadTestWrite(t, work, "base.txt", "base\nbase two\nstashed\n")
+	git("stash", "push", "-q", "-m", "try idea")
+	// a linked worktree under the temporary folder, holding an untracked file
+	git("worktree", "add", "-q", "-b", "wt-branch", fixture.worktree)
+	threadTestWrite(t, fixture.worktree, "notes.txt", "scratch\n")
+	// uncommitted: unstaged, staged, untracked, and an ignored file
+	threadTestWrite(t, work, ".gitignore", "*.log\n")
+	threadTestWrite(t, work, "x.log", "log\n")
+	threadTestWrite(t, work, "base.txt", "base\nbase two\nchanged\n")
+	threadTestWrite(t, work, "staged.txt", "staged\n")
+	git("add", "staged.txt")
+	return fixture
+}
+
+// The findings of a scan, by what each names.
+func threadTestFindings(result *ThreadScanResult) map[string]*Thread {
+	findings := map[string]*Thread{}
+	for _, finding := range result.Findings {
+		name := harnessThreadWhatNames[finding.What] + ":" + finding.Where.Branch
+		if finding.What == ThreadWhatWorktree || finding.What == ThreadWhatUncommitted {
+			name = harnessThreadWhatNames[finding.What] + ":" + filepath.Base(finding.Where.Worktree)
+		}
+		findings[name] = finding
+	}
+	return findings
+}
+
+func TestThreadScanFindsEveryKindOfUnmergedWorkReadOnly(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	before := threadTestSnapshot(t, fixture.work, fixture.worktree, fixture.remote)
+	result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: fixture.work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := threadTestSnapshot(t, fixture.work, fixture.worktree, fixture.remote)
+	if len(before) != len(after) {
+		t.Fatalf("the scan changed the file set: %d before, %d after", len(before), len(after))
+	}
+	for path, held := range before {
+		if after[path] != held {
+			t.Fatalf("the scan changed %s", path)
+		}
+	}
+	if result.Unverified != nil {
+		t.Fatalf("the fixture read unverified: %v", result.Unverified)
+	}
+	if result.DefaultBranch != "main" || result.Repository != fixture.work {
+		t.Fatalf("default %q of %q", result.DefaultBranch, result.Repository)
+	}
+	findings := threadTestFindings(result)
+	names := slices.Sorted(func(yield func(string) bool) {
+		for name := range findings {
+			if !yield(name) {
+				return
+			}
+		}
+	})
+	want := []string{"stash:", "uncommitted:work", "unmerged:pushed-unmerged", "unpushed:unpushed", "worktree:wt"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("findings %v, want %v", names, want)
+	}
+	uncommitted := findings["uncommitted:work"]
+	if !slices.Equal(uncommitted.Where.Paths, []string{"base.txt", "staged.txt", ".gitignore"}) || uncommitted.Where.Count != 3 ||
+		uncommitted.Where.AtRisk || len(uncommitted.Where.Fingerprint) != sha256.Size {
+		t.Fatalf("uncommitted: %+v", uncommitted.Where)
+	}
+	if unpushed := findings["unpushed:unpushed"]; unpushed.Where.Count != 1 || unpushed.Title != "unpushed: 1 commit not pushed" ||
+		unpushed.Next != "push unpushed" || unpushed.Where.RefsReadMillis == 0 {
+		t.Fatalf("unpushed: %+v", unpushed)
+	}
+	if unmerged := findings["unmerged:pushed-unmerged"]; unmerged.Where.Count != 1 || unmerged.Next != "merge pushed-unmerged into main" {
+		t.Fatalf("unmerged: %+v", unmerged)
+	}
+	worktree := findings["worktree:wt"]
+	if !worktree.Where.AtRisk || !slices.Equal(worktree.Where.Paths, []string{"notes.txt"}) {
+		t.Fatalf("worktree: %+v", worktree.Where)
+	}
+	if stash := findings["stash:"]; stash.Where.Message != "On main: try idea" || stash.Where.Oid == nil {
+		t.Fatalf("stash: %+v", stash.Where)
+	}
+	for branch, evidence := range map[string]ThreadEvidence{
+		"merged": ThreadEvidenceReachable, "rebased": ThreadEvidencePatchIds, "squashed": ThreadEvidenceDiffPatchId,
+		"wt-branch": ThreadEvidenceReachable,
+	} {
+		if merged := result.Merged[branch]; merged == nil || merged.Evidence != evidence {
+			t.Fatalf("%s merged: %+v, want evidence %d", branch, merged, evidence)
+		}
+	}
+	if _, found := result.Merged["gh-pages"]; found {
+		t.Fatal("a branch with no merge base read merged")
+	}
+	if squashed := result.Merged["squashed"]; !strings.HasPrefix(squashed.Text, "merged as ") || !strings.HasSuffix(squashed.Text, " into main") {
+		t.Fatalf("the squash's text: %q", squashed.Text)
+	}
+}
+
+func TestThreadScanReadsALinkedWorktreeAsItsRepository(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: fixture.worktree})
+	if err != nil || result.Unverified != nil {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if result.Repository != fixture.work || len(threadTestFindings(result)) != 5 {
+		t.Fatalf("a linked worktree's scan: %q, %v", result.Repository, threadTestFindings(result))
+	}
+}
+
+func TestThreadScanFilesAnUnreadableRepositoryUnverified(t *testing.T) {
+	folder := t.TempDir()
+	threadTestGit(t, folder, "init", "-q", "-b", "main")
+	threadTestGit(t, folder, "config", "extensions.objectFormat", "sha256")
+	threadTestGit(t, folder, "config", "core.repositoryformatversion", "1")
+	result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Unverified == nil || len(result.Findings) != 1 || !result.Findings[0].Unverified || result.Findings[0].What != ThreadWhatUnreadable {
+		t.Fatalf("an unreadable repository: %+v", result)
+	}
+	if _, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: filepath.Join(folder, "none")}); !threadScanNoRepository(err) {
+		t.Fatalf("a folder that is no repository: %v", err)
+	}
+}
+
+func TestThreadFindRepositoriesSkipsHiddenAndDependencyFolders(t *testing.T) {
+	folder := t.TempDir()
+	for _, name := range []string{"a", "deep/b/c", ".hidden/d", "node_modules/e", "one/two/three/four/five"} {
+		if err := os.MkdirAll(filepath.Join(folder, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		threadTestGit(t, filepath.Join(folder, name), "init", "-q")
+	}
+	found, err := ThreadFindRepositories(context.Background(), folder, 4, DefaultThreadScanSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(folder, "a"), filepath.Join(folder, "deep/b/c")}
+	if !slices.Equal(found, want) {
+		t.Fatalf("found %v, want %v", found, want)
+	}
+}
+
+// A store over memory, its versions written through the body's encoding as the vault's are.
+type threadTestLog struct {
+	stateLock sync.Mutex
+	writer    Id
+	clock     Clock
+	versions  map[Id]*ThreadVersion
+	// each body as encoded, for the check that nothing reads in the clear
+	bodies [][]byte
+}
+
+func newThreadTestStore(clock Clock) (*ThreadStore, *threadTestLog) {
+	log := &threadTestLog{writer: NewId(), clock: clockOrReal(clock), versions: map[Id]*ThreadVersion{}}
+	return newThreadStoreOn(log, nil, clock), log
+}
+
+func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	versions := map[Id]*ThreadVersion{}
+	for entryId, version := range self.versions {
+		copied := *version
+		copied.Thread = version.Thread.Clone()
+		versions[entryId] = &copied
+	}
+	return versions, nil, nil
+}
+
+func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
+	encoded, err := proto.Marshal(threadBodyOf(thread, replaces))
+	if err != nil {
+		return Id{}, Id{}, err
+	}
+	body := &protocol.ThreadBody{}
+	if err := proto.Unmarshal(encoded, body); err != nil {
+		return Id{}, Id{}, err
+	}
+	read, readReplaces, err := threadFromBody(body, DefaultThreadSettings())
+	if err != nil {
+		return Id{}, Id{}, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entryId := NewId()
+	self.versions[entryId] = &ThreadVersion{
+		Thread: read, EntryId: entryId, Replaces: readReplaces, WriterSidecarId: self.writer, TimeMillis: self.clock.Now().UnixMilli(),
+	}
+	self.bodies = append(self.bodies, encoded)
+	return entryId, self.writer, nil
+}
+
+// The counted threads of a store by their key, and the closed ones.
+func threadTestState(t *testing.T, store *ThreadStore) (map[string]*Thread, map[string]*Thread) {
+	t.Helper()
+	versions, err := store.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted, closed := map[string]*Thread{}, map[string]*Thread{}
+	for _, version := range versions {
+		name := harnessThreadWhatNames[version.Thread.What] + ":" + version.Thread.Where.Branch
+		if version.Thread.State.Counted() {
+			counted[name] = version.Thread
+		} else {
+			closed[name] = version.Thread
+		}
+	}
+	return counted, closed
+}
+
+func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	store, _ := newThreadTestStore(nil)
+	runId := NewId()
+	source := ThreadSource{Kind: ThreadSourceRun, RunId: &runId}
+	reconcile := func() *ThreadReconcileResult {
+		t.Helper()
+		versions, _ := store.List(context.Background())
+		tips := []EvsGitOid{}
+		for _, version := range versions {
+			if version.Thread.Where.Oid != nil {
+				tips = append(tips, *version.Thread.Where.Oid)
+			}
+		}
+		scan, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: fixture.work, Tips: tips})
+		if err != nil || scan.Unverified != nil {
+			t.Fatalf("%+v, %v", scan, err)
+		}
+		result, err := ThreadReconcile(context.Background(), &ThreadReconcileArgs{Store: store, Scan: scan, Source: source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := reconcile()
+	if len(first.Filed) != 5 || len(first.Closed) != 0 {
+		t.Fatalf("first: %d filed, %d closed", len(first.Filed), len(first.Closed))
+	}
+	// seen again: one thread for one thing, each keeping its id
+	again := reconcile()
+	for at, filing := range again.Filed {
+		if filing.Opened || filing.Version.Thread.Id != first.Filed[at].Version.Thread.Id {
+			t.Fatalf("a finding seen again opened a thread: %+v", filing)
+		}
+	}
+	// someone else merges the pushed branch, the unpushed branch is deleted, the stash dropped
+	other := filepath.Join(t.TempDir(), "other")
+	threadTestGit(t, filepath.Dir(other), "clone", "-q", fixture.remote, other)
+	threadTestGit(t, other, "merge", "-q", "--no-edit", "origin/pushed-unmerged")
+	threadTestGit(t, other, "push", "-q", "origin", "main")
+	threadTestGit(t, fixture.work, "fetch", "-q", "origin")
+	threadTestGit(t, fixture.work, "branch", "-q", "-D", "unpushed")
+	threadTestGit(t, fixture.work, "stash", "drop", "-q")
+	result := reconcile()
+	if len(result.Closed) != 1 || len(result.Gone) != 2 {
+		t.Fatalf("%d closed, %d gone", len(result.Closed), len(result.Gone))
+	}
+	counted, closed := threadTestState(t, store)
+	merged := closed["unmerged:pushed-unmerged"]
+	if merged == nil || merged.State != ThreadStateFinished || merged.Close.Evidence != ThreadEvidenceReachable ||
+		merged.Close.By != ThreadCloserEvidence || merged.Close.Text != "merged into main" {
+		t.Fatalf("the merged branch: %+v", merged)
+	}
+	// §36.9 names no evidence for a stash dropped: counted until the person confirms it
+	if stash := counted["stash:"]; stash == nil || stash.State != ThreadStateGoneUnmerged || stash.Close.Text != "the stash was applied or dropped" {
+		t.Fatalf("the dropped stash: %+v", stash)
+	}
+	gone := counted["unpushed:unpushed"]
+	if gone == nil || gone.State != ThreadStateGoneUnmerged || gone.Close == nil || gone.Close.By != ThreadCloserUnknown {
+		t.Fatalf("the deleted branch: %+v", gone)
+	}
+	if uncommitted := counted["uncommitted:main"]; uncommitted == nil || uncommitted.State != ThreadStateOpen {
+		t.Fatalf("the uncommitted changes: %+v", uncommitted)
+	}
+	// a scan never closes a thread it can't decide: the repository unreadable closes nothing
+	unreadable := threadScanUnreadable(fixture.work, fixture.work, os.ErrPermission, DefaultThreadSettings())
+	if result, err := ThreadReconcile(context.Background(), &ThreadReconcileArgs{Store: store, Scan: unreadable, Source: source}); err != nil || len(result.Closed)+len(result.Gone) != 0 {
+		t.Fatalf("an unverified scan closed %+v, %v", result, err)
+	}
+}
+
+func TestThreadStoreKeepsDroppedWorkDroppedWhileItStands(t *testing.T) {
+	store, log := newThreadTestStore(nil)
+	runId := NewId()
+	oid := EvsGitOid{1}
+	thread := &Thread{
+		Kind: ThreadKindWork, What: ThreadWhatUnmerged, Source: ThreadSource{Kind: ThreadSourceRun, RunId: &runId},
+		Title: "fix-login: 3 commits not in main", Where: ThreadWhere{Repository: "/example/app", Branch: "fix-login", Oid: &oid},
+	}
+	filed, err := store.File(context.Background(), &ThreadFileArgs{Thread: thread})
+	if err != nil || !filed.Opened {
+		t.Fatalf("%+v, %v", filed, err)
+	}
+	now := store.Now().UnixMilli()
+	if _, err := store.Close(context.Background(), filed.Version.Thread.Id, ThreadStateDropped,
+		&ThreadClose{By: ThreadCloserPerson, AtMillis: now, Evidence: ThreadEvidenceDropped, Text: "dropped"}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := store.File(context.Background(), &ThreadFileArgs{Thread: thread}); err != nil || !kept.KeptDropped || kept.Opened {
+		t.Fatalf("a dropped thread standing as it was filed again: %+v, %v", kept, err)
+	}
+	newer := thread.Clone()
+	newOid := EvsGitOid{2}
+	newer.Where.Oid = &newOid
+	if opened, err := store.File(context.Background(), &ThreadFileArgs{Thread: newer}); err != nil || !opened.Opened ||
+		opened.Version.Thread.Id == filed.Version.Thread.Id {
+		t.Fatalf("new commits on a dropped branch opened no new thread: %+v, %v", opened, err)
+	}
+	// each version names the one before; the bodies carry names and counts, never a file's contents
+	for _, body := range log.bodies {
+		if bytes.Contains(body, []byte("package main")) {
+			t.Fatal("a body held a file's contents")
+		}
+	}
+}
+
+func TestThreadStoreNewestHoldsAcrossAFork(t *testing.T) {
+	clock := newHarnessTestClock()
+	store, log := newThreadTestStore(clock)
+	thread := &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Title: "Should I merge it?", Source: ThreadSource{Kind: ThreadSourceRun}}
+	filed, err := store.File(context.Background(), &ThreadFileArgs{Thread: thread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// two devices change the same version at once: the later holds, marked forked
+	left, right := filed.Version.Thread.Clone(), filed.Version.Thread.Clone()
+	left.Why, right.Why = "left device", "right device"
+	clock.Advance(time.Second)
+	if _, err := store.Put(context.Background(), &ThreadPutArgs{Thread: left, Replaces: filed.Version}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	if _, err := store.Put(context.Background(), &ThreadPutArgs{Thread: right, Replaces: filed.Version}); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.versions) != 3 {
+		t.Fatalf("%d versions", len(log.versions))
+	}
+	held, err := store.Get(context.Background(), filed.Version.Thread.Id)
+	if err != nil || held.Thread.Why != "right device" || !held.Forked {
+		t.Fatalf("the fork: %+v, %v", held, err)
+	}
+}
