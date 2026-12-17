@@ -457,6 +457,9 @@ func (self *harnessQuestionRecord) validResolution() bool {
 	}
 	switch answer.Source {
 	case HarnessQuestionPerson:
+		if answer.Why != "" {
+			return false
+		}
 		checked, err := checkHarnessQuestionAnswers(request.Questions, answer.Answers)
 		return request.Attended && err == nil && len(answer.Decisions) == 0 && reflect.DeepEqual(checked, answer.Answers)
 	case HarnessQuestionUnattended:

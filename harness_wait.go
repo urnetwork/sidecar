@@ -148,7 +148,7 @@ type HarnessRunWaits struct {
 	Open    []*HarnessWaitRecord
 }
 
-// Total is the run's time waiting so far, its closed waits summed.
+// The run's time waiting so far, summed across closed waits.
 func (self *HarnessRunWaits) Total() time.Duration {
 	var total time.Duration
 	for _, duration := range self.ByCause {

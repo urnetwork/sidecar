@@ -439,3 +439,84 @@ func TestHarnessWaitValidationAndCancellation(t *testing.T) {
 		t.Fatalf("wait %+v", end)
 	}
 }
+
+// A refusal or a scheduled pause limit ends the parked action without consuming a use.
+func TestHarnessParallelParkedWithoutApproval(t *testing.T) {
+	for _, outcome := range []HarnessParkedOutcome{HarnessParkedDenied, HarnessParkedExpired} {
+		t.Run(string(outcome), func(t *testing.T) {
+			approval := newHarnessApprovalWorld(t, nil)
+			request := approval.request(t)
+			spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "post", tier: HarnessToolTierOutward,
+				outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
+			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
+			approval.gate.runs = world.runs
+			agent := world.agent(t, nil)
+			log := harnessCollect(t, agent)
+			until := world.clock.Now().Add(time.Hour)
+			if err := agent.Run().ParkUnder("K-19", until); !errors.Is(err, ErrHarnessWaitInvalid) {
+				t.Fatalf("wrong schedule row %v", err)
+			}
+			if err := agent.Run().ParkUnder("K-86", until); err != nil {
+				t.Fatal(err)
+			}
+			world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("closed"))
+			harnessPromptIdle(t, agent, "post this")
+			events := log.until(t, HarnessEventCallParked)
+			view := events[len(events)-1].ParkedCall()
+			if view == nil || view.Row != "K-86" || !view.Expires.Equal(until) {
+				t.Fatalf("schedule %+v", view)
+			}
+			log.until(t, HarnessEventAgentSettled)
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if outcome == HarnessParkedExpired {
+				world.clock.Advance(time.Hour)
+			} else {
+				approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusDenied)
+			}
+			events = log.until(t, HarnessEventCallResumed)
+			got := events[len(events)-1].ParkedCall()
+			if got == nil || got.Outcome != outcome || got.Id != view.Id {
+				t.Fatalf("resolution %+v", got)
+			}
+			log.until(t, HarnessEventAgentSettled)
+			approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+			if presentations, reserves := approval.gate.counts(); presentations != 1 || reserves != 0 || approval.effect.count() != 0 {
+				t.Fatalf("effect after %s, %d presentations and %d uses", outcome, presentations, reserves)
+			}
+		})
+	}
+}
+
+// The key comparison is symmetric, with directory boundaries and write intent.
+func TestHarnessParallelNestedKeys(t *testing.T) {
+	for _, sample := range []struct {
+		toolA    string
+		argsA    string
+		toolB    string
+		argsB    string
+		conflict bool
+	}{
+		{toolA: "write", argsA: `{"path":"src/main.go"}`, toolB: "git", argsB: `{"args":["-C","src","status"]}`, conflict: true},
+		{toolA: "read", argsA: `{"path":"src/main.go"}`, toolB: "git", argsB: `{"args":["-C","src","status"]}`},
+		{toolA: "write", argsA: `{"path":"src2/main.go"}`, toolB: "git", argsB: `{"args":["-C","src","reset"]}`},
+		{toolA: "read", argsA: `{"path":"a"}`, toolB: harnessToolBash, argsB: `{"command":"cat x | tee a"}`, conflict: true},
+		{toolA: "read", argsA: `{"path":"x"}`, toolB: harnessToolBash, argsB: `{"command":"cat x | wc -c"}`},
+		{toolA: "read", argsA: `{"path":"x"}`, toolB: harnessToolBash, argsB: `{"command":"find . -delete"}`, conflict: true},
+		{toolA: "calendar_list", argsA: `{"calendar":"a"}`, toolB: "calendar_add", argsB: `{"calendar":"b"}`},
+		{toolA: "calendar_list", argsA: `{}`, toolB: "calendar_add", argsB: `{"calendar":"b"}`, conflict: true},
+		{toolA: "service_call", argsA: `{"connection":"a","method":"GET"}`, toolB: "service_call", argsB: `{"connection":"a","method":"POST"}`, conflict: true},
+		{toolA: "evs_write", argsA: `{"repo":"a","path":"x/y"}`, toolB: "rg", argsB: `{"args":["match","ur://a/x"]}`, conflict: true},
+		{toolA: "evs_write", argsA: `{"repo":"a","path":"x"}`, toolB: "search", argsB: `{"repos":["b"]}`},
+		{toolA: "unknown", argsA: "{}", toolB: "read", argsB: `{"path":"notes"}`, conflict: true},
+	} {
+		a := harnessCallKeys(&harnessTestTool{name: sample.toolA}, []byte(sample.argsA))
+		b := harnessCallKeys(&harnessTestTool{name: sample.toolB}, []byte(sample.argsB))
+		_, ab := harnessCallsConflict(a, b)
+		_, ba := harnessCallsConflict(b, a)
+		if ab != sample.conflict || ba != sample.conflict {
+			t.Errorf("keys %v and %v conflict %v / %v", a, b, ab, ba)
+		}
+	}
+}
