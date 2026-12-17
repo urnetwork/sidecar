@@ -72,6 +72,7 @@ type serviceCallJson struct {
 type serviceCallArguments struct {
 	// Only the ephemeral invocation has an input host and run.
 	env        *ServiceToolEnv
+	input      *HumanInput
 	human      bool
 	connection string
 	method     string
@@ -665,7 +666,11 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		return nil, serviceToolErrorOf(err, "")
 	}
 	arguments.env = env
-	if arguments.human && self.humanInput == nil {
+	arguments.input = self.humanBroker()
+	if arguments.input != nil && env.bindHumanInput != nil {
+		env.bindHumanInput(arguments.input)
+	}
+	if arguments.human && arguments.input == nil {
 		return nil, ErrServiceToolArgs
 	}
 	result, label, err := self.call(ctx, env, arguments)
