@@ -49,7 +49,7 @@ func TestCacheBenchMeasuresCeilingAndHoldsTheRelease(t *testing.T) {
 		t.Fatalf("missing release hold or explanation %v", err)
 	}
 	change, err := report.PolicyChange("The tool order changed in this build.")
-	if err != nil || len(change.BenchCache) != 1 || change.BenchCache[0].InputTokens != 10000 || change.BenchCache[0].CachedTokens != 6400 {
+	if err != nil || len(change.BenchCache) != 1 || change.BenchCache[0].InputTokens != 10000 || change.BenchCache[0].CachedTokens != 6400 || change.BenchCache[0].CeilingTokens != 8*896 {
 		t.Fatalf("policy change %+v %v", change, err)
 	}
 }

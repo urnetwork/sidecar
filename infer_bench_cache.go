@@ -16,12 +16,18 @@ type InferBenchCache struct {
 	Strength     string `json:"strength"`
 	InputTokens  uint64 `json:"input_tokens"`
 	CachedTokens uint64 `json:"cached_tokens"`
+	// §50.13. The ideal hit count for the same input. Older signed
+	// measurements which only report the observed rate omit this field.
+	CeilingTokens uint64 `json:"ceiling_tokens,omitempty"`
 }
 
 // The two strengths of §42 and the picker's task types in §40.6. A code
 // fixture can also measure the combined code tasks (§50.5, CACHE-5).
 func (self InferBenchCache) Valid() bool {
 	if self.InputTokens == 0 || self.CachedTokens > self.InputTokens || self.Strength != "weak" && self.Strength != "strong" {
+		return false
+	}
+	if self.CeilingTokens > 0 && (self.CeilingTokens < self.CachedTokens || self.InputTokens < self.CeilingTokens) {
 		return false
 	}
 	switch self.TaskType {

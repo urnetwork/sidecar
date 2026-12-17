@@ -26,7 +26,7 @@ import (
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
 type InferModelsFilter struct {
 	// Optional totals for the task being placed. No prompt or history text.
-	Task *InferTaskEstimate `json:"task,omitempty"`
+	TaskEstimate *InferTaskEstimate `json:"task_estimate,omitempty"`
 	// Local models alone.
 	Local bool `json:"local,omitempty"`
 	// Models in a TEE, and local ones: the person's tee_only as a filter.
@@ -152,7 +152,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		LocalUnavailable:  filtered.LocalUnavailable(),
 		RemoteUnavailable: filtered.RemoteUnavailable(),
 	}
-	placement, _ := filtered.PlaceForTask(filter.Task)
+	placement, _ := filtered.PlaceForTask(filter.TaskEstimate)
 	for _, entry := range filtered.Entries() {
 		if entry.Kind == InferCatalogKindSearch {
 			continue
@@ -207,7 +207,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			}
 			listed.Local = local
 		}
-		if price, ok := listed.ProjectedSolvedTaskNanoUsd(filter.Task); ok {
+		if price, ok := listed.ProjectedSolvedTaskNanoUsd(filter.TaskEstimate); ok {
 			listed.SolvedTaskNanoUsd = &price
 		}
 		if placement != nil && listed.Signed && listed.Unavailable == "" && listed.Name == placement.Name(placement.DefaultEffort) {

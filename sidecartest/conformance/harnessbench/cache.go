@@ -2,7 +2,7 @@
 
 // Cache measurements from the bench's own runs (§50.4 and §50.5).
 // Miss labels and release notes stay in the report. The policy carries
-// the numerator and denominator of each hit rate alone.
+// each weighted rate and its theoretical ceiling.
 package harnessbench
 
 import (
@@ -142,6 +142,7 @@ func MeasureCache(settings *CacheSettings, provider, model, providerModelId stri
 	}
 	floor := big.NewRat(settings.FloorPercent, 1)
 	for k, score := range byKey {
+		score.Measurement.CeilingTokens = ceilings[k]
 		rate := score.Measurement
 		if !rate.Valid() {
 			return nil, errors.New("invalid cache task type or strength")

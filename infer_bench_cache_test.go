@@ -17,7 +17,7 @@ func TestBenchCacheSignedRateReachesPlacementAndPicker(t *testing.T) {
 	changes := testAttestFirstChanges()
 	model := changes.Providers[0].Models[0]
 	model.BenchCache = []InferBenchCache{
-		{TaskType: "code", Strength: "strong", InputTokens: 1000, CachedTokens: 900},
+		{TaskType: "code", Strength: "strong", InputTokens: 1000, CachedTokens: 900, CeilingTokens: 940},
 		{TaskType: "research", Strength: "weak", InputTokens: 3000, CachedTokens: 1500},
 	}
 	build, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
@@ -53,14 +53,17 @@ func TestBenchCacheSignedRateReachesPlacementAndPicker(t *testing.T) {
 	if first == nil || math.Abs(cost-190) > 1e-8 {
 		t.Fatalf("first placement %v %v", first, cost)
 	}
-	list := InferModelsListingOf(catalog, &InferModelsFilter{Task: task}, policy, nil)
+	list := InferModelsListingOf(catalog, &InferModelsFilter{TaskEstimate: task}, policy, nil)
 	if len(list.Entries) != 1 {
 		t.Fatalf("picker returned %d entries", len(list.Entries))
+	}
+	if len(list.Entries[0].BenchCache) != 2 || list.Entries[0].BenchCache[0].CeilingTokens != 940 {
+		t.Fatal("device catalog omitted the measured model's ceiling")
 	}
 	if list.TaskPlacement != list.Entries[0].Name || list.Entries[0].SolvedTaskNanoUsd == nil || math.Abs(*list.Entries[0].SolvedTaskNanoUsd-95) > 1e-8 {
 		t.Fatal("model picker lacks placement or solved cost")
 	}
-	if stale := InferModelsListingOf(catalog, &InferModelsFilter{Task: task}, nil, nil); stale.TaskPlacement != "" || stale.Entries[0].SolvedTaskNanoUsd != nil {
+	if stale := InferModelsListingOf(catalog, &InferModelsFilter{TaskEstimate: task}, nil, nil); stale.TaskPlacement != "" || stale.Entries[0].SolvedTaskNanoUsd != nil {
 		t.Fatal("offered stale policy prices")
 	}
 	if each, ok := list.Entries[0].ProjectedSolvedTaskNanoUsd(task); !ok || math.Abs(each-95) > 1e-8 {
@@ -83,7 +86,10 @@ func TestBenchCacheSignedRateReachesPlacementAndPicker(t *testing.T) {
 // Ambiguous, missing and impossible rates cannot be signed.
 func TestBenchCacheRefusesMalformedRates(t *testing.T) {
 	row := InferBenchCache{TaskType: "research", Strength: "weak", InputTokens: 10, CachedTokens: 5}
-	for _, rows := range [][]InferBenchCache{{row, row}, {{TaskType: "research", Strength: "weak"}}, {{TaskType: "code", Strength: "strong", InputTokens: 2, CachedTokens: 3}}} {
+	for _, rows := range [][]InferBenchCache{{row, row},
+		{{TaskType: "code", Strength: "strong", InputTokens: 10, CachedTokens: 7, CeilingTokens: 6}},
+		{{TaskType: "code", Strength: "strong", InputTokens: 10, CachedTokens: 7, CeilingTokens: 11}},
+		{{TaskType: "research", Strength: "weak"}}, {{TaskType: "code", Strength: "strong", InputTokens: 2, CachedTokens: 3}}} {
 		builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
 		changes := testAttestFirstChanges()
 		changes.Providers[0].Models[0].BenchCache = rows
