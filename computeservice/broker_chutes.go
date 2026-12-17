@@ -17,9 +17,10 @@
 // chutes-e2ee-transport 874061f0), and none has met the live API. Chutes documents no response header that names its
 // invocation, so InvocationIdHeader is empty by default and the adapter does not build until a provider capture
 // names it. Nothing here binds the broker's recovery identity (an operation's lookup id) to Chutes' submission: the
-// billing authority's lookup (computeTeeAuthority) must supply that, and none is built. No deployment installs this
-// adapter: the TEE routes install no broker (broker_tee_routes.go), and production lists no Chutes line until K-112's
-// USDC-account and technical gates both pass.
+// billing authority's lookup (computeTeeAuthority) must supply that, and none is built. Chutes' provider adapter
+// (provider_chutes.go) builds this one for a signed route over its key, transport and clock, and refuses to build on
+// the defaults. No deployment installs it: the TEE routes install no broker (broker_tee_routes.go), and production
+// lists no Chutes line until K-112's USDC-account and technical gates both pass.
 //
 // Safe for concurrent use: an adapter holds only its immutable route, settings and dependencies.
 package computeservice

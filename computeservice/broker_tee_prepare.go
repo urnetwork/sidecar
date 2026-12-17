@@ -275,32 +275,47 @@ func (self *computeTeeBroker) authorized(ctx context.Context, request computeTee
 		return empty, false
 	}
 	provider := policy.Provider(name.Provider)
-	if provider == nil || provider.Transport == nil {
+	if provider == nil {
 		return empty, false
 	}
-	transport := provider.Transport
-	modelId := provider.ProviderModelId(name.Model)
-	list := transport.InstanceList
-	list.Path = strings.Replace(list.Path, "{model}", modelId, 1)
-	if modelId == "" || modelId != terms.route.modelId || transport.BindingScheme != sidecar.ComputePolicySchemeChutesE2e ||
-		transport.Envelope == "" || transport.Envelope != terms.route.envelope || list != terms.route.instances ||
-		transport.Invoke != terms.route.invoke || list.Host == "" || list.Path == "" ||
-		transport.Invoke.Host == "" || transport.Invoke.Path == "" {
+	if route, ok := computeTeeRouteOf(provider, provider.ProviderModelId(name.Model)); !ok || route != terms.route {
 		return empty, false
-	}
-	required := []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"}
-	if len(transport.InvokeHeaders) != len(required) {
-		return empty, false
-	}
-	for _, header := range required {
-		if !slices.Contains(transport.InvokeHeaders, header) {
-			return empty, false
-		}
 	}
 	// Strip process-local monotonic readings from values compared after a durable round trip.
 	terms.until = terms.until.UTC()
 	now := self.now()
 	return terms, ctx.Err() == nil && !now.IsZero() && now.Before(terms.until)
+}
+
+// The route provider's signed line pins for the model whose provider model id is modelId (Chutes: its chute_id): its
+// instance list, its {model} segment that id, its invoke route and its envelope. False where the line has no transport,
+// names another binding scheme or no envelope, lacks an endpoint or one of the streaming form's four invoke headers, or
+// pins no model under modelId.
+func computeTeeRouteOf(provider *sidecar.ComputePolicyProvider, modelId string) (computeTeeRoute, bool) {
+	var none computeTeeRoute
+	if provider == nil || provider.Transport == nil || modelId == "" ||
+		!slices.ContainsFunc(provider.Models, func(model *sidecar.ComputePolicyModel) bool {
+			return model != nil && model.ProviderModelId == modelId
+		}) {
+		return none, false
+	}
+	transport := provider.Transport
+	list := transport.InstanceList
+	list.Path = strings.Replace(list.Path, "{model}", modelId, 1)
+	if transport.BindingScheme != sidecar.ComputePolicySchemeChutesE2e || transport.Envelope == "" || list.Host == "" ||
+		list.Path == "" || transport.Invoke.Host == "" || transport.Invoke.Path == "" {
+		return none, false
+	}
+	required := []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"}
+	if len(transport.InvokeHeaders) != len(required) {
+		return none, false
+	}
+	for _, header := range required {
+		if !slices.Contains(transport.InvokeHeaders, header) {
+			return none, false
+		}
+	}
+	return computeTeeRoute{modelId: modelId, instances: list, invoke: transport.Invoke, envelope: transport.Envelope}, true
 }
 
 // What one prepare committed: the copied instances, the grants' common expiry on the broker's clock, and the signed
