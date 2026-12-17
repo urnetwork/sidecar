@@ -24,15 +24,15 @@ import (
 // shares, whose address A's hook keeps from viewer B; a television it does not share; and a label printer it shares
 // behind its map, which reaches it at A's overlay address.
 func testListenersLanGathered() []*BridgeDiscoveryGathered {
-	own := discoveryTestGathered("Host Files", "_smb._tcp", 445, "Host-A", "192.168.50.2")
+	own := discoveryTestGathered("Host Files", "_smb._tcp", 445, "Host-A", "198.51.100.2")
 	own.Own = true
 	return []*BridgeDiscoveryGathered{
 		own,
-		discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "printer", "192.168.50.20"),
-		discoveryTestGathered("Printer Web", "_http._tcp", 80, "printer", "192.168.50.20"),
-		discoveryTestGathered("Synthetic Scanner", "_uscan._tcp", 8080, "scanner", "192.168.50.30"),
-		discoveryTestGathered("Living Room", "_http._tcp", 80, "television", "192.168.50.40"),
-		discoveryTestGathered("Label Printer", "_ipp._tcp", 631, "label-printer", "192.168.70.9"),
+		discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "printer", "198.51.100.20"),
+		discoveryTestGathered("Printer Web", "_http._tcp", 80, "printer", "198.51.100.20"),
+		discoveryTestGathered("Synthetic Scanner", "_uscan._tcp", 8080, "scanner", "198.51.100.30"),
+		discoveryTestGathered("Living Room", "_http._tcp", 80, "television", "198.51.100.40"),
+		discoveryTestGathered("Label Printer", "_ipp._tcp", 631, "label-printer", "203.0.113.9"),
 	}
 }
 
@@ -49,10 +49,21 @@ type testListenersLanWorld struct {
 	told *ListenersComponent
 }
 
+// Attach a synthetic watch and optionally expose its answers through the daemon.
 func newTestListenersLanWorld(t *testing.T, desktop bool) *testListenersLanWorld {
 	t.Helper()
 	world := &testListenersLanWorld{otherId: Id{0xC1}}
+	hostAddress := netip.MustParseAddr("192.0.2.2")
 	world.discovery = newDiscoveryTestWorldOf(t, &discoveryTestWorldOptions{
+		hostRoutes: &BridgeDiscoveryRoutes{
+			Blocks:    []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+			Addresses: []netip.Addr{hostAddress},
+			Served:    []BridgeDiscoveryServed{{Prefix: netip.MustParsePrefix("198.51.100.0/24")}},
+			Maps: []BridgeDiscoveryMap{{
+				Address: hostAddress, Transport: "_tcp", FirstPort: 8631, LastPort: 8631,
+				Target: netip.MustParseAddr("203.0.113.9"), TargetPort: 631,
+			}},
+		},
 		gathered: testListenersLanGathered(),
 		shares:   []string{"printer", "scanner", "label-printer"},
 		// as cli's onView does (bridge_discovery_wire.go)
@@ -71,15 +82,15 @@ func newTestListenersLanWorld(t *testing.T, desktop bool) *testListenersLanWorld
 		defer discovery.stateLock.Unlock()
 		// A's hook keeps the scanner's address from B
 		discovery.reach = func(viewer Id, address netip.AddrPort, transport string) bool {
-			return viewer == discovery.viewerId && address.Addr() != netip.MustParseAddr("192.168.50.30")
+			return viewer == discovery.viewerId && address.Addr() != netip.MustParseAddr("198.51.100.30")
 		}
 	}()
 	settings := DefaultListenersSettings()
 	clock := newTestEnvelopeClock()
-	this := &ListenersViewDevice{SidecarId: discovery.viewerId, ClientName: "viewer-b", Address: netip.MustParseAddr("100.80.1.3")}
-	host := &ListenersViewDevice{SidecarId: discovery.hostId, ClientName: "host-a", Address: netip.MustParseAddr("100.80.1.2"),
+	this := &ListenersViewDevice{SidecarId: discovery.viewerId, ClientName: "viewer-b", Address: netip.MustParseAddr("192.0.2.3")}
+	host := &ListenersViewDevice{SidecarId: discovery.hostId, ClientName: "host-a", Address: netip.MustParseAddr("192.0.2.2"),
 		State: &bridge.BridgeState{}}
-	other := &ListenersViewDevice{SidecarId: world.otherId, ClientName: "device-c", Address: netip.MustParseAddr("100.80.1.4"),
+	other := &ListenersViewDevice{SidecarId: world.otherId, ClientName: "device-c", Address: netip.MustParseAddr("192.0.2.4"),
 		State: &bridge.BridgeState{}}
 	file := func(device *ListenersViewDevice) *ListenersFileRead {
 		data, err := MarshalListenersFile(&protocol.ListenersFile{V: ListenersFileVersion, Sidecar: device.SidecarId.Bytes(),
@@ -124,8 +135,8 @@ func newTestListenersLanWorld(t *testing.T, desktop bool) *testListenersLanWorld
 		world.methods[method.Name] = method
 	}
 	discovery.attach()
-	discovery.awaitView("[Host Files@100.80.1.2:445 Label Printer@100.80.1.2:8631 Printer Web@192.168.50.20:80 " +
-		"Synthetic Printer@192.168.50.20:631]")
+	discovery.awaitView("[Host Files@192.0.2.2:445 Label Printer@192.0.2.2:8631 Printer Web@198.51.100.20:80 " +
+		"Synthetic Printer@198.51.100.20:631]")
 	return world
 }
 
@@ -188,7 +199,7 @@ func TestListenersLanDevicesFromDiscoverysWatch(t *testing.T) {
 	discovery := world.discovery
 	list, raw := world.view(t)
 	host := testListenersLanRow(t, list, discovery.hostId)
-	if want := []string{"label-printer@100.80.1.2", "printer@192.168.50.20"}; !slices.Equal(testListenersLanText(host.LanDevices), want) {
+	if want := []string{"label-printer@192.0.2.2", "printer@198.51.100.20"}; !slices.Equal(testListenersLanText(host.LanDevices), want) {
 		t.Fatalf("host A's lan_devices %v, expected %v", testListenersLanText(host.LanDevices), want)
 	}
 	if this := testListenersLanRow(t, list, discovery.viewerId); len(this.LanDevices) != 0 {
@@ -197,7 +208,7 @@ func TestListenersLanDevicesFromDiscoverysWatch(t *testing.T) {
 	if other := testListenersLanRow(t, list, world.otherId); len(other.LanDevices) != 0 {
 		t.Fatal("a device that shares nothing took lan_devices")
 	}
-	if !bytes.Contains(raw, []byte(`"lan_devices":[{"name":"label-printer","address":"100.80.1.2"},{"name":"printer","address":"192.168.50.20"}]`)) ||
+	if !bytes.Contains(raw, []byte(`"lan_devices":[{"name":"label-printer","address":"192.0.2.2"},{"name":"printer","address":"198.51.100.20"}]`)) ||
 		bytes.Contains(raw, []byte("scanner")) || bytes.Contains(raw, []byte("television")) || bytes.Contains(raw, []byte("Host Files")) {
 		t.Fatalf("the answer's JSON: %s", raw)
 	}
@@ -223,7 +234,7 @@ func TestListenersLanDevicesFromDiscoverysWatch(t *testing.T) {
 		return item.HostName == "printer.local."
 	})
 	discovery.gatherer.set(gathered...)
-	discovery.awaitView("[Host Files@100.80.1.2:445 Label Printer@100.80.1.2:8631]")
+	discovery.awaitView("[Host Files@192.0.2.2:445 Label Printer@192.0.2.2:8631]")
 	var reply any
 	select {
 	case reply = <-replies:
@@ -235,7 +246,7 @@ func TestListenersLanDevicesFromDiscoverysWatch(t *testing.T) {
 		t.Fatalf("listeners.watch answered %+v", reply)
 	}
 	list, _ = world.view(t)
-	if got := testListenersLanText(testListenersLanRow(t, list, discovery.hostId).LanDevices); !slices.Equal(got, []string{"label-printer@100.80.1.2"}) {
+	if got := testListenersLanText(testListenersLanRow(t, list, discovery.hostId).LanDevices); !slices.Equal(got, []string{"label-printer@192.0.2.2"}) {
 		t.Fatalf("after the printer left, host A's lan_devices %v", got)
 	}
 }
@@ -264,28 +275,28 @@ func TestBridgeDiscoveryLanDevicesOf(t *testing.T) {
 	}
 	later := now.Add(time.Minute)
 	view := []*BridgeDiscoveryViewInstance{
-		instance(hostA, "host-a", "100.80.1.2", true, later),
-		instance(hostA, "printer", "192.168.50.20", false, later),
-		instance(hostA, "printer", "192.168.50.20", false, later.Add(time.Minute)),
-		instance(hostA, "camera", "192.168.50.100", false, later),
-		instance(hostA, "camera", "192.168.50.9", false, later),
-		instance(hostA, "lapsed", "192.168.50.30", false, now),
-		instance(hostA, "", "192.168.50.31", false, later),
-		instance(hostA, "v6", "fd00::31", false, later),
+		instance(hostA, "host-a", "192.0.2.2", true, later),
+		instance(hostA, "printer", "198.51.100.20", false, later),
+		instance(hostA, "printer", "198.51.100.20", false, later.Add(time.Minute)),
+		instance(hostA, "camera", "198.51.100.100", false, later),
+		instance(hostA, "camera", "198.51.100.9", false, later),
+		instance(hostA, "lapsed", "198.51.100.30", false, now),
+		instance(hostA, "", "198.51.100.31", false, later),
+		instance(hostA, "v6", "2001:db8::31", false, later),
 		nil,
-		instance(hostB, "nas", "192.168.60.5", false, later),
+		instance(hostB, "nas", "203.0.113.5", false, later),
 	}
-	devices := BridgeDiscoveryLanDevicesOf(view, now)
+	devices := bridgeDiscoveryLanDevicesOf(view, now)
 	if len(devices) != 2 {
 		t.Fatalf("hosts %d, expected 2", len(devices))
 	}
-	if got, want := testListenersLanText(devices[hostA]), []string{"camera@192.168.50.9", "camera@192.168.50.100", "printer@192.168.50.20"}; !slices.Equal(got, want) {
+	if got, want := testListenersLanText(devices[hostA]), []string{"camera@198.51.100.9", "camera@198.51.100.100", "printer@198.51.100.20"}; !slices.Equal(got, want) {
 		t.Fatalf("host A %v, expected %v", got, want)
 	}
-	if got := testListenersLanText(devices[hostB]); !slices.Equal(got, []string{"nas@192.168.60.5"}) {
+	if got := testListenersLanText(devices[hostB]); !slices.Equal(got, []string{"nas@203.0.113.5"}) {
 		t.Fatalf("host B %v", got)
 	}
-	if devices := BridgeDiscoveryLanDevicesOf(nil, now); len(devices) != 0 {
+	if devices := bridgeDiscoveryLanDevicesOf(nil, now); len(devices) != 0 {
 		t.Fatal("an empty view joined devices")
 	}
 }
