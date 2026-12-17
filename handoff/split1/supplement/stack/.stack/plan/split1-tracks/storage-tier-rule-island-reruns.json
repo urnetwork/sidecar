@@ -1,0 +1,11 @@
+{
+  "track": "storage-tier-rule-island-reruns",
+  "repos": "sidecar",
+  "lane": "sidecar",
+  "tasks": [],
+  "after": "storage-fault-catalog, storage-log-sequencer, storage-island-genesis",
+  "files": [
+    "sidecar/sidecartest/fault/storage_community_test.go"
+  ],
+  "body": "Implement QD-1751. Register deterministic island-store schedules for the Community cases of FS-14, FS-16 through FS-19, FS-98, FS-102 and FS-124, plus the two community-forged cases. The store holder exercises the authorization checker or sequencer step as required by DESIGN §22.8. Preserve FS-98’s M3 gate and the forged T2 cases. Extend ordinary network-store coverage with the M5 tracks. Verify exact catalog registrations and passing schedules through lowgo and landcheck."
+}

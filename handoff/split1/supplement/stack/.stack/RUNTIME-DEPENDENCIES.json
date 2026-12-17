@@ -1,0 +1,250 @@
+{
+  "bundled_go_module_sources": [
+    {
+      "path": "connect/go.mod",
+      "commit": "0e5e9d6c95c92bd401dee6dc1af8f2c01084dd6e",
+      "sha256": "6b57147e7ad72de1b7065562a54253e502f31c2865ab5c210834a4954634f041",
+      "additional_replacements": [
+        {
+          "module_path": "../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "operator-core/go.mod",
+      "commit": "6e252ef7c3167db390f30682d03af0116a75c6a5",
+      "sha256": "4e38b2341388271b5b4b1441d4967040d1138ae5fb7639d3467a6bb5678afb87",
+      "additional_replacements": [
+        {
+          "module_path": "../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "sdk/go.mod",
+      "commit": "fb3bfeb99de68b00151246fa8786af80ada2338b",
+      "sha256": "9fed8caa498e24bc6387eb199d463c9f955a834bbf4b598ef0076af90c689e20",
+      "additional_replacements": [
+        {
+          "module_path": "../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../goidenticons",
+          "sibling": "goidenticons"
+        },
+        {
+          "module_path": "../gvisor",
+          "sibling": "gvisor"
+        },
+        {
+          "module_path": "../proxy",
+          "sibling": "proxy"
+        },
+        {
+          "module_path": "../userwireguard",
+          "sibling": "userwireguard"
+        }
+      ]
+    },
+    {
+      "path": "server/go.mod",
+      "commit": "3cf51264887ae679969bcbd6613a8864a78221b0",
+      "sha256": "68d9459393a4f1f0a268eca83d861fd5e1f4b23b08c81418a3a60ce776c728b7",
+      "additional_replacements": [
+        {
+          "module_path": "../proxy",
+          "sibling": "proxy"
+        },
+        {
+          "module_path": "../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../goidenticons",
+          "sibling": "goidenticons"
+        },
+        {
+          "module_path": "../userwireguard",
+          "sibling": "userwireguard"
+        },
+        {
+          "module_path": "../sn",
+          "sibling": "sn"
+        },
+        {
+          "module_path": "../sn/third_party/go-substrate-rpc-client",
+          "sibling": "sn"
+        },
+        {
+          "module_path": "../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "sidecar/go.mod",
+      "commit": "932142ea48f837a1f7f5102784ebe9b3f4e9b72b",
+      "sha256": "d95ccb1752da025615a166bb24ac01e2d549f92b99f8df9e6bd115d77fc45059",
+      "additional_replacements": [
+        {
+          "module_path": "../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "sidecar/cli/go.mod",
+      "commit": "932142ea48f837a1f7f5102784ebe9b3f4e9b72b",
+      "sha256": "5d8a5912fd14d43ef97a3aaa1bfec7236541fa42e58f46724dc3b3f00b681294",
+      "additional_replacements": [
+        {
+          "module_path": "../../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "sidecar/smtpproof/go.mod",
+      "commit": "932142ea48f837a1f7f5102784ebe9b3f4e9b72b",
+      "sha256": "4b060abbf107c2a377e5e8bc38c78caf74789b48c338dfe75a22346e3c78df38",
+      "additional_replacements": [
+        {
+          "module_path": "../../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "sidecar/mlsinterop/go.mod",
+      "commit": "932142ea48f837a1f7f5102784ebe9b3f4e9b72b",
+      "sha256": "e06784831a46ea13467180b5577dd1e6a6611b1df90d2e5e216aa856f2d7cd41",
+      "additional_replacements": [
+        {
+          "module_path": "../../glog",
+          "sibling": "glog"
+        },
+        {
+          "module_path": "../../quic-go",
+          "sibling": "quic-go"
+        },
+        {
+          "module_path": "../../gvisor",
+          "sibling": "gvisor"
+        }
+      ]
+    },
+    {
+      "path": "warp/go.mod",
+      "commit": "d302d892e5d5b5a1974ff750cf7d6565faf91df2",
+      "sha256": "996ccae2e65d466f7e6ef6587dea5236d8aed68e6619734e29ac5c07a0b999a8",
+      "additional_replacements": []
+    }
+  ],
+  "additional_replacement_siblings": {
+    "glog": [
+      "connect/go.mod",
+      "operator-core/go.mod",
+      "sdk/go.mod",
+      "server/go.mod",
+      "sidecar/cli/go.mod",
+      "sidecar/go.mod",
+      "sidecar/mlsinterop/go.mod",
+      "sidecar/smtpproof/go.mod"
+    ],
+    "goidenticons": [
+      "sdk/go.mod",
+      "server/go.mod"
+    ],
+    "gvisor": [
+      "connect/go.mod",
+      "operator-core/go.mod",
+      "sdk/go.mod",
+      "server/go.mod",
+      "sidecar/cli/go.mod",
+      "sidecar/go.mod",
+      "sidecar/mlsinterop/go.mod",
+      "sidecar/smtpproof/go.mod"
+    ],
+    "proxy": [
+      "sdk/go.mod",
+      "server/go.mod"
+    ],
+    "quic-go": [
+      "connect/go.mod",
+      "operator-core/go.mod",
+      "sdk/go.mod",
+      "server/go.mod",
+      "sidecar/cli/go.mod",
+      "sidecar/go.mod",
+      "sidecar/mlsinterop/go.mod",
+      "sidecar/smtpproof/go.mod"
+    ],
+    "sn": [
+      "server/go.mod"
+    ],
+    "userwireguard": [
+      "sdk/go.mod",
+      "server/go.mod"
+    ]
+  },
+  "only_snapshot_if_present": [
+    "tests",
+    "minio"
+  ],
+  "private_services_required_by": [
+    "server-test.sh",
+    "tip-check server integration legs"
+  ],
+  "toolchain": "Go 1.27.4"
+}
