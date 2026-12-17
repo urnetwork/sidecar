@@ -92,11 +92,25 @@ func mailRemoteWakeRouteFiled(t *testing.T, pair *mailRemoteTestPair, wake *Mail
 	})
 }
 
-// Moves the clock by by and waits for the pass its timer starts.
+// Wait for After to register the timer before advancing the clock, including when a send just finished.
+func mailRemoteWakeRouteAdvance(t *testing.T, clock *testConfigClock, by time.Duration) {
+	t.Helper()
+	select {
+	case wait := <-clock.armed:
+		if wait != by {
+			t.Fatalf("wait %s, want %s", wait, by)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("no wait armed")
+	}
+	clock.Advance(by)
+}
+
+// Moves the clock and waits for the pass its timer starts.
 func mailRemoteWakeRoutePassAfter(t *testing.T, wake *MailRemoteWake, clock *testConfigClock, by time.Duration) {
 	t.Helper()
 	stats, _ := wake.Stats()
-	clock.Advance(by)
+	mailRemoteWakeRouteAdvance(t, clock, by)
 	mailRemoteWakeRouteAwait(t, wake, "the timer's pass", func(next MailRemoteWakeStats) bool {
 		return stats.PassCount < next.PassCount
 	})
@@ -229,8 +243,12 @@ func TestMailRemoteWakeRechecksTheBatchAndRetry(t *testing.T) {
 		Clock:    clock,
 		Settings: settings,
 		Send: func(ctx context.Context, items []*SidecarHintItem) ([]*SidecarHintItemResult, error) {
-			calls <- items
-			return nil, errors.New("retry")
+			select {
+			case calls <- items:
+				return nil, errors.New("retry")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		},
 	})
 	if err != nil {
@@ -256,23 +274,11 @@ func TestMailRemoteWakeRechecksTheBatchAndRetry(t *testing.T) {
 	t.Cleanup(wake.Close)
 	wake.MailFiled(NewId())
 	mailRemoteWakeRouteAwait(t, wake, "the batch", func(stats MailRemoteWakeStats) bool { return stats.WakeCount == 3 })
-	advance := func(by time.Duration) {
-		t.Helper()
-		select {
-		case wait := <-clock.armed:
-			if wait != by {
-				t.Fatalf("wait %s, want %s", wait, by)
-			}
-		case <-time.After(30 * time.Second):
-			t.Fatal("no wait armed")
-		}
-		clock.Advance(by)
-	}
 	peerLock.Lock()
 	peers = []Id{reading, sleeping}
 	peerLock.Unlock()
 	wake.NotePoll(reading)
-	advance(settings.Hints.WakeBatchInterval)
+	mailRemoteWakeRouteAdvance(t, clock, settings.Hints.WakeBatchInterval)
 	select {
 	case items := <-calls:
 		if len(items) != 1 || items[0].SidecarId != sleeping {
@@ -282,7 +288,7 @@ func TestMailRemoteWakeRechecksTheBatchAndRetry(t *testing.T) {
 		t.Fatal("no first batch")
 	}
 	wake.NotePoll(sleeping)
-	advance(settings.Hints.WakeRetryInterval)
+	mailRemoteWakeRouteAdvance(t, clock, settings.Hints.WakeRetryInterval)
 	timeout := time.After(30 * time.Second)
 	for {
 		stats, changed := store.Stats()
