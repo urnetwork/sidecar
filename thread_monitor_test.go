@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -188,5 +189,116 @@ func TestThreadMonitorRestoresLocalFolders(t *testing.T) {
 	_, watch = start()
 	if folders, err := watch.Folders(t.Context()); err != nil || len(folders) != 0 {
 		t.Fatalf("restored a removed folder: %v %v", folders, err)
+	}
+}
+
+// An end hook followed at once by the person's reply keeps capture order even when
+// the monitor has not yet seen the question.
+func TestThreadMonitorQueuedSessionKeepsOrder(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	monitor, err := world.harness.ThreadMonitor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := ThreadSource{Kind: ThreadSourceSession, Harness: "codex", Session: "one", Folder: t.TempDir()}
+	changes := make(chan *ThreadVersion, 3)
+	unlisten := store.AddListener(func(v *ThreadVersion) { changes <- v })
+	defer unlisten()
+	if err := monitor.ReportSession(ThreadSessionActivity{Source: source, LastMessage: "Should I file this?", Ended: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := monitor.ReportSession(ThreadSessionActivity{Source: source, Reply: "Yes"}); err != nil {
+		t.Fatal(err)
+	}
+	next := func() *Thread {
+		t.Helper()
+		select {
+		case version := <-changes:
+			return version.Thread
+		case <-time.After(ScaledForTest(30 * time.Second)):
+			t.Fatal("no thread change")
+			return nil
+		}
+	}
+	opened := next()
+	closed := next()
+	if !opened.State.Counted() || opened.Title != "Should I file this?" || closed.Id != opened.Id ||
+		closed.State != ThreadStateFinished || closed.Close == nil || closed.Close.Evidence != ThreadEvidenceNextMessage || closed.Close.Text != "Yes" {
+		t.Fatalf("question and reply: %+v %+v", opened, closed)
+	}
+}
+
+// The local host's signed-policy lookup in a session scan.
+type threadTestConnectedStore struct {
+	*ThreadStore
+	repository string
+	remote     *ThreadRemoteSnapshot
+}
+
+// Only the expected repository has a connection.
+func (self *threadTestConnectedStore) ThreadRepository(ctx context.Context, repository string) (string, *ThreadRemoteSnapshot, error) {
+	if repository != self.repository {
+		return "", nil, ErrThreadFolderRefused
+	}
+	return "", self.remote, nil
+}
+
+// An attached session scans the containing repository. Its configured connection
+// supplies a pull request, while a neighbouring repository stays outside the scan.
+func TestThreadMonitorConnectedSessionInSubdirectory(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	root, err := filepath.EvalSymlinks(fixture.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Join(root, "src")
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local, err := ThreadScanRepository(t.Context(), &ThreadScanArgs{Path: root})
+	if err != nil || local.Unverified != nil {
+		t.Fatalf("read fixture: %+v %v", local, err)
+	}
+	threads, _ := newThreadTestStore(nil)
+	store := &threadTestConnectedStore{ThreadStore: threads, repository: root, remote: &ThreadRemoteSnapshot{
+		DefaultBranch: "main",
+		Heads:         map[string]EvsGitOid{"main": local.Branches["main"], "pushed-unmerged": local.Branches["pushed-unmerged"]},
+		PullRequests:  []ThreadPullRequest{{Id: "#12", Branch: "pushed-unmerged", Tip: local.Branches["pushed-unmerged"], WaitsOn: ThreadWaitsOnReviewer}},
+	}}
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	monitor, err := world.harness.ThreadMonitor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := ThreadSessionActivity{Source: ThreadSource{Kind: ThreadSourceSession, Harness: "codex", Session: "one", Folder: leaf}, Ended: true}
+	if err := monitor.Session(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := store.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, version := range versions {
+		thread := version.Thread
+		if thread.Where.Repository != root || thread.Source.Folder != leaf {
+			t.Fatalf("wrong repository: %+v", thread)
+		}
+		if thread.What == ThreadWhatPullRequest && thread.Where.PullRequest == "#12" && thread.WaitsOn == ThreadWaitsOnReviewer {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing connected pull request")
+	}
+	outer := t.TempDir()
+	nested := filepath.Join(outer, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	threadTestGit(t, nested, "init", "-q", "-b", "main")
+	if roots, err := threadSessionRepositories(t.Context(), outer); err != nil || len(roots) != 0 {
+		t.Fatalf("unexpected nested scan: %+v %v", roots, err)
 	}
 }

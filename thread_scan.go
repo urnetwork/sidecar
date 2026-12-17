@@ -116,12 +116,27 @@ type ThreadPullRequest struct {
 	Who     string
 }
 
+// A local host with a person's configured default branch or a signed-policy connection can
+// supply fresh evidence to the scanner. A missing connection returns no snapshot and no error.
+// The reader resolves the folder locally. Only the person's approved connection may read a host.
+type ThreadRepositoryReader interface {
+	ThreadRepository(ctx context.Context, repository string) (defaultBranch string, remote *ThreadRemoteSnapshot, err error)
+}
+
+// The same repository settings apply at a run's end and to the daemon's scanner.
+func threadRepositoryReader(store HarnessThreads) ThreadRepositoryReader {
+	reader, _ := store.(ThreadRepositoryReader)
+	return reader
+}
+
 // What one scan reads.
 type ThreadScanArgs struct {
 	// Any worktree of the repository.
 	Path string
 	// Nil when the signed policy has no read connection. Never run a local credential helper.
 	Remote *ThreadRemoteSnapshot
+	// Optional host lookup of the default branch and fresh evidence for this repository.
+	Reader ThreadRepositoryReader
 	// A local Harness reads EVS through the same guard as its git tool.
 	Evs ThreadScanEvs
 	// The person's default branch for it (Settings › Agents), "" for the remote's HEAD, then main, then master.
@@ -215,6 +230,21 @@ func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadSca
 				return nil, ctx.Err()
 			}
 			return threadScanUnreadable(repository, args.Path, err, settings), nil
+		}
+		args = &request
+	}
+	if args.Reader != nil && args.Remote == nil {
+		request := *args
+		branch, snapshot, err := args.Reader.ThreadRepository(ctx, repository)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return threadScanUnreadable(repository, args.Path, err, settings), nil
+		}
+		request.Remote = snapshot
+		if request.DefaultBranch == "" {
+			request.DefaultBranch = branch
 		}
 		args = &request
 	}

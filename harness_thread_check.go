@@ -194,7 +194,7 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 				tips = append(tips, *thread.Where.Oid)
 			}
 		}
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: settings, Evs: self.threadScanEvs()})
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: settings, Evs: self.threadScanEvs(), Reader: threadRepositoryReader(threads.store)})
 		if err != nil {
 			if !threadScanNoRepository(err) {
 				self.harness.log.Warningf("[harness]the end check's scan stopped: %v", err)

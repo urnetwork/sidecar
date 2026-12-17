@@ -25,7 +25,9 @@ var ErrThreadFolderRefused = errors.New("choose one folder below the disk root, 
 type ThreadSessionActivity struct {
 	Source      ThreadSource
 	LastMessage string
-	Ended       bool
+	// The next recorded, redacted message from the person.
+	Reply string
+	Ended bool
 }
 
 // The last identity observed for each finding under an added folder, and when it first appeared.
@@ -53,6 +55,7 @@ type ThreadMonitor struct {
 	cancel     context.CancelFunc
 	done       chan struct{}
 	requests   chan threadMonitorRequest
+	reports    chan ThreadSessionActivity
 	folders    map[string]map[string]threadFolderFinding
 	sessions   map[string]*threadSessionPending
 	nextFolder time.Time
@@ -80,7 +83,7 @@ func (self *Harness) ThreadMonitor() (*ThreadMonitor, error) {
 	if threads.monitor == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		monitor := &ThreadMonitor{store: threads.store, foreground: self.inForeground, clock: self.clock, log: self.log, ctx: ctx, cancel: cancel,
-			done: make(chan struct{}), requests: make(chan threadMonitorRequest), folders: map[string]map[string]threadFolderFinding{}, sessions: map[string]*threadSessionPending{}}
+			done: make(chan struct{}), requests: make(chan threadMonitorRequest), reports: make(chan ThreadSessionActivity, threads.store.Settings().SessionQueueCount), folders: map[string]map[string]threadFolderFinding{}, sessions: map[string]*threadSessionPending{}}
 		monitor.local, _ = threads.store.(threadFoldersLocal)
 		threads.monitor = monitor
 		go monitor.run()
@@ -128,6 +131,15 @@ func (self *ThreadMonitor) run() {
 				stop()
 			}
 			return
+		case report := <-self.reports:
+			if stop != nil {
+				stop()
+			}
+			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
+			if err := self.observeSession(ctx, report); err != nil && self.ctx.Err() == nil {
+				self.log.Warningf("[harness]an attached session check could not finish")
+			}
+			cancel()
 		case request := <-self.requests:
 			if stop != nil {
 				stop()
@@ -245,6 +257,28 @@ func (self *ThreadMonitor) Folders(ctx context.Context) ([]string, error) {
 // Scan at the end of an attached session or after an uninterrupted hour of inactivity.
 // Only the two harnesses with retained transcripts can contribute prose questions.
 func (self *ThreadMonitor) Session(ctx context.Context, activity ThreadSessionActivity) error {
+	return self.request(ctx, func(ctx context.Context) error { return self.observeSession(ctx, activity) })
+}
+
+// Queue a sealed hook observation without delaying the hook acknowledgement for a repository scan.
+// Accepted reports from the same session retain the order in which the ingest lock saw them.
+func (self *ThreadMonitor) ReportSession(activity ThreadSessionActivity) error {
+	if self.ctx.Err() != nil {
+		return ErrHarnessThreadsUnavailable
+	}
+	if activity.Source.RunId != nil || activity.Source.AgentId != nil || activity.Source.SidecarId != nil {
+		return ErrThreadInvalid
+	}
+	select {
+	case self.reports <- activity:
+		return nil
+	default:
+		return ErrHarnessThreadsUnavailable
+	}
+}
+
+// Called only from the monitor's worker. Preserve the question until a recorded reply, never on a timer.
+func (self *ThreadMonitor) observeSession(ctx context.Context, activity ThreadSessionActivity) error {
 	source := activity.Source
 	if source.Kind != ThreadSourceSession || source.Session == "" || source.Harness == "" || source.RunId != nil {
 		return ErrThreadInvalid
@@ -254,21 +288,23 @@ func (self *ThreadMonitor) Session(ctx context.Context, activity ThreadSessionAc
 		return err
 	}
 	source.Folder = folder
-	key := source.Harness + "\x00" + source.Session
-	pending := &threadSessionPending{source: source}
+	if strings.TrimSpace(activity.Reply) != "" {
+		if err := self.observeReply(ctx, source.Harness, source.Session, activity.Reply); err != nil {
+			return err
+		}
+		activity.LastMessage = ""
+	}
+	pending := &threadSessionPending{source: source, due: self.clock.Now().Add(self.store.Settings().SessionIdle)}
 	switch strings.ToLower(source.Harness) {
 	case "claude code", "claude", "codex":
 		pending.questions = harnessThreadProseQuestions(activity.LastMessage, self.store.Settings())
 	}
-	return self.request(ctx, func(ctx context.Context) error {
-		pending.due = self.clock.Now().Add(self.store.Settings().SessionIdle)
-		self.sessions[key] = pending
-		if !activity.Ended {
-			return nil
-		}
-		pending.due = self.clock.Now()
-		return self.poll(ctx)
-	})
+	self.sessions[source.Harness+"\x00"+source.Session] = pending
+	if !activity.Ended {
+		return nil
+	}
+	pending.due = self.clock.Now()
+	return self.poll(ctx)
 }
 
 // The recorded next message of this session, never another session's or an agent's.
@@ -276,27 +312,30 @@ func (self *ThreadMonitor) SessionReply(ctx context.Context, harness string, ses
 	if session == "" || harness == "" || strings.TrimSpace(message) == "" {
 		return ErrThreadInvalid
 	}
-	return self.request(ctx, func(ctx context.Context) error {
-		if pending := self.sessions[harness+"\x00"+session]; pending != nil {
-			pending.questions = nil
-			pending.due = self.clock.Now().Add(self.store.Settings().SessionIdle)
+	return self.request(ctx, func(ctx context.Context) error { return self.observeReply(ctx, harness, session, message) })
+}
+
+// Clear a pending observation and close the session's already-filed prose questions.
+func (self *ThreadMonitor) observeReply(ctx context.Context, harness string, session string, message string) error {
+	if pending := self.sessions[harness+"\x00"+session]; pending != nil {
+		pending.questions = nil
+		pending.due = self.clock.Now().Add(self.store.Settings().SessionIdle)
+	}
+	versions, err := self.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, version := range versions {
+		thread := version.Thread
+		if thread.Source.Kind != ThreadSourceSession || thread.Source.Session != session || thread.Source.Harness != harness || thread.What != ThreadWhatProse || !thread.State.Counted() {
+			continue
 		}
-		versions, err := self.store.List(ctx)
-		if err != nil {
+		evidence := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.clock.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(message, self.store.Settings().WhyMaxCharCount)}
+		if _, err := self.store.Close(ctx, thread.Id, ThreadStateFinished, evidence, RecordSourceObserved); err != nil {
 			return err
 		}
-		for _, version := range versions {
-			thread := version.Thread
-			if thread.Source.Kind != ThreadSourceSession || thread.Source.Session != session || thread.Source.Harness != harness || thread.What != ThreadWhatProse || !thread.State.Counted() {
-				continue
-			}
-			evidence := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.clock.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(message, self.store.Settings().WhyMaxCharCount)}
-			if _, err := self.store.Close(ctx, thread.Id, ThreadStateFinished, evidence, RecordSourceObserved); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // Drain due checks only. Failed session observations stay pending, with a bounded retry rate.
@@ -332,6 +371,25 @@ func (self *ThreadMonitor) poll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// A session started in a subdirectory scans only the repository containing it.
+// Stop before the home directory or root. Only an added folder authorizes looking for child repositories.
+func threadSessionRepositories(ctx context.Context, folder string) ([]string, error) {
+	for directory := folder; filepath.Dir(directory) != directory; directory = filepath.Dir(directory) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if resolved, err := threadMonitorFolder(directory); err != nil || resolved != directory {
+			return nil, nil
+		}
+		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
+			return []string{directory}, nil
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
 // Each repository is read once, in order. Hold only new findings for stability. Existing threads
 // still see current evidence even while another finding in that repository has not settled.
 func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error {
@@ -340,7 +398,12 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		return ErrThreadFolderRefused
 	}
 	settings := self.store.Settings()
-	repos, err := ThreadFindRepositories(ctx, folder, settings.FolderDepth, settings.Scan)
+	var repos []string
+	if source.Kind == ThreadSourceFolder {
+		repos, err = ThreadFindRepositories(ctx, folder, settings.FolderDepth, settings.Scan)
+	} else {
+		repos, err = threadSessionRepositories(ctx, folder)
+	}
 	if err != nil {
 		return err
 	}
@@ -364,7 +427,7 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		}
 	}
 	for _, directory := range repos {
-		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, Settings: settings, Tips: tips[directory]})
+		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, Settings: settings, Tips: tips[directory], Reader: threadRepositoryReader(self.store)})
 		if err != nil {
 			return err
 		}
