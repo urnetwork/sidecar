@@ -19,6 +19,7 @@
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
+//	compute_credit_expiry     BAL    MG-C1  daily (DESIGN-SECOND-PASS.md §48.7; tier-credit-expiry)
 //
 // Three old chains may have pending, argument-free requests when CA-152 takes effect. The table keeps
 // their names bound as queued-only retirements. The old watch was a process loop with no queued runs.
@@ -31,7 +32,7 @@
 //
 // The jobs whose logic landed before this registry are registered here: BAL's compute_settle (one run a shard, its
 // args the shard's number), compute_op_recover, compute_rollup_day (its args the cursor a run stopped at, so a
-// continuation resumes there) and compute_promo_lapse, and CSRV-M11-02's compute_model_mirror (its args the manifest's
+// continuation resumes there), compute_promo_lapse and compute_credit_expiry, and CSRV-M11-02's compute_model_mirror (its args the manifest's
 // file, its copy ComputeModelMirror.Copy over the store taskworker installs).
 
 package work
@@ -73,6 +74,7 @@ const (
 	ComputeJobSearchOutcomes  = "compute_search_outcomes"
 	ComputeJobSuspend         = "compute_suspend"
 	ComputeJobPromoLapse      = "compute_promo_lapse"
+	ComputeJobCreditExpiry    = "compute_credit_expiry"
 	computeJobTaskNamePrefix  = "compute."
 	computeJobNamePrefix      = "compute_"
 	computeJobOwnerBal        = "BAL"
@@ -127,8 +129,8 @@ type ComputeJob struct {
 // The compute jobs' settings (QD-702). BAL's jobs' figures are the ledger's own (model.ComputeLedgerSettings), so each
 // default stays in one place.
 type ComputeJobSettings struct {
-	// compute_settle's interval, shards and batch, compute_op_recover's, compute_auto_renew's, compute_suspend's and
-	// compute_promo_lapse's intervals, and compute_rollup_day's time of day.
+	// compute_settle's interval, shards and batch, compute_op_recover's, compute_auto_renew's, compute_suspend's,
+	// compute_promo_lapse's and compute_credit_expiry's intervals, and compute_rollup_day's time of day.
 	Ledger *model.ComputeLedgerSettings
 	// compute_model_mirror's copy, whose CopyTimeout bounds a run.
 	ModelMirror *model.ComputeModelMirrorSettings
@@ -223,6 +225,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
+		every(ComputeJobCreditExpiry, computeJobOwnerBal, ComputeJobGroupLedger, ledger.CreditExpiryInterval),
 		// A retirement touches no table, so every binary can acknowledge an old request.
 		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
 		{Name: ComputeJobGammaMint, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
@@ -360,6 +363,9 @@ func init() {
 	}})
 	RegisterJob(&Job{Name: ComputeJobPromoLapse, Run: func(ctx context.Context, args []byte) ([]byte, error) {
 		return nil, ComputePromoLapseTask(ctx, computeJobSettings().Ledger)
+	}})
+	RegisterJob(&Job{Name: ComputeJobCreditExpiry, Run: func(ctx context.Context, args []byte) ([]byte, error) {
+		return nil, ComputeCreditExpiryTask(ctx, computeJobSettings().Ledger)
 	}})
 	RegisterJob(&Job{Name: ComputeJobModelMirror, Run: func(ctx context.Context, args []byte) ([]byte, error) {
 		return nil, computeModelMirrorRun(ctx, args)
