@@ -121,7 +121,7 @@ func TestComputeEnclaveCathedralApprovalLabel(t *testing.T) {
 		if test.valid != (err == nil) {
 			t.Fatalf("%+v: %v", test, err)
 		}
-		if test.provider == EnclaveProviderCathedral {
+		if test.provider == EnclaveProviderCathedral && test.label == "" {
 			lines := testApprovalDisclosureLines{EnclaveCathedralDisclosureId: "as offered"}
 			render := testComputeRender(t, stored, lines)
 			if !render.Whole() || !strings.Contains(render.Meaning, EnclaveCathedralBadge) {
