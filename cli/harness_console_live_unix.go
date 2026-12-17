@@ -79,6 +79,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		}
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
 		screen := &urHarnessLiveScreen{view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
+		screen.input.privacy = &urHarnessConsolePrivacy{ctx: ctx, cli: self, network: args.network}
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model

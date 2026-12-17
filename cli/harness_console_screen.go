@@ -82,11 +82,22 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 	if event == nil || input.lifetime == nil || input.lifetime != event.lifetime || input.lifetime.delivery != event || input.lifetime.closed {
 		return
 	}
+	// A private gesture cannot refresh normal history, answer a question
+	// from an agent, or be reinterpreted as a prompt.
+	if input.lifetime.private != nil {
+		input.apply(event)
+		return
+	}
 	if self.answering() {
 		switch event.key {
 		case urHarnessKeyText, urHarnessKeyPaste, urHarnessKeyLeft, urHarnessKeyRight, urHarnessKeyBackspace, urHarnessKeyDelete, urHarnessKeyNewline:
 			field := urHarnessConsoleInputView{lifetime: input.lifetime, frame: self.answer}
 			field.apply(event)
+			if input.lifetime.private != nil {
+				self.answer = urHarnessConsoleFrame{}
+				input.paintPrivate()
+				return
+			}
 			if len(field.frame.draft) <= max(0, self.settings.draftBytes) {
 				self.answer = field.frame
 			}
@@ -154,7 +165,7 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /redact · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -187,6 +198,9 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 // History is refreshed on entry and cannot fall back to another member's view or a local file.
 func (self *urHarnessLiveScreen) readHistory(ctx context.Context) {
 	self.input.history = nil
+	if self.input.frame.withholdHistory {
+		return
+	}
 	params := &urHarnessConsoleSessionParams{Network: self.view.network, History: true}
 	var reply urHarnessConsoleSession
 	if err := self.view.call(ctx, urHarnessConsoleSessionMethod, params, &reply); err != nil {
@@ -209,7 +223,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/read"}
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/read", "/redact"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {
@@ -253,6 +267,13 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 	frame := input.frame
 	direction := self.direction
 	self.direction = 0
+	if self.transcript != nil && self.transcript.applyRedactions(frame) {
+		self.scrollback = urHarnessConsoleScrollback{}
+		direction = 0
+	}
+	if frame.privateText != "" {
+		return frame.layoutPrivate(size)
+	}
 	var rows []urHarnessConsoleChoice
 	var title string
 	switch input.focus {
