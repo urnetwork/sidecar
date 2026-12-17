@@ -108,6 +108,37 @@ class AnswersTest(unittest.TestCase):
             self.assertEqual(question.read_text(), text)
             self.assertEqual(json.loads((self.decisions / "LEDGER.json").read_text()), [{"id": "QD-001"}])
 
+    def test_plain_recommendation(self):
+        """A separate prose recommendation following a numbered list is sufficient."""
+        body = ("# Which copy?\n\nTrack example, AU-01.\n\nA local copy is available.\n\n"
+                "1. Keep the local copy.\n2. Replace it.\n\n"
+                "I recommend option 1. Retain the draft.\n")
+        question = self.questions / "plain.md"
+        question.write_text(body)
+        subprocess.run([sys.executable, "-I", self.lanes / "record_auto.py", "plain"], check=True)
+        event = json.loads((self.lanes / "lq/plain.json").read_text())
+        self.assertEqual(event["decision"], "Option 1. Keep the local copy. Retain the draft.")
+        self.assertEqual(event["raised_by"], "the example track")
+        self.assertTrue(question.read_text().startswith("# Which copy?\n"))
+        self.assertTrue(question.read_text().endswith(body.partition("\n")[2]))
+
+    def test_ambiguous_prose_keeps_ledger_unchanged(self):
+        """Only one complete list and one recommendation can be matched."""
+        question = self.questions / "plain.md"
+        for content in [
+            "1. One\n2. Two\n\nI recommend option 1 or 2.",
+            "1. One\n2. Two\n\nI recommend option 1. I recommend option 2.",
+            "1. One\n3. Three\n\nI recommend option 1.",
+            "1. One\n\nA different list\n\n2. Two\n\nI recommend option 2.",
+            "1. One\n2. Two\n\nI recommend option 2.\n3. Three",
+        ]:
+            question.write_text("# How many?\n\n" + content)
+            result = subprocess.run([sys.executable, "-I", self.lanes / "record_auto.py", "plain"],
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0, content)
+            self.assertFalse((self.lanes / "lq/plain.json").exists())
+            self.assertEqual(json.loads((self.decisions / "LEDGER.json").read_text()), [{"id": "QD-001"}])
+
     def test_individual_choice(self):
         """An explicit reply retains its original provenance."""
         answer = self.stack / "direct.json"
