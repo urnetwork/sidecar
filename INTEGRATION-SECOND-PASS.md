@@ -554,20 +554,20 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [HIMP-1](DESIGN-SECOND-PASS.md#himp-1) | The bench's search proposes on failing tasks, and only the held-out checkers admit | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
-| [HIMP-2](DESIGN-SECOND-PASS.md#himp-2) | A change from the search pays for its spend, and its report shows the noise floor | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
-| [HIMP-3](DESIGN-SECOND-PASS.md#himp-3) | No candidate reaches the pinned set or code, and none runs unchecked | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, the bench's build of `ur`) |
-| [HIMP-4](DESIGN-SECOND-PASS.md#himp-4) | Improver sessions read evidence as data and act on nothing, and probes reach no network | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, FakeEnclaveProvider, an intercepting HTTPS proxy) |
-| [HIMP-5](DESIGN-SECOND-PASS.md#himp-5) | The tripwire keeps checker output and held-out tasks out of every improver session | **P0** | second pass, on M14 | stack (the bench's runner, scripted models) |
-| [HIMP-6](DESIGN-SECOND-PASS.md#himp-6) | The search spends within its cap, failing and split tasks first, and counts every session | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
-| [HIMP-7](DESIGN-SECOND-PASS.md#himp-7) | `evals` drafts an edit from part of the history, measures it on the rest, and its pull request waits for a tap | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [HIMP-8](DESIGN-SECOND-PASS.md#himp-8) | No loop changes a person's setup by itself, and nothing of theirs reaches the search | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a recorder at the servers) |
-| [HIMP-9](DESIGN-SECOND-PASS.md#himp-9) | A memory note keeps its cue, lesson and evidence, and none is written without a checked repair | P1 | second pass, on M14 | stack (ScriptedModel, strong harness) |
-| [HIMP-10](DESIGN-SECOND-PASS.md#himp-10) | A pack's skills load by their line, packs keep always-on text small, and a broken pack never runs | P1 | second pass, on M12a | stack (the bench's runner, scripted models, a test policy) |
-| [HIMP-11](DESIGN-SECOND-PASS.md#himp-11) | The rubric judge checks the result's shape before anything else | P1 | second pass, on M14 | stack (ScriptedModel as agent and as reviewer) |
-| [HIMP-12](DESIGN-SECOND-PASS.md#himp-12) | No PiG in the enclave image, and attach reaches the `ur` Harness alone | P1 | M14 | stack (the image build, FakeEnclaveProvider) |
-| [HIMP-13](DESIGN-SECOND-PASS.md#himp-13) | Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | stack (the bench's runner, FakeEnclaveProvider, Harness2's pinned release) |
-| [HIMP-14](DESIGN-SECOND-PASS.md#himp-14) | Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy) |
+| [HIMP-1](INTEGRATION.md#himp-1) | The bench's search proposes on failing tasks, and only the held-out checkers admit | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
+| [HIMP-2](INTEGRATION.md#himp-2) | A change from the search pays for its spend, and its report shows the noise floor | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
+| [HIMP-3](INTEGRATION.md#himp-3) | No candidate reaches the pinned set or code, and none runs unchecked | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, the bench's build of `ur`) |
+| [HIMP-4](INTEGRATION.md#himp-4) | Improver sessions read evidence as data and act on nothing, and probes reach no network | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, FakeEnclaveProvider, an intercepting HTTPS proxy) |
+| [HIMP-5](INTEGRATION.md#himp-5) | The tripwire keeps checker output and held-out tasks out of every improver session | **P0** | second pass, on M14 | stack (the bench's runner, scripted models) |
+| [HIMP-6](INTEGRATION.md#himp-6) | The search spends within its cap, failing and split tasks first, and counts every session | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
+| [HIMP-7](INTEGRATION.md#himp-7) | `evals` drafts an edit from part of the history, measures it on the rest, and its pull request waits for a tap | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [HIMP-8](INTEGRATION.md#himp-8) | No loop changes a person's setup by itself, and nothing of theirs reaches the search | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a recorder at the servers) |
+| [HIMP-9](INTEGRATION.md#himp-9) | A memory note keeps its cue, lesson and evidence, and none is written without a checked repair | P1 | second pass, on M14 | stack (ScriptedModel, strong harness) |
+| [HIMP-10](INTEGRATION.md#himp-10) | A pack's skills load by their line, packs keep always-on text small, and a broken pack never runs | P1 | second pass, on M12a | stack (the bench's runner, scripted models, a test policy) |
+| [HIMP-11](INTEGRATION.md#himp-11) | The rubric judge checks the result's shape before anything else | P1 | second pass, on M14 | stack (ScriptedModel as agent and as reviewer) |
+| [HIMP-12](INTEGRATION.md#himp-12) | No PiG in the enclave image, and attach reaches the `ur` Harness alone | P1 | M14 | stack (the image build, FakeEnclaveProvider) |
+| [HIMP-13](INTEGRATION.md#himp-13) | Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | stack (the bench's runner, FakeEnclaveProvider, Harness2's pinned release) |
+| [HIMP-14](INTEGRATION.md#himp-14) | Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy) |
 
 ### Entry 23: Compute plans: tiers with Pro, $5 credits, pay as you go, the month reserve, storage, custom domains on every plan (CO-118 to CO-131; amended 2026-12-16, CO-138 to CO-140)
 
