@@ -516,9 +516,12 @@ func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx oper
 	return account, err
 }
 
+// The projection's settled is the account's less what its open storage reserve holds (§9.7's projection as entry 23's
+// item 18 amends it: available leaves the open reserves out), so a hold never spends the reserve, and a recompute that
+// moves it raises the account's version, which the drop script's guard then takes (compute_reserve.go).
 func computeAccountProjectionReadInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.version, a.settled_nano_usd, a.negative_floor_nano_usd, a.state,
+		SELECT a.version, a.settled_nano_usd - `+computeStorageReservedSql+`, a.negative_floor_nano_usd, a.state,
 			(SELECT coalesce(sum(remaining_nano_usd), 0)::bigint FROM compute_lot
 				WHERE network_id = $1 AND kind = $2 AND reversed_time IS NULL AND expire_time > $3)
 		FROM compute_account a WHERE a.network_id = $1
