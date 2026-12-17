@@ -180,24 +180,33 @@ func TestChargeMismatchOnCacheWritesDisputesThemByLifetime(t *testing.T) {
 		t.Fatal("writes moved to the longer lifetime raised nothing")
 	}
 	// a side whose longer-lived writes pass its writes is disputed within them, as the broker takes no other
+	pastId := sidecar.NewId()
 	past := sidecar.InferUsage{InputTokens: 10_000, CacheWriteTokens: 100, CacheWriteLongTokens: 400}
-	if !world.watch.CheckCharge(sidecar.NewId(), testDirectPathName, "engy", sidecar.Id{}, device, &past) {
+	if !world.watch.CheckCharge(pastId, testDirectPathName, "engy", sidecar.Id{}, device, &past) {
 		t.Fatal("a charge with fewer writes raised nothing")
 	}
 	world.watch.Wait()
-	filed := world.disputes.filed()
-	if len(filed) != 3 || !bytes.Equal(filed[0].GetRequestId(), written.Bytes()) || !bytes.Equal(filed[1].GetRequestId(), lived.Bytes()) {
+	// each dispute is filed on its own goroutine, so they reach the route in any order
+	filed := map[sidecar.Id]*protocol.InferDispute{}
+	for _, dispute := range world.disputes.filed() {
+		requestId, err := sidecar.IdFromBytes(dispute.GetRequestId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		filed[requestId] = dispute
+	}
+	if len(filed) != 3 || filed[written] == nil || filed[lived] == nil || filed[pastId] == nil {
 		t.Fatalf("disputes %v", filed)
 	}
-	if device, provider := filed[0].GetDeviceUsage(), filed[0].GetProviderUsage(); device.GetCacheWriteTokens() != 3_000 ||
+	if device, provider := filed[written].GetDeviceUsage(), filed[written].GetProviderUsage(); device.GetCacheWriteTokens() != 3_000 ||
 		device.GetCacheWriteLongTokens() != 1_000 || provider.GetCacheWriteTokens() != 3_200 || provider.GetCacheWriteLongTokens() != 1_000 ||
 		provider.GetInputTokens() != 10_000 || provider.GetCachedTokens() != 4_000 {
-		t.Errorf("the writes' dispute %v", filed[0])
+		t.Errorf("the writes' dispute %v", filed[written])
 	}
-	if provider := filed[1].GetProviderUsage(); provider.GetCacheWriteTokens() != 3_000 || provider.GetCacheWriteLongTokens() != 1_900 {
-		t.Errorf("the longer lifetime's dispute %v", filed[1])
+	if provider := filed[lived].GetProviderUsage(); provider.GetCacheWriteTokens() != 3_000 || provider.GetCacheWriteLongTokens() != 1_900 {
+		t.Errorf("the longer lifetime's dispute %v", filed[lived])
 	}
-	if provider := filed[2].GetProviderUsage(); provider.GetCacheWriteTokens() != 100 || provider.GetCacheWriteLongTokens() != 100 {
+	if provider := filed[pastId].GetProviderUsage(); provider.GetCacheWriteTokens() != 100 || provider.GetCacheWriteLongTokens() != 100 {
 		t.Errorf("longer-lived writes past the writes disputed as %v", provider)
 	}
 	mismatches := world.watch.Mismatches()
