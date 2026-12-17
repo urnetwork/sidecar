@@ -39,6 +39,7 @@ func testMcpSkillBody(t *testing.T, name string) string {
 	return testMcpSkillAfterFrontMatter(t, string(data))
 }
 
+// Extracts the expected body independently of the release renderer.
 func testMcpSkillAfterFrontMatter(t *testing.T, text string) string {
 	t.Helper()
 	parts := strings.SplitN(text, "---\n", 3)
@@ -68,6 +69,7 @@ func testMcpSkillRead(t *testing.T, env *testToolEnv, conn *testMcpConn, name st
 	return out.Text
 }
 
+// Checks the selected bodies and the core inventory with support enabled, disabled, and a reduced selection.
 func TestSkillReadMcp(t *testing.T) {
 	env := newTestMcpSkillEnv(t, &McpServerSettings{})
 	conn := env.conn("2025-06-18")
