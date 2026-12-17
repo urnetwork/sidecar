@@ -117,6 +117,9 @@ type HarnessCall struct {
 	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
 	attached   func() bool
 	workspace  *harnessWorkspace
+	// Gates apply to calls from a turn, after tool admission.
+	parseFiles   bool
+	parseCommand bool
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
 	// the O tier's gate outcome, set by the before-hook before Execute

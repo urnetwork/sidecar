@@ -40,6 +40,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 )
@@ -116,7 +117,9 @@ func (self *SafetyInput) clone() *SafetyInput {
 
 // What a decision reads of one run's inputs (see the file comment).
 type SafetyRunInputs struct {
-	RunId Id
+	targets     safetyTargetIndex
+	targetLimit int
+	RunId       Id
 	// Each input the run holds, in the order they entered, each with its score or why it has none.
 	Inputs []*SafetyInput
 	// How many still wait for their scores.
@@ -171,7 +174,8 @@ type SafetyInputs struct {
 
 // One run's memory.
 type safetyRunState struct {
-	inputs []*SafetyInput
+	targets safetyTargetIndex
+	inputs  []*SafetyInput
 	// the index the next input takes
 	nextIndex int
 	// the untrusted reads the hooks covered (Cover)
@@ -491,6 +495,8 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 		for _, input := range state.inputs {
 			snapshot.Inputs = append(snapshot.Inputs, input.clone())
 		}
+		snapshot.targets = safetyTargetIndex{hashes: maps.Clone(state.targets.hashes), full: state.targets.full}
+		snapshot.targetLimit = self.settings.RunTargetCount
 		snapshot.PendingCount = state.pendingCount
 		snapshot.Unknown = append(snapshot.Unknown, state.unknown...)
 		snapshot.PersonWords = append(snapshot.PersonWords, state.personWords...)
@@ -593,12 +599,27 @@ func (self *SafetyInputs) finish(queued *safetyQueuedInput, score *SafetyScore, 
 	if err != nil && self.log.V(2).Enabled() {
 		self.log.Infof("[safety]an input of %d bytes is unscored: %s", queued.input.ByteCount, err)
 	}
+	var targets safetyTargetIndex
+	targets.read(queued.text, self.settings.RunTargetCount)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	input := queued.input
 	if input.evicted || !input.pending {
 		return
 	}
+	held := &queued.state.targets
+	if held.hashes == nil {
+		held.hashes = targets.hashes
+	} else {
+		for hash := range targets.hashes {
+			if len(held.hashes) >= self.settings.RunTargetCount {
+				held.full = true
+				break
+			}
+			held.hashes[hash] = true
+		}
+	}
+	held.full = held.full || targets.full
 	input.pending = false
 	if err != nil {
 		if !errors.Is(err, ErrSafetyUnavailable) {

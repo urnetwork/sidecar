@@ -185,6 +185,8 @@ type InferManifestModel struct {
 	Tools bool `json:"tools"`
 	// The Harness bench's mode for this model (§7.4). Omitted until measured.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Bench measurements bound to the same model pin.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Whether it gives structured output, LiteRT-LM's LLGuidance mode (§6.5).
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in: text, and image where it reads images.
@@ -400,6 +402,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	}
 	fault := func(format string, a ...any) error {
 		return inferManifestFault("the model %s: %s", self.Model, fmt.Sprintf(format, a...))
+	}
+	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
+		return fault("invalid amplifier settings")
 	}
 	if self.HarnessMode != "" && !self.HarnessMode.valid() {
 		return fault("unknown harness mode")

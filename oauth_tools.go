@@ -349,6 +349,7 @@ func (self *serviceHarnessTool) Execute(ctx context.Context, callId string, args
 func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	run := call.Run()
 	env := &ServiceToolEnv{
+		readerTarget: run.readerService,
 		AgentId:      call.AgentId(),
 		RunId:        run.Id(),
 		Tainted:      run.Tainted,

@@ -42,6 +42,12 @@ type HarnessAgentSpec struct {
 	Name string
 	// A canonical name (§6.3), or an alias.
 	Model string
+	// Only the person can pair a mentor or choose a fallback. Neither is accepted on agent_launch.
+	Mentor                  string
+	MentorLabelAcknowledged bool
+	Fallback                string
+	// A person-supplied command, run only inside the enclave profile.
+	Test string
 	// local or enclave; empty reads the Harness's own, local on a device and enclave in an enclave's Harness.
 	Profile HarnessProfile
 	// A subset of the profile's tools; empty takes the profile's whole set within the tool budget.
@@ -127,6 +133,7 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	reader       *harnessReaderSchema
 	harness      *Harness
 	id           Id
 	statusCardId Id
@@ -176,6 +183,12 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
+	// Owned by the active prompt, including while it is parked.
+	amplifier harnessAmplifier
+	// Set by the first enclave prompt and retained for subsequent checks.
+	environmentRead bool
+	repositoryTest  string
+	mentor          harnessMentor
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.
@@ -255,6 +268,7 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	reader       *harnessReaderSchema
 	continuation *HarnessContinuation
 	parent       *harnessAgent
 	depth        int
@@ -272,7 +286,14 @@ func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalo
 	if err != nil {
 		return nil, err
 	}
-	return catalog.Resolve(model, "")
+	selection, err := catalog.Resolve(model, "")
+	if err != nil {
+		return nil, err
+	}
+	if effort := selection.Entry.Amplifiers.ReasoningEffort; effort != "" {
+		return catalog.Resolve(selection.Entry.Name(effort), "")
+	}
+	return selection, nil
 }
 
 // NewAgent, Continue and Launch.
@@ -308,7 +329,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	standingInstructions, err := self.standingInstructions(ctx)
+	snapshot, err := self.runInstructions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -317,10 +338,16 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	// the selected model's verified record picks the mode, and the mode the prompt and the tools (harness_mode_prompt.go)
+	standingInstructions := snapshot.Text
+	spec = self.mentorForStart(ctx, spec, resolution, snapshot.mentors)
 	mode := self.selectionMode(resolution)
 	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
+		return nil, err
+	}
+	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
+	if err := self.addMentor(ctx, spec, resolution, toolSet, harnessModeSkillText(mode, skillText)); err != nil {
 		return nil, err
 	}
 	// a launched child on its parent's model declares its parent's head where it can (harness_cache_affinity.go)
@@ -364,6 +391,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
+		reader:       start.reader,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,

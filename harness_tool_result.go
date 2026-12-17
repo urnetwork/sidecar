@@ -188,7 +188,7 @@ func (self *harnessAgent) resultCapOf(ctx context.Context, result *harnessCallRe
 	}
 	workingBudget := int64(0)
 	if resolution, err := self.harness.modelEntry(ctx, self.currentModel()); err == nil && resolution != nil && resolution.Entry != nil {
-		workingBudget, _ = harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+		workingBudget, _ = harnessWorkingBudget(self.harness.settings, resolution.Entry)
 	}
 	capByteCount := harnessResultCapByteCount(self.harness.settings, workingBudget)
 	return harnessResultCapOf(self.harness.settings, result.text, capByteCount, result.keep)
@@ -277,7 +277,7 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 	}
 	capByteCount := 0
 	if resolution, err := self.harness.modelEntry(ctx, agent.currentModel()); err == nil && resolution != nil && resolution.Entry != nil {
-		workingBudget, _ := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+		workingBudget, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
 		capByteCount = harnessResultCapByteCount(self.harness.settings, workingBudget)
 	} else {
 		capByteCount = harnessResultCapByteCount(self.harness.settings, 0)

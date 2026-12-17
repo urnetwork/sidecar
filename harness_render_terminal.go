@@ -230,7 +230,25 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		return
 	}
 	switch event.Type {
-	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd, HarnessEventAgentEnd:
+	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd:
+	case HarnessEventAgentEnd:
+		var status, detail string
+		if event.Decode("check", &status) {
+			event.Decode("checkDetail", &detail)
+			label := "Not checked"
+			switch status {
+			case "passed":
+				label = "Checked"
+			case "failed":
+				label = "Check failed"
+			}
+			if detail != "" {
+				label += ": " + HarnessSanitizeLine(detail)
+			}
+			self.noteWithLock(prefix, label)
+		}
+	case HarnessEventLoop:
+		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:
 		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.blocks = map[int]*harnessTerminalBlock{}

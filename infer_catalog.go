@@ -50,6 +50,55 @@ const (
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
 
+// A signed model's optional bench results (§31.8). The zero value always
+// takes the strength's defaults. A comparable value binds every option to the
+// verified pin without mutable maps or pointers shared by catalog copies.
+type InferAmplifiers struct {
+	EditFormat         string      `json:"edit_format,omitempty"`
+	WorkingBudget      int64       `json:"working_budget,omitempty"`
+	ReasoningEffort    InferEffort `json:"reasoning_effort,omitempty"`
+	Compaction         string      `json:"compaction,omitempty"`
+	MeterShare         bool        `json:"meter_share,omitempty"`
+	TimingHint         bool        `json:"timing_hint,omitempty"`
+	ParallelAttempts   int         `json:"parallel_attempts,omitempty"`
+	SuggestedMentor    string      `json:"suggested_mentor,omitempty"`
+	MentorGainPoints   int         `json:"mentor_gain_points,omitempty"`
+	MentorCostNanoUsd  uint64      `json:"mentor_cost_nano_usd,omitempty"`
+	ParseGate          string      `json:"parse_gate,omitempty"`
+	CommandSyntax      string      `json:"command_syntax,omitempty"`
+	RetryStart         string      `json:"retry_start,omitempty"`
+	NoProgressTurns    int         `json:"no_progress_turns,omitempty"`
+	TypicalCostNanoUsd uint64      `json:"typical_cost_nano_usd,omitempty"`
+	CostFactor         uint64      `json:"cost_factor,omitempty"`
+}
+
+// A measured setting cannot silently fall through to a different policy.
+func (self InferAmplifiers) valid(window int64, efforts []InferEffort) bool {
+	switch self.EditFormat {
+	case "", "edit", "apply_patch", "write":
+	default:
+		return false
+	}
+	switch self.Compaction {
+	case "", "both", "clear":
+	default:
+		return false
+	}
+	switch self.RetryStart {
+	case "", "fresh", "same":
+	default:
+		return false
+	}
+	for _, gate := range []string{self.ParseGate, self.CommandSyntax} {
+		if gate != "" && gate != "on" && gate != "off" {
+			return false
+		}
+	}
+	return self.NoProgressTurns >= 0 && self.WorkingBudget >= 0 && self.WorkingBudget <= window &&
+		(self.ReasoningEffort == "" || slices.Contains(efforts, self.ReasoningEffort)) &&
+		(self.ParallelAttempts == 0 || self.ParallelAttempts >= 2 && self.ParallelAttempts <= 4)
+}
+
 // How the Harness runs a model (§7.4), as measured by the Harness bench.
 type HarnessMode string
 
@@ -220,6 +269,7 @@ type inferCatalogPolicyModel struct {
 	label           ComputeLabel
 	providerModelId string
 	harnessMode     HarnessMode
+	amplifiers      InferAmplifiers
 }
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
@@ -247,6 +297,8 @@ type InferCatalogEntry struct {
 	ToolBudget int64 `json:"tool_budget,omitempty"`
 	// The effective Harness mode from the release manifest or verified compute policy. Empty for a search endpoint.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Bench measurements bound to the same model pin.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -288,7 +340,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	signed := self.policyModel
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
-		self.HarnessMode == signed.harnessMode
+		self.HarnessMode == signed.harnessMode && self.Amplifiers == signed.amplifiers
 }
 
 // Whether a remote entry's pin and mode must be resolved again under the current policy.
@@ -357,7 +409,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessMode != "" {
+		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessMode != "" || self.Amplifiers != (InferAmplifiers{}) {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -409,6 +461,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		}
 	default:
 		return "the entry " + name + " of an unknown kind"
+	}
+	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
+		return "the entry " + name + " with invalid amplifier settings"
 	}
 	if self.HarnessMode != "" && !self.HarnessMode.valid() {
 		return "the entry " + name + " with an unknown harness mode"
@@ -516,6 +571,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 		entry.HarnessMode = entry.HarnessMode.effective()
 		if entry.remote() && !entry.matchesPolicyModel() {
 			entry.HarnessMode = HarnessModeGuided
+			entry.Amplifiers = InferAmplifiers{}
 			entry.policyModel = nil
 		}
 		entry.ToolBudget = 0
@@ -613,6 +669,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 			MaxOutput:        model.MaxOutput,
 			Tools:            model.Tools,
 			HarnessMode:      model.HarnessMode,
+			Amplifiers:       model.Amplifiers,
 			StructuredOutput: model.StructuredOutput,
 			Modalities:       model.Modalities,
 			License:          model.License,

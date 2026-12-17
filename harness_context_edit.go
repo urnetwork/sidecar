@@ -371,6 +371,12 @@ func (self *harnessAgent) applyContextEdit(ctx context.Context) error {
 		return nil
 	}
 	path, byId := self.contextEditPath(nodes)
+	return self.commitContextEdit(ctx, journal, pending, path, byId, leaf, system)
+}
+
+// Automatic clearing and a model's context edit use the same branch validation,
+// retention rules, journal copies and final leaf check.
+func (self *harnessAgent) commitContextEdit(ctx context.Context, journal harnessContextEditJournal, pending *harnessContextEditPending, path []*harnessContextEditNode, byId map[string]*HarnessJournalNode, leaf, system string) error {
 	marks, err := self.run.Marks()
 	if err != nil {
 		marks = harnessMarkAll

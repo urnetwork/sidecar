@@ -17,12 +17,16 @@ const programManifestFormat = 1
 
 // The execution fields stored for a program agent and covered by its standing approval.
 type programAgentSpec struct {
-	Name         string         `json:"name"`
-	Model        string         `json:"model"`
-	Profile      HarnessProfile `json:"profile"`
-	Tools        []string       `json:"tools"`
-	Budget       *HarnessBudget `json:"budget"`
-	Instructions string         `json:"instructions"`
+	Mentor                  string         `json:"mentor,omitempty"`
+	Fallback                string         `json:"fallback,omitempty"`
+	Test                    string         `json:"test,omitempty"`
+	MentorLabelAcknowledged bool           `json:"mentorLabelAcknowledged,omitempty"`
+	Name                    string         `json:"name"`
+	Model                   string         `json:"model"`
+	Profile                 HarnessProfile `json:"profile"`
+	Tools                   []string       `json:"tools"`
+	Budget                  *HarnessBudget `json:"budget"`
+	Instructions            string         `json:"instructions"`
 }
 
 // The manifest's agent includes the graph role alongside its execution fields.
@@ -38,6 +42,7 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 	}
 	return programAgentSpec{
 		Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
+		Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test, MentorLabelAcknowledged: spec.MentorLabelAcknowledged,
 		Budget: spec.Budget, Instructions: spec.Instructions,
 	}, nil
 }

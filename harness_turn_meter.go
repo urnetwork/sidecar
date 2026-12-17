@@ -26,16 +26,25 @@ const (
 // usage event carry the same snapshot. ContextTokens is nil when the model
 // returned no usage. A nil BudgetLeft means no applicable balance was observed.
 type HarnessTurnMeter struct {
-	Turn            uint64              `json:"turn"`
-	ContextTokens   *uint64             `json:"contextTokens,omitempty"`
-	ContextWindow   uint64              `json:"contextWindow"`
-	RunInputTokens  uint64              `json:"runInputTokens"`
-	RunCachedTokens uint64              `json:"runCachedTokens"`
-	RunOutputTokens uint64              `json:"runOutputTokens"`
-	RunNanoUsd      uint64              `json:"runNanoUsd"`
-	Billing         string              `json:"billing"`
-	BudgetLeft      *HarnessMeterBudget `json:"budgetLeft,omitempty"`
-	ElapsedMs       int64               `json:"elapsedMs"`
+	// Measured policy on this turn. Stored so later model changes leave the rendered history intact.
+	WorkingShare     bool                `json:"workingShare,omitempty"`
+	TimingHint       bool                `json:"timingHint,omitempty"`
+	Stalled          int                 `json:"stalled,omitempty"`
+	StallLimit       int                 `json:"stallLimit,omitempty"`
+	CostLimitNanoUsd uint64              `json:"costLimitNanoUsd,omitempty"`
+	Attempt          int                 `json:"attempt,omitempty"`
+	MentorConsults   int                 `json:"mentorConsults,omitempty"`
+	MentorNanoUsd    uint64              `json:"mentorNanoUsd,omitempty"`
+	Turn             uint64              `json:"turn"`
+	ContextTokens    *uint64             `json:"contextTokens,omitempty"`
+	ContextWindow    uint64              `json:"contextWindow"`
+	RunInputTokens   uint64              `json:"runInputTokens"`
+	RunCachedTokens  uint64              `json:"runCachedTokens"`
+	RunOutputTokens  uint64              `json:"runOutputTokens"`
+	RunNanoUsd       uint64              `json:"runNanoUsd"`
+	Billing          string              `json:"billing"`
+	BudgetLeft       *HarnessMeterBudget `json:"budgetLeft,omitempty"`
+	ElapsedMs        int64               `json:"elapsedMs"`
 }
 
 // The applicable budget with the smallest known balance in nano-USD.
@@ -136,6 +145,24 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	cached := harnessMeterTokens(self.RunCachedTokens, inputUnit)
 	if share {
 		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
+	}
+	if self.WorkingShare && self.ContextTokens != nil && self.ContextWindow > 0 {
+		elapsed += fmt.Sprintf(" | working budget %d%%", InferCacheHitPercent(*self.ContextTokens, self.ContextWindow))
+	}
+	if self.TimingHint {
+		elapsed += " | edit your context near 85% of your working budget"
+	}
+	if self.StallLimit > 0 {
+		elapsed += fmt.Sprintf(" | no progress %d of %d turns", self.Stalled, self.StallLimit)
+	}
+	if self.CostLimitNanoUsd > 0 {
+		elapsed += " | cost stop " + harnessMeterMoney(self.CostLimitNanoUsd)
+	}
+	if self.Attempt > 1 {
+		elapsed += fmt.Sprintf(" | attempt %d", self.Attempt)
+	}
+	if self.MentorConsults > 0 {
+		elapsed += fmt.Sprintf("\nmentor %d consults, %s", self.MentorConsults, harnessMeterMoney(self.MentorNanoUsd))
 	}
 	return fmt.Sprintf(harnessMeterLinePrefix+"%d | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
 		self.Turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
@@ -359,7 +386,7 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 	})
 	for _, node := range nodes {
 		entry := node.Entry
-		if entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind {
+		if entry.Type() == HarnessPiEntryUsage && (entry.object.str("kind") == harnessCompactionUsageKind || entry.object.str("kind") == "mentor") {
 			usage := &InferUsage{}
 			if entry.object.decode(harnessResponseUsageMember, usage) {
 				meter.add(usage)
@@ -414,11 +441,27 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	at := self.harness.clock.Now()
 	self.stateLock.Lock()
 	meter := self.meter
+	mentor := self.mentor
 	self.stateLock.Unlock()
 	settled := &HarnessTurnMeter{
 		Turn: meter.turns, ContextWindow: response.ContextWindow, Billing: response.Billing,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
 		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
+	}
+	policy := self.amplifier.policy
+	settled.WorkingShare = policy.MeterShare
+	settled.TimingHint = policy.TimingHint && self.leanMode()
+	if self.amplifier.stalled > 0 {
+		settled.Stalled = self.amplifier.stalled
+		settled.StallLimit = self.noProgressLimit()
+	}
+	if policy.CostFactor > 0 && policy.TypicalCostNanoUsd <= ^uint64(0)/policy.CostFactor && !self.leanMode() {
+		settled.CostLimitNanoUsd = policy.TypicalCostNanoUsd * policy.CostFactor
+	}
+	settled.MentorConsults = mentor.consults
+	settled.MentorNanoUsd = mentor.chargeNanoUsd
+	if self.amplifier.attempts > 1 {
+		settled.Attempt = self.amplifier.attempts
 	}
 	if response.Call != nil {
 		contextTokens := response.Call.InputTokens

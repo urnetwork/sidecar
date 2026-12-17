@@ -38,6 +38,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -100,6 +101,8 @@ var (
 
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	// A closed answer schema from the parent. Empty requests ordinary text.
+	AnswerSchema json.RawMessage
 	// Registered at start (§20.5).
 	Name string
 	// A canonical name, or an alias, from models_list.
@@ -327,6 +330,10 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
 	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.settings.ReaderValueCount)
+	if err != nil {
+		return nil, err
+	}
 	parent, ok := self.agentOf(parentId)
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
@@ -369,7 +376,7 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})

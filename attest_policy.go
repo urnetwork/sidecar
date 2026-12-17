@@ -271,6 +271,8 @@ type ComputePolicyModel struct {
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Bench measurements bound to the same model pin.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -367,6 +369,8 @@ type ComputePolicyDirectModel struct {
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Bench measurements bound to the same model pin.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).

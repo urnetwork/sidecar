@@ -57,9 +57,11 @@ var harnessContextEditResultNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // Arguments carry no protection metadata. Only the native execution evidence
 // can attest that a result does not record an approval.
 type harnessContextEditArgs struct {
-	Op      string   `json:"op"`
-	Ids     []string `json:"ids"`
-	Summary string   `json:"summary"`
+	// Only the native compaction trigger sets this. The argument decoder rejects extra keys.
+	clearing bool
+	Op       string   `json:"op"`
+	Ids      []string `json:"ids"`
+	Summary  string   `json:"summary"`
 }
 
 // Strict arguments, including duplicate and unknown field refusal.
@@ -202,6 +204,9 @@ func harnessContextEditResults(path []*harnessContextEditNode, args *harnessCont
 		}
 		text := message.Text()
 		replacement := fmt.Sprintf("[%s result, %d bytes dropped]", message.ToolName(), len(text))
+		if args.clearing {
+			replacement = fmt.Sprintf("[%s result, %d bytes. Use result_read with id %q]", message.ToolName(), len(text), original.entry.Id())
+		}
 		if args.Op == "shorten" {
 			lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 			if len(lines) < 3 {
@@ -323,7 +328,7 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		return nil, errHarnessContextEditRefused
 	}
 	current, finished := harnessContextFinishedTurn(path, currentIndex, len(path))
-	if !finished || current.last != len(path)-1 || !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
+	if !finished || current.last != len(path)-1 || !args.clearing && !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
 		func(call *HarnessPiToolCall) bool { return call.Name == harnessContextProjectionEditorName }) {
 		return nil, errHarnessContextEditRefused
 	}
