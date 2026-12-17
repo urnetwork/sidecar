@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
-	"net/http"
 )
 
 func init() {
@@ -36,6 +38,16 @@ func ComputePaygoBodyOf(settings *model.ComputeLedgerSettings, row *model.Comput
 		BillAtNanoUsd: row.BillAtNanoUsd, CapNanoUsd: row.CapNanoUsd, PeriodBlocksNanoUsd: row.PeriodBlocksNanoUsd, FirstPaid: row.FirstPaid}
 }
 
+// The web form receives only the applicable limits and payer rights.
+// The POST still requires a fresh role check and a signed-in web session.
+type computePaygoWebBody struct {
+	*ComputePaygoBody
+	MayManage             bool  `json:"may_manage"`
+	SalesOpen             bool  `json:"sales_open"`
+	FirstBillAtMaxNanoUsd int64 `json:"first_bill_at_max_nano_usd"`
+	ThresholdMaxNanoUsd   int64 `json:"threshold_max_nano_usd"`
+}
+
 // Read the effective period even if no block has been added this month.
 func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
 	settings := model.DefaultComputeLedgerSettings()
@@ -43,25 +55,76 @@ func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeA
 	if err != nil {
 		return nil, err
 	}
-	return ComputePaygoBodyOf(settings, row), nil
+	answer := ComputePaygoBodyOf(settings, row)
+	if caller.Credential == ComputeApiCredentialNetwork {
+		return &computePaygoWebBody{
+			ComputePaygoBody:      answer,
+			MayManage:             computeApiMayRefund(caller) == nil,
+			SalesOpen:             controller.ComputeRegisteredPaygoStripe() != nil && controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+			FirstBillAtMaxNanoUsd: settings.PaygoFirstBillAtMaxNanoUsd,
+			ThresholdMaxNanoUsd:   settings.BalanceCapNanoUsd,
+		}, nil
+	}
+	return answer, nil
+}
+
+// Require an explicit switch and reject ambiguous duplicate fields. An
+// omitted limit keeps the current value. An explicit limit must be positive.
+func computePaygoArgs(body []byte) (*controller.ComputePaygoChange, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	change := &controller.ComputePaygoChange{}
+	seen := map[string]bool{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || seen[key] {
+			return nil, false
+		}
+		seen[key] = true
+		var amount *int64
+		switch key {
+		case "on":
+			value, err := decoder.Token()
+			change.On, ok = value.(bool)
+			if err != nil || !ok {
+				return nil, false
+			}
+			continue
+		case "threshold_nano_usd":
+			amount = &change.ThresholdNanoUsd
+		case "bill_at_nano_usd":
+			amount = &change.BillAtNanoUsd
+		case "cap_nano_usd":
+			amount = &change.CapNanoUsd
+		default:
+			return nil, false
+		}
+		if err := decoder.Decode(amount); err != nil || *amount <= 0 {
+			return nil, false
+		}
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || !seen["on"] || !change.On && len(seen) != 1 {
+		return nil, false
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false
+	}
+	return change, true
 }
 
 // On opens a setup session. Off takes effect immediately.
 func computePaygoSetupHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
-	body := struct {
-		On               *bool `json:"on"`
-		ThresholdNanoUsd int64 `json:"threshold_nano_usd"`
-		BillAtNanoUsd    int64 `json:"bill_at_nano_usd"`
-		CapNanoUsd       int64 `json:"cap_nano_usd"`
-	}{}
-	decoder := json.NewDecoder(bytes.NewReader(request.Body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil || decoder.More() || body.On == nil || caller.MemberId == nil {
+	change, ok := computePaygoArgs(request.Body)
+	if !ok || caller.MemberId == nil {
 		return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
 	}
+	change.NetworkId = caller.NetworkId
+	change.MemberId = *caller.MemberId
 	settings := model.DefaultComputeLedgerSettings()
-	url, err := controller.ComputePaygoSet(env, ctx, settings, &controller.ComputePaygoChange{NetworkId: caller.NetworkId, MemberId: *caller.MemberId,
-		On: *body.On, ThresholdNanoUsd: body.ThresholdNanoUsd, BillAtNanoUsd: body.BillAtNanoUsd, CapNanoUsd: body.CapNanoUsd}, controller.ComputeRegisteredPaygoStripe())
+	url, err := controller.ComputePaygoSet(env, ctx, settings, change, controller.ComputeRegisteredPaygoStripe())
 	switch {
 	case errors.Is(err, controller.ErrComputePaygoArgs):
 		return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
