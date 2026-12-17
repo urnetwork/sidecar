@@ -14,7 +14,7 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-43, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-44, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
 // its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
@@ -23,7 +23,8 @@
 // from its entry 14), IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
 // entry 15), IC-40 with direct-call overruns (CO-103, CO-104; §44, folded in from its entry 16), IC-41 with Linux
 // updates (CO-105; §45, folded in from its entry 17), IC-42 with Google AI plans (CO-108, CO-109; §46, folded in from
-// its entry 18), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in from its entry 20), while D-CTRUST-1 and
+// its entry 18), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in from its entry 20), and IC-44 with
+// improvement loops (CO-114, CO-117; §31.14.1, folded in from entry 22), while D-CTRUST-1 and
 // the plan still say IC-23: the matrix follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's rows name
 // tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12, SKILL-M11-09 and CACL-M11-06), its tests to come with
 // them. Where §2.4's text names support (IC-2, IC-12, IC-24), SUP is among the areas, its rows owned by the
@@ -161,11 +162,11 @@ const (
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
 // IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
 // IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, §46's GPLAN, which IC-42 names,
-// §47's FL, which IC-43 names, and §4.3.1's TEE, which IC-1 names.
+// §47's FL, which IC-43 names, and §4.3.1's TEE, which IC-1 names, and §31.14.1's HIMP, which IC-44 names.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE", "HIMP",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
@@ -178,7 +179,7 @@ var computeInvariantAreaCodes = []string{
 // DESIGN's M6; and §46's Google AI plans and §47's frontier labs are track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN", "FL"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN", "FL", "HIMP"},
 	"E":             {"IMP"},
 	"C":             {"OVR", "TEE"},
 	"updates":       {"UPD"},
@@ -1848,6 +1849,27 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "FL",
 				point:     "under tee_only or a floor above none, an agent's message to support is kind 27, rule floor, which only the person decides, its card saying first that support's triage gives it to Anthropic's model",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-44",
+		summary: "no improvement loop edits its guards or its judges, and a shared change reaches people only in a signed policy or release after held-out checks",
+		areas:   []string{"HIMP"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "HIMP",
+				point:     "before running a candidate, the pipeline checks the pinned set against its release hashes and refuses any change, including edits to the checkers or budget",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "HIMP",
+				point:     "the Harness changes rules and skills only through the person's acceptance, and refinement remains within one run of a program whose owner enabled it",
 				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
