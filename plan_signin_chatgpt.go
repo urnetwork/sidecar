@@ -19,8 +19,8 @@
 //	exchange   the code, the verifier and the redirect at the token endpoint, from the device, by the plan's exit; the ID
 //	           token's iss, aud, nonce and sub checked (oauth_idtoken.go), then the login kept (plan_signin.go)
 //
-// Safe for concurrent use: the flow's own state is under stateLock, never held across I/O; keepLock makes one keep or
-// confirmation at a time, held across its I/O.
+// Safe for concurrent use. The flow's state and any held answer are
+// guarded separately. No state lock spans a network call.
 
 package sidecar
 
@@ -66,8 +66,6 @@ type PlanSigninBrowser struct {
 	stateLock sync.Mutex
 	done      bool
 	closed    bool
-	// one keep or confirmation at a time, held across its I/O; taken before stateLock where both are
-	keepLock sync.Mutex
 }
 
 // Begins the person's ChatGPT sign-in, refusing before any network what plan_signin.go's rows refuse, then registering
@@ -88,8 +86,8 @@ func (self *PlanSignin) beginBrowser(ctx context.Context, args *PlanSigninArgs, 
 		return nil, err
 	}
 	definition := start.definition
-	if start.discovery.AuthorizationEndpoint == "" || start.discovery.RegistrationEndpoint == "" {
-		return nil, fmt.Errorf("%w: no authorization or registration endpoint", ErrPlanDiscovery)
+	if start.discovery.AuthorizationEndpoint == "" || start.discovery.RegistrationEndpoint == "" || start.discovery.RevocationEndpoint == "" {
+		return nil, fmt.Errorf("%w: missing authorization, registration or revocation endpoint", ErrPlanDiscovery)
 	}
 	if !slices.Contains(definition.SignIn.Scopes, planOpenIdScope) {
 		return nil, fmt.Errorf("%w: the plans line asks for no ID token, so the sign-in could name no account", ErrConnectionInvalid)
@@ -217,6 +215,9 @@ func (self *PlanSigninBrowser) Close() {
 			return true
 		}
 		self.closed, self.done = true, true
+		if self.request != nil {
+			self.request.clear()
+		}
 		return false
 	}()
 	if closed {
@@ -226,11 +227,6 @@ func (self *PlanSigninBrowser) Close() {
 	if self.loopback != nil {
 		self.loopback.Close()
 	}
-	if self.request != nil {
-		self.request.clear()
-	}
-	self.keepLock.Lock()
-	defer self.keepLock.Unlock()
 	self.core.drop()
 }
 
@@ -297,7 +293,21 @@ func (self *PlanSigninBrowser) Complete(ctx context.Context, redirectUrl string)
 	form.Set("code", code)
 	form.Set("redirect_uri", self.redirect.String())
 	form.Set("client_id", self.clientId)
-	form.Set("code_verifier", string(self.request.verifier))
+	if err := self.core.check(ctx); err != nil {
+		return nil, err
+	}
+	verifier := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return ""
+		}
+		return string(self.request.verifier)
+	}()
+	if verifier == "" {
+		return nil, ErrPlanSigninSpent
+	}
+	form.Set("code_verifier", verifier)
 	answer, err := connectTokenPost(ctx, start.doer, start.discovery.TokenEndpoint, form, start.definition.SignIn.Scopes, signin.oauth(), signin.clock)
 	if err != nil {
 		return nil, planSigninTokenError(start.definition, err)
@@ -307,11 +317,7 @@ func (self *PlanSigninBrowser) Complete(ctx context.Context, redirectUrl string)
 		answer.clear()
 		return nil, err
 	}
-	result, kept, err := func() (*PlanSigninResult, bool, error) {
-		self.keepLock.Lock()
-		defer self.keepLock.Unlock()
-		return self.core.keep(ctx, &planSigninAnswer{answer: answer, identity: identity, clientId: self.clientId, hostId: self.hostId})
-	}()
+	result, kept, err := self.core.keep(ctx, &planSigninAnswer{answer: answer, identity: identity, clientId: self.clientId, hostId: self.hostId})
 	if kept {
 		held = true
 		return nil, err
@@ -323,19 +329,7 @@ func (self *PlanSigninBrowser) Complete(ctx context.Context, redirectUrl string)
 // The person confirmed replacing the standing login of another account that Complete named: see plan_signin.go. The
 // flow ends unless the standing login could not be ended.
 func (self *PlanSigninBrowser) ConfirmReplace(ctx context.Context, origin SidecarActOrigin) (*PlanSigninResult, error) {
-	result, err := func() (*PlanSigninResult, error) {
-		self.keepLock.Lock()
-		defer self.keepLock.Unlock()
-		closed := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return self.closed
-		}()
-		if closed {
-			return nil, ErrPlanSigninSpent
-		}
-		return self.core.confirmReplace(ctx, origin)
-	}()
+	result, err := self.core.confirmReplace(ctx, origin)
 	if err == nil {
 		self.Close()
 	}
@@ -349,7 +343,7 @@ func (self *PlanSigninBrowser) checkRedirect(redirectUrl string) (string, error)
 		return "", fmt.Errorf("%w: a redirect that is no URL", ErrPlanSigninRedirect)
 	}
 	if !strings.EqualFold(received.Scheme, self.redirect.Scheme) || !strings.EqualFold(received.Host, self.redirect.Host) ||
-		received.Path != self.redirect.Path || received.Opaque != "" || received.User != nil {
+		received.EscapedPath() != self.redirect.EscapedPath() || received.OmitHost != self.redirect.OmitHost || received.Opaque != "" || received.User != nil || received.Fragment != "" {
 		return "", fmt.Errorf("%w: a redirect that does not name this sign-in", ErrPlanSigninRedirect)
 	}
 	query, err := url.ParseQuery(received.RawQuery)

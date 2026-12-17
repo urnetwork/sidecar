@@ -416,8 +416,12 @@ func (self *FakePlanIssuer) serveRegistration(w http.ResponseWriter, request *ht
 	fakeOauthWriteJson(w, status, map[string]string{"client_id": registration.ClientId})
 }
 
-// Only fixture hosts and loopback IP redirects can enter a browser registration.
+// The synthetic app's private-use URI, fixture hosts or loopback IP
+// redirects alone can enter a browser registration.
 func fakePlanRedirect(raw string) bool {
+	if raw == "com.example.plan:/cb/chatgpt" {
+		return true
+	}
 	redirect, err := url.Parse(raw)
 	if err != nil || redirect.User != nil || redirect.Fragment != "" || redirect.Hostname() == "" {
 		return false

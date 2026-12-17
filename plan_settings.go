@@ -27,6 +27,8 @@ type PlanSettings struct {
 	// is then refused before anything is read or sent, and the logins a device holds stay as they are. Tests on
 	// computetest's fakes turn it on.
 	SignInOn bool
+	// Tries to save a login, allowing one new read after a concurrent sign-in.
+	SignInSaveAttempts int
 	// The longest a device-code sign-in waits for the company's answer once it shows the code: §30.5's 15 minutes, or
 	// the code's own life where the company's is shorter (plan_signin_grok.go).
 	DeviceCodeWaitMax time.Duration
@@ -67,6 +69,7 @@ func DefaultPlanSettings() *PlanSettings {
 		DefinitionMaxStringByteCount: 1024,
 		HostMaxByteCount:             253,
 		SignInOn:                     false,
+		SignInSaveAttempts:           2,
 		DeviceCodeWaitMax:            15 * time.Minute,
 		DeviceCodeIntervalDefault:    5 * time.Second,
 		DeviceCodeSlowDownStep:       5 * time.Second,

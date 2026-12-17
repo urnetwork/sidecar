@@ -21,8 +21,8 @@
 //	           (plan_signin.go); a 403, or the plans line's not_allowed code, is plan_not_allowed: the tier is not let in,
 //	           and signing in again does not help
 //
-// Safe for concurrent use: the flow's own state is under stateLock, never held across I/O; keepLock makes one keep or
-// confirmation at a time, held across its I/O.
+// Safe for concurrent use. The flow's state and any held answer are
+// guarded separately. No state lock spans a network call.
 
 package sidecar
 
@@ -63,8 +63,6 @@ type PlanSigninDeviceCode struct {
 	stateLock sync.Mutex
 	done      bool
 	closed    bool
-	// one keep or confirmation at a time, held across its I/O; taken before stateLock where both are
-	keepLock sync.Mutex
 }
 
 // The device authorization endpoint's answer (RFC 8628 section 3.2).
@@ -128,12 +126,12 @@ func (self *PlanSignin) beginDeviceCode(ctx context.Context, args *PlanSigninArg
 		return nil, fmt.Errorf("%w: a verification address off the plan's signed hosts", ErrPlanDiscovery)
 	}
 	testHookSecret(connectCodeSecretKind, []byte(authorization.DeviceCode))
-	interval := time.Duration(authorization.Interval) * time.Second
+	interval := time.Duration(min(authorization.Interval, int64(self.settings.DeviceCodeWaitMax/time.Second))) * time.Second
 	if authorization.Interval <= 0 {
 		interval = self.settings.DeviceCodeIntervalDefault
 	}
 	now := self.clock.Now()
-	life := min(time.Duration(authorization.ExpiresIn)*time.Second, self.settings.DeviceCodeWaitMax)
+	life := time.Duration(min(authorization.ExpiresIn, int64(self.settings.DeviceCodeWaitMax/time.Second))) * time.Second
 	return &PlanSigninDeviceCode{
 		core:       planSigninCore{signin: self, start: start},
 		deviceCode: authorization.DeviceCode,
@@ -182,8 +180,6 @@ func (self *PlanSigninDeviceCode) Close() {
 		return
 	}
 	close(self.ended)
-	self.keepLock.Lock()
-	defer self.keepLock.Unlock()
 	self.core.drop()
 }
 
@@ -228,6 +224,9 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 			return nil, ErrPlanSigninLapsed
 		}
 		form := url.Values{}
+		if err := self.core.check(ctx); err != nil {
+			return nil, err
+		}
 		form.Set("grant_type", planDeviceCodeGrant)
 		form.Set("device_code", self.deviceCode)
 		form.Set("client_id", definition.SignIn.ClientId)
@@ -249,16 +248,16 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 		if err != nil {
 			return nil, planSigninTokenError(definition, err)
 		}
+		if !signin.clock.Now().Before(self.deadline) {
+			answer.clear()
+			return nil, ErrPlanSigninLapsed
+		}
 		identity, err := self.core.identity(answer, definition.SignIn.ClientId, "")
 		if err != nil {
 			answer.clear()
 			return nil, err
 		}
-		result, kept, err := func() (*PlanSigninResult, bool, error) {
-			self.keepLock.Lock()
-			defer self.keepLock.Unlock()
-			return self.core.keep(ctx, &planSigninAnswer{answer: answer, identity: identity, clientId: definition.SignIn.ClientId, hostId: self.hostId})
-		}()
+		result, kept, err := self.core.keep(ctx, &planSigninAnswer{answer: answer, identity: identity, clientId: definition.SignIn.ClientId, hostId: self.hostId})
 		if kept {
 			held = true
 			return nil, err
@@ -271,19 +270,7 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 // The person confirmed replacing the standing login of another account that Wait named: see plan_signin.go. The flow
 // ends unless the standing login could not be ended.
 func (self *PlanSigninDeviceCode) ConfirmReplace(ctx context.Context, origin SidecarActOrigin) (*PlanSigninResult, error) {
-	result, err := func() (*PlanSigninResult, error) {
-		self.keepLock.Lock()
-		defer self.keepLock.Unlock()
-		closed := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return self.closed
-		}()
-		if closed {
-			return nil, ErrPlanSigninSpent
-		}
-		return self.core.confirmReplace(ctx, origin)
-	}()
+	result, err := self.core.confirmReplace(ctx, origin)
 	if err == nil {
 		self.Close()
 	}

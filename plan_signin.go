@@ -203,6 +203,7 @@ type planSigninStart struct {
 	definition    *PlanDefinition
 	policyVersion uint64
 	egress        ModelEgress
+	exit          func() *ServiceExit
 	doer          connectHttpDoer
 	discovery     *planDiscovery
 	// a Replace's; nil for a sign-in of the person's own
@@ -266,7 +267,15 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if err != nil {
 		return nil, err
 	}
-	return &planSigninStart{me: me, definition: definition, policyVersion: policyVersion, egress: egress, doer: doer,
+	// Save the exit used for the exchanges, including the last request of
+	// a device flow. Device and named routes have no automatic provider.
+	exit := func() *ServiceExit {
+		if held, ok := client.Transport.(interface{ PlanExit() *ServiceExit }); ok {
+			return held.PlanExit()
+		}
+		return nil
+	}
+	return &planSigninStart{me: me, definition: definition, policyVersion: policyVersion, egress: egress, doer: doer, exit: exit,
 		discovery: discovery, replace: replace}, nil
 }
 
@@ -450,13 +459,17 @@ type planSigninAnswer struct {
 	hostId   string
 }
 
-// What both sign-ins do once the company answered: see the file header's kept, accounts and replace rows. Not safe for
-// concurrent use; its flow's stateLock guards it.
+// What both sign-ins do once the company answered. A second account's pending
+// tokens have one owner at a time. Confirmation claims them before any I/O.
 type planSigninCore struct {
-	signin *PlanSignin
-	start  *planSigninStart
+	signin      *PlanSignin
+	start       *planSigninStart
+	pendingLock sync.Mutex
+	closed      bool
 	// a second account's sign-in, waiting for the person's confirmation; nil for none
 	pending *planSigninAnswer
+	// The login the person was shown. A later confirmation cannot end a different one.
+	standingRepoId Id
 }
 
 // The ID token's account, its checks held (oauth_idtoken.go): iss the discovered issuer, aud the client, the nonce the
@@ -509,9 +522,43 @@ func (self *planSigninCore) expiresAt(answer *connectTokenAnswer) (time.Time, er
 	return self.signin.clock.Now().Add(life), nil
 }
 
+// Rechecks the acting device, policy and disclosure after waiting for a person or a company.
+// Changing policy invalidates the flow, including the addresses the old policy allowed.
+func (self *planSigninCore) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	signin := self.signin
+	if !signin.settings.SignInOn {
+		return ErrPlanSigninDark
+	}
+	if capable, err := signin.approvalCapable(); err != nil || !capable {
+		return ErrPlanSigninRefused
+	}
+	me, _, err := signin.store.member(true)
+	if err != nil || me.SidecarId != self.start.me.SidecarId {
+		return ErrPlanSigninRefused
+	}
+	planId := self.start.definition.Id
+	if _, version, err := signin.store.Definition(planId); err != nil || version != self.start.policyVersion {
+		return ErrPlanOff
+	}
+	disclosures, err := signin.disclosures()
+	if err != nil {
+		return err
+	}
+	return disclosures.RequireConnect(ctx, planId, "")
+}
+
 // Keeps what the company answered (see the file header): the result, or a *PlanSecondAccountError with the answer held.
 // The caller clears the answer unless it was held.
 func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*PlanSigninResult, bool, error) {
+	if self.ended() {
+		return nil, false, ErrPlanSigninSpent
+	}
+	if err := self.check(ctx); err != nil {
+		return nil, false, err
+	}
 	if len(got.answer.refreshToken) == 0 {
 		// both companies rotate the renewal token: a login with none could not be renewed even once
 		return nil, false, fmt.Errorf("%w: the company answered no renewal token", ErrConnectionInvalid)
@@ -528,7 +575,7 @@ func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*P
 		}
 		return &PlanSigninResult{Entry: entry, How: PlanSigninAgain}, false, nil
 	}
-	for range 2 {
+	for range self.signin.settings.SignInSaveAttempts {
 		standing, err := store.Get(ctx, definition.Id)
 		switch {
 		case errors.Is(err, ErrPlanNotConnected):
@@ -558,7 +605,9 @@ func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*P
 		if connection.Account != nil {
 			account = connection.Account.Name
 		}
-		self.pending = got
+		if !self.hold(got, standing.RepoId) {
+			return nil, false, ErrPlanSigninSpent
+		}
 		return nil, true, &PlanSecondAccountError{PlanId: definition.Id, Standing: account, New: got.identity.account.Name}
 	}
 	return nil, false, ErrPlanLoginStands
@@ -570,7 +619,7 @@ func (self *planSigninCore) save(ctx context.Context, got *planSigninAnswer) (*C
 	if err != nil {
 		return nil, err
 	}
-	return self.signin.store.Save(ctx, &PlanSaveArgs{
+	entry, err := self.signin.store.Save(ctx, &PlanSaveArgs{
 		Confirmed:       true,
 		PlanId:          self.start.definition.Id,
 		Iss:             got.identity.iss,
@@ -584,7 +633,10 @@ func (self *planSigninCore) save(ctx context.Context, got *planSigninAnswer) (*C
 		AccessExpiresAt: expiresAt,
 		HostId:          got.hostId,
 		Egress:          self.start.egress,
+		Exit:            self.start.exit(),
 	})
+	self.report(err)
+	return entry, err
 }
 
 // Writes got as the next generation of repoId's login of the same account.
@@ -593,7 +645,7 @@ func (self *planSigninCore) write(ctx context.Context, repoId Id, got *planSigni
 	if err != nil {
 		return nil, err
 	}
-	return self.signin.store.writeSignIn(ctx, &planSignInWrite{
+	entry, err := self.signin.store.writeSignIn(ctx, &planSignInWrite{
 		RepoId:          repoId,
 		PolicyVersion:   self.start.policyVersion,
 		Iss:             got.identity.iss,
@@ -607,48 +659,112 @@ func (self *planSigninCore) write(ctx context.Context, repoId Id, got *planSigni
 		AccessExpiresAt: expiresAt,
 		HostId:          got.hostId,
 	})
+	self.report(err)
+	return entry, err
 }
 
-// The person confirmed replacing the standing login of another account (§30.5): it is ended at the company and its
-// repo deleted, by this device's copy (plan_end.go), then the held sign-in is kept as a new login. A login that could
-// not be ended keeps everything as it stood, the held sign-in still held, for the person to try again or close.
-func (self *planSigninCore) confirmReplace(ctx context.Context, origin SidecarActOrigin) (*PlanSigninResult, error) {
-	if self.pending == nil {
-		return nil, ErrPlanSigninSpent
+// Reports only the result of saving a sign-in, never a credential or an account.
+func (self *planSigninCore) report(err error) {
+	field := SupportLogFieldPlan(planSupportLogPlan(self.start.definition.Id))
+	if err != nil {
+		self.signin.store.supportLog.Event(SupportLogCodePlansSignInRefused, field)
+		return
 	}
+	self.signin.store.supportLog.Event(SupportLogCodePlansSignedIn, field)
+}
+
+// Transfer an answer to the flow only if still open. A failed transfer
+// leaves the caller responsible for clearing the tokens.
+func (self *planSigninCore) hold(got *planSigninAnswer, repoId Id) bool {
+	self.pendingLock.Lock()
+	defer self.pendingLock.Unlock()
+	if self.closed || self.pending != nil {
+		return false
+	}
+	self.pending, self.standingRepoId = got, repoId
+	return true
+}
+
+// Take sole ownership of a second account's answer. Closing is final.
+func (self *planSigninCore) take(closeFlow bool) (*planSigninAnswer, Id) {
+	self.pendingLock.Lock()
+	defer self.pendingLock.Unlock()
+	if closeFlow {
+		self.closed = true
+	}
+	got := self.pending
+	self.pending = nil
+	return got, self.standingRepoId
+}
+
+// Whether Close ran during an exchange or a pending replacement.
+func (self *planSigninCore) ended() bool {
+	self.pendingLock.Lock()
+	defer self.pendingLock.Unlock()
+	return self.closed
+}
+
+// Replace only the login the person was shown. On an early refusal the
+// person can try again while the flow remains open. No lock spans revocation.
+func (self *planSigninCore) confirmReplace(ctx context.Context, origin SidecarActOrigin) (*PlanSigninResult, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrPlanSigninRefused
 	}
-	store := self.signin.store
-	standing, err := store.Get(ctx, self.start.definition.Id)
-	if errors.Is(err, ErrPlanNotConnected) {
-		standing = nil
-	} else if err != nil {
+	got, repoId := self.take(false)
+	if got == nil {
+		return nil, ErrPlanSigninSpent
+	}
+	retry := true
+	defer func() {
+		if !retry || !self.hold(got, repoId) {
+			got.answer.clear()
+		}
+	}()
+	if err := self.check(ctx); err != nil {
 		return nil, err
 	}
-	var ended *PlanEnded
-	if standing != nil {
-		ender := &planEnder{store: store, http: self.signin.http, clock: self.signin.clock}
-		ended, err = ender.end(ctx, standing, self.start.me, false)
-		if err != nil {
-			return nil, err
+	store := self.signin.store
+	entries, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	standing := planLoginOf(entries, self.start.definition.Id)
+	if standing == nil {
+		// A previous refusal to revoke left a removed record to retry.
+		for _, entry := range entries {
+			if entry.RepoId == repoId {
+				standing = entry
+				break
+			}
 		}
 	}
-	got := self.pending
+	if standing == nil || standing.RepoId != repoId {
+		return nil, ErrPlanAccountMismatch
+	}
+	ender := &planEnder{store: store, http: self.signin.http, clock: self.signin.clock}
+	ended, err := ender.end(ctx, standing, self.start.me, false)
+	if err != nil {
+		return nil, err
+	}
+	retry = false
+	if self.ended() {
+		return nil, ErrPlanSigninSpent
+	}
+	if err := self.check(ctx); err != nil {
+		return nil, err
+	}
 	entry, err := self.save(ctx, got)
 	if err != nil {
 		return nil, err
 	}
-	self.pending = nil
-	got.answer.clear()
 	return &PlanSigninResult{Entry: entry, How: PlanSigninReplaced, Ended: ended}, nil
 }
 
-// Drops a held sign-in unused: its tokens cleared, its login left to lapse at the company.
+// Close and clear any unclaimed answer. A confirmation in progress clears
+// its own claim once the company's request returns.
 func (self *planSigninCore) drop() {
-	if self.pending != nil {
-		self.pending.answer.clear()
-		self.pending = nil
+	if got, _ := self.take(true); got != nil {
+		got.answer.clear()
 	}
 }
 

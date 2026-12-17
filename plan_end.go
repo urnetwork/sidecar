@@ -34,6 +34,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 )
@@ -151,6 +152,11 @@ func (self *planEnder) revoke(ctx context.Context, entry *ConnectionEntry, opene
 	if err != nil {
 		return planRefusal(PlanCodeUnreachable, planId, err, "the plan's exit is not available")
 	}
+	// A revocation uses the copy opened above. The login is already marked
+	// removed, so a fresh search would miss its pinned exit.
+	if held, ok := client.Transport.(interface{ UsePlanExit(*ServiceExit) }); ok {
+		held.UsePlanExit(connection.Exit)
+	}
 	var doer connectHttpDoer = planHttpDoer(client)
 	if definition.SignIn.Referrer != "" {
 		doer = &planReferrerDoer{doer: doer, referrer: definition.SignIn.Referrer}
@@ -185,6 +191,9 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 	}
 	// every device stops using it before anything ends at the company
 	if _, err := self.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
+		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || connection.Refresh != nil {
+			return nil, ErrConnectionDisconnectChanged
+		}
 		if connection.State == ConnectionStateRemoved {
 			return nil, nil
 		}
@@ -199,6 +208,9 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 		return nil, ctx.Err()
 	}
 	result.Revoked = revokeErr == nil && result.How == PlanEndRevoked
+	if revokeErr != nil {
+		self.report(result.PlanId, revokeErr)
+	}
 	if revokeErr != nil && !anyway {
 		return result, fmt.Errorf("%w: nothing was deleted, and no device uses the login: %w", ErrPlanNotRevoked, revokeErr)
 	}
@@ -209,7 +221,18 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 		}
 	}
 	result.Deleted = true
+	self.report(result.PlanId, nil)
 	return result, nil
+}
+
+// Reports a failed revocation or the deletion of a login on all devices.
+func (self *planEnder) report(planId string, revokeErr error) {
+	field := SupportLogFieldPlan(planSupportLogPlan(planId))
+	if revokeErr != nil {
+		self.store.supportLog.Event(SupportLogCodePlansRevokeFailed, field)
+		return
+	}
+	self.store.supportLog.Event(SupportLogCodePlansDisconnected, field)
 }
 
 // What builds a PlanEnd, each read at use.
@@ -390,6 +413,9 @@ type PlanReplacing struct {
 
 // Replaces the person's login of args.PlanId: see the file header's Replace row.
 func (self *PlanEnd) Replace(ctx context.Context, args *PlanReplaceArgs) (*PlanReplacing, error) {
+	if !self.signin.settings.SignInOn {
+		return nil, ErrPlanSigninDark
+	}
 	if args == nil {
 		return nil, ErrPlanSigninRefused
 	}
@@ -447,6 +473,9 @@ func (self *PlanEnd) Replace(ctx context.Context, args *PlanReplaceArgs) (*PlanR
 	replacing.Ended.Revoked = replacing.Ended.How == PlanEndRevoked
 	// every device stops using the ended login, and asks to sign in again until this sign-in writes the next generation
 	if _, err := self.ender.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
+		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || connection.Refresh != nil {
+			return nil, ErrConnectionDisconnectChanged
+		}
 		if connection.State == ConnectionStateRemoved {
 			return nil, nil
 		}
@@ -466,4 +495,57 @@ func (self *PlanEnd) Replace(ctx context.Context, args *PlanReplaceArgs) (*PlanR
 func PlansToReplace(entries []*ConnectionEntry, args *ConnectionReplaceListArgs) []*ConnectionToReplace {
 	plans := slices.DeleteFunc(slices.Clone(entries), func(entry *ConnectionEntry) bool { return entry.Connection.Kind != ConnectionKindPlan })
 	return ConnectionsToReplace(plans, args)
+}
+
+// The sign-in flows share the same per-device host id and approval checks as Replace and Leave.
+func (self *Sidecar) PlanSignin() (*PlanSignin, error) {
+	end, err := self.PlanEnd()
+	if err != nil {
+		return nil, err
+	}
+	return end.signin, nil
+}
+
+// The device's login lifecycle. Resolve the plan store before taking its component lock.
+func (self *Sidecar) PlanEnd() (*PlanEnd, error) {
+	store, err := self.PlanStore()
+	if err != nil {
+		return nil, err
+	}
+	component, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
+	if err != nil {
+		return nil, err
+	}
+	component.storeLock.Lock()
+	defer component.storeLock.Unlock()
+	if component.end != nil {
+		return component.end, nil
+	}
+	signin, err := newPlanSignin(&planSigninArgs{
+		Store: store, ApprovalCapable: self.connectApprovalCapable, Clock: self.clock,
+		Http: self.planHttpClient,
+		Notes: func() (SidecarStore, error) {
+			return self.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
+		},
+		Disclosures: func() (PlanConnectDisclosure, error) { return self.PlanDisclosureCheck() },
+	})
+	if err != nil {
+		return nil, err
+	}
+	component.end, err = newPlanEnd(&planEndArgs{Store: store, Signin: signin, ApprovalCapable: self.connectApprovalCapable, Http: self.planHttpClient, Clock: self.clock})
+	return component.end, err
+}
+
+// A device never sends a token without a configured plan exit. The default build keeps
+// sign-in dark pending verification of the companies' sign-in policies (QD-1772).
+func (self *Sidecar) planHttpClient(ctx context.Context, planId string, egress ModelEgress) (*http.Client, error) {
+	source, err := self.PlanTokenSource()
+	if err != nil {
+		return nil, err
+	}
+	renewer, ok := source.(*PlanRenewer)
+	if !ok || renewer.http == nil {
+		return nil, ErrPlanSigninDark
+	}
+	return renewer.http(ctx, planId, egress)
 }
