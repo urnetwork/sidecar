@@ -184,6 +184,8 @@ func NewStorageSocketWorld(t AdmissionT, net *Net, settings *StorageSocketWorldS
 	}
 	// the exchange's Community rule: sockets tokens on membership alone, and no evs or gkm audience (D-ACL-26)
 	api.SetLocalStore(self.NetworkId, true)
+	// Discovery also needs Community at the devices, even on a Net whose default is hosted.
+	net.Fakes().Quota.SetLimits(connect.Id(self.NetworkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
 	self.startEngine()
 
 	self.authority = NewFakeAuthority()
