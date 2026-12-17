@@ -125,7 +125,13 @@ type Metrics struct {
 
 // Score uses a single common reference for every member, including a plan mentor.
 func (self Rates) Score(worker Price, mentor Price, runs []Counts) (Metrics, error) {
-	if !self.valid() || !worker.valid() || len(runs) == 0 {
+	return self.score(worker, mentor, runs, 1)
+}
+
+// A modeled successful run contributes useful tokens and time only in its
+// passing fraction. Both are expectation ratios and the time cap applies last.
+func (self Rates) score(worker Price, mentor Price, runs []Counts, success float64) (Metrics, error) {
+	if !self.valid() || !worker.valid() || len(runs) == 0 || success < 0 || success > 1 {
 		return Metrics{}, errors.New("picker needs runs and frozen rates")
 	}
 	var passed, wallMs, charge, spent, useful, referenceMs, ownMs float64
@@ -147,6 +153,10 @@ func (self Rates) Score(worker Price, mentor Price, runs []Counts) (Metrics, err
 	if charge <= 0 {
 		return Metrics{}, errors.New("missing charge")
 	}
+	passed *= success
+	useful *= success
+	referenceMs *= success
+	ownMs *= success
 	score := Metrics{Success: passed / float64(len(runs)), NanoUsd: charge}
 	if passed > 0 {
 		score.NanoUsdPerPass = charge / passed
