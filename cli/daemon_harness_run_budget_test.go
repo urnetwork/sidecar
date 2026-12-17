@@ -1,10 +1,10 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
 // harness-run-budget-accounting through ur harness (DESIGN-COMPUTE §7.4's turn cap, Q-HARN-32; the root's
-// harness_run_budget.go): the person opens lean agents with ur harness --run-budget on the daemon's own Harness, whose
+// harness_run_budget.go): the person opens weak agents with ur harness --run-budget on the daemon's own Harness, whose
 // hosted writer holds each priced call against the run's budget in its real budget ledger, and computetest's scripted
-// model answers as the measured lean direct model behind INFER's own router, on daemon_harness_mode_test.go's world.
-// A budgeted lean run goes past guided's per-prompt cap to the lean backstop; one with no budget keeps guided's cap; a
+// model answers as the measured weak direct model behind INFER's own router, on daemon_harness_test.go's world.
+// A budgeted weak run goes past strong's per-prompt cap to the weak backstop; one with no budget keeps strong's cap; a
 // run whose next call would pass its budget's room is refused at admission, before the provider; and after the writer
 // restarts, the reopened run resumes with the room it had left, which takes one more call and refuses the next.
 
@@ -28,9 +28,9 @@ import (
 )
 
 const (
-	// guided's per-prompt cap on the writer, below the lean backstop
-	testHarnessRunBudgetGuidedCap = 2
-	// the lean backstop on the writer
+	// strong's per-prompt cap on the writer, below the weak backstop
+	testHarnessRunBudgetStrongCap = 2
+	// the weak backstop on the writer
 	testHarnessRunBudgetBackstop = 6
 	// what each scripted call charges, in nano-USD
 	testHarnessRunBudgetCharge = uint64(600_000_000)
@@ -42,15 +42,15 @@ const (
 	testHarnessRunBudgetCancelledNote = "an empty line to cancel"
 )
 
-// The worst case of a call on testHarnessModeCatalog's models (§9.7): the whole window at the input price and the
+// The worst case of a call on testHarnessStrengthCatalog's models (§9.7): the whole window at the input price and the
 // most output at the output price, in nano-USD, 1,277,952,000.
 func testHarnessRunBudgetWorstCase() uint64 {
-	model := testHarnessModeCatalog().Models[0]
+	model := testHarnessStrengthCatalog().Models[0]
 	sum := uint64(model.ContextWindow)*uint64(model.InputNanoUsdPerMillion) + uint64(model.MaxOutput)*uint64(model.OutputNanoUsdPerMillion)
 	return (sum + 999_999) / 1_000_000
 }
 
-func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
+func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 	worstCase := testHarnessRunBudgetWorstCase()
 	// the tight budget admits a fourth call and refuses a fifth; a fresh budget would admit four calls
 	if tight := testHarnessRunBudgetTightNanoUsd; tight-3*testHarnessRunBudgetCharge < worstCase ||
@@ -61,15 +61,15 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	measured := testHarnessModeSignedPolicy(t, fake, 1, testHarnessModeLeanPin, true)
-	policy := &testHarnessModePolicy{clock: fake.Clock(), policy: measured}
+	measured := testHarnessStrengthSignedPolicy(t, fake, 1, testHarnessStrengthWeakPin, true)
+	policy := &testHarnessStrengthPolicy{clock: fake.Clock(), policy: measured}
 	model, err := computetest.NewScriptedModel(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := &testHarnessModePath{model: model}
-	sources := testHarnessModeSources{}
-	answer := testHarnessModeCatalog()
+	path := &testHarnessStrengthPath{model: model}
+	sources := testHarnessStrengthSources{}
+	answer := testHarnessStrengthCatalog()
 	restoreRouter, err := sidecar.SetHarnessVaultTestRouter(func() (sidecar.InferRouter, error) {
 		return sidecar.NewInferRemoteRouterForTest(&sidecar.InferRemoteRouterForTestArgs{
 			Router: &sidecar.InferRouterForTestArgs{
@@ -95,9 +95,9 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 		}
 	})
 
-	world, engines, writer := newDaemonHarnessModeWorldWith(t, func(harness *sidecar.HarnessSettings) {
-		harness.MaxTurnCount = testHarnessRunBudgetGuidedCap
-		harness.LeanMaxTurnCount = testHarnessRunBudgetBackstop
+	world, engines, writer := newDaemonHarnessStrengthWorldWith(t, func(harness *sidecar.HarnessSettings) {
+		harness.MaxTurnCount = testHarnessRunBudgetStrongCap
+		harness.WeakMaxTurnCount = testHarnessRunBudgetBackstop
 	})
 	networkId := world.networks[0].NetworkId()
 	var harness *sidecar.Harness
@@ -231,7 +231,7 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 		}
 		return stdout.String()
 	}
-	// scripts count working turns on the lean model, the first matching prompt, each an ls call charging
+	// scripts count working turns on the weak model, the first matching prompt, each an ls call charging
 	// testHarnessRunBudgetCharge, then a text answer where finish; answers the index of the next call
 	script := func(prompt string, count int, finish bool) int {
 		t.Helper()
@@ -240,7 +240,7 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 		}
 		turns := []*computetest.ScriptedTurn{}
 		for i := range count {
-			match := &computetest.ScriptedMatch{Model: testHarnessModeLeanName}
+			match := &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName}
 			if i == 0 {
 				match.UserText = prompt
 			}
@@ -248,7 +248,7 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 				ToolCalls: []*computetest.ScriptedToolCall{{Name: "ls", Arguments: "{}"}}, Usage: usage()})
 		}
 		if finish {
-			turns = append(turns, &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName},
+			turns = append(turns, &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
 				Text: []string{"Listed."}, Usage: usage()})
 		}
 		from := len(model.Calls())
@@ -297,30 +297,30 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 	}
 	const prompt = "Look around the workspace."
 
-	// with ample room the budget is the lean run's limit: it goes past guided's cap and stops at the backstop
+	// with ample room the budget is the weak run's limit: it goes past strong's cap and stops at the backstop
 	from := script(prompt, testHarnessRunBudgetBackstop, false)
-	printed := view(daemon, []string{"--agent=roomy", "--model=" + testHarnessModeLeanName, "--run-budget=" + testHarnessRunBudgetAmpleUsd,
+	printed := view(daemon, []string{"--agent=roomy", "--model=" + testHarnessStrengthWeakName, "--run-budget=" + testHarnessRunBudgetAmpleUsd,
 		"--json"}, prompt, false)
 	if !strings.Contains(printed, `"stopReason":"max_turns"`) {
-		t.Fatalf("the budgeted lean run did not stop at the backstop:\n%s", printed)
+		t.Fatalf("the budgeted weak run did not stop at the backstop:\n%s", printed)
 	}
 	played(from, testHarnessRunBudgetBackstop)
 	_, roomyRun := named(harness, "roomy")
 	if left := room(writer, roomyRun, testHarnessRunBudgetAmpleNanoUsd); left != testHarnessRunBudgetAmpleNanoUsd-testHarnessRunBudgetBackstop*testHarnessRunBudgetCharge {
-		t.Fatalf("the budgeted lean run has %d left", left)
+		t.Fatalf("the budgeted weak run has %d left", left)
 	}
 
-	// with no run budget a lean run keeps guided's cap
-	from = script(prompt, testHarnessRunBudgetGuidedCap, false)
-	printed = view(daemon, []string{"--agent=unbudgeted", "--model=" + testHarnessModeLeanName, "--json"}, prompt, false)
+	// with no run budget a weak run keeps strong's cap
+	from = script(prompt, testHarnessRunBudgetStrongCap, false)
+	printed = view(daemon, []string{"--agent=unbudgeted", "--model=" + testHarnessStrengthWeakName, "--json"}, prompt, false)
 	if !strings.Contains(printed, `"stopReason":"max_turns"`) {
-		t.Fatalf("the lean run with no run budget did not stop at guided's cap:\n%s", printed)
+		t.Fatalf("the weak run with no run budget did not stop at strong's cap:\n%s", printed)
 	}
-	played(from, testHarnessRunBudgetGuidedCap)
+	played(from, testHarnessRunBudgetStrongCap)
 
-	// the tight budget's run works three turns past guided's cap and answers
+	// the tight budget's run works three turns past strong's cap and answers
 	from = script(prompt, 2, true)
-	printed = view(daemon, []string{"--agent=tight", "--model=" + testHarnessModeLeanName, "--run-budget=" + testHarnessRunBudgetTightUsd,
+	printed = view(daemon, []string{"--agent=tight", "--model=" + testHarnessStrengthWeakName, "--run-budget=" + testHarnessRunBudgetTightUsd,
 		"--plain"}, prompt, false)
 	if !strings.Contains(printed, "Listed.") || strings.Contains(printed, "the run stopped") {
 		t.Fatalf("the tight run did not answer:\n%s", printed)
@@ -402,7 +402,7 @@ func TestDaemonHarnessLeanRunBudgetThroughUrHarness(t *testing.T) {
 	dispatched := len(path.dispatched())
 	printed = view(daemon, []string{"--agent=tight", "--run-budget=" + testHarnessRunBudgetTightUsd, "--plain"}, carryOn, true)
 	if !strings.Contains(printed, "the run stopped: error") || !strings.Contains(printed, string(sidecar.InferErrorInsufficientQuota)) ||
-		!strings.Contains(printed, fmt.Sprintf("%s failed: %s", testHarnessModeLeanName, sidecar.InferErrorInsufficientQuota)) {
+		!strings.Contains(printed, fmt.Sprintf("%s failed: %s", testHarnessStrengthWeakName, sidecar.InferErrorInsufficientQuota)) {
 		t.Fatalf("the reopened run did not stop at its budget's admission:\n%s", printed)
 	}
 	played(from, 1)
