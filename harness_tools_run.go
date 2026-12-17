@@ -172,6 +172,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		},
 		Workspace: self.workspace,
 	})
+	call.agent = self
 	call.parkable = func() bool {
 		return self.harness.parked.mayPark(self)
 	}
@@ -261,7 +262,7 @@ func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*
 func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall,
 	done []*HarnessPiMessage, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	if message.StopReason() == HarnessPiStopLength {
-		return self.failTruncated(ctx, toolCalls, settleMeter)
+		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
 	}
 	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
 	admission := message.toolAdmission
@@ -291,13 +292,24 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
 			result.durationMs))
 	}
+	early := message.earlyReads
 	if questionBatch || self.batchTurnWide(toolCalls, results) {
 		for i, toolCall := range toolCalls {
+			if i < len(early) {
+				early[i].finished.Wait()
+				result, err := self.persistResult(ctx, early[i].result, meterFor(i))
+				if err != nil {
+					return nil, err
+				}
+				done = append(done, result)
+				continue
+			}
 			if questionBatch && ctx.Err() != nil {
 				self.harness.questions.stopCall(ctx, turn, toolCall, nil)
 				return nil, ctx.Err()
 			}
 			if !self.foreground() {
+				message.earlyReads = nil
 				err := self.pause(ctx, message, toolCalls[i:], done, turnCount, turn.recovered)
 				if err != errHarnessBackgrounded {
 					self.harness.questions.stopCall(ctx, turn, toolCall, nil)
@@ -345,48 +357,44 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		return nil, self.pause(ctx, message, toolCalls, done, turnCount, nil)
+		for i, read := range early {
+			read.finished.Wait()
+			result, err := self.persistResult(ctx, read.result, meterFor(i))
+			if err != nil {
+				return nil, err
+			}
+			done = append(done, result)
+		}
+		message.earlyReads = nil
+		if len(early) == len(toolCalls) {
+			return done, nil
+		}
+		return nil, self.pause(ctx, message, toolCalls[len(early):], done, turnCount, nil)
 	}
-	for _, toolCall := range toolCalls {
+	for _, toolCall := range toolCalls[len(early):] {
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 	}
 	// §34.6's keys: each call waits only for the earlier calls whose keys conflict with its own, in call order
 	keys := self.batchKeys(toolCalls, results)
-	settled := make([]chan struct{}, len(toolCalls))
-	for i := range toolCalls {
-		settled[i] = make(chan struct{})
-	}
 	var group sync.WaitGroup
 	for i, toolCall := range toolCalls {
-		type behind struct {
-			index int
-			key   HarnessToolKey
+		if i < len(early) {
+			continue
 		}
-		waitsFor := []behind{}
-		for j := 0; j < i; j++ {
-			if key, conflict := harnessCallsConflict(keys[i], keys[j]); conflict {
-				waitsFor = append(waitsFor, behind{index: j, key: key})
-			}
-		}
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			defer close(settled[i])
-			for _, earlier := range waitsFor {
-				wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall,
-					On:    fmt.Sprintf("call %d (%s), which touches %s", earlier.index+1, toolCalls[earlier.index].Name, earlier.key),
-					RunId: self.run.Id(), AgentId: self.id, CallId: toolCall.Id}
-				if err := self.harness.Wait(ctx, wait, settled[earlier.index], nil); err != nil && ctx.Err() == nil {
-					self.harness.log.Warningf("[harness]a key wait did not run through the wait helper: %v", err)
-					// the wait helper refused: wait unseen rather than overlap a conflicting call
-					harnessAwaitUnseen(ctx, settled[earlier.index])
-				}
-			}
-			if results[i] == nil {
+		claim := self.keyQueue.reserve(keys[i], toolCall.Id)
+		group.Go(func() {
+			defer self.keyQueue.release(claim)
+			if err := claim.acquire(ctx, self); err != nil {
+				results[i] = &harnessCallResult{toolCall: toolCall, text: err.Error(), isError: true, keep: true}
+			} else if results[i] == nil {
 				results[i] = self.runCall(ctx, self.run, toolCall)
 			}
 			emitEnd(results[i])
-		}()
+		})
+	}
+	for i, read := range early {
+		read.finished.Wait()
+		results[i] = read.result
 	}
 	group.Wait()
 	for i, result := range results {
@@ -460,13 +468,21 @@ func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 }
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.
-func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, early []*harnessEarlyRead, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	messages := []*HarnessPiMessage{}
 	for i, toolCall := range toolCalls {
-		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+		if i < len(early) {
+			if err := early[i].keepAside(ctx, self); err != nil {
+				return nil, err
+			}
+		} else {
+			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+		}
 		result := &harnessCallResult{toolCall: toolCall, keep: true, isError: true,
 			text: "The response hit the output token limit. Shorten or split the tool call and try again."}
-		self.emit(NewHarnessToolExecutionEndEvent(toolCall.Id, toolCall.Name, result.payload(), true, nil))
+		if i >= len(early) {
+			self.emit(NewHarnessToolExecutionEndEvent(toolCall.Id, toolCall.Name, result.payload(), true, nil))
+		}
 		var meter func() *HarnessTurnMeter
 		if i == len(toolCalls)-1 {
 			meter = settleMeter

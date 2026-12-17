@@ -123,10 +123,30 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 	if cap(slots) == 0 {
 		return ErrHarnessNoWorkSlots
 	}
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		changed := func() chan struct{} {
+			self.harness.stateLock.Lock()
+			defer self.harness.stateLock.Unlock()
+			select {
+			case slots <- struct{}{}:
+				return nil
+			default:
+				if self.harness.workSlotChanged == nil {
+					self.harness.workSlotChanged = make(chan struct{})
+				}
+				return self.harness.workSlotChanged
+			}
+		}()
+		if changed == nil {
+			break
+		}
+		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
+		if err := self.harness.Wait(ctx, wait, changed, nil); err != nil {
+			return err
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -161,7 +181,13 @@ func (self *harnessAgent) releaseWorkSlot() {
 		return held
 	}()
 	if held {
+		self.harness.stateLock.Lock()
+		defer self.harness.stateLock.Unlock()
 		<-self.harness.workSlots
+		if self.harness.workSlotChanged != nil {
+			close(self.harness.workSlotChanged)
+			self.harness.workSlotChanged = nil
+		}
 	}
 }
 

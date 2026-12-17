@@ -461,6 +461,8 @@ func (self *harnessQuestionRecord) validResolution() bool {
 		return request.Attended && err == nil && len(answer.Decisions) == 0 && reflect.DeepEqual(checked, answer.Answers)
 	case HarnessQuestionUnattended:
 		return !request.Attended && reflect.DeepEqual(answer, request.recommend(answer.At, answer.Source))
+	case HarnessQuestionWithdrawn:
+		return request.Attended && validHarnessQuestionText(answer.Why, 300, false) && len(answer.Answers) == 0 && len(answer.Decisions) == 0
 	case HarnessQuestionTimeout, HarnessQuestionCanceled:
 		return request.Attended && reflect.DeepEqual(answer, request.recommend(answer.At, answer.Source))
 	default:
@@ -507,11 +509,8 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	runId := call.Run().Id()
 	unlock := lockHarnessQuestionRun(runId)
 	defer unlock()
-	self.stateLock.Lock()
-	busy := self.active[runId] != nil
-	self.stateLock.Unlock()
 	identity := harnessQuestionEntryOf(ctx, self.harness.journal, runId, turn.id)
-	if busy || !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
+	if !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
 		return nil, nil, ErrHarnessQuestionInvalid
 	}
 	prompt, err := self.journal.load(runId, turn.prompt)
@@ -561,7 +560,11 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	}
 	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, done: make(chan struct{})}
 	self.stateLock.Lock()
-	self.active[runId] = wait
+	if self.active[wait.request.Id] != nil {
+		self.stateLock.Unlock()
+		return nil, nil, ErrHarnessQuestionInvalid
+	}
+	self.active[wait.request.Id] = wait
 	self.stateLock.Unlock()
 	return wait, record, nil
 }
@@ -569,18 +572,18 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 // Durably chooses a resolution before waking the tool.
 // If a previous commit was uncertain, its visible value still wins. Commit that
 // same value before exposing it to callers.
-func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQuestionSource, answers []HarnessQuestionAnswer) error {
+func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQuestionSource, answers []HarnessQuestionAnswer, why string) error {
 	runId := wait.request.RunId
 	unlock := lockHarnessQuestionRun(runId)
 	defer unlock()
 	self.stateLock.Lock()
-	pending := self.active[runId] == wait && wait.answer == nil && (!wait.stopping || source == HarnessQuestionCanceled)
+	pending := self.active[wait.request.Id] == wait && wait.answer == nil && (!wait.stopping || source == HarnessQuestionCanceled)
 	self.stateLock.Unlock()
 	if !pending {
 		return ErrHarnessQuestionNotPending
 	}
 	now := self.harness.clock.Now().UTC()
-	late := source == HarnessQuestionPerson && wait.request.expired(now)
+	late := (source == HarnessQuestionPerson || source == HarnessQuestionWithdrawn) && wait.request.expired(now)
 	if late {
 		source = HarnessQuestionTimeout
 	}
@@ -588,6 +591,9 @@ func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQ
 	if source == HarnessQuestionPerson {
 		answer = wait.request.resolution(now, source)
 		answer.Answers = answers
+	} else if source == HarnessQuestionWithdrawn {
+		answer = wait.request.resolution(now, source)
+		answer.Why = why
 	} else {
 		answer = wait.request.recommend(now, source)
 	}
@@ -1402,6 +1408,11 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 		if record := records[call.Id]; record != nil {
 			if record.Resolution != nil && record.Resolution.Source == HarnessQuestionCanceled {
 				return nil
+			}
+			// A deferred answer is recorded separately from the tool's immediate receipt.
+			receipt := record.Request.asked()
+			if record.Request.Attended && bytes.Equal(result.Details(), receipt.Details) && result.Text() == receipt.Text {
+				continue
 			}
 			var ordinary HarnessQuestionResolution
 			if json.Unmarshal(result.Details(), &ordinary) != nil || !reflect.DeepEqual(record.Resolution, &ordinary) ||

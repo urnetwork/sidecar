@@ -221,10 +221,21 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		setWaiting(true)
 		for moved := false; !moved; {
-			select {
-			case <-changed:
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			wait := &HarnessWait{Row: harnessParkedRowOf(request.Kind), Cause: HarnessWaitApproval,
+				Holds: HarnessWaitHoldsCall, On: "your approval " + approvalId.String(), Deadline: status.NotAfter,
+				RunId: runId, AgentId: agentId}
+			if loopCall != nil {
+				wait.CallId = loopCall.ToolCallId()
+			}
+			owner := self.harness
+			if owner == nil {
+				owner = &Harness{clock: RealClock{}}
+			}
+			if wait.Deadline.IsZero() && owner.settings != nil {
+				wait.Deadline = owner.clock.Now().Add(owner.settings.ParkedCallTimeout)
+			}
+			if err := owner.Wait(ctx, wait, changed, func() error { return ErrHarnessApprovalRefused }); err != nil {
+				return nil, err
 			}
 			now, err := self.approvals.Status(approvalId)
 			if err != nil {

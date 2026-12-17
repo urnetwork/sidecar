@@ -192,7 +192,7 @@ func renderHarnessWait(event *HarnessEvent) ([]string, error) {
 		}
 		return []string{line}, nil
 	}
-	if record.DurationMs < 1000 {
+	if record.DurationMs < time.Second.Milliseconds() {
 		return nil, nil
 	}
 	took := (time.Duration(record.DurationMs) * time.Millisecond).Round(time.Second)
@@ -336,14 +336,17 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	record := &HarnessWaitRecord{Phase: HarnessWaitPhaseStart, Row: checked.Row, Cause: checked.Cause, On: checked.On,
 		Holds: checked.Holds, Deadline: checked.Deadline, Default: checked.Default, RunId: checked.RunId,
 		CallId: checked.CallId, Started: started}
-	self.waits.open(record, self.settings.WaitRunCount)
-	self.emitWait(checked.AgentId, record)
+	// Standalone gate and dialog callers have a clock but no agent subscriber.
+	if self.waits != nil {
+		self.waits.open(record, self.settings.WaitRunCount)
+		self.emitWait(checked.AgentId, record)
+	}
 
 	var deadline <-chan struct{}
 	stop := func() bool { return false }
 	if !checked.Deadline.IsZero() {
 		fired := make(chan struct{})
-		stop = self.clock.AfterFunc(checked.Deadline.Sub(started), func() { close(fired) })
+		stop = ClockAfterFuncAt(self.clock, checked.Deadline, func() { close(fired) })
 		deadline = fired
 	}
 	ended, answer := HarnessWaitDone, error(nil)
@@ -361,8 +364,10 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	end.Phase = HarnessWaitPhaseEnd
 	end.Ended = ended
 	end.DurationMs = max(self.clock.Now().Sub(started), 0).Milliseconds()
-	self.waits.close(&end)
-	self.emitWait(checked.AgentId, &end)
+	if self.waits != nil {
+		self.waits.close(&end)
+		self.emitWait(checked.AgentId, &end)
+	}
 	if ended == HarnessWaitDeadline {
 		if atDeadline == nil {
 			return fmt.Errorf("%w: %s", ErrHarnessWaitDeadline, checked.On)
@@ -383,7 +388,7 @@ func harnessAwaitUnseen(ctx context.Context, ready <-chan struct{}) {
 
 // Emits a wait event as agentId's; one that does not emit is logged, never fatal to the wait.
 func (self *Harness) emitWait(agentId Id, record *HarnessWaitRecord) {
-	if err := self.Emit(agentId, NewHarnessWaitEvent(record)); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if _, err := self.publishEvent(agentId, NewHarnessWaitEvent(record), nil); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.log.Warningf("[harness]a wait event did not emit: %v", err)
 	}
 }

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Question cards are scoped to an agent and run. Only a durable resolution can close a card.
 package sidecar
 
 import (
@@ -112,6 +113,7 @@ const (
 	HarnessQuestionUnattended HarnessQuestionSource = "unattended"
 	HarnessQuestionTimeout    HarnessQuestionSource = "timeout"
 	HarnessQuestionCanceled   HarnessQuestionSource = "canceled"
+	HarnessQuestionWithdrawn  HarnessQuestionSource = "withdrawn"
 )
 
 // Names a recommendation the run took and carries its provenance.
@@ -135,6 +137,7 @@ type HarnessQuestionResolution struct {
 	Source    HarnessQuestionSource     `json:"source"`
 	At        time.Time                 `json:"at"`
 	Answers   []HarnessQuestionAnswer   `json:"answers,omitempty"`
+	Why       string                    `json:"why,omitempty"`
 	Decisions []HarnessQuestionDecision `json:"decided_for_you,omitempty"`
 }
 
@@ -170,7 +173,7 @@ func (self *HarnessEvent) QuestionAnswered() *HarnessQuestionResolution {
 		return nil
 	}
 	switch resolution.Source {
-	case HarnessQuestionPerson, HarnessQuestionUnattended, HarnessQuestionTimeout, HarnessQuestionCanceled:
+	case HarnessQuestionPerson, HarnessQuestionUnattended, HarnessQuestionTimeout, HarnessQuestionCanceled, HarnessQuestionWithdrawn:
 		return resolution
 	default:
 		return nil
@@ -236,6 +239,8 @@ func renderHarnessQuestionAnswered(event *HarnessEvent) ([]string, error) {
 		return []string{"Question answered."}, nil
 	case HarnessQuestionTimeout:
 		return []string{"Question timed out."}, nil
+	case HarnessQuestionWithdrawn:
+		return []string{"Withdrawn: " + answer.Why}, nil
 	case HarnessQuestionCanceled:
 		return []string{"Question canceled."}, nil
 	default:
@@ -377,7 +382,7 @@ type harnessQuestions struct {
 	harness   *Harness
 	journal   *harnessQuestionJournal
 	safety    func() (*SafetyInputs, error)
-	active    map[Id]*harnessQuestionWait // one sequential ask per run
+	active    map[Id]*harnessQuestionWait // by question id
 }
 
 // Starts a broker with the run's question store and access to safety inputs.
@@ -390,21 +395,30 @@ func newHarnessQuestions(harness *Harness, openRuns HarnessOpenRuns, safety func
 func (self *Harness) PendingQuestions(agentId Id, runId Id) []*HarnessQuestionRequest {
 	self.questions.stateLock.Lock()
 	defer self.questions.stateLock.Unlock()
-	wait := self.questions.active[runId]
-	if wait == nil || !wait.ready || wait.stopping || wait.request.AgentId != agentId || wait.answer != nil {
-		return nil
-	}
-	request := wait.request
-	request.Questions = slices.Clone(request.Questions)
-	for i := range request.Questions {
-		question := &request.Questions[i]
-		question.Options = slices.Clone(question.Options)
-		if question.Recommended != nil {
-			recommended := *question.Recommended
-			question.Recommended = &recommended
+	var pending []*HarnessQuestionRequest
+	for _, wait := range self.questions.active {
+		if wait.request.RunId != runId || !wait.ready || wait.stopping || wait.request.AgentId != agentId || wait.answer != nil {
+			continue
 		}
+		request := wait.request
+		request.Questions = slices.Clone(request.Questions)
+		for i := range request.Questions {
+			question := &request.Questions[i]
+			question.Options = slices.Clone(question.Options)
+			if question.Recommended != nil {
+				recommended := *question.Recommended
+				question.Recommended = &recommended
+			}
+		}
+		pending = append(pending, &request)
 	}
-	return []*HarnessQuestionRequest{&request}
+	slices.SortFunc(pending, func(a, b *HarnessQuestionRequest) int {
+		if order := a.AskedAt.Compare(b.AskedAt); order != 0 {
+			return order
+		}
+		return bytes.Compare(a.Id[:], b.Id[:])
+	})
+	return pending
 }
 
 // Accepts an authenticated person's answer for this exact agent and run.
@@ -415,8 +429,8 @@ func (self *Harness) AnswerQuestion(agentId Id, runId Id, response *HarnessQuest
 	}
 	broker := self.questions
 	broker.stateLock.Lock()
-	wait := broker.active[runId]
-	valid := wait != nil && wait.ready && !wait.stopping && wait.request.AgentId == agentId && wait.request.Id == response.Id && wait.answer == nil
+	wait := broker.active[response.Id]
+	valid := wait != nil && wait.request.RunId == runId && wait.ready && !wait.stopping && wait.request.AgentId == agentId && wait.request.Id == response.Id && wait.answer == nil
 	broker.stateLock.Unlock()
 	if !valid {
 		return ErrHarnessQuestionNotPending
@@ -425,11 +439,11 @@ func (self *Harness) AnswerQuestion(agentId Id, runId Id, response *HarnessQuest
 	if err != nil {
 		return err
 	}
-	return broker.resolve(wait, HarnessQuestionPerson, answers)
+	return broker.resolve(wait, HarnessQuestionPerson, answers, "")
 }
 
 // Opens the question, publishes its state, and returns its recorded outcome.
-func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn harnessQuestionTurn, questions []HarnessQuestion) (*HarnessQuestionResolution, error) {
+func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn harnessQuestionTurn, questions []HarnessQuestion) (*HarnessToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -444,75 +458,115 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 		if record.Resolution.Source == HarnessQuestionCanceled {
 			return nil, context.Canceled
 		}
-		return record.Resolution, nil
+		return record.Resolution.toolResult(), nil
 	}
-	defer func() {
-		self.stateLock.Lock()
-		if self.active[request.RunId] == wait {
-			delete(self.active, request.RunId)
-		}
-		self.stateLock.Unlock()
-	}()
-	resumeWork := harnessObserveWorkWait(ctx, request.RunId, request.AgentId,
-		"waiting for an answer", AgentWorkAttentionQuestion, request.Id.String())
-	defer resumeWork()
+	asynchronous := call.agent != nil && self.harness.settings.AskAndContinue && turn.recovered == nil
+	if !asynchronous {
+		resumeWork := harnessObserveWorkWait(ctx, request.RunId, request.AgentId,
+			"waiting for an answer", AgentWorkAttentionQuestion, request.Id.String())
+		defer resumeWork()
+	}
 	self.stateLock.Lock()
 	wait.ready = true
 	self.stateLock.Unlock()
 	self.emit(request.AgentId, NewHarnessQuestionEvent(request))
-
-	answer, err := self.awaitResolution(ctx, wait)
+	if asynchronous {
+		go self.deliverAnswer(call.agent, wait)
+		return request.asked(), nil
+	}
+	answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsAgent)
 	if err != nil {
 		return nil, err
 	}
-	resumeWork()
-	self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(answer))
-	if answer.Source == HarnessQuestionCanceled {
-		return nil, context.Canceled
-	}
-	return answer, nil
+	return answer.toolResult(), nil
 }
 
-// Waits for a durable outcome and retries failed timeout writes.
-func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harnessQuestionWait) (*HarnessQuestionResolution, error) {
-	var timedOut <-chan struct{}
-	stop := func() bool { return false }
-	arm := func(after time.Duration) {
-		stop()
-		fired := make(chan struct{})
-		stop = self.harness.clock.AfterFunc(after, func() { close(fired) })
-		timedOut = fired
+// A receipt identifies the question even if the agent ends its turn before the answer arrives.
+func (self *HarnessQuestionRequest) asked() *HarnessToolResult {
+	receipt := struct {
+		Asked  Id     `json:"asked"`
+		Notice string `json:"notice"`
+	}{Asked: self.Id, Notice: "Go on with what the answer won't change; the answer comes as a message."}
+	text, _ := json.Marshal(receipt)
+	return &HarnessToolResult{Text: string(text), Details: text, Trust: HarnessToolTrusted}
+}
+
+// Only the agent that asked may close a question. A withdrawal never refunds its prompt allowance.
+func (self *harnessQuestions) withdraw(call *HarnessCall, id Id, why string) (*HarnessToolResult, error) {
+	self.stateLock.Lock()
+	wait := self.active[id]
+	valid := wait != nil && wait.ready && wait.request.RunId == call.Run().Id() && wait.request.AgentId == call.AgentId()
+	self.stateLock.Unlock()
+	if !valid {
+		return nil, ErrHarnessQuestionNotPending
 	}
-	defer func() { stop() }()
-	if !wait.request.Deadline.IsZero() {
-		arm(wait.request.Deadline.Sub(self.harness.clock.Now()))
+	if err := self.resolve(wait, HarnessQuestionWithdrawn, nil, why); err != nil {
+		return nil, err
 	}
-	logged := false
-	for {
-		select {
-		case <-wait.done:
-			if ctx.Err() != nil {
-				return self.stopWaiting(ctx, wait)
-			}
-			return wait.answer, nil
-		case <-ctx.Done():
-			return self.stopWaiting(ctx, wait)
-		case <-timedOut:
-			if ctx.Err() != nil {
-				return self.stopWaiting(ctx, wait)
-			}
-			if err := self.resolve(wait, HarnessQuestionTimeout, nil); err != nil && !errors.Is(err, ErrHarnessQuestionNotPending) {
-				if !logged {
-					self.harness.log.Warningf("[harness]a question is still waiting for its answer to persist: %v", err)
-					logged = true
-				}
-				// A failed commit leaves the ordinary result unwritten. The
-				// sealed pending question can resume if the daemon restarts.
-				arm(max(self.harness.settings.RetryBase, time.Second))
-			} else {
-				timedOut = nil
-			}
+	details, _ := json.Marshal(wait.answer)
+	return &HarnessToolResult{Text: "Withdrawn: " + why, Details: details, Trust: HarnessToolTrusted}, nil
+}
+
+// Delivers the person's choices as a steer or resumes an idle run. A withdrawal already answered its own call.
+func (self *harnessQuestions) deliverAnswer(agent *harnessAgent, wait *harnessQuestionWait) {
+	ctx := agent.lifeCtx
+	answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsCall)
+	if err != nil || answer.Source == HarnessQuestionWithdrawn {
+		return
+	}
+	var lines []string
+	for _, selection := range answer.Answers {
+		question := wait.request.Questions[selection.Question]
+		var labels []string
+		if selection.Other != nil {
+			labels = append(labels, *selection.Other)
 		}
+		for _, i := range selection.Choices {
+			labels = append(labels, question.Options[i].Label)
+		}
+		if len(labels) == 0 {
+			labels = append(labels, harnessQuestionNoAnswer)
+		}
+		lines = append(lines, question.Question+": "+strings.Join(labels, ", "))
+	}
+	prefix := "[sidecar] The person answered: "
+	if answer.Source == HarnessQuestionTimeout {
+		prefix = "[sidecar] Question timed out. Decided for you: "
+	}
+	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n")); err != nil && ctx.Err() == nil {
+		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
+	}
+}
+
+// Keeps the original deadline until a durable winner is known. A failed timeout commit leaves the question open.
+func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harnessQuestionWait, holds HarnessWaitHolds) (*HarnessQuestionResolution, error) {
+	request := wait.request
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.active, request.Id)
+	}()
+	w := &HarnessWait{Row: "K-95", Cause: HarnessWaitPerson, On: "your answer to " + request.Questions[0].Question, Holds: holds,
+		Deadline: request.Deadline, RunId: request.RunId, AgentId: request.AgentId, CallId: wait.callId}
+	for {
+		err := self.harness.Wait(ctx, w, wait.done, func() error { return self.resolve(wait, HarnessQuestionTimeout, nil, "") })
+		if ctx.Err() != nil {
+			return self.stopWaiting(ctx, wait)
+		}
+		if err != nil && !errors.Is(err, ErrHarnessQuestionNotPending) {
+			if errors.Is(err, ErrHarnessWaitInvalid) {
+				return nil, err
+			}
+			self.harness.log.Warningf("[harness]a question is still waiting for its answer to persist: %v", err)
+			w.Deadline = self.harness.clock.Now().Add(max(self.harness.settings.RetryBase, time.Second))
+			continue
+		}
+		answer := wait.answer
+		self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(answer))
+		if answer.Source == HarnessQuestionCanceled {
+			return nil, context.Canceled
+		}
+		return answer, nil
 	}
 }
 
@@ -522,7 +576,7 @@ func (self *harnessQuestions) stopWaiting(ctx context.Context, wait *harnessQues
 	wait.stopping = true
 	self.stateLock.Unlock()
 	return self.stopQuestion(ctx, wait, func() (*HarnessQuestionResolution, error) {
-		err := self.resolve(wait, HarnessQuestionCanceled, nil)
+		err := self.resolve(wait, HarnessQuestionCanceled, nil, "")
 		select {
 		case <-wait.done:
 			return wait.answer, err
@@ -570,10 +624,12 @@ func (self *harnessQuestions) stopQuestion(ctx context.Context, wait *harnessQue
 			self.harness.log.Warningf("[harness]the stopped question's cancellation did not persist: %v", errors.Join(cancelErr, stopErr))
 			logged = true
 		}
-		select {
-		case <-self.harness.clock.After(max(self.harness.settings.RetryBase, time.Second)):
-		case <-closing:
-			return nil, ctx.Err()
+		retry := &HarnessWait{Row: "K-26", Cause: HarnessWaitStore, Holds: HarnessWaitHoldsCall,
+			On: "a durable cancellation of the question", RunId: wait.request.RunId, AgentId: wait.request.AgentId,
+			CallId: wait.callId, Deadline: self.harness.clock.Now().Add(max(self.harness.settings.RetryBase, time.Second))}
+		err := self.harness.Wait(context.WithoutCancel(ctx), retry, closing, nil)
+		if !errors.Is(err, ErrHarnessWaitDeadline) {
+			return nil, errors.Join(ctx.Err(), err)
 		}
 	}
 }

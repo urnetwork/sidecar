@@ -373,18 +373,21 @@ type harnessStreamBlock struct {
 
 // The response as it streams: its blocks, its usage and its charge.
 type harnessStream struct {
-	agent       *harnessAgent
-	receipt     *harnessTurnReceipt
-	model       string
-	provider    string
-	label       ComputeLabel
-	maxOutput   int64
-	blocks      []*harnessStreamBlock
-	toolIndexes map[string]int
-	usage       *HarnessPiUsage
-	actualUsage *InferUsage
-	started     bool
-	silent      bool
+	nextRead     int
+	prefixClosed bool
+	earlyReads   []*harnessEarlyRead
+	agent        *harnessAgent
+	receipt      *harnessTurnReceipt
+	model        string
+	provider     string
+	label        ComputeLabel
+	maxOutput    int64
+	blocks       []*harnessStreamBlock
+	toolIndexes  map[string]int
+	usage        *HarnessPiUsage
+	actualUsage  *InferUsage
+	started      bool
+	silent       bool
 }
 
 // The assistant message the blocks make so far, with stopReason.
@@ -678,6 +681,14 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	}
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
+	// Until ownership passes to runTools, failed calls must join and record reads they started.
+	defer func() {
+		for _, read := range stream.earlyReads {
+			if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
+				self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)
+			}
+		}
+	}()
 	var failure *InferError
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
@@ -697,6 +708,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 				receipt.attestation = event.Attest
 			}
 			stream.take(event)
+			if event.Kind == InferEventToolCallEnd && failure == nil {
+				stream.startReadyReads(ctx, toolAdmission)
+			}
 		}
 	}, observed)
 	if err != nil {
@@ -761,6 +775,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		message.object.set(harnessQuestionTurnIdMember, entry.Id())
 	}
 	message.toolAdmission = toolAdmission
+	message.earlyReads, stream.earlyReads = stream.earlyReads, nil
 	return message, nil, nil
 }
 

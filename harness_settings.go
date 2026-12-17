@@ -103,6 +103,8 @@ type HarnessSettings struct {
 	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
 	// the design's bound. Non-positive takes the default.
 	ToolRefusalByteCount int
+	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
+	AskAndContinue bool
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
@@ -303,6 +305,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		ToolRefusalByteCount:    1024,
+		AskAndContinue:          true,
 		QuestionGuidedCallCount: 3,
 		QuestionLeanCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,

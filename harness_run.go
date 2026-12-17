@@ -105,6 +105,7 @@ var _ HarnessRunStore = (*RunStore)(nil)
 
 // What a run is built on.
 type HarnessRunArgs struct {
+	harness *Harness
 	RunId   Id
 	AgentId Id
 	// The signed registration this run spends against, when the skill holds one.
@@ -130,6 +131,7 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
+	harness        *Harness
 	runId          Id
 	agentId        Id
 	billingAgentId *Id
@@ -154,6 +156,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		return nil, ErrHarnessRunInvalid
 	}
 	run := &HarnessRun{
+		harness:        args.harness,
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,

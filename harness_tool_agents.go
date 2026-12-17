@@ -334,13 +334,14 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := tool.harness.clock.AfterFunc(timeout, cancel)
-	defer stop()
+	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: caller.run.Id(), AgentId: caller.id,
+		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
 	caller.yieldWorkSlot(ctx, func() {
-		settled = target.WaitForIdle(waitCtx) == nil
+		target.stateLock.Lock()
+		idle := target.idle
+		target.stateLock.Unlock()
+		settled = tool.harness.Wait(ctx, wait, idle, nil) == nil
 	})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

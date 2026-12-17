@@ -133,7 +133,7 @@ func (self *HarnessRun) ParkUnder(row string, deadline time.Time) error {
 		self.parkPolicy.Store(nil)
 		return nil
 	}
-	if _, ok := harnessWaitRegister[row]; !ok || deadline.IsZero() {
+	if row != "K-86" || deadline.IsZero() {
 		return fmt.Errorf("%w: %q", ErrHarnessWaitInvalid, row)
 	}
 	self.parkPolicy.Store(&harnessParkPolicy{row: row, deadline: deadline})
@@ -206,7 +206,10 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		expires = parked.NotAfter
 	}
 	if policy := call.run.parkPolicy.Load(); policy != nil {
-		row, expires = policy.row, policy.deadline
+		row = policy.row
+		if policy.deadline.Before(expires) {
+			expires = policy.deadline
+		}
 	}
 	entry := &harnessParkedCall{
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
@@ -326,7 +329,17 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 // Makes entry's call again now its approval moved. Answers true once the call is settled: it ran, or was refused at
 // its check; false where it parked again, on the same approval (a decision the gate did not count) or a new one.
 func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParkedCall) bool {
+	claim := entry.agent.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+	defer entry.agent.keyQueue.release(claim)
+	if claim.acquire(ctx, entry.agent) != nil {
+		return true
+	}
+	if !self.harness.clock.Now().Before(entry.view.Expires) {
+		self.settle(ctx, entry, HarnessParkedExpired, "its approval expired before the call could run")
+		return true
+	}
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
+	call.parkable = func() bool { return true }
 	call.announcedApprovals = []Id{entry.view.ApprovalId}
 	ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, nil)
 	parked := (*harnessParkedError)(nil)
@@ -335,11 +348,12 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		return false
 	case errors.As(err, &parked):
 		// its action is not what the person approved: a new request, showing what changed
+		waitingOn := harnessParkedWaitingOn(self.harness, parked.ApprovalId, entry.toolCall.Name)
 		self.stateLock.Lock()
 		was := entry.view.ApprovalId
 		entry.view.ChangedFrom = &was
 		entry.view.ApprovalId = parked.ApprovalId
-		entry.view.WaitingOn = harnessParkedWaitingOn(self.harness, parked.ApprovalId, entry.toolCall.Name)
+		entry.view.WaitingOn = waitingOn
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
 			entry.view.Expires = parked.NotAfter
 		}
@@ -409,7 +423,7 @@ func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 
 // Emits a parked-call event, logging one that does not emit.
 func (self *harnessParkedCalls) emit(agentId Id, event *HarnessEvent) {
-	if err := self.harness.Emit(agentId, event); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if _, err := self.harness.publishEvent(agentId, event, nil); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's event did not emit: %v", err)
 	}
 }

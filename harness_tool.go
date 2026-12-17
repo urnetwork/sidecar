@@ -121,6 +121,8 @@ type HarnessCall struct {
 	approvalWait func(bool)
 	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
 	parkable func() bool
+	// The native caller whose lifetime owns pending questions and approvals.
+	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
 	// the O tier's gate outcome, set by the before-hook before Execute
@@ -312,6 +314,12 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
+		return nil, ErrHarnessToolTierInvalid
+	}
+	if len(call.announcedApprovals) != 0 && tier != HarnessToolTierOutward {
+		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
 	ctx, done := harnessObserveToolWork(ctx, call)

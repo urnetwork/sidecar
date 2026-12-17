@@ -24,8 +24,11 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // Where a key points (§34.6's kinds).
@@ -97,7 +100,7 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 		return []HarnessToolKey{harnessFileKey(path(), false)}
 	case "write", "edit":
 		return []HarnessToolKey{harnessFileKey(path(), true)}
-	case "ls", "find", "grep", HarnessToolRg:
+	case "ls", "find", "grep", "rg":
 		return []HarnessToolKey{harnessWorkspaceKey(path(), false)}
 	case harnessToolBash:
 		var named struct {
@@ -107,24 +110,56 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 			return []HarnessToolKey{harnessWorkspaceKey(".", true)}
 		}
 		return harnessBashKeys(*named.Command)
-	case HarnessToolGit:
+	case "git":
 		var named struct {
 			Args []string `json:"args"`
 		}
 		if json.Unmarshal(args, &named) != nil || len(named.Args) == 0 {
 			return []HarnessToolKey{{Kind: string(harnessKeyRepo), Name: ".", Writes: true}}
 		}
+		root := "."
+		if len(named.Args) >= 3 && named.Args[0] == "-C" {
+			root = harnessWorkspaceKey(named.Args[1], false).Name
+			named.Args = named.Args[2:]
+		}
+		key := HarnessToolKey{Kind: string(harnessKeyRepo), Name: root}
 		switch named.Args[0] {
 		case "status", "log", "diff", "show", "grep":
-			return []HarnessToolKey{{Kind: string(harnessKeyRepo), Name: "."}}
+		default:
+			key.Writes = true
 		}
-		return []HarnessToolKey{{Kind: string(harnessKeyRepo), Name: ".", Writes: true}}
+		return []HarnessToolKey{key}
+	case "agent_wait", "agent_prompt", "agent_stop", "agent_send":
+		var target struct {
+			Agent string `json:"agent"`
+		}
+		if json.Unmarshal(args, &target) == nil {
+			if agentTool, ok := tool.(*harnessAgentTool); ok {
+				if agent, err := agentTool.harness.agentByIdOrName(target.Agent); err == nil {
+					target.Agent = agent.id.String()
+				}
+			}
+			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: tool.Name() != "agent_wait"}}
+		}
+	case "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
+		var target struct {
+			Name    string `json:"name"`
+			Enclave string `json:"enclave"`
+		}
+		if json.Unmarshal(args, &target) == nil {
+			if target.Name == "" {
+				target.Name = target.Enclave
+			}
+			return []HarnessToolKey{{Kind: "enclave", Name: target.Name, Writes: tool.Name() != "enclave_list"}}
+		}
+	case "ui_request":
+		return []HarnessToolKey{{Kind: "screen", Writes: true}}
 	case HarnessToolEvsRead, HarnessToolEvsList, HarnessToolEvsHistory:
 		return []HarnessToolKey{harnessEvsKey(args, false)}
 	case HarnessToolEvsWrite, HarnessToolEvsDelete:
 		return []HarnessToolKey{harnessEvsKey(args, true)}
 	case HarnessToolEvsRepos, HarnessToolResultRead, HarnessToolSkillRead, WebSearchToolName, "web_fetch",
-		HarnessToolComputeBalance:
+		"compute_balance", "models_list", "listeners_list":
 		return []HarnessToolKey{}
 	}
 	return []HarnessToolKey{{Kind: string(harnessKeyEvery), Writes: true}}
@@ -269,9 +304,10 @@ func harnessKeysConflict(a HarnessToolKey, b HarnessToolKey) bool {
 		return true
 	}
 	if a.Kind == string(harnessKeyEvs) && b.Kind == string(harnessKeyEvs) {
-		return a.Name == "" || b.Name == "" || a.Name == b.Name
+		left, right := strings.TrimSuffix(a.Name, "/"), strings.TrimSuffix(b.Name, "/")
+		return left == "" || right == "" || left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/")
 	}
-	if a.Kind == b.Kind && a.Name == b.Name {
+	if a.Kind == b.Kind && (a.Name == b.Name || a.Name == "" || b.Name == "") {
 		return true
 	}
 	return harnessKeyHolds(a, b) || harnessKeyHolds(b, a)
@@ -287,4 +323,54 @@ func harnessCallsConflict(a []HarnessToolKey, b []HarnessToolKey) (HarnessToolKe
 		}
 	}
 	return HarnessToolKey{}, false
+}
+
+// Reservations are made in call order before dispatch. A retry after approval joins the same queue anew.
+type harnessKeyQueue struct {
+	stateLock sync.Mutex
+	active    []*harnessKeyClaim
+}
+
+// One call and the completions that must precede it.
+type harnessKeyClaim struct {
+	keys    []HarnessToolKey
+	callId  string
+	done    chan struct{}
+	earlier []*harnessKeyClaim
+}
+
+// Capture the dependencies before any later call may enter.
+func (self *harnessKeyQueue) reserve(keys []HarnessToolKey, callId string) *harnessKeyClaim {
+	claim := &harnessKeyClaim{keys: keys, callId: callId, done: make(chan struct{})}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, earlier := range self.active {
+		if _, conflict := harnessCallsConflict(keys, earlier.keys); conflict {
+			claim.earlier = append(claim.earlier, earlier)
+		}
+	}
+	self.active = append(self.active, claim)
+	return claim
+}
+
+// Canceled calls cannot execute, even when the conflicting key is released simultaneously.
+func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) error {
+	for _, earlier := range self.earlier {
+		key, _ := harnessCallsConflict(self.keys, earlier.keys)
+		wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: agent.run.Id(),
+			AgentId: agent.id, CallId: self.callId, On: "call " + earlier.callId + " touching " + key.String()}
+		if err := agent.harness.Wait(ctx, wait, earlier.done, nil); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// Wake all dependent calls only after the effect and its result have settled.
+func (self *harnessKeyQueue) release(claim *harnessKeyClaim) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	index := slices.Index(self.active, claim)
+	self.active = slices.Delete(self.active, index, index+1)
+	close(claim.done)
 }
