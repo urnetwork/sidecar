@@ -27,6 +27,7 @@ const worker = {model: args.model ?? 'opus', effort: args.effort ?? 'xhigh'}
 const observer = {model: 'sonnet', effort: 'low'}
 const results = []
 const stalled = []
+const reported = new Map()
 const settings = {emptyLimit: args.emptyLimit ?? 3, waitMinutes: args.waitMinutes ?? 9}
 let empty = 0
 
@@ -55,9 +56,23 @@ while (true) {
   if (state.id !== lane || args.expectItems != null && args.expectItems !== state.count) {
     throw Error('Board identity or item count changed. Refresh board-progress --launch.')
   }
+  // A receipt that leaves a member ready may reflect a queue rollback.
+  // Reconcile once and preserve repeated discrepancies for the coordinator.
+  const ready = state.items.filter(item => !item.waitFor.length).map(item => ({
+    ...item,
+    tracks: item.tracks.filter(track => {
+      if (stalled.some(entry => entry.track === track)) return false
+      const previous = reported.get(track)
+      if (previous?.repeated) {
+        stalled.push({track, reason: 'receipt disagrees with live board', receipt: previous.receipt})
+        return false
+      }
+      return true
+    }),
+  })).filter(item => item.tracks.length)
   if (!state.items.length) break
-  const ready = state.items.filter(item => !item.waitFor.length)
   if (!ready.length) {
+    if (stalled.length) return {lane, results, stalled, waiting: state.items}
     log(lane + ' waiting for ' + [...new Set(state.items.flatMap(item => item.waitFor))].join(', '))
     if (!settings.waitMinutes) return {lane, results, stalled, waiting: state.items}
     after = ' --wait-minutes ' + settings.waitMinutes
@@ -69,7 +84,9 @@ while (true) {
     for (const track of item.tracks) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track)) throw Error('Invalid track')
       const label = lane + ' ' + track
-      let prior = ''
+      let prior = reported.has(track)
+        ? 'The board still lists this member. Reconcile its queue, recorded outcome and verification before continuing.'
+        : ''
       const seen = new Set()
       while (true) {
         phase('Deliver')
@@ -88,7 +105,10 @@ ${prior}`, {...worker, phase: 'Deliver', label, schema: outcome})
           {...observer, phase: 'Verify', label: label + ' verify', schema: proof})
         if (!receipt) break
         results.push({track, report, receipt})
-        if (['verified', 'landed', 'queued', 'claimed'].includes(receipt.status) && receipt.evidence.trim()) break
+        if (['verified', 'landed', 'queued', 'claimed'].includes(receipt.status) && receipt.evidence.trim()) {
+          reported.set(track, {receipt, repeated: reported.has(track)})
+          break
+        }
         if (['waiting', 'blocked'].includes(report.status) && receipt.status === report.status) {
           stalled.push({track, dependencies: report.waitingOn, holds: report.ownerHolds})
           break
@@ -106,14 +126,5 @@ ${prior}`, {...worker, phase: 'Deliver', label, schema: outcome})
     if (empty >= settings.emptyLimit) break
   }
   if (empty >= settings.emptyLimit) break
-  if (stalled.length) {
-    // Other ready members were processed above. Preserve the exact outstanding work for recovery.
-    const next = await ask(`Run ${fm}/board-progress --lane ${lane} and return the JSON exactly.`,
-      {...observer, phase: 'Verify', label: lane + ' reconcile', schema: snapshot})
-    if (!next) break
-    if (next.items.some(item => item.tracks.some(t => stalled.some(s => s.track === t)))) {
-      return {lane, results, stalled, waiting: next.items}
-    }
-  }
 }
 return {lane, results, stalled, interrupted: empty >= settings.emptyLimit}

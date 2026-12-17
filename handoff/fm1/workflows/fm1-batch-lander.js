@@ -9,7 +9,7 @@ const fm = root + '/.stack/scratch/lanes/fm1'
 const queue = root + '/.stack/state/fm1/landq'
 const strings = {type: 'array', items: {type: 'string'}}
 const record = properties => ({type: 'object', properties, required: Object.keys(properties)})
-const claim = record({tracks: strings, next: {type: 'integer'}, error: {type: 'string'}})
+const claim = record({tracks: strings, next: {type: 'integer'}, complete: {type: 'boolean'}, error: {type: 'string'}})
 const result = record({landed: strings, dropped: strings, commits: strings, checks: {type: 'string'}, notes: {type: 'string'}})
 const validation = record({missing: strings, evidence: {type: 'string'}})
 const batches = []
@@ -17,7 +17,7 @@ const observer = {model: 'sonnet', effort: 'low'}
 let next = args.start ?? 1
 let idle = 0
 let interrupted = 0
-const settings = {maxIdle: args.maxIdle ?? 40, recoveries: args.recoveries ?? 3}
+const settings = {maxIdle: args.maxIdle ?? Infinity, recoveries: args.recoveries ?? 3}
 
 while (idle < settings.maxIdle) {
   phase('Claim')
@@ -25,6 +25,7 @@ while (idle < settings.maxIdle) {
     {...observer, phase: 'Claim', label: 'claim ' + next + '.' + idle, schema: claim})
   if (!take || take.error) return {batches, interrupted: true, error: take?.error || 'reconcile outstanding claims'}
   if (!take.tracks.length) {
+    if (take.complete) break
     idle++
     continue
   }
