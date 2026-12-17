@@ -126,6 +126,56 @@ func plantConnectProto(t *testing.T, mainProto string, headProto string) *fixtur
 	return fixture
 }
 
+// A sidecar branch may have merged origin/main past the local main branch. The upstream
+// retirement then stands, and even a later fetch cannot hide the field upstream added beside it.
+func TestX9ReadsTheMainConnectMerged(t *testing.T) {
+	fixture := plantConnectProto(t,
+		"message Seal { bytes source = 1; }",
+		"message Seal { reserved 1; reserved \"source\"; bytes target = 2; }")
+	fixture.gitConnect("checkout", "-q", "-b", "upstream")
+	fixture.commitConnect("Retire source and add target")
+	fixture.gitConnect("branch", "sidecar")
+	fixture.writeSibling("connect/protocol/next.proto", "syntax = \"proto3\"; message Next {}")
+	fixture.commitConnect("Add a message after the merge")
+	fixture.gitConnect("update-ref", "refs/remotes/origin/main", "HEAD")
+	fixture.gitConnect("checkout", "-q", "sidecar")
+	wantFindings(t, fixture.open().x9ProtoFindings(t))
+
+	fixture.writeSibling("connect/protocol/transfer.proto", "syntax = \"proto3\"; package bringyour; message Seal { reserved 1; reserved \"source\"; }")
+	wantFindings(t, fixture.open().x9ProtoFindings(t), "removes field bringyour.Seal.target = 2")
+}
+
+// A divergent origin/main, even if merged into the checkout, cannot displace a
+// local main with fields of its own.
+func TestX9KeepsMainWhenTheBranchesDiverge(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.writeSibling("connect/protocol/transfer.proto", "syntax = \"proto3\"; package bringyour; message Seal { bytes source = 1; }")
+	fixture.commitConnect("Add source on the local main branch")
+	fixture.gitConnect("checkout", "-q", "-b", "sidecar", "main~1")
+	fixture.writeSibling("connect/protocol/transfer.proto", "syntax = \"proto3\"; package bringyour; message Seal {}")
+	fixture.commitConnect("Add a different Seal on the remote branch")
+	fixture.gitConnect("update-ref", "refs/remotes/origin/main", "HEAD")
+	wantFindings(t, fixture.open().x9ProtoFindings(t), "removes field bringyour.Seal.source = 1")
+}
+
+func TestX9FailsOnASidecarOnlyRetirement(t *testing.T) {
+	fixture := plantConnectProto(t, "message Seal { bytes source = 1; }", "message Seal { reserved 1; reserved \"source\"; }")
+	wantFindings(t, fixture.open().x9ProtoFindings(t), "removes field bringyour.Seal.source = 1")
+}
+
+func TestX9KeepsMainReservations(t *testing.T) {
+	for _, entry := range []struct {
+		head string
+		want string
+	}{
+		{head: "reserved 1; bytes source = 2;", want: "drops reserved name bringyour.Seal.source"},
+		{head: "reserved \"source\"; bytes target = 1;", want: "drops reserved field number 1 of bringyour.Seal"},
+	} {
+		fixture := plantConnectProto(t, "message Seal { reserved 1; reserved \"source\"; }", "message Seal { "+entry.head+" }")
+		wantFindings(t, fixture.open().x9ProtoFindings(t), entry.want)
+	}
+}
+
 func TestX9FailsOnARenumberedField(t *testing.T) {
 	fixture := plantConnectProto(t, "message Seal {\n    bytes source = 1;\n}\n", "message Seal {\n    bytes source = 2;\n}\n")
 	wantFindings(t, fixture.open().x9ProtoFindings(t), "connect's HEAD renumbers field bringyour.Seal.source from 1 to 2")
@@ -157,6 +207,7 @@ func TestX9AllowsAnAddedField(t *testing.T) {
 // With nothing to compare against, the rule cannot show anything additive, so it fails.
 func TestX9FailsWithoutConnectsMain(t *testing.T) {
 	fixture := newFixture(t)
+	fixture.gitConnect("update-ref", "refs/remotes/origin/main", "HEAD")
 	fixture.gitConnect("branch", "-m", "main", "trunk")
 	wantFindings(t, fixture.open().x9ProtoFindings(t), "has no main branch")
 }
