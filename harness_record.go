@@ -29,7 +29,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -466,10 +465,15 @@ func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, r
 			break
 		}
 	}
+	// the path's nodes as sent, one per path node, for the receipt's check of each against its recorded form
+	var liveNodes []*SessionRenderNode
 	render := func(recorded bool) (*SessionRenderInput, error) {
 		nodes, err := harnessRenderNodes(path, recorded)
 		if err != nil {
 			return nil, err
+		}
+		if !recorded {
+			liveNodes = nodes
 		}
 		byId := map[Id]*SessionRenderNode{}
 		for _, node := range nodes {
@@ -540,7 +544,7 @@ func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, r
 		Params:        params,
 	}
 	if receipt != nil {
-		receipt.takeRender(path, call)
+		receipt.takeRender(path, liveNodes, request, call)
 	}
 	return request, call, nil
 }
@@ -563,6 +567,9 @@ type harnessTurnReceipt struct {
 	vault       Id
 	inputKey    string
 	inputChain  [sha256.Size]byte
+	// the request as rendered to be sent, which the dispatch is held to; context's request_sha256 is the recorded
+	// form's, each part by its reference (§24.5), so it differs from this wherever the path holds a part
+	sentSha256  [sha256.Size]byte
 	context     *protocol.CallContext
 	appendClaim atomic.Bool
 	output      *RecordEntryRef
@@ -577,10 +584,14 @@ func harnessSealedSessionEntry(entry *RecordEntryRef) bool {
 		entry.Leaf != ([sha256.Size]byte{}) && entry.Commitment != ([sha256.Size]byte{})
 }
 
-// Retains the exact render only when its entire path belongs to the same native run, writer and vault.
-func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, call *protocol.CallContext) {
+// Retains the exact render only when its entire path belongs to the same run, writer and vault, and each node's
+// recorded item is its live item whole, so the request sent (live, one node per path node) is the one the recorded
+// context's request_sha256 names with each part by its reference (§24.5, §24.6). A node is the writer's either as
+// this native journal sealed it, or, in a reopened run (§24.7's resume), as the writer's own observed entry read back
+// verified from the same vault; the input is always one this journal sealed.
+func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*SessionRenderNode, request *InferRequest, call *protocol.CallContext) {
 	input := path[len(path)-1]
-	if !call.GetExact() || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
+	if !call.GetExact() || len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
 		return
 	}
 	record, ok := input.native.record.(*SidecarRecord)
@@ -588,24 +599,45 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, call *pro
 		return
 	}
 	vault := input.journaled.Entry.LogId
-	for _, held := range path {
-		if held.native != input.native || held.node.RunId != self.runId || held.node.AgentId != self.agentId ||
-			held.node.ParentRunId != nil || !harnessSealedSessionEntry(held.journaled.Entry) || held.journaled.Entry.LogId != vault {
+	for i, held := range path {
+		if held.node.RunId != self.runId || held.node.ParentRunId != nil {
+			return
+		}
+		if held.native != nil {
+			if held.native != input.native || held.node.AgentId != self.agentId || !harnessSealedSessionEntry(held.journaled.Entry) ||
+				held.journaled.Entry.LogId != vault {
+				return
+			}
+		} else if held.node.archived == nil || held.journaled != held.node.archived || held.node.recorded == nil ||
+			held.node.untrustedAccounting || held.node.archivedLogId != vault {
+			// reopened: recorded is set only for the writer's own observed entry (harnessNodesFromSessionView)
+			return
+		}
+		// a same_as node holds its item's references without its parts, so it fails here and the call is a gap
+		item, err := CanonicalJson(live[i].Item)
+		if err != nil || !sessionItemWhole(item, held.journaled.Item, held.journaled.Parts) {
 			return
 		}
 	}
+	sent, err := SessionRequestSha256Of(request)
+	if err != nil {
+		return
+	}
 	self.store, self.writer, self.vault = input.native, record.writer, vault
 	self.inputKey, self.inputChain = input.node.Entry.Id(), input.journaled.ChainSha256
+	self.sentSha256 = sent
 	self.context = proto.CloneOf(call)
 }
 
-// Accepts only the original signed assistant append extending the submitted logical request's input.
+// Accepts only the original signed assistant append extending the submitted logical request's input: the request
+// dispatched is the one rendered, and the output is recorded whole, a large part kept in blobs (never omitted) and
+// checked against the item as the Harness wrote it.
 func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
 	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended ||
 		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
-		!self.dispatched.requestHashed || !bytes.Equal(self.dispatched.requestSha256[:], self.context.GetRequestSha256()) ||
+		!self.dispatched.requestHashed || self.dispatched.requestSha256 != self.sentSha256 ||
 		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
-		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil || len(output.Parts) != 0 {
+		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil {
 		return
 	}
 	message := node.Entry.Message()
@@ -613,7 +645,7 @@ func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store
 		return
 	}
 	item, err := CanonicalJson(sessionNode.Item)
-	if err != nil || !bytes.Equal(item, output.Item) || sessionItemSha256(item) != output.ItemSha256 ||
+	if err != nil || !sessionItemWhole(item, output.Item, output.Parts) || sessionItemSha256(output.Item) != output.ItemSha256 ||
 		sessionChainSha256(self.inputChain[:], output.ItemSha256[:]) != output.ChainSha256 {
 		return
 	}
@@ -1278,7 +1310,7 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 			ItemSha256: [sha256.Size]byte(read.Body.GetItemSha256()), ChainSha256: [sha256.Size]byte(read.Body.GetChainSha256()),
 			Item: held.Body.GetItem(), Parts: held.Body.GetParts(), Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs()),
 		}
-		node.archived = archive
+		node.archived, node.archivedLogId = archive, view.LogId
 		node.untrustedAccounting = read.untrustedAccounting || held.untrustedAccounting
 		node.recordSequence = read.Seq
 		if read.Source == RecordSourceObserved && read.WriterSidecarId == sidecarId {
