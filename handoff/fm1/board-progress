@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Summarize FINAL-MERGE1, select outstanding work and check reported results."""
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+DONE = {"landed", "verified"}
+HELD = {"blocked", "deferred", "queued", "claimed"}
+STATES = DONE | HELD | {"not-started", "waiting", "committed-not-landed"}
+
+
+def read(path):
+    """Load a complete file. A damaged record must surface as an error."""
+    return json.loads(path.read_text())
+
+
+def name(value):
+    """Accept one ordinary repository, lane or track name."""
+    if not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", value) or value == "vault":
+        raise ValueError(f"invalid name {value!r}")
+    return value
+
+
+def ancestor(root, repo, rev):
+    """Verify the exact receiving branch without changing the checkout."""
+    if not re.fullmatch("[a-f0-9]{7,40}", rev):
+        return False
+    return subprocess.run(["git", "-C", str(root / name(repo)), "merge-base",
+                           "--is-ancestor", rev, "sidecar"], capture_output=True).returncode == 0
+
+
+class Board:
+    """One snapshot, counting moved items once and dispatching only to their current owner."""
+
+    def __init__(self, root):
+        """Read each track once so a concurrent landing cannot split its count."""
+        self.root = root
+        self.fm = root / ".stack/scratch/lanes/fm1"
+        self.state = root / ".stack/state/fm1"
+        self.records = {}
+        self.owners = {}
+        self.lanes = {}
+        self.items = {}
+        self.tracks = {}
+        for path in sorted((self.fm / "lanes").glob("*.json")):
+            lane = read(path)
+            lid = name(lane["id"])
+            if path.stem != lid:
+                raise ValueError(f"{path}: wrong lane {lid}")
+            self.lanes[lid] = lane
+            for i, item in enumerate(lane["items"]):
+                for track in item.get("tracks") or [item["track"]]:
+                    self.tracks[track] = self.status(track)
+                    if not item.get("note", "").lstrip().startswith("Moved to lane"):
+                        self.owners[track] = (lid, i)
+        if not self.tracks:
+            raise ValueError("no tracks found in " + str(self.fm))
+        for track, status in self.tracks.items():
+            if status in DONE:
+                continue
+            if track not in self.owners:
+                raise ValueError(f"{track}: no receiving lane")
+            lid, i = self.owners[track]
+            self.items.setdefault(lid, {}).setdefault(i, []).append(track)
+        self.counts = Counter(self.tracks.values())
+        self.total = len(self.tracks)
+        self.done = sum(self.counts[s] for s in DONE)
+
+    def status(self, track):
+        """An enqueue may precede the status write, and a landing may precede queue cleanup."""
+        if track not in self.records:
+            filename = name(track) + ".json"
+            path = self.state / "status" / filename
+            record = read(path) if path.exists() else {"status": "not-started"}
+            if record.get("track", track) != track or record.get("status") not in STATES:
+                raise ValueError(f"bad status file for {track}")
+            if record["status"] not in DONE:
+                queue = self.state / "landq"
+                for subdir, status in (("claimed", "claimed"), ("", "queued")):
+                    if (queue / subdir / filename).exists():
+                        record["status"] = status
+                        break
+            self.records[track] = record
+        return self.records[track]["status"]
+
+    def ready(self, dep):
+        """Unknown and blocked dependencies remain outstanding."""
+        if dep.startswith("commit:"):
+            _, repo, rev = dep.split(":")
+            return ancestor(self.root, repo, rev)
+        return self.status(dep) in DONE
+
+    def work(self, lid):
+        """Retain original indices and every unfinished child of a grouped item."""
+        rows = []
+        for i, members in sorted(self.items.get(lid, {}).items()):
+            active = [t for t in members if self.tracks[t] not in HELD]
+            if not active:
+                continue
+            item = self.lanes[lid]["items"][i]
+            waits = [d for d in item.get("waitFor", []) if not self.ready(d)]
+            rows.append({"index": i, "track": item["track"], "kind": item["kind"],
+                         "tracks": active, "waitFor": waits})
+        return rows
+
+    def verify(self, track):
+        """Require queue evidence, a verification explanation or landed revisions."""
+        status = self.status(track)
+        record = self.records[track]
+        if status in {"queued", "claimed"}:
+            q = self.state / "landq"
+            handoff = self.root / ".stack/scratch" / track / "LAND-HANDOFF.md"
+            filename = track + ".json"
+            if not handoff.is_file() or not handoff.read_text().strip():
+                raise ValueError(f"{track}: missing handoff")
+            if not any((d / filename).is_file() and read(d / filename)["track"] == track
+                       for d in (q, q / "claimed")):
+                raise ValueError(f"{track}: missing queue entry")
+        elif status in DONE:
+            commits = record.get("commits") or []
+            if not record.get("line", "").strip() or (status == "landed" and not commits):
+                raise ValueError(f"{track}: missing evidence")
+            for ref in commits:
+                repo, rev = ref.split("@")
+                if not ancestor(self.root, repo, rev):
+                    raise ValueError(f"{track}: {ref} is not on sidecar")
+        else:
+            raise ValueError(f"{track}: {status}")
+        return status
+
+    def render(self, args):
+        """Keep the existing summary and launch formats available alongside structured output."""
+        left = self.total - self.done
+        details = ", ".join(f"{n} {s}" for s, n in self.counts.most_common() if s not in DONE)
+        if args.json:
+            print(json.dumps(dict(done=self.done, total=self.total, remaining=left,
+                                  counts=self.counts, lanes={l: self.work(l) for l in self.items})))
+            return
+        if args.bar:
+            fill = 20 * self.done // self.total
+            print("[" + "█" * fill + "░" * (20 - fill) + "]", end=" ")
+        print(f'{self.done} of {self.total} tracks done ({self.counts["landed"]} landed, '
+              f'{self.counts["verified"]} verified); {left} remaining' + (": " + details if left else ""))
+        for lid in sorted(self.items):
+            if args.open:
+                print(lid + ": " + " ".join(f"{t}:{self.tracks[t]}"
+                      for members in self.items[lid].values() for t in members))
+            if args.launch or args.ready:
+                rows = self.work(lid)
+                if args.ready:
+                    for row in rows:
+                        if not row["waitFor"]:
+                            print(lid + " ready: " + " ".join(row["tracks"]))
+                if args.launch and rows:
+                    launch = dict(lane=lid, laneFile=str(self.fm / "lanes" / (lid + ".json")),
+                                  model="opus", effort="xhigh", expectItems=len(self.lanes[lid]["items"]),
+                                  startAt=rows[0]["index"])
+                    print(f"{lid} ({len(rows)} open items): " + json.dumps(launch))
+
+
+def main():
+    """Poll only on request. A lane can wait for its next ready item without tying up a worker."""
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--root", type=Path, default=Path("/Users/builder/urnetwork-sidecar"))
+    for flag in ("bar", "open", "launch", "ready", "json"):
+        cli.add_argument("--" + flag, action="store_true")
+    cli.add_argument("--lane", help="show outstanding items for one workflow")
+    cli.add_argument("--verify", nargs="+", metavar="TRACK", help="verify receipt or queue evidence")
+    cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
+    cli.add_argument("--wait-minutes", type=int, default=0, help="wait for ready work within --lane")
+    args = cli.parse_args()
+    if args.wait_minutes < 0 or (args.wait_minutes and not args.lane):
+        cli.error("--wait-minutes requires --lane and a nonnegative value")
+    deadline = time.monotonic() + 60 * args.wait_minutes
+    if args.watch is not None and args.watch <= 0:
+        cli.error("watch interval must be positive")
+    while True:
+        board = Board(args.root)
+        if args.lane:
+            lane = board.lanes[args.lane]
+            rows = board.work(args.lane)
+            remaining = deadline - time.monotonic()
+            if rows and all(row["waitFor"] for row in rows) and remaining > 0:
+                time.sleep(min(30, remaining))
+                continue
+            print(json.dumps(dict(id=args.lane, count=len(lane["items"]), items=rows)))
+        elif args.verify:
+            for t in args.verify:
+                print(t, board.verify(t))
+        else:
+            board.render(args)
+        sys.stdout.flush()
+        if not args.watch or board.done == board.total:
+            return
+        time.sleep(args.watch)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"board-progress: {error}")
