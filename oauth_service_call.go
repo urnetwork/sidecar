@@ -659,6 +659,9 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 		return nil, label, err
 	}
 	label := judgment.call.Label
+	if env.verifyOnly != nil && !harnessSameResource(env.verifyOnly, judgment.call) {
+		return nil, label, serviceRefusal(ServiceCodeRefused, nil, "no matching read for this change")
+	}
 	if err := self.admit(env, judgment.call, false); err != nil {
 		return nil, label, err
 	}
@@ -692,9 +695,15 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	if outward {
 		access.Clear()
 		result, err := self.writeOutward(ctx, env, judgment, arguments)
+		if err == nil {
+			self.verifyMutation(ctx, env, judgment.call, arguments, result)
+		}
 		return result, label, err
 	}
 	result, err := self.writeNow(ctx, judgment, access, arguments)
+	if err == nil {
+		self.verifyMutation(ctx, env, judgment.call, arguments, result)
+	}
 	return result, label, err
 }
 

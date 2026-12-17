@@ -438,12 +438,14 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 		if test.measured {
 			entry.Measured, entry.MeasuredOn = true, "2026-12-14"
 			entry.HarnessStrength = sidecar.HarnessStrengthStrong
+			entry.HarnessSettings = &sidecar.HarnessModelSettings{MeasuredOn: "2026-12-16", Effort: sidecar.InferEffortHigh, ParseGates: sidecar.HarnessSwitchOff, CostStopNanoUsd: 2_100_000_000}
 		}
 		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {catalog, catalog}}}
 		cli, output, _ := testUrModelsCli(t, stand)
 		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Alias})
 		printed := output.stdout.String()
 		if code != urExitOk || !strings.Contains(printed, test.want) || !strings.Contains(printed, urHarnessStrengthExplanation) ||
+			strings.Contains(printed, "settings measured 2026-12-16: cost_stop_nano_usd=2100000000, effort=high, parse_gates=off") != test.measured ||
 			strings.Contains(printed, catalog.Entries[0].Name) {
 			t.Fatalf("model detail %d: %s %s", code, printed, output.stderr)
 		}

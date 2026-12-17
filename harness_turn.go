@@ -300,7 +300,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	if self.amplifier.start == nil {
 		self.startAmplifier()
 	}
+	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
+	defer func() { reviews.close() }()
 	first := paused == nil
+	if first {
+		self.progress = harnessProgress{}
+	}
 	pending := []*harnessQueued{}
 	followUp := false
 	for {
@@ -360,11 +365,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
+			var meter *HarnessTurnMeter
 			if 0 < len(toolCalls) {
 				response := harnessResponseUsageOf(message)
-				var meter *HarnessTurnMeter
 				settleMeter := func() *HarnessTurnMeter {
-					meter = self.settleMeter(ctx, response)
+					self.progress.settle()
+					meter = self.settleMeter(ctx, response, turnCount)
 					return meter
 				}
 				var batch []*HarnessPiMessage
@@ -402,6 +408,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.harness.journal.TurnEnd(ctx, self.run.Id()); err != nil {
 				self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 			}
+			if end := self.checkProgress(ctx, meter); end != nil {
+				return end
+			}
 			hasMoreToolCalls = 0 < len(toolCalls)
 			if ctx.Err() != nil {
 				return self.aborted()
@@ -411,6 +420,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if err := self.teacherHint(ctx, results, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
+				reviews.observe(self)
 				if end := self.checkLoop(ctx, message, results, newMessages); end != nil {
 					return end
 				}
@@ -425,6 +435,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if end := self.reviewPlan(ctx, !hasMoreToolCalls, newMessages); end != nil {
 					return end
 				}
+				hasMoreToolCalls = true
+			}
+			if arrived, err := reviews.deliver(ctx, self, newMessages); err != nil {
+				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+			} else if arrived {
 				hasMoreToolCalls = true
 			}
 			pending = self.takeSteering()
@@ -448,7 +463,10 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		if len(pending) == 0 {
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
+		reviews.close()
+		reviews = newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 		self.run.startPrompt()
+		self.progress = harnessProgress{}
 		followUp = true
 		turnCount = 0
 	}

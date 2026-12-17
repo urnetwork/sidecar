@@ -66,9 +66,9 @@ type InferAmplifiers struct {
 	Compaction         string             `json:"compaction,omitempty"`
 	MeterShare         bool               `json:"meter_share,omitempty"`
 	TimingHint         bool               `json:"timing_hint,omitempty"`
-	ParallelAttempts   int                `json:"parallel_attempts,omitempty"`
+	ParallelAttempts   int64              `json:"parallel_attempts,omitempty"`
 	SuggestedMentor    string             `json:"suggested_mentor,omitempty"`
-	MentorGainPoints   int                `json:"mentor_gain_points,omitempty"`
+	MentorGainPoints   int64              `json:"mentor_gain_points,omitempty"`
 	MentorCostNanoUsd  uint64             `json:"mentor_cost_nano_usd,omitempty"`
 }
 

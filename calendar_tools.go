@@ -157,6 +157,7 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 
 // One call as the core sees it: who makes it, its run's taint, and the run's gate.
 type CalendarToolEnv struct {
+	readback *harnessReadback
 	// A typed reader named the calendar, outside this run's general taint.
 	readerValues func(...string) bool
 	AgentId      Id
@@ -568,6 +569,7 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 	}
 	run := call.Run()
 	env := &CalendarToolEnv{
+		readback:   &call.readback,
 		AgentId:    call.AgentId(),
 		RunId:      run.Id(),
 		ToolCallId: call.ToolCallId(),

@@ -107,6 +107,7 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	readback harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
 	enclaveDir    string

@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,19 +29,19 @@ type harnessUrCommand struct {
 // Collects both parts of the command name before considering a single-word name.
 func harnessUrCommands() []harnessUrCommand {
 	return []harnessUrCommand{
-		{name: "rg", usage: "[-inF] <pattern> [path]", tool: "grep", positionals: "pattern path"},
+		{name: "rg", usage: "[options] <pattern> [path]", tool: "rg"},
 		{name: "grep", usage: "[-inF] <pattern> [path]", tool: "grep", positionals: "pattern path"},
 		{name: "find", usage: "<pattern> [--path <path>]", tool: "find", positionals: "pattern"},
 		{name: "ls", usage: "[path]", tool: "ls", positionals: "path"},
-		{name: "open", usage: "<path or words>", tool: "open", positionals: "path"},
+		{name: "open", usage: "<path or words>", tool: "find", positionals: "pattern"},
 		{name: "search", usage: "<words>", tool: "search", positionals: "query"},
 		{name: "evs read", usage: "<path>", tool: "evs_read", positionals: "path"},
 		{name: "evs list", usage: "<path>", tool: "evs_list", positionals: "path"},
 		{name: "evs history", usage: "<path>", tool: "evs_history", positionals: "path"},
-		{name: "evs write", usage: "<path> (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
-		{name: "evs delete", usage: "<path>", tool: "evs_delete", positionals: "path"},
+		{name: "evs write", usage: "<path> [--base-version <n>] (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
+		{name: "evs delete", usage: "<path> --base-version <n>", tool: "evs_delete", positionals: "path"},
 		{name: "record query", usage: "<log>", tool: "record_query", positionals: "log"},
-		{name: "record append", usage: "<log> (entry in stdin)", tool: "record_append", positionals: "log", input: "entry"},
+		{name: "record append", usage: "<kind> (text in stdin)", tool: "record_append", positionals: "kind", input: "text"},
 		{name: "mail list", usage: "[--unread] [--alias <address>]", tool: HarnessToolMailList},
 		{name: "mail read", usage: "<id>", tool: HarnessToolMailRead, positionals: "id"},
 		{name: "calendar list", usage: "[--from <time>] [--to <time>]", tool: CalendarToolList},
@@ -184,19 +185,25 @@ func harnessUrValue(property *harnessToolSchema, word string) (any, bool) {
 
 // Convert the arguments after the command name to the same JSON its typed tool takes. Reject duplicates,
 // including fields supplied both as flags and positionals. Git's own handler takes literal argv.
-func (self harnessUrCommand) arguments(words []string, stdin *string, schema *harnessToolSchema, limit int) ([]byte, error) {
+func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, words []string, stdin *string, schema *harnessToolSchema, limit int) ([]byte, error) {
 	invalid := errors.New("Usage: " + self.help())
 	if schema == nil || (stdin != nil && (self.input == "" || strings.ContainsAny(*stdin, "⟦⟧"))) {
 		return nil, invalid
 	}
 	fields := map[string]any{}
-	switch self.name {
-	case "git":
+	switch {
+	case self.name == "git" || self.name == "rg" || self.name == "grep" && schema.properties["args"] != nil:
 		if len(words) == 0 {
 			return nil, invalid
 		}
 		fields["args"] = words
-	case "models show":
+	case self.name == "open":
+		if len(words) == 0 || strings.HasPrefix(words[0], "-") {
+			return nil, invalid
+		}
+		fields["pattern"] = strings.Join(words, " ")
+		fields["limit"] = harness.settings.OpenCardCount
+	case self.name == "models show":
 		if len(words) != 1 || words[0] == "" || strings.HasPrefix(words[0], "-") {
 			return nil, invalid
 		}
@@ -266,6 +273,11 @@ func (self harnessUrCommand) arguments(words []string, stdin *string, schema *ha
 				return nil, invalid
 			}
 			fields[self.input] = *stdin
+		}
+	}
+	if strings.HasPrefix(self.name, "evs ") && schema.properties["repo"] != nil {
+		if err := harness.urEvsFields(ctx, self.name, fields); err != nil {
+			return nil, err
 		}
 	}
 	data, err := json.Marshal(fields)

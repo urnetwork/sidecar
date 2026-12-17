@@ -228,6 +228,15 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 			failures = append(failures, result.detail)
 		}
 	}
+	if guard.readback.verified > 0 {
+		checked = append(checked, fmt.Sprintf("%d writes verified by readback", guard.readback.verified))
+	}
+	if guard.readback.different > 0 {
+		failures = append(failures, fmt.Sprintf("%d writes differ on readback. Do not repeat an outward action.", guard.readback.different))
+	}
+	if guard.readback.unknown > 0 && len(failures) == 0 {
+		return harnessOutcome{status: "none", detail: "A write could not be read back."}
+	}
 	if len(failures) > 0 {
 		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
 	}
@@ -270,6 +279,9 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 		}
 	}
 	self.memory.repaired = true
+	if guard.readback.different > 0 {
+		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
+	}
 	text := "Check failed. Repair the result before delivering it.\n" + HarnessUntrustedText("check evidence", guard.checks.detail)
 	var point *harnessTurnPoint
 	if !guard.repairing {

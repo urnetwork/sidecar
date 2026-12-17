@@ -49,7 +49,7 @@ const (
 	harnessAgentLaunchDescription = "Launches a sub-agent in this Harness on a model from models_list, with instructions it starts on: " +
 		"name it for its task, give it the tools it needs (empty for its profile's set), and optionally a budget in USD per " +
 		"day, month and run, which comes out of yours. A model a rule refuses answers model_refused, one whose disclosure " +
-		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep."
+		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
 		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
 	harnessAgentWaitDescription = "Waits until an agent of this Harness settles and returns its last message, or, past timeout_ms, that it " +

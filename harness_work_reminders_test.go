@@ -16,7 +16,7 @@ func testWorkPlanReminderTools() map[string]*HarnessToolSpec {
 	return map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
 		"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
-			return &HarnessToolResult{Text: "looked up", Trust: HarnessToolTrusted}, nil
+			return &HarnessToolResult{Text: "looked up " + string(args), Trust: HarnessToolTrusted}, nil
 		}),
 	}
 }
@@ -113,7 +113,7 @@ func TestHarnessWorkPlanReminderCadence(t *testing.T) {
 		case 4:
 			calls = append(calls, harnessToolsCall([3]string{"invalid_report", AgentToolWorkPlan, `{"goal":42}`}))
 		default:
-			calls = append(calls, harnessToolsCall([3]string{fmt.Sprintf("lookup_%d", i), "lookup", "{}"}))
+			calls = append(calls, harnessToolsCall([3]string{fmt.Sprintf("lookup_%d", i), "lookup", fmt.Sprintf(`{"example":%d}`, i)}))
 		}
 	}
 	calls = append(calls, harnessTextCall("finished"))
@@ -185,7 +185,7 @@ func TestHarnessWorkPlanReminderReportAndClear(t *testing.T) {
 	}
 	work := func(count int) {
 		for range count {
-			add("lookup", "{}")
+			add("lookup", fmt.Sprintf(`{"example":%d}`, len(calls)))
 		}
 	}
 	work(4)

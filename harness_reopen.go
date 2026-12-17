@@ -38,20 +38,25 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	PlanFirst      bool           `json:"plan_first,omitempty"`
-	SingleAttempt  bool           `json:"single_attempt,omitempty"`
-	AgentId        Id             `json:"agent_id"`
-	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
-	StatusCardId   Id             `json:"status_card_id,omitzero"`
-	RunId          Id             `json:"run_id"`
-	Name           string         `json:"name"`
-	Model          string         `json:"model"`
-	Profile        HarnessProfile `json:"profile"`
-	Tools          []string       `json:"tools,omitempty"`
-	Budget         *HarnessBudget `json:"budget,omitempty"`
-	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
-	Parent         *Id            `json:"parent,omitempty"`
-	Depth          int            `json:"depth,omitempty"`
+	PlanFirst     bool `json:"plan_first,omitempty"`
+	SingleAttempt bool `json:"single_attempt,omitempty"`
+	// Person-approved options survive a restart. An imported tool command cannot supply them.
+	Mentor                  string         `json:"mentor,omitempty"`
+	MentorLabelAcknowledged bool           `json:"mentor_label_acknowledged,omitempty"`
+	Fallback                string         `json:"fallback,omitempty"`
+	Test                    string         `json:"test,omitempty"`
+	AgentId                 Id             `json:"agent_id"`
+	BillingAgentId          *Id            `json:"billing_agent_id,omitempty"`
+	StatusCardId            Id             `json:"status_card_id,omitzero"`
+	RunId                   Id             `json:"run_id"`
+	Name                    string         `json:"name"`
+	Model                   string         `json:"model"`
+	Profile                 HarnessProfile `json:"profile"`
+	Tools                   []string       `json:"tools,omitempty"`
+	Budget                  *HarnessBudget `json:"budget,omitempty"`
+	MaxTurnCount            int            `json:"max_turn_count,omitempty"`
+	Parent                  *Id            `json:"parent,omitempty"`
+	Depth                   int            `json:"depth,omitempty"`
 	// The root run the run's calls share a prefix with where it is another run's, a launched child's root or a
 	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
 	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
@@ -268,6 +273,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		return
 	}
 	run := &harnessOpenRun{AgentId: agent.id, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+		Mentor: agent.spec.Mentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil}
@@ -490,6 +496,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
+	spec := &HarnessAgentSpec{Name: open.Name, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
+		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
+	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
+		return nil, err
+	}
 	runArgs := &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
@@ -523,8 +534,6 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	spec := &HarnessAgentSpec{Name: open.Name, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
-		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount

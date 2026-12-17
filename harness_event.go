@@ -347,7 +347,6 @@ const (
 	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted weak run's WeakMaxTurnCount backstop.
 	HarnessStopMaxTurns    = "max_turns"
 	HarnessStopLoop        = "loop"
-	HarnessStopNoProgress  = "no_progress"
 	HarnessStopCheckFailed = "check_failed"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"

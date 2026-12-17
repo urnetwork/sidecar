@@ -145,6 +145,8 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 // One call as the component sees it: who makes it, its run's taint and marks, the run's gate, and the person where one
 // can answer.
 type ServiceToolEnv struct {
+	readback     *harnessReadback
+	verifyOnly   *ServiceCall
 	readerTarget func(*ServiceCall) bool
 	AgentId      Id
 	RunId        Id
