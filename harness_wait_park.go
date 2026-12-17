@@ -126,7 +126,23 @@ func harnessParkedRowOf(kind SidecarActionKind) string {
 // Where a scheduled run's parked actions wait (§29.10): their row and the pause limit, from the first parked action.
 type harnessParkPolicy struct {
 	row      string
+	limit    time.Duration
+	start    sync.Once
 	deadline time.Time
+}
+
+// Begin the shared countdown exactly once. An individual request can expire
+// sooner without using up any other action's remaining time.
+func (self *harnessParkPolicy) expiresAt(now, requestDeadline time.Time) time.Time {
+	self.start.Do(func() {
+		if self.limit > 0 {
+			self.deadline = now.Add(self.limit)
+		}
+	})
+	if requestDeadline.Before(self.deadline) {
+		return requestDeadline
+	}
+	return self.deadline
 }
 
 // Parks the run's calls under row until deadline, whatever their kind: a scheduled run's paused actions, K-86, wait
@@ -141,6 +157,16 @@ func (self *HarnessRun) ParkUnder(row string, deadline time.Time) error {
 		return fmt.Errorf("%w: %q", ErrHarnessWaitInvalid, row)
 	}
 	self.parkPolicy.Store(&harnessParkPolicy{row: row, deadline: deadline})
+	return nil
+}
+
+// Applies a schedule's checked pause limit from the first action that parks.
+// Set it once before starting the run. A run that never parks uses no pause time.
+func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
+	if row != "K-86" || limit <= 0 {
+		return fmt.Errorf("%w: %q for %s", ErrHarnessWaitInvalid, row, limit)
+	}
+	self.parkPolicy.Store(&harnessParkPolicy{row: row, limit: limit})
 	return nil
 }
 
@@ -254,9 +280,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		if parked.Dialog == nil {
 			row = policy.row
 		}
-		if policy.deadline.Before(expires) {
-			expires = policy.deadline
-		}
+		expires = policy.expiresAt(now, expires)
 	}
 	entry := &harnessParkedCall{
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,

@@ -457,7 +457,14 @@ func TestHarnessParallelParkedWithoutApproval(t *testing.T) {
 			if err := agent.Run().ParkUnder("K-19", until); !errors.Is(err, ErrHarnessWaitInvalid) {
 				t.Fatalf("wrong schedule row %v", err)
 			}
-			if err := agent.Run().ParkUnder("K-86", until); err != nil {
+			if outcome == HarnessParkedExpired {
+				if err := agent.Run().ParkUnderFor("K-86", time.Hour); err != nil {
+					t.Fatal(err)
+				}
+				// Time spent before the first action parks does not count.
+				world.clock.Advance(2 * time.Hour)
+				until = world.clock.Now().Add(time.Hour)
+			} else if err := agent.Run().ParkUnder("K-86", until); err != nil {
 				t.Fatal(err)
 			}
 			world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("closed"))
@@ -626,5 +633,32 @@ func TestHarnessWaitCompactionUsesSummaryDeadline(t *testing.T) {
 	after := events[len(events)-1].Wait()
 	if after == nil || after.Id != before.Id || after.Ended != HarnessWaitDone || after.DurationMs != 1000 {
 		t.Fatalf("compaction end %+v", after)
+	}
+}
+
+// An early not_after bounds only that approval. Later calls inherit the
+// original shared deadline, including calls parked after time has run out.
+func TestHarnessWaitScheduleSharesFirstActionDeadline(t *testing.T) {
+	run := &HarnessRun{}
+	if err := run.ParkUnderFor("K-29", time.Hour); !errors.Is(err, ErrHarnessWaitInvalid) {
+		t.Fatalf("unexpected row accepted: %v", err)
+	}
+	if err := run.ParkUnderFor("K-86", 0); !errors.Is(err, ErrHarnessWaitInvalid) {
+		t.Fatalf("empty pause limit accepted: %v", err)
+	}
+	if err := run.ParkUnderFor("K-86", 2*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	policy := run.parkPolicy.Load()
+	start := testHarnessTime
+	short := start.Add(time.Hour)
+	if got := policy.expiresAt(start, short); !got.Equal(short) {
+		t.Fatalf("first request expires at %s, want %s", got, short)
+	}
+	limit := start.Add(2 * time.Hour)
+	for _, now := range []time.Time{short, limit, limit.Add(time.Hour)} {
+		if got := policy.expiresAt(now, now.Add(24*time.Hour)); !got.Equal(limit) {
+			t.Fatalf("action at %s expires at %s, want %s", now, got, limit)
+		}
 	}
 }
