@@ -1,0 +1,42 @@
+//go:build sidecar_testhooks
+
+// The authorization features' seam for the test worlds outside this package (DESIGN-COMPUTE §16.6; sidecartest's cloud
+// world, server's sidecart3): a world that exercises a feature this build does not register yet, as FS-145 exercises
+// `enclaves` (QD-1672 turns it on from a network's creation once a release implements it), adds it to the set every
+// log of the process holds a base's bits to, as config_enclave_test.go's readers do inside this package
+// (WithAuthFeaturesImplementedForTest). Only the sidecar_testhooks build has it, so no shipped build implements a
+// feature no owner registered.
+
+package sidecar
+
+import (
+	"slices"
+	"sync"
+)
+
+// Adds features to this build's implemented set, each with no implicit fragment, until the answered restore runs; a
+// feature already registered keeps its own fragment, and a bit that names no feature is ignored. The set is the
+// process's: a world that adds one runs beside no other world, and restores it before the next starts.
+func AddAuthFeaturesImplementedForTest(features AuthFeature) (restore func()) {
+	saved := authFeatureRegistrations
+	registrations := slices.Clone(saved)
+	for _, entry := range authFeatureNames {
+		registered := slices.ContainsFunc(registrations, func(registration *authFeatureRegistration) bool {
+			return registration.feature == entry.feature
+		})
+		if features&entry.feature == 0 || registered {
+			continue
+		}
+		registrations = append(registrations, &authFeatureRegistration{feature: entry.feature})
+	}
+	slices.SortFunc(registrations, func(a *authFeatureRegistration, b *authFeatureRegistration) int {
+		return int(a.feature) - int(b.feature)
+	})
+	authFeatureRegistrations = registrations
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			authFeatureRegistrations = saved
+		})
+	}
+}

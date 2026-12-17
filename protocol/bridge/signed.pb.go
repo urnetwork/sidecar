@@ -109,12 +109,12 @@ const (
 	// decision 445), its body SmtpOutboxEntry. 0x17xx §15, 0x1Bxx §12
 	SignedType_SIGNED_SMTP_OUTBOX SignedType = 5633
 	// 0x1Axx §5: the identity binding (plan-CORE-binding-wire #1), purposes binding-client by the ClientKey and
-	// binding-identity by the identity key over one SignedSidecarIdentityBinding's body; then an agent subkey's
-	// certificate, purpose agent-cert by the identity key (QD-159), which rides only inside the sealed provenance it
-	// vouches for and never in a log statement or config record; then a Hello's session proof, purpose session-proof by
-	// the identity key over envelope.proto's SessionProof (§6.4, D-PROTO-28; owner decision 821).
+	// binding-identity by the identity key over one SignedSidecarIdentityBinding's body; then a Hello's session proof,
+	// purpose session-proof by the identity key over envelope.proto's SessionProof (§6.4, D-PROTO-28; owner decision 821).
+	// 0x1A02, SIGNED_AGENT_CERT, an agent subkey's certificate under purpose agent-cert (QD-159), is withdrawn: an
+	// AgentCert carries no signature of its own and rides inside a body the identity key's double signature covers (§5.5,
+	// owner decision 821), so its number stays reserved and no later value takes it.
 	SignedType_SIGNED_SIDECAR_BINDING SignedType = 6657
-	SignedType_SIGNED_AGENT_CERT      SignedType = 6658
 	SignedType_SIGNED_SESSION_PROOF   SignedType = 6659
 	// 0x18xx §16 records and approvals (§16.8), purpose record-entry but for the two approval messages,
 	// purpose approval; §16.11's directory items, purpose directory, the last two, reserved for format 2.
@@ -206,7 +206,6 @@ var (
 		5379: "SIGNED_TLS_LINK",
 		5633: "SIGNED_SMTP_OUTBOX",
 		6657: "SIGNED_SIDECAR_BINDING",
-		6658: "SIGNED_AGENT_CERT",
 		6659: "SIGNED_SESSION_PROOF",
 		6145: "SIGNED_RECORD_HEADER",
 		6146: "SIGNED_APPROVAL_DECISION",
@@ -285,7 +284,6 @@ var (
 		"SIGNED_TLS_LINK":            5379,
 		"SIGNED_SMTP_OUTBOX":         5633,
 		"SIGNED_SIDECAR_BINDING":     6657,
-		"SIGNED_AGENT_CERT":          6658,
 		"SIGNED_SESSION_PROOF":       6659,
 		"SIGNED_RECORD_HEADER":       6145,
 		"SIGNED_APPROVAL_DECISION":   6146,
@@ -547,7 +545,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\x96\x10\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\x86\x10\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
@@ -606,8 +604,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x15SIGNED_TLS_EDGE_LOGIN\x10\x82*\x12\x14\n" +
 	"\x0fSIGNED_TLS_LINK\x10\x83*\x12\x17\n" +
 	"\x12SIGNED_SMTP_OUTBOX\x10\x81,\x12\x1b\n" +
-	"\x16SIGNED_SIDECAR_BINDING\x10\x814\x12\x16\n" +
-	"\x11SIGNED_AGENT_CERT\x10\x824\x12\x19\n" +
+	"\x16SIGNED_SIDECAR_BINDING\x10\x814\x12\x19\n" +
 	"\x14SIGNED_SESSION_PROOF\x10\x834\x12\x19\n" +
 	"\x14SIGNED_RECORD_HEADER\x10\x810\x12\x1d\n" +
 	"\x18SIGNED_APPROVAL_DECISION\x10\x820\x12\x1b\n" +
@@ -626,7 +623,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x13SIGNED_BRIDGE_ALIAS\x10\x862\x12\x1b\n" +
 	"\x16SIGNED_BRIDGE_WITHDRAW\x10\x872\x12\x1d\n" +
 	"\x18SIGNED_WINDOW_DELEGATION\x10\x882\x12\x16\n" +
-	"\x11SIGNED_SHARE_CERT\x10\x892B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
+	"\x11SIGNED_SHARE_CERT\x10\x892\"\x06\b\x824\x10\x824B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
 
 var (
 	file_protocol_bridge_signed_proto_rawDescOnce sync.Once

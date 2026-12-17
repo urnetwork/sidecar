@@ -447,9 +447,9 @@
         {"number":6408,"name":"SIGNED_WINDOW_DELEGATION"},
         {"number":6409,"name":"SIGNED_SHARE_CERT"},
         {"number":6657,"name":"SIGNED_SIDECAR_BINDING"},
-        {"number":6658,"name":"SIGNED_AGENT_CERT"},
         {"number":6659,"name":"SIGNED_SESSION_PROOF"}
-      ]
+      ],
+      "reserved_numbers": [[6658,6658]]
     }
   ]
 }

@@ -27,6 +27,10 @@
 //     context never takes in the parent's (§24.4); once the child starts, the parent journals a link naming the
 //     child's agent, run and place, and emits agent_spawned, under which the child's events reach the parent's
 //     subscribers; agent_exited follows when the child closes.
+//   - The cache (DESIGN-SECOND-PASS.md entry 25 §50.4 rule 9, §50.6; harness_cache_affinity.go): the child takes its
+//     parent's salt line and root run, names its tools in its parent's order, and on its parent's model declares its
+//     parent's head where it can, so its calls read what its parent's wrote. A quick question to another model is a
+//     child with a short brief, never the run's whole context.
 //
 // Safe for concurrent use.
 
@@ -354,12 +358,20 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		defer parent.stateLock.Unlock()
 		return parent.leafNodeId
 	}()
+	// the child's salt, root run, model, mode and tools as its parent holds them now, its tools named in its parent's
+	// order (harness_cache_affinity.go)
+	parentHead := parent.parentHead()
+	tools := spec.Tools
+	if parentHead.tools != nil {
+		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
+	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: spec.Tools,
+	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
-		link: &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
+		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
+		parentHead: parentHead,
 	})
 	if err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {

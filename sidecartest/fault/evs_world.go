@@ -89,7 +89,18 @@ type EvsTierDeps struct {
 	Usage *sidecar.QuotaUsageBatcherSettings
 	// The engine's log, nil for none: the Net's capture when the settings ask (T2's block only).
 	Log sidecar.Logger
+	// What a block's versionless purge (EVSB-M10-01's Purger) runs on: the instance's own context, marked as its
+	// background work EvsInstanceWorkPurge, so the store histories name the purge's requests apart from the
+	// instance's answers and FI-2's answer clause counts only the answers (QD-1889). It ends with the instance, as the
+	// context NewHost takes does. server's block runs its Purger on it (evshost.HostDeps.PurgeContext); T2's block
+	// runs none.
+	PurgeContext context.Context
 }
+
+// The background work of an evs instance the world marks apart from its answers (sidecartest.WithActorWork): the
+// versionless purge (§11.13's purge row), whose DELETEs FI-16, FI-27 and FI-30 judge and FI-2's answer clause does
+// not count (QD-1889).
+const EvsInstanceWorkPurge = "purge"
 
 // One instance's block: an engine server hosts, with what it owns.
 type EvsTierHost interface {
@@ -891,11 +902,12 @@ func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHo
 		self.settings.AdjustEngine(instance, settings)
 	}
 	deps := &EvsTierDeps{
-		AuthState:   &evsWorldAuthState{world: self, instance: instance},
-		GateViews:   &evsWorldGateViews{world: self, instance: instance},
-		ReceiptKeys: self.receiptKeys,
-		Hdd:         evsservice.DefaultHddAdmissionSettings(),
-		Usage:       evsWorldUsageSettings(self.settings),
+		AuthState:    &evsWorldAuthState{world: self, instance: instance},
+		GateViews:    &evsWorldGateViews{world: self, instance: instance},
+		ReceiptKeys:  self.receiptKeys,
+		Hdd:          evsservice.DefaultHddAdmissionSettings(),
+		Usage:        evsWorldUsageSettings(self.settings),
+		PurgeContext: sidecartest.WithActorWork(ctx, EvsInstanceWorkPurge),
 	}
 	if 0 < self.settings.HddInterval {
 		deps.Hdd.Interval = self.settings.HddInterval
@@ -1978,8 +1990,9 @@ func (self *EvsWorld) Checks(invariants ...Invariant) []Invariant {
 // returns the original result); no push id a refusal answered ever commits (I-EVS-3); and no evs instance issued a
 // DELETE, since no answer deletes anything (I-EVS-2), but for an index entry of an epoch below main's current one,
 // the source copy a fold deletes once it has written the path's current entry (DESIGN-DETAILS 9.2.6), which a
-// PATH_EPOCH's fold does inside its request. The window is read after every step, so a schedule pages out at most
-// 64 versions in one step.
+// PATH_EPOCH's fold does inside its request, and for what an instance's versionless purge deletes on its purge
+// context, which is no answer (FI-2's header; QD-1889). The window is read after every step, so a schedule pages out
+// at most 64 versions in one step.
 func (self *EvsWorld) Outcomes() Invariant {
 	return NewInvariant("FI-2/outcomes", func(ctx context.Context, oracle *Oracle) error {
 		self.stateLock.Lock()
@@ -2000,13 +2013,13 @@ func (self *EvsWorld) Outcomes() Invariant {
 			}
 		}
 		for _, entry := range oracle.Changed() {
-			if entry.Op != sidecartest.BlobHistoryDelete || !slices.Contains(self.settings.Instances, entry.Actor) {
+			if entry.Op != sidecartest.BlobHistoryDelete || !slices.Contains(self.settings.Instances, entry.Actor) || evsPurgeWorkDelete(entry) {
 				continue
 			}
 			if epoch, ok := self.entryEpochOf(entry.Key, refId); ok && epoch < currentEpoch {
 				continue
 			}
-			return fmt.Errorf("evs instance %s deleted %s: no answer deletes anything (I-EVS-2)", entry.Actor, entry.Key)
+			return fmt.Errorf("evs instance %s deleted %s: no answer deletes anything (I-EVS-2)", entry.Who(), entry.Key)
 		}
 		for _, stored := range heads {
 			if sidecar.Id(stored.RefId) != refId {

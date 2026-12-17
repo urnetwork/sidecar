@@ -1162,9 +1162,9 @@ type testSignedPush struct {
 // One file-mode repo standing in for EvsRepo's evs half behind McpEvsRepo: a write's push seals the call's tainted bit
 // and agent_id in its provenance and, as evs_push.go does, has the host's provenance signer (EvsClientArgs's
 // SignProvenance, which the hosted Sidecar gives) sign EvsAgentProvenanceMessage with the agent's subkey, a revoked
-// agent named alone; a read that asks checks the push as EvsClient's reader does, EvsCheckPushProvenance under the
-// writer's identity key, a refused signature reading unattributed with Refused set. The planner's own sealing is the
-// root's evs tests'.
+// agent named alone; a read that asks checks the push as EvsClient's reader does, EvsCheckPushProvenance with the
+// writer as the push's signer, whose double signature covers the AgentCert (owner decision 821), a refused signature
+// reading unattributed with Refused set. The planner's own sealing is the root's evs tests'.
 type testSigningEvsRepo struct {
 	repoId sidecar.Id
 	refId  sidecar.Id
@@ -1268,8 +1268,7 @@ func (self *testSigningEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsR
 		Statement: &sidecar.EvsStatement{Push: &protocol.EvsPush{
 			PushId: push.pushId.Bytes(), SignerSidecarId: self.writer.SidecarId.Bytes(), TimeMs: push.timeMs,
 		}},
-		Metadata:          &protocol.EvsSealedMetadata{Provenance: push.provenance},
-		IdentityPublicKey: self.writer.IdentityPublicKey,
+		Metadata: &protocol.EvsSealedMetadata{Provenance: push.provenance},
 	})
 	if errors.Is(err, sidecar.ErrAgentProvenanceInvalid) {
 		read.Refused = true

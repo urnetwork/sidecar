@@ -17,7 +17,7 @@
 //	context   the path from that node to its root, into another run where a parent link crosses, cut above the first
 //	          node whose body this device does not hold (erased, withheld, dropped), which a rebuild reads unverifiable;
 //	          a node that failed the reader's checks refuses the whole continuation. A part not held reads as its marker
-//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-2's of that path: the
+//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-3's of that path: the
 //	          system messages on it, then the messages from its newest compaction on
 //	taint     the new run starts tainted (reason inherited) if any node of that context is flagged, untrusted (a tagged
 //	          sidecar other than the member's own enclave wrote it, D-CTXH-9) or holds the Harness's untrusted member;
@@ -501,10 +501,10 @@ func sessionContinueEntries(path []*sessionContinueNode) error {
 	return nil
 }
 
-// The context the new run takes: harness-2's of the path, its system messages and the messages from its newest
+// The context the new run takes: harness-3's of the path, its system messages and the messages from its newest
 // compaction on, by the nodes they are.
 func sessionContinueContext(path []*sessionContinueNode) ([]*sessionContinueNode, []*sessionContinueNode, error) {
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -904,7 +904,7 @@ func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id
 }
 
 // What a host that builds its own Harness over a session journal wires (an app's test host, a test): the Harness's
-// context journal over the session journal and harness-2, as a Sidecar's Harness has it (harness_record.go), its
+// context journal over the session journal and harness-3, as a Sidecar's Harness has it (harness_record.go), its
 // recorder writing the run's own entries, the observer the Harness hands its events to, and Bind, called with the
 // Harness once it is built.
 type SessionHarnessSources struct {

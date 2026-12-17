@@ -1,8 +1,10 @@
 // EVS1-M6-02's tests on the stand-in (evs_world_test.go, evs_plan_test.go): a push made for an agent carries its
-// agent id and its subkey's signature in the sealed provenance, which a reader verifies against the certificate's
-// identity key and not_after; a certificate past its life, or a signature over another push, alarms as tampering and
-// reads unattributed; an agent with no subkey signer stays agent_asserted, a push for no agent unattributed; and a
-// capture of every byte the writer sent evs holds no agent id.
+// agent id and its subkey's signature in the sealed provenance, with its AgentCert, which carries no signature of its
+// own and stands under the push's double signature (owner decision 821), and a reader checks that the certificate
+// names the pusher, then not_after, then the subkey's signature; a certificate past its life, one naming another
+// sidecar, one in the withdrawn signed form, or a signature over another push, alarms as tampering and reads
+// unattributed; an agent with no subkey signer stays agent_asserted, a push for no agent unattributed; and a capture of
+// every byte the writer sent evs holds no agent id.
 
 package sidecar
 
@@ -23,7 +25,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// An agent's subkey and the certificate the world signer's identity key gives it, valid until notAfter.
+// An agent's subkey and the certificate the world signer's sidecar gives it, valid until notAfter.
 type evsTestAgent struct {
 	agentId Id
 	subkey  ed25519.PrivateKey
@@ -34,21 +36,38 @@ func newEvsTestAgent(t *testing.T, signer *evsTestSigner, label string, notAfter
 	t.Helper()
 	agentId := evsTestId("agent " + label)
 	subkey := ed25519.NewKeyFromSeed(evsTestBytes("subkey "+label, ed25519.SeedSize))
-	body, err := proto.Marshal(&protocol.AgentCert{
-		SidecarId: signer.sidecarId.Bytes(), AgentId: agentId.Bytes(), PublicKey: subkey.Public().(ed25519.PublicKey),
+	agent := &evsTestAgent{agentId: agentId, subkey: subkey}
+	agent.cert = agent.certNaming(t, signer.sidecarId, notAfter)
+	return agent
+}
+
+// The agent's AgentCert naming sidecarId, as the sidecar that pushes for it: no signature of its own (owner decision
+// 821).
+func (self *evsTestAgent) certNaming(t *testing.T, sidecarId Id, notAfter time.Time) []byte {
+	t.Helper()
+	cert, err := proto.Marshal(&protocol.AgentCert{
+		SidecarId: sidecarId.Bytes(), AgentId: self.agentId.Bytes(), PublicKey: self.subkey.Public().(ed25519.PublicKey),
 		NotAfterMs: notAfter.UnixMilli(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return cert
+}
+
+// The agent's certificate in the form owner decision 821 withdrew: a Signed by signer's identity key around it,
+// purpose agent-cert and type 0x1A02.
+func (self *evsTestAgent) withdrawnSignedCert(t *testing.T, signer *evsTestSigner) []byte {
+	t.Helper()
+	withdrawnType := bridge.SignedType(0x1A02)
 	cert, err := proto.Marshal(&bridge.Signed{
-		Body: body, SignerId: signer.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_AGENT_CERT),
-		Signature: evsTestSeamKeyOf(signer.privateKey).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
+		Body: self.cert, SignerId: signer.sidecarId.Bytes(), Type: uint32(withdrawnType),
+		Signature: evsTestSeamKeyOf(signer.privateKey).Sign("agent-cert", withdrawnType, self.cert),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &evsTestAgent{agentId: agentId, subkey: subkey, cert: cert}
+	return cert
 }
 
 // Sidecar.SignProvenance's shape over this agent alone; tamper changes the message signed.
@@ -131,20 +150,24 @@ func TestEvsProvenanceSubkeySignatureVerifies(t *testing.T) {
 	}
 }
 
-// A certificate past its life when the push was signed, or a signature over other bytes, alarms as tampering and the
-// push reads unattributed; with no subkey signer, or one whose subkey AgentRevoke ended, the agent is the writer's
-// word, agent_asserted.
+// A certificate past its life when the push was signed, one naming another sidecar than the pusher, one in the
+// withdrawn signed form, or a signature over other bytes, alarms as tampering and the push reads unattributed; with no
+// subkey signer, or one whose subkey AgentRevoke ended, the agent is the writer's word, agent_asserted.
 func TestEvsProvenanceBadSignatureAlarmsAndAbsentOneIsAsserted(t *testing.T) {
 	cases := []struct {
-		name     string
-		notAfter time.Duration
-		tamper   bool
-		signer   bool
-		revoked  bool
-		state    EvsPushProvenanceState
-		refused  bool
+		name         string
+		notAfter     time.Duration
+		tamper       bool
+		signer       bool
+		revoked      bool
+		otherSidecar bool
+		withdrawn    bool
+		state        EvsPushProvenanceState
+		refused      bool
 	}{
 		{name: "expired", notAfter: -time.Hour, signer: true, state: EvsProvenanceUnattributed, refused: true},
+		{name: "naming another sidecar", notAfter: time.Hour, signer: true, otherSidecar: true, state: EvsProvenanceUnattributed, refused: true},
+		{name: "in the withdrawn signed form", notAfter: time.Hour, signer: true, withdrawn: true, state: EvsProvenanceUnattributed, refused: true},
 		{name: "revoked at the writer", notAfter: time.Hour, revoked: true, state: EvsProvenanceAsserted},
 		{name: "another push's signature", notAfter: time.Hour, tamper: true, signer: true, state: EvsProvenanceUnattributed, refused: true},
 		{name: "no subkey signer", notAfter: time.Hour, state: EvsProvenanceAsserted},
@@ -152,6 +175,12 @@ func TestEvsProvenanceBadSignatureAlarmsAndAbsentOneIsAsserted(t *testing.T) {
 	for _, c := range cases {
 		writer := newEvsTestWriter(t)
 		agent := newEvsTestAgent(t, writer.world.signer, c.name, writer.test.clock.Now().Add(c.notAfter))
+		if c.otherSidecar {
+			agent.cert = agent.certNaming(t, evsTestId("another sidecar"), writer.test.clock.Now().Add(c.notAfter))
+		}
+		if c.withdrawn {
+			agent.cert = agent.withdrawnSignedCert(t, writer.world.signer)
+		}
 		if c.signer {
 			writer.test.client.args.SignProvenance = agent.signer(c.tamper)
 		}

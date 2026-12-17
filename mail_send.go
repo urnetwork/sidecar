@@ -33,6 +33,10 @@
 //	          outcomes following in or/. A probation, suspended or unverified network queues nothing: its internet
 //	          recipients answer internet_refused (§21.7, D-SMTP-14). On the sidecar_http leg, which sends no mail, they
 //	          answer internet_waits
+//	community on Community, where another device holds the member's store, the sent copy and the o/ entry are written
+//	          through the outbox's store (mail_store.go's write row): while the holder is away they wait in this
+//	          device's write queue, in the order made, and every read-back compares against the cache's sealed copy
+//	          (D-SMTP-24; owner decision 816)
 //	grace     while a downgrade's grace holds the hosted mail repos read-only (mail_grace.go; D-SMTP-24, D-MAIL-21), the
 //	          internet recipients answer internet_waits before any gate, nothing kept or queued for them, and no sent
 //	          copy is kept; the members' deposits go as ever
@@ -415,6 +419,13 @@ func mailSendOwnRecipient(row NetworkLabelRow, address string) (MailRecipient, b
 // queued while a person's decision is awaited. ErrMailSendUncertain can follow partial delivery of a reserved use.
 // A retry can reconcile it. A completed send reports each recipient's outcome or returns the existing send receipt.
 func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// members alone through the receiver; internet mail waits for storage-mail-remote-send (M9)
+		return remote.sendMail(ctx, args)
+	}
 	if args != nil && 1 < args.Uses && args.Action.RunId == nil {
 		// a decision binds its run: a template with none would serve every send of this device's that names none
 		return nil, fmt.Errorf("%w: uses asked by no run", ErrMailSendInvalid)
@@ -646,7 +657,9 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	}
 	if mailboxId != (Id{}) {
 		if checkpoint == nil || !checkpoint.CopyKept {
-			if err := self.keepSentCopy(ctx, plan.parts.store(mailboxId), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
+			// on Community the sent copy waits in the write queue with the outbox's writes while the holder is away
+			// (D-SMTP-24), its read-back comparing against the cache's sealed copy
+			if err := self.keepSentCopy(ctx, mailOutboxStore(plan.parts.store(mailboxId)), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrMailSendCopyFailed, err)
 			}
 			if checkpoint != nil {

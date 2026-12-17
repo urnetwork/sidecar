@@ -54,6 +54,13 @@ func MailCoverageCopy(coverage MailCoverage) string {
 
 // This user's receiver coverage at the bound state (the file header): ErrMailUnbound before a state is bound.
 func (self *MailClient) ReceiverCoverage(ctx context.Context) (MailCoverage, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return MailCoverageNone, err
+		}
+		// the receiver's coverage: the network's, which a paired device reads through it (§15.4)
+		return remote.coverage(ctx)
+	}
 	binding, _, state, err := self.state()
 	if err != nil {
 		return MailCoverageNone, err

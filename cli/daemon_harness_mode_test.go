@@ -259,11 +259,12 @@ func newDaemonHarnessModeWorldWith(t *testing.T, change func(harness *sidecar.Ha
 		harness := sidecar.DefaultHarnessSettings()
 		change(harness)
 		settings.Harness = harness
-		return settings
+		return testUrHostedDaemonSettings(settings)
 	}
 	world := newTestUrFollowWorldWithTimeout(t, 1, settings, 10*urTestTimeout)
 	network := world.networks[0]
 	networkId := network.NetworkId()
+	testUrHostedTier(world, networkId)
 	engineSettings := testUrHostedEnginesSettings()
 	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, world.net, engineSettings)

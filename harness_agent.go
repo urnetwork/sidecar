@@ -6,8 +6,9 @@
 // picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
 // system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the sidecar skill, before any
 // other instruction (R-SKILL-1, R-HARN-7), then the person's standing instructions (§33.7, harness_instructions.go) and
-// the spec's instructions, then each tool's schema. A run that continues or forks another keeps that run's salt; any
-// other draws its own.
+// the spec's instructions, then each tool's schema. A run that continues or forks another keeps that run's salt, and a
+// launched child takes its parent's, its root's (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-9); any other draws its
+// own. A launched child on its parent's model may declare its parent's head (harness_cache_affinity.go).
 //
 //   - Prompt starts a run of turns and returns once it is accepted, refused while the agent runs (use Steer or
 //     FollowUp); WaitForIdle waits for the run to settle.
@@ -16,7 +17,8 @@
 //     queue_update.
 //   - Abort ends the turn; the run settles with stop reason aborted.
 //   - SetModel takes effect at the next call, which passes the router's checks, and journals a model_change naming
-//     who changed it.
+//     who changed it; ModelSwitchCost says first what the change costs the run's cache, and ChangeModelForPrice takes
+//     a cheaper model only where that pays (harness_cache_affinity.go).
 //   - Compact compacts the context now, with instructions, while the agent is idle.
 //   - Close ends the run for good, removing its workspace; its card stays (§20.7).
 //
@@ -92,6 +94,12 @@ type HarnessAgent interface {
 	Subscribe(listener func(*HarnessEvent)) (unsubscribe func())
 	// Takes effect at the next call, which passes the router's checks.
 	SetModel(model string) error
+	// What switching the run to model would cost its cache now, which a person's switch shows before it applies
+	// (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29).
+	ModelSwitchCost(ctx context.Context, model string) (*HarnessModelSwitchCost, error)
+	// Takes model at the next call only where the change pays for its cache over remainingInputTokens, the run's
+	// expected input still to come (D-CACHE-29): the cost, and whether it changed.
+	ChangeModelForPrice(ctx context.Context, model string, remainingInputTokens int64) (*HarnessModelSwitchCost, bool, error)
 	// Compacts the context now, with instructions, while idle.
 	Compact(ctx context.Context, instructions string) error
 
@@ -172,9 +180,15 @@ type harnessAgent struct {
 	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
+	// D-CACHE-23; harness_cache_miss.go).
+	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	depth  int
+	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
+	// prefix (harness_cache_affinity.go), which a mode change never declares again
+	headExtra []string
 	// The entry agent owns the observed working clock of its tree.
 	workActivity agentWorkActivity
 	// The final numbers kept by a closing agent while its last private views drain.
@@ -248,6 +262,8 @@ type harnessAgentStart struct {
 	marks        HarnessMark
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
+	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
+	parentHead *harnessParentHead
 }
 
 // The tool budget for model: the catalog's entry for it, resolved.
@@ -307,6 +323,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
+	// a launched child on its parent's model declares its parent's head where it can (harness_cache_affinity.go)
+	head := harnessOwnHead(toolSet)
+	if start.parentHead != nil && continuation == nil {
+		head = self.childHead(start.parentHead, resolution, mode, toolSet)
+	}
 
 	program, newPromptProgram, err := self.agentProgram(spec, start)
 	if err != nil {
@@ -321,7 +342,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	runArgs := &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
-		billingAgentId: registration.billingAgentId}
+		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
@@ -362,11 +383,16 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		parent:       start.parent,
 		depth:        max(start.depth, 1),
 	}
+	for _, name := range head.tools.names {
+		if _, _, held := toolSet.tool(name); !held {
+			agent.headExtra = append(agent.headExtra, name)
+		}
+	}
 	if newPromptProgram {
 		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)
-	if err := agent.journalStart(ctx, skillText, standingInstructions, resolution, continuation, start.link); err != nil {
+	if err := agent.journalStart(ctx, skillText, standingInstructions, resolution, continuation, start, head); err != nil {
 		workspace.Remove()
 		lifeCancel()
 		return nil, err
@@ -384,23 +410,28 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 }
 
 // Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
-// the person's standing instructions, the spec's instructions, each tool's schema), a root, or for a continuation
-// hanging from the continued run's node, or for a launched child hanging from its root link back to the parent (§24.4);
-// the system messages adding the tools past HarnessSettings.SystemToolByteCount, each hanging from the one before; and
-// the run's first model_change.
-func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingInstructions string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
-	saltLine, err := harnessCacheSaltLine(continuation)
+// the person's standing instructions, each tool's schema of head), a root, or for a continuation hanging from the
+// continued run's node, or for a launched child hanging from its root link back to the parent (§24.4); the system
+// messages adding the tools past HarnessSettings.SystemToolByteCount, each hanging from the one before; the run's first
+// model_change; and the opening that carries the spec's instructions into the first message (harness_prefix.go).
+func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingInstructions string, resolution *InferCatalogResolution, continuation *HarnessContinuation, start *harnessAgentStart, head *harnessAgentHead) error {
+	link := start.link
+	parentSaltLine := ""
+	if start.parentHead != nil {
+		parentSaltLine = start.parentHead.saltLine
+	}
+	saltLine, err := harnessCacheSaltLine(continuation, parentSaltLine)
 	if err != nil {
 		return err
 	}
 	self.saltLine = saltLine
-	// the skill's section renders first, so the salt is the system text's first line; then the skills the agent's
-	// tools come with, after the sidecar skill (§28.4's support), the person's standing instructions and the spec's
-	// instructions. A continuation's system message patches the original, so its person's section is always written:
-	// an empty one clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, standingInstructions, continuation != nil, self.spec.Instructions)
+	// the skill's section renders first, so the salt is the system text's first line; then the skills the head's
+	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
+	// continuation's system message patches the original, so its person's section is always written: an empty one
+	// clears the instructions the continued run started with.
+	sections := harnessModeSections(self.mode, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
-	toolRuns := harnessPiToolRuns(harnessPiToolsOf(self.toolSet), self.harness.settings.SystemToolByteCount)
+	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
 	parentId := ""
 	var parentRunId *Id
@@ -446,7 +477,10 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		parentRunId = nil
 	}
 	self.systemNodeId = systemNodeId
-	return self.journalWith(ctx, change, nil, false, "")
+	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
+		return err
+	}
+	return self.journalOpening(ctx, continuation != nil)
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot
@@ -479,13 +513,17 @@ func harnessPiSystemEntries(parentId string, sections []*HarnessPiSection, runs 
 	return entries
 }
 
-// The cache salt's line of a run that starts on continuation, nil for none: the continued run's where it has one, else a
-// fresh one.
-func harnessCacheSaltLine(continuation *HarnessContinuation) (string, error) {
+// The cache salt's line of a run that starts on continuation, nil for none, or is launched by a parent whose salt line
+// is parentSaltLine, empty for none: the continued run's where it has one, else the parent's, which is its root's
+// (D-CACHE-9), else a fresh one.
+func harnessCacheSaltLine(continuation *HarnessContinuation, parentSaltLine string) (string, error) {
 	if continuation != nil {
 		if line, rest := InferCacheSaltCut(continuation.CacheSaltLine); line != "" && rest == "" {
 			return line, nil
 		}
+	}
+	if line, rest := InferCacheSaltCut(parentSaltLine); line != "" && rest == "" {
+		return line, nil
 	}
 	return NewInferCacheSalt(nil)
 }
@@ -517,7 +555,17 @@ func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 	if err != nil {
 		return 0
 	}
-	return harnessEstimateTokens(self.harness.settings, len(encoded)+meterBytes)
+	// a result past the model's cap takes its view's bytes, not its whole text's (harness_tool_result.go)
+	viewBytes := 0
+	if message := entry.Message(); message != nil {
+		if cut := harnessResultCapRead(message); cut != nil {
+			text := message.Text()
+			if shown, notice, ok := cut.view(text, entry.Id()); ok {
+				viewBytes = len(shown) + 1 + len(notice) - len(text)
+			}
+		}
+	}
+	return harnessEstimateTokens(self.harness.settings, max(len(encoded)+meterBytes+viewBytes, 0))
 }
 
 // Journals entry as the run's next node, hanging from the leaf (its parent set at its build), and makes it the leaf.
