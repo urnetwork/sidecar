@@ -26,6 +26,7 @@ type EnclaveLaunchSpec struct {
 	Name         string `json:"name"`
 	StartId      Id     `json:"start_id"`
 	Shape        string `json:"shape,omitempty"`
+	Provider     string `json:"provider,omitempty"`
 	Role         string `json:"role,omitempty"`
 	Egress       string `json:"egress,omitempty"`
 	Store        bool   `json:"store,omitempty"`
@@ -209,7 +210,7 @@ func enclaveLaunchEgress(mode string) (uint32, error) {
 // A saved name must continue to name exactly one file. An unrelated file with
 // the proposed new id is also a conflict, even if it has a different name.
 func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec, id Id) (*EnclaveLaunchReview, error) {
-	if !enclaveLaunchWord(spec.Name) || id == (Id{}) {
+	if !enclaveLaunchWord(spec.Name) || id == (Id{}) || spec.Provider != "" && !enclaveLaunchWord(spec.Provider) {
 		return nil, ErrEnclaveSettingsInvalid
 	}
 	found, err := self.store.ResolveName(ctx, spec.Name)
@@ -221,7 +222,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		return nil, err
 	}
 	review := &EnclaveLaunchReview{
-		EnclaveId: id, Name: spec.Name, Shape: spec.Shape, Role: spec.Role, Egress: spec.Egress,
+		EnclaveId: id, Name: spec.Name, Shape: spec.Shape, Provider: spec.Provider, Role: spec.Role, Egress: spec.Egress,
 		Store: spec.Store, Incarnation: 1,
 	}
 	if spec.StartId == (Id{}) {
@@ -236,7 +237,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		}
 	} else {
 		file := read.File
-		if found != id || spec.StartId != id || spec.Shape != "" || spec.Role != "" || spec.Egress != "" ||
+		if found != id || spec.StartId != id || spec.Provider != "" || spec.Shape != "" || spec.Role != "" || spec.Egress != "" ||
 			spec.Store || file == nil || file.Name != spec.Name || len(file.Incarnations) == 0 {
 			return nil, ErrEnclaveLaunchChanged
 		}
@@ -335,7 +336,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
-		if quote.Store != review.Store {
+		if quote.Store != review.Store || spec.Provider != "" && quote.Provider != spec.Provider {
 			return nil, ErrEnclaveLaunchChanged
 		}
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {

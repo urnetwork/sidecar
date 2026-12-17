@@ -25,7 +25,7 @@ const (
 func init() {
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"create"},
-		usage: "  ur enclave create <name> --shape=<s> [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--network=<net>]",
+		usage: "  ur enclave create <name> --shape=<s> [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--network=<net>]",
 		run:   runUrEnclaveLaunch,
 	})
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
@@ -180,7 +180,7 @@ func urEnclaveLaunchTerms(spec sidecar.EnclaveLaunchSpec, review *sidecar.Enclav
 			return sidecar.ErrEnclaveLaunchChanged
 		}
 	} else if review.Shape != spec.Shape || review.Store != spec.Store || review.Incarnation != 1 ||
-		(spec.Role != "" && review.Role != spec.Role) || (spec.Egress != "" && review.Egress != spec.Egress) {
+		(spec.Provider != "" && review.Provider != spec.Provider) || (spec.Role != "" && review.Role != spec.Role) || (spec.Egress != "" && review.Egress != spec.Egress) {
 		return sidecar.ErrEnclaveLaunchChanged
 	}
 	month := sidecar.ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)
@@ -219,6 +219,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 	} else {
 		spec.Shape, spec.Role = urOptionString(options, "--shape"), urOptionString(options, "--role")
+		spec.Provider = urOptionString(options, "--provider")
 		spec.Egress = urOptionString(options, "--egress")
 		spec.Store, _ = options["--store"].(bool)
 	}

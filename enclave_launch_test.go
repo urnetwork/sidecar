@@ -260,3 +260,22 @@ func TestEnclaveLaunchRefusesItAdminIndexer(t *testing.T) {
 		t.Fatal("an IT admin reached indexer approval", err)
 	}
 }
+
+// Seller selection is part of the quote request and cannot be silently
+// replaced at review or while the person decides.
+func TestEnclaveLaunchSelectedProvider(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Provider: "another"}
+	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveLaunchChanged) {
+		t.Fatal("price from a different seller", err)
+	}
+	spec.Provider = EnclaveProviderCathedral
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.Provider != spec.Provider {
+		t.Fatal("selected seller", review, err)
+	}
+	test.quote.Provider = "replacement"
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
+		t.Fatal("a seller change reached approval", err)
+	}
+}
