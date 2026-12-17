@@ -24,8 +24,8 @@
 // sign-in exchanges themselves, the GCP adapter's (T66) and AWS's quick-create link (T67); and the apps' screens.
 //
 // T3 (STORAGE-814 T75, QD-1880) runs this builder in server's sidecart3 (TestFs144OnT3), the device and the VM Sidecars
-// of the Net's sidecar tier on server's api and exchange, so FI-35's end scan reads server's traffic for the credential
-// too.
+// of the Net's sidecar tier on server's api and exchange. FI-35's end scan there reads what the Net captured, not
+// server's own stores, which a T3 row's Net does not capture.
 
 package fault
 
