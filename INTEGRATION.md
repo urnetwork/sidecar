@@ -295,12 +295,13 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner had all of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) folded into the designs now
-(QD-1838). Entries 1 to 17 are folded: their designs are DESIGN-COMPUTE.md §34 to §45 and DESIGN.md §15.9.1, and
-their tests (PAR to OVR, then UPD) are in 10.10, which holds 413. Entry 17's fold (`c8f8f8efc`) landed at 18:15,
-after section 11's assessment of the other 400, so 11.3.37 gives UPD's tests from their handoff. Entries 18 to 30
-follow in order; 28 to 30 are still drafts. Once all are in, section 10 plans 622
-tests ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). The fold edits §1's counts, 10.4 to 10.7, 10.9
-and 10.10 as it lands each entry; 11.4 lists the tests it has not reached.
+(QD-1838). Entries 1 to 18 are folded: their designs are DESIGN-COMPUTE.md §34 to §46 and DESIGN.md §15.9.1, and
+their tests (PAR to OVR, then UPD and GPLAN) are in 10.10, which holds 423. Entry 17's fold (`c8f8f8efc`) landed at
+18:15, after section 11's assessment of the other 400, so 11.3.37 gives UPD's tests from their handoff. Entry 18's
+fold (`17a51bc4e`) brought GPLAN's ten in after that, and 11.4.1 keeps them until the next assessment. Entries 19
+to 30 follow in order; 28 to 30 are still drafts. Once all are in, section 10 plans 622 tests
+([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). The fold edits §1's counts, 10.4 to 10.7, 10.9 and
+10.10 as it lands each entry; 11.4 lists the tests it has not reached.
 
 ## 5. Testing as it stands
 
@@ -17262,7 +17263,7 @@ D-GPLAN-13); §18's plans row.
 
 ## 11. Build targets (2026-12-16)
 
-*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. It changes no test in section 10 and no gate.*
+*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. GPLAN-1 to GPLAN-10 joined with entry 18's fold (`17a51bc4e`) after it too; 11.4.1 keeps them until the next assessment. It changes no test in section 10 and no gate.*
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the tests by status, priority and area.
@@ -17304,7 +17305,7 @@ D-GPLAN-13); §18's plans row.
 | waits: harness | 5 | 0 | 4 | 1 | 5 |
 | **All** | **400** | **157** | **228** | **15** | **124** |
 
-UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. With them 10.10 holds 413 tests.
+UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. With them 10.10 holds 423 tests.
 
 By area, in 10.10's order:
 
@@ -17347,6 +17348,7 @@ By area, in 10.10's order:
 | [IMP](#11335-imp-import-skill-repos-in-their-own-enclave-and-featured-skills) | 23 |  |  | 23 |  |  |
 | [OVR](#11336-ovr-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched) | 10 |  | 3 | 7 |  |  |
 | [UPD](#11337-upd-linux-updates-ur-checks-the-signed-sums-and-updates-itself) | 13 |  |  | 13 |  |  |
+| [GPLAN](#1141-entry-18-gplan-google-ai-plans-the-persons-own-antigravity-run-by-sidecar) | 10 |  |  | 10 |  |  |
 
 The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET (3), MODEL (3), BOT (3). Of the first 21 areas' 136 tests (START to DAY), 116 can be built now in whole or in part. Of the 264 tests of the 15 families the second pass added (PAR to OVR, TEEP among them, which gates version 0), 16 can be built in part, and the rest wait on their entry's build. The harness pieces that hold back the most tests that are otherwise buildable are the Community store-holder world (28 tests), the island world (14) and the live runner with its accounts (10.8, items 8, 10 and 11).
 
@@ -18476,24 +18478,24 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 ### 11.4 Second-pass tests not yet in 10.10
 
-These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment. Until then build the version-0 ones from the entry's text, as the handoffs say.
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entry 18's, in 10.10 since its fold (`17a51bc4e`), stay in 11.4.1 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
 
 #### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
 
-10 tests. Second pass. Antigravity's adapter is on `sidecar`, dark until its live conformance (QD-1589).
+10 tests. Second pass. In 10.10 since entry 18's fold (`17a51bc4e`), so each links to its test there; no code on the tips builds §46's managed Antigravity yet, so all wait on the product. Antigravity's adapter is on `sidecar`, dark until its live conformance (QD-1589).
 
 | Test | Pri. | Milestone | Status | Built by, or waits on |
 |---|---|---|---|---|
-| [GPLAN-1](DESIGN-SECOND-PASS.md#gplan-1) Connect a Google AI plan on the laptop, and run on it from the phone | P0 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-2](DESIGN-SECOND-PASS.md#gplan-2) Never Google's login, and never a model for another loop | P0 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-3](DESIGN-SECOND-PASS.md#gplan-3) Every prompt asks me, wherever I am | P0 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-4](DESIGN-SECOND-PASS.md#gplan-4) The plan's limit stops and asks | P1 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-5](DESIGN-SECOND-PASS.md#gplan-5) The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | after the fold lands | — |
-| [GPLAN-6](DESIGN-SECOND-PASS.md#gplan-6) Only my own devices | P0 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-7](DESIGN-SECOND-PASS.md#gplan-7) A Team's rules, and where the calls leave | P1 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-8](DESIGN-SECOND-PASS.md#gplan-8) A program on the Google plan, on a schedule | P1 | second pass, on M13a | after the fold lands | — |
-| [GPLAN-9](DESIGN-SECOND-PASS.md#gplan-9) What connecting risks, read first | P1 | second pass, on M12a | after the fold lands | — |
-| [GPLAN-10](DESIGN-SECOND-PASS.md#gplan-10) Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | after the fold lands | — |
+| [GPLAN-1](#gplan-1) Connect a Google AI plan on the laptop, and run on it from the phone | P0 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-2](#gplan-2) Never Google's login, and never a model for another loop | P0 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-3](#gplan-3) Every prompt asks me, wherever I am | P0 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-4](#gplan-4) The plan's limit stops and asks | P1 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-5](#gplan-5) The enclave runs it for a phone, and asks again after a restart | P1 | second pass, on M14 | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-6](#gplan-6) Only my own devices | P0 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-7](#gplan-7) A Team's rules, and where the calls leave | P1 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-8](#gplan-8) A program on the Google plan, on a schedule | P1 | second pass, on M13a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-9](#gplan-9) What connecting risks, read first | P1 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
+| [GPLAN-10](#gplan-10) Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | waits: product | 2nd pass, entry 18 (§46) |
 
 #### 11.4.2 Entry 19, BW: Block Wizard: clean up Burner's inbox, one sender at a time
 
