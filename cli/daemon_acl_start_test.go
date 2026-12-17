@@ -37,6 +37,12 @@ func TestDaemonTeamOwnerRestartsWithItsFirstPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// every generation's storage component asks for the limits once as it starts (QD-1887), before any follower runs:
+	// that ask is counted apart from the starter's
+	const limitsRoute = "GET /sidecar/limits"
+	if err := engines.Api().AwaitRouteCount(ctx, limitsRoute, 1); err != nil {
+		t.Fatalf("the first generation's limits: %v", err)
+	}
 	site := sidecartest.BarrierSite("api.config.appended", networkId.String())
 	if err := net.Barriers().Arm(site, "", 0); err != nil {
 		t.Fatal(err)
@@ -49,8 +55,16 @@ func TestDaemonTeamOwnerRestartsWithItsFirstPolicy(t *testing.T) {
 	if err := net.Barriers().Release(site); err != nil {
 		t.Fatal(err)
 	}
+	// the starter's one read, then the restarted generation's own ask
+	starterReads := engines.Api().RouteCount(limitsRoute) - 1
+	if starterReads != 1 {
+		t.Fatalf("the first starter read the limits %d times", starterReads)
+	}
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
+	}
+	if err := engines.Api().AwaitRouteCount(ctx, limitsRoute, starterReads+2); err != nil {
+		t.Fatalf("the restarted generation's limits: %v", err)
 	}
 	running = instance.Sidecar(networkId)
 	follower = startUrConfigFollower(running, sidecar.NewNoopLogger())
@@ -72,7 +86,7 @@ func TestDaemonTeamOwnerRestartsWithItsFirstPolicy(t *testing.T) {
 	if !state.AuthFeatureOn(sidecar.AuthFeatureAgentRepos) || !bytes.Contains(head.File(sidecar.ConfigHeadPolicyPath), []byte(`"evs:kind:agent"`)) {
 		t.Fatalf("the first Team head's features %s, and its document lacks agent_repos' rule", state.AuthFeatures())
 	}
-	if reads := engines.Api().RouteCount("GET /sidecar/limits"); reads != 1 {
-		t.Fatalf("prepared a second starter after restart: %d limit reads", reads)
+	if reads := engines.Api().RouteCount(limitsRoute) - 2; reads != 1 {
+		t.Fatalf("prepared a second starter after restart: %d limit reads beside the generations' own", reads)
 	}
 }
