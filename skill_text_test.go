@@ -189,11 +189,11 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 		"- inbox:":              SkillProfiles(),
 		"- disclosures:":        SkillProfiles(),
 		"- For any task with three or more steps, call work_plan": {SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging},
-		"- outbound from an enclave:":                         nil,
-		"- your member's data in an enclave":                  nil,
-		"- web search":                                        nil,
-		"- mail and calendar":                                 nil,
-		"- connected services":                                nil,
+		"- outbound from an enclave:":                             nil,
+		"- your member's data in an enclave":                      nil,
+		"- web search":                                            nil,
+		"- mail and calendar":                                     nil,
+		"- connected services":                                    nil,
 	}
 	for line, profiles := range lines {
 		for _, profile := range SkillProfiles() {
