@@ -10,37 +10,11 @@ package gkmschedule
 import (
 	"bytes"
 	"net/http"
-	"strings"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The world's repo/ state as gkm reads it.
-func (self *FsKeysWorld) RepoState() protocol.EvsRepoState {
-	self.t.Helper()
-	for key, body := range self.objects(gkmservice.GkmEvsRepoKey(self.RepoId)) {
-		if key != gkmservice.GkmEvsRepoKey(self.RepoId) {
-			continue
-		}
-		object := &protocol.EvsRepoObject{}
-		if err := proto.Unmarshal(body, object); err != nil {
-			self.t.Fatal(err)
-		}
-		return object.GetState()
-	}
-	return protocol.EvsRepoState(0)
-}
-
-// How many forms gkm holds of the world's repo.
-func (self *FsKeysWorld) FormCount() int {
-	return len(self.objects(gkmservice.GkmFormPrefix(self.RepoId)))
-}
 
 // The KF1 world: a creator, a second member device and an agent, all reading the repo, the creator its admin, each
 // with its ReaderKey and the member devices their KeyPackages.
@@ -54,17 +28,6 @@ func newFsKeysCreationWorld(t *testing.T) (*FsKeysWorld, *FsKeysDevice, *FsKeysD
 	world.Advance()
 	world.Publish()
 	return world, creator, member, agent
-}
-
-// Whether a request is KF1's POST /gkm/groups.
-func fsKeysGroupCreate(request *http.Request) bool {
-	return request.Method == http.MethodPost && request.URL.Path == "/gkm/groups"
-}
-
-// Whether a request stages generation 1's deliveries, POST /gkm/groups/<id>/wraps/1/<c8>.
-func fsKeysFirstWraps(request *http.Request) bool {
-	parts := strings.Split(request.URL.Path, "/")
-	return request.Method == http.MethodPost && len(parts) == 7 && parts[4] == "wraps" && parts[5] == "1"
 }
 
 // FS-20: KF1's creator killed before its POST /gkm/groups leaves only its draft; its restart posts the same bytes,
@@ -156,7 +119,7 @@ func TestFsKeysRecoveryKf1KilledBeforeItsDeliveriesStaysKeyingUntilTheRestart(t 
 		}
 		if lost {
 			// the creator's only device is gone: nothing activates the repo, and its group has no delivery
-			world.GroupId = fsKeysOnlyGroup(t, world)
+			world.GroupId = world.onlyGroup()
 			if len(world.WrapRecipients(1)) != 0 || world.RepoState() != protocol.EvsRepoState_EVS_REPO_KEYING {
 				t.Errorf("a lost creator's repo has deliveries or left keying")
 			}
@@ -177,28 +140,6 @@ func TestFsKeysRecoveryKf1KilledBeforeItsDeliveriesStaysKeyingUntilTheRestart(t 
 			t.Errorf("the agent's first wrap: %v", err)
 		}
 	}
-}
-
-// The group the world's repo's one form names.
-func fsKeysOnlyGroup(t *testing.T, world *FsKeysWorld) sidecar.Id {
-	t.Helper()
-	for _, body := range world.objects(gkmservice.GkmFormPrefix(world.RepoId)) {
-		signed := &bridge.Signed{}
-		if err := proto.Unmarshal(body, signed); err != nil {
-			t.Fatal(err)
-		}
-		form := &protocol.GroupForm{}
-		if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
-			t.Fatal(err)
-		}
-		groupId, err := sidecar.IdFromBytes(form.GetGroupId())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return groupId
-	}
-	t.Fatal("no form")
-	return sidecar.Id{}
 }
 
 func TestFsKeysRecoveryACodeOnlyDeviceSelfJoinsAtGenerationZeroOverLostLeaves(t *testing.T) {

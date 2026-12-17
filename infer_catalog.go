@@ -190,12 +190,16 @@ type InferRemoteModel struct {
 	// For a TEE label, set where §4.5 says the provider's serving code is not measured, which every surface shows as
 	// "serving code measured: no".
 	ServingCodeUnmeasured bool `json:"serving_code_unmeasured,omitempty"`
+	// The model's prompt cache, its write prices among it (entry 25 §50.11; infer_catalog_cache.go); nil where the
+	// catalog says nothing of one.
+	Cache *InferRemoteCache `json:"cache,omitempty"`
 }
 
 // A copy sharing nothing.
 func (self *InferRemoteModel) clone() *InferRemoteModel {
 	clone := *self
 	clone.Profiles = slices.Clone(self.Profiles)
+	clone.Cache = self.Cache.clone()
 	return &clone
 }
 
@@ -399,6 +403,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		if self.Remote.InputNanoUsdPerMillion < 0 || self.Remote.OutputNanoUsdPerMillion < 0 ||
 			self.Remote.CachedInputNanoUsdPerMillion < 0 {
 			return "the remote entry " + name + " with a negative price"
+		}
+		if fault := self.Remote.Cache.fault(settings); fault != "" {
+			return "the remote entry " + name + " with " + fault
 		}
 	default:
 		return "the entry " + name + " of an unknown kind"

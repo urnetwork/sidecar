@@ -333,7 +333,8 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		tls:      newTlsDeviceState(settings.Tls),
 	}
 	if storage := sidecarStorageComponentFor(self, settings); storage != nil {
-		// the store this device holds, where the host set StorageEngines (storage_component.go)
+		// the device's limits and storage mode on every host, and the store it holds where the host set StorageEngines
+		// (storage_component.go; QD-1887)
 		components = append(slices.Clone(components), storage)
 	}
 	for _, component := range components {

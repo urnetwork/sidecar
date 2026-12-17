@@ -123,6 +123,9 @@ type HarnessRunArgs struct {
 	TaintReasons []RunTaintReason
 	// Marks a run starts with (§7.9, §24.7).
 	Marks HarnessMark
+	// The root run whose calls the run's share a prefix with (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8,
+	// D-CACHE-9): a launched child's root, a continuation's continued run; zero for the run's own.
+	AffinityRunId Id
 }
 
 // One agent's run.
@@ -139,6 +142,8 @@ type HarnessRun struct {
 	promptCount atomic.Uint64
 	// lazily populated by work_plan and work_items for this agent and run
 	work agentWorkRun
+	// the root run its calls name as their affinity: the run's own where it has no root
+	affinityRunId Id
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.
@@ -150,11 +155,15 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,
+		affinityRunId:  args.RunId,
 		runs:           args.Runs,
 		gate:           args.Gate,
 		approvals:      args.Approvals,
 		autoVerdicts:   args.AutoVerdicts,
 		emit:           args.Emit,
+	}
+	if args.AffinityRunId != (Id{}) {
+		run.affinityRunId = args.AffinityRunId
 	}
 	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true})
 	if err != nil && !errors.Is(err, ErrRunExists) {
@@ -183,12 +192,20 @@ func (self *HarnessRun) AgentId() Id {
 	return self.agentId
 }
 
-// Gives the router the live run and agent handles and the run's billing subject.
+// The root run the run's calls share a prefix with: its own where it has no root (entry 25 §50.6).
+func (self *HarnessRun) AffinityRunId() Id {
+	return self.affinityRunId
+}
+
+// Gives the router the live run and agent handles, the run's billing subject, and where its prefix is warm: every
+// call of the run, a retry and a compaction's summary call among them, names the run's root, so the router keeps it
+// where its prefix was written (entry 25 §50.6, D-CACHE-8).
 func (self *HarnessRun) bindInferRequest(request *InferRequest) {
 	runId, agentId := self.runId, self.agentId
 	request.RunId = &runId
 	request.AgentId = &agentId
 	request.billingAgentId = self.billingAgentId
+	request.affinity = &InferAffinity{RunId: self.affinityRunId}
 }
 
 // Counts a prompt the agent starts on: one sent while it was idle, or a follow-up taken up once no work remained.

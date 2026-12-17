@@ -30,5 +30,11 @@
     "01935f00-0000-7000-8000-00000000002e"
   ],
   "indexer_days_left": 3,
-  "update_time_ms": 1795527000000
+  "update_time_ms": 1795527000000,
+  "storage_reserve": {
+    "amount_nano_usd": 5917808220,
+    "held_bytes": 120000000000,
+    "target_nano_usd": 5917808220,
+    "funded": true
+  }
 }
