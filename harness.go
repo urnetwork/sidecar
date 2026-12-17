@@ -95,6 +95,8 @@ type HarnessJournalNode struct {
 	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
 	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
 	ProgramId *Id
+	// The matching native schedule, bound locally on a run's root only.
+	scheduleId *Id
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
 	// The original verified archive form, including references of restored parts.

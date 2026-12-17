@@ -204,6 +204,14 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
+	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if scheduled != nil {
+		digest, err := ProgramManifestSha256(program)
+		if err != nil || !program.Trusted || program.Id != scheduled.program || version.EntryId != scheduled.version ||
+			ProgramSha256(digest) != scheduled.manifest || len(args.Inputs) != 0 {
+			return nil, ErrProgramScheduleRefused
+		}
+	}
 	// a manifest that fails Validate never starts
 	if err := program.Validate(&self.settings); err != nil {
 		return nil, err
@@ -255,8 +263,11 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if args.started != nil {
 		args.started(harness, agent.Id())
 	}
-	// the inputs are the person's own
-	if err := agent.Prompt(ctx, prompt, nil); err != nil {
+	origin := HarnessPersonOrigin()
+	if scheduled != nil {
+		origin = &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: scheduled}
+	}
+	if err := agent.PromptAs(ctx, origin, prompt, nil); err != nil {
 		agent.Close()
 		return nil, err
 	}
@@ -377,6 +388,11 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if self.skill == nil {
 		return ErrHarnessSkillUnavailable
 	}
+	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if scheduled != nil && scheduled.models[spec.Name] != spec.Model {
+		return ErrProgramScheduleRefused
+	}
+	ctx = scheduled.modelContext(ctx, spec.Model)
 	err := self.router.Check(ctx, &InferRequest{Model: spec.Model})
 	inferError := &InferError{}
 	if err != nil && errors.As(err, &inferError) {
@@ -402,8 +418,8 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	if _, err := newHarnessModeToolSet(self.settings, self.tools, self.selectionMode(resolution), profile,
-		slices.Clone(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
+	if _, err := scheduled.toolSet(self.settings, self.tools, self.selectionMode(resolution), profile,
+		scheduled.ceiling(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)
 		}

@@ -44,9 +44,11 @@ import (
 type HarnessOriginKind string
 
 const (
-	HarnessOriginPerson  HarnessOriginKind = "person"
-	HarnessOriginRun     HarnessOriginKind = "run"
-	HarnessOriginUnknown HarnessOriginKind = "unknown"
+	HarnessOriginPerson HarnessOriginKind = "person"
+	// An internal scheduled prompt. No attach or RPC encoding accepts it.
+	HarnessOriginSchedule HarnessOriginKind = "schedule"
+	HarnessOriginRun      HarnessOriginKind = "run"
+	HarnessOriginUnknown  HarnessOriginKind = "unknown"
 )
 
 // How the untrusted-data markers name an unknown run (§7.10's "any other caller").
@@ -54,7 +56,9 @@ const HarnessUnknownRunSender = "an unknown run"
 
 // Who a prompt, steer or follow-up comes from.
 type HarnessOrigin struct {
-	Kind HarnessOriginKind
+	// Only a checked scheduled launch holds this binding.
+	schedule *programScheduledRun
+	Kind     HarnessOriginKind
 	// A run's: the run and its agent, and whether the run was tainted when its origin was set.
 	RunId   *Id
 	AgentId *Id
@@ -88,6 +92,8 @@ func (self *HarnessOrigin) Trusted() bool {
 	switch self.Kind {
 	case HarnessOriginPerson:
 		return true
+	case HarnessOriginSchedule:
+		return self.schedule != nil && !self.Tainted && self.RunId == nil && self.AgentId == nil
 	case HarnessOriginRun:
 		return !self.Tainted && self.RunId != nil && self.AgentId != nil
 	}
@@ -105,6 +111,8 @@ func (self *HarnessOrigin) SenderLabel() string {
 	switch self.Kind {
 	case HarnessOriginPerson:
 		return "the person"
+	case HarnessOriginSchedule:
+		return "the scheduled program"
 	case HarnessOriginRun:
 		if self.AgentId != nil {
 			label := "agent " + self.AgentId.String()

@@ -439,6 +439,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	body := &protocol.SessionEntryBody{Type: uint32(node.Type), Marks: run.Marks & recordSessionMarkBits}
 	if node.ProgramId != nil {
 		body.ProgramId = node.ProgramId.Bytes()
+		if node.scheduleId != nil {
+			body.ScheduleId = node.scheduleId.Bytes()
+		}
 	}
 	var parentChain []byte
 	switch {

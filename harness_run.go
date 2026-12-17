@@ -130,6 +130,8 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
+	// Set only from the local scheduler after a durable claim.
+	schedule       *programScheduledRun
 	runId          Id
 	agentId        Id
 	billingAgentId *Id
@@ -165,6 +167,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
 	}
+	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
 	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled})
 	if scheduled && errors.Is(err, ErrRunExists) {
