@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -50,7 +51,7 @@ func TestComputeTierGrantFollowsTheCheapestCpu1(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not sold", c.tier.Name())
 		}
-		answer, err := ComputeTierGrant(env, ctx, nil, catalog, product)
+		answer, err := ComputeTierGrant(env, ctx, nil, nil, catalog, product)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +68,7 @@ func TestComputeTierGrantFollowsTheCheapestCpu1(t *testing.T) {
 	// the cheapest cpu-1 raised: the next grant follows it, and the compute part stays 5 credits
 	catalog.hourNanoUsd["cpu-1"] = 7_000_000
 	mini, _ := sidecar.ComputeStoreProductOfTier(nil, sidecar.ComputeTierMini)
-	answer, err := ComputeTierGrant(env, ctx, nil, catalog, mini)
+	answer, err := ComputeTierGrant(env, ctx, nil, nil, catalog, mini)
 	if err != nil || answer.EnclaveMonthNanoUsd != 5_110_000_000 || answer.ComputeNanoUsd != 5*model.ComputeCreditNanoUsd || answer.GrantNanoUsd != 10_110_000_000 {
 		t.Errorf("a raised cpu-1: %+v, %v", answer, err)
 	}
@@ -78,37 +79,77 @@ func TestComputeTierGrantFailsClosedWithoutAPricedCpu1(t *testing.T) {
 	ctx := context.Background()
 	mini, _ := sidecar.ComputeStoreProductOfTier(nil, sidecar.ComputeTierMini)
 	// no verified seller offers cpu-1: the compute credits alone
-	answer, err := ComputeTierGrant(env, ctx, nil, &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-2": 24_000_000}}, mini)
+	answer, err := ComputeTierGrant(env, ctx, nil, nil, &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-2": 24_000_000}}, mini)
 	if err != nil || answer.EnclavePriced || answer.EnclaveMonthNanoUsd != 0 || answer.GrantNanoUsd != 5*model.ComputeCreditNanoUsd {
 		t.Errorf("no seller of cpu-1: %+v, %v", answer, err)
 	}
 	// no source registered: the same
 	if ComputeRegisteredTierEnclavePrice() == nil {
-		answer, err = ComputeTierGrant(env, ctx, nil, nil, mini)
+		answer, err = ComputeTierGrant(env, ctx, nil, nil, nil, mini)
 		if err != nil || answer.EnclavePriced || answer.GrantNanoUsd != 5*model.ComputeCreditNanoUsd {
 			t.Errorf("no source: %+v, %v", answer, err)
 		}
 	}
 	// a source that errs fails the grant, so the renewal is sent again rather than credited short
 	failing := errors.New("catalog unreadable")
-	if _, err := ComputeTierGrant(env, ctx, nil, &testTierEnclavePrice{err: failing}, mini); !errors.Is(err, failing) || !errors.Is(err, ErrComputeTierGrant) {
+	if _, err := ComputeTierGrant(env, ctx, nil, nil, &testTierEnclavePrice{err: failing}, mini); !errors.Is(err, failing) || !errors.Is(err, ErrComputeTierGrant) {
 		t.Errorf("a source's error: %v", err)
 	}
-	// a negative price, a month past int64, no product and settings without a shape are refused
+	// a negative price, a month past int64, no product, a tier the ledger does not sell, and settings without a shape
+	// or month are refused
+	ledgerWith := func(change func(ledger *model.ComputeLedgerSettings)) *model.ComputeLedgerSettings {
+		ledger := model.DefaultComputeLedgerSettings()
+		change(ledger)
+		return ledger
+	}
 	for name, c := range map[string]struct {
+		ledger   *model.ComputeLedgerSettings
 		settings *ComputeTierGrantSettings
 		price    ComputeTierEnclavePrice
 		product  *sidecar.ComputeStoreProduct
 	}{
-		"a negative price":  {price: &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-1": -1}}, product: mini},
-		"past int64":        {price: &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-1": math.MaxInt64 / 2}}, product: mini},
-		"no product":        {price: &testTierEnclavePrice{}},
-		"no shape":          {settings: &ComputeTierGrantSettings{EnclaveMonthHours: 730}, price: &testTierEnclavePrice{}, product: mini},
-		"no month":          {settings: &ComputeTierGrantSettings{EnclaveShapeId: "cpu-1"}, price: &testTierEnclavePrice{}, product: mini},
-		"credits past them": {price: &testTierEnclavePrice{}, product: &sidecar.ComputeStoreProduct{ComputeCredits: math.MaxInt64}},
+		"a negative price": {price: &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-1": -1}}, product: mini},
+		"past int64":       {price: &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-1": math.MaxInt64 / 2}}, product: mini},
+		"no product":       {price: &testTierEnclavePrice{}},
+		"no shape":         {settings: &ComputeTierGrantSettings{}, price: &testTierEnclavePrice{}, product: mini},
+		"no month": {ledger: ledgerWith(func(ledger *model.ComputeLedgerSettings) { ledger.TierEnclaveMonthTime = 0 }),
+			price: &testTierEnclavePrice{}, product: mini},
+		"a tier not sold": {ledger: ledgerWith(func(ledger *model.ComputeLedgerSettings) { ledger.TierPlans = ledger.TierPlans[1:] }),
+			price: &testTierEnclavePrice{}, product: mini},
+		"credits past them": {ledger: ledgerWith(func(ledger *model.ComputeLedgerSettings) { ledger.TierPlans[0].ComputeCredits = math.MaxInt64 }),
+			price: &testTierEnclavePrice{}, product: mini},
 	} {
-		if _, err := ComputeTierGrant(env, ctx, c.settings, c.price, c.product); !errors.Is(err, ErrComputeTierGrant) {
+		if _, err := ComputeTierGrant(env, ctx, c.ledger, c.settings, c.price, c.product); !errors.Is(err, ErrComputeTierGrant) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The grant's figures are the ledger's (QD-702): its compute credits are TierPlans', and the enclave's month is
+// TierEnclaveMonthTime of the hour's price, exact to the nano-USD.
+func TestComputeTierGrantReadsTheLedgersTierPlans(t *testing.T) {
+	env := newTestLedgerEnv()
+	ctx := context.Background()
+	ledger := model.DefaultComputeLedgerSettings()
+	ledger.TierPlans[0].ComputeCredits = 6
+	ledger.TierEnclaveMonthTime = 720*time.Hour + 30*time.Minute
+	mini, _ := sidecar.ComputeStoreProductOfTier(nil, sidecar.ComputeTierMini)
+	answer, err := ComputeTierGrant(env, ctx, ledger, nil, &testTierEnclavePrice{hourNanoUsd: map[string]int64{"cpu-1": 6_000_000}}, mini)
+	// $0.006 × 720.5 h = $4.323
+	if err != nil || answer.ComputeNanoUsd != 6*model.ComputeCreditNanoUsd || answer.EnclaveMonthNanoUsd != 4_323_000_000 ||
+		answer.GrantNanoUsd != 10_323_000_000 {
+		t.Errorf("the ledger's figures: %+v, %v", answer, err)
+	}
+	// the store products the ledger sells are its TierPlans, in order, at their prices and credits
+	products := sidecar.ComputeStoreProducts(ComputeTierProductSettings(ledger))
+	if len(products) != len(ledger.TierPlans) {
+		t.Fatalf("%d products of %d tiers", len(products), len(ledger.TierPlans))
+	}
+	for i, product := range products {
+		plan := ledger.TierPlans[i]
+		if ComputeTierLevelOf(product.Tier) != plan.Tier || product.PriceNanoUsd != plan.PriceNanoUsd || product.ComputeCredits != plan.ComputeCredits ||
+			product.GroupLevel != i+1 {
+			t.Errorf("product %d is %+v of %+v", i, product, plan)
 		}
 	}
 }

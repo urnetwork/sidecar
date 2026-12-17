@@ -263,6 +263,11 @@ func computeDrawOverrunInTx(env operator.Env, ctx context.Context, tx operator.D
 // Credits request's lot (see the file header): in one transaction under the network's fence, then the projection.
 // A replay answers the lot that stands, credited false.
 func ComputeCreditLot(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest) (*ComputeCreditAnswer, error) {
+	return computeCreditLotWithPeriod(env, ctx, settings, request, nil)
+}
+
+// Keeps a paid period with its grant under the same network fence. A replay must not clear a later billing retry.
+func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, period *ComputeTierChange) (*ComputeCreditAnswer, error) {
 	if err := computeCreditCheck(request); err != nil {
 		return nil, err
 	}
@@ -282,7 +287,18 @@ func ComputeCreditLot(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		var err error
 		answer, err = computeCreditLotInTx(env, ctx, tx, settings, request, now)
-		return err
+		if err != nil || !answer.Credited || period == nil {
+			return err
+		}
+		monthly, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
+		if err != nil {
+			return err
+		}
+		if monthly != nil && monthly.Enabled && (monthly.StripeSubscriptionId == nil || *monthly.StripeSubscriptionId != period.MarketRef) {
+			// Another subscription owns the network's tier.
+			return nil
+		}
+		return computeTierChangeInTx(env, ctx, tx, settings, period, now)
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err

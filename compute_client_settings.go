@@ -41,8 +41,6 @@ type ComputeClientSettings struct {
 	// §9.5's Stripe packs, in credits, a credit one US dollar: 10, 25, 50, 100, 250 and 500. None of 5, on which
 	// Stripe's fees take 9% (§10.6). A format of what Checkout sells, which api holds too.
 	StripePackCredits []int64
-	// §9.8's monthly plan, in credits a month: 10, 25, 50, 100 or 250.
-	MonthlyPlanCredits []int64
 	// §48.7's credits through Checkout: bought in steps of $5, from $5 to $500 a purchase, at a dollar a credit
 	// (D-TIER-3). A format of what Checkout sells, which api's ledger holds too.
 	CreditStepNanoUsd int64
@@ -99,7 +97,6 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		BalanceRetryMaxCount:          6,
 		RequestTimeout:                30 * time.Second,
 		StripePackCredits:             []int64{10, 25, 50, 100, 250, 500},
-		MonthlyPlanCredits:            []int64{10, 25, 50, 100, 250},
 		CreditStepNanoUsd:             5 * 1_000_000_000,
 		CreditMinNanoUsd:              5 * 1_000_000_000,
 		CreditMaxNanoUsd:              500 * 1_000_000_000,
