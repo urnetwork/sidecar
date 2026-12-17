@@ -167,7 +167,7 @@ func ComputePaygoSet(env operator.Env, ctx context.Context, settings *model.Comp
 		return "", err
 	}
 	state := computePaygoCurrent(settings, change.NetworkId, current, clock.Now())
-	if state.State == model.ComputePaygoStateSuspended {
+	if state.State == model.ComputePaygoStateSuspended || current != nil && current.InvoiceFailed {
 		return "", ErrComputePaygoSuspended
 	}
 	if err := computePaygoLimits(settings, state, change); err != nil {
@@ -212,7 +212,7 @@ func ComputePaygoActivate(env operator.Env, ctx context.Context, settings *model
 		if current != nil && current.SetupId == setup.SetupId {
 			return nil
 		}
-		if current == nil && previous != "" || current != nil && current.SetupId != previous {
+		if current.SetupBinding() != previous {
 			return ErrComputePaygoArgs
 		}
 		failed, err := model.ComputePaygoFailedInTx(ctx, tx, setup.NetworkId)

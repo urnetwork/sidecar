@@ -14,13 +14,26 @@ import (
 // Private provider evidence is never included in the device's answer.
 type ComputePaygoBilling struct {
 	ComputePaygo
-	SetupId    string
-	MemberId   operator.Id
-	PayerHash  []byte
-	CustomerId string
-	ItemId     string
-	Anchor     time.Time
-	Team       bool
+	SetupId       string
+	MemberId      operator.Id
+	PayerHash     []byte
+	CustomerId    string
+	ItemId        string
+	Anchor        time.Time
+	Team          bool
+	InvoiceFailed bool
+}
+
+// A checkout started before the payer switched off cannot turn the meter
+// back on. A fresh checkout opened after that change may do so.
+func (self *ComputePaygoBilling) SetupBinding() string {
+	if self == nil {
+		return ""
+	}
+	if self.State == ComputePaygoStateOff {
+		return "off/" + self.SetupId
+	}
+	return self.SetupId
 }
 
 // One metered event, recorded in the same transaction as its lot.
@@ -75,7 +88,8 @@ func ComputePaygoGetInTx(ctx context.Context, tx operator.DbTx, networkId operat
 	rows, err := tx.Query(ctx, `
         SELECT p.network_id, p.stripe_sub, p.threshold_nano_usd, p.bill_at_nano_usd,
             p.cap_nano_usd, p.period_start, p.period_blocks_nano_usd, p.first_paid, p.state, p.update_time,
-            s.setup_id, s.member_id, s.payer_hash, s.customer_id, s.item_id, s.anchor, s.team
+            s.setup_id, s.member_id, s.payer_hash, s.customer_id, s.item_id, s.anchor, s.team,
+            EXISTS (SELECT 1 FROM compute_paygo_usage u WHERE u.network_id=p.network_id AND u.failed)
         FROM compute_paygo p JOIN compute_paygo_setup s USING (network_id)
         WHERE p.network_id=$1
     `, networkId)
@@ -90,7 +104,7 @@ func ComputePaygoGetInTx(ctx context.Context, tx operator.DbTx, networkId operat
 	var state int16
 	if err := rows.Scan(&row.NetworkId, &row.StripeSub, &row.ThresholdNanoUsd, &row.BillAtNanoUsd,
 		&row.CapNanoUsd, &row.PeriodStart, &row.PeriodBlocksNanoUsd, &row.FirstPaid, &state, &row.UpdateTime,
-		&row.SetupId, &row.MemberId, &row.PayerHash, &row.CustomerId, &row.ItemId, &row.Anchor, &row.Team); err != nil {
+		&row.SetupId, &row.MemberId, &row.PayerHash, &row.CustomerId, &row.ItemId, &row.Anchor, &row.Team, &row.InvoiceFailed); err != nil {
 		return nil, err
 	}
 	row.State = ComputePaygoState(state)
