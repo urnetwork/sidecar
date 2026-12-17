@@ -49,6 +49,8 @@ type pushFixture struct {
 	engine   *EvsEngine
 	cluster  sidecar.BlobCluster
 	settings *EvsSettings
+	// every request's transfer counts, as the meter told them
+	transfers *testTransferRecords
 }
 
 func newPushFixture(t *testing.T, adjust func(settings *EvsSettings)) *pushFixture {
@@ -75,10 +77,12 @@ func newPushFixture(t *testing.T, adjust func(settings *EvsSettings)) *pushFixtu
 		t.Fatal(err)
 	}
 	t.Cleanup(usage.Close)
+	transfers := &testTransferRecords{}
 	engine, err := NewEvsEngine(ctx, host.ServiceHost(), settings, &EvsEngineDeps{
-		AuthState: auth,
-		Uploads:   &EvsUploadDeps{Keys: check.receiptKeys, Quota: check.quota.gate, Usage: usage},
-		GateViews: &pushTestGateViews{check: check},
+		AuthState:        auth,
+		Uploads:          &EvsUploadDeps{Keys: check.receiptKeys, Quota: check.quota.gate, Usage: usage},
+		GateViews:        &pushTestGateViews{check: check},
+		TransferRecorder: transfers,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +92,7 @@ func newPushFixture(t *testing.T, adjust func(settings *EvsSettings)) *pushFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &pushFixture{t: t, ctx: ctx, check: check, clock: clock, host: host, auth: auth, engine: engine, cluster: cluster, settings: settings}
+	fixture := &pushFixture{t: t, ctx: ctx, check: check, clock: clock, host: host, auth: auth, engine: engine, cluster: cluster, settings: settings, transfers: transfers}
 	fixture.place()
 	fixture.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_ACTIVE)
 	fixture.putGeneration()
