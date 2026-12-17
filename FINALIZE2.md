@@ -10,7 +10,7 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 
 ## 0. The short version
 
-- The work is the **FINAL-MERGE1 board**: 475 tracks (units of work) in 42 lane files. The pause count is in section 3.
+- The work is the **FINAL-MERGE1 board**: 475 unique tracks across 82 lane files. The pause count is in section 3.
   `ROOT/.stack/scratch/lanes/fm1/board-progress` prints the live count; `--open` lists what is left.
 - Every open track is in section 13, lane by lane, with the work already on its branch.
 - **Lanes** are parallel workstreams. Each lane is a Claude Code **Workflow** run of one script. It works on its
@@ -441,8 +441,8 @@ Do these in order. Use a terminal on this Mac, in a Claude Code session started 
 
 ## 5. Working one track by hand
 
-The lanes do this for you, but you need to know it to fix things. LANES.md ("What finishing an item means", "Kinds of
-item", "Landing, the stock path") is the full rule.
+The [lane guide](handoff/fm1/LANES.md) defines acceptance and delivery. Use the same procedure for
+manual and automated work.
 
 1. **Status first.** `cat ROOT/.stack/state/fm1/status/<track>.json`. If it is landed, verified or queued, stop: it is
    handled.
@@ -458,31 +458,11 @@ item", "Landing, the stock path") is the full rule.
    it already has commits (section 13 shows them), read `git log --oneline sidecar..HEAD` in each repo first, and carry
    on from them.
 5. **Build** what the plan and brief ask, at the quality bar BRIEF.md sets: fail closed, nothing faked.
-6. **Quick check**, in every Go repo you changed, both untagged and with `-tags sidecar_testhooks`:
-   - `lowgo build ./...`, then `lowgo vet` of the changed packages;
-   - focused tests: `lowgo test -count=1 -run '<pattern>' <pkg>`. For the sidecar or sdk root package, always use
-     `-run`, never the whole package;
-   - if you changed the sidecar root package, add the source-rule tests that
-     `ROOT/.stack/scratch/lanes/fm1/root-rules` prints to the `-run` pattern. If you changed test files there, also
-     run `GOOS=js GOARCH=wasm lowgo vet .`;
-   - if you changed Go code in the sidecar repo, run check's fast rules from the track's `sidecar/check`:
-
-     ```
-     ROOT/.stack/tools/heavy-slot ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_check -run 'TestBarrierInventory|TestHygiene|TestSupportLogEventsAreDeclared' .
-     ```
-
-     The tag is required: without it the command tests nothing and passes;
-   - `ROOT/.stack/scratch/lanes/fm1/tip-red`: if it names a failing test in a package you changed, fix that first.
-
-   You need `landcheck` (through heavy-slot) only for a change to `go.mod` or `go.sum`, a change under `check/`, or a
-   change you cannot quick-check meaningfully.
-7. **Hand it to the lander** (section 7):
-   - write `ROOT/.stack/scratch/<track>/LAND-HANDOFF.md` with: repos and commits, the checks you ran and their
-     results, the `task-draft` lines, whether landcheck is needed, expected conflicts, and any "land only after X";
-   - run `ROOT/.stack/scratch/lanes/fm1/land-enqueue <track> <lane id> "<one line>"`;
-   - run `done <track> queued "<one line>"`.
-8. If you are blocked: write a question (section 11), record `done <track> blocked "<why>"`, and move to the next
-   track.
+6. **Check the result.** Follow the [acceptance checks](handoff/fm1/LANES.md#acceptance-checks).
+   Verify actual test execution and repair the cause of a failure. Preserve the results and recheck adjacent behavior.
+7. **Deliver.** Follow the [handoff procedure](handoff/fm1/LANES.md#delivery-and-verification) and section 7.
+   Continue with other ready items as soon as the handoff is recorded. Track any unsatisfied prerequisite or
+   external hold by name. Revisit it when the necessary work lands or new evidence arrives.
 
 ## 6. Running the lanes in parallel
 
@@ -499,55 +479,19 @@ A lane file is `ROOT/.stack/scratch/lanes/fm1/lanes/<id>.json`:
   backups show.
 - Don't reorder or remove items of a lane that is running.
 
-### 6.2 Launching a lane (Claude Code Workflow)
+### 6.2 Launch and resume
 
-Lanes run as Workflow runs of `ROOT/.stack/scratch/lanes/fm1/workflows/fm1-lane-v2.js`. Claude Code starts
-workflows only when you ask for one in your own words. For example: "Run a workflow with scriptPath ... and args ...
-for each of these lanes."
+Use `board-progress --ready` to identify independent work and `board-progress --launch` to supply the current
+arguments for `workflows/fm1-lane-v2.js`. Each pass checks the current lane ID, member statuses and dependencies.
+When a grouped item is partly complete, continue its remaining members. The worker corrects failed verification
+and reconciles interruptions against the board. An unchanged failure returns the supporting evidence for diagnosis.
 
-Ask Claude Code to call the Workflow tool with:
+### 6.3 Capacity and recovery
 
-```
-scriptPath: /Users/builder/urnetwork-sidecar/.stack/scratch/lanes/fm1/workflows/fm1-lane-v2.js
-args: {"lane":"<id>","laneFile":"/Users/builder/urnetwork-sidecar/.stack/scratch/lanes/fm1/lanes/<id>.json",
-       "model":"opus","effort":"xhigh","sittings":2,"waitHours":10,"waitRounds":16,
-       "expectItems":<the number of items in the lane file>,"startAt":<index of the first open item>}
-```
-
-- `expectItems` is a safety check. If the lane file's item count differs, the run stops at once, so you can't
-  launch the wrong file.
-- `startAt` skips items that are already done. Section 6.4 gives both numbers for every lane.
-- Lanes 05 and 08 also take `"oldEffort":"max","oldEffortCalls":4` (05) or `5` (08). You won't need them: section 6.4
-  says to skip both.
-
-The run's agents work the lane's items one at a time, on Opus 5.5 at xhigh effort (the owner's choice, 2026-12-14).
-An item that returns `waiting` is retried after the others. A cheap checker (`fm1/wait-any`) watches for its
-prerequisite to land, for up to `waitHours` per round and `waitRounds` rounds. Each item ends with a `done` record.
-Watch the runs with `/workflows` in Claude Code: each shows a progress bar.
-
-### 6.3 Limits and the cap
-
-- **At most 30 lane runs at once** (the owner's cap, 2026-12-15). The lander, the fold and the fix runs don't count
-  toward it, but they do share the machine.
-- **Usage limits.** 30 lanes on Opus use the account's limits fast: the weekly limit was hit on 2026-12-17 at about
-  07:15. At a limit, agents return nothing. After three empty results in a row a lane pauses itself: its items read
-  "paused: usage limit" and the run ends. The owner's rule is to wait for the reset and resume without asking.
-- **Resuming a paused run in the same Claude Code session:**
-  `Workflow({scriptPath: <same script>, resumeFromRunId: "<its run id>", args: <same args>})`. Items that finished
-  are replayed from cache for free.
-- **Resuming a run from an earlier session:**
-  1. Copy `<old session>/subagents/workflows/<run id>/journal.jsonl` and `<old session>/workflows/<run id>.json`
-     into the same places under your session (`~/.claude/projects/-Users-builder-urnetwork-sidecar-sidecar/<session id>/`).
-  2. Add your session id to `SESSIONS` in `ROOT/.stack/scratch/lanes/fm1/lane_journal.py`.
-  3. Resume as above.
-
-  It is simpler to launch fresh with `startAt` (section 6.4): every finished item is recorded in its status file, so
-  nothing is lost.
-- **An item cut off mid-way** left its work in its track's worktree. Add a note to that item in the lane file ("Cut
-  off on <date>: read git log and git status in the track first; carry on, redo nothing"), then relaunch. At this
-  pause, the stopped agents' uncommitted work was committed as "WIP on <track>, paused 2026-12-17" (section 3.5).
-- **Never use SendMessage to talk to a lane's agents.** It can start a second copy of the same agent. Steer through
-  the lane file's notes and through files in `ROOT/.stack/scratch/<track>/`.
+Run up to 30 lanes, with one writer per track. The lander, folds and fixes share the machine's resources.
+Follow the compile and heavy job limits in section 9. Prioritize ready work that releases other tracks. If a
+provider interrupts a run, resume its existing worktrees and receipts when available. Keep independent checks
+moving and preserve the evidence of failed attempts. Check for active workers before launching replacements.
 
 ### 6.4 Which lanes to launch, with their numbers
 
@@ -563,21 +507,8 @@ Each line is `<lane> (<open items>): <args JSON>`. Paste the JSON as the Workflo
 - Lanes whose only open items say "Moved to lane N" are left out, because lane N owns those tracks. That is why lanes
   05 and 08 don't appear: lanes 25, 20 and 33 own their four open tracks.
 
-At the pause it printed 38 lanes. Launch them in two groups.
-
-**First 30, launch at once** (28 of these were running when the run paused):
-
-20-mail-tail, 25-signatures-tail, 33-mixed-tail, 41-followups-f, 43-design-1216-a, 44-design-1216-b, 45-design-1216-c,
-46-design-1216-d, 53-beta-server, 54-beta-clients, 55-beta-urio, 56-beta-apps-support, 57-design-fold-28-30,
-58-design-fold-wire, 59-design-fold-storage-net, 60-design-fold-compute, 61-design-ui-mocks-sources,
-62-cli-update-console, 64-tee-direct-payments, 65-site-cli-launch, 67-plans, 68-storage-net-tail, 69-support-service,
-70-install-disclosures, 71-parallel-deadlines, 72-open-threads, 73-redaction-human-input, 75-harness-pig-strength,
-74-files-open-rg, 79-templates-import.
-
-**The other 8, one each time a lane run ends** (keep 30 running), in this order:
-
-80-enclaves-compute-remainder, 76-picker-amplifiers, 63-burner-mail, 81-android-bot-screens, 66-web-app,
-77-attached-sessions, 78-reviewer-tee-cache, 82-desktop-menus.
+At the pause 38 lanes remained. Use live readiness to fill available capacity. Queued and held members
+remain in the progress count and have no worker until they become actionable.
 
 What the lane groups are:
 
@@ -595,10 +526,9 @@ The scope and source of each lane are in `ROOT/.stack/scratch/amendments-audit-1
 
 ### 6.5 Without Claude Code Workflows
 
-If you cannot use the Workflow tool, work the lanes yourself. Open one Claude Code session (or terminal) per lane, no
-more than you can watch, and for each item give the agent the same prompt the script builds. Read `fm1-lane-v2.js`,
-the `prompt` function: "Read LANES.md first, then BRIEF.md ... Your item: ... Board data: item.py <track> ...".
-Section 5 is the same procedure written for a person.
+Use the same track objectives, evidence and checks in local workers. Assign a lane by ID and use
+`board-progress --lane <id>` to refresh its remaining items. Read its live notes and execute section 5 for
+each ready member. A single lander handles all queued work.
 
 ## 7. Landing: the lander and the land queue
 
@@ -619,7 +549,7 @@ The queue lives in `ROOT/.stack/state/fm1/landq/`:
 
 ```
 scriptPath: /Users/builder/urnetwork-sidecar/.stack/scratch/lanes/fm1/workflows/fm1-batch-lander.js
-args: {"start": <next batch number>, "maxIdle": 40}
+args: {}
 ```
 
 The next batch number is one more than the highest `land-batch-N` in `ls ROOT/.stack/scratch | grep land-batch`.
@@ -637,7 +567,9 @@ The lander loops. Each round:
 A member that breaks the batch is dropped and requeued. A member dropped a second time goes to `failed/` as
 `committed-not-landed`, with the reason.
 
-The lander stops after 40 empty claims (about 6 hours) with nothing queued. Start it again when lanes queue more.
+By default the lander keeps polling through quiet periods until every track is delivered or explicitly held.
+For a bounded monitoring run supply `maxIdle`. The JSON mode of landq-batch-claim resumes outstanding claims
+before taking new work and reports the next available batch number.
 
 **Fixing a failed member:**
 
@@ -895,8 +827,9 @@ Do these roughly in order. Steps 1-4 can run at the same time.
    - Every hour, check: helpers up, disks, `tip-red`, `unrecorded-questions`, runs that paused at a usage limit
      (relaunch them), the land queue's `failed/` directory.
    - Log each check in RUNS.md.
-6. **Owner items** (section 11.2): ask them one at a time when the work that needs them is otherwise done. Beta
-   section 6 items come only after lanes 53-56 are done and the parity check is written.
+6. **Decisions and external requirements.** Apply section 11. Record recommended decisions in the ledger
+   and design documents. Check the beta launch requirements after lanes 53–56 and their parity check.
+
 7. **When `board-progress` says everything is done** except deferred and owner-blocked tracks:
    - make sure all five shards are green on the last tip;
    - run `ROOT/.stack/tools/tip-check` once in the background (several hours) as the final full pass, and fix what it
