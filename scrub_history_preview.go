@@ -1,0 +1,165 @@
+// The person's preview of local history (DESIGN-COMPUTE §37.10, §37.12).
+// A disclosure records an export's filters and format, never its file name.
+// A matching disclosure is evidence of a possible copy, never of a purge.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"slices"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A place by reference only. No surrounding text travels with the preview.
+type RedactionPlace struct {
+	EntryId Id     `json:"entry_id"`
+	Kind    string `json:"kind"`
+	AtMs    int64  `json:"at_ms"`
+}
+
+// A previous export by the id and time of its own disclosure.
+type RedactionExport struct {
+	DisclosureId Id                 `json:"disclosure_id"`
+	Format       RecordExportFormat `json:"format"`
+	AtMs         int64              `json:"at_ms"`
+}
+
+// Whether a destination could retain a copy, and the advice for a token.
+// The designation is the one held when the value was sent.
+type RedactionCaveat struct {
+	Sent   RedactionSentTo `json:"sent"`
+	Notice string          `json:"notice"`
+	Rotate bool            `json:"rotate,omitempty"`
+}
+
+// Reports known exposures only. A missing record makes no assurance.
+func (self *RedactionEntry) Caveats() []RedactionCaveat {
+	var result []RedactionCaveat
+	for _, sent := range self.SentTo {
+		notice := "Redaction cannot recall this copy."
+		switch sent.Kind {
+		case "model":
+			// The wire labels are shared with legs that omit inference.
+			switch sent.Label {
+			case "local", "A1", "A2":
+				continue
+			case "AP":
+				notice = "The trusted TEE platform could have kept a copy."
+			default:
+				notice = "Redaction cannot remove it from the provider's logs."
+			}
+		case "push":
+			notice = "A push may have left copies in other clones."
+		}
+		result = append(result, RedactionCaveat{Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
+	}
+	return result
+}
+
+// A candidate place in a previous export. Keep just its filter fields
+// between pages, never the matched body or the original query.
+type scrubHistoryHit struct {
+	timeMs int64
+	runId  []byte
+	kind   RecordKind
+}
+
+// Tests the same half-open interval, kinds and run as RecordExportArgs.takes.
+func (self scrubHistoryHit) included(atMs int64, body *protocol.DisclosureBody) bool {
+	return self.timeMs <= atMs && self.timeMs >= body.GetSinceMillis() &&
+		(body.GetUntilMillis() == 0 || self.timeMs < body.GetUntilMillis()) &&
+		(len(body.GetKinds()) == 0 || slices.Contains(body.GetKinds(), uint32(self.kind))) &&
+		(len(body.GetRunId()) == 0 || bytes.Equal(self.runId, body.GetRunId()))
+}
+
+// Only the filters are relevant, irrespective of an export's stated purpose.
+type scrubHistoryDisclosure struct {
+	export RedactionExport
+	body   *protocol.DisclosureBody
+}
+
+// Collects matches within this reader's local snapshot. A changing page
+// count or an unavailable body leaves PlacesCounted false.
+func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, settings *ScrubSettings, page func(context.Context, int, int) ([]*RecordReadEntry, int, error)) error {
+	temporary, err := NewRedactionList(&RedactionListArgs{Settings: settings})
+	if err != nil {
+		return err
+	}
+	if _, err := temporary.Redact(value); err != nil {
+		return err
+	}
+	projection := scrubHistory{RedactionList: temporary, preview: true}
+	var hits []scrubHistoryHit
+	var exports []scrubHistoryDisclosure
+	runs := map[string]bool{}
+	complete := true
+	total := -1
+	for from := 0; total < 0 || from < total; {
+		entries, count, err := page(ctx, from, settings.HistoryPageCount)
+		if err != nil {
+			return err
+		}
+		if total < 0 {
+			total = count
+		}
+		if count != total || len(entries) == 0 && from < total {
+			complete = false
+			break
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if entry.State.KeyGone() {
+				continue
+			}
+			if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+				complete = false
+				continue
+			}
+			header := entry.Header.Header
+			when := header.GetTimeMillis()
+			if entry.Kind() == RecordKindDisclosure {
+				body := &protocol.DisclosureBody{}
+				if proto.Unmarshal(entry.Body, body) == nil && body.GetAct() == RecordDisclosureActExport && body.GetBodies() {
+					exports = append(exports, scrubHistoryDisclosure{export: RedactionExport{DisclosureId: entry.EntryId, Format: RecordExportFormat(body.GetFormat()), AtMs: when}, body: body})
+				}
+			}
+			_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
+			if err != nil {
+				complete = false
+				continue
+			}
+			if count == 0 {
+				continue
+			}
+			runId := header.GetRunId()
+			hits = append(hits, scrubHistoryHit{timeMs: when, runId: bytes.Clone(runId), kind: entry.Kind()})
+			if len(runId) > 0 {
+				runs[string(runId)] = true
+			}
+			if self.Sample && len(self.Places) < settings.SamplePlaceCount {
+				self.Places = append(self.Places, RedactionPlace{EntryId: entry.EntryId, Kind: entry.Kind().String(), AtMs: when})
+			}
+		}
+		from += len(entries)
+	}
+	for _, disclosure := range exports {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for _, hit := range hits {
+			if hit.included(disclosure.export.AtMs, disclosure.body) {
+				self.Exports = append(self.Exports, disclosure.export)
+				break
+			}
+		}
+	}
+	self.PlacesCounted = complete
+	self.PlaceCount = len(hits)
+	self.RunCount = len(runs)
+	return nil
+}

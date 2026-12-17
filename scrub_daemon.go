@@ -105,11 +105,7 @@ func RedactionsDaemonMethods(underHarness func(context.Context, *DaemonCall) boo
 					return nil, err
 				}
 				defer clear(params.Value)
-				list, err := call.Sidecar.Redactions()
-				if err != nil {
-					return nil, err
-				}
-				return list.Preview(params.Value)
+				return call.Sidecar.PreviewRedaction(ctx, params.Value)
 			},
 		},
 		{

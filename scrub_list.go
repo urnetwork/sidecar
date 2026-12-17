@@ -216,9 +216,15 @@ type RedactionPreview struct {
 	Standalone bool `json:"standalone,omitempty"`
 	// the state of the entry it already has, or empty
 	Listed RedactionState `json:"listed,omitempty"`
-	// whether earlier history was counted: false until the history rewrite's finder is built (§37.9)
+	// true when every local body in the current vault could be checked
 	PlacesCounted bool `json:"places_counted"`
 	PlaceCount    int  `json:"place_count,omitempty"`
+	RunCount      int  `json:"run_count,omitempty"`
+	// A sample of matching places, never the matched text.
+	Places []RedactionPlace `json:"places,omitempty"`
+	// Prior disclosures whose export filters include a matching entry.
+	Exports []RedactionExport `json:"exports,omitempty"`
+	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 }
 
 // The list as the person reads it: every entry, and the asks, open first.
@@ -833,6 +839,9 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = state, RedactionDeciderYou, RedactionDecidedCard, now.UnixMilli()
 		decided.EntryIds = append(decided.EntryIds, entry.Id)
 	}
+	if decided.HistoryRewritePending {
+		self.redactSurroundingsWithLock()
+	}
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {
@@ -909,6 +918,7 @@ func (self *RedactionList) Preview(value []byte) (*RedactionPreview, error) {
 	}
 	if entry := self.lookupWithLock(value); entry != nil {
 		preview.Listed = entry.State
+		preview.Caveats = entry.Caveats()
 	}
 	return preview, nil
 }
@@ -951,6 +961,9 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	}
 	entry.LastCharacters = ""
 	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true}
+	if decided.HistoryRewritePending {
+		self.redactSurroundingsWithLock()
+	}
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {

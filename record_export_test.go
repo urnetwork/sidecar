@@ -11,6 +11,7 @@ package sidecar_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -601,5 +602,39 @@ func TestRecordExportFollowResumesFromItsCursor(t *testing.T) {
 		if strings.Contains(path, "/export/") {
 			t.Fatalf("an ended job's state stays: %s", path)
 		}
+	}
+}
+
+// A later decision applies to old export fields. Changed fields cannot travel
+// with the old salt and opening, which would disclose the value again.
+func TestScrubRecordExportAfterDecision(t *testing.T) {
+	world := newTestExportWorld(t)
+	list, err := sidecar.NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor, err := sidecar.NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor.SetList(list, func() bool { return true })
+	args := &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl, Bodies: true, Confirmed: true, Redactor: redactor}
+	before, _ := testExport(t, world.adminRecord, args)
+	original := testExportLineOf(t, before, "reach")
+	if original["body"] == nil || original["salt"] == nil {
+		t.Fatal("unchanged body lost its opening")
+	}
+	value := "example-operator"
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := testExport(t, world.adminRecord, args)
+	projected := testExportLineOf(t, after, "reach")
+	data, err := json.Marshal(projected)
+	if err != nil || bytes.Contains(data, []byte(value)) || !bytes.Contains(data, []byte("[REDACTED:redact:")) {
+		t.Fatal("the projection omitted its marker or disclosed the old value")
+	}
+	if projected["body"] != nil || projected["salt"] != nil || projected["redacted"] == nil {
+		t.Fatal("an old opening accompanied a redaction")
 	}
 }

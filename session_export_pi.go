@@ -113,7 +113,7 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 	if !args.Confirmed {
 		return nil, ErrRecordExportUnconfirmed
 	}
-	redactor := args.Redactor
+	redactor := self.record.exportRedactor(args.Redactor)
 	if redactor == nil {
 		var err error
 		if redactor, err = (&RecordExportArgs{}).piiRedactor(); err != nil {
@@ -179,6 +179,12 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 		item, err := sessionItemRestore(itemNode.Body.GetItem(), itemNode.Body.GetParts(), itemNode.PartBytes, sessionPartRestoreDisplay)
 		if err != nil {
 			return nil, err
+		}
+		if list := redactor.activeList(); list != nil {
+			item, _, err = (scrubHistory{RedactionList: list}).projectHistoryJson(item)
+			if err != nil {
+				return nil, err
+			}
 		}
 		hashed, count, err := SessionHashPiiJson(redactor, item)
 		if err != nil {

@@ -8,9 +8,8 @@
 //
 // ur redact with no argument reads the string from /dev/tty with echo off, so it never reaches the shell's history
 // file; with one, it warns that the shell may keep it. It shows what the list will do, asks once, then the string joins
-// the person's redaction list as redact, so it is redacted wherever it is met from then on. The rewrite of earlier
-// history (§37.9) is the history rewrite's, not built yet, and the command says so rather than counting places it
-// cannot reach. The string is never printed, logged or kept: only its keyed hash, length and fingerprint are.
+// the person's redaction list as redact. The preview counts only locally readable history and names earlier
+// disclosures. It does not promise a purge. The list keeps the keyed hash, length and fingerprint.
 //
 // ur redactions lists the open questions, each run's card ("2 new secrets in run …: redact them from history?") with
 // its values masked, then every entry and its decision; redact and keep answer for entries named by 8 or more
@@ -108,6 +107,18 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodPreview, &sidecar.RedactionsValueParams{Network: network, Value: value}, false, preview); err != nil {
 		return err
 	}
+	if preview.PlacesCounted || preview.PlaceCount > 0 {
+		cli.printf("Found in %d local record(s) across %d run(s).\n", preview.PlaceCount, preview.RunCount)
+	}
+	for _, place := range preview.Places {
+		cli.printf("  %s  %s  %s\n", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
+	}
+	for _, export := range preview.Exports {
+		cli.printf("The export recorded on %s (%s) may still contain this text.\n", time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339), export.DisclosureId)
+	}
+	for _, caveat := range preview.Caveats {
+		cli.printf("%s\n", urRedactionCaveat(caveat))
+	}
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
 	switch {
 	case preview.Listed == sidecar.RedactionStateRedact:
@@ -122,8 +133,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		cli.printf("It is short, so it may be part of other text.\n")
 	}
 	if !preview.PlacesCounted {
-		cli.printf("Earlier history will still contain this text. Only future matches on this device will be redacted.\n")
+		cli.printf("Some earlier history could not be checked.\n")
 	}
+	cli.printf("Earlier history will still contain this text. Only future matches on this device will be redacted.\n")
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -262,11 +274,21 @@ func urRedactionLine(entry *sidecar.RedactionEntry) string {
 	if entry.LastCharacters != "" {
 		line += "  ends " + entry.LastCharacters
 	}
-	for _, sent := range entry.SentTo {
-		line += fmt.Sprintf("  sent to %s %s (%s)", sent.Provider, sent.Model, sent.Label)
+	for _, caveat := range entry.Caveats() {
+		line += "  " + urRedactionCaveat(caveat)
 	}
 	if 0 < len(entry.SeenAgainRunIds) {
 		line += fmt.Sprintf("  seen again in %d run(s)", len(entry.SeenAgainRunIds))
+	}
+	return line
+}
+
+// Quotes destination names before printing them on a terminal.
+func urRedactionCaveat(caveat sidecar.RedactionCaveat) string {
+	sent := caveat.Sent
+	line := fmt.Sprintf("Sent to %q %q on %s. %s", sent.Provider, sent.Model, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
+	if caveat.Rotate {
+		line += " Rotate it."
 	}
 	return line
 }

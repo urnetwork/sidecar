@@ -8,6 +8,8 @@
 
 package sidecar
 
+import "context"
+
 // The list's directory and its class in the sealed store. Format values.
 const (
 	redactionDirectoryName = "redaction"
@@ -74,4 +76,39 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 		return nil
 	}
 	return list
+}
+
+// Counts only bodies already held here and readable by this device. The
+// list alone remains usable before a vault has been bound or unlocked.
+func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*RedactionPreview, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	preview, err := list.Preview(value)
+	if err != nil {
+		return nil, err
+	}
+	record, err := self.Record()
+	if err != nil {
+		return preview, ctx.Err()
+	}
+	auth := record.writer.auth()
+	route, err := recordVaultRoute(auth, record.writer.sidecarId)
+	if err != nil || !auth.Reads(route.logId, record.writer.sidecarId) {
+		return preview, ctx.Err()
+	}
+	err = preview.scanHistory(ctx, value, list.Settings(), func(ctx context.Context, from int, limit int) ([]*RecordReadEntry, int, error) {
+		return record.reader.EntriesPage(ctx, route.logId, from, limit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
+		return nil, ErrRecordNotReader
+	}
+	return preview, nil
 }
