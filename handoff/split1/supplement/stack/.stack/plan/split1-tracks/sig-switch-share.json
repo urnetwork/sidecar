@@ -1,0 +1,16 @@
+{
+  "track": "sig-switch-share",
+  "repos": "sidecar",
+  "after": "sig-links, sig-keys-store (step 2 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/bridge_share_key.go",
+    "sidecar/bridge_share_signer.go",
+    "sidecar/bridge_share_open.go",
+    "sidecar/protocol/bridge/share_cert.go",
+    "sidecar/protocol/bridge/delegation.go",
+    "sidecar/testdata/bridge"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Switch on the double signature for ShareKeys and ShareSigners (§17.9): a ShareKey and each ShareSigner is a SigningKey from its seed, the ShareCert carries the signer's 1,984-byte key, `key_id` is its hash. Delegations grow to ~11 KB with a ShareCert, so the WindowDelegationSettings limit becomes 16 KiB (settings field). Tests: a share cert and delegation with one half changed, dropped or swapped is refused; vectors regenerated."
+}
