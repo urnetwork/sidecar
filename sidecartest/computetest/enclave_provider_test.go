@@ -232,7 +232,7 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 	ctx := context.Background()
 	provider := world.provider
 	catalog, err := world.adapter.Catalog(ctx)
-	if err != nil || len(catalog.Shapes) != 3 || catalog.Shapes[0].ShapeId != "cpu-2" || catalog.Provider != computeservice.ComputeProviderIdReference || len(catalog.Models) != 0 {
+	if err != nil || len(catalog.Shapes) != 5 || catalog.Shapes[0].ShapeId != "cpu-2" || catalog.Provider != computeservice.ComputeProviderIdReference || len(catalog.Models) != 0 {
 		t.Fatalf("the catalog %+v: %v", catalog, err)
 	}
 	bootstrap := world.bootstrap(1)

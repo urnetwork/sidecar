@@ -416,6 +416,13 @@ func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.Co
 		if err := computeChargebackSuspendedInTx(env, ctx, tx, before, account); err != nil {
 			return err
 		}
+		if request.Chargeback {
+			// what the balance now lacks below zero comes from the reserves, the indexer's month last
+			// (DESIGN-SECOND-PASS.md §48.13; compute_enclave_reserve.go)
+			if _, err := computeChargebackCutInTx(env, ctx, tx, settings, lot.NetworkId); err != nil {
+				return err
+			}
+		}
 		sources, err := model.ComputeOverrunLotsInTx(env, ctx, tx, lot.NetworkId, nil)
 		if err != nil {
 			return err

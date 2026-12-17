@@ -10,7 +10,9 @@
 //	state       §9.9's, as compute_suspend last set it; a network with no account reads active, version 0
 //	storage     the hosted store's retention reserve (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	            bytes its last hourly recompute covered and its target then, and whether the balance funded it; nil for
-//	            a network whose hosted store never held bytes on credits. available and balance leave it out
+//	            a network whose hosted store never held bytes on credits. available and balance leave it out, and the
+//	            enclaves' months too (§48.13), whose open interval holds held counts but available leaves to the month
+//	            (model.ComputeAccountBalance.ReserveHeldNanoUsd); GET api/compute/reserve answers the months
 //
 // From low on, §9.9's notice also names the enclaves a suspension would stop and the days the network's indexer
 // enclave's reserve and grace leave, which ENC's rates give (ComputeEnclaveRates); none registered names none.
@@ -111,7 +113,7 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		state.HeldNanoUsd = held
 		state.BalanceNanoUsd = balance.BalanceNanoUsd
-		state.AvailableNanoUsd = balance.BalanceNanoUsd - held
+		state.AvailableNanoUsd = balance.BalanceNanoUsd - held + balance.ReserveHeldNanoUsd
 		state.PromoNanoUsd = projection.PromoNanoUsd
 		if account := balance.Account; account != nil {
 			state.State = account.State

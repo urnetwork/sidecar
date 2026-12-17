@@ -46,12 +46,17 @@ const (
 	// The network was deleted: its unspent purchased credit refunded where the market allows, the rest forfeited
 	// (§9.12).
 	ComputeNoticeClosed ComputeNoticeKind = "closed"
+	// An enclave's month renews in MonthReserveWarning and available can't cover the next: its AmountNanoUsd, the
+	// balance it read, the enclave in AtRiskEnclaveIds and its period's end in RetryTime (DESIGN-SECOND-PASS.md §48.13;
+	// tier-month-reserve-shapes).
+	ComputeNoticeMonthReserveDue ComputeNoticeKind = "month_reserve_due"
 )
 
 // Every kind, in this file's order.
 var computeNoticeKinds = []ComputeNoticeKind{
 	ComputeNoticeTopUpFailed, ComputeNoticeTopUpOff, ComputeNoticeAuthenticationRequired, ComputeNoticeCardDetached,
 	ComputeNoticeMonthlyFailed, ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
+	ComputeNoticeMonthReserveDue,
 }
 
 // Every kind a notice may be.

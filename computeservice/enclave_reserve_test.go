@@ -1,0 +1,92 @@
+package computeservice
+
+// The orchestrator's month hooks (enclave_reserve.go; DESIGN-SECOND-PASS.md §48.13): a start that asks for its month
+// reserves it before its first interval is held and before any provider call; an unfunded month refuses the start; a
+// stop ends it. The ledger's half runs in server/computet3/compute_enclave_reserve_t3_test.go.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+)
+
+// A month reserve that records its calls in order with the first holds'.
+type testEnclaveMonthReserve struct {
+	calls      *[]string
+	reserveErr error
+	ended      []*EnclaveRecord
+}
+
+func (self *testEnclaveMonthReserve) Reserve(ctx context.Context, record *EnclaveRecord) error {
+	*self.calls = append(*self.calls, fmt.Sprintf("reserve %d at %d", record.Ref.Incarnation, record.PricePerHourNanoUsd))
+	return self.reserveErr
+}
+
+func (self *testEnclaveMonthReserve) Ended(ctx context.Context, record *EnclaveRecord) error {
+	*self.calls = append(*self.calls, fmt.Sprintf("ended %d %v", record.Ref.Incarnation, record.State))
+	self.ended = append(self.ended, record)
+	return nil
+}
+
+// A hold that records its calls beside the month's.
+type testEnclaveOrderedHold struct {
+	testEnclaveFirstHold
+	calls *[]string
+}
+
+func (self *testEnclaveOrderedHold) Hold(ctx context.Context, record *EnclaveRecord) error {
+	*self.calls = append(*self.calls, fmt.Sprintf("hold %d", record.Ref.Incarnation))
+	return self.testEnclaveFirstHold.Hold(ctx, record)
+}
+
+func TestEnclaveMonthIsReservedBeforeTheFirstHoldAndEndedAtStop(t *testing.T) {
+	orchestrator, _, provider, _, _, request := newTestEnclaveLifecycle(t)
+	calls := []string{}
+	monthly := &testEnclaveMonthReserve{calls: &calls}
+	orchestrator.monthly = monthly
+	orchestrator.firstHold = &testEnclaveOrderedHold{calls: &calls}
+	request.ReserveMonth = true
+	created, err := orchestrator.Create(t.Context(), request)
+	if err != nil || created == nil || provider.createCount != 1 {
+		t.Fatalf("create: %+v, %v", created, err)
+	}
+	if len(calls) != 2 || calls[0] != "reserve 1 at 24000000" || calls[1] != "hold 1" {
+		t.Fatalf("the month and the first hold: %v", calls)
+	}
+	stopped, err := orchestrator.Stop(t.Context(), created.Ref)
+	if err != nil || stopped == nil || stopped.State != enclaveStopped {
+		t.Fatalf("stop: %+v, %v", stopped, err)
+	}
+	if len(monthly.ended) == 0 || monthly.ended[0].Ref != created.Ref {
+		t.Fatalf("the stop did not end the month: %v", calls)
+	}
+}
+
+func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
+	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
+	calls := []string{}
+	monthly := &testEnclaveMonthReserve{calls: &calls, reserveErr: fmt.Errorf("%w: synthetic", ErrEnclaveReserveUnfunded)}
+	orchestrator.monthly = monthly
+	request.ReserveMonth = true
+	failed, err := orchestrator.Create(t.Context(), request)
+	if !errors.Is(err, ErrEnclaveReserveUnfunded) || errors.Is(err, ErrEnclaveFirstHold) || failed == nil ||
+		failed.State != enclaveFailed || provider.createCount != 0 || holds.holds != 0 || holds.releases != 1 {
+		t.Fatalf("an unfunded month: %+v, %v, %d calls, %d holds", failed, err, provider.createCount, holds.holds)
+	}
+	if len(monthly.ended) != 1 {
+		t.Fatalf("the failed start's month: %v", calls)
+	}
+}
+
+func TestEnclaveTaskStartReservesNoMonth(t *testing.T) {
+	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
+	calls := []string{}
+	orchestrator.monthly = &testEnclaveMonthReserve{calls: &calls}
+	if created, err := orchestrator.Create(t.Context(), request); err != nil || created == nil || provider.createCount != 1 || holds.holds != 1 {
+		t.Fatalf("create: %+v, %v", created, err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a task's start reserved: %v", calls)
+	}
+}

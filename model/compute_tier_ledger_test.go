@@ -269,8 +269,6 @@ func TestComputeTierLedgerSettingsDefaults(t *testing.T) {
 		{"MonthReserveTime", settings.MonthReserveTime, 30 * day},
 		{"MonthReserveWarning", settings.MonthReserveWarning, 3 * day},
 		{"ReserveRetention", settings.ReserveRetention, 400 * day},
-		// kept until tier-month-reserve-shapes replaces it at M14
-		{"IndexerReserveTime", settings.IndexerReserveTime, 7 * day},
 	} {
 		if f.got != f.want {
 			t.Errorf("%s defaults to %v, want %v", f.name, f.got, f.want)

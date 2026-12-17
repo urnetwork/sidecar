@@ -115,6 +115,8 @@ func (self *testTransferBookingStore) query(rows map[operator.Id][]any, query st
 		if row := self.accounts[args[0].(operator.Id)]; row != nil {
 			result.values = append(result.values, row)
 		}
+	case strings.Contains(query, "FROM compute_reserve"):
+		// no enclave holds a month (tier-month-reserve-shapes): its booked intervals draw none
 	case strings.Contains(query, "FROM compute_op") && strings.Contains(query, "WHERE shard = $1 AND state = $2 AND projection_dropped IS NOT TRUE"):
 		for _, row := range rows {
 			if row[2] == args[0] && row[3] == args[1] && !testEnclaveRowDropped(row) {
@@ -149,7 +151,7 @@ func (self *testTransferBookingStore) query(rows map[operator.Id][]any, query st
 		row := self.accounts[network]
 		row[0], row[1] = row[0].(int64)+1, row[1].(int64)-args[1].(int64)
 		day := args[3].(string)
-		result.values = append(result.values, []any{network, row[1], row[3], row[2], &day, int64(0), (*int64)(nil), row[0], args[2]})
+		result.values = append(result.values, []any{network, row[1], row[3], row[2], &day, (*int64)(nil), row[0], args[2]})
 	case strings.Contains(query, "FROM compute_lot"), strings.Contains(query, "FROM compute_charge_lot"):
 		// Empty synthetic lots and prior draws make the account entries deterministic.
 	default:

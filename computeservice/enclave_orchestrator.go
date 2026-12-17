@@ -28,6 +28,9 @@ var (
 	ErrEnclaveFirstHold   = errors.New("enclave first interval hold failed")
 	ErrEnclaveRoomUnknown = errors.New("the provider may have created an unidentified room")
 	ErrEnclaveTimeout     = errors.New("enclave provisioning timed out")
+	// available could not set the start's month aside: the device opens the upsell sheet, and the start goes on
+	// without a month only if the person turns it off (DESIGN-SECOND-PASS.md §48.13).
+	ErrEnclaveReserveUnfunded = errors.New("enclave month reserve unfunded")
 )
 
 const (
@@ -57,6 +60,17 @@ const (
 	EnclaveCauseFirstHold
 )
 
+// An enclave's month reserve (DESIGN-SECOND-PASS.md §48.13; enclave_reserve.go), which a start reserves before its
+// first interval, so that interval is held from it, and which a stop, a failure or a removal ends. Both are idempotent:
+// a start finds the enclave's open month and keeps it, an incarnation that ends with none open ends nothing.
+type EnclaveMonthReserve interface {
+	// Reserves record's enclave's month at its pinned price where none is open; ErrEnclaveReserveUnfunded where
+	// available can't cover it.
+	Reserve(ctx context.Context, record *EnclaveRecord) error
+	// The incarnation record ended, or began to: its enclave's open month ends where the enclave won't run on.
+	Ended(ctx context.Context, record *EnclaveRecord) error
+}
+
 // The first interval from requested. Both operations are idempotent for the record's incarnation
 // and requested time. Release closes the key even if its hold never completed. A late hold for a
 // closed key cannot reopen it.
@@ -79,6 +93,10 @@ type EnclaveLaunchRequest struct {
 	Tier                string
 	// Zero means the bank's new-account CPU cap no longer applies.
 	AccountCpuMaxCount int
+	// Reserve the enclave's month before its first interval (§48.13): the caller's choice, on by default for the
+	// network's indexer enclave and an enclave with a keeper (controller.ComputeEnclaveReserveDefault), and named by
+	// the start's approval (kind 19). Ignored where the orchestrator has no EnclaveMonthReserve.
+	ReserveMonth bool
 }
 
 // The broker's granted stores, clock and resolved Cathedral adapter.
@@ -87,8 +105,10 @@ type EnclaveOrchestratorArgs struct {
 	Redis     sidecar.Redis
 	Provider  ComputeProvider
 	FirstHold EnclaveFirstHold
-	Clock     sidecar.Clock
-	Settings  *EnclaveOrchestratorSettings
+	// The enclaves' months; nil reserves and ends none.
+	MonthReserve EnclaveMonthReserve
+	Clock        sidecar.Clock
+	Settings     *EnclaveOrchestratorSettings
 }
 
 // The store checks its lease on each mutation. change never retries its callback.
@@ -107,6 +127,7 @@ type EnclaveOrchestrator struct {
 	redis       sidecar.Redis
 	provider    ComputeProvider
 	firstHold   EnclaveFirstHold
+	monthly     EnclaveMonthReserve
 	clock       sidecar.Clock
 	settings    *EnclaveOrchestratorSettings
 }
@@ -136,7 +157,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		redis: args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, clock: clock, settings: settings,
+		firstHold: args.FirstHold, monthly: args.MonthReserve, clock: clock, settings: settings,
 	}, nil
 }
 
@@ -240,7 +261,16 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		if current.State != enclaveRequested {
 			return current, nil
 		}
-		if err := self.firstHold.Hold(ctx, current); err != nil {
+		// the month first, so the first interval is held from it (§48.13)
+		var reserveErr error
+		if request.ReserveMonth && self.monthly != nil {
+			reserveErr = self.monthly.Reserve(ctx, current)
+		}
+		holdErr := reserveErr
+		if holdErr == nil {
+			holdErr = self.firstHold.Hold(ctx, current)
+		}
+		if holdErr != nil {
 			failed, failErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 				if record.State != enclaveRequested {
 					return ErrEnclaveConflict
@@ -250,6 +280,12 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			})
 			if failErr == nil {
 				failErr = self.firstHold.Release(ctx, failed)
+			}
+			if failErr == nil && self.monthly != nil {
+				failErr = self.monthly.Ended(ctx, failed)
+			}
+			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
+				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
 			}
 			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
 		}
