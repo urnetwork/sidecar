@@ -68,7 +68,14 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 	case "tee":
 		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + string(entry.Label), "per token"
 	case "plan":
-		return "Your plans", entry.Provider + " sees it", "On your " + entry.Provider + " plan"
+		name, company := entry.Provider, entry.Provider
+		switch entry.Provider {
+		case "chatgpt":
+			name, company = "ChatGPT", "OpenAI"
+		case "grok":
+			name, company = "Grok", "xAI"
+		}
+		return "Your plans", company + " sees it", "On your " + name + " plan"
 	case "direct":
 		return "Providers that see your work", entry.Provider + " sees it", "per token"
 	default:
@@ -133,7 +140,7 @@ func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *I
 		if row.Disabled == "" {
 			row.Disabled = mentor.Unavailable
 		}
-		row.Price += " + " + cost
+		row.Price += " + " + strings.TrimPrefix(cost, "On ")
 		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {
 			row.Acknowledge = true
 			if pair.Role == "review" {

@@ -5,6 +5,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/picker"
@@ -106,5 +107,71 @@ func TestInferPickerLostDefault(t *testing.T) {
 	listing.Recommended = listing.Entries[1].Name
 	if _, err := inferTaskSpec(&HarnessAgentSpec{}, &InferModelsSettings{}, listing); !errors.Is(err, ErrInferPickRequired) {
 		t.Fatalf("paid model chosen without a pick %v", err)
+	}
+}
+
+// A paired choice belongs to the least private route. The same gesture
+// configures exactly its mentor or fallback. Losing the plan disables it.
+func TestInferPickerPlanPair(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	const mentor = "chatgpt-gpt-6.2-sol-high"
+	const baseline = "baseline"
+	price := picker.Price{NanoUsd: picker.Classes{Fresh: 10, Output: 100}}
+	release := picker.Release{
+		Version: "fixture", Analysis: "v3.1", Baseline: baseline, BaselineName: "Opus 5.5",
+		BaselineSetup: picker.Setup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
+		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: picker.ReferenceRates(price.NanoUsd, 100_000_000),
+		Models: []picker.Model{
+			{Id: baseline, Route: "direct", Provider: "test", Serving: "one", Price: price},
+			{Id: worker, Route: "tee", Provider: "chutes", Open: true, Serving: "one", Price: price},
+			{Id: mentor, Route: "plan", Provider: "chatgpt", Family: "openai", Serving: "one", Price: price},
+		},
+	}
+	project := func(id string, success int64, paired bool) {
+		calls := picker.Counts{
+			Worker: picker.Usage{Tokens: picker.Classes{Fresh: 1000}, ActiveMs: 700}, ElapsedMs: 1000, Passed: true,
+			Useful: picker.Useful{Tokens: picker.Classes{Fresh: 1000}, Calls: 1, ActiveMs: 700},
+		}
+		if paired {
+			calls.Mentor = picker.Usage{Tokens: picker.Classes{Output: 100}}
+		}
+		estimate := picker.Estimate{SuccessPpm: success, Counts: calls}
+		release.Projections = append(release.Projections, picker.Projection{Task: picker.Files, Combination: id, Source: "fixture", Low: estimate, Central: estimate, High: estimate})
+	}
+	project(baseline, 900000, false)
+	project(worker, 700000, false)
+	project(mentor, 900000, false)
+	for _, role := range []string{"review", "fallback"} {
+		project(worker+"+"+role+":"+mentor, 920000, true)
+	}
+	table, err := picker.NewTable(release, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &InferModelsEntry{Name: mentor, Provider: "chatgpt", Kind: InferCatalogKind("plan"), Label: ComputeLabelNone, DisclosureId: "plan:chatgpt", Signed: true}
+	listing := &InferModelsListing{Entries: []*InferModelsEntry{
+		{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true},
+		plan,
+	}}
+	listing.Picker, err = BuildInferPicker(listing, table, picker.Files, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"review", "fallback"} {
+		id := worker + "+" + role + ":" + mentor
+		row := listing.Picker.Entry(id)
+		if row == nil || !row.Acknowledge || row.Group != "Your plans" || row.Price != "per token + your ChatGPT plan" || row.Tag.Worker.NanoUsd != 20000 ||
+			role == "review" && !strings.Contains(row.Privacy, "OpenAI sees what it reviews") {
+			t.Fatalf("missing disclosure or list price %+v", row)
+		}
+		spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": id}}, listing)
+		if err != nil || spec.Model != worker || (spec.Mentor == mentor) != (role == "review") || (spec.Fallback == mentor) != (role == "fallback") {
+			t.Fatalf("incomplete pair %+v %v", spec, err)
+		}
+	}
+	plan.Unavailable = "Sign in to ChatGPT to use it"
+	hidden, err := BuildInferPicker(listing, table, picker.Files, false, "")
+	if err != nil || len(hidden.Rows) != 1 || hidden.Rows[0].Id != worker {
+		t.Fatalf("disconnected plan visible %+v %v", hidden, err)
 	}
 }
