@@ -282,7 +282,7 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		MarkupNumerator:   ledger.MarkupNumerator,
 		MarkupDenominator: ledger.MarkupDenominator,
 		TokenCount:        settings.TokenCount,
-		Enclaves:          computePriceListEnclaves(args.Shapes, ledger, settings),
+		Enclaves:          ComputePriceListEnclaves(args.Shapes, ledger, settings),
 		Models:            computePriceListModels(args, settings),
 		SearchNanoUsd:     max(0, args.SearchNanoUsd),
 
@@ -382,7 +382,10 @@ func computePriceListPaygo(ledger *ComputeLedgerSettings) (*ComputePriceListPayg
 
 // The enclave rows: each CPU shape at its cheapest offer, cheapest first, then by shape. An offer whose price passes
 // int64 at a month is left out.
-func computePriceListEnclaves(offers []*ComputePriceListShapeOffer, ledger *ComputeLedgerSettings, settings *ComputePriceListSettings) []*ComputePriceListEnclave {
+func ComputePriceListEnclaves(offers []*ComputePriceListShapeOffer, ledger *ComputeLedgerSettings, settings *ComputePriceListSettings) []*ComputePriceListEnclave {
+	if settings == nil {
+		settings = DefaultComputePriceListSettings()
+	}
 	cheapestShapeOffers := map[string]*ComputePriceListShapeOffer{}
 	for _, offer := range offers {
 		if offer == nil || offer.Gpu || offer.ShapeId == "" || offer.HourNanoUsd <= 0 {

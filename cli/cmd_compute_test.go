@@ -224,6 +224,8 @@ func TestUrComputeRefusesBadArgumentsBeforeSending(t *testing.T) {
 		{"buy", "12"},
 		{"buy", "0"},
 		{"buy", "505"},
+		{"buy", "--monthly=50"},
+		{"buy", "--tier=unknown"},
 		{"buy", "25", "--auto-renew=monthly"},
 		{"auto-renew", "threshold", "--below=5.001"},
 		{"auto-renew", "monthly", "0"},
