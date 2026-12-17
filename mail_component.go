@@ -790,6 +790,18 @@ func (self *MailClient) mayReceive(binding *MailBinding) bool {
 	return state.MayListen(AclSidecarSubject(self.sidecarId), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed
 }
 
+// The same signed designation selects the receiver and gates every serve.
+func (self *MailClient) indexerServingGate(binding *MailBinding) *EnclaveIndexerServingGate {
+	settings := DefaultEnclaveSettings()
+	if self.sidecar != nil {
+		settings = self.sidecar.settings.Enclave
+	}
+	return &EnclaveIndexerServingGate{
+		SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: settings,
+		MayListen: func() bool { return self.mayReceive(binding) }, Storage: self.storageState,
+	}
+}
+
 // Whether this device registers a receiver's listener by its own choice at the bound config (MailReceiverEligible):
 // a host that binds no config gates nothing here, policy's grant of the listen deciding alone.
 func (self *MailClient) receiverEligible(binding *MailBinding) bool {
@@ -805,7 +817,7 @@ func (self *MailClient) receiverEligible(binding *MailBinding) bool {
 	}
 	if state != nil {
 		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
-			_, ok := enclaveMailDesignation(state, self.sidecarId, binding.IndexerServices, self.clock.Now().UnixMilli(), 0)
+			ok, _ := self.indexerServingGate(binding).eligible(state, self.clock.Now())
 			return ok
 		}
 	}
@@ -891,14 +903,7 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 			return nil, errors.New("mail receiver needs the current network configuration")
 		}
 		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
-			settings := DefaultEnclaveSettings()
-			if self.sidecar != nil {
-				settings = self.sidecar.settings.Enclave
-			}
-			args.Indexer = &EnclaveIndexerServingGate{
-				SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: settings,
-				MayListen: func() bool { return self.mayReceive(binding) },
-			}
+			args.Indexer = self.indexerServingGate(binding)
 		}
 	}
 	if self.Profile().MayIndex() && binding.Config != nil {

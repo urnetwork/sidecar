@@ -162,3 +162,37 @@ func TestIndexerMemberScopesRefuseNetworkReception(t *testing.T) {
 		t.Fatal("the enclave received mail for member scopes")
 	}
 }
+
+// Community binds its persistent volume to the admitted sidecar, never
+// the stable enclave id. Both the signed store and current holder must match.
+func TestIndexerEnclaveCommunityStoreHoldsMail(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	device := net.incarnation("indexer with persistent volume")
+	admission := net.indexerEnclaveAdmission(device, NewEnclaveId())
+	admission.Capabilities = configCapabilityPersistentDisk
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admission)
+	key := testConfigSealKey(3)
+	set := net.sealedIndexerSet(device, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, key, protocol.IndexerService_INDEXER_SERVICE_MAIL)
+	set.Store = true
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
+	clock := newMailReceiverTestClock()
+	clock.now = time.UnixMilli(net.timeMs)
+	storage := &SidecarStorageState{Mode: string(StorageModeNetwork), HolderThis: true, HolderId: &device.sidecarId}
+	client := &MailClient{sidecarId: device.sidecarId, clock: clock, storageStateOverride: func() *SidecarStorageState { return storage }}
+	binding := &MailBinding{
+		Config:          func() (*ConfigState, error) { return net.log.State(), nil },
+		IndexerServices: ConfigIndexerServicesOpener(func(uint64) *EvsRepoKey { return key }),
+	}
+	if !client.receiverEligible(binding) {
+		t.Fatal("the store indexer was not offered its receiver")
+	}
+	gate := client.indexerServingGate(binding)
+	gate.MayListen = func() bool { return true }
+	if allowed, _ := gate.receiving(clock.Now()); !allowed {
+		t.Fatal("the persistent holder could not serve")
+	}
+	storage.HolderThis = false
+	if allowed, _ := gate.receiving(clock.Now()); allowed || client.receiverEligible(binding) {
+		t.Fatal("a former holder remained eligible")
+	}
+}
