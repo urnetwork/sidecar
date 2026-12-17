@@ -18,12 +18,15 @@
 //   - The device's keychain namespace for its cloud keys and kept credentials is an in-memory SidecarSecrets of the
 //     world's, which the wizard's keyring and credential store alone read. Every credential identifier a sign-in makes is
 //     a secret of the Net's privacy capture, so §22.7's scan finds one that reaches CC1 to CC5.
-//   - A wizard is made for each call, as ur daemon's backend makes one (cli/cloud_methods.go), so what a call holds in
-//     memory, its invite above all, ends with it. Its console wait gives up the baton (BarrierDriver.Blocking), so a
-//     schedule moves the clock past it.
+//   - A wizard is made for each call, so what a call holds in memory, its invite above all, ends with it, as a kill of
+//     ur daemon's would. Its console wait gives up the baton (BarrierDriver.Blocking), so a schedule moves the clock
+//     past it. A world that makes enclaves (CloudWorldSettings.Enclaves, cloud_fake_tee.go) keeps its wizard from the
+//     first call, as ur daemon keeps one per hosted Sidecar (cli/cloud_methods.go), since an enclave's pass, filing and
+//     sealed settings live in the wizard's memory alone; DropWizard drops it.
 //   - A VM boots as soon as the cloud made it (AutoBoot): its Sidecar enrolls from the invite in its metadata and its
 //     boot line is on the console before create reads it. A schedule that keeps a VM from booting turns AutoBoot off
-//     and boots it with BootVm, with the invite its metadata holds then.
+//     and boots it with BootVm, with the invite its metadata holds then. An enclave kind's VM, B and the nonce in its
+//     metadata, boots as the real cloud guest on the world's fake TEE (cloud_fake_tee.go).
 //
 // LoseAnswer arms the next call of an op to take effect at the cloud and lose its answer, which the wizard reads as a
 // failure that is no refusal.
@@ -88,6 +91,9 @@ type CloudWorldSettings struct {
 	// The bytes of each credential identifier and sign-in token a sign-in makes, at least the privacy capture's
 	// SecretMinByteCount.
 	SecretByteCount int
+	// What the device verifies enclaves' evidence under and the TEE their VMs boot in (cloud_fake_tee.go); nil makes no
+	// enclave, the wizard having no provider.
+	Enclaves *CloudWorldEnclaves
 }
 
 // The defaults, a fresh value each call.
@@ -177,6 +183,8 @@ type CloudWorld struct {
 	// the stacks the person made by hand in a cloud's console, and the digests of the console's own credentials
 	handMade       map[sidecar.Id]bool
 	consoleDigests map[string]bool
+	// the device's enclave provider and the enclave VMs' guests, nil without CloudWorldSettings.Enclaves
+	enclaves *cloudWorldEnclaveState
 }
 
 // A world on net's tier, its device the network owner's, settings nil for DefaultCloudWorldSettings. The caller closes
@@ -224,6 +232,9 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 			t.Fatal(err)
 		}
 	}
+	if settings.Enclaves != nil {
+		self.startEnclaves(settings.Enclaves)
+	}
 	if _, err := net.AddProcess(CloudWorldProcessName, func(context.Context, string) (any, error) {
 		return self, nil
 	}); err != nil {
@@ -234,6 +245,7 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 
 // Stops the device's daemon, the VMs' Sidecars and the network.
 func (self *CloudWorld) Close() {
+	self.endEnclaveVms()
 	self.stateLock.Lock()
 	vms := self.vms
 	self.vms = map[sidecar.Id]*TestSidecar{}
@@ -299,8 +311,22 @@ func (self *CloudWorld) next() uint64 {
 }
 
 // A wizard on the device, as ur daemon makes one for a call: its stacks, keys and kept credentials the world's, its
-// clock the Net's, its console wait giving up the baton.
+// clock the Net's, its console wait giving up the baton. A world that makes enclaves answers the one it keeps, with
+// the device's enclave provider (the file's comment).
 func (self *CloudWorld) Wizard() (*sidecar.CloudWizard, error) {
+	if wizard, ok := self.keptWizard(); ok {
+		return wizard, nil
+	}
+	wizard, err := self.newWizard()
+	if err != nil {
+		return nil, err
+	}
+	self.keepWizard(wizard)
+	return wizard, nil
+}
+
+// A new wizard on the device (Wizard).
+func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	keyring, err := sidecar.NewCloudKeyring(&sidecar.CloudKeyringArgs{Secrets: self.secrets, Now: self.net.Clock().Now, Settings: self.cloudSettings})
 	if err != nil {
 		return nil, err
@@ -312,7 +338,8 @@ func (self *CloudWorld) Wizard() (*sidecar.CloudWizard, error) {
 	clock := self.net.Clock()
 	return sidecar.NewCloudWizard(&sidecar.CloudWizardArgs{
 		Sidecar: self.Host.Sidecar.Sidecar(), Adapters: adapters, Stacks: self.stacks, Keyring: keyring,
-		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Clock: clock, Settings: self.cloudSettings,
+		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: self.enclaveProvider(), Clock: clock,
+		Settings: self.cloudSettings,
 		Wait: func(ctx context.Context, delay time.Duration) error {
 			// the timer is set before the baton goes, so a step that moves the clock after this one finds it
 			fired := clock.After(delay)
@@ -508,6 +535,9 @@ func (self *CloudWorld) BootVm(cloud string, stackId sidecar.Id) (*TestSidecar, 
 	if fake == nil {
 		return nil, fmt.Errorf("the world runs no cloud %s", cloud)
 	}
+	if _, _, ok := fake.EnclaveMetadata(stackId); ok && self.enclaves != nil {
+		return self.bootEnclaveVm(cloud, stackId)
+	}
 	invite, ok := fake.Invite(stackId)
 	if !ok {
 		return nil, fmt.Errorf("%s holds no stack %s", cloud, stackId)
@@ -601,9 +631,10 @@ func (self *CloudWorld) Admitted(sidecarId sidecar.Id) bool {
 	return self.Admission().Admitted(&AdmissionDevice{SidecarId: sidecarId})
 }
 
-// Applies what api holds at every reader.
+// Applies what api holds at every reader, the enclave VMs' followers among them.
 func (self *CloudWorld) Settle() {
 	self.world.Settle()
+	self.catchUpEnclaveVms()
 }
 
 // Every invite minted so far.
@@ -912,11 +943,15 @@ func (self *CloudWorldAdapter) Resize(ctx context.Context, stack *sidecar.CloudS
 	})
 }
 
-// Deletes the VM and its disk.
+// Deletes the VM and its disk; an enclave VM's guest ends with it.
 func (self *CloudWorldAdapter) Delete(ctx context.Context, stack *sidecar.CloudStackResources) error {
-	return self.do("delete", stack.StackId, func() error {
+	err := self.do("delete", stack.StackId, func() error {
 		return self.inner.Delete(ctx, stack)
 	})
+	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
+		self.world.endEnclaveVm(stack.StackId)
+	}
+	return err
 }
 
 // Adds a device's identity to the stack's trusted list.
@@ -994,9 +1029,13 @@ func (self *CloudWorldAdapter) DeleteVm(ctx context.Context, stack *sidecar.Clou
 	if !ok {
 		return errors.New("the fake deletes no VM alone")
 	}
-	return self.do("delete_vm", stack.StackId, func() error {
+	err := self.do("delete_vm", stack.StackId, func() error {
 		return deleter.DeleteVm(ctx, stack)
 	})
+	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
+		self.world.endEnclaveVm(stack.StackId)
+	}
+	return err
 }
 
 // The device's cloud keychain namespace (the file's comment).
