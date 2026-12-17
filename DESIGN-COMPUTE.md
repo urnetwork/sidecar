@@ -1,6 +1,6 @@
 # Sidecar compute: inference, the Harness, the compute balance, the gateway, secure enclaves, web search and fetch, mail and calendar, context history, connected services, listeners, automatic approvals, support, programs, plans
 
-Status: design only, 2026-11-23. Nothing here is implemented, and no task may start from it before the owner's review. It extends [DESIGN.md](DESIGN.md) (the build at commit 5fb94cae, SHA-256 c069c784f4397bcb…, 26,965 lines) as [RECORD.md](RECORD.md) does: where this document is silent, DESIGN.md governs, and where they differ on a point this document owns, this document governs until a design-records track folds it in. [Appendix D](#appendix-d-amendments-to-designmd) lists every place this document amends DESIGN.md.
+Use this design for the compute implementation and its acceptance checks. The owner requested the full design fold in QD-1838. The original draft dates from 2026-11-23. [DESIGN.md](DESIGN.md) governs shared behavior. For compute changes owned here, apply the current decisions until the matching sections have been folded into DESIGN.md. [Appendix D](#appendix-d-amendments-to-designmd) lists the affected sections. Check the delivery records for implementation and verification status.
 
 ## SPLIT1 implementation assumptions
 
@@ -19975,6 +19975,7 @@ Every Q- item, 535 in all, each answered (CO-14). An answer stands as the design
 - **QD-1953 · Regex search (§32.4).** Run regex locally, fetching missing partitions as needed. Only mark a result confirmed when the expression matches the extracted text. Show other candidates as possible matches. Keep ordinary searches on the designated indexer and preserve the v1 request format.
 - **QD-1954 · Site imports (§43.6).** Read a JSON object with a `skills` array of unique `name`, `url` and lowercase hex `sha256` entries. Resolve relative links against the index and apply public HTTPS and egress checks to every URL. Check the digest before reading a single SKILL.md or a bounded .skill archive with one root SKILL.md. Require the declared name to match, reject tree aliases and place the files under `skills/<name>`. Treat imported instructions as data.
 - **QD-1955 · Public price list (§48.17).** With no credentials, `GET /compute/tiers` returns only six plans and `price_list`. Vary cached responses on Authorization. Never look up a network or disclose member state on this path, even on error. Authenticate every credentialed request and enforce membership. Mark both success and refusal private and no-store. Invalid credentials must never fall back to the public reply.
+- **QD-1956 · Ask your admin (§48.15).** Keep one seven-day Redis request per network, member and action in compute-6. Retain only the member id, fixed action and plan identifiers and time. A payload-free hint prompts a refresh. Return outstanding items in private tiers only after checking the reader is currently an Owner or Billing admin. Remove covered requests when the tier changes. A request never authorizes a purchase.
 
 ## Appendix C. Glossary
 
