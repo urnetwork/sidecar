@@ -28,6 +28,13 @@
 //	                        the frozen .agentx in the member's vault and the link
 //	program_unshare         {share}: revokes one share (ProgramShares.Unshare)
 //	program_unshare_all     {program}: revokes every share of the program (ProgramShares.UnshareAll)
+//	program_status          {program?}: the program's v1 status object (ProgramList.Status), or with no program every
+//	                        program's (ProgramList.Statuses): the JSON the sdk's Programs().Status and ur daemon's
+//	                        program.status answer, read here as on any of the member's devices
+//	program_subscribe       {subscription, program?}: follows the program's status, or every program's, under the id
+//	                        the page names it by; each status is posted to the page as it stands, then again when it
+//	                        changes, at most once per PageStatusMinInterval (below)
+//	program_unsubscribe     {subscription}: ends that subscription
 //
 // The leg's refusals: ur.io runs no schedule and serves no share, since a page does not run in the background (§29.10,
 // §29.11). A schedule naming this page Worker, or any browser's read-only page, as its runner is refused before it is
@@ -48,8 +55,22 @@
 //
 // Replies carry the page Worker's codes (sdk's sidecarworker) and, where it helps the screen, a fixed word saying why:
 // a program error's own code, an archive rule's name, a run refusal's code and what it names, or the leg's refusal,
-// never an error's text, which could name a path or a value (I-13). Status and Subscribe for the page are
-// program-progress-page-leg's (QD-1854). Safe for concurrent use.
+// never an error's text, which could name a path or a value (I-13).
+//
+// Live status (DESIGN-UI.md "Program progress and activity", UI-27, UI-28; program-progress-page-leg, QD-1854): the
+// member's own programs' status alone, the numbers and enums every surface draws. Each status read is preceded and
+// followed, and each post preceded, by the page's authorization (ProgramPageHostArgs.Authorized): this page Worker must
+// stand as one of the member's own admitted devices reading the member's own vault under its consent, which the page
+// checks against its standing config whether it is online or offline. Unset, or failing, it refuses every status
+// operation (ProgramPageReasonNotAuthorized) and retires a subscription, whose last message says so, so no status
+// reaches the page after it lost them, sign-out included. A subscription follows the sdk's Subscribe's rules: it reads
+// at each change the feed reports (a program record, an event of the page's Harness: Sidecar.WatchProgramStatus) and
+// every PageStatusCheckInterval for other devices' status files, waits out the rest of PageStatusMinInterval after a
+// read before the next, so a burst of changes is one post, posts a program's status only where it differs from the
+// last it posted of that program, a working run's last_active moving alone being no change, and posts nothing of a
+// read that failed, so an outage never reads as idle. Its messages (ProgramPageStatusMessage) go through the frame's
+// port, as the Harness's events do. A share host shows no live progress: a share's page is its frozen declaration
+// (program_share_page.go), and nothing a share host serves reads a status. Safe for concurrent use.
 
 package sidecar
 
@@ -88,7 +109,13 @@ const (
 	ProgramPageOpShare          = "program_share"
 	ProgramPageOpUnshare        = "program_unshare"
 	ProgramPageOpUnshareAll     = "program_unshare_all"
+	ProgramPageOpStatus         = "program_status"
+	ProgramPageOpSubscribe      = "program_subscribe"
+	ProgramPageOpUnsubscribe    = "program_unsubscribe"
 )
+
+// The kind of the messages a status subscription posts to the page.
+const ProgramPageStatusMessageKind = "program_status"
 
 // The leg's own refusal words, beside the program errors' codes.
 const (
@@ -101,6 +128,15 @@ const (
 	ProgramPageReasonArchiveCall = "archive_call"
 	// An archive rule refused the dropped file; the reply's rule names which.
 	ProgramPageReasonAgentxRefused = "agentx_refused"
+	// This page Worker does not stand as one of the member's own devices reading the member's own vault under its
+	// consent (ProgramPageHostArgs.Authorized), so it reads no program's status.
+	ProgramPageReasonNotAuthorized = "not_authorized"
+	// Another subscription of this page already has the id named.
+	ProgramPageReasonSubscriptionExists = "subscription_exists"
+	// The page holds PageSubscriptionMaxCount subscriptions: end one first.
+	ProgramPageReasonSubscriptionsFull = "subscriptions_full"
+	// No subscription of this page has the id named.
+	ProgramPageReasonSubscriptionNotFound = "subscription_not_found"
 )
 
 // program_schedule's states.
@@ -140,6 +176,14 @@ var (
 	errProgramPageScheduleReviewsFull = errors.New("program page schedule reviews full")
 	// A request's shape the page host does not take.
 	errProgramPageRequest = errors.New("program page request invalid")
+	// The page's authorization for its programs' status is unset or failed (see the file header).
+	ErrProgramPageNotAuthorized = errors.New("not_authorized: this page does not stand as one of the member's own devices reading the member's vault")
+	// Another subscription of the page's has the id named.
+	errProgramPageSubscriptionExists = errors.New("program page subscription exists")
+	// The page holds PageSubscriptionMaxCount subscriptions.
+	errProgramPageSubscriptionsFull = errors.New("program page subscriptions full")
+	// No subscription of the page's has the id named.
+	errProgramPageSubscriptionNotFound = errors.New("program page subscription not found")
 )
 
 // What a page host reviews an import with: ProgramImport's own methods, the reader running over the page's bytes.
@@ -184,10 +228,21 @@ type ProgramPageHostArgs struct {
 	Shares         func() (ProgramPageSharer, error)
 	// Read at each schedule review.
 	Devices func() (*ProgramPageDevices, error)
+	// The page's authorization for its own programs' status (see the file header): nil where this page Worker stands
+	// as one of the member's own admitted devices reading the member's own vault under its consent, an error
+	// otherwise. The page Worker sets it (sdk's programs_js.go); unset, every status operation is refused.
+	Authorized func() error
+	// Calls changed at each change a status may follow, as Sidecar.WatchProgramStatus; the returned func ends it. Nil
+	// leaves a subscription to its timed reads.
+	Watch func(changed func()) (func(), error)
+	// The frame's port a subscription posts its messages to the page through. Nil refuses program_subscribe.
+	Port HarnessPagePort
 	// Nil takes DefaultProgramSettings.
 	Settings *ProgramSettings
-	// The time a schedule review expires by. Nil is the real clock.
+	// The time a schedule review expires by, and a subscription's reads are spaced by. Nil is the real clock.
 	Now func() time.Time
+	// A subscription's waits. Nil is the real clock.
+	After func(d time.Duration) <-chan time.Time
 }
 
 // One schedule review held for its filing.
@@ -204,6 +259,8 @@ type ProgramPageHost struct {
 	stateLock sync.Mutex
 	closed    bool
 	schedules map[string]*programPageScheduleHeld
+	// the page's status subscriptions by the ids it named them by
+	subscriptions map[string]*programPageSubscription
 }
 
 // A page host over args.
@@ -215,14 +272,19 @@ func NewProgramPageHost(args *ProgramPageHostArgs) (*ProgramPageHost, error) {
 	if args.Settings != nil {
 		settings = args.Settings
 	}
-	host := &ProgramPageHost{args: *args, settings: *settings, schedules: map[string]*programPageScheduleHeld{}}
+	host := &ProgramPageHost{args: *args, settings: *settings, schedules: map[string]*programPageScheduleHeld{},
+		subscriptions: map[string]*programPageSubscription{}}
 	if host.args.Now == nil {
 		host.args.Now = RealClock{}.Now
+	}
+	if host.args.After == nil {
+		host.args.After = RealClock{}.After
 	}
 	return host, nil
 }
 
-// The page host over this Sidecar's program list, runs, export, import, standing approvals and config.
+// The page host over this Sidecar's program list, runs, export, import, standing approvals, config and status feed. The
+// page's authorization and the frame's port are the page Worker's to set.
 func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 	args := &ProgramPageHostArgs{
 		List: self.ProgramList,
@@ -263,7 +325,9 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 			return shares, nil
 		},
 		Devices: self.programPageDevices,
+		Watch:   self.WatchProgramStatus,
 		Now:     self.settings.ClockOrReal().Now,
+		After:   self.settings.ClockOrReal().After,
 	}
 	if self.settings != nil {
 		args.Settings = self.settings.Program
@@ -303,7 +367,8 @@ func ProgramPageOperation(op string) bool {
 	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
 		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
-		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll:
+		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll,
+		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe:
 		return true
 	}
 	return false
@@ -328,6 +393,9 @@ var programPageFields = map[string][]string{
 	ProgramPageOpShare:          {"review"},
 	ProgramPageOpUnshare:        {"share"},
 	ProgramPageOpUnshareAll:     {"program"},
+	ProgramPageOpStatus:         {"program"},
+	ProgramPageOpSubscribe:      {"subscription", "program"},
+	ProgramPageOpUnsubscribe:    {"subscription"},
 }
 
 // A request from the page. Every field is one an operation reads; any other is refused.
@@ -347,6 +415,8 @@ type programPageRequest struct {
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
 	Goal      string                      `json:"goal,omitempty"`
 	Share     string                      `json:"share,omitempty"`
+	// The page's own id for a status subscription.
+	Subscription string `json:"subscription,omitempty"`
 }
 
 // What the person picked on ur.io's schedule sheet (§29.10), which the standing review completes from the program's
@@ -433,12 +503,24 @@ func (self *ProgramPageHost) ArchiveMaxByteCount() int64 {
 	return self.settings.CompressedMaxByteCount
 }
 
-// Closes the page host with its page: every held review is dropped, and every request answers unavailable.
+// Closes the page host with its page: every held review is dropped, every subscription ends with nothing more posted,
+// and every request answers unavailable.
 func (self *ProgramPageHost) Close() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.closed = true
-	clear(self.schedules)
+	subscriptions := func() []*programPageSubscription {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+		clear(self.schedules)
+		subscriptions := []*programPageSubscription{}
+		for _, subscription := range self.subscriptions {
+			subscriptions = append(subscriptions, subscription)
+		}
+		clear(self.subscriptions)
+		return subscriptions
+	}()
+	for _, subscription := range subscriptions {
+		subscription.cancel()
+	}
 }
 
 // Whether the page host is open.
@@ -596,6 +678,10 @@ func programPageRefusal(err error) *programPageReply {
 		code   string
 		reason string
 	}{
+		{err: ErrProgramPageNotAuthorized, code: programPageCodeRefused, reason: ProgramPageReasonNotAuthorized},
+		{err: errProgramPageSubscriptionExists, code: programPageCodeRefused, reason: ProgramPageReasonSubscriptionExists},
+		{err: errProgramPageSubscriptionsFull, code: programPageCodeRefused, reason: ProgramPageReasonSubscriptionsFull},
+		{err: errProgramPageSubscriptionNotFound, code: programPageCodeNotFound, reason: ProgramPageReasonSubscriptionNotFound},
 		{err: errProgramPageRequest, code: programPageCodeInvalid},
 		{err: ErrProgramInvalid, code: programPageCodeInvalid},
 		{err: ErrProgramNotFound, code: programPageCodeNotFound},
@@ -782,6 +868,12 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		return shares.UnshareAll(ctx, id, true)
+	case ProgramPageOpStatus:
+		return self.status(ctx, request)
+	case ProgramPageOpSubscribe:
+		return self.subscribe(request)
+	case ProgramPageOpUnsubscribe:
+		return nil, self.unsubscribe(request.Subscription)
 	}
 	return nil, errProgramPageRequest
 }
@@ -1043,4 +1135,300 @@ func (self *ProgramPageHost) schedule(ctx context.Context, reviewId string) (*Pr
 	}
 	return &ProgramPageScheduleFiled{State: ProgramPageStateFiled, ScheduleId: &filed.ScheduleId,
 		ScheduleEntryId: &filed.ScheduleEntryId}, nil
+}
+
+// One status subscription of the page's.
+type programPageSubscription struct {
+	// the id the page named it by
+	id string
+	// the program it follows, nil for every program
+	program *Id
+	cancel  context.CancelFunc
+}
+
+// program_subscribe's answer.
+type ProgramPageSubscribed struct {
+	Subscription string `json:"subscription"`
+}
+
+// What a status subscription posts to the page through the frame's port.
+type ProgramPageStatusMessage struct {
+	// ProgramPageStatusMessageKind.
+	Kind         string `json:"kind"`
+	Subscription string `json:"subscription"`
+	// One program's status object as it stands; absent on the subscription's last message.
+	Status *ProgramStatus `json:"status,omitempty"`
+	// The subscription's last message: it was retired, the page Worker's code and the leg's word saying why.
+	Ended  bool   `json:"ended,omitempty"`
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Nil where the page stands authorized for its own programs' status, ErrProgramPageNotAuthorized otherwise (see the
+// file header). Whatever the check answered stays here, since its text could name a value.
+func (self *ProgramPageHost) authorized() error {
+	if self.args.Authorized == nil || self.args.Authorized() != nil {
+		return ErrProgramPageNotAuthorized
+	}
+	return nil
+}
+
+// program_status: the program's status, or every program's, read between two of the page's authorizations.
+func (self *ProgramPageHost) status(ctx context.Context, request *programPageRequest) (any, error) {
+	var program *Id
+	if request.Program != "" {
+		id, err := programPageId(request.Program)
+		if err != nil {
+			return nil, err
+		}
+		program = &id
+	}
+	if err := self.authorized(); err != nil {
+		return nil, err
+	}
+	list, err := self.list()
+	if err != nil {
+		return nil, err
+	}
+	var view any
+	if program != nil {
+		status, err := list.Status(ctx, *program)
+		if err != nil {
+			return nil, err
+		}
+		view = status
+	} else {
+		statuses, err := list.Statuses(ctx)
+		if err != nil {
+			return nil, err
+		}
+		view = statuses
+	}
+	if err := self.authorized(); err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+// The statuses a subscription follows: its program's, or every program's.
+func (self *ProgramPageHost) statusesOf(ctx context.Context, program *Id) ([]*ProgramStatus, error) {
+	list, err := self.list()
+	if err != nil {
+		return nil, err
+	}
+	if program != nil {
+		status, err := list.Status(ctx, *program)
+		if err != nil {
+			return nil, err
+		}
+		return []*ProgramStatus{status}, nil
+	}
+	view, err := list.Statuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return view.Programs, nil
+}
+
+// program_subscribe: holds the subscription under the page's id for it, then follows its statuses on a goroutine of its
+// own, woken by the feed, until it is unsubscribed or retired or the page host closes.
+func (self *ProgramPageHost) subscribe(request *programPageRequest) (*ProgramPageSubscribed, error) {
+	if !self.readableId(request.Subscription) {
+		return nil, fmt.Errorf("%w: name the subscription", errProgramPageRequest)
+	}
+	var program *Id
+	if request.Program != "" {
+		id, err := programPageId(request.Program)
+		if err != nil {
+			return nil, err
+		}
+		program = &id
+	}
+	if err := self.authorized(); err != nil {
+		return nil, err
+	}
+	if self.args.Port == nil || self.args.List == nil || self.settings.PageStatusMinInterval <= 0 ||
+		self.settings.PageStatusCheckInterval <= 0 {
+		return nil, ErrProgramVaultUnavailable
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	subscription := &programPageSubscription{id: request.Subscription, program: program, cancel: cancel}
+	if err := self.holdSubscription(subscription); err != nil {
+		cancel()
+		return nil, err
+	}
+	wake := make(chan struct{}, 1)
+	stopFeed := func() {}
+	if self.args.Watch != nil {
+		// a feed that cannot be opened leaves the timed reads
+		if stop, err := self.args.Watch(func() {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}); err == nil {
+			stopFeed = stop
+		}
+	}
+	go func() {
+		defer stopFeed()
+		self.follow(ctx, subscription, wake)
+	}()
+	return &ProgramPageSubscribed{Subscription: subscription.id}, nil
+}
+
+// Holds subscription; refused where the page host closed, another of the page's has its id, or the page holds
+// PageSubscriptionMaxCount.
+func (self *ProgramPageHost) holdSubscription(subscription *programPageSubscription) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return ErrProgramPageClosed
+	}
+	if _, ok := self.subscriptions[subscription.id]; ok {
+		return errProgramPageSubscriptionExists
+	}
+	if self.settings.PageSubscriptionMaxCount <= len(self.subscriptions) {
+		return errProgramPageSubscriptionsFull
+	}
+	testHookBarrier("program.page.subscription.held.before", "")
+	self.subscriptions[subscription.id] = subscription
+	testHookBarrier("program.page.subscription.held.after", "")
+	return nil
+}
+
+// program_unsubscribe: ends the page's subscription of that id. It needs no authorization, since it only stops.
+func (self *ProgramPageHost) unsubscribe(subscriptionId string) error {
+	if !self.readableId(subscriptionId) {
+		return fmt.Errorf("%w: name the subscription", errProgramPageRequest)
+	}
+	subscription, err := func() (*programPageSubscription, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		subscription := self.subscriptions[subscriptionId]
+		if subscription == nil {
+			return nil, errProgramPageSubscriptionNotFound
+		}
+		testHookBarrier("program.page.subscription.drop.before", "")
+		delete(self.subscriptions, subscriptionId)
+		testHookBarrier("program.page.subscription.drop.after", "")
+		return subscription, nil
+	}()
+	if err != nil {
+		return err
+	}
+	subscription.cancel()
+	return nil
+}
+
+// Reads the statuses at each wake and each PageStatusCheckInterval, no sooner than PageStatusMinInterval after the last
+// read, and posts each that differs from what it last posted of that program; a failed read posts nothing. The page's
+// authorization is checked before each read and under the post's lock, and its loss retires the subscription.
+func (self *ProgramPageHost) follow(ctx context.Context, subscription *programPageSubscription, wake <-chan struct{}) {
+	told := map[Id]string{}
+	for {
+		readAt := self.args.Now()
+		if self.authorized() != nil {
+			self.retire(subscription)
+			return
+		}
+		if statuses, err := self.statusesOf(ctx, subscription.program); err == nil {
+			for _, status := range statuses {
+				if status == nil {
+					continue
+				}
+				message, key, err := programPageStatusChange(subscription.id, status)
+				if err != nil || told[status.Program] == key {
+					continue
+				}
+				switch self.postStatus(subscription, message) {
+				case programPagePostUnauthorized:
+					self.retire(subscription)
+					return
+				case programPagePostEnded:
+					return
+				}
+				told[status.Program] = key
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		case <-self.args.After(self.settings.PageStatusCheckInterval):
+		}
+		// a wake within PageStatusMinInterval of the last read waits out the rest, so its changes coalesce
+		if rest := self.settings.PageStatusMinInterval - self.args.Now().Sub(readAt); 0 < rest {
+			select {
+			case <-ctx.Done():
+				return
+			case <-self.args.After(rest):
+			}
+		}
+	}
+}
+
+// What a status post came to.
+type programPagePost int
+
+const (
+	// The message was posted.
+	programPagePosted programPagePost = iota
+	// The subscription ended or the page host closed: nothing was posted.
+	programPagePostEnded
+	// The page lost its authorization: nothing was posted.
+	programPagePostUnauthorized
+)
+
+// Posts message for subscription while it is held, the page host is open and the page is authorized, all checked under
+// the lock Close and unsubscribe take, so nothing is posted once they return.
+func (self *ProgramPageHost) postStatus(subscription *programPageSubscription, message []byte) programPagePost {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.subscriptions[subscription.id] != subscription {
+		return programPagePostEnded
+	}
+	if self.authorized() != nil {
+		return programPagePostUnauthorized
+	}
+	self.args.Port.Post(message)
+	return programPagePosted
+}
+
+// Ends subscription for the page's lost authorization, posting its last message where it was still held and the page
+// host is open.
+func (self *ProgramPageHost) retire(subscription *programPageSubscription) {
+	defer subscription.cancel()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.subscriptions[subscription.id] != subscription {
+		return
+	}
+	testHookBarrier("program.page.subscription.drop.before", "")
+	delete(self.subscriptions, subscription.id)
+	testHookBarrier("program.page.subscription.drop.after", "")
+	message, err := json.Marshal(&ProgramPageStatusMessage{Kind: ProgramPageStatusMessageKind, Subscription: subscription.id,
+		Ended: true, Code: programPageCodeRefused, Reason: ProgramPageReasonNotAuthorized})
+	if err == nil {
+		self.args.Port.Post(message)
+	}
+}
+
+// A status's message for subscriptionId, and the status's JSON without a working run's last active, which moves with
+// every read while it works and so is no change (the sdk's Subscribe's rule).
+func programPageStatusChange(subscriptionId string, status *ProgramStatus) ([]byte, string, error) {
+	message, err := json.Marshal(&ProgramPageStatusMessage{Kind: ProgramPageStatusMessageKind, Subscription: subscriptionId,
+		Status: status})
+	if err != nil {
+		return nil, "", err
+	}
+	keyed := *status
+	if keyed.Busy == AgentStateWorking {
+		keyed.LastActive = nil
+	}
+	key, err := json.Marshal(&keyed)
+	if err != nil {
+		return nil, "", err
+	}
+	return message, string(key), nil
 }

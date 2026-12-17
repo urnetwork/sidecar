@@ -381,18 +381,30 @@ func (self *Sidecar) mountMailRemote(service *StorageService, network bool) erro
 	}))
 }
 
+// The judge over an island's pairings: pairedPeers answers the island's standing bit-5 admissions as
+// Sidecar.PairedPeers does, and peerRefused the peers its pairing engine refuses at once, as
+// Sidecar.IslandPairingPeerRefused does. A peer passes only under the key its admission names and while not refused.
+func mailRemotePairedJudge(pairedPeers func() []PairedPeer, peerRefused func(peerId Id) bool) MailRemoteJudge {
+	return func(ctx context.Context, peer *StoragePeer, call string) error {
+		if peerRefused(peer.SidecarId) {
+			return ErrMailRemoteRefused
+		}
+		keySha256 := bridge.SigningKeyHash(peer.IdentityPublicKey)
+		for _, paired := range pairedPeers() {
+			if paired.SidecarId == peer.SidecarId && paired.IdentityKeySha256 == keySha256 {
+				return nil
+			}
+		}
+		return ErrMailRemoteRefused
+	}
+}
+
 // The Sidecar's judge (see the file header's peer and judge rows): the peer is a paired peer of this island under
 // the key its admission names, not refused at once, and so a device of this device's member, judged as one for the
 // mail service alone.
 func (self *Sidecar) judgeMailRemote(ctx context.Context, peer *StoragePeer, call string) error {
-	if self.IslandPairingPeerRefused(peer.SidecarId) {
-		return ErrMailRemoteRefused
-	}
-	keySha256 := bridge.SigningKeyHash(peer.IdentityPublicKey)
-	for _, paired := range self.PairedPeers() {
-		if paired.SidecarId == peer.SidecarId && paired.IdentityKeySha256 == keySha256 {
-			return nil
-		}
+	if mailRemotePairedJudge(self.PairedPeers, self.IslandPairingPeerRefused)(ctx, peer, call) == nil {
+		return nil
 	}
 	return ErrMailRemoteRefused
 }

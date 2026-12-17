@@ -397,6 +397,8 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 			Started:             self.clock.Now(),
 			turn:                turn,
 		}
+		call.Body = slices.Clone(body)
+		call.Instance = turn.Instance
 		if turn.Usage != nil {
 			usage := *turn.Usage
 			call.Usage = &usage
@@ -414,6 +416,21 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 	}
 	if turn.OnAccept != nil {
 		turn.OnAccept(request.RemoteAddr, slices.Clone(body))
+	}
+	if self.cache != nil && turn.ErrorStatus == 0 {
+		// the input side is the cache's, read from the bytes sent; the turn gives the output
+		cached, err := self.cache.Observe(FakePrefixCacheKey{Instance: turn.Instance, Account: signer.Hotkey()}, body)
+		if err != nil {
+			self.endCall(call, FakeInferenceCallFailed, 0)
+			self.refuse(writer, request, http.StatusBadRequest, fakeProviderErrorInvalidRequest, err)
+			return
+		}
+		self.stateLock.Lock()
+		call.Usage.InputTokens = uint64(cached.InputTokenCount)
+		call.Usage.CachedInputTokens = uint64(cached.ReadTokenCount)
+		call.Usage.CacheWriteTokens = uint64(cached.WriteTokenCount)
+		call.Usage.CacheLongWriteTokens = uint64(cached.LongWriteTokenCount)
+		self.stateLock.Unlock()
 	}
 	if turn.ErrorStatus != 0 {
 		self.endCall(call, FakeInferenceCallFailed, 0)

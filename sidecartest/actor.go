@@ -129,6 +129,22 @@ func ActorName(ctx context.Context) string {
 	return ""
 }
 
+type actorWorkContextKey struct{}
+
+// ctx marked as background work its process runs, named work, apart from what the process answers: an evs
+// instance's versionless purge, say, which the world names "purge". The store histories keep the mark beside the
+// actor (BlobHistoryEntry.Work), so an oracle can tell a process's answers from its own work (FI-2, QD-1889). The
+// actor, its clock, its death and the fault plans that name it stay the process's. work is a literal, never empty.
+func WithActorWork(ctx context.Context, work string) context.Context {
+	return context.WithValue(ctx, actorWorkContextKey{}, work)
+}
+
+// The background work ctx is marked as, or empty for what its process answers.
+func ActorWork(ctx context.Context) string {
+	work, _ := ctx.Value(actorWorkContextKey{}).(string)
+	return work
+}
+
 // The caller's clock: its actor's, or fallback outside a schedule.
 func clockOf(ctx context.Context, fallback Clock) Clock {
 	if actor := ActorFromContext(ctx); actor != nil {
