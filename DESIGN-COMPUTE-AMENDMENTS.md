@@ -48,8 +48,10 @@ it, and this answer stays here as the record of what stood before.
   naming those placed in their main sections (QD-1237, QD-1243, QD-1252, QD-1367, QD-1374, QD-1388, QD-1409, QD-1434, QD-1438, QD-1452, QD-1460, QD-1461, QD-1475, QD-1476 and QD-1491); DESIGN.md's §2.8 already carries their words, and
   the rows' own cells are not rewritten.
 - **QD-1379's ticket path.** The reading noted that §5.4 serves the policy at `https://ur.io/compute/policy/v1/<version>.json`
-  and the tickets at `ur.io/compute/policy/<version>/tickets/<day>.bin`, without the `v1` segment; the fold leaves both
-  as written.
+  and the tickets at `ur.io/compute/policy/<version>/tickets/<day>.bin`, without the `v1` segment; the fold left both
+  as written. Since 2026-12-17 (the amendments audit's AU-14) §5.4's QD-1379 paragraph gives the path the build serves
+  and fetches, `https://ur.io/compute/policy/v1/tickets/<day>.bin`, beside the policy files (`AttestSettings.FetchBaseUrls`,
+  attest_policy_fetch.go), and says how it reads the reading's `<version>`.
 - **The later capture.** Track compute-amendment-capture (sidecar e5416c22, never landed) filed later owner decisions
   in this file: QD-1485 (2026-11-30), which no design document carried, and which the fold places in §28.16 and
   Appendix J; and QD-1636 to QD-1638, QD-1658, QD-1671, QD-1696 and QD-1697 (2026-12-02 and after), which
