@@ -1,7 +1,7 @@
 // ur's dispatch (§4.10, §5.8): one registry of commands, each in its own cmd_<name>.go, which registers itself with
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
 // taken off the arguments before a command parses its own with docopt. Bare ur speaks MCP when stdin is not a
-// terminal and prints help on one (owner decision 57); ur run as git-remote-ur goes to that entry (§4.10), which
+// terminal and opens the console on a foreground terminal (§7.11). ur run as git-remote-ur goes to that entry, which
 // §11's track registers.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
@@ -323,8 +323,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 		if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
 			return self.commandExit("harness", err)
 		}
-		self.printHelp(self.stdout)
-		return urExitOk
+		// Neither stream may take over a display the foreground command does not own.
+		rest = []string{"--help"}
 	}
 	if len(rest) == 1 && rest[0] == "--plain" {
 		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
