@@ -141,7 +141,7 @@ func TestHarnessUrCardsAndCeiling(t *testing.T) {
 	call := &HarnessPiToolCall{Id: "c", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur ls"}`)}
 	event := agent.toolStartEvent(t.Context(), call)
 	var name, command string
-	if !event.Decode("commandTool", &name) || name != "ls" || !event.Decode("command", &command) || command != "ur ls" {
+	if !event.Decode("commandTool", &name) || name != "ls" || !event.Decode("command", &command) || command != "ur ls" || harnessTerminalToolName(event) != "ls" {
 		t.Fatalf("card %s", name)
 	}
 	if _, _, err := agent.acceptToolsLoad(t.Context(), []string{"ls"}); err == nil || !strings.Contains(err.Error(), "ur ls") {
