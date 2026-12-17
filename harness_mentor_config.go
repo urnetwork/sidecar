@@ -19,6 +19,7 @@ var ErrHarnessPersonOnly = errors.New("this is the person's own act, from a term
 
 // The confirmed command. An empty scope selects the member's default.
 type HarnessMentorParams struct {
+	Read             bool   `json:"read,omitempty"`
 	Network          string `json:"network,omitempty"`
 	Model            string `json:"model"`
 	Agent            string `json:"agent,omitempty"`
@@ -188,4 +189,54 @@ func (self *Sidecar) saveProgramMentor(ctx context.Context, harness *Harness, na
 	}
 	_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: &found.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
 	return err
+}
+
+// Shared by the SDK and native daemon on their respective host legs.
+const HarnessDaemonMethodMentor = "harness.mentor"
+
+// A private view of member settings. Program-specific choices stay in the
+// signed program definition and never appear in these defaults.
+type HarnessMentors struct {
+	Default string            `json:"default,omitempty"`
+	Agents  map[string]string `json:"agents"`
+}
+
+// Read only the member's mentor names, withholding unrelated configuration.
+func (self *Sidecar) HarnessMentors(ctx context.Context) (*HarnessMentors, error) {
+	store, err := self.MemberHarnessConfig()
+	if err != nil {
+		return nil, err
+	}
+	read, err := store.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if read == nil || read.Source == MemberHarnessConfigSourceUnreadable {
+		return nil, ErrHarnessConfigUnreadable
+	}
+	settings := harnessMentorFromConfig(read)
+	if settings == nil {
+		return nil, ErrHarnessConfigUnreadable
+	}
+	view := &HarnessMentors{Default: settings.model, Agents: map[string]string{}}
+	for name, choice := range settings.agents {
+		view.Agents[name] = choice.Model
+	}
+	return view, nil
+}
+
+// The app's explicit action uses the same host catalog and approval
+// boundaries as the person's command on the daemon.
+func (self *Sidecar) SetHarnessMentor(ctx context.Context, params *HarnessMentorParams, confirmed bool) error {
+	if !confirmed {
+		return ErrHarnessPersonOnly
+	}
+	if params == nil || params.Read || params.Network != "" {
+		return ErrHarnessSpecInvalid
+	}
+	harness, err := self.Harness()
+	if err != nil {
+		return err
+	}
+	return self.saveHarnessMentor(ctx, harness, params)
 }
