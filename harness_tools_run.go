@@ -256,6 +256,27 @@ func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*
 	return keys
 }
 
+// A batch made entirely of unknown effects has no independent work. Run it
+// one item at a time so a phone can pause at each item boundary.
+func harnessAllExclusive(keys [][]HarnessToolKey) bool {
+	for _, held := range keys {
+		if len(held) != 1 || held[0].Kind != string(harnessKeyEvery) || !held[0].Writes {
+			return false
+		}
+	}
+	return len(keys) > 0
+}
+
+// Even a serial turn shares keys with an action resuming after approval.
+func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiToolCall, keys []HarnessToolKey) *harnessCallResult {
+	claim := self.keyQueue.reserve(keys, call.Id)
+	defer self.keyQueue.release(claim)
+	if err := claim.acquire(ctx, self); err != nil {
+		return &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
+	}
+	return self.runCall(ctx, self.run, call)
+}
+
 // Runs a turn's tool calls as the file header says, answering their results in call order. done holds results a
 // paused batch already settled, which are kept. errHarnessBackgrounded where the app left the foreground before a call
 // started, the batch paused with its current prompt's turn count.
@@ -293,7 +314,8 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			result.durationMs))
 	}
 	early := message.earlyReads
-	if questionBatch || self.batchTurnWide(toolCalls, results) {
+	keys := self.batchKeys(toolCalls, results)
+	if questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys) {
 		for i, toolCall := range toolCalls {
 			if i < len(early) {
 				early[i].finished.Wait()
@@ -329,7 +351,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
 				if result == nil {
-					result = self.runCall(ctx, self.run, toolCall)
+					result = self.runSerialCall(ctx, toolCall, keys[i])
 				}
 				_, question := tool.(*harnessAskPersonTool)
 				if question && ctx.Err() != nil {
@@ -375,7 +397,6 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 	}
 	// §34.6's keys: each call waits only for the earlier calls whose keys conflict with its own, in call order
-	keys := self.batchKeys(toolCalls, results)
 	var group sync.WaitGroup
 	for i, toolCall := range toolCalls {
 		if i < len(early) {
