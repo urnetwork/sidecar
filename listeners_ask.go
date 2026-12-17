@@ -1076,6 +1076,7 @@ func (self *ListenersViewer) outsideAnswers() map[Id]*listenersLive {
 	return previous
 }
 
+// Marks unanswered each host of previous that held no longer lists, unless the lease moved on; whether any changed.
 func (self *ListenersViewer) withdrawAbsent(previous map[Id]*listenersLive, held map[Id]bool, generation uint64) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

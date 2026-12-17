@@ -1,5 +1,5 @@
 // Cathedral's enclave adapter, as offered (DESIGN-COMPUTE §11.3, §4.6; R-ENC-10; ENC-M14-23; the owner's decision of 27
-// November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", CO-54 to be; QD-1632):
+// November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", confirmed in QD-1632):
 // Cathedral (SN94; Polaris Cloud LLC) runs URnetwork's enclaves as containers, "rooms", in the one SEV-SNP guest VM of
 // URnetwork's dedicated host, created through Cathedral's API with URnetwork's account key. The owner chose it as
 // offered, an exception to the design's end-to-end rule, which every surface discloses:
@@ -397,7 +397,8 @@ func computeCathedralIdempotencyKey(domain string, enclaveId sidecar.Id, incarna
 }
 
 // See ComputeProvider: one room for the incarnation (the file header's create row). Refused before any request for a
-// spec the adapter cannot make as offered.
+// spec the adapter cannot make as offered. A room id in a successful response remains available for
+// cleanup if the room's reported state is unrecognized.
 func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *ComputeVmSpec) (*ComputeVm, error) {
 	switch {
 	case spec == nil || spec.EnclaveId == (sidecar.Id{}) || spec.Incarnation == 0 || len(spec.Bootstrap) == 0 || len(spec.VmToken) == 0:
@@ -464,13 +465,16 @@ func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *Comput
 		return nil, self.statusError(http.MethodPost, computeCathedralSandboxesPath, status, answer)
 	}
 	room := &computeCathedralRoom{}
-	if err := json.Unmarshal(answer, room); err != nil || room.Id == "" {
+	if err := json.Unmarshal(answer, room); err != nil {
 		return nil, fmt.Errorf("%w: a create that names no room", ErrCathedralAnswer)
+	}
+	if _, err := computeCathedralRoomPath(room.Id); err != nil {
+		return nil, fmt.Errorf("%w: a create that names no valid room", ErrCathedralAnswer)
 	}
 	vm := &ComputeVm{VmId: room.Id, State: ComputeVmCreating, ReadTime: self.now()}
 	if room.Status != "" {
 		if vm.State, err = self.state(room.Status); err != nil {
-			return nil, err
+			return vm, err
 		}
 	}
 	return vm, nil
@@ -496,7 +500,7 @@ func (self *CathedralEnclaveProvider) now() time.Time {
 
 // A room's path, its id refused where it could leave the route.
 func computeCathedralRoomPath(vmId string) (string, error) {
-	if vmId == "" || url.PathEscape(vmId) != vmId {
+	if vmId == "" || vmId == "." || vmId == ".." || url.PathEscape(vmId) != vmId {
 		return "", fmt.Errorf("%w: a room id outside its form", ErrCathedralRefused)
 	}
 	return computeCathedralSandboxesPath + "/" + vmId, nil
@@ -571,8 +575,11 @@ func (self *CathedralEnclaveProvider) ListVms(ctx context.Context) ([]*ComputeVm
 	vms := []*ComputeVm{}
 	readTime := self.now()
 	for _, room := range listed.Data {
-		if room == nil || room.Id == "" {
+		if room == nil {
 			return nil, fmt.Errorf("%w: a listed room with no id", ErrCathedralAnswer)
+		}
+		if _, err := computeCathedralRoomPath(room.Id); err != nil {
+			return nil, fmt.Errorf("%w: a listed room with no valid id", ErrCathedralAnswer)
 		}
 		state, err := self.state(room.Status)
 		if err != nil {

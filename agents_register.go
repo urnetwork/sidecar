@@ -53,6 +53,9 @@ type AgentRegisterArgs struct {
 	Parent string
 	// agent_launch started it in its parent's Harness: it gets no repo of its own until its first agent_send.
 	ChildOfHarness bool
+	// The session's program (DESIGN-COMPUTE §29.5), which the card names; zero for none, as an external harness's
+	// agent through the gateway or MCP has.
+	Program Id
 }
 
 // What a registration got.
@@ -134,7 +137,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	registration, err := self.claimName(ctx, place, base, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{
 			Name: name, AgentId: agentId, SidecarId: place.sidecarId, Host: args.Host, Harness: args.Harness,
-			Model: args.Model, Started: self.clock.Now(), Parent: parent,
+			Model: args.Model, Started: self.clock.Now(), Parent: parent, Program: args.Program,
 		}
 	})
 	if err != nil {
@@ -198,11 +201,12 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 		switch standing := read.Card; {
 		case standing == nil:
 		case standing.AgentId == agentId && standing.SidecarId == place.sidecarId:
-			// this agent's own card: kept, un-retired and with this session's harness and model
+			// The repo and start belong to the durable agent. A new registration
+			// must not inherit a previous session's program from the same label.
 			created = false
 			card.AgentRepo, card.Started = standing.AgentRepo, standing.Started
 			if !standing.IsRetired() && standing.Harness == card.Harness && standing.Model == card.Model && standing.Host == card.Host &&
-				standing.Parent == card.Parent {
+				standing.Parent == card.Parent && standing.Program == card.Program {
 				return &AgentRegistration{Name: name, AgentId: agentId, Card: standing, CardVersion: read.Newest}, false, nil
 			}
 		case self.reusable(standing, now):
@@ -248,7 +252,7 @@ func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlac
 			if readErr != nil {
 				return readErr
 			}
-			if read.Card == nil || !agentCardSameAgent(read.Card, registration.Card) {
+			if read.Card == nil || !agentCardSameAgent(read.Card, registration.Card) || read.Card.Program != registration.Card.Program {
 				return fmt.Errorf("%w: %s moved while its repo was made", ErrAgentsNotWriter, registration.Name)
 			}
 			registration.Card, registration.CardVersion = read.Card, read.Newest

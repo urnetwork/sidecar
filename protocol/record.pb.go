@@ -149,6 +149,7 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_SUPPORT_SEND          SidecarActionKind = 27 // DESIGN-COMPUTE.md §28.8's
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SHARE         SidecarActionKind = 28
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE      SidecarActionKind = 29
+	SidecarActionKind_SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE      SidecarActionKind = 30 // a person's confirmed one-click unsubscribe (QD-1753)
 )
 
 // Enum value maps for SidecarActionKind.
@@ -184,6 +185,7 @@ var (
 		27: "SIDECAR_ACTION_KIND_SUPPORT_SEND",
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
+		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
 	}
 	SidecarActionKind_value = map[string]int32{
 		"SIDECAR_ACTION_KIND_UNSPECIFIED":              0,
@@ -216,6 +218,7 @@ var (
 		"SIDECAR_ACTION_KIND_SUPPORT_SEND":             27,
 		"SIDECAR_ACTION_KIND_PROGRAM_SHARE":            28,
 		"SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE":         29,
+		"SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE":         30,
 	}
 )
 
@@ -5502,7 +5505,7 @@ type AgentSignedBody struct {
 	AgentId       []byte                 `protobuf:"bytes,2,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	KeyId         []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	Signature     []byte                 `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
-	AgentCert     []byte                 `protobuf:"bytes,5,opt,name=agent_cert,json=agentCert,proto3" json:"agent_cert,omitempty"` // QD-159: the Signed AgentCert the subkey's signature checks under, by
+	AgentCert     []byte                 `protobuf:"bytes,5,opt,name=agent_cert,json=agentCert,proto3" json:"agent_cert,omitempty"` // QD-159: the AgentCert the subkey's signature checks under, with no
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9285,7 +9288,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bfixed_in\x18\x0f \x01(\tR\afixedIn\x12\x1f\n" +
 	"\vapproval_id\x18\x10 \x01(\fR\n" +
 	"approvalId\x12-\n" +
-	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion*\x8e\t\n" +
+	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion*\xb8\t\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -9317,7 +9320,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"!SIDECAR_ACTION_KIND_SERVICE_WRITE\x10\x1a\x12$\n" +
 	" SIDECAR_ACTION_KIND_SUPPORT_SEND\x10\x1b\x12%\n" +
 	"!SIDECAR_ACTION_KIND_PROGRAM_SHARE\x10\x1c\x12(\n" +
-	"$SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE\x10\x1d*[\n" +
+	"$SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE\x10\x1d\x12(\n" +
+	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e*[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIDECAR_RISK_NORMAL\x10\x01\x12\x15\n" +

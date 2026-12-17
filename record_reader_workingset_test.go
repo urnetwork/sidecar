@@ -41,7 +41,6 @@ func TestRecordReaderVerifiesALargeAgentBodyAsItStreams(t *testing.T) {
 	if _, err := world.open(t, reader, session); err != nil {
 		t.Fatal(err)
 	}
-	identity := world.identity.Public().(ed25519.PublicKey)
 
 	var read *RecordReadEntry
 	var readErr error
@@ -69,7 +68,7 @@ func TestRecordReaderVerifiesALargeAgentBodyAsItStreams(t *testing.T) {
 			return
 		}
 		defer committed.Close()
-		opened, err := RecordAgentBodyOpenSource(large.header, committed, large.version, identity, DefaultSidecarAgentSubkeySettings(), nil)
+		opened, err := RecordAgentBodyOpenSource(large.header, committed, large.version, DefaultSidecarAgentSubkeySettings(), nil)
 		if err != nil {
 			largeErr = err
 			return

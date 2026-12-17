@@ -405,6 +405,8 @@ func (self *EvsMirrorStore) Put(key EvsMirrorKey, body io.Reader) error {
 	return self.putWithLock(key, body, "")
 }
 
+// Writes body under key once its length and hash hold to the key's family, keeping currentHold's marker; the caller
+// holds the store's lock.
 func (self *EvsMirrorStore) putWithLock(key EvsMirrorKey, body io.Reader, currentHold string) error {
 	name, err := key.Name()
 	if err != nil {
@@ -467,6 +469,50 @@ func (self *EvsMirrorStore) putWithLock(key EvsMirrorKey, body io.Reader, curren
 		return err
 	}
 	return writer.Commit()
+}
+
+// Every mirror writer retires old segment holds before reusing a name,
+// including when a different client admitted the previous segment.
+const (
+	evsMirrorCacheHoldDirectory = "cache-hold"
+	evsMirrorCacheRetiredHold   = "retired"
+)
+
+// The directory of the cache's hold markers for one segment.
+func evsMirrorCacheHoldPrefix(segmentId [sha256.Size]byte) string {
+	return evsMirrorCacheHoldDirectory + "/" + hex.EncodeToString(segmentId[:]) + "/"
+}
+
+// Commits a sealed marker under the same durability contract as the segment.
+func writeEvsMirrorCacheMarker(store SidecarStore, name string, value string) error {
+	writer, err := store.Create(name)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := io.WriteString(writer, value); err != nil {
+		return err
+	}
+	return writer.Commit()
+}
+
+// A newly created segment retires older proofs of its previous incarnation.
+// Retired holds still protect the bytes until their own release. Retirement
+// runs on allocation so an explicit removal can free space on a full disk.
+func (self *EvsMirrorStore) retirePriorCacheHoldsWithLock(segmentId [sha256.Size]byte, currentHold string) error {
+	holds, err := self.store.List(evsMirrorCacheHoldPrefix(segmentId))
+	if err != nil {
+		return err
+	}
+	for _, hold := range holds {
+		if hold.Name == currentHold {
+			continue
+		}
+		if err := writeEvsMirrorCacheMarker(self.store, hold.Name, evsMirrorCacheRetiredHold); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Streams the object held under key, ErrSidecarStoreAbsent when none is. A file that fails its seal answers

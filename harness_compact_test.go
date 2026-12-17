@@ -176,8 +176,9 @@ func TestHarnessManualCompactionAfterContinue(t *testing.T) {
 		call  *InferRequest
 		texts []string
 	}{
-		{"summary call", requests[2], []string{firstPrompt, firstAnswer, continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
-		{"after compaction", requests[3], []string{"Summary of the conversation so far:\n" + summary, nextPrompt}},
+		// each prompt opens with its situation note (harness_situation_prompt.go)
+		{label: "summary call", call: requests[2], texts: []string{"situation", firstPrompt, firstAnswer, "situation", continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
+		{label: "after compaction", call: requests[3], texts: []string{"Summary of the conversation so far:\n" + summary, "situation", nextPrompt}},
 	} {
 		messages := expectation.call.Messages
 		if len(messages) != len(expectation.texts)+1 || messages[0].Role != InferRoleSystem {
@@ -185,7 +186,11 @@ func TestHarnessManualCompactionAfterContinue(t *testing.T) {
 		}
 		var texts []string
 		for _, message := range messages[1:] {
-			texts = append(texts, message.Text())
+			text := message.Text()
+			if strings.HasPrefix(text, "Situation\n") {
+				text = "situation"
+			}
+			texts = append(texts, text)
 		}
 		if !slices.Equal(texts, expectation.texts) {
 			t.Fatalf("%s context = %q, want %q", expectation.label, texts, expectation.texts)

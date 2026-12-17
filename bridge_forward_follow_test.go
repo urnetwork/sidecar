@@ -228,6 +228,9 @@ type testForwarderHeads struct {
 	forged atomic.Pointer[ConfigHead]
 	// run at each read before it answers; an error fails the read
 	onRead func(ctx context.Context) error
+	// files every head it answers carries besides the net's, as admissions' keys/<hex hash> files are; set before the
+	// first read
+	files map[string][]byte
 }
 
 func (self *testForwarderHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
@@ -244,7 +247,14 @@ func (self *testForwarderHeads) ReadConfigHead(ctx context.Context, configVersio
 	if head == nil || !bytes.Equal(configHeadSha256, testConfigHeadSha256(configVersion)) {
 		return nil, ErrConfigHeadUnavailable
 	}
-	return head.WithFile(ConfigHeadBridgeBlockPath, self.world.blockFile)
+	head, err := head.WithFile(ConfigHeadBridgeBlockPath, self.world.blockFile)
+	for path, data := range self.files {
+		if err != nil {
+			break
+		}
+		head, err = head.WithFile(path, data)
+	}
+	return head, err
 }
 
 // The world's store, which refuses to create one record when a test says, as a kill before it would.
@@ -286,6 +296,8 @@ type testForwarderWorld struct {
 	// the reader the Forwarder is built over, forwardHeads where nil
 	heads        ConfigHeadReader
 	forwardStore *testForwarderStore
+	// the store the Forwarder is built over, forwardStore where nil
+	store ForwarderStore
 	// the world's projection, unreachable while a test says
 	api       *testForwarderFailingProjection
 	events    *testForwarderEvents
@@ -474,6 +486,10 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 	if self.forwardLog != nil {
 		log = self.forwardLog
 	}
+	var store ForwarderStore = self.forwardStore
+	if self.store != nil {
+		store = self.store
+	}
 	forwarder, err := NewForwarder(ctx, &ForwarderArgs{
 		NetworkId:     self.net.networkId,
 		SidecarId:     self.host.sidecarId,
@@ -492,7 +508,7 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 			return nil, errors.New("no binding")
 		},
 		ClientLapsed: self.lapsed.Load,
-		Store:        self.forwardStore,
+		Store:        store,
 		Keys:         self.keys,
 		Sink:         sink,
 		NameZones:    []string{"net.ur.example"},

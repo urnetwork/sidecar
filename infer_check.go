@@ -37,6 +37,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -442,8 +443,10 @@ func (self *inferSourceChecker) confirmBoundPolicy(ctx context.Context, call *In
 	return nil
 }
 
-// Refuses a withdrawal the bound call can see after its waits and keeps its original assurance floor.
-func (self *inferSourceChecker) confirmBoundModelAccess(ctx context.Context, call *InferCall, facts *inferCheckFacts, floor ComputeLabel) *InferError {
+// Refuses withdrawals visible after a wait and keeps the call's original assurance floor.
+func (self *inferSourceChecker) confirmModelAccess(ctx context.Context, call *InferCall, facts *inferCheckFacts, floor ComputeLabel,
+	selectionBound bool,
+) *InferError {
 	current := &inferCheckFacts{}
 	if ctx.Err() == nil {
 		current.key, current.keyErr = self.sources.ModelsKey.ModelsKey(ctx)
@@ -451,16 +454,21 @@ func (self *inferSourceChecker) confirmBoundModelAccess(ctx context.Context, cal
 	if ctx.Err() == nil {
 		current.network, current.networkErr = self.sources.ComputeBlock.ComputeNetworkModels(ctx)
 	}
-	policyRefused := self.confirmBoundPolicy(ctx, call, current)
+	if ctx.Err() == nil {
+		current.policy, current.policyErr = self.sources.Policy.PolicyCurrent()
+	}
 	if ctx.Err() != nil {
-		return newInferError(InferErrorCanceled, "the call's context ended before it was sent")
+		return &InferError{Code: InferErrorCanceled, Model: call.Name, Message: "the call's context ended before it was sent"}
 	}
-	if policyRefused != nil {
-		return policyRefused
-	}
-	_, _, gate, refused := self.remoteRefusal(call, current, true)
+	_, _, gate, refused := self.remoteRefusal(call, current, selectionBound)
 	if refused != nil {
 		return refused
+	}
+	// The call's marks and disclosure were judged under facts.policy. Preserve that policy through dispatch.
+	if !selectionBound && current.policy != facts.policy &&
+		(len(current.policy.signature) == 0 || len(facts.policy.signature) == 0 ||
+			current.policy.Version != facts.policy.Version || !bytes.Equal(current.policy.document, facts.policy.document)) {
+		return inferRefused(call, InferRefusedRulePolicy, "%s", inferPolicyChangedMessage)
 	}
 	if !floor.Meets(gate.Assurance().EffectiveFloor()) {
 		return inferRefused(call, string(ComputeModelRuleFloor), "the effective assurance floor tightened during the call's checks")
@@ -486,6 +494,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if uncovered != "" {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s, so the model is unusable", uncovered)
 	}
+	if errors.Is(facts.networkErr, ErrModelEgressUnwired) {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", facts.networkErr)
+	}
 	if facts.networkErr != nil {
 		return "", "", nil, inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read: %s", facts.networkErr)
 	}
@@ -495,6 +506,10 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	gate := NewComputeModelGate(facts.network, facts.key, self.settings)
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused
+	}
+	// A persisted route must wait for route-aware dispatch (PLAN-M12-12).
+	if facts.key != nil && facts.key.Key.modelEgressOverride(call.Entry.Provider) != "" {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", ErrModelEgressUnwired)
 	}
 	return label, operation, gate, nil
 }
@@ -531,20 +546,28 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 	if err := self.checkMarks(ctx, call, facts.policy); err != nil {
 		return err
 	}
+	floor := gate.Assurance().EffectiveFloor()
 	if label == ComputeLabelNone {
 		if err := self.checkDisclosure(ctx, call, facts.policy); err != nil {
 			return err
 		}
 	}
-	floor := gate.Assurance().EffectiveFloor()
 	if selectionBound {
 		// A disclosure ask can wait for the person. Refuse observed policy loss before reading config again.
 		if refused := self.confirmBoundPolicy(ctx, call, facts); refused != nil {
 			return refused
 		}
-		if refused := self.confirmBoundModelAccess(ctx, call, facts, floor); refused != nil {
+		if refused := self.confirmModelAccess(ctx, call, facts, floor, true); refused != nil {
 			return refused
 		}
+	} else {
+		call.recheckRemoteAdmission = &inferRemoteAdmission{check: func(ctx context.Context) *InferError {
+			if refused := self.confirmModelAccess(ctx, call, facts, floor, false); refused != nil {
+				return refused
+			}
+			call.Policy = facts.policy
+			return nil
+		}}
 	}
 	call.Policy = facts.policy
 	call.Floor = floor

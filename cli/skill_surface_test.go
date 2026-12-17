@@ -1,0 +1,181 @@
+package main
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
+)
+
+var (
+	skillInlineCode  = regexp.MustCompile("`([^`\n]+)`")
+	skillBareCommand = regexp.MustCompile(`\bur[ \t]+[a-z][a-z0-9-]*(?:[ \t]+[^ \t\r\n,;()]+)*`)
+	skillArgument    = regexp.MustCompile(`<[^<>]+>`)
+	skillIdentifier  = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
+)
+
+// Answer codes and argument or result fields that the current skills mention.
+var skillAnswerCodes = []string{
+	"approval_pending", "disclosure_required", "no_link", "rate_limited", "read_only_link", "reconcile_required",
+	"scope_required", "search_off", "use_tool",
+}
+var skillDataFields = []string{"ref_mode", "reply_to", "repo_id"}
+
+func skillCommandRegistered(command string) bool {
+	args := strings.Fields(skillArgument.ReplaceAllString(command, "example"))
+	if len(args) < 2 || args[0] != urProgramName {
+		return false
+	}
+	registered := urCommands[args[1]]
+	if registered == nil {
+		return false
+	}
+	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
+	_, err := parser.ParseArgs("Usage:\n"+registered.usage+"\n", args[1:], "")
+	return err == nil
+}
+
+func unknownSkillSurfaceReferences(text string, toolRegistered func(string) bool) []string {
+	var unknown []string
+	checkCommand := func(command string) {
+		if !skillCommandRegistered(command) {
+			unknown = append(unknown, command)
+		}
+	}
+	for _, span := range skillInlineCode.FindAllStringSubmatch(text, -1) {
+		if strings.HasPrefix(span[1], "ur ") {
+			checkCommand(span[1])
+		}
+	}
+	prose := skillInlineCode.ReplaceAllString(text, " ")
+	for _, command := range skillBareCommand.FindAllString(prose, -1) {
+		if strings.HasPrefix(command, "ur or ") {
+			// A mention of the product in the support skill's unchanged prose.
+			continue
+		}
+		checkCommand(strings.TrimRight(command, ".!?"))
+	}
+	for _, name := range skillIdentifier.FindAllString(text, -1) {
+		if !toolRegistered(name) && !slices.Contains(skillAnswerCodes, name) && !slices.Contains(skillDataFields, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	return slices.Compact(unknown)
+}
+
+func TestSkillSurface(t *testing.T) {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Skill.Installed = append(settings.Skill.Installed,
+		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
+		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
+		sidecar.SkillConnectionsName, sidecar.SupportSkillName, sidecar.SkillEnclavesName,
+	)
+	settings.Support.ServiceEnabled = true
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
+	mcpTools := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	hasTool := func(name string) bool {
+		return slices.Contains(mcpTools, name) || sidecar.HarnessToolRegistered(name)
+	}
+	set := sidecar.SkillSet(settings)
+	for _, skill := range set {
+		for _, profile := range sidecar.SkillProfiles() {
+			text, err := skill.Text(profile, set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if unknown := unknownSkillSurfaceReferences(text, hasTool); len(unknown) != 0 {
+				t.Errorf("%s/%s refers to unknown commands or tools: %q", skill.Name, profile, unknown)
+			}
+		}
+	}
+	planted := "Try `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
+	want := []string{"unknown_tool", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown"}
+	if got := unknownSkillSurfaceReferences(planted, hasTool); !slices.Equal(got, want) {
+		t.Errorf("planted references reported as %q, want %q", got, want)
+	}
+}
+
+// The approvals, network, sharing and publishing skills name these daemon MCP tools for an attached harness's session:
+// the catalog must have each, and each skill must still name the tools it is checked for here.
+func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	for skill, tools := range map[string][]string{
+		sidecar.SkillApprovalsName: {"mail_send"},
+		sidecar.SkillNetworkName:   {"bridge_list", "bridge_expose", "bridge_forward", "bridge_close", sidecar.ListenersToolName},
+		sidecar.SkillSharingName:   {"socket_list", "socket_status", "socket_listen", "socket_unlisten"},
+		sidecar.SkillPublishName:   {"tls_publish", "tls_unpublish"},
+	} {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.Skill.Installed = append(settings.Skill.Installed, skill)
+		set := sidecar.SkillSet(settings)
+		index := slices.IndexFunc(set, func(entry *sidecar.SidecarSkill) bool { return entry.Name == skill })
+		if index < 0 {
+			t.Fatalf("the selected %s skill is missing", skill)
+		}
+		text, err := set[index].Text(sidecar.SkillProfileInstalled, set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range tools {
+			if !slices.Contains(names, tool) {
+				t.Errorf("the MCP catalog lacks %s, which %s names", tool, skill)
+			}
+			if !strings.Contains(text, "`"+tool+"`") {
+				t.Errorf("%s no longer names %s", skill, tool)
+			}
+		}
+	}
+}
+
+// sidecar-search and sidecar-calendar tell an MCP session which of their tools it has: the index search, web search
+// and the calendar tools, but no web_fetch, which only the Harness runs (DESIGN-COMPUTE §22.8, Q-FETCH-5); the daemon's
+// catalog and the Harness's registry must agree with them.
+func TestSkillSearchAndCalendarMatchTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	for _, tool := range []string{
+		"search", "search_agents", "search_status", sidecar.WebSearchToolName,
+		sidecar.CalendarToolList, sidecar.CalendarToolAdd, sidecar.CalendarToolUpdate, sidecar.CalendarToolDelete,
+	} {
+		if !slices.Contains(names, tool) {
+			t.Errorf("the MCP catalog lacks %s, which the search or calendar skill names for MCP sessions", tool)
+		}
+	}
+	if slices.Contains(names, sidecar.WebFetchToolName) {
+		t.Errorf("the MCP catalog has %s, which the search skill says MCP sessions lack", sidecar.WebFetchToolName)
+	}
+	for _, tool := range []string{
+		sidecar.HarnessToolSearch, sidecar.WebSearchToolName, sidecar.WebFetchToolName,
+		sidecar.CalendarToolList, sidecar.CalendarToolAdd, sidecar.CalendarToolUpdate, sidecar.CalendarToolDelete,
+	} {
+		if !sidecar.HarnessToolRegistered(tool) {
+			t.Errorf("the Harness does not register %s", tool)
+		}
+	}
+}
+
+// sidecar-connections tells an MCP session that it has connections_list and service_call but no connection_request,
+// which only a Harness with a person attached runs (DESIGN-COMPUTE §25.9, Q-CONN-12): the daemon's catalog and the
+// Harness's registry must agree with it.
+func TestSkillConnectionsMatchesTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	for _, tool := range []string{sidecar.ServiceToolConnectionsList, sidecar.ServiceToolCall} {
+		if !slices.Contains(names, tool) {
+			t.Errorf("the MCP catalog lacks %s, which the connections skill names for MCP sessions", tool)
+		}
+	}
+	if slices.Contains(names, sidecar.ServiceToolConnectionRequest) {
+		t.Errorf("the MCP catalog has %s, which the connections skill says MCP sessions lack", sidecar.ServiceToolConnectionRequest)
+	}
+	if !sidecar.HarnessToolRegistered(sidecar.ServiceToolConnectionRequest) {
+		t.Errorf("the Harness does not register %s", sidecar.ServiceToolConnectionRequest)
+	}
+}

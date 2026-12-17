@@ -170,7 +170,7 @@ func TestBudgetLoopCapacityMigratesLegacyCheckpoint(t *testing.T) {
 		{name: "other publication time", changeTime: true},
 		{name: "allowance expired", expire: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			fixture := newBudgetLoopFixture(t)
 			first := fixture.newLoop()
 			fixture.counters.reading = DriveCounterReading{UsageKnown: true, UsedInodeCount: 70, FreeInodeCount: 30}
@@ -208,7 +208,7 @@ func TestBudgetLoopCapacityMigratesLegacyCheckpoint(t *testing.T) {
 			if allowance == nil || allowance.AtLimit != test.wantFull || saved.AtLimit == nil || *saved.AtLimit != test.wantFull {
 				t.Fatalf("legacy takeover published %v and saved %v, want capacity flag %t", allowance, saved.AtLimit, test.wantFull)
 			}
-		})
+		}(t)
 	}
 }
 

@@ -53,7 +53,7 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	settings := DefaultListenersSettings()
 	var own []byte
 	var source *EvsFileInfo
-	err := storageMergeWalk(ctx, args.Source, EvsMainRefName, func(filePath string) error {
+	err := storageMergeWalkBy(ctx, args.Source.listenersMergeList, EvsMainRefName, func(filePath string) error {
 		sidecarId, ok := listenersFilePathSidecar(filePath)
 		if !ok {
 			return fmt.Errorf("%w: a listeners path that is no device's file", ErrStorageMergeRefused)
@@ -135,7 +135,7 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 	case errors.Is(err, ErrEvsPathAbsent):
 		// An absent path may have been removed after detection. Never recreate over such a removal.
 		read.NewestLife = true
-		history, err := args.Destination.History(ctx, read)
+		history, err := args.Destination.listenersMergeHistory(ctx, read)
 		if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
 			return storageMergeOther, err
 		}
@@ -167,6 +167,37 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 		return storageMergeOther, err
 	}
 	return storageMergeCreated, nil
+}
+
+// The merge's walk of a listeners repo, which judges every listed path by its name and reads each file it carries by its
+// named slot (ReadHead): List past the kind's refusal of a generic view (EvsRepo.checkListenersGenericView), which
+// guards a caller that would take a listed entry as a verified slot, and still waiting for signed config to name the
+// repo's kind.
+func (self *EvsRepo) listenersMergeList(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if _, err := self.listenersRepoState(); err != nil {
+		return nil, err
+	}
+	return self.list(ctx, args)
+}
+
+// The history of one named slot on main, which a same-id extension reads for a removal since the fork: History past
+// the kind's refusal of a generic view, for a canonical slot on main alone in a listeners repo, as ReadHead reads one
+// (EvsRepo.checkListenersRepoRead).
+func (self *EvsRepo) listenersMergeHistory(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	if view != nil {
+		refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
+		if err != nil {
+			return nil, err
+		}
+		if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+			return nil, err
+		}
+	}
+	return self.history(ctx, args)
 }
 
 // The sidecar a listeners repo's path is the file of, s/<canonical id>, and whether it is one.

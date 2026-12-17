@@ -759,10 +759,12 @@ func (self *AgentStatusWriter) Note(note *AgentStatusNote) {
 	self.note(note, false)
 }
 
+// Queues a status update, optionally preserving the activity of the same run.
 func (self *AgentStatusWriter) note(note *AgentStatusNote, keepActivity bool) {
 	self.noteWithToolActivity(note, nil, 0, keepActivity)
 }
 
+// Applies any tool transition under the writer lock and wakes the writer only for an accepted update.
 func (self *AgentStatusWriter) noteWithToolActivity(note *AgentStatusNote, toolCall *HarnessCall, activity harnessToolActivity, keepActivity bool) {
 	if note == nil || note.Status == nil {
 		return
@@ -1123,10 +1125,15 @@ func (self *agentsTurnHook) noteWork(agent *harnessAgent) {
 	self.noteStatus(agent, member.Busy, member.Activity, nil, true)
 }
 
-// Native states follow observed work even when a turn is queued or waiting.
+// Native states follow observed work even when a turn is queued or waiting. An idle agent reads "idle", as every other
+// writer's idle note does.
 func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSummary) {
 	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	self.noteStatus(agent, member.Busy, member.Activity, summary, false)
+	activity := member.Activity
+	if member.Busy == AgentStateIdle && activity == "" {
+		activity = "idle"
+	}
+	self.noteStatus(agent, member.Busy, activity, summary, false)
 }
 
 // Routes native work only to its actual network's writer.
@@ -1227,13 +1234,17 @@ func agentsTurnHookNow(writers []*AgentStatusWriter) time.Time {
 	return RealClock{}.Now()
 }
 
-// A turn starts: working.
+// A turn starts: working. A native agent's measured state is used where it is working or names what it waits for;
+// before the turn's first operation it reads only as running, which is this turn's start.
 func (self *agentsTurnHook) TurnStart(agent HarnessAgent) {
 	writers := agentsTurnWriters(agent)
 	self.summaryClock(agent, writers).TurnStart(agentsTurnHookNow(writers))
 	if native, ok := agent.(*harnessAgent); ok {
-		self.noteMeasured(native, nil)
-		return
+		member, _, _ := native.workMember(native.harness.clock.Now())
+		if member.Busy == AgentStateWorking || member.Activity != "" {
+			self.noteStatus(native, member.Busy, member.Activity, nil, false)
+			return
+		}
 	}
 	self.note(agent, AgentStateWorking, "working on a turn", nil)
 }
@@ -1243,7 +1254,13 @@ func (self *agentsTurnHook) TurnStart(agent HarnessAgent) {
 func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	writers := agentsTurnWriters(agent)
 	clock := self.summaryClock(agent, writers)
-	outcome := clock.TurnEnd(agentsTurnHookNow(writers))
+	outcome := AgentSummaryOutcome{}
+	if native, ok := agent.(*harnessAgent); ok && native.leanMode() {
+		// a lean agent is never reminded: the Harness writes the summary itself once it is due (Q-HARN-33)
+		outcome = clock.TurnEndUnreminded(agentsTurnHookNow(writers))
+	} else {
+		outcome = clock.TurnEnd(agentsTurnHookNow(writers))
+	}
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:

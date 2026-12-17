@@ -130,6 +130,23 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 	return nil
 }
 
+// Takes a work slot as takeWorkSlot does, telling the agent's status it waits only where every slot is taken: a run
+// that starts at once publishes its turn and its first operation, never a wait it did not have.
+func (self *harnessAgent) takeWorkSlotObserved(ctx context.Context) error {
+	if slots := self.harness.workSlots; 0 < cap(slots) {
+		select {
+		case slots <- struct{}{}:
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.workSlotHeld = true
+			return nil
+		default:
+		}
+	}
+	self.workActivityChanged()
+	return self.takeWorkSlot(ctx)
+}
+
 // Gives the agent's work slot back, where it holds one.
 func (self *harnessAgent) releaseWorkSlot() {
 	held := func() bool {
@@ -205,8 +222,10 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 }
 
 // The child's budget out of the parent's (§7.9): each period at most the parent's, a period the child leaves unset
-// taking the parent's, and the run's at most what the parent's run has left; the parent's budget's id carried, so the
-// child's spending counts against it. A parent with no budget leaves the child's as asked.
+// taking the parent's, and the run's at most what the parent's run has left: its cap less its own charges, or the
+// device's ledger's room for it where that is less, since the ledger also counts what the runs it launched spent and
+// hold (harness_run_budget.go); the parent's budget's id carried, so the child's spending counts against it. A parent
+// with no budget leaves the child's as asked.
 func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBudget, error) {
 	parentBudget := parent.spec.Budget
 	if parentBudget == nil {
@@ -217,11 +236,13 @@ func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBud
 	}
 	runCap := uint64(0)
 	if 0 < parentBudget.RunNanoUsd {
-		spent := parent.runCharge()
-		if parentBudget.RunNanoUsd <= spent {
+		runCap = parentBudget.RunNanoUsd - min(parentBudget.RunNanoUsd, parent.runCharge())
+		if room, observed := parent.observedRunBudgetRoom(); observed {
+			runCap = min(runCap, room)
+		}
+		if runCap == 0 {
 			return nil, &HarnessLaunchError{Code: HarnessLaunchBudgetLimit, Message: "the parent's run budget is spent"}
 		}
-		runCap = parentBudget.RunNanoUsd - spent
 	}
 	// a period's budget out of the parent's cap on it, 0 meaning none
 	out := func(askedNanoUsd uint64, capNanoUsd uint64) (uint64, bool) {
@@ -333,8 +354,9 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		defer parent.stateLock.Unlock()
 		return parent.leafNodeId
 	}()
+	// the child takes its parent's program and no other: a launch names none (§29.5)
 	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: spec.Tools,
-		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount}
+		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link: &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},

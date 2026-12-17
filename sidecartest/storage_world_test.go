@@ -584,7 +584,7 @@ func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
 		sidecar.StorageMigrateBarrierInventory, sidecar.StorageMigrateBarrierCopy, sidecar.StorageMigrateBarrierFinal,
 		sidecar.StorageMigrateBarrierVerify, sidecar.StorageMigrateBarrierActivate, sidecar.StorageMigrateBarrierFree,
 	} {
-		t.Run(string(at), func(t *testing.T) {
+		func(t *testing.T) {
 			world := newMigrateWorld(t)
 			killed := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
 				if barrier == at {
@@ -612,7 +612,7 @@ func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
 				t.Fatal(err)
 			}
 			world.checkMoved(migration, migrateWorldPaths())
-		})
+		}(t)
 	}
 }
 
@@ -850,7 +850,7 @@ func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T)
 			},
 		},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world, engine := storageMigrateWorldWithReleaseResponse(t, test.reply)
 			pending, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
 			if !test.lost(err) || pending == nil || pending.State != sidecar.SidecarMigrationPaused ||
@@ -864,7 +864,7 @@ func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T)
 				t.Fatalf("settling the response duplicated delivery: %v, deliveries=%d", err, world.keys.deliveries)
 			}
 			world.checkMoved(completed, migrateWorldPaths())
-		})
+		}(t)
 	}
 }
 
@@ -942,8 +942,8 @@ func storageMigrateRefusal(status int, refusal *protocol.EvsRefusalReply) (*http
 }
 
 func TestStorageMigrateDeliversWhileAnotherRepoStillNeedsTheSource(t *testing.T) {
-	t.Run("inventory-retry-with-source-closed", func(t *testing.T) { storageMigrateDeliveryWhileAnotherRepoWaits(t, false) })
-	t.Run("copy-transport-failure", func(t *testing.T) { storageMigrateDeliveryWhileAnotherRepoWaits(t, true) })
+	func(t *testing.T) { storageMigrateDeliveryWhileAnotherRepoWaits(t, false) }(t)
+	func(t *testing.T) { storageMigrateDeliveryWhileAnotherRepoWaits(t, true) }(t)
 }
 
 // Restarts one published repo alongside an earlier repo that still needs source reads.

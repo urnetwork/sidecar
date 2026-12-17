@@ -34,6 +34,7 @@ type communityStoreLogTrust struct {
 	nowMs      int64
 }
 
+// Captures the verified Store target and enrollment only when this device is the designated holder.
 func (self *Sidecar) communityStoreLogTrust() (communityStoreLogTrust, error) {
 	target, err := self.CommunityEvsStoreTarget()
 	if err != nil {
@@ -48,6 +49,7 @@ func (self *Sidecar) communityStoreLogTrust() (communityStoreLogTrust, error) {
 		nowMs: self.clock.Now().UnixMilli()}, nil
 }
 
+// Rejects a change to the holder, its enrollment or the verified log tip during staging.
 func (self *Sidecar) checkCommunityStoreLogTrust(want communityStoreLogTrust) error {
 	got, err := self.communityStoreLogTrust()
 	if err != nil {
@@ -142,6 +144,7 @@ func (self *Sidecar) verifyCommunityStoreLog(ctx context.Context, staging *os.Ro
 	return self.verifyCommunityStoreLogAt(ctx, staging, trust)
 }
 
+// Rejects extra log positions, replays the staged files through the pinned tip and rechecks the holder.
 func (self *Sidecar) verifyCommunityStoreLogAt(ctx context.Context, staging *os.Root, trust communityStoreLogTrust) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -335,6 +338,7 @@ func createCommunityStoreLogObject(staging *os.Root, key string, body []byte) er
 	}
 }
 
+// Reads a bounded regular file and optionally syncs the same open file before returning.
 func readCommunityStoreLogObject(staging *os.Root, key string, limit int, sync bool) ([]byte, error) {
 	// Inspect the opened object. Do not follow a symlink at a key or block opening a non-regular object.
 	file, err := staging.OpenFile(key, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)

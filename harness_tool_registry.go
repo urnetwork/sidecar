@@ -27,7 +27,7 @@ import (
 var ErrHarnessToolOff = errors.New("the tool's feature is off on this host")
 
 // A skill a tool comes with (§28.4's support): its SKILL.md, which the system message of an agent whose tools hold any
-// of its tools lists after recURd's, once, and which the tool budget counts once.
+// of its tools lists after the sidecar skill's, once, and which the tool budget counts once.
 type HarnessToolSkill struct {
 	Name string
 	Text string
@@ -52,6 +52,9 @@ type HarnessToolSpec struct {
 	BuiltIn bool
 	// The skill it comes with, nil for none; the tools of one skill share one.
 	Skill *HarnessToolSkill
+	// Whether only a lean agent declares it (§7.4's tools_load and context_edit): a guided set leaves it out, whether
+	// the spec names it or the profile's whole set is taken.
+	LeanOnly bool
 	// Builds the tool for one Harness. An error leaves the tool out of that Harness, logged.
 	New func(harness *Harness) (HarnessTool, error)
 }

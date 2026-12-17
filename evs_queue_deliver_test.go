@@ -92,7 +92,7 @@ func (self *evsQueueTestWriter) committedGenerations(t *testing.T) []uint64 {
 // made, one statement each, a change behind another on its path held to the version that one landed at.
 func TestEvsQueueDeliversOnceWithApplyThenDropOnEachDelivery(t *testing.T) {
 	for _, restart := range []bool{false, true} {
-		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+		func(t *testing.T) {
 			writer := newEvsQueueTestWriter(t)
 			writer.commit(t, "drop/seed.txt", []byte("seed"))
 			writer.holder.goAway()
@@ -128,7 +128,7 @@ func TestEvsQueueDeliversOnceWithApplyThenDropOnEachDelivery(t *testing.T) {
 			if _, _, err := writer.read(t, "drop/seed.txt"); !errors.Is(err, ErrEvsPathAbsent) {
 				t.Fatalf("the removed seed: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -648,7 +648,7 @@ func TestEvsQueueChecksRevocationsBetweenDeliveredChanges(t *testing.T) {
 // A moving repo refuses nothing. An online try and an already queued write both retain their content.
 func TestEvsQueueKeepsChangesDuringRepositoryCutover(t *testing.T) {
 	for _, name := range []string{"online", "queued"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			writer := newEvsQueueTestWriter(t)
 			writer.commit(t, "a.txt", []byte("committed"))
 			writer.server.stateLock.Lock()
@@ -673,7 +673,7 @@ func TestEvsQueueKeepsChangesDuringRepositoryCutover(t *testing.T) {
 			if err != nil || len(waiting) != 1 || waiting[0].QueueId != queueId {
 				t.Fatalf("change retained after cutover refusal and restart: %+v, %v", waiting, err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -954,7 +954,7 @@ func TestEvsQueueOrdersALaterWriteBehindForegroundSent(t *testing.T) {
 // The selected source only dispatches records from its Genesis. Old records stay available to status and effect lookup.
 func TestEvsQueueDeliversPastAHeldStoreOrLegacyRecord(t *testing.T) {
 	for _, name := range []string{"other-genesis", "legacy"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			writer := newEvsQueueTestWriter(t)
 			writer.commit(t, "same.txt", []byte("seed"))
 			writer.holder.goAway()
@@ -993,7 +993,7 @@ func TestEvsQueueDeliversPastAHeldStoreOrLegacyRecord(t *testing.T) {
 				t.Fatalf("the parked record changed: %+v", entry)
 			}
 			writer.requireRead(t, "same.txt", []byte("selected"))
-		})
+		}(t)
 	}
 }
 

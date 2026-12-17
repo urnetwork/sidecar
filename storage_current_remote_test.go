@@ -228,8 +228,7 @@ func (self *storageCurrentRemoteTestHolder) drainServed() {
 // timer, which nothing else fires here.
 func (self *storageCurrentRemoteTestHolder) awaitServed(t *testing.T, clock *evsSubscribeLoopClock, route string) {
 	t.Helper()
-	timeout := time.NewTimer(testSocketAwaitTimeout)
-	defer timeout.Stop()
+	deadline := time.After(testSocketAwaitTimeout)
 	for {
 		select {
 		case served := <-self.served:
@@ -237,7 +236,7 @@ func (self *storageCurrentRemoteTestHolder) awaitServed(t *testing.T, clock *evs
 				return
 			}
 		case clock.fire <- clock.Now():
-		case <-timeout.C:
+		case <-deadline:
 			t.Fatalf("the holder never served %s", route)
 		}
 	}
@@ -349,7 +348,7 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 		{name: "open move", log: true, paid: true, move: true, want: StorageModeNetwork},
 		{name: "open move after restart", log: true, paid: true, move: true, restart: true, want: StorageModeNetwork},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			body := evsMoved
 			if test.log {
 				body = []byte("{\"code\":\"local_store_moved\"}")
@@ -398,7 +397,7 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 			if _, inUse := device.StorageStoreRefs(); inUse.Mode != test.want {
 				t.Fatalf("InUse after MOVED: %+v, want %s", inUse, test.want)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -536,7 +535,7 @@ func TestStorageCurrentRemoteGenesisProofNeedsACompleteResponse(t *testing.T) {
 		{name: "moved", answer: &storageCurrentTestAnswer{status: http.StatusConflict,
 			body: []byte(`{"code":"local_store_moved","holder":"` + destination.String() + `"}`)}, moved: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			holder := newStorageCurrentRemoteTestHolder(t, test.answer)
 			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
 			client, err := device.CurrentStore().LogClient()
@@ -556,7 +555,7 @@ func TestStorageCurrentRemoteGenesisProofNeedsACompleteResponse(t *testing.T) {
 			} else if err != nil || !found || digest != bridge.GenesisChain(signedGenesis) {
 				t.Fatalf("the proof did not verify the complete response: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -588,7 +587,7 @@ func TestStorageCurrentRemoteFirstUseRejectsGenesisFromBeforeJoin(t *testing.T) 
 		{name: "first-use follower"},
 		{name: "first owner reads existing Genesis", bootstrap: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			instance, _, _ := enrolledInstance(t)
 			deviceId := NewId()
 			device := newTestStorageSidecar(t, instance, deviceId)
@@ -646,7 +645,7 @@ func TestStorageCurrentRemoteFirstUseRejectsGenesisFromBeforeJoin(t *testing.T) 
 			if anchor, err := device.Anchor(); !errors.Is(err, ErrSidecarStoreAbsent) {
 				t.Fatalf("a delayed hosted Genesis was recorded: %+v, %v", anchor, err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -703,11 +702,7 @@ func TestStorageCurrentRemoteFirstUseAnchorKeepsItsEnrollment(t *testing.T) {
 // Checks the paid hosted destination's Genesis before following its log or writing a base.
 func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
 	for _, matched := range []bool{true, false} {
-		name := "matching log"
-		if !matched {
-			name = "different log"
-		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			signedGenesis := []byte("synthetic Signed Genesis")
 			genesis := bridge.GenesisChain(signedGenesis)
 			if !matched {
@@ -765,7 +760,7 @@ func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testi
 			if pin, err := projection.PublishConfigBase(t.Context(), base); err != nil || pin.GetVersion() != 2 || writes != 1 {
 				t.Fatalf("base did not reach the rebound hosted log: writes %d, %v", writes, err)
 			}
-		})
+		}(t)
 	}
 }
 

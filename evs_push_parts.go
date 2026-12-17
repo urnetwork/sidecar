@@ -44,6 +44,8 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 		}
 		attempt.leaseAt = self.client.clock.Now()
 	}
+	admitted, _ := ctx.Value(evsConfigCommitAdmissionKey{}).(func())
+	beforeSealSend := evsConfigCommitAdmission(attempt.beforeSend, admitted)
 	for tries := 0; ; tries += 1 {
 		places, err := self.postParts(ctx, attempt)
 		if err != nil {
@@ -58,7 +60,7 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 				return nil, err
 			}
 		}
-		reply, err := self.postPushBody(ctx, attempt.pushId, seal, nil, attempt.scope, attempt.beforeSend)
+		reply, err := self.postPushBody(ctx, attempt.pushId, seal, nil, attempt.scope, beforeSealSend)
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) && tries < self.client.settings.PartsMissingRetryCount {
 			continue
 		}
@@ -74,6 +76,7 @@ func (self *EvsRepo) postParts(ctx context.Context, attempt *evsPushAttempt) ([]
 	})
 }
 
+// Posts parts with bounded concurrency, cancels on failure and returns the places in part order.
 func (self *EvsRepo) postPartRequests(
 	ctx context.Context, partCount int, post func(context.Context, int) (*protocol.EvsPlace, error),
 ) ([]*protocol.EvsPlace, error) {
@@ -158,6 +161,7 @@ func (self *EvsRepo) postPart(ctx context.Context, attempt *evsPushAttempt, inde
 	return self.postPartBody(ctx, attempt.pushId, index, attempt.scope, body, attempt.beforeSend)
 }
 
+// Posts the prepared body at the part's one-based position, retrying transient refusals.
 func (self *EvsRepo) postPartBody(ctx context.Context, pushId Id, index int, scope string, body *evsRawBody, beforeSend func() error) (*protocol.EvsPlace, error) {
 	call := &evsCall{
 		route:      "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",

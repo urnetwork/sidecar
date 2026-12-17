@@ -56,10 +56,12 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 			name: "Mcp",
 			got:  *settings.Mcp,
 			want: SidecarMcpSettings{
-				SessionCallCount: 8,
-				SessionWriteRate: SidecarRate{Count: 20, Burst: settings.Mcp.SessionWriteRate.Burst, Interval: 1 * time.Second},
-				ResultByteCount:  256 * 1024,
-				CallTimeout:      30 * time.Second,
+				InstructionsHeadCharCount: 512,
+				InstructionsCharCount:     2048,
+				SessionCallCount:          8,
+				SessionWriteRate:          SidecarRate{Count: 20, Burst: settings.Mcp.SessionWriteRate.Burst, Interval: 1 * time.Second},
+				ResultByteCount:           256 * 1024,
+				CallTimeout:               30 * time.Second,
 				// MCP-M3-13's reading: a read's in-memory bound, past §16.4's result cap
 				ResourceByteCount: 16 * 1024 * 1024,
 				// §16.6's retention row
@@ -149,12 +151,19 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ContextTruncationNameByteCount:      100,
 				// §16.5's agent-config files, and MCP-M3-16's and MCP-M3-10's readings of §16.6 and §16.7
 				AgentConfigPaths: []string{
-					"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".cursorrules",
+					"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md",
+					".github/copilot-instructions.md", ".mcp.json", ".cursorrules",
 					".claude/settings.json", ".claude/settings.local.json",
 					".codex/config.toml", ".codex/hooks.json",
+					".copilot/mcp-config.json",
 					".cursor/mcp.json", ".cursor/hooks.json",
+					".gemini/settings.json", ".gemini/config/mcp_config.json", ".gemini/config/hooks.json",
 					".ur",
 				},
+				AgentConfigDirectories:        []string{".claude", ".agents", ".gemini", ".grok", ".cursor", ".github"},
+				AgentConfigContentDirectories: []string{"skills", "rules", "instructions"},
+				AgentConfigHookDirectories:    []string{".copilot/hooks", ".github/hooks"},
+
 				HarnessConfigByteCount:      16 * 1024 * 1024,
 				HarnessConfigDepthCount:     64,
 				HarnessConfigEditCount:      1024,
@@ -164,6 +173,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessEvidenceTimeout:      10 * time.Minute,
 				HarnessEvidenceEventCount:   1024,
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
+				// the release's harnesses (QD-1589): gemini joins with its live conformance run
+				InstallHarnesses: []string{"claude", "codex", "grok"},
 				// §16.18's v1 capture (MCP-M6-03), off by default
 				FileEvents:              false,
 				FileEventDirectoryCount: 4096,
@@ -339,6 +350,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HelloResultPeerWaitCount:         1,                // QD-1464's bound, not yet a row of §6.6's
 		HelloMaxBodyByteCount:            10240,            // §6.5's Hello row (owner decision 821)
 		HelloPartialTimeout:              10 * time.Second, // §6.5's Hello row
+		HelloSessionMovedRetryCount:      1,                // D-PROTO-28's moved-session retry, not yet a row of §6.6's
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,
@@ -375,6 +387,10 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamOpenMaxByteCount:     3800,
 		// D-PROTO-10: relay-only until the owner's call on FS-126
 		EnablePeerP2p: false,
+
+		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet, not yet rows of §6.6's
+		StreamSessionHoldTimeout:           30 * time.Second,
+		StreamSessionHoldControlFrameCount: 64,
 	}
 	// SEARCH's wire values, §6.5's and DESIGN-DETAILS 11.2.9's
 	want.Search = SearchWireSettings{

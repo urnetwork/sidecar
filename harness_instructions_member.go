@@ -1,0 +1,198 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Native access to the member's standing instructions. Each operation uses a
+// single owner: an app's active member replica, or the desktop daemon's
+// standing config follower and attached EVS component, with its identity,
+// verified config pin and vault.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The owner of one native read or write of the instructions and how to check it still holds.
+type harnessInstructionsOwner struct {
+	scope safetyApprovalScope
+	// the daemon's EVS client view, observed outside enrollLock since its getters can wait; nil for an app's replica
+	observe func(safetyApprovalScope) error
+	// rechecks the identity, lifetime and authority under enrollLock
+	check func(safetyApprovalScope) error
+}
+
+// Takes the owner this Sidecar reads its member vault through now, as the approvals settings do
+// (safetyApprovalSettingsHere; DESIGN-COMPUTE §33.7's every run, in both modes): its native replica where it runs one
+// (an app's), else the daemon's standing follower and its attached EVS component. A daemon opens no replica.
+func (self *Sidecar) harnessInstructionsOwner() (*harnessInstructionsOwner, error) {
+	if self.MemberReplica() != nil {
+		scope, err := self.safetyApprovalScope()
+		if err != nil {
+			return nil, err
+		}
+		return &harnessInstructionsOwner{scope: scope, check: self.checkSafetyApprovalScope}, nil
+	}
+	scope, err := self.daemonSafetyApprovalScope()
+	if err != nil {
+		return nil, err
+	}
+	return &harnessInstructionsOwner{scope: scope, observe: self.observeDaemonApprovalEvs, check: self.checkDaemonSafetyApprovalScope}, nil
+}
+
+// Checks the owner around sign, which runs under enrollLock between two checks; a nil sign checks once.
+func (self *Sidecar) withHarnessInstructionsBinding(ctx context.Context, owner *harnessInstructionsOwner, sign func() error) error {
+	if owner.observe != nil {
+		if err := owner.observe(owner.scope); err != nil {
+			return err
+		}
+	}
+	return self.withSafetyApprovalWriteBinding(ctx, owner.scope, owner.check, nil, sign)
+}
+
+// Cancels the operation when the owner, its lifetime or its follower's standing ends.
+func (self *Sidecar) harnessInstructionsOwnerContext(ctx context.Context, owner *harnessInstructionsOwner) (context.Context, context.CancelFunc) {
+	return self.harnessInstructionsContext(ctx, owner.scope.lifetime, owner.scope.instanceChanged, owner.scope.followerChanged)
+}
+
+// Pins a native read to the device's verified owner and committed enrollment.
+func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harnessInstructionsReadBinding, error) {
+	owner, err := self.harnessInstructionsOwner()
+	if err != nil {
+		return nil, err
+	}
+	scope := owner.scope
+	readCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
+	return &harnessInstructionsReadBinding{
+		ctx: readCtx, cancel: cancel, sidecarId: scope.identity.SidecarId, state: scope.state, evs: scope.evs,
+		check: func(checkRights func() error) error {
+			return self.withHarnessInstructionsBinding(readCtx, owner, checkRights)
+		},
+	}, nil
+}
+
+// Saves a person-confirmed edit if the same vault still holds the editor's
+// starting text. Empty text clears the key.
+func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, text string) error {
+	if err := checkHarnessConfigConfirmation(args); err != nil {
+		return err
+	}
+	change, err := harnessInstructionsChange(harnessInstructionsMaxByteCount(self.settings.ModelsKey), vaultId, before, text)
+	if err != nil {
+		return err
+	}
+	owner, err := self.harnessInstructionsOwner()
+	if err != nil {
+		return err
+	}
+	scope := owner.scope
+	store, err := self.MemberHarnessConfig()
+	if err != nil {
+		return err
+	}
+	place, defaults, err := store.place()
+	if err != nil {
+		return err
+	}
+	if defaults != nil {
+		return ErrHarnessConfigNoVault
+	}
+	if !scope.owns(place) {
+		return ErrHarnessConfigUnavailable
+	}
+	if !place.authority.ApprovalCapable(place.sidecarId) {
+		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	}
+	if place.vaultId != vaultId {
+		return ErrHarnessInstructionsChanged
+	}
+	writeCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
+	defer cancel()
+	check := func() error {
+		return self.withHarnessInstructionsBinding(writeCtx, owner, nil)
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	guard := self.harnessInstructionsWriteGuard(writeCtx, cancel, owner, vaultId)
+	_, err = store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		if err := check(); err != nil {
+			return nil, err
+		}
+		return change(config)
+	}, guard)
+	return err
+}
+
+// Checks the authorized vault, signer and pin at signing and again before each
+// network submission, including after obtaining or renewing a service token.
+func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel context.CancelFunc, owner *harnessInstructionsOwner, vaultId Id) *evsFileWriteGuard {
+	identity := owner.scope.identity
+	pin := owner.scope.state.Pin()
+	return &evsFileWriteGuard{
+		sign: func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error) {
+			if plan.RepoId != vaultId || plan.SignerSidecarId != identity.SidecarId ||
+				plan.ClientId != identity.ClientId || !proto.Equal(plan.Auth, pin) {
+				return nil, ErrHarnessConfigUnavailable
+			}
+			var signed *bridge.Signed
+			err := self.withHarnessInstructionsBinding(ctx, owner, func() error {
+				var err error
+				signed, err = sign()
+				return err
+			})
+			return signed, err
+		},
+		beforeSend: func(statement *EvsStatement) error {
+			push := statement.Push
+			if !bytes.Equal(push.GetRepoId(), vaultId.Bytes()) || !bytes.Equal(push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+				!bytes.Equal(push.GetClientId(), identity.ClientId.Bytes()) || !proto.Equal(push.GetAuth(), pin) ||
+				statement.Verify(identity.IdentityPublicKey) != nil {
+				cancel()
+				return ErrHarnessConfigUnavailable
+			}
+			if err := self.withHarnessInstructionsBinding(ctx, owner, nil); err != nil {
+				cancel()
+				return err
+			}
+			return nil
+		},
+	}
+}
+
+// Compares the instructions on every retry. A write to some other config key
+// can land while the editor is open and will survive the instruction edit.
+func harnessInstructionsChange(maxByteCount int, vaultId Id, before, text string) (MemberHarnessConfigChange, error) {
+	if err := checkHarnessInstructionsText(text, maxByteCount); err != nil {
+		return nil, err
+	}
+	var value json.RawMessage
+	if text != "" {
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			return nil, err
+		}
+		value = encoded
+	}
+	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		if config.VaultId != vaultId {
+			return nil, ErrHarnessInstructionsChanged
+		}
+		current, err := harnessInstructionsText(config, maxByteCount)
+		if err != nil {
+			return nil, err
+		}
+		if current != before {
+			return nil, ErrHarnessInstructionsChanged
+		}
+		if current == text {
+			return nil, nil
+		}
+		return []*MemberHarnessConfigEdit{{Path: []string{harnessInstructionsKey}, Value: value}}, nil
+	}, nil
+}

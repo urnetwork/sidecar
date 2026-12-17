@@ -9,7 +9,7 @@ import (
 	"fmt"
 )
 
-// StorageMigrationMergeAuthority provides the source fence and destination grant writer for a confirmed migration.
+// Provides the source fence and destination grant writer for a confirmed migration.
 type StorageMigrationMergeAuthority struct {
 	// FreezeSource drains the selected source's writers and holds the repo fenced until the returned release.
 	FreezeSource func(ctx context.Context, source StorageStoreRef, migrationId Id, repoId Id) (release func(), err error)
@@ -23,7 +23,7 @@ type StorageMigrationMergeAuthority struct {
 	) error
 }
 
-// ScopedStorageMigrationAccess opens the verified clients needed by the engine's cross-log merge.
+// Opens the verified clients needed by the engine's cross-log merge.
 // A delivery-only resume opens the destination and uses the already recorded decisions.
 func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMergeAuthority) StorageMigrationMergeAccessFunction {
 	return func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationMergeAccess, error) {

@@ -454,6 +454,7 @@ func (self *EvsRepo) sendPush(ctx context.Context, attempt *evsPushAttempt) (*pr
 	return self.postPushBody(ctx, attempt.pushId, attempt.pushRequest(), nil, attempt.scope, attempt.beforeSend)
 }
 
+// The push request this attempt sends: its built statement and payload, with its receipts and staged parts.
 func (self *evsPushAttempt) pushRequest() *protocol.EvsPushRequest {
 	return &protocol.EvsPushRequest{
 		Statement: self.built.Statement.Bytes, Payload: self.built.Payload, Receipts: self.receipts,
@@ -484,6 +485,8 @@ func (self *EvsRepo) postPushRequest(
 	}, scope, nil)
 }
 
+// POST .../push of request, or of body's exact bytes where body is given, under scope; beforeSend, where given, runs
+// before each send.
 func (self *EvsRepo) postPushBody(
 	ctx context.Context, pushId Id, request *protocol.EvsPushRequest, body *evsRawBody, scope string, beforeSend func() error,
 ) (*protocol.EvsPushReply, error) {
@@ -526,6 +529,7 @@ func (self *EvsRepo) postPushBody(
 	return reply, nil
 }
 
+// Whether a push that failed with err may still have committed at the holder.
 func evsPushMayHaveCommitted(err error) bool {
 	if refusal, ok := EvsErrorOf(err); ok {
 		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())

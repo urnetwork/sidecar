@@ -336,10 +336,12 @@ type evsSecretWriteHead struct {
 	chain   [32]byte
 }
 
+// Checks the version and chain against the head used to verify the sealed record.
 func (self *evsSecretWriteHead) matches(head *EvsVerifiedHead) bool {
 	return head != nil && self.version == head.Version && self.chain == head.Chain
 }
 
+// Whether this secret repo names a valid, nonzero owner member.
 func evsIsOwnerSecretRepo(repo *protocol.AclRepo) bool {
 	owner, err := IdFromBytes(repo.GetOwnerMemberId())
 	return repo.GetKind() == protocol.RepoKind_REPO_KIND_SECRET && err == nil && owner != (Id{})

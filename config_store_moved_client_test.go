@@ -204,7 +204,7 @@ func TestConfigLocalStoreMovedKeepsSignedActAcrossOSReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := bridge.VerifySigned(&wrapper, bridge.SignedPurposeAcl, bridge.SignedType_SIGNED_OWNER_CONFIRM,
-			bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+			bridge.SignedKeyAlgDouble, identity.IdentityPublicKey); err != nil {
 			t.Fatalf("queued statement does not carry the device signature: %v", err)
 		}
 	}
@@ -248,11 +248,11 @@ func TestConfigHostedConflictStillDropsPendingAct(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"coded_409", http.StatusConflict, "config_tip_moved"},
-		{"bare_409", http.StatusConflict, ""},
-		{"same_code_on_403", http.StatusForbidden, "local_store_moved"},
+		{name: "coded_409", status: http.StatusConflict, code: "config_tip_moved"},
+		{name: "bare_409", status: http.StatusConflict, code: ""},
+		{name: "same_code_on_403", status: http.StatusForbidden, code: "local_store_moved"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			wire := &configMovedWire{replies: []configMovedWireReply{
 				{path: "/network/config/delta", status: test.status, code: test.code},
 			}}
@@ -268,7 +268,7 @@ func TestConfigHostedConflictStillDropsPendingAct(t *testing.T) {
 			if err := device.PostPendingStatements(t.Context()); err != nil || len(wire.bodies) != 1 {
 				t.Fatalf("repost sent an already-refused act: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -282,12 +282,12 @@ func TestConfigLocalStoreMovedProjectionIsNotTipMovement(t *testing.T) {
 		code   string
 		want   error
 	}{
-		{"moved_store", http.StatusConflict, "local_store_moved", nil},
-		{"coded_409", http.StatusConflict, "config_tip_moved", ErrConfigTipMoved},
-		{"bare_409", http.StatusConflict, "", ErrConfigTipMoved},
-		{"same_code_on_403", http.StatusForbidden, "local_store_moved", ErrConfigRefused},
+		{name: "moved_store", status: http.StatusConflict, code: "local_store_moved", want: nil},
+		{name: "coded_409", status: http.StatusConflict, code: "config_tip_moved", want: ErrConfigTipMoved},
+		{name: "bare_409", status: http.StatusConflict, code: "", want: ErrConfigTipMoved},
+		{name: "same_code_on_403", status: http.StatusForbidden, code: "local_store_moved", want: ErrConfigRefused},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			wire := &configMovedWire{replies: []configMovedWireReply{
 				{path: "/network/config/projection", status: test.status, code: test.code},
 			}}
@@ -307,6 +307,6 @@ func TestConfigLocalStoreMovedProjectionIsNotTipMovement(t *testing.T) {
 				!bytes.Equal(sent.Rows, rows) || !bytes.Equal(sent.Genesis, base.Genesis) {
 				t.Fatalf("projection did not carry the real signed base: %v", err)
 			}
-		})
+		}(t)
 	}
 }

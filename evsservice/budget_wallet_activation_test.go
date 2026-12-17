@@ -18,7 +18,7 @@ func walletTick(t *testing.T, s *WriteBudgetSettings, g *Governor, at *time.Time
 // unspent, or outlives its process report while a new P1 credit arrives. A new governor takes over mid-fence.
 func TestGovernorWalletNegotiatesLegacyReservations(t *testing.T) {
 	for _, mode := range []string{"success", "refusal", "report-expires"} {
-		t.Run(mode, func(t *testing.T) {
+		func(t *testing.T) {
 			s := governorTestSettings()
 			now := governorTestStart()
 			a, b := testReport("old-holder"), testReport("new-holder")
@@ -72,7 +72,7 @@ func TestGovernorWalletNegotiatesLegacyReservations(t *testing.T) {
 				t.Fatalf("migration failed to conserve or resume: want=%d got=%+v share=%+v state=%+v", want, done, v, g.State().WalletActivation)
 			}
 			t.Logf("outcome=%s inherited=100 new=50 wallet=%d secondA2=%d secondAU=%d", mode, done.WalletByteCount, v.FundedByteCount, v.UncoveredByteCount)
-		})
+		}(t)
 	}
 }
 

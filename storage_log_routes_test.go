@@ -374,7 +374,7 @@ func TestConfigSequencerRoutesRestoreUsesNewerStanding(t *testing.T) {
 		{"phone suspended after export", false},
 	}
 	for _, scenario := range cases {
-		t.Run(scenario.name, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			witnesses := newConfigAdoptWitnesses(t)
 			world := witnesses.world
@@ -481,6 +481,6 @@ func TestConfigSequencerRoutesRestoreUsesNewerStanding(t *testing.T) {
 			if tip, err := holder.Tip(ctx, id); err != nil || !proto.Equal(tip, live.Tip) {
 				t.Fatalf("the eligible witnesses did not restore the latest tip: %v %v", tip, err)
 			}
-		})
+		}(t)
 	}
 }

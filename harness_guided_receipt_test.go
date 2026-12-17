@@ -22,7 +22,8 @@ import (
 // Turns over the synthetic policy at the original request render, before the router opens it.
 type testHarnessGuidedRenderer struct {
 	SessionRenderer
-	afterRender func(*InferRequest)
+	// offered each live request until it answers that it took one
+	afterRender func(*InferRequest) bool
 }
 
 // Renders normally and runs the one fixture action after the live request is available.
@@ -31,7 +32,9 @@ func (self *testHarnessGuidedRenderer) Render(input *SessionRenderContext) (*Inf
 	if err == nil && self.afterRender != nil {
 		after := self.afterRender
 		self.afterRender = nil
-		after(request)
+		if !after(request) {
+			self.afterRender = after
+		}
 	}
 	return request, err
 }
@@ -212,11 +215,17 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	}, journal)
 
 	var framedRequest, laterRequest *InferRequest
-	renderer := &testHarnessGuidedRenderer{SessionRenderer: journal.renderer, afterRender: func(request *InferRequest) {
+	renderer := &testHarnessGuidedRenderer{SessionRenderer: journal.renderer, afterRender: func(request *InferRequest) bool {
+		// the turn's request ends with the prompt; the situation note's sizing renders the context before it
+		// (harness_situation_prompt.go)
+		if count := len(request.Messages); count == 0 || request.Messages[count-1].Text() != testHarnessResponsePrompt {
+			return false
+		}
 		framedRequest = request
 		if scenario == "admit the replacement" {
 			infer.policy.setPolicy(policyB, nil)
 		}
+		return true
 	}}
 	journal.renderer = renderer
 	budgetId := NewId()
@@ -387,12 +396,15 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	}
 	calls := infer.direct.called()
 	expectedPolicy, expectedPin := policyA, "test/model-35b"
+	// the request framed before the replacement is never sent: the turn builds its context once more on the
+	// replacement's pin, in the mode it measures (harness_mode_dispatch.go)
+	sendsFramed := true
 	if scenario == "admit the replacement" {
-		expectedPolicy, expectedPin = policyB, "test/repinned-model"
+		expectedPolicy, expectedPin, sendsFramed = policyB, "test/repinned-model", false
 	}
 	if len(calls) != 1 || infer.dispatched() != 1 || infer.budgets.asked != 1 ||
 		calls[0].Policy != expectedPolicy || calls[0].Entry.Remote.ProviderModelId != expectedPin ||
-		calls[0].Request != framedRequest || agent.runCharge() != 4250 || started != 1 {
+		(calls[0].Request == framedRequest) != sendsFramed || agent.runCharge() != 4250 || started != 1 {
 		t.Fatal("the prompt changed its original request, actual admission, usage or stream")
 	}
 
@@ -512,7 +524,12 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 		t.Fatal("the receipt used a different writer")
 	}
 	if wantCall {
-		validateHarnessGuidedCall(t, calls[0].Request, laterRequest, system, input, output, call, runId, agentId, budgetId)
+		anchor := input
+		if scenario == "admit the replacement" {
+			// the replacement measures no mode, so the call hangs from the system message of the policy's change to guided
+			anchor = system
+		}
+		validateHarnessGuidedCall(t, calls[0].Request, laterRequest, system, anchor, output, call, runId, agentId, budgetId)
 	}
 	if wantReceipt {
 		admitted := calls[0]

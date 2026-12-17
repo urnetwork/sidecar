@@ -27,6 +27,7 @@ var (
 	ErrEvsQueueEffectExists = errors.New("evs: the effect key already has a durable queue record")
 )
 
+// The durable queue record held by a foreground caller until it finishes or yields to delivery.
 type evsQueueOnline struct {
 	record *evsQueueRecord
 }
@@ -162,6 +163,7 @@ func (self *evsQueue) keepFileAttempt(
 	return self.keep(record)
 }
 
+// The directory holding all saved requests for one queue entry.
 func evsQueueSentName(queueId Id) string {
 	return evsQueueSentPrefix + queueId.String() + "/"
 }
@@ -174,11 +176,13 @@ type evsQueueFileRequests struct {
 	SealTemplate    *evsQueueWireFile
 }
 
+// The digest and exact length of a saved request body.
 type evsQueueWireFile struct {
 	Sha256    [sha256.Size]byte
 	ByteCount int64
 }
 
+// The directory for one signed push attempt within a queue entry.
 func evsQueueFileAttemptName(queueId, pushId Id) string {
 	return evsQueueSentName(queueId) + pushId.String() + "/"
 }
@@ -230,6 +234,7 @@ func (self *evsQueue) keepFileRequests(store SidecarStore, record *evsQueueRecor
 	return nil
 }
 
+// The saved part body at a zero-based index within the attempt.
 func evsQueuePartName(prefix string, index int) string {
 	return fmt.Sprintf("%spart-%d", prefix, index)
 }
@@ -246,6 +251,7 @@ func evsQueueKeepSeal(store SidecarStore, prefix string, seal *protocol.EvsPushR
 	return wire, nil
 }
 
+// Saves the deterministic request bytes under their digest and returns their replay metadata.
 func evsQueueKeepPushRequest(store SidecarStore, prefix string, request *protocol.EvsPushRequest) (*evsQueueWireFile, error) {
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
 	if err != nil {
@@ -258,10 +264,12 @@ func evsQueueKeepPushRequest(store SidecarStore, prefix string, request *protoco
 	return wire, nil
 }
 
+// Appends the request digest to the caller's storage prefix.
 func (self *evsQueueWireFile) name(prefix string) string {
 	return fmt.Sprintf("%s%x", prefix, self.Sha256)
 }
 
+// Reopens the saved body for each send and supplies its original content length.
 func evsQueueRawFileBody(store SidecarStore, name string, byteCount int64) *evsRawBody {
 	return &evsRawBody{
 		byteCount: byteCount, contentType: evsHttpContentType,
@@ -366,6 +374,7 @@ func (self *evsQueue) replayFileAttempt(
 	return repo.replayFileParts(ctx, store, prefix, statement, requests, seal)
 }
 
+// Reuses the saved seal when available and resends parts if the holder reports them missing.
 func (self *EvsRepo) replayFileParts(
 	ctx context.Context, store SidecarStore, prefix string, statement *EvsStatement, requests *evsQueueFileRequests, seal *evsQueueWireFile,
 ) (*protocol.EvsPushReply, error) {
@@ -406,6 +415,7 @@ func (self *EvsRepo) replayFileParts(
 	}
 }
 
+// Commits the request only if the source yields exactly the declared byte count.
 func evsQueueKeepRequest(store SidecarStore, name string, source io.Reader, byteCount int64) error {
 	writer, err := store.Create(name)
 	if err != nil {
@@ -422,6 +432,7 @@ func evsQueueKeepRequest(store SidecarStore, name string, source io.Reader, byte
 	return writer.Commit()
 }
 
+// Removes the saved requests for every attempt of this queue entry.
 func (self *evsQueue) dropFileRequests(store SidecarStore, queueId Id) error {
 	entries, err := store.List(evsQueueSentName(queueId))
 	if err != nil {

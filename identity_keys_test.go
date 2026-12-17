@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -217,8 +218,8 @@ func TestEverySignedTypeHasAnIdentityPurposeOrIsRefused(t *testing.T) {
 		bridge.SignedType_SIGNED_SOCKET_TICKET:   true,
 		bridge.SignedType_SIGNED_SHARE_CERT:      true,
 		bridge.SignedType_SIGNED_SIDECAR_BINDING: true,
-		// the identity key signs it only through AgentSubkey, never for Sign's callers (identity_agent.go)
-		bridge.SignedType_SIGNED_AGENT_CERT: true,
+		// the identity key signs it only for the dispatcher's Hellos, never for Sign's callers (rpc_session_proof.go)
+		bridge.SignedType_SIGNED_SESSION_PROOF: true,
 	}
 	for number := range bridge.SignedType_name {
 		signedType := bridge.SignedType(number)
@@ -286,4 +287,59 @@ func testIdentitySigningKey(t testing.TB, seed []byte) *bridge.SigningSeamKey {
 		t.Fatal(err)
 	}
 	return key
+}
+
+// The run loop reads the keychain's identity again at every reconcile. An equal identity keeps the installed value, so
+// a read that sampled it (safetyApprovalScope) outlives a reconcile; a change in any one field installs a new value.
+func TestSetIdentityKeepsAnEqualIdentity(t *testing.T) {
+	sidecar, _, _ := newIdentityTestSidecar(t)
+	held := func() *SidecarIdentity {
+		sidecar.stateLock.Lock()
+		defer sidecar.stateLock.Unlock()
+		return sidecar.identity
+	}
+	secrets := sidecar.coreSecrets
+	installed := held()
+	if installed == nil {
+		t.Fatal("no identity was adopted")
+	}
+	for range 2 {
+		record, err := loadSidecarIdentity(secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.keys.erase()
+		sidecar.setIdentity(secrets, record.identity)
+		if held() != installed {
+			t.Fatal("reading the same identity again replaced the installed one")
+		}
+	}
+	identityType := reflect.TypeFor[SidecarIdentity]()
+	for i := range identityType.NumField() {
+		changed := installed.clone()
+		field := reflect.ValueOf(changed).Elem().Field(i)
+		switch field.Kind() {
+		case reflect.Array:
+			field.Index(0).SetUint(field.Index(0).Uint() + 1)
+		case reflect.Int64:
+			field.SetInt(field.Int() + 1)
+		case reflect.Slice:
+			field.SetBytes(append(bytes.Clone(field.Bytes()), 1))
+		default:
+			t.Fatalf("field %s is a %s the test does not change", identityType.Field(i).Name, field.Kind())
+		}
+		if changed.equal(installed) || installed.equal(changed) {
+			t.Fatalf("a changed %s compares equal", identityType.Field(i).Name)
+		}
+		sidecar.setIdentity(secrets, changed)
+		if current := held(); current == installed || current == changed || !current.equal(changed) {
+			t.Fatalf("a changed %s did not install a copy of the new identity", identityType.Field(i).Name)
+		}
+		sidecar.setIdentity(secrets, installed)
+		installed = held()
+	}
+	sidecar.setIdentity(secrets, nil)
+	if held() != nil {
+		t.Fatal("no identity left one installed")
+	}
 }

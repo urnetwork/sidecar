@@ -251,7 +251,7 @@ func newTestDnsToolEnv(t *testing.T) *testDnsToolEnv {
 	if err := env.claude.SessionStart("dns session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	env.runId = env.runOf("claude-code", "dns session")
+	env.runId = env.runOf("claude", "dns session")
 	env.dns.runId = env.runId
 	// the agent the relay's sessions act as, whose registration the network keeps from here on
 	if env.dns.agentId, err = env.dns.ResolveAgentId(testDnsAgentLabel); err != nil {

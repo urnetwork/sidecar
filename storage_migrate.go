@@ -299,6 +299,9 @@ type SidecarMigration struct {
 	Detected bool `json:"detected,omitempty"`
 	// An export's date where the source is one (an import's), which keep both's name gives: "(export 20 Nov)".
 	SourceExportMillis int64 `json:"source_export_millis,omitempty"`
+	// A whole move (storage_migrate_whole.go): the store with its log and config into a destination with no log of
+	// its own, which continues the source's Genesis. Its run fails closed until the log's handover is wired.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
@@ -494,11 +497,15 @@ type StorageMigrationEngineArgs struct {
 
 // The migration engine. See the file header.
 type StorageMigrationEngine struct {
+	// A Sidecar's enrollment for this engine. Nil on a standalone engine.
+	enrollment    *Id
 	args          *StorageMigrationEngineArgs
 	settings      *SidecarStorageMigrateSettings
 	mergeSettings *StorageMergeSettings
 	// Ordinary endpoint clients can share a config follower. A listeners run requires its own two store views.
 	openListenerStores func(context.Context, StorageStoreRef, StorageStoreRef) (*storageMigrationListenerStores, error)
+	// what the parts moving with a repo registered (storage_migrate_hook.go)
+	hooks storageMigrationHooks
 
 	stateLock sync.Mutex
 	loaded    bool
@@ -518,7 +525,7 @@ func NewStorageMigrationEngine(args *StorageMigrationEngineArgs) (*StorageMigrat
 		settings = DefaultSidecarStorageSettings().Migrate
 	}
 	if args.Clock == nil {
-		args.Clock = time.Now
+		args.Clock = RealClock{}.Now
 	}
 	mergeSettings := args.MergeSettings
 	if mergeSettings == nil {
@@ -530,21 +537,29 @@ func NewStorageMigrationEngine(args *StorageMigrationEngineArgs) (*StorageMigrat
 	}, nil
 }
 
-// The engine on this Sidecar, built once: its records under the enrolled network's storage directory, the hosted
-// store through the Sidecar's evs client's own args and an island through its store handle (sidecar_store_handle.go),
-// the destination's room and the proposed repos from what this device last read (storage_migrate_inventory.go), and
-// the bar's fields among the storage status's sources ("migrate"), each step's record raising a storage event.
+// The core replaces this pointer on enrollment, including after a logout and rejoin of the same network.
+// Keep it for comparison only. A prior enrollment's cached records belong to its old keychain.
+func (self *Sidecar) migrationEnrollment() *Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.networkId
+}
+
+// One engine per enrollment, with sealed records under the network's storage directory. The hosted store
+// uses this Sidecar's evs client and the island uses its store handle. Reading the engine is quiet.
+// The component announces the bar after startup and each saved step raises a storage event.
 func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 	key := weak.Make(self)
-	engine, built := func() (*StorageMigrationEngine, bool) {
+	engine, first := func() (*StorageMigrationEngine, bool) {
 		storageMigrationEnginesLock.Lock()
 		defer storageMigrationEnginesLock.Unlock()
-		if engine, ok := storageMigrationEngines[key]; ok {
-			return engine, false
-		}
-		networkId := self.enrolledNetworkId()
-		if networkId == nil {
+		networkId := self.migrationEnrollment()
+		if networkId == nil || self.instance == nil {
 			return nil, false
+		}
+		previous := storageMigrationEngines[key]
+		if previous != nil && previous.enrollment == networkId {
+			return previous, false
 		}
 		store, err := self.instance.Store(networkId).Directory("storage", "storage")
 		if err != nil {
@@ -553,7 +568,7 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 		// the engine reaches this Sidecar through key alone, so the map's entry never keeps it alive and the cleanup
 		// below runs once it is gone
 		held := func() (*Sidecar, error) {
-			if sidecar := key.Value(); sidecar != nil {
+			if sidecar := key.Value(); sidecar != nil && sidecar.migrationEnrollment() == networkId {
 				return sidecar, nil
 			}
 			return nil, ErrStorageStoreUnreachable
@@ -592,7 +607,7 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 			},
 			Settings: self.storageMigrateSettings(),
 			Changed: func() {
-				if sidecar := key.Value(); sidecar != nil {
+				if sidecar, err := held(); err == nil {
 					sidecar.StorageChanged()
 				}
 			},
@@ -607,20 +622,47 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 			}
 			return sidecar.openMigrationListenerStores(ctx, source, destination)
 		}
+		engine.enrollment = networkId
+		if previous == nil {
+			// Registration only appends the source. A concurrent opener must find it installed
+			// as soon as it can see this engine. Later enrollments reuse the same source.
+			self.RegisterStorageStatusSource("migrate", self.fillMigrationStatus)
+			runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
+				storageMigrationEnginesLock.Lock()
+				delete(storageMigrationEngines, key)
+				storageMigrationEnginesLock.Unlock()
+			}, key)
+		}
 		storageMigrationEngines[key] = engine
-		runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
-			storageMigrationEnginesLock.Lock()
-			delete(storageMigrationEngines, key)
-			storageMigrationEnginesLock.Unlock()
-		}, key)
-		return engine, true
+		return engine, previous == nil
 	}()
-	if built {
-		// the source lives as long as this Sidecar, which holds the engine, never the reverse
-		self.RegisterStorageStatusSource("migrate", engine.FillStorageStatus)
-		self.StorageChanged()
+	if first {
+		testHookBarrier("storage_migrate.publish.after", "")
+	}
+	if engine != nil {
+		// Load outside both locks. On error the bar stays empty and the next open or
+		// explicit record request retries the read and can report its error.
+		_ = engine.load()
 	}
 	return engine
+}
+
+// Only restored records need an announcement after the component has set up its other sources.
+func (self *StorageMigrationEngine) hasMigrationRecords() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.byId) != 0
+}
+
+// The current enrollment's in-memory bar. A lock or logout hides the old keychain's records.
+func (self *Sidecar) fillMigrationStatus(state *SidecarStorageState) {
+	storageMigrationEnginesLock.Lock()
+	engine := storageMigrationEngines[weak.Make(self)]
+	storageMigrationEnginesLock.Unlock()
+	if engine == nil || engine.enrollment != self.migrationEnrollment() || self.instance.stateError() != nil {
+		return
+	}
+	engine.fillLoadedMigrationStatus(state)
 }
 
 // Each Sidecar's engine, kept beside it as its store tracker is (sidecar_store_handle.go), so Sidecar's own struct is
@@ -739,14 +781,24 @@ func (self *StorageMigrationEngine) List() ([]*SidecarMigration, error) {
 	if err := self.load(); err != nil {
 		return nil, err
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	migrations := []*SidecarMigration{}
-	for _, migration := range self.byId {
-		migrations = append(migrations, migration.clone())
+	migrations := self.migrationSnapshot()
+	for i, migration := range migrations {
+		migrations[i] = migration.clone()
 	}
-	slices.SortFunc(migrations, func(a *SidecarMigration, b *SidecarMigration) int { return a.MigrationId.Cmp(b.MigrationId) })
 	return migrations, nil
+}
+
+// The engine replaces whole records at save. Take references under the lock, then sort outside it.
+// A caller returning a record outside the engine must clone it first.
+func (self *StorageMigrationEngine) migrationSnapshot() []*SidecarMigration {
+	self.stateLock.Lock()
+	migrations := make([]*SidecarMigration, 0, len(self.byId))
+	for _, migration := range self.byId {
+		migrations = append(migrations, migration)
+	}
+	self.stateLock.Unlock()
+	slices.SortFunc(migrations, func(a *SidecarMigration, b *SidecarMigration) int { return a.MigrationId.Cmp(b.MigrationId) })
+	return migrations
 }
 
 // One migration, ErrStorageMigrationUnknown for none.
@@ -778,6 +830,11 @@ type StorageMigrationProposal struct {
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
 // answers the held migration, unchanged.
 func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *StorageMigrationProposal) (*SidecarMigration, error) {
+	return self.propose(ctx, proposal, false)
+}
+
+// Records a pending migration, a whole move where whole says so (ProposeWhole).
+func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *StorageMigrationProposal, whole bool) (*SidecarMigration, error) {
 	if proposal == nil || proposal.MigrationId == (Id{}) || !proposal.Reason.Valid() || len(proposal.Destinations) == 0 {
 		return nil, fmt.Errorf("%w: a migration needs an id, a reason and a destination", errInvalidSettings)
 	}
@@ -804,10 +861,13 @@ func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *Stora
 			return nil, err
 		}
 	}
+	if whole {
+		repos = storageMigrateWholeOrder(proposal.Reason, repos)
+	}
 	migration := &SidecarMigration{
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
-		SourceExportMillis: proposal.SourceExportMillis,
+		SourceExportMillis: proposal.SourceExportMillis, Whole: whole,
 	}
 	for _, repo := range repos {
 		copied := repo.clone()
@@ -842,6 +902,10 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 	migration, err := self.Get(migrationId)
 	if err != nil {
 		return nil, err
+	}
+	if migration.Whole {
+		// refused before its destination or state is recorded, so the bar keeps it pending
+		return migration, errStorageMigrateWholeIncomplete
 	}
 	if migration.State == SidecarMigrationClashed && migration.Destination != nil {
 		if storageMigrateHolder(*migration.Destination) != destinationId {
@@ -1194,6 +1258,9 @@ type storageMigrationRun struct {
 
 // Opens the clients for the stores named by a saved migration.
 func (self *StorageMigrationEngine) newRun(ctx context.Context, migration *SidecarMigration) (*storageMigrationRun, error) {
+	if migration.Whole {
+		return nil, errStorageMigrateWholeIncomplete
+	}
 	if migration.Destination == nil {
 		return nil, fmt.Errorf("%w: no destination chosen", ErrStorageMigrationState)
 	}
@@ -1554,6 +1621,10 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
 	for !repo.Finished() {
+		if repo.Step == SidecarMigrationStepPlaced {
+			// the copy rounds are next (storage_migrate_hook.go)
+			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
+		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
 		if errors.Is(err, errStorageMigrateReviewWait) {
@@ -1575,6 +1646,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		}
 		if err := self.save(); err != nil {
 			return err
+		}
+		if point := storageMigrationHookPointAfter(next); point != "" {
+			self.engine.runHooks(ctx, self.migration, repo, point)
 		}
 		if barrier := storageMigrateBarrierAfter(next); barrier != "" {
 			if err := self.barrier(ctx, barrier, repo.RepoId); err != nil {

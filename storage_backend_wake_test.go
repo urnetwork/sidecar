@@ -289,7 +289,7 @@ func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
 		{name: "all expired", all: true},
 		{name: "incomplete reset", resetFails: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			api := &storageWakeTestApi{}
 			if test.retry {
 				api.answers = []storageWakeTestAnswer{storageWakeTestRefusal(http.StatusTooManyRequests, 7000)}
@@ -371,7 +371,7 @@ func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
 					t.Fatalf("item %d is for %v, want %v", i, item.SidecarId, eligible[i])
 				}
 			}
-		})
+		}(t)
 	}
 }
 

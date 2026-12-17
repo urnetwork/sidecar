@@ -180,6 +180,8 @@ type evsQueueRecord struct {
 	// a deposit's body, and the request its delivery prepared, which a restart replays until evs answers it
 	Body    *evsQueueContent   `json:"body,omitempty"`
 	Deposit *evsDepositRequest `json:"deposit,omitempty"`
+	// The RECORD writer owns the sealed entries and their slots until it acknowledges this plan.
+	Record *evsQueuedRecordPlan `json:"record,omitempty"`
 	// the use's effect key, "" for none
 	EffectKey string `json:"effect_key,omitempty"`
 	// the provenance its push seals
@@ -208,6 +210,17 @@ type evsQueueRecord struct {
 	// conflict and refused: the code
 	Code    string `json:"code,omitempty"`
 	EndedMs int64  `json:"ended_ms,omitempty"`
+}
+
+// An ordered RECORD batch. The queue id is also on the writer's plan. A definite refusal spends a statement,
+// not the writer's entries or their position. Commit stays here until the writer finishes its local acknowledgement.
+type evsQueuedRecordPlan struct {
+	WriterId Id                  `json:"writer_id"`
+	Deposit  bool                `json:"deposit"`
+	Request  *evsQueueWireFile   `json:"request,omitempty"`
+	Rebuild  *Id                 `json:"rebuild,omitempty"`
+	Recount  bool                `json:"recount,omitempty"`
+	Commit   *RecordStreamCommit `json:"commit,omitempty"`
 }
 
 // One path's write of a file change, and its base.
@@ -340,6 +353,14 @@ type evsQueue struct {
 	key        []byte
 	// Foreground callers own these SENT records until they receive an answer or release them to delivery.
 	foreground map[Id]bool
+	// A live writer is required to open and acknowledge its durable plans.
+	recordWriter atomic.Pointer[recordWriter]
+	// Separate from durable queue state. Serializes registration and
+	// short admission decisions only. No callbacks or storage work.
+	recordLock  sync.Mutex
+	recordOwner *evsRecordQueueOwner
+	// One position per admitted plan, rebuilt from the waiting records at startup.
+	recordSeqs map[Id]uint64
 	// Each source's durable changes, including those a foreground caller owns.
 	pendingBySource map[evsCacheStoreRef]int
 	// the highest seq kept, waiting or ended
@@ -527,6 +548,7 @@ func (self *evsQueue) loadWithLock() error {
 	}
 	waiting := int64(0)
 	pendingBySource := map[evsCacheStoreRef]int{}
+	recordSeqs := map[Id]uint64{}
 	lastSeq := uint64(0)
 	var holderId *Id
 	var holder string
@@ -567,6 +589,12 @@ func (self *evsQueue) loadWithLock() error {
 		}
 		if record.Source != nil {
 			pendingBySource[*record.Source] += 1
+		}
+		if record.Kind == EvsQueueKindRecord {
+			if _, exists := recordSeqs[record.QueueId]; exists || record.Record == nil || record.Source == nil {
+				return ErrEvsQueueInvalid
+			}
+			recordSeqs[record.QueueId] = record.Seq
 		}
 		if !self.foreground[record.QueueId] {
 			waiting += 1
@@ -610,6 +638,7 @@ func (self *evsQueue) loadWithLock() error {
 		// no change was ever queued nor noted
 		self.lastSeq = lastSeq
 		self.pendingBySource = pendingBySource
+		self.recordSeqs = recordSeqs
 		self.waitingCount.Store(waiting)
 		self.loaded = true
 		self.loadedOnce.Store(true)
@@ -658,6 +687,7 @@ func (self *evsQueue) loadWithLock() error {
 	self.holderId, self.holder = holderId, holder
 	self.conflicts, self.refused = conflicts, refused
 	self.pendingBySource = pendingBySource
+	self.recordSeqs = recordSeqs
 	self.waitingCount.Store(waiting)
 	self.loaded = true
 	self.loadedOnce.Store(true)
@@ -764,6 +794,7 @@ func (self *evsQueue) keyed(label string, parts ...[]byte) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
+// The ref a queued change names, main where it names none.
 func evsQueueRefName(refName []byte) []byte {
 	if refName == nil {
 		return EvsMainRefName
@@ -826,6 +857,7 @@ func (self *evsQueue) indexWithLock(store SidecarStore, record *evsQueueRecord) 
 	return self.indexEffectWithLock(store, record)
 }
 
+// Points record's effect key at record, unless a later record holds it; the caller holds the queue's lock.
 func (self *evsQueue) indexEffectWithLock(store SidecarStore, record *evsQueueRecord) error {
 	if record.EffectKey != "" {
 		name := self.effectName(record.EffectKey)
@@ -1046,6 +1078,9 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 	if record.Source != nil {
 		self.pendingBySource[*record.Source] += 1
 	}
+	if record.Kind == EvsQueueKindRecord {
+		self.recordSeqs[record.QueueId] = record.Seq
+	}
 	if online != nil {
 		if self.foreground == nil {
 			self.foreground = map[Id]bool{}
@@ -1103,6 +1138,7 @@ func (self *evsQueue) knownVersion(
 	return known
 }
 
+// Whether the mirror cache holds record's version of path from source, the store a queued change was read against.
 func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record *EvsReadRecord, source evsCacheStoreRef) bool {
 	cache := self.client.mirrorCache()
 	cache.lock.Lock()
@@ -1117,6 +1153,8 @@ func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record
 		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store == source
 }
 
+// The size of a queued content chunk: the setting, at least one byte and within a segment's room after the chunk's
+// prefix.
 func (self *evsQueue) chunkByteCount() int64 {
 	return min(max(self.client.settings.QueueChunkByteCount, 1), EvsSegmentMaxByteCount-evsQueueChunkPrefixByteCount)
 }
@@ -1228,6 +1266,7 @@ func (self *evsQueue) openContent(repoId Id, queueId Id, content *evsQueueConten
 	return &evsQueueContentReader{store: store, queueId: queueId, content: content, whole: sha256.New()}, nil
 }
 
+// Reads the kept chunks in order, failing where one is gone or the whole is not the content kept.
 func (self *evsQueueContentReader) Read(p []byte) (int, error) {
 	for {
 		if self.current == nil {
@@ -1277,6 +1316,7 @@ func (self *evsQueueContentReader) Read(p []byte) (int, error) {
 	}
 }
 
+// Closes the chunk being read, if any.
 func (self *evsQueueContentReader) Close() error {
 	if self.current != nil {
 		err := self.current.Close()
@@ -1370,6 +1410,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		}
 		record.Attempts = nil
 		record.Deposit = nil
+		record.Record = nil
 		record.EndedMs = self.client.clock.Now().UnixMilli()
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
@@ -1379,6 +1420,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 			self.loaded = false
 			return err
 		}
+		delete(self.recordSeqs, record.QueueId)
 		if !foreground {
 			self.waitingCount.Add(-1)
 		}

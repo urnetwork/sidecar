@@ -366,7 +366,8 @@ func TestStorageMigrateClashDetectsEachMeetingInTheWizardsOrder(t *testing.T) {
 	}{
 		{repo: config, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{merge, skip}},
 		{repo: mailcfg, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{merge, skip}},
-		{repo: mailbox, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{skip}},
+		// the mail merge's union (mail_merge.go)
+		{repo: mailbox, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{merge, skip}},
 		{repo: photos, reason: SidecarMigrationClashName, choices: []SidecarMigrationResolution{keepBoth, merge, skip}, keptName: "photos (Pixel)"},
 		{repo: notes, reason: SidecarMigrationClashName, choices: []SidecarMigrationResolution{keepBoth, merge, skip}, keptName: "notes (Pixel)"},
 		{repo: ledger, reason: SidecarMigrationClashName, choices: []SidecarMigrationResolution{keepBoth, skip}, keptName: "ledger (Pixel)"},
@@ -886,7 +887,7 @@ func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 // A mode change on one holder is a refresh. Even a previously saved prefix cannot run a cut on the shared service.
 func TestStorageMigrateClashRejectsSameHolderAcrossModes(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageClashTest(t)
 			repo := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
 			engine := test.engine()
@@ -934,7 +935,7 @@ func TestStorageMigrateClashRejectsSameHolderAcrossModes(t *testing.T) {
 			if len(test.source.callsOf(repo.RepoId)) != 0 || len(test.destination.callsOf(repo.RepoId)) != 0 {
 				t.Fatal("a same-holder migration touched the service")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1235,12 +1236,36 @@ type storageSameIdTest struct {
 	*storageClashTest
 	source      *evsTestWriter
 	destination *evsTestWriter
+	// whether the repo is the listeners repo, whose versionless files only a format 2 network writes (§26.6)
+	listeners bool
 }
 
 // Writes paths on the source, then copies its repo as the destination's.
 func newStorageSameIdTest(t *testing.T, common map[string]string) *storageSameIdTest {
 	t.Helper()
-	source, sourceStore := storageClashTestWriter(t, newEvsTestWorld(t))
+	return newStorageSameIdTestOf(t, common, false)
+}
+
+// A same-id test of a listeners repo: versionless from its creation (§26.6), so the kind, format 2 and a standing row
+// for the world's writer, which a listeners repo's writes and reads need (checkListenersRepoWrite,
+// checkListenersRepoReadVersion), hold before the common paths are written. useListenerRows gives the views.
+func newStorageSameIdListenersTest(t *testing.T, common map[string]string) *storageSameIdTest {
+	t.Helper()
+	return newStorageSameIdTestOf(t, common, true)
+}
+
+// newStorageSameIdTest's construction, of a listeners repo where listeners holds.
+func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bool) *storageSameIdTest {
+	t.Helper()
+	world := newEvsTestWorld(t)
+	if listeners {
+		world.config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
+		storageSameIdAdmitRow(world, world.signer.sidecarId)
+	}
+	source, sourceStore := storageClashTestWriter(t, world)
+	if listeners {
+		storageSameIdAdmitFormat2(source)
+	}
 	for _, path := range slices.Sorted(maps.Keys(common)) {
 		if _, err := source.write(t, path, []byte(common[path])); err != nil {
 			t.Fatal(err)
@@ -1248,7 +1273,10 @@ func newStorageSameIdTest(t *testing.T, common map[string]string) *storageSameId
 	}
 	destination, destinationStore := storageClashTestWriter(t, storageClashTestCopyWorld(source.world))
 	destination.server.know(slices.Collect(maps.Keys(common))...)
-	test := &storageSameIdTest{storageClashTest: newStorageClashTest(t), source: source, destination: destination}
+	test := &storageSameIdTest{storageClashTest: newStorageClashTest(t), source: source, destination: destination, listeners: listeners}
+	if listeners {
+		storageSameIdAdmitFormat2(destination)
+	}
 	test.storageClashTest.source, test.storageClashTest.destination = sourceStore, destinationStore
 	test.sourceClient, test.destinationClient = source.test.client, destination.test.client
 	repoId := source.world.repoId
@@ -1260,6 +1288,9 @@ func newStorageSameIdTest(t *testing.T, common map[string]string) *storageSameId
 // Writes content to path on writer's store, nil removing it, both stand-ins knowing its name.
 func (self *storageSameIdTest) write(writer *evsTestWriter, path string, content []byte) {
 	self.t.Helper()
+	if self.listeners {
+		storageSameIdAdmitFormat2(writer)
+	}
 	self.source.server.know(path)
 	self.destination.server.know(path)
 	if _, err := writer.write(self.t, path, content); err != nil {
@@ -1318,13 +1349,37 @@ func TestStorageMigrateClashSameIdExtendsMovesOnlyLaterVersions(t *testing.T) {
 	}
 }
 
-// Branches the initially common config into two independently readable listener views.
+// Admits writer, its stand-in and its world's readers to format 2, as the listeners repo's versionless files need
+// (§26.6).
+func storageSameIdAdmitFormat2(writer *evsTestWriter) {
+	writer.server.format2 = true
+	writer.test.client.SetFormat2Source(func() bool { return true })
+	writer.test.client.EnableFormat2Reader()
+	writer.world.format2Reader = true
+}
+
+// Gives sidecarId a standing admission row in world's config, as a listeners repo's writer needs one
+// (listenersRepoWriter).
+func storageSameIdAdmitRow(world *evsTestWorld, sidecarId Id) {
+	config := world.config
+	config.stateLock.Lock()
+	defer config.stateLock.Unlock()
+	if config.rows == nil {
+		config.rows = map[Id]*bridge.SidecarRow{}
+	}
+	config.rows[sidecarId] = &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), AdmittedAt: 1}
+}
+
+// Branches the initially common config into two independently readable listener views, both admitted to format 2.
 func (self *storageSameIdTest) useListenerRows() {
+	self.listeners = true
+	storageSameIdAdmitFormat2(self.source)
+	storageSameIdAdmitFormat2(self.destination)
 	config := self.source.world.config
 	config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 	self.destination.world.config = &evsTestConfig{
 		identityKeys: maps.Clone(config.identityKeys), writers: slices.Clone(config.writers), readers: slices.Clone(config.readers),
-		repo: proto.Clone(config.repo).(*protocol.AclRepo),
+		repo: proto.Clone(config.repo).(*protocol.AclRepo), rows: maps.Clone(config.rows),
 	}
 	storageClashTestListenerAcl(self.sourceClient, self.source.world.repoId, true)
 	storageClashTestListenerAcl(self.destinationClient, self.destination.world.repoId, false)
@@ -1463,7 +1518,7 @@ func TestStorageMigrateClashSameIdExtendsListeners(t *testing.T) {
 func TestStorageMigrateClashUntypedMergedPrefixRequiresClassification(t *testing.T) {
 	const general = protocol.RepoKind_REPO_KIND_GENERAL
 	for _, evidence := range []string{"missing rows", "stale ordinary rows", "no provider", "unknown kind", "other repo", "listeners", "general"} {
-		t.Run(evidence, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageClashTest(t)
 			source := test.sourceRepo("legacy", general, "legacy", 10)
 			target := test.heldRepo("legacy", general, "legacy")
@@ -1520,7 +1575,7 @@ func TestStorageMigrateClashUntypedMergedPrefixRequiresClassification(t *testing
 				migration.Repos[0].Step != SidecarMigrationStepMerged || len(moves) != 0 || len(test.destination.callsOf(source.RepoId)) != 0 {
 				t.Fatalf("unproven legacy prefix: %+v, %v, %v", migration, err, moves)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1566,7 +1621,7 @@ func TestStorageMigrateClashListenersMissingFromDestination(t *testing.T) {
 // Even a prefix that looks identical in both listings needs authenticated preservation evidence.
 func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
 	for _, relation := range []StorageMigrateSameId{StorageMigrateSameIdExtends, StorageMigrateSameIdPrefix} {
-		t.Run(string(relation), func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageSameIdTest(t, map[string]string{"s/" + evsTestId("other").String(): "common"})
 			test.useListenerRows()
 			if relation == StorageMigrateSameIdExtends {
@@ -1588,7 +1643,7 @@ func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed without data evidence")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1596,7 +1651,7 @@ func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
 // must all leave a stopped source intact. None may rerun the handler to manufacture a receipt.
 func TestStorageMigrateClashListenersMergedRequiresPreservation(t *testing.T) {
 	for _, missing := range []string{"legacy marker", "provider", "destination file"} {
-		t.Run(missing, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			if missing == "destination file" {
 				test.write(test.source, ListenersFilePath(test.source.world.signer.sidecarId), []byte("this device's file"))
@@ -1633,14 +1688,14 @@ func TestStorageMigrateClashListenersMergedRequiresPreservation(t *testing.T) {
 			if moves := test.storageClashTest.source.callsOf(test.repos[0].RepoId); !slices.Equal(moves, []string{"move EVS_REPO_MOVING"}) {
 				t.Fatalf("source without evidence: %v", moves)
 			}
-		})
+		}(t)
 	}
 }
 
 // Effective listener authority can change between detecting an extension and cutting its source.
 func TestStorageMigrateClashListenersRequireAuthorityBeforeCut(t *testing.T) {
 	for _, change := range []string{"source consent lost", "source missing admission signer", "destination read only", "destination suspended"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
 				t.Fatal("the handler ran after authority changed")
@@ -1678,14 +1733,14 @@ func TestStorageMigrateClashListenersRequireAuthorityBeforeCut(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed without authority")
 			}
-		})
+		}(t)
 	}
 }
 
 // An endpoint swap, a source-only follower and missing trusted store anchors are insufficient for a listener run.
 func TestStorageMigrateClashListenersRequireIndependentCatalogs(t *testing.T) {
 	for _, missing := range []string{"provider", "independent follower", "trusted Genesis"} {
-		t.Run(missing, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
 				t.Fatal("an unverified listener handler ran")
@@ -1708,7 +1763,7 @@ func TestStorageMigrateClashListenersRequireIndependentCatalogs(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed before the selected policies verified")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1731,7 +1786,7 @@ func TestStorageMigrateClashListenersExtensionWithoutHandler(t *testing.T) {
 // A saved listener extension cannot cut the source if either store's verified row no longer matches.
 func TestStorageMigrateClashListenersExtensionRechecksBothStores(t *testing.T) {
 	for _, side := range []string{"source", "destination"} {
-		t.Run(side, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
 				t.Fatal("a handler ran with mismatched stores")
@@ -1756,7 +1811,7 @@ func TestStorageMigrateClashListenersExtensionRechecksBothStores(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed after its listener row changed")
 			}
-		})
+		}(t)
 	}
 }
 

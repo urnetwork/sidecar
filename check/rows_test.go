@@ -141,8 +141,11 @@ var failsOnRows = []failsOnRow{
 	},
 	{
 		row: "layering", item: "a client or cli leg linking a <svc>service, or any shipped leg linking sidecartest",
-		rule:         (*repository).legEngineFindings,
-		plantedTests: []string{"TestLayeringFailsOnAnEngineThroughSidecartest", "TestLayeringFailsOnAnEngineLinkingSidecartest"},
+		rule: (*repository).legEngineFindings,
+		plantedTests: []string{
+			"TestLayeringFailsOnAnEngineThroughSidecartest", "TestLayeringFailsOnAnEngineLinkingSidecartest",
+			"TestLayeringFailsOnACliLegLinkingAStorageEngineThroughAnotherPackage",
+		},
 	},
 	{
 		row: "layering", item: "device beyond connect and protocol/bridge (§4.4, D-SDK-20)",
@@ -825,7 +828,7 @@ func TestEachSwitchGovernsItsRow(t *testing.T) {
 		{
 			item: "from M10, a leg selecting a golang.org/x/text other than normalizer 1's",
 			plant: func(fixture *fixture) {
-				fixture.writeSibling("sdk/js/go.mod", "module @sdk@/js\n\ngo 1.27.4\n\nrequire golang.org/x/text v0.41.0\n")
+				fixture.writeSibling("sdk/js/go.mod", "module @sdk@/js\n\ngo 1.27.5\n\nrequire golang.org/x/text v0.41.0\n")
 			},
 			legs: []string{"root linux/amd64"},
 		},

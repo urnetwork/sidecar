@@ -305,10 +305,12 @@ func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defau
 		return nil, err
 	}
 	currentFeatures := AuthFeature(current.GetAuthFeatures())
-	if currentFeatures&configImplicitTagSettingsFeature != 0 {
+	if currentFeatures&AuthFeatureImplicitTagOwners != 0 || len(current.GetImplicitTagInventorySha256()) != 0 {
 		return nil, fmt.Errorf("%w: implicit tag ownership requires separate confirmation after the first base", ErrConfigRule)
 	}
-	defaults &^= configImplicitTagSettingsFeature
+	// implicit_tag_owners is never a first head's default: only an Owner's or Admin's reviewed activation turns it on
+	// (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801)
+	defaults &^= AuthFeatureImplicitTagOwners
 	if currentFeatures&defaults == defaults {
 		return head, nil
 	}

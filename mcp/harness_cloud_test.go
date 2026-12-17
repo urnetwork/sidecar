@@ -348,7 +348,7 @@ const testCloudKeyFile = "/run/ur/authkey"
 // committed file holds a key; the seal holds the path, so the daemon's check reads the install unchanged, a
 // session-start step with its connect cut reads changed, and running the install again restores it.
 func TestProjectCloudProfileCommitsConnectStep(t *testing.T) {
-	for _, harness := range []string{"claude-code", "codex"} {
+	for _, harness := range []string{"claude", "codex"} {
 		home := testHarnessHome(t, harness)
 		project := t.TempDir()
 		state := t.TempDir()
@@ -459,7 +459,7 @@ func TestProjectCloudProfileRefusals(t *testing.T) {
 		_, err := PlanHarnessInstall(args)
 		return err
 	}
-	if err := plan("claude-code", func(args *HarnessInstallArgs) {}); err != nil {
+	if err := plan("claude", func(args *HarnessInstallArgs) {}); err != nil {
 		t.Fatalf("the twin: %v", err)
 	}
 	refusals := map[string]func(args *HarnessInstallArgs){
@@ -470,14 +470,14 @@ func TestProjectCloudProfileRefusals(t *testing.T) {
 		"a key as the path":   func(args *HarnessInstallArgs) { args.CloudKeyFile = "/" + testCloudKey },
 	}
 	for name, update := range refusals {
-		if err := plan("claude-code", update); !errors.Is(err, ErrHarnessCloudProfile) {
+		if err := plan("claude", update); !errors.Is(err, ErrHarnessCloudProfile) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := plan("cursor", func(args *HarnessInstallArgs) {}); !errors.Is(err, ErrHarnessCloudProfile) {
+	if err := plan("grok", func(args *HarnessInstallArgs) {}); !errors.Is(err, ErrHarnessCloudProfile) {
 		t.Errorf("a harness with no session start: %v", err)
 	}
-	if err := plan("cursor", func(args *HarnessInstallArgs) { args.CloudKeyFile = "" }); err != nil {
+	if err := plan("grok", func(args *HarnessInstallArgs) { args.CloudKeyFile = "" }); err != nil {
 		t.Errorf("cursor's twin, with no key file: %v", err)
 	}
 }

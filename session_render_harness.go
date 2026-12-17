@@ -156,7 +156,7 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 			return nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
 		}
 	}
-	system, tools, err := sessionHarnessSystem(context.System)
+	system, tools, skillSectionByteCounts, err := sessionHarnessSystem(context.System)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +164,7 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: system}}})
 	}
 	request.Tools = tools
+	request.harnessSkillSectionByteCounts = skillSectionByteCounts
 	untrustedResults := make(map[Id]bool, len(params.UntrustedToolResults))
 	for _, id := range params.UntrustedToolResults {
 		untrustedResults[id] = true
@@ -180,24 +181,24 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 	return request, nil
 }
 
-// The system text and the tools of the system messages in force: the first whole, each later one a patch.
-func sessionHarnessSystem(items []*SessionRenderItem) (string, []*InferTool, error) {
+// The system text, tools and skill section sizes of the system messages in force: the first whole, each later one a patch.
+func sessionHarnessSystem(items []*SessionRenderItem) (string, []*InferTool, []int, error) {
 	sectionTexts := map[string]string{}
 	toolNames := []string{}
 	toolsByName := map[string]*InferTool{}
 	for _, item := range items {
 		entry, err := sessionHarnessEntryOf(item.Item)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 		message := entry.Message()
 		if message == nil || message.Role() != HarnessPiRoleSystem {
-			return "", nil, fmt.Errorf("%w: a system node that is no system message", ErrSessionRenderRefused)
+			return "", nil, nil, fmt.Errorf("%w: a system node that is no system message", ErrSessionRenderRefused)
 		}
 		if raw := message.Field("sections"); raw != nil {
 			sections := map[string]string{}
 			if err := json.Unmarshal(raw, &sections); err != nil {
-				return "", nil, fmt.Errorf("%w: a system message's sections: %v", ErrSessionRenderRefused, err)
+				return "", nil, nil, fmt.Errorf("%w: a system message's sections: %v", ErrSessionRenderRefused, err)
 			}
 			for name, text := range sections {
 				sectionTexts[name] = text
@@ -206,12 +207,12 @@ func sessionHarnessSystem(items []*SessionRenderItem) (string, []*InferTool, err
 		if raw := message.Field("toolsAdded"); raw != nil {
 			added := []*HarnessPiTool{}
 			if err := json.Unmarshal(raw, &added); err != nil {
-				return "", nil, fmt.Errorf("%w: a system message's tools: %v", ErrSessionRenderRefused, err)
+				return "", nil, nil, fmt.Errorf("%w: a system message's tools: %v", ErrSessionRenderRefused, err)
 			}
 			for _, tool := range added {
 				schema, err := sessionHarnessJson(tool.Parameters)
 				if err != nil {
-					return "", nil, err
+					return "", nil, nil, err
 				}
 				if _, held := toolsByName[tool.Name]; !held {
 					toolNames = append(toolNames, tool.Name)
@@ -234,16 +235,26 @@ func sessionHarnessSystem(items []*SessionRenderItem) (string, []*InferTool, err
 		names = append(names, sessionHarnessSectionLast)
 	}
 	texts := []string{}
+	skillSectionByteCounts := make([]int, 0, len(names))
 	for _, name := range names {
-		if text := sectionTexts[name]; text != "" {
+		text := sectionTexts[name]
+		if text != "" {
 			texts = append(texts, text)
+		}
+		if name == sessionHarnessSectionFirst {
+			_, text = InferCacheSaltCut(text)
+		}
+		// the tool budget holds the tools and the skills (§7.4): the person's standing instructions (§33.7) are
+		// theirs, as the spec's are, and a start's budget check counts neither
+		if name != sessionHarnessSectionLast && name != harnessPersonInstructionsSection {
+			skillSectionByteCounts = append(skillSectionByteCounts, len(text))
 		}
 	}
 	var tools []*InferTool
 	for _, name := range toolNames {
 		tools = append(tools, toolsByName[name])
 	}
-	return strings.Join(texts, "\n\n"), tools, nil
+	return strings.Join(texts, "\n\n"), tools, skillSectionByteCounts, nil
 }
 
 // JSON in RFC 8785 form, nil for none; a value that is no JSON kept as written, as a string, as Pi keeps a model's.
@@ -376,6 +387,15 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 			item = &marked
 		}
 		parts := sessionHarnessParts(message.Blocks(), item, true)
+		// a result past the model's cap: its view, then the Harness's notice (harness_tool_result.go)
+		if cut := harnessResultCapRead(message); cut != nil {
+			if shown, notice, ok := cut.view(message.Text(), entry.Id()); ok {
+				parts = sessionHarnessParts([]*HarnessPiBlock{NewHarnessPiTextBlock(shown)}, item, true)
+				if !untrustedWriter {
+					parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + notice})
+				}
+			}
+		}
 		if !untrustedWriter {
 			if meter := message.TurnMeter(); meter != nil {
 				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})
@@ -399,14 +419,18 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	return nil, nil
 }
 
+// Reads older Harness journals using their original context selection rules.
 type sessionHarness1Renderer struct{}
 
+// Returns the identifier stored in legacy Harness journal entries.
 func (sessionHarness1Renderer) Id() string { return SessionRendererHarness1 }
 
+// Selects the legacy Harness input without recognizing the newer packed-work envelope.
 func (sessionHarness1Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
 	return sessionHarnessContext(path, systemNodeId, false)
 }
 
+// Selects system entries and context after the last compaction while preserving the original journal nodes.
 func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id, packedWork bool) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {

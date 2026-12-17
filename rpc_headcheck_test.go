@@ -585,7 +585,7 @@ func TestHeadCheckProofOfOneMiB(t *testing.T) {
 		{name: "desktop"},
 		{name: "mobile", adjust: ApplyMobileSidecarProtocolSettings},
 	} {
-		t.Run(leg.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newTestHeadCheckWorldOf(t, tip)
 			a := world.add(testMainChain, tip-entryCount, leg.adjust)
 			b := world.add(testMainChain, tip, leg.adjust)
@@ -634,7 +634,7 @@ func TestHeadCheckProofOfOneMiB(t *testing.T) {
 			if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_NOT_FOUND {
 				t.Fatalf("past the transport's 1 MiB: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -657,11 +657,11 @@ func TestHeadCheckProofDecodeBounds(t *testing.T) {
 		{name: "over the byte limit", body: encode(entry, entry)},
 		{name: "truncated entry", body: body[:len(body)-1]},
 	} {
-		t.Run(input.name, func(t *testing.T) {
+		func(t *testing.T) {
 			if _, ok := readHeadCheckProof(input.body, len(entry)); ok {
 				t.Fatal("decoded an invalid proof")
 			}
-		})
+		}(t)
 	}
 }
 

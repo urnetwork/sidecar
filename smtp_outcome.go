@@ -126,6 +126,21 @@ func (self *smtpOutcomeBoard) write(ctx context.Context) error {
 	return self.writeOutcomes(ctx, false)
 }
 
+// A send's first write on a mailbox another device's store holds (D-SMTP-24; smtp_outbox.go's holder row): the board's
+// queued outcomes written at the holder over a record claim's take accepts, never through the write queue, so the send
+// starts only once its queued record has committed there. ErrSmtpMailboxHolderAway or ErrSmtpMailboxNotTaken, nothing
+// written, where it has not.
+func (self *smtpOutcomeBoard) claim(ctx context.Context, claim *smtpOutboxClaim) error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	outcomes := func() []*SmtpDomainOutcome {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.snapshotWithLock()
+	}()
+	return claim.mailbox.WriteOutcomesAtHolder(ctx, self.effectKey, outcomes, claim.take)
+}
+
 // A completed domain has a delivery or retry decision to keep even when its caller stops. If
 // cancellation interrupts the mailbox write, retry the same idempotent update within the outcome budget.
 func (self *smtpOutcomeBoard) writeResult(ctx context.Context) error {

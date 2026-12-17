@@ -309,17 +309,20 @@ func computeLotQuery(ctx context.Context, querier operator.DbQuerier, sql string
 }
 
 // A network's lots a charge may draw at now, locked, in §9.4's order: unexpired promotions by nearest expiry, then
-// subscription grants, then purchases, oldest first, then adjustment lots, oldest first; reversed lots and those with
-// nothing left are passed over.
+// subscription grants, a tier's month's grant among them, then purchases, oldest first, then adjustment lots, oldest
+// first, then pay-as-you-go blocks, oldest first, last since a block is credit before its invoice is paid (§48.9, and
+// §48.11's "the month's grant first, then purchased credits, then a pay-as-you-go block"); reversed lots and those
+// with nothing left are passed over.
 func ComputeLotsForDrawInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) ([]*ComputeLot, error) {
 	return computeLotQuery(ctx, tx, `
 		SELECT `+computeLotColumns+` FROM compute_lot
 		WHERE network_id = $1 AND remaining_nano_usd > 0 AND reversed_time IS NULL
 			AND (kind <> $2 OR expire_time > $3)
-		ORDER BY CASE kind WHEN $2 THEN 0 WHEN $4 THEN 1 WHEN $5 THEN 2 ELSE 3 END,
+		ORDER BY CASE kind WHEN $2 THEN 0 WHEN $4 THEN 1 WHEN $5 THEN 2 WHEN $6 THEN 4 ELSE 3 END,
 			CASE WHEN kind = $2 THEN expire_time END, create_time, lot_id
 		FOR UPDATE
-	`, networkId, int16(ComputeLotKindPromotion), now.UTC(), int16(ComputeLotKindSubscription), int16(ComputeLotKindPurchase))
+	`, networkId, int16(ComputeLotKindPromotion), now.UTC(), int16(ComputeLotKindSubscription), int16(ComputeLotKindPurchase),
+		int16(ComputeLotKindPaygoBlock))
 }
 
 // The lots of lotIds, locked, whatever their state: the lots a refund returns to.
@@ -506,6 +509,14 @@ func ComputeAccountGet(env operator.Env, ctx context.Context, networkId operator
 // promo, the unexpired promotional credit left at now. A network with no account reads version 0, nothing settled,
 // active: every hold of it is refused balance.
 func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
+	account, err := computeAccountProjectionReadInTx(ctx, tx, networkId, now)
+	if err == nil && account == nil {
+		account = &ComputeProjectionAccount{State: ComputeAccountStateActive}
+	}
+	return account, err
+}
+
+func computeAccountProjectionReadInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT a.version, a.settled_nano_usd, a.negative_floor_nano_usd, a.state,
 			(SELECT coalesce(sum(remaining_nano_usd), 0)::bigint FROM compute_lot
@@ -516,14 +527,15 @@ func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx oper
 		return nil, err
 	}
 	defer rows.Close()
-	account := &ComputeProjectionAccount{State: ComputeAccountStateActive}
-	if rows.Next() {
-		var state int16
-		if err := rows.Scan(&account.Version, &account.SettledNanoUsd, &account.FloorNanoUsd, &state, &account.PromoNanoUsd); err != nil {
-			return nil, err
-		}
-		account.State = ComputeAccountState(state)
+	if !rows.Next() {
+		return nil, rows.Err()
 	}
+	account := &ComputeProjectionAccount{}
+	var state int16
+	if err := rows.Scan(&account.Version, &account.SettledNanoUsd, &account.FloorNanoUsd, &state, &account.PromoNanoUsd); err != nil {
+		return nil, err
+	}
+	account.State = ComputeAccountState(state)
 	return account, rows.Err()
 }
 
@@ -577,8 +589,9 @@ func (self *ComputeRollupAdd) totalKey() string {
 		fmt.Sprintf("%05d", self.Provider), text(self.EnclaveId)}, "|")
 }
 
-// The rollup a booked charge adds (§9.13): typed units, its amount, and a count of one; a refund adds its negative
-// amount and its size to refunded, and changes neither the count nor the units.
+// The rollup a booked charge adds (§9.13): typed units, its cache writes' lifetimes summed (ComputeUnits.Rolled), its
+// amount, and a count of one; a refund adds its negative amount and its size to refunded, and changes neither the
+// count nor the units.
 func ComputeRollupAddOf(charge *ComputeCharge) *ComputeRollupAdd {
 	add := &ComputeRollupAdd{
 		NetworkId: charge.NetworkId,
@@ -596,7 +609,7 @@ func ComputeRollupAddOf(charge *ComputeCharge) *ComputeRollupAdd {
 		add.RefundedNanoUsd = -charge.AmountNanoUsd
 		return add
 	}
-	add.Units = charge.Units
+	add.Units = charge.Units.Rolled()
 	add.AmountNanoUsd = charge.AmountNanoUsd
 	add.Count = 1
 	return add
@@ -641,6 +654,7 @@ func ComputeRollupsUpsertInTx(env operator.Env, ctx context.Context, tx operator
 		agentIds, memberIds, enclaveIds, catalogIds := []*string{}, []*string{}, []*string{}, []*string{}
 		kinds, providers := []int16{}, []int16{}
 		inputs, outputs, cacheds, seconds, egresses, searches := []int64{}, []int64{}, []int64{}, []int64{}, []int64{}, []int64{}
+		cacheWrites := []int64{}
 		amounts, refundeds, counts := []int64{}, []int64{}, []int64{}
 		for _, row := range rows {
 			networkIds = append(networkIds, row.NetworkId.String())
@@ -658,23 +672,26 @@ func ComputeRollupsUpsertInTx(env operator.Env, ctx context.Context, tx operator
 			seconds = append(seconds, row.Units.Seconds)
 			egresses = append(egresses, row.Units.EgressBytes)
 			searches = append(searches, row.Units.Searches)
+			cacheWrites = append(cacheWrites, row.Units.CacheWriteTokens)
 			amounts = append(amounts, row.AmountNanoUsd)
 			refundeds = append(refundeds, row.RefundedNanoUsd)
 			counts = append(counts, row.Count)
 		}
 		return []any{networkIds, dayTexts, kinds, sidecarIds, agentIds, catalogIds, memberIds, providers, enclaveIds,
-			inputs, outputs, cacheds, seconds, egresses, searches, amounts, refundeds, counts}
+			inputs, outputs, cacheds, seconds, egresses, searches, amounts, refundeds, counts, cacheWrites}
 	}
 	_, err := tx.Exec(ctx, `
 		INSERT INTO compute_charge_day (network_id, day, kind, sidecar_id, agent_id, catalog_id, member_id, provider, enclave_id,
-			input_tokens, output_tokens, cached_tokens, seconds, egress_bytes, searches, amount_nano_usd, refunded_nano_usd, count)
+			input_tokens, output_tokens, cached_tokens, seconds, egress_bytes, searches, amount_nano_usd, refunded_nano_usd, count,
+			cache_write_tokens)
 		SELECT * FROM unnest($1::uuid[], $2::date[], $3::smallint[], $4::uuid[], $5::uuid[], $6::text[], $7::uuid[],
 			$8::smallint[], $9::uuid[], $10::bigint[], $11::bigint[], $12::bigint[], $13::bigint[], $14::bigint[],
-			$15::bigint[], $16::bigint[], $17::bigint[], $18::bigint[])
+			$15::bigint[], $16::bigint[], $17::bigint[], $18::bigint[], $19::bigint[])
 		ON CONFLICT (network_id, day, kind, sidecar_id, agent_id, catalog_id, member_id, provider, enclave_id) DO UPDATE SET
 			input_tokens = compute_charge_day.input_tokens + EXCLUDED.input_tokens,
 			output_tokens = compute_charge_day.output_tokens + EXCLUDED.output_tokens,
 			cached_tokens = compute_charge_day.cached_tokens + EXCLUDED.cached_tokens,
+			cache_write_tokens = compute_charge_day.cache_write_tokens + EXCLUDED.cache_write_tokens,
 			seconds = compute_charge_day.seconds + EXCLUDED.seconds,
 			egress_bytes = compute_charge_day.egress_bytes + EXCLUDED.egress_bytes,
 			searches = compute_charge_day.searches + EXCLUDED.searches,
@@ -689,14 +706,16 @@ func ComputeRollupsUpsertInTx(env operator.Env, ctx context.Context, tx operator
 	// a total has no day, sidecar or agent (Q-BAL-10)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO compute_charge_total (network_id, kind, member_id, catalog_id, provider, enclave_id,
-			input_tokens, output_tokens, cached_tokens, seconds, egress_bytes, searches, amount_nano_usd, refunded_nano_usd, count)
+			input_tokens, output_tokens, cached_tokens, seconds, egress_bytes, searches, amount_nano_usd, refunded_nano_usd, count,
+			cache_write_tokens)
 		SELECT * FROM unnest($1::uuid[], $2::smallint[], $3::uuid[], $4::text[], $5::smallint[], $6::uuid[],
 			$7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::bigint[], $13::bigint[],
-			$14::bigint[], $15::bigint[])
+			$14::bigint[], $15::bigint[], $16::bigint[])
 		ON CONFLICT (network_id, kind, member_id, catalog_id, provider, enclave_id) DO UPDATE SET
 			input_tokens = compute_charge_total.input_tokens + EXCLUDED.input_tokens,
 			output_tokens = compute_charge_total.output_tokens + EXCLUDED.output_tokens,
 			cached_tokens = compute_charge_total.cached_tokens + EXCLUDED.cached_tokens,
+			cache_write_tokens = compute_charge_total.cache_write_tokens + EXCLUDED.cache_write_tokens,
 			seconds = compute_charge_total.seconds + EXCLUDED.seconds,
 			egress_bytes = compute_charge_total.egress_bytes + EXCLUDED.egress_bytes,
 			searches = compute_charge_total.searches + EXCLUDED.searches,
@@ -705,7 +724,7 @@ func ComputeRollupsUpsertInTx(env operator.Env, ctx context.Context, tx operator
 			count = compute_charge_total.count + EXCLUDED.count
 	`, totalColumns[0], totalColumns[2], totalColumns[6], totalColumns[5], totalColumns[7], totalColumns[8],
 		totalColumns[9], totalColumns[10], totalColumns[11], totalColumns[12], totalColumns[13], totalColumns[14],
-		totalColumns[15], totalColumns[16], totalColumns[17])
+		totalColumns[15], totalColumns[16], totalColumns[17], totalColumns[18])
 	return err
 }
 
@@ -776,9 +795,10 @@ func ComputeOpListUndropped(env operator.Env, ctx context.Context, shard int16, 
 	return ops, err
 }
 
-// Up to limit void rows recoverable now, oldest first. Search holds can be cleared immediately. Other void rows
-// wait for the memo window before recovery clears their holds and removes the operation rows.
-func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, limit int) ([]*ComputeOp, error) {
+// Up to limit void rows recoverable now, oldest first. Search holds can be cleared immediately, and the search purge
+// deletes their rows. Other void rows wait for the memo window before recovery clears their holds and removes the
+// operation rows. Reconciled void intervals keep their keys until the charge retention cutoff.
+func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, intervalBefore time.Time, limit int) ([]*ComputeOp, error) {
 	db, err := env.Db()
 	if err != nil {
 		return nil, err
@@ -788,10 +808,12 @@ func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, 
 		var err error
 		ops, err = computeOpQuery(ctx, conn, `
 			SELECT `+computeOpColumns+` FROM compute_op
-			WHERE state = $1 AND projection_dropped IS NOT TRUE AND (kind = $2 OR start_time < $3)
+			WHERE state = $1 AND projection_dropped IS NOT TRUE
+				AND (kind = $2 OR (start_time < $3 AND (kind <> $4 OR hold_nano_usd > 0 OR start_time < $5)))
 			ORDER BY start_time, op_key
-			LIMIT $4
-		`, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch), before.UTC(), limit)
+			LIMIT $6
+		`, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch), before.UTC(),
+			int16(ComputeChargeKindEnclaveRun), intervalBefore.UTC(), limit)
 		return err
 	})
 	return ops, err
@@ -827,19 +849,33 @@ func ComputeOpMarkSearchVoidDroppedInTx(env operator.Env, ctx context.Context, t
 	return nil
 }
 
-// Deletes opKeys' void rows.
-func ComputeOpDeleteVoid(env operator.Env, ctx context.Context, opKeys []operator.Id) error {
+// Finishes void recovery once the Redis reservation is gone. A retained interval has zero reservation and
+// remains an exact cancellation claim until its slot is too old for admission.
+func ComputeOpFinishVoidRecovery(env operator.Env, ctx context.Context, opKeys []operator.Id, intervalBefore time.Time) (int, error) {
 	if len(opKeys) == 0 {
-		return nil
+		return 0, nil
 	}
 	db, err := env.Db()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return db.Db(ctx, func(conn operator.DbConn) error {
-		_, err := conn.Exec(ctx, `DELETE FROM compute_op WHERE op_key = ANY($1::uuid[]) AND state = $2`, computeIdTexts(opKeys), int16(ComputeOpStateVoid))
+	var deleted int64
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		result, err := conn.Exec(ctx, `
+			WITH retained AS (
+				UPDATE compute_op SET hold_nano_usd = 0, reserve_nano_usd = 0
+				WHERE op_key = ANY($1::uuid[]) AND state = $2 AND kind = $3 AND start_time >= $4 AND hold_nano_usd > 0
+			)
+			DELETE FROM compute_op
+			WHERE op_key = ANY($1::uuid[]) AND state = $2 AND (kind <> $3 OR start_time < $4)
+		`, computeIdTexts(opKeys), int16(ComputeOpStateVoid), int16(ComputeChargeKindEnclaveRun), intervalBefore.UTC())
+		deleted = result.RowsAffected
 		return err
 	}, operator.DbReadWrite)
+	if err != nil {
+		return 0, err
+	}
+	return int(deleted), nil
 }
 
 // A network's open and settled rows, in one statement, so one snapshot holds both: a row moving between them is in

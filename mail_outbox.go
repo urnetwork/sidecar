@@ -20,9 +20,16 @@
 //	          (MailOutboxMessageId); an or/ record with no o/, an entry sent and removed past its approval's window,
 //	          carries the same ref in send_id. An older record or raw submission can name no send. Two absent
 //	          records give not_done. A read that fails is uncertain
+//	grace     while a downgrade's grace holds the hosted mailbox read-only (MailOutboxArgs.Waits, mail_grace.go), Queue
+//	          writes nothing and answers ErrMailOutboxWaits, a forward's and a reply's queue among them (D-SMTP-24)
 //	removal   o/ goes once sent and past its approval's retry window, which SmtpOutboxRunner decides through
 //	          SmtpMailbox.RemoveOutbox; or/ is kept 30 days (mailSmtpMailbox.RemoveExpiredOutcomes, which the
 //	          mail component's pass runs once an OutcomeSweepInterval)
+//	away      on Community, where another device holds the store (D-SMTP-24; owner decision 816), the outbox's store
+//	          (mail_store.go) queues the entry while the holder is away, and its read-back answers the queued copy from
+//	          the cache. A send's receipt that the holder's absence leaves unread reads as none, since only this
+//	          device's own earlier try, which its queue shows, holds the use's key, and an entry another device created
+//	          meanwhile meets the create-only write's conflict at delivery; Lookup answers uncertain instead
 //
 // SmtpMailbox is the sender's only way into these paths: nothing outside MAIL builds one. Nothing here logs an
 // address, a domain or a byte of a message (I-13). Safe for concurrent use.
@@ -49,6 +56,9 @@ var (
 	ErrMailOutboxStanding = errors.New("mail outbox: this network may not send internet mail")
 	// What Queue was given does not hold together: no 32-byte key, no sender, no recipient or no message.
 	ErrMailOutboxInvalid = errors.New("mail outbox: invalid entry")
+	// The mailbox is read-only for now, the hosted store in a downgrade's grace (mail_grace.go; D-SMTP-24): internet
+	// mail waits for the mail repos to move or the network to pay. Nothing was queued.
+	ErrMailOutboxWaits = errors.New("mail outbox: the mailbox is read-only in a downgrade's grace")
 )
 
 // What Queue writes: an SmtpOutboundMessage's fields, which the entry's SmtpOutboxEntry carries.
@@ -87,10 +97,14 @@ type MailOutboxArgs struct {
 	Settings *MailOutboxSettings
 	// Nil is real time.
 	Clock Clock
+	// Whether the mailbox is read-only for now, a downgrade's grace's hosted store (mail_grace.go), read at each Queue:
+	// it then writes nothing and answers ErrMailOutboxWaits. Nil is never.
+	Waits func() bool
 }
 
 // One member's outbox. See the file header.
 type MailOutbox struct {
+	waits    func() bool
 	store    mailStore
 	sign     SmtpOutboxSigner
 	standing MailOutboxStanding
@@ -115,6 +129,7 @@ func NewMailOutbox(args *MailOutboxArgs) (*MailOutbox, error) {
 	}
 	clock := clockOrReal(args.Clock)
 	return &MailOutbox{
+		waits:    args.Waits,
 		store:    args.Store,
 		sign:     args.Sign,
 		standing: args.Standing,
@@ -197,6 +212,10 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	if len(args.EffectKey) != mailEffectKeyByteCount || args.Sender == "" || len(args.Recipients) == 0 || message.Size() == 0 {
 		return nil, ErrMailOutboxInvalid
 	}
+	if self.waits != nil && self.waits() {
+		// the hosted outbox takes no writes in a downgrade's grace (D-SMTP-24)
+		return nil, ErrMailOutboxWaits
+	}
 	path, err := MailOutboxPath(args.EffectKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailOutboxInvalid, err)
@@ -224,7 +243,7 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 			defer release()
 		}
 	}
-	if queued, err := self.receipt(ctx, args.EffectKey); err != nil {
+	if queued, err := self.sendReceipt(ctx, args.EffectKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, err)
 	} else if queued != nil {
 		return queued, nil
@@ -268,7 +287,7 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	}
 	// A lost write acknowledgement may still have committed. A writer that won the race may already have
 	// finished and removed its entry.
-	queued, readErr := self.receipt(ctx, args.EffectKey)
+	queued, readErr := self.sendReceipt(ctx, args.EffectKey)
 	if readErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, readErr)
 	}
@@ -281,17 +300,31 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 // The identity committed under effectKey. Read o/ first so removal between the reads still finds or/. A named
 // outcome wins if an older writer recreated the entry. An unnamed outcome can still take its id from a live entry.
 func (self *MailOutbox) receipt(ctx context.Context, effectKey []byte) (*MailOutboxQueued, error) {
+	return self.receiptOf(ctx, effectKey, false)
+}
+
+// A send's receipt: receipt, where a read the holder's absence leaves unanswered reads as none (the file header's away
+// row).
+func (self *MailOutbox) sendReceipt(ctx context.Context, effectKey []byte) (*MailOutboxQueued, error) {
+	return self.receiptOf(ctx, effectKey, true)
+}
+
+// receipt, a read the holder's absence stops reading as none where awayNone.
+func (self *MailOutbox) receiptOf(ctx context.Context, effectKey []byte, awayNone bool) (*MailOutboxQueued, error) {
+	none := func(err error) bool {
+		return errors.Is(err, ErrSmtpMailboxNotFound) || (awayNone && SmtpMailboxHolderAway(err))
+	}
 	var queued *MailOutboxQueued
 	file, err := self.mailbox.ReadOutbox(ctx, effectKey)
 	if err == nil {
 		sendId, _ := mailOutboxSendIdOfSource(file.Message)
 		file.Close()
 		queued = &MailOutboxQueued{EffectKey: bytes.Clone(effectKey), SendId: sendId}
-	} else if !errors.Is(err, ErrSmtpMailboxNotFound) {
+	} else if !none(err) {
 		return nil, err
 	}
 	sendId, _, err := self.mailbox.ReadSendOutcomes(ctx, effectKey)
-	if errors.Is(err, ErrSmtpMailboxNotFound) {
+	if none(err) {
 		return queued, nil
 	}
 	if err != nil {

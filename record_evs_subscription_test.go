@@ -47,12 +47,12 @@ func (self *recordSubscriptionGkm) CurrentRepoKey(ctx context.Context, repoId Id
 // A first Record read can miss a key even if the lease then finds it on its
 // first attempt. The standing pin cannot itself raise a new EVS change.
 func TestRecordEvsSubscriptionWaitsForTheNewVault(t *testing.T) {
-	t.Run("key already available to the lease", func(t *testing.T) {
+	func(t *testing.T) {
 		testRecordSubscriptionWakesPinnedNote(t, nil)
-	})
-	t.Run("key follows the verified config", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		testRecordSubscriptionWakesPinnedNote(t, []error{ErrGkmNoRepo, ErrGkmUnavailable})
-	})
+	}(t)
 }
 
 // Verifies the whole-vault lease and its initial Record read-again hint.
@@ -136,7 +136,7 @@ func TestRecordEvsSubscriptionStopsBeforeRetry(t *testing.T) {
 		{name: "preparation canceled", refusal: ErrGkmNoRepo, waits: true},
 		{name: "authorization refused", refusal: ErrGkmAuthentication},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newEvsTestWorld(t)
 			leases := newEvsTestLeases(world)
 			store := newEvsTestStore(t)
@@ -188,6 +188,6 @@ func TestRecordEvsSubscriptionStopsBeforeRetry(t *testing.T) {
 			if gkm.reads.Load() != 1 || leases.postCount() != 0 {
 				t.Fatal("preparation read another key or posted an EVS lease after its end")
 			}
-		})
+		}(t)
 	}
 }

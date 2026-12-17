@@ -499,6 +499,8 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 	return self.retryRefusingNothingExcept(ctx, call, nil)
 }
 
+// Runs call again after answers that refuse nothing, up to the push retry count, ending at a failure stop says is
+// final or one no retry can change.
 func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func() error, stop func(*EvsError) bool) error {
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time

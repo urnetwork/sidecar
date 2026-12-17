@@ -1,0 +1,19 @@
+{
+  "apiKeyHelper": "/opt/ur/bin/ur gateway token --harness claude --network 0b5e110d-212c-4e70-8f01-6a3d529c7e44",
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:30123",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "local-gemma-4-e4b-off",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "chutes-kimi-k3-tee-high",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "chutes-kimi-k3-tee-medium",
+    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536"
+  },
+  "permissions": {
+    "deny": [
+      "WebSearch"
+    ]
+  }
+}

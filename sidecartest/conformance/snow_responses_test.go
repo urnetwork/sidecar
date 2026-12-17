@@ -136,7 +136,7 @@ func TestSnowResponsesContract(t *testing.T) {
 		{name: "provider error", body: `{"error":{"message":"` + providerCanary + `"}}`, status: http.StatusBadGateway, failure: "HTTP 502"},
 		{name: "redirect", status: http.StatusTemporaryRedirect, failure: "HTTP 307"},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
+		func(t *testing.T) {
 			var requestCount atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				requestCount.Add(1)
@@ -179,6 +179,6 @@ func TestSnowResponsesContract(t *testing.T) {
 			if count := requestCount.Load(); count != 1 {
 				t.Fatalf("the smoke sent %d requests, want one", count)
 			}
-		})
+		}(t)
 	}
 }

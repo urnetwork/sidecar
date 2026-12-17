@@ -422,7 +422,7 @@ func (self *fsRestoreWorld) edit(name string, relative string, line string) erro
 		return self.writeLine(name, relative, line, runEdit)
 	}
 	switch harness.kind {
-	case sidecartest.FakeHarnessCursor:
+	case sidecartest.FakeHarnessGrok:
 		if !exists {
 			return errors.New("a Cursor edit names a file that exists")
 		}
@@ -468,7 +468,7 @@ func (self *fsRestoreWorld) unrelatedTool(name string) error {
 		return err
 	}
 	switch harness.kind {
-	case sidecartest.FakeHarnessCursor:
+	case sidecartest.FakeHarnessGrok:
 		return harness.harness.Hook(harness.harness.Payload(harness.sessionId, "afterShellExecution", map[string]any{"command": "ls"}))
 	case sidecartest.FakeHarnessCodex:
 		return self.toolCall(harness, "shell", map[string]any{"command": []string{"ls"}}, func() error { return nil })
@@ -836,7 +836,7 @@ func fsRestoreCheckClause(t *testing.T, builder Builder, seedCount int) {
 // FS-26 with A under Codex's apply_patch and Cursor's afterFileEdit, each under the rules.
 func TestFs26EachHarness(t *testing.T) {
 	fsRestoreNeeds(t)
-	for _, kind := range []string{sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessCursor} {
+	for _, kind := range []string{sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok} {
 		fsRestoreCheckClause(t, func(net *Net) *Schedule {
 			schedule := fs26(kind, true)
 			schedule.Id = "FS-26 under " + kind

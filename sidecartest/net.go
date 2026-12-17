@@ -4,9 +4,10 @@
 // client the Net ran (QD-1224), so none returns pool buffers into the next test's window: whatever does
 // not join within NetSettings.ClientCloseTimeout is reported, failing the test unless the test takes it.
 //
-// T3 is the same Net with NetSettings.Engines and NetSettings.Platform set: server's sidecart3 hosts the
-// engines on its real stores and the connect clients on its exchange, so fault's rules, which build every
-// Net from NetSettings, run a T3 row as they run a T2 one.
+// T3 is the same Net with NetSettings.Engines, NetSettings.Platform and NetSettings.Sidecars set: server's
+// sidecart3 hosts the engines on its real stores, the connect clients on its exchange, and the sidecars on
+// its api and exchange (net_sidecars.go), so fault's rules, which build every Net from NetSettings, run a T3
+// row as they run a T2 one.
 //
 // NewNet installs the process-wide hooks under sidecar_testhooks, so two Nets cannot be open at once,
 // and tests using one are not parallel. Methods are safe for concurrent use.
@@ -69,9 +70,14 @@ type NetSettings struct {
 	// ControlId sink (net_platform.go), at the first client: nil keeps those (T2). Server's T3
 	// (sidecart3) gives server's exchange. The Net closes it at its end, after the clients it opened.
 	Platform func(ctx context.Context, net *Net) (NetPlatform, error)
+	// Builds the tier this Net's sidecars run on in place of the FakeApi and the exchange's fake platform
+	// (net_sidecars.go), at the first sidecar or auth key: nil keeps those (T2). Server's T3 (sidecart3) gives
+	// server's api and exchange, a T3World network bound to this Net. The Net closes it at its end, after the
+	// sidecars it started and before its engines and host.
+	Sidecars func(ctx context.Context, net *Net) (NetSidecarTier, error)
 	// Why this Net's connect clients may not run on the fake contract issuer and ControlId sink, empty
-	// when they may. T3 sets it, so a T3 run whose row reached them, as a sidecar does until server's api
-	// carries its enrollment, fails rather than passing on T2's platform (Q-TEST-1).
+	// when they may. T3 sets it, so a T3 run whose row reached them, as a sidecar on the FakeApi does,
+	// fails rather than passing on T2's platform (Q-TEST-1).
 	RefusePlatformFakes string
 	// What the oracle reads Postgres through (fault's StoreView): server's, which T3 (sidecart3) sets. Nil on
 	// T2, which has no Postgres.
@@ -158,6 +164,8 @@ type Net struct {
 	api              *FakeApi
 	defaultNetworkId sidecar.Id
 	testSidecars     []*TestSidecar
+	// NetSettings.Sidecars' tier, built at first use (net_sidecars.go)
+	sidecars netSidecars
 
 	// what the world's searches are judged against (search_oracle.go), made at first use
 	searchLedger *SearchLedger
@@ -244,6 +252,7 @@ func NewNet(ctx context.Context, settings *NetSettings) *Net {
 // within ClientCloseTimeout is reported last (NetSettings.CloseFailed).
 func (self *Net) Close() {
 	self.closeTestSidecars()
+	self.closeSidecarTier()
 	var engines []sidecar.Engine
 	func() {
 		self.stateLock.Lock()

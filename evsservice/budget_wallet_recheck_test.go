@@ -28,7 +28,7 @@ func secondWalletWorker(t *testing.T, first *budgetFixture) *budgetFixture {
 func TestWriteBudgetWalletConservationAcrossPendingRecheck(t *testing.T) {
 	for _, where := range []string{"same-process", "two-processes"} {
 		for _, outcome := range []string{"allowed", "refused"} {
-			t.Run(where+"/"+outcome, func(t *testing.T) {
+			func(t *testing.T) {
 				const wallet int64 = 100
 				const cluster = "meta-1"
 				const rank = sidecar.WriteP2RankDrop
@@ -170,7 +170,7 @@ func TestWriteBudgetWalletConservationAcrossPendingRecheck(t *testing.T) {
 				if credit != 0 || flight != 0 || funded+unfunded != wantTotal || last.WalletByteCount != max(0, wallet+credit-funded) {
 					t.Errorf("settlement: credit=%d inFlight=%d issued=%d want=%d finalW=%d", credit, flight, funded+unfunded, wantTotal, last.WalletByteCount)
 				}
-			})
+			}(t)
 		}
 	}
 }

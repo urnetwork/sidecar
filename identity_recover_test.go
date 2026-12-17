@@ -650,7 +650,8 @@ func (self *recoverTestWorld) row() *bridge.SidecarRow {
 }
 
 // What Sign answers for each type while the gate is up: a statement, an MLS credential, a rotation, a push, a ReaderKey,
-// this device's sign-out and another's revocation. nil for a type it signed.
+// this device's sign-out and another's revocation; and what AgentSubkey answers, whose certificate stands only under
+// the identity key's signature over the entries it rides in (owner decision 821). nil for one it signed.
 func (self *recoverTestWorld) signs() map[string]error {
 	sidecar := self.sidecar
 	identity := sidecar.currentIdentity()
@@ -670,6 +671,8 @@ func (self *recoverTestWorld) signs() map[string]error {
 	sign("reader key", bridge.SignedType_SIGNED_READER_KEY, []byte("a reader key"))
 	sign("own sign-out", bridge.SignedType_SIGNED_SIDECAR_REVOKE, ownSignOut)
 	sign("another's revocation", bridge.SignedType_SIGNED_SIDECAR_REVOKE, otherRevoke)
+	_, err := sidecar.AgentSubkey(NewId())
+	answers["agent subkey"] = err
 	return answers
 }
 
@@ -741,7 +744,7 @@ func TestUntilAdmittedACodeOnlyDeviceReadsOnlyTheLogAndItsWraps(t *testing.T) {
 	if len(world.groups.anchorErrs) != 1 || world.groups.anchorErrs[0] != nil || !slices.Equal(world.heads.reads, []uint64{2}) {
 		t.Fatalf("the anchor: %v, heads read %v", world.groups.anchorErrs, world.heads.reads)
 	}
-	world.expectSigns("anchored", "owner confirm", "mls credential", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation")
+	world.expectSigns("anchored", "owner confirm", "mls credential", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation", "agent subkey")
 	if world.sidecar.RecoveryAwaitingAnchor() {
 		t.Error("an anchored recovery still awaits its anchor")
 	}
@@ -1153,12 +1156,12 @@ func TestRecoveryMembershipHintUsesExplicitMemberClaim(t *testing.T) {
 		{name: "malformed member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":42}`, userId)},
 		{name: "zero member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":%q}`, userId, Id{})},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
+		func(t *testing.T) {
 			memberId, ok := sidecarJwtRecoveryMemberId(testClientJwt(testCase.claims))
 			if memberId != testCase.want || ok != (testCase.want != Id{}) {
 				t.Fatalf("recovery membership hint is %s (accepted %t), want %s", memberId, ok, testCase.want)
 			}
-		})
+		}(t)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -68,10 +69,26 @@ type SigningKeyStoreArgs struct {
 	Api SigningKeyFetcher
 }
 
+// The records a SigningKeyStore keeps its keys in, one a key, named by its hash in hex: a network's store narrowed to
+// signingKeysStoreDirectory, or a component's own records under a prefix of their own, as the Forwarder's are, whose
+// store is no SidecarStore.
+type signingKeyRecords interface {
+	Open(name string) (io.ReadCloser, error)
+	Create(name string) (SidecarStoreWriter, error)
+	Remove(name string) error
+}
+
+// Records that also write a key durable only at their store's next sync (ForwarderBatchStore's CreateBatched), as the
+// Forwarder's do, so a head's keys take one flush (keepBatched).
+type signingKeyBatchRecords interface {
+	signingKeyRecords
+	CreateBatched(name string) (SidecarStoreWriter, error)
+}
+
 // One network's signing keys by hash. Safe for concurrent use.
 type SigningKeyStore struct {
 	settings *SidecarSigningKeySettings
-	disk     SidecarStore
+	disk     signingKeyRecords
 	config   func() SigningKeyConfigReader
 	api      SigningKeyFetcher
 
@@ -83,27 +100,34 @@ type SigningKeyStore struct {
 
 // A store over args. Refuses a disk it cannot narrow to its directory.
 func NewSigningKeyStore(args *SigningKeyStoreArgs) (*SigningKeyStore, error) {
-	settings := args.Settings
+	var records signingKeyRecords
+	if args.Disk != nil {
+		disk, err := args.Disk.Directory(signingKeysStoreDirectory, signingKeysStoreClass)
+		if err != nil {
+			return nil, err
+		}
+		records = disk
+	}
+	return newSigningKeyStore(args.Settings, records, args.Config, args.Api)
+}
+
+// A store keeping its keys in records, nil for memory alone, with settings nil for DefaultSidecarSigningKeySettings.
+func newSigningKeyStore(
+	settings *SidecarSigningKeySettings, records signingKeyRecords, config func() SigningKeyConfigReader, api SigningKeyFetcher,
+) (*SigningKeyStore, error) {
 	if settings == nil {
 		settings = DefaultSidecarSigningKeySettings()
 	}
 	if settings.MemoryKeyCount <= 0 || settings.FetchTimeout <= 0 {
 		return nil, fmt.Errorf("%w: SigningKeys", errInvalidSettings)
 	}
-	self := &SigningKeyStore{
+	return &SigningKeyStore{
 		settings: settings,
-		config:   args.Config,
-		api:      args.Api,
+		disk:     records,
+		config:   config,
+		api:      api,
 		memory:   map[[bridge.SigningKeyHashSize]byte][]byte{},
-	}
-	if args.Disk != nil {
-		disk, err := args.Disk.Directory(signingKeysStoreDirectory, signingKeysStoreClass)
-		if err != nil {
-			return nil, err
-		}
-		self.disk = disk
-	}
-	return self, nil
+	}, nil
 }
 
 // Whether publicKey has a signing key's length: the double key's 1,984 bytes, every kind of decision 821's keys being
@@ -128,26 +152,73 @@ func ConfigSigningKeyFile(publicKey []byte) (string, []byte, error) {
 
 // Whether path is keys/<hex hash>, 32 bytes in lowercase hex, which a config head may hold.
 func configHeadSigningKeyPathKnown(path string) bool {
-	hashHex, ok := strings.CutPrefix(path, ConfigHeadSigningKeyPrefix)
-	if !ok || len(hashHex) != 2*bridge.SigningKeyHashSize {
-		return false
-	}
-	decoded, err := hex.DecodeString(hashHex)
-	return err == nil && hex.EncodeToString(decoded) == hashHex
+	_, ok := configHeadSigningKeyHash(path)
+	return ok
 }
 
-// Keeps publicKey, in memory and on disk, and answers its hash. Refuses bytes of no signing key's length.
+// The hash a keys/<hex hash> path names, false for a path that is none (configHeadSigningKeyPathKnown).
+func configHeadSigningKeyHash(path string) ([bridge.SigningKeyHashSize]byte, bool) {
+	hashHex, ok := strings.CutPrefix(path, ConfigHeadSigningKeyPrefix)
+	if !ok || len(hashHex) != 2*bridge.SigningKeyHashSize {
+		return [bridge.SigningKeyHashSize]byte{}, false
+	}
+	decoded, err := hex.DecodeString(hashHex)
+	if err != nil || hex.EncodeToString(decoded) != hashHex {
+		return [bridge.SigningKeyHashSize]byte{}, false
+	}
+	return [bridge.SigningKeyHashSize]byte(decoded), true
+}
+
+// Keeps publicKey, in memory and on disk, and answers its hash. Refuses bytes of no signing key's length. A key memory
+// had let go of that the disk holds, read back and held to its hash, is not written again: memory keeps few keys where
+// it is a tunnel's (ForwarderSettings.SigningKeys), and each compile keeps again the keys its entries carry, which would
+// otherwise cost a durable write, two flushes, a key a compile.
 func (self *SigningKeyStore) Keep(publicKey []byte) ([bridge.SigningKeyHashSize]byte, error) {
 	if !isSigningKeyLength(publicKey) {
 		return [bridge.SigningKeyHashSize]byte{}, fmt.Errorf("%w: a key of %d bytes", ErrSigningKeyMismatch, len(publicKey))
 	}
 	keyHash := bridge.SigningKeyHash(publicKey)
 	if self.remember(keyHash, publicKey) && self.disk != nil {
-		if err := self.writeDisk(keyHash, publicKey); err != nil {
+		if held, err := self.readDisk(keyHash); err == nil && held != nil {
+			return keyHash, nil
+		}
+		if err := self.writeDisk(keyHash, publicKey, false); err != nil {
+			// memory holds no key the disk failed to keep, so the next Keep or keepBatched writes it again
+			self.forget(keyHash)
 			return keyHash, err
 		}
 	}
 	return keyHash, nil
+}
+
+// Keeps a key a caller has checked against keyHash on disk, whether or not memory holds it, through the records'
+// CreateBatched where they batch (signingKeyBatchRecords): the record is then durable only at the caller's sync of the
+// store, which the Forwarder makes once for all of a head's keys before it records the head (keepHeadKeys; QD-1837).
+// Also how a record that does not read is replaced. Unlike Keep it puts no key in memory, which holds the keys
+// look-ups used: a head's 1,667 keys pass through on their way to disk, where a look-up finds each. A store with no
+// disk keeps the key in memory, its only place.
+func (self *SigningKeyStore) keepBatched(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) error {
+	if self.disk == nil {
+		self.remember(keyHash, publicKey)
+		return nil
+	}
+	if err := self.writeDisk(keyHash, publicKey, true); err != nil {
+		// memory holds no key the disk failed to keep, so the next look-up does not take it for kept
+		self.forget(keyHash)
+		return err
+	}
+	return nil
+}
+
+// Takes keyHash's key out of memory, if memory holds it.
+func (self *SigningKeyStore) forget(keyHash [bridge.SigningKeyHashSize]byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, ok := self.memory[keyHash]; !ok {
+		return
+	}
+	delete(self.memory, keyHash)
+	self.order = slices.DeleteFunc(self.order, func(held [bridge.SigningKeyHashSize]byte) bool { return held == keyHash })
 }
 
 // Puts publicKey in memory, the oldest going past MemoryKeyCount. False when memory held it already.
@@ -217,6 +288,19 @@ func (self *SigningKeyStore) Lookup(ctx context.Context, keyHash [bridge.Signing
 	return nil, ErrSigningKeyUnknown
 }
 
+// Whether the store holds the key with keyHash, in memory or on disk, asking neither the config head nor api: a key
+// it holds on disk stays there, read and checked but not put in memory.
+func (self *SigningKeyStore) holds(keyHash [bridge.SigningKeyHashSize]byte) (bool, error) {
+	self.stateLock.Lock()
+	_, ok := self.memory[keyHash]
+	self.stateLock.Unlock()
+	if ok || self.disk == nil {
+		return ok, nil
+	}
+	publicKey, err := self.readDisk(keyHash)
+	return publicKey != nil, err
+}
+
 // Whether data is a signing key whose hash is keyHash.
 func signingKeyHashes(data []byte, keyHash [bridge.SigningKeyHashSize]byte) bool {
 	return isSigningKeyLength(data) && bridge.SigningKeyHash(data) == keyHash
@@ -254,9 +338,17 @@ func (self *SigningKeyStore) readDisk(keyHash [bridge.SigningKeyHashSize]byte) (
 	return data, nil
 }
 
-// Seals publicKey at its hash's name.
-func (self *SigningKeyStore) writeDisk(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) error {
-	writer, err := self.disk.Create(hex.EncodeToString(keyHash[:]))
+// Seals publicKey at its hash's name, durable at its Commit, or where batched and the records batch, at their store's
+// next sync (keepBatched).
+func (self *SigningKeyStore) writeDisk(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte, batched bool) error {
+	name := hex.EncodeToString(keyHash[:])
+	var writer SidecarStoreWriter
+	var err error
+	if batchRecords, ok := self.disk.(signingKeyBatchRecords); ok && batched {
+		writer, err = batchRecords.CreateBatched(name)
+	} else {
+		writer, err = self.disk.Create(name)
+	}
 	if err != nil {
 		return err
 	}

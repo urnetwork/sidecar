@@ -144,7 +144,7 @@ func TestStorageMigrationChecksPathTailWithoutKeepingMoves(t *testing.T) {
 		{name: "changed tail", format2: true, badHash: true},
 		{name: "unlisted staged segment", format2: true, extraStage: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			plan := evsTestPlan(t, signer, test.name, 0)
 			plan.NewObjects = nil
 			plan.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH)
@@ -227,7 +227,7 @@ func TestStorageMigrationChecksPathTailWithoutKeepingMoves(t *testing.T) {
 			if !bytes.Equal(held.payload, built.Payload) {
 				t.Fatal("replay changed the payload")
 			}
-		})
+		}(t)
 	}
 }
 

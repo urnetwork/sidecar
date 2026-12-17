@@ -1910,6 +1910,13 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 		t.Fatalf("the list on Pro: %v", err)
 	}
 	setTier(&QuotaLimits{Tier: storageTierCommunity})
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser's island pairs with none (D-SDK-40): the native legs read the rest
+		if err := sidecar.islandPairingAllowed(); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("pairing on a browser's Community island: %v", err)
+		}
+		return
+	}
 	if err := sidecar.islandPairingAllowed(); err != nil {
 		t.Fatalf("pairing on a Community island: %v", err)
 	}

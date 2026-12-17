@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 package sidecar
 
 import (
@@ -84,23 +86,23 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 		want error
 		edit func(*testing.T, *islandAuthorityTestFixture, *islandRecoveryDetachedBase)
 	}{
-		{"missing-header", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "missing-header", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.signedHeader = nil
 		}},
-		{"missing-rows", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "missing-rows", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.rows = nil
 		}},
-		{"oversize-header", ErrIslandRecoveryDetachedWitness, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "oversize-header", want: ErrIslandRecoveryDetachedWitness, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.signedHeader = make([]byte, configRowsMaxByteCount+1)
 			f.args.keyAt = func(uint64) *EvsRepoKey {
 				t.Fatal("an oversized witness reached the config ladder")
 				return nil
 			}
 		}},
-		{"altered-rows", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "altered-rows", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.rows[0] ^= 1
 		}},
-		{"invalid-signature", ErrIslandRecoveryDetachedWitness, func(t *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "invalid-signature", want: ErrIslandRecoveryDetachedWitness, edit: func(t *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			var signed bridge.Signed
 			if proto.Unmarshal(w.signedHeader, &signed) != nil || len(signed.GetSignature()) == 0 {
 				t.Fatal("the ordinary fixture did not produce a signed BASE")
@@ -108,23 +110,23 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 			signed.Signature[0] ^= 1
 			w.signedHeader = testConfigMarshal(t, &signed)
 		}},
-		{"wrong-signed-type", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "wrong-signed-type", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.signedHeader = f.net.sign(f.net.owner, bridge.SignedType_SIGNED_GENESIS, f.net.log.State().Genesis())
 		}},
-		{"another-signed-network", ErrIslandRecoveryDetachedConflict, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "another-signed-network", want: ErrIslandRecoveryDetachedConflict, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			islandTestReSignHeader(t, f, w, func(h *bridge.ProjectionHeader) { h.NetworkId = testConfigId("different export scope").Bytes() })
 		}},
-		{"another-signed-position", ErrIslandRecoveryDetachedConflict, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "another-signed-position", want: ErrIslandRecoveryDetachedConflict, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			islandTestReSignHeader(t, f, w, func(h *bridge.ProjectionHeader) { h.Version++ })
 		}},
-		{"another-signed-predecessor", ErrIslandRecoveryDetachedConflict, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "another-signed-predecessor", want: ErrIslandRecoveryDetachedConflict, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			islandTestReSignHeader(t, f, w, func(h *bridge.ProjectionHeader) { h.PrevChain[0] ^= 1 })
 		}},
-		{"unanchored-code", ErrIslandRecoveryUnanchored, func(t *testing.T, f *islandAuthorityTestFixture, _ *islandRecoveryDetachedBase) {
+		{name: "unanchored-code", want: ErrIslandRecoveryUnanchored, edit: func(t *testing.T, f *islandAuthorityTestFixture, _ *islandRecoveryDetachedBase) {
 			f.keys = newIslandAuthorityTestKeys(t, 0x74)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			f := newIslandAuthorityTestFixture(t, false)
 			witness, _ := islandTestDetachedBase(t, f, f.net.owner)
 			before := f.net.log.Pin()
@@ -133,7 +135,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 			if got != nil || !errors.Is(err, tc.want) || !proto.Equal(before, f.net.log.Pin()) {
 				t.Fatal("mismatched evidence did not fail closed without moving the source")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -181,7 +183,7 @@ func TestIslandRecoveryDetachedCheckpointDoesNotAuthorizeItsOwnEntry(t *testing.
 }
 
 func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *testing.T) {
-	t.Run("signer-first-admitted-in-suffix", func(t *testing.T) {
+	func(t *testing.T) {
 		f := newIslandAuthorityTestFixture(t, false)
 		replacement := f.net.device("independent fixture replacement", f.net.ownerMemberId)
 		f.net.admitDevice(f.net.owner, replacement, 0)
@@ -193,9 +195,9 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		if got != nil || !errors.Is(err, ErrIslandRecoveryDetachedWriter) {
 			t.Fatal("a writer introduced in the candidate authorized its own detached proof")
 		}
-	})
+	}(t)
 
-	t.Run("original-writer-revoked-in-suffix", func(t *testing.T) {
+	func(t *testing.T) {
 		f := newIslandAuthorityTestFixture(t, false)
 		replacement := f.net.device("independent fixture replacement", f.net.ownerMemberId)
 		f.net.admitDevice(f.net.owner, replacement, 0)
@@ -216,7 +218,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		var signed bridge.Signed
 		const typ = bridge.SignedType_SIGNED_PROJECTION_HEADER
 		if proto.Unmarshal(witness.signedHeader, &signed) != nil ||
-			bridge.VerifySigned(&signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgEd25519, f.net.owner.publicKey()) != nil ||
+			bridge.VerifySigned(&signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgSigning, f.net.owner.publicKey()) != nil ||
 			!errors.Is(f.net.log.CheckBase(witness.signedHeader, witness.rows, timeMs), ErrConfigAuthority) {
 			t.Fatal("the fixture did not distinguish the original key's signature from its lost standing")
 		}
@@ -224,9 +226,9 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		if got != nil || !errors.Is(err, ErrIslandRecoveryDetachedWriter) {
 			t.Fatal("the revoked original writer still authenticated the later snapshot")
 		}
-	})
+	}(t)
 
-	t.Run("personal-scope-restored-only-at-tip", func(t *testing.T) {
+	func(t *testing.T) {
 		f := newIslandAuthorityTestFixture(t, false)
 		memberId := testConfigId("temporary fixture second member")
 		f.net.admitMember(f.net.owner, memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
@@ -245,7 +247,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		if got != nil || !errors.Is(err, ErrIslandRecoveryDetachedWriter) {
 			t.Fatal("eligible tip state hid an unsupported interruption in the original owner's scope")
 		}
-	})
+	}(t)
 }
 
 func TestIslandRecoveryDetachedCheckpointRespectsIndependentlyHeldPin(t *testing.T) {

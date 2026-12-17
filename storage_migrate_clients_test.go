@@ -100,7 +100,7 @@ func TestStorageMigrationStoreRefusesRetainedIdentityAfterLockOrRevocation(t *te
 		t.Fatal("changing the callback's copy altered the scoped identity")
 	}
 	for _, state := range []SidecarState{SidecarStateLocked, SidecarStateRevoked} {
-		t.Run(string(state), func(t *testing.T) {
+		func(t *testing.T) {
 			sidecar.stateLock.Lock()
 			sidecar.lifecycle.state = state
 			sidecar.stateLock.Unlock()
@@ -118,7 +118,7 @@ func TestStorageMigrationStoreRefusesRetainedIdentityAfterLockOrRevocation(t *te
 			if verified, err := store.Refresh(t.Context()); verified != nil || !errors.Is(err, ErrSidecarNoIdentity) {
 				t.Fatalf("refresh after local authority ended: %v, %v", verified, err)
 			}
-		})
+		}(t)
 	}
 }
 

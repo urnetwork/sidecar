@@ -112,3 +112,46 @@ func TestMailReceiverRetirementPassesItsBarriersOnceTheNewKeyServes(t *testing.T
 		}
 	}
 }
+
+// A racing device withdraws while its first key pass is still running (held at the key record's post): the pass that
+// ends after the withdrawal leaves the status saying why the device does not receive, never an empty Problem.
+func TestMailReceiverCommunityWithdrawalOutlastsAKeyPassItRaced(t *testing.T) {
+	list := newMailCommunityTestList()
+	server := testMailCommunityId(0x10)
+	list.add(server, true)
+	newcomer := newMailCommunityTestDevice(t, list, testMailCommunityId(0x20), nil, "genesis:bb")
+	list.scriptEmpty(newcomer.sidecarId)
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	SetTestHooks(&TestHooks{
+		Barrier: func(name string, key string) {
+			switch name {
+			case "mail.receiver.publish.after":
+				// the first pass waits here until the withdrawal has landed
+				once.Do(func() {
+					close(reached)
+					<-release
+				})
+			case "mail.receiver.community.settle.before":
+				// the settle runs only once the pass is held, so the withdrawal lands inside the pass
+				<-reached
+			}
+		},
+	})
+	t.Cleanup(func() { SetTestHooks(nil) })
+	if err := newcomer.world.start(); err != nil {
+		t.Fatal(err)
+	}
+	<-reached
+	// its settle finds the serving receiver and withdraws while the key pass waits at its barrier
+	list.awaitListed(newcomer.sidecarId, false)
+	newcomer.awaitProblem(t, "withdrew")
+	withdrawnAt := newcomer.world.clock.Now()
+	close(release)
+	// the listen's end, its key pass joined, and the next listen's wait set
+	newcomer.world.clock.awaitWaitAt(withdrawnAt.Add(newcomer.world.receiver.settings.ListenRetryInterval))
+	if problem := newcomer.world.receiver.Status().Problem; !strings.Contains(problem, "withdrew") {
+		t.Fatalf("after the key pass the status reads %q", problem)
+	}
+}

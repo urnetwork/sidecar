@@ -43,6 +43,8 @@ func (self *EvsRepo) queuedRecord(refName []byte, path string) (*evsQueueRecord,
 	return self.queuedRecordWithLock(queue, refName, path)
 }
 
+// The newest queued change of path in refName for the store the client reaches now, with the count of changes
+// waiting, nil where none waits for that store; the caller holds the queue's lock.
 func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path string) (*evsQueueRecord, int, error) {
 	source, sourceErr := self.client.queueSource(self.client.http.currentEndpoint())
 	if sourceErr != nil {

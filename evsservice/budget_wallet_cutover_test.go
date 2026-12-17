@@ -12,11 +12,7 @@ import (
 // The new governor must handle both a completed old grant and a preexisting, unfinished recheck.
 func TestWalletCutoverDrainedVersusOutstanding(t *testing.T) {
 	for _, drained := range []bool{true, false} {
-		name := "old-reservation-outstanding"
-		if drained {
-			name = "old-reservation-drained"
-		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			const size int64 = 100
 			const cluster = "meta-1"
 			const rank = sidecar.WriteP2RankDrop
@@ -106,6 +102,6 @@ func TestWalletCutoverDrainedVersusOutstanding(t *testing.T) {
 			if funded > size || funded+unfunded != 2*size {
 				t.Errorf("issued %d prepaid bytes against authorized %d, total issued %d", funded, size, funded+unfunded)
 			}
-		})
+		}(t)
 	}
 }

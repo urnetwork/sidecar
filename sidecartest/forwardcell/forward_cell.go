@@ -10,6 +10,13 @@
 //	          key, generation or binding
 //	host      S, device 1 by default, holds a forwarding Delegation in the mix; the Forwarder holds that Delegation's
 //	          key and is anchored by a Pending naming it
+//	head      built once with the network and served to each read, as the VPN component's reader serves a head whose
+//	          files it keeps on disk (owner decision 815): a compile reads the files it uses and holds what it reads,
+//	          not the head's 1,667 keys at 1,000 devices, 3.3 MB that a head read afresh in memory would put in the
+//	          compile's figures and no tunnel holds. What a cell's figures still leave out is the reader's own index
+//	          of a head's files, its paths and blobs, some hundreds of bytes a file, and the bytes a read from disk
+//	          allocates, which here the network's head lends: each file's once as the Forwarder records the head, a
+//	          key at a time as it passes to the key store, garbage once written
 //	run       Start builds the Forwarder over the caller's store (sdk's sealed store on disk, as a VPN component's, or
 //	          one in memory), lets it follow, and holds its first compile at the admission rule's heap read; Compile
 //	          releases it and returns once the Forwarder waits again, whatever the outcome: the state handed, the cap's
@@ -84,7 +91,8 @@ type Network struct {
 	baseEntry     []byte
 	basePin       *bridge.AuthPin
 	rows          []byte
-	headFiles     map[string][]byte
+	head          *sidecar.ConfigHead
+	headByteCount int64
 	headSha256    []byte
 	pending       *bridge.Pending
 }
@@ -216,6 +224,19 @@ func NewNetwork(deviceCount int, settings *NetworkSettings) (*Network, error) {
 		}
 	}
 
+	head, err := sidecar.NewConfigHead(headFiles)
+	if err != nil {
+		return nil, err
+	}
+	// the head's files a compile holds: all but its keys/<hex hash> files, which the Forwarder's key store keeps as it
+	// records the head, on disk and at most ForwarderSettings.SigningKeys' MemoryKeyCount in memory (D-TEAM-44)
+	headByteCount := int64(0)
+	for path, file := range headFiles {
+		if !strings.HasPrefix(path, sidecar.ConfigHeadSigningKeyPrefix) {
+			headByteCount += int64(len(file))
+		}
+	}
+
 	genesisChain := bridge.GenesisChain(signedGenesis)
 	return &Network{
 		DeviceCount:   deviceCount,
@@ -227,7 +248,8 @@ func NewNetwork(deviceCount int, settings *NetworkSettings) (*Network, error) {
 		baseEntry:     baseEntry,
 		basePin:       &bridge.AuthPin{Version: baseN, Chain: chain[:]},
 		rows:          rowsBytes,
-		headFiles:     headFiles,
+		head:          head,
+		headByteCount: headByteCount,
 		headSha256:    headSha256,
 		pending: &bridge.Pending{
 			NetworkId:           networkId.Bytes(),
@@ -244,13 +266,10 @@ func (self *Network) RowsByteCount() int64 {
 	return int64(len(self.rows))
 }
 
-// The head's files, in bytes.
+// The head's files a compile holds, in bytes: all but its keys/<hex hash> files, which the Forwarder's key store keeps
+// as it records the head, on disk and at most ForwarderSettings.SigningKeys' MemoryKeyCount in memory (D-TEAM-44).
 func (self *Network) HeadByteCount() int64 {
-	byteCount := int64(0)
-	for _, file := range self.headFiles {
-		byteCount += int64(len(file))
-	}
-	return byteCount
+	return self.headByteCount
 }
 
 // The base entry, in bytes: what a store holding the network holds of its log.
@@ -281,12 +300,12 @@ func (self *Network) ReadConfigProjection(ctx context.Context, after uint64) (*s
 	return projection, nil
 }
 
-// The head the base names, and no other.
+// The head the base names, and no other: the network's one head, which no reader changes.
 func (self *Network) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*sidecar.ConfigHead, error) {
 	if configVersion != self.settings.ConfigVersion || !bytes.Equal(configHeadSha256, self.headSha256) {
 		return nil, fmt.Errorf("%w: the network names head %d alone", sidecar.ErrConfigHeadUnavailable, self.settings.ConfigVersion)
 	}
-	return sidecar.NewConfigHead(self.headFiles)
+	return self.head, nil
 }
 
 // S's forwarding key set, as the component's key store holds it after a hand-off: the Delegation and its key. Its

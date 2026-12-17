@@ -88,6 +88,8 @@ func (self *EvsRepo) depositHead(refId Id) (*protocol.EvsDepositHead, error) {
 	return self.depositHeadAt(nil, refId)
 }
 
+// The newest deposit head kept of refId as source returned it, the local holder's for a nil source; {0, C_0} when
+// none is kept.
 func (self *EvsRepo) depositHeadAt(source *evsCacheStoreRef, refId Id) (*protocol.EvsDepositHead, error) {
 	chain := EvsChainStart(self.repoId, refId)
 	head := &protocol.EvsDepositHead{Chain: chain[:]}
@@ -125,6 +127,7 @@ func (self *EvsRepo) keepDepositHead(refId Id, head *protocol.EvsDepositHead) er
 	return self.keepDepositHeadAt(nil, refId, head)
 }
 
+// Keeps head as source's newest deposit head of refId, unless the head already kept there is newer.
 func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head *protocol.EvsDepositHead) error {
 	if head == nil || len(head.GetChain()) != sha256.Size {
 		return fmt.Errorf("%w: a deposit head of no chain", ErrEvsReplyInvalid)
@@ -153,6 +156,9 @@ func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head 
 	return writer.Commit()
 }
 
+// A deposit that asked RequireHolder on a device whose store another device holds: it went nowhere and was not queued.
+var ErrEvsNotHolder = errors.New("evs: this device does not hold the store")
+
 // Deposits one entry, args.Body of args.Size bytes, to this sidecar's deposit ref of the repo: see the file header.
 // The result names the entry's random id, the deposit and message id, and the version it committed at.
 func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDepositResult, error) {
@@ -175,6 +181,12 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	endpoint, err := self.client.http.endpointFor(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if args.RequireHolder {
+		if _, remote := self.client.cacheHolderOf(endpoint); remote {
+			// a receiver relays no deposit to another device, and queues none (D-MAIL-18)
+			return nil, ErrEvsNotHolder
+		}
 	}
 	// A caller with its own checkpoint owns preparation and recovery, including the first request.
 	if args.queued || args.pending != nil || args.prepare != nil {

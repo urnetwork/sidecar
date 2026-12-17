@@ -297,6 +297,56 @@ func TestDaemonShownDisclosureRequiresAnUnambiguousVerifiedText(t *testing.T) {
 	}
 }
 
+// The control sample names the verified policy and followed identity without opening any disclosure or reading its vault.
+func TestDaemonDisclosurePolicyVersionReadsOnlyVerifiedState(t *testing.T) {
+	fixture := newTestShownDisclosureWorld(t)
+	instance, enrollment := newTestEnrolledInstance(t)
+	fixture.core.instance = instance
+	fixture.core.networkId = &enrollment.networkId
+	if err := fixture.core.adoptIdentity(enrollment.secrets); err != nil {
+		t.Fatal(err)
+	}
+	identity := fixture.core.Identity()
+	fixture.store.store = &computeAttestSidecarStore{sidecar: fixture.core}
+	fixture.store.loaded = false
+	if policy := fixture.store.Newest(); policy != nil {
+		t.Fatalf("the test network's sealed policy starts empty: %+v", policy)
+	}
+	for _, method := range DaemonComputeDisclosureMethods(nil) {
+		if method.Name != DaemonMethodComputeDisclosurePolicyVersion {
+			continue
+		}
+		if !method.Network || method.Confirm {
+			t.Fatal("policy version read must use the selected network on control")
+		}
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Sidecar: fixture.core,
+			NetworkId: identity.NetworkId, Params: json.RawMessage(`{}`)}
+		check := func(version uint64) {
+			t.Helper()
+			value, err := method.Handler(t.Context(), call)
+			snapshot, ok := value.(*ComputeDisclosurePolicySnapshot)
+			if err != nil || !ok || snapshot.PolicyVersion != version || snapshot.NetworkId != identity.NetworkId ||
+				snapshot.SidecarId != identity.SidecarId || snapshot.Generation != identity.Generation {
+				t.Fatalf("policy sample: %+v, %v", value, err)
+			}
+		}
+		check(0)
+		if _, err := fixture.store.Offer(fixture.attest.policy(t, 3)); err != nil {
+			t.Fatal(err)
+		}
+		check(3)
+		if marks, _, err := fixture.world.marks.readWithLock(); err != nil || len(marks.Marks) != 0 || fixture.world.config.vault.writeCount != 0 {
+			t.Fatalf("sampling wrote marks or acknowledgments: %+v, %v", marks, err)
+		}
+		call.Hello.Mode = DaemonModeHook
+		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errDisclosurePolicySelection) {
+			t.Fatalf("a hook got a policy sample: %+v, %v", reply, err)
+		}
+		return
+	}
+	t.Fatal("the policy version method is missing")
+}
+
 // The network's acknowledgment and its removal are Confirm methods on the call's network, refused unconfirmed and under
 // a harness before their backends run, their params read strictly; the act reaches its backend as the person's
 // confirmed act with the version, locale and revision shown; a text not the current version's, or a policy with nothing

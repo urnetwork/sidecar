@@ -33,6 +33,7 @@ type testCathedralApi struct {
 	// a status the next create answers with, and its code; 0 for a create that takes
 	createStatus int
 	createCode   string
+	newRoomState string
 	// the room ids by idempotency key, so a create retried under one key makes one room
 	createdBy    map[string]string
 	deleteStatus int
@@ -50,7 +51,7 @@ type testCathedralRequest struct {
 }
 
 func newTestCathedralApi() *testCathedralApi {
-	return &testCathedralApi{rooms: map[string]string{}, createdBy: map[string]string{}}
+	return &testCathedralApi{rooms: map[string]string{}, createdBy: map[string]string{}, newRoomState: "pending"}
 }
 
 func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -78,7 +79,7 @@ func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *htt
 		if !again {
 			id = "room-" + string(rune('a'+len(self.createdBy)))
 			self.createdBy[seen.idempotencyKey] = id
-			self.rooms[id] = "pending"
+			self.rooms[id] = self.newRoomState
 		}
 		answer(http.StatusCreated, map[string]string{"id": id, "status": self.rooms[id]})
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/sandboxes":
@@ -159,7 +160,7 @@ func testCathedralSpec(t *testing.T, enclaveId sidecar.Id, incarnation uint64, s
 
 // A room is made on the dedicated host and its chip with internet egress and tun, until deleted, from the room image by
 // its digest, its template and disk the shape's, its spend capped at 30 days of its price, B and the token its launch
-// input, under an idempotency key of the enclave and incarnation, so a retried create makes no second room (CO-54,
+// input, under an idempotency key of the enclave and incarnation, so a retried create makes no second room (QD-1632,
 // Q-CATH-7, EPC-4).
 func TestCathedralCreateInternetEgress(t *testing.T) {
 	provider, api := newTestCathedral(t, nil)
@@ -338,6 +339,24 @@ func TestCathedralUndocumentedFailsClosed(t *testing.T) {
 	}
 }
 
+// A documented room id is still available to remove after a successful create returns an unknown
+// state. Invalid path components never become room ids for a provider operation.
+func TestCathedralKeepsRoomIdWhenCreateStateIsUnknown(t *testing.T) {
+	provider, api := newTestCathedral(t, nil)
+	api.stateLock.Lock()
+	api.newRoomState = "synthetic-unknown"
+	api.stateLock.Unlock()
+	vm, err := provider.CreateVm(t.Context(), testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2"))
+	if !errors.Is(err, ErrCathedralUndocumented) || vm == nil || vm.VmId != "room-a" || vm.State != 0 {
+		t.Fatalf("unrecognized state lost or vouched for the room: %+v, %v", vm, err)
+	}
+	for _, roomId := range []string{".", ".."} {
+		if _, err := computeCathedralRoomPath(roomId); !errors.Is(err, ErrCathedralRefused) {
+			t.Errorf("an invalid room id was accepted: %v", err)
+		}
+	}
+}
+
 // A room's status maps its state word; a room Cathedral no longer has is deleted; a delete under its own key is done
 // even where the room is gone already, and a failed one is an error; the account's rooms list for reconciliation.
 func TestCathedralStatusAndDelete(t *testing.T) {
@@ -382,7 +401,7 @@ func TestCathedralStatusAndDelete(t *testing.T) {
 
 // As offered, Cathedral serves wherever a deployment enables it and its row reads gated, production included, unlike
 // the reference provider, and nowhere by default; its shapes are cpu-2 and cpu-4 with no cpu-8, labeled none, since a
-// room has no attestation of its own (CO-54, Q-CATH-7, Q-CATH-8).
+// room has no attestation of its own (QD-1632, Q-CATH-7, Q-CATH-8).
 func TestCathedralServesAsOffered(t *testing.T) {
 	statuses := &fakeComputeProviderStatuses{}
 	statuses.set(map[ComputeProviderId]ComputeProviderStatus{ComputeProviderIdCathedral: ComputeProviderStatusGated}, nil)
@@ -432,7 +451,7 @@ func TestCathedralServesAsOffered(t *testing.T) {
 }
 
 // The hourly catalog read stores Cathedral's shapes labeled none, the owner's exception as offered, and refuses a shape
-// labeled none from any other enclave provider, whose enclaves always run in a TEE (R-PROV-1, CO-54, Q-CATH-8).
+// labeled none from any other enclave provider, whose enclaves always run in a TEE (R-PROV-1, QD-1632, Q-CATH-8).
 func TestCathedralCatalogStoresAsOffered(t *testing.T) {
 	provider, _ := newTestCathedral(t, nil)
 	catalog, err := provider.Catalog(context.Background())

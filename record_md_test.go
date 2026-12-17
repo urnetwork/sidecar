@@ -581,10 +581,12 @@ func TestRecordMdFormatOneFindingNamesWhatItRestsOn(t *testing.T) {
 	length := len(batch) + 160 + 16
 	exponent := bits.Len(uint(length)) - 1
 	mask := (1 << (exponent - bits.Len(uint(exponent)))) - 1
-	if padded := (length + mask) &^ mask; padded >= 3*1024 {
-		t.Errorf("a worst-case read receipt pads to %d B, and section 5.7 says under 3 KiB", padded)
+	// evs's cap on a receipt (evsservice's ReadReceiptMaxByteCount), which the double signature took past 4 KiB
+	const receiptCapByteCount = 8 * 1024
+	if padded := (length + mask) &^ mask; padded != 6400 || padded >= receiptCapByteCount {
+		t.Errorf("a worst-case read receipt pads to %d B, and section 5.7 says 6,400 B, under 8 KiB", padded)
 	}
-	recordMdRequire(t, "section 5.7", section, "under 3 KiB at worst, Padmé included")
+	recordMdRequire(t, "section 5.7", section, "stays under the 8 KiB evs holds a receipt to", "6,400 B at worst, Padmé included")
 }
 
 // Finding: membership and key rows had the statement's signer write each affected vault, which §8.5 and owner

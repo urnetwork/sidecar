@@ -1,9 +1,10 @@
+//go:build !ios_extension
+
 package sidecar
 
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"math"
@@ -34,6 +35,7 @@ type islandRecoveryDetachedCheckpoint struct {
 	witnessSha256 [sha256.Size]byte
 }
 
+// Returns a copy of the detached checkpoint's claimed position and chain.
 func (self *islandRecoveryDetachedCheckpoint) pin() *bridge.AuthPin {
 	if self == nil {
 		return nil
@@ -67,9 +69,10 @@ func verifyIslandRecoveryDetachedCheckpoint(ctx context.Context, args *islandRec
 type islandRecoveryOriginalWriter struct {
 	sidecarId Id
 	memberId  Id
-	key       [ed25519.PublicKeySize]byte
+	key       [bridge.SigningPublicKeySize]byte
 }
 
+// Identifies the original owner and writer from signed genesis and checks any known checkpoint's lineage.
 func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, known *islandRecoveryTrustedCheckpoint,
 	tip uint64) (*islandRecoveryOriginalWriter, error) {
 	if state.n != 0 || state.genesis == nil {
@@ -78,7 +81,7 @@ func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, know
 	genesis := state.genesis
 	sidecarId, err := IdFromBytes(genesis.GetOwnerSidecarId())
 	key := genesis.GetOwnerIdentityPublicKey()
-	if err != nil || sidecarId == (Id{}) || len(key) != ed25519.PublicKeySize ||
+	if err != nil || sidecarId == (Id{}) || len(key) != bridge.SigningPublicKeySize ||
 		!bytes.Equal(genesis.GetOwnerMemberId(), memberId.Bytes()) || !state.IsConfigWriter(sidecarId) {
 		return nil, ErrIslandRecoveryDetachedWriter
 	}
@@ -88,9 +91,10 @@ func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, know
 			return nil, ErrIslandRecoveryDetachedConflict
 		}
 	}
-	return &islandRecoveryOriginalWriter{sidecarId: sidecarId, memberId: memberId, key: [ed25519.PublicKeySize]byte(key)}, nil
+	return &islandRecoveryOriginalWriter{sidecarId: sidecarId, memberId: memberId, key: [bridge.SigningPublicKeySize]byte(key)}, nil
 }
 
+// Checks that the original device still belongs to the sole owner, holds the same identity key and can write config.
 func (self *islandRecoveryOriginalWriter) eligible(state *ConfigState) bool {
 	row := state.SidecarRow(self.sidecarId)
 	return len(state.members) == 1 && state.Member(self.memberId).GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER &&
@@ -111,6 +115,7 @@ func (self *islandRecoveryOriginalWriter) checkPosition(state *ConfigState, know
 	return nil
 }
 
+// Verifies the signed BASE witness with the original writer's key and checks its predecessor and rows.
 func (self *islandRecoveryOriginalWriter) verifyAtTip(state *ConfigState, detached *islandRecoveryDetachedBase) error {
 	if state.n == math.MaxUint64 {
 		return ErrIslandRecoveryDetachedWitness
@@ -129,7 +134,7 @@ func (self *islandRecoveryOriginalWriter) verifyAtTip(state *ConfigState, detach
 		return ErrIslandRecoveryDetachedWriter
 	}
 	const typ = bridge.SignedType_SIGNED_PROJECTION_HEADER
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgEd25519, self.key[:]); err != nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgSigning, self.key[:]); err != nil {
 		return ErrIslandRecoveryDetachedWitness
 	}
 	if !bytes.Equal(header.GetNetworkId(), entry.GetNetworkId()) || header.GetVersion() != entry.GetN() ||

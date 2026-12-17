@@ -510,7 +510,7 @@ func TestDaemonSearchControlShowsAuthorizedFilePath(t *testing.T) {
 	world := newTestEngineWorld(t, nil, plain, private, outside)
 	daemon := newTestSearchDaemon(t, &testSearchBackends{tools: testSearchTools(t, world)})
 	for _, mode := range []string{DaemonModeControl, DaemonModeMcp} {
-		t.Run(mode, func(t *testing.T) {
+		func(t *testing.T) {
 			session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version"}}
 			reply := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"search","params":{"query":"harbor"}}`), session, runUnbounded)
 			var result SearchToolResult
@@ -541,7 +541,7 @@ func TestDaemonSearchControlShowsAuthorizedFilePath(t *testing.T) {
 			if whole != 1 {
 				t.Fatalf("search returned %d whole hits, wanted the plain file alone", whole)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -570,12 +570,12 @@ func TestDaemonSearchFilePathsRequiresAPlainFileAction(t *testing.T) {
 			Fields: map[string]string{"path": existingPath}}, want: existingPath},
 		{name: "ordinary file", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"}, Open: plain}, want: releasedPath},
 	} {
-		t.Run(row.name, func(t *testing.T) {
+		func(t *testing.T) {
 			daemonSearchFilePaths([]*SearchToolHit{row.hit})
 			if row.hit != nil && row.hit.Fields["path"] != row.want {
 				t.Fatal("the display field differed from the already authorized path")
 			}
-		})
+		}(t)
 	}
 }
 

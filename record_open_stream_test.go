@@ -63,23 +63,15 @@ type testOpenStreamEntry struct {
 	version      uint32
 }
 
-// The agent's certificate under the writer's identity key.
+// The agent's certificate naming the writer, with no signature of its own: the header's double signature covers it
+// (owner decision 821).
 func (self *testOpenStreamWorld) cert(t *testing.T) []byte {
 	t.Helper()
-	body, err := proto.Marshal(&protocol.AgentCert{
+	cert, err := proto.Marshal(&protocol.AgentCert{
 		SidecarId:  self.writerId.Bytes(),
 		AgentId:    self.agentId.Bytes(),
 		PublicKey:  self.subkey.Public().(ed25519.PublicKey),
 		NotAfterMs: self.time.Add(24 * time.Hour).UnixMilli(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert, err := proto.Marshal(&bridge.Signed{
-		Body:      body,
-		SignerId:  self.writerId.Bytes(),
-		Signature: testRecordSigningKey(self.identity).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
-		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +164,7 @@ type testOpenStreamAuth struct {
 
 func (self testOpenStreamAuth) IdentityKey(sidecarId Id) []byte {
 	if sidecarId == self.world.writerId {
-		return self.world.identity.Public().(ed25519.PublicKey)
+		return testIdentityPublicKey(self.world.identity)
 	}
 	return nil
 }
@@ -366,7 +358,7 @@ func TestRecordOpenStreamVersionsRefuseEachOther(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, provenance, err := opened.KindBodySource(world.identity.Public().(ed25519.PublicKey), DefaultSidecarAgentSubkeySettings(), nil)
+		_, provenance, err := opened.KindBodySource(testIdentityPublicKey(world.identity), DefaultSidecarAgentSubkeySettings(), nil)
 		if err != nil || provenance != c.want {
 			t.Fatalf("%s: the opening read %s, %v", c.name, provenance, err)
 		}
@@ -398,7 +390,7 @@ func TestRecordOpeningStreamsAV3Body(t *testing.T) {
 		t.Fatalf("the entry did not read into a blob: %v", err)
 	}
 	defer read.CommittedBlob.Close()
-	identity := world.identity.Public().(ed25519.PublicKey)
+	identity := testIdentityPublicKey(world.identity)
 	var provenance RecordAgentProvenance
 	var body BlobSource
 	var openErr error
@@ -452,7 +444,7 @@ func TestRecordPacketVerifiesAV3BodyStreaming(t *testing.T) {
 	}
 	opening := &protocol.Opening{Header: entry.signedHeader, Salt: read.Salt, Body: committed, Version: entry.version}
 	keys := []*protocol.DisclosedKey{{
-		SidecarId: world.writerId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: world.identity.Public().(ed25519.PublicKey),
+		SidecarId: world.writerId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: testIdentityPublicKey(world.identity),
 	}}
 	var verified *recordVerifyBody
 	growth := evsHeapGrowthWhile(t, func() {

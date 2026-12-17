@@ -351,30 +351,6 @@ func TestEvsLocalReceiveOwnedRefQueues(t *testing.T) {
 	}
 }
 
-// The test transport carries the remote holder's identity as an evs/store stream would.
-type evsQueuedGitTestHolder struct {
-	http.RoundTripper
-	holderId Id
-	genesis  [32]byte
-}
-
-func (self *evsQueuedGitTestHolder) HintHolderId() Id {
-	return self.holderId
-}
-
-func (self *evsQueuedGitTestHolder) StorageGenesisSha256() [32]byte {
-	return self.genesis
-}
-
-// Cache reads refer to the same store as queued writes.
-func (self *evsQueuedGitTestHolder) HintStoreGenesis() [32]byte {
-	return self.StorageGenesisSha256()
-}
-
-func (self *evsQueuedGitTestHolder) FeedHints(context.Context, *PushHolderLane, func()) (func(), error) {
-	return func() {}, nil
-}
-
 // Git has its own journal. It must post a pending revocation first even when the file queue is empty.
 func TestEvsLocalReceiveQueuesGitBehindPendingRevocation(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
@@ -853,7 +829,7 @@ func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
 // Only after the bound and margin pass with the holder's head unchanged may another attempt replace it.
 func TestEvsLocalReceiveRecoversAcknowledgedSharedQueue(t *testing.T) {
 	for _, retryPending := range []bool{false, true} {
-		t.Run(fmt.Sprintf("retryPending=%v", retryPending), func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			client := publisher.writer.test.client
@@ -929,7 +905,7 @@ func TestEvsLocalReceiveRecoversAcknowledgedSharedQueue(t *testing.T) {
 			if statuses, err := restarted.JournalStatus(); err != nil || len(statuses) != 0 {
 				t.Fatalf("the journal after delivery: %+v, %v", statuses, err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1177,7 +1153,7 @@ func checkSharedGitQueueResolution(t *testing.T, schedule string) {
 // exact durable record after a stock Git push. A legacy SENT alone remains ambiguous even when the local tip agrees.
 func TestEvsLocalReceiveSharedQueueUpgrade(t *testing.T) {
 	for _, schedule := range []string{"local", "local-with-newer", "sent"} {
-		t.Run(schedule, func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			client := publisher.writer.test.client
@@ -1293,6 +1269,6 @@ func TestEvsLocalReceiveSharedQueueUpgrade(t *testing.T) {
 			if err != nil || !evsOidEqual(ref.Tip, &tip) || receiver.headVersion("main") != 1 || publisher.posted() != 1 {
 				t.Fatalf("the upgraded ref: %+v, %v, %d posts", ref, err, publisher.posted())
 			}
-		})
+		}(t)
 	}
 }

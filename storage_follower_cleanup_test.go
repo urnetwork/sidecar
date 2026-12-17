@@ -50,11 +50,7 @@ func requireStorageFollowerScratch(t *testing.T, store SidecarStore, empty bool)
 // report both errors, and check the startup sweep if storage stays blocked.
 func TestStorageFollowerReleasesClosingPage(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
-		name := "transient"
-		if persistent {
-			name = "persistent"
-		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			pages := newStorageFollowerTestPages(t)
 			backend := &storageFollowerFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
 			keys := newFakeKeyStore()
@@ -96,7 +92,7 @@ func TestStorageFollowerReleasesClosingPage(t *testing.T) {
 				requireStorageFollowerScratch(t, store, true)
 			}
 			requireStoreFile(t, store, "kept", []byte("durable"))
-		})
+		}(t)
 	}
 }
 
@@ -104,11 +100,7 @@ func TestStorageFollowerReleasesClosingPage(t *testing.T) {
 // one chunk. Its Abort runs both on a complete page and on a truncated one.
 func TestStorageFollowerReportsStagingCleanup(t *testing.T) {
 	for _, truncated := range []bool{false, true} {
-		name := "complete"
-		if truncated {
-			name = "truncated"
-		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			pages := newStorageFollowerTestPages(t)
 			backend := &storageFollowerFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
 			_, store := scratchTestEnrolledInstance(t, backend, newFakeKeyStore())
@@ -137,7 +129,7 @@ func TestStorageFollowerReportsStagingCleanup(t *testing.T) {
 			}
 			testConfigStatesEqual(t, client.State(), pages.world.net.log.State())
 			requireStorageFollowerScratch(t, store, true)
-		})
+		}(t)
 	}
 }
 

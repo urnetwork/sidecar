@@ -23,7 +23,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/urnetwork/sidecar/internal/computeclause"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The routes, as errors name them.
@@ -125,7 +125,7 @@ func (self *computeTermsAnswer) read(route string, settings *ComputeClientSettin
 		if clause.Version == nil || *clause.Version <= 0 || clause.Text == nil || *clause.Text == "" {
 			return nil, computeReplyError(route, "the web search clause lacks its version or text")
 		}
-		if settings.TermsTextMaxByteCount < len(*clause.Text) || !computeclause.TextValid(*clause.Text) {
+		if settings.TermsTextMaxByteCount < len(*clause.Text) || !protocol.ComputeTermsClauseTextValid(*clause.Text) {
 			return nil, computeReplyError(route, "the web search clause's text is past its bound or holds a control character")
 		}
 		terms.WebSearchClause = &ComputeTermsClause{Version: *clause.Version, Text: *clause.Text}

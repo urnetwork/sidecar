@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The segment retention boundary for a device caching another holder's EVS
 // store (DESIGN §11.11, D-EVS-76). It uses the existing sealed mirror. Only
 // immutable segments whose caller confirmed holder custody and cleared all
@@ -18,6 +20,9 @@ import (
 	"strings"
 	"sync"
 )
+
+// Keep the client's pointer typed to the public segment cache wherever the client can open it.
+type evsClientSegmentCache = EvsMirrorSegmentCache
 
 // One client's segment cache. Safe for concurrent use. Access order and
 // candidates live in memory. Offline pins and outstanding admissions survive
@@ -91,11 +96,7 @@ func (self *EvsClient) MirrorSegmentCache() (*EvsMirrorSegmentCache, error) {
 }
 
 // The offline pin's sealed marker, beside the mirror's object families.
-const (
-	evsMirrorCachePinName       = "cache-pin"
-	evsMirrorCacheHoldDirectory = "cache-hold"
-	evsMirrorCacheRetiredHold   = "retired"
-)
+const evsMirrorCachePinName = "cache-pin"
 
 // Durably keeps or releases a repo's offline pin. A full mirror, mount or
 // outstanding admission still protects the objects it owns after release.
@@ -200,42 +201,6 @@ func (self *EvsMirrorSegmentCache) MarkClean(admission EvsMirrorSegmentAdmission
 // Uses one sealed marker per admission, scoped to the digest in its repo.
 func (self EvsMirrorSegmentAdmission) holdName() string {
 	return evsMirrorCacheHoldPrefix(self.SegmentId) + evsUrlId(self.AdmissionId)
-}
-
-func evsMirrorCacheHoldPrefix(segmentId [sha256.Size]byte) string {
-	return evsMirrorCacheHoldDirectory + "/" + hex.EncodeToString(segmentId[:]) + "/"
-}
-
-// Commits a sealed marker under the same durability contract as the segment.
-func writeEvsMirrorCacheMarker(store SidecarStore, name string, value string) error {
-	writer, err := store.Create(name)
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := io.WriteString(writer, value); err != nil {
-		return err
-	}
-	return writer.Commit()
-}
-
-// A newly created segment retires older proofs of its previous incarnation.
-// Retired holds still protect the bytes until their own release. Retirement
-// runs on allocation so an explicit removal can free space on a full disk.
-func (self *EvsMirrorStore) retirePriorCacheHoldsWithLock(segmentId [sha256.Size]byte, currentHold string) error {
-	holds, err := self.store.List(evsMirrorCacheHoldPrefix(segmentId))
-	if err != nil {
-		return err
-	}
-	for _, hold := range holds {
-		if hold.Name == currentHold {
-			continue
-		}
-		if err := writeEvsMirrorCacheMarker(self.store, hold.Name, evsMirrorCacheRetiredHold); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Authenticates the hold's state before clearing it. A retired hold can be

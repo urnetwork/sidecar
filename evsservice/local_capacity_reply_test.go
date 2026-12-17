@@ -32,7 +32,7 @@ func TestEvsQuotaRefusalReplyLocalCapacity(t *testing.T) {
 		{"hosted_rate", "evs_closure_uploads_per_s", false, 1500, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, "2"},
 		{"message_receipt_bytes", evsReadReceiptBytesLimitKey, false, 0, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			refusal := &sidecar.QuotaRefusal{LimitKey: tc.limitKey, Limit: 73, Used: 80, RetryAfterMs: tc.retryMs, Upgrade: tc.upgrade}
 			recorder := httptest.NewRecorder()
 			request := &EvsRequest{Writer: recorder}
@@ -53,7 +53,7 @@ func TestEvsQuotaRefusalReplyLocalCapacity(t *testing.T) {
 			if got := header.Get("Retry-After"); got != tc.retryAfter || header.Values("Retry-After") != nil && tc.retryAfter == "" {
 				t.Fatalf("Retry-After = %q, want %q", header.Values("Retry-After"), tc.retryAfter)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestEvsQuotaRefusalReplyLocalCapacity(t *testing.T) {
 // holder. The real route must answer before writing a segment.
 func TestUploadSegmentLocalCapacityQuotaReply(t *testing.T) {
 	for _, limitKey := range []string{"store_cap", "store_disk"} {
-		t.Run(limitKey, func(t *testing.T) {
+		func(t *testing.T) {
 			fixture := newUploadFixture(t)
 			first := testSegment(fixture.repoId, 4096, 1)
 			firstId := sha256.Sum256(first)
@@ -85,6 +85,6 @@ func TestUploadSegmentLocalCapacityQuotaReply(t *testing.T) {
 			if !bytes.Equal(fixture.object("seg-1", SegmentKey(fixture.repoId, firstId)), first) {
 				t.Fatal("the accepted fixture segment changed")
 			}
-		})
+		}(t)
 	}
 }

@@ -93,7 +93,7 @@ func (self *SupportPolicyLine) scope() string {
 	encoded, _ := json.Marshal(struct {
 		Host    string
 		Readers []SupportSubprocessor
-	}{self.Host, slices.Compact(readers)})
+	}{Host: self.Host, Readers: slices.Compact(readers)})
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
 }

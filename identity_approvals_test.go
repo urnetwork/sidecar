@@ -202,7 +202,7 @@ func TestVetoCountersignedWhenCovered(t *testing.T) {
 		t.Error("the veto does not name the standing admin device as signer")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO,
-		bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+		bridge.SignedKeyAlgDouble, identity.IdentityPublicKey); err != nil {
 		t.Errorf("the veto's identity signature: %v", err)
 	}
 	publicKey := world.authority.LiveKeys(identity.SidecarId)[0].GetPublicKey()

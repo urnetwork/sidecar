@@ -1,8 +1,9 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Pi's grep and find in the local profile (DESIGN-COMPUTE §7.5, IC-7): Pi 1.5.0's names, arguments and output, in Go
-// over the agent's workspace, never rg or fd, so nothing starts a process (CO-6). Both walk the workspace in name
-// order, leave out every .git spelling, and stay inside the workspace: a link resolving outside is not followed.
+// over the agent's workspace, never rg or fd, so nothing starts a process (CO-6); on the js legs that is the browser's
+// memory (harness_workspace_memory.go). Both walk the workspace in name order, leave out every .git spelling, and stay
+// inside the workspace: a link resolving outside is not followed.
 //
 //   - grep matches each line of each file against the pattern (Go's RE2, which reads ripgrep's common syntax; literal
 //     quotes it; ignoreCase folds case), a glob narrowing the files, context lines around each match, at most limit
@@ -110,7 +111,7 @@ func harnessGlobSegments(glob []string, name []string) bool {
 // Walks the workspace beneath held in name order, calling visit with each path relative to the workspace, each
 // relative to held, and its entry; .git spellings are left out with all they hold, and visit's fs.SkipAll ends the walk.
 func harnessWorkspaceWalk(workspace *harnessWorkspace, held string, visit func(name string, relative string, entry fs.DirEntry) error) error {
-	return fs.WalkDir(workspace.root.FS(), held, func(name string, entry fs.DirEntry, err error) error {
+	return fs.WalkDir(workspace.walkFS(), held, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// a path gone, or a link out the root refused, is passed over
 			if name == held {

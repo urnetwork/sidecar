@@ -36,7 +36,7 @@ func requireEnc6BoundaryLoopback(t *testing.T) {
 // in-process fake cloud resource. No attestation verdict is asserted, and the test has no provider-delete handoff.
 func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *testing.T) {
 	for _, cloud := range []string{"gcp", "aws"} {
-		t.Run(cloud, func(t *testing.T) {
+		func(t *testing.T) {
 			requireEnc6BoundaryLoopback(t)
 
 			world := newConfigFollowWorld(t, 1, nil)
@@ -129,7 +129,7 @@ func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *t
 			}
 			requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
 			t.Logf("%s ordinary tagged admission control landed at pin %d", cloud, landed.Pin.GetVersion())
-		})
+		}(t)
 	}
 }
 

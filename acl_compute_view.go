@@ -12,10 +12,12 @@
 //	calendar      on, through auto egress (§23)
 //	connect       on, every service, service_call offered, members' own definitions, through auto egress (§25)
 //	support       egress on, agents writing and attaching the log (§28.6)
-//	approvals     the classifier deciding all five kinds, 23 to 27 (§27.10, CO-40)
+//	approvals     one switch for the classifier, on by default (§27.10, QD-1676)
 //	disclosures   the network's acknowledgments, none by default (§2.8, CO-41), CTRUST-M12-02's to verify
 //	history       a member's share of the network's storage, auto (Q-CTXH-16)
 //	budgets       the policy's own; the defaults are BudgetSettings', which apply whatever the block says (§16.4)
+//	programs      who may see a member's shared program: anyone, unless the block narrows it to the team or turns it
+//	              off (§29.12; QD-1521), which program_team.go turns into a share's audience and kind 28's refusal
 //
 // Sidecar.ComputePolicy reads the block the device's verified head compiled. A device that has not read its head yet
 // answers ErrComputePolicyUnread rather than the defaults, so a block that narrows is never read as wide before it
@@ -31,6 +33,8 @@ import (
 	"errors"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -43,6 +47,8 @@ type ComputePolicyView struct {
 	block *AclComputeBlock
 	// whether the network's compute_policy feature is on at the state the view read
 	featureOn bool
+	// The verified head may still be installing or require migration to an explicit choice.
+	approvalPolicyHeld bool
 }
 
 // The view of block, nil for none, under a state where the compute_policy feature is on or off.
@@ -53,16 +59,67 @@ func NewComputePolicyView(block *AclComputeBlock, featureOn bool) *ComputePolicy
 // The view of this device's network, from the block its verified config head compiled: ErrComputePolicyUnread while
 // no follower stands, no state is verified or no head compiled.
 func (self *Sidecar) ComputePolicy() (*ComputePolicyView, error) {
+	state, installed, err := self.computePolicySnapshot()
+	if err != nil {
+		return nil, err
+	}
+	view := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
+	// automatic approvals as computePolicy reads them: held until the policy installed for this head is the follower's,
+	// and while the head has yet to write the approvals switch explicitly
+	follower := self.ConfigFollower()
+	view.approvalPolicyHeld = follower == nil || !follower.approvalPolicyCurrent(state, installed.local) ||
+		!installed.local.approvalPolicyKnown
+	return view, nil
+}
+
+// Reads effective signed config and its installed local ACL policy at one exact pin.
+func (self *Sidecar) computePolicySnapshot() (*ConfigState, *aclEngineInstall, error) {
+	identity := self.Identity()
+	follower := self.ConfigFollower()
+	if identity == nil || follower == nil {
+		return nil, nil, ErrComputePolicyUnread
+	}
+	engine, client := follower.StandingPolicy()
+	if engine == nil || client == nil || engine.sidecarId != identity.SidecarId {
+		return nil, nil, ErrComputePolicyUnread
+	}
+	state := client.State()
+	installed := engine.installed.Load()
+	if state == nil || client.Fork() != nil || state.NetworkId() != identity.NetworkId ||
+		installed == nil || installed.local == nil || !proto.Equal(installed.state.Pin(), state.Pin()) {
+		return nil, nil, ErrComputePolicyUnread
+	}
+
+	current := self.Identity()
+	currentEngine, currentClient := follower.StandingPolicy()
+	if current == nil || current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId ||
+		current.ClientId != identity.ClientId || current.Generation != identity.Generation ||
+		self.ConfigFollower() != follower || currentEngine != engine || currentClient != client ||
+		client.State() != state || client.Fork() != nil || engine.installed.Load() != installed {
+		return nil, nil, ErrComputePolicyUnread
+	}
+	return state, installed, nil
+}
+
+// Read the view and the policy for automatic approvals together. A new base takes effect before its local policy
+// is installed, so withhold the previous head's switch until the installed policy matches the verified head.
+func (self *Sidecar) computePolicy() (*ComputePolicyView, *AclLocalPolicy, error) {
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return nil, ErrComputePolicyUnread
+		return nil, nil, ErrComputePolicyUnread
 	}
 	state := follower.VerifiedState()
 	local := follower.AclLocal()
 	if state == nil || local == nil {
-		return nil, ErrComputePolicyUnread
+		return nil, nil, ErrComputePolicyUnread
 	}
-	return NewComputePolicyView(local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)), nil
+	view := NewComputePolicyView(local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
+	if !follower.approvalPolicyCurrent(state, local) {
+		view.approvalPolicyHeld = true
+		return view, nil, nil
+	}
+	view.approvalPolicyHeld = !local.approvalPolicyKnown
+	return view, local, nil
 }
 
 // The block, nil for none. The caller must not change it.
@@ -101,6 +158,14 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 		models.Providers = slices.Clone(self.block.Providers)
 	}
 	return models
+}
+
+// The network's model egress restriction, any where left out (§30.8).
+func (self *ComputePolicyView) ModelEgressPolicy() AclComputeModelEgress {
+	if self.block == nil || self.block.ModelEgress == "" {
+		return AclComputeModelEgressAny
+	}
+	return self.block.ModelEgress
 }
 
 // The enclaves' floor: AP unless the block raises it (Q-PROV-2).
@@ -258,18 +323,22 @@ func (self *ComputePolicyView) Support() *ComputeSupportPolicy {
 	return support
 }
 
-// The kinds the safety classifier may decide in the network's tainted runs (§27.10): all five unless the block names
-// fewer, an empty list sending every such approval to a person.
+// The protocol's eligible kinds when the network allows automatic approvals, or none when it asks.
 func (self *ComputePolicyView) ApprovalsAuto() []SidecarActionKind {
-	if self.block == nil || self.block.Approvals == nil {
-		return slices.Clone(aclComputeApprovalKindsAll)
+	if !self.approvalAutoAllowed() {
+		return nil
 	}
-	return slices.Clone(self.block.Approvals.Auto)
+	return slices.Clone(aclComputeApprovalKindsAll)
 }
 
-// Whether the classifier may decide kind's approvals in this network.
-func (self *ComputePolicyView) ApprovalAutoAllowed(kind SidecarActionKind) bool {
-	return slices.Contains(self.ApprovalsAuto(), kind)
+// The same network decision for every kind. The approval path checks channel eligibility separately.
+func (self *ComputePolicyView) ApprovalAutoAllowed(_ SidecarActionKind) bool {
+	return self.approvalAutoAllowed()
+}
+
+// The switch shared by the public boolean and the compatibility list of eligible kinds.
+func (self *ComputePolicyView) approvalAutoAllowed() bool {
+	return self != nil && !self.approvalPolicyHeld && self.block.approvalAutoAllowed()
 }
 
 // The network's acknowledgments, by id as the block writes them; none by default.
@@ -307,6 +376,15 @@ func (self *ComputePolicyView) Budgets() []AclComputeBudget {
 	return slices.Clone(self.block.Budgets)
 }
 
+// programs.share as this device reads it (§29.12; QD-1521): anyone where the network has no block or its block names
+// none, else as the block names it, read through ProgramsShareModeOf as every reader reads it. Never unspecified.
+func (self *ComputePolicyView) ProgramsShare() protocol.ProgramsShareMode {
+	if self.block == nil || self.block.Programs == nil {
+		return protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	}
+	return ProgramsShareModeOf(self.block.Programs.Share)
+}
+
 // The network's floor and providers for INFER's router (InferComputeBlockSource), read at each check.
 type sidecarComputeBlockSource struct {
 	sidecar *Sidecar
@@ -318,6 +396,10 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	view, err := self.sidecar.ComputePolicy()
 	if err != nil {
 		return nil, err
+	}
+	// Dispatch cannot enforce a narrowed route until PLAN-M12-12 wires the choice.
+	if view.ModelEgressPolicy() != AclComputeModelEgressAny {
+		return nil, ErrModelEgressUnwired
 	}
 	return view.NetworkModels(), nil
 }

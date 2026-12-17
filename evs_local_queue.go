@@ -18,6 +18,7 @@ type evsGitQueueSlot struct {
 	Seq uint64 `json:"seq"`
 }
 
+// Whether a verified head covered this edit or a tip conflict ended it.
 func (self *evsQueueGit) retired() bool {
 	return self.Covered || self.TipConflict
 }
@@ -497,6 +498,7 @@ func evsGitQueuePin(id Id) string {
 	return evsLocalDaemonRefPrefix + "/queue/" + evsUrlId(id)
 }
 
+// Moves the local ref and pins the queued object in one transaction. A deletion pins the old tip.
 func (self *EvsGitReceiver) moveGit(ctx context.Context, name string, next, old *EvsGitOid, update *EvsJournalUpdate) error {
 	lines := []string{evsUpdateRefLine(name, next, old)}
 	if update.Queue != nil {

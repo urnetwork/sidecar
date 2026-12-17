@@ -17,7 +17,11 @@
 //	                              passes them, so a compile restores at that previous base (bridge_forward_compile.go)
 //	rows/<rows_sha256 hex>        a base's ProjectionRows, verbatim; the newest compiled base's, the one before it and
 //	                              any newer kept
-//	head/<v, 20 digits>-<sha hex> a verified config head's files, the newest HeadCacheCount kept
+//	head/<v, 20 digits>-<sha hex> a verified config head's files but its keys/ files, the newest HeadCacheCount kept
+//	keys/<hash hex>               a signing key a head carried or a compile found (signing_keys.go; D-TEAM-44), the
+//	                              newest ForwarderSettings.SigningKeys' MemoryKeyCount a compile looked up also in
+//	                              memory; a head's durable together at one sync before its head/ record, and not put
+//	                              in memory (keepHeadKeys; QD-1837)
 //	gen/<g, 20 digits>            RK_g with its Signed GenRotate (bridge_forward_keys.go)
 //	poisoned/<g, 20 digits>       the Signed GenRotate of a generation §10.9's checks refused, with the refusal, so the
 //	                              same statement is refused again with no judging (bridge_forward_keys.go)
@@ -26,8 +30,9 @@
 //	compiled                      the newest compile the sink took (bridge_forward_compile.go)
 //	bindings.json                 the binding cache (bridge_compile_local.go)
 //
-// A page's rows are held whole as api answers them, and a head's files whole as its reader answers them: streaming
-// both through the store is the review phase's storage-backed compile (QD-641).
+// A page's rows are held whole as api answers them, and a head's files whole as its reader answers them, but for its
+// signing keys, which go one at a time to keys/: streaming both through the store is the review phase's
+// storage-backed compile (QD-641).
 
 package sidecar
 
@@ -59,6 +64,8 @@ const (
 	forwarderGenerationPrefix = "gen/"
 	forwarderPoisonedPrefix   = "poisoned/"
 	forwarderCompiledName     = "compiled"
+	// the signing keys its compiles have used, one a key named by its hash in hex (Forwarder.signingKeys)
+	forwarderSigningKeyPrefix = "keys/"
 	// the digits a position, a version or a generation is written in, so names sort in number order
 	forwarderNumberDigits = 20
 )

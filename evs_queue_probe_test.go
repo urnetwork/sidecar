@@ -21,7 +21,8 @@ func TestEvsQueueWorkingSetStaysUnder4MiB(t *testing.T) {
 	}
 	ctx := context.Background()
 	writer, evs, _ := newEvsWriteWorkingSetWriter(t)
-	holder := &evsQueueTestHolder{next: &evsTestTransport{handler: evs}, holderId: evsTestId("holder")}
+	// a queued write names its store by the holder and its Genesis, so the holder has one, as newEvsQueueTestWriter's
+	holder := &evsQueueTestHolder{next: &evsTestTransport{handler: evs}, holderId: evsTestId("holder"), genesis: [32]byte{1}}
 	queueWriter := &evsQueueTestWriter{evsTestWriter: writer, holder: holder}
 	queueWriter.hold(t)
 	holder.goAway()

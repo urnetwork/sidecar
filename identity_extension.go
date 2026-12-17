@@ -22,3 +22,13 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 func (self *Sidecar) checkBrowserAdmissionDependency(ctx context.Context, dependency *browserAdmissionDependency) error {
 	return ErrSidecarActRefused
 }
+
+// The forwarding delegation cannot retain or replace a device's identity store.
+func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, check func() error) (Id, error) {
+	return Id{}, ErrSidecarStartOverStore
+}
+
+// Only the enrolling host can commit a replacement to sidecar.json.
+func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarStateDocument, check func() error) error {
+	return ErrSidecarStartOverStore
+}

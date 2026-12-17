@@ -144,6 +144,8 @@ type InferRequest struct {
 	// The signed Harness registration for accounting. AgentId is the live
 	// session handle for local conversations and disclosure events.
 	billingAgentId *Id
+	// The rendered Harness skill sections' byte counts, excluding the cache salt and instructions.
+	harnessSkillSectionByteCounts []int
 }
 
 // The agent whose balance lines and charges a call uses. Callers outside a

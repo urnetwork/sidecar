@@ -285,6 +285,7 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 		"settings.Search.CacheByteCount",
 		"settings.Search.AllCacheByteCount",
 		"settings.Search.UnusedAllAge",
+		"settings.Evs.CacheByteCount",
 		"settings.Alarms.AdmissionCapTimeout",
 		"settings.Storage.CapByteCount",
 		"settings.Storage.CacheByteCount",

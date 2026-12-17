@@ -53,8 +53,8 @@ func TestStorageMigrationRefInventoryOnDisk(t *testing.T) {
 // The earlier full local listing holds every name at once. Both children start with the same filenames
 // in the backend, outside the measured interval. Counting the flat directory must not copy the names.
 func TestStorageMigrationRefInventoryLocalWorkingSet(t *testing.T) {
-	mode, child := evsHeapProbeCaseInChild(t, []string{"count", "list"})
-	if !child {
+	mode, parent := evsHeapProbeCaseInChild(t, []string{"count", "list"})
+	if parent {
 		return
 	}
 	const count = 200_000
@@ -85,8 +85,8 @@ func TestStorageMigrationRefInventoryLocalWorkingSet(t *testing.T) {
 // Streams an inventory larger than the 4 MiB bound into the migration's sealed file. The complete-list control
 // uses the same source and makes the working-set difference between the two consumers observable.
 func TestStorageMigrationRefInventoryWorkingSet(t *testing.T) {
-	mode, child := evsHeapProbeCaseInChild(t, []string{"paged", "whole"})
-	if !child {
+	mode, parent := evsHeapProbeCaseInChild(t, []string{"paged", "whole"})
+	if parent {
 		return
 	}
 	const count = 100_000
@@ -216,6 +216,23 @@ func TestStorageMigrationColdReplayWorkingSet(t *testing.T) {
 		t.Fatalf("the transcript holds %d bytes, want more than %d", byteCount, evsTestWorkingSetByteCount)
 	}
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
+			// the verify's fresh read above the head (evsMigrationLog.verify): the listed head and nothing else
+			for _, frame := range []*protocol.EvsReadFrame{
+				{Head: &protocol.EvsHeadSummary{RefId: world.refId.Bytes(), Version: versionCount, Chain: chain[:]}},
+				{End: true},
+			} {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err == nil {
+					_, err = writer.Write(encoded)
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+			return
+		}
 		query := request.URL.Query()
 		since, sinceErr := strconv.ParseUint(query.Get("since"), 10, 64)
 		limit, limitErr := strconv.ParseUint(query.Get("limit"), 10, 64)

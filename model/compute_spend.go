@@ -124,10 +124,11 @@ type ComputeSpendGroup struct {
 	Sums      ComputeSpendSums
 }
 
-// The sums' columns, as each read selects them.
+// The sums' columns, as each read selects them: the cache writes (§50.11) last, every lifetime summed as the rollups
+// keep them.
 const computeSpendSumColumns = `sum(input_tokens)::bigint, sum(output_tokens)::bigint, sum(cached_tokens)::bigint,
 	sum(seconds)::bigint, sum(egress_bytes)::bigint, sum(searches)::bigint,
-	sum(amount_nano_usd)::bigint, sum(refunded_nano_usd)::bigint, sum(count)::bigint`
+	sum(amount_nano_usd)::bigint, sum(refunded_nano_usd)::bigint, sum(count)::bigint, sum(cache_write_tokens)::bigint`
 
 // The breakdown's key columns as a select list, ordering list and group list, each led by a comma, or empty.
 func (self ComputeSpendBy) clauses() (selected string, ordered string) {
@@ -167,7 +168,8 @@ func computeSpendGroupScan(rows operator.DbRows, by ComputeSpendBy, withDay bool
 	}
 	sums := &group.Sums
 	dest = append(dest, &sums.Units.InputTokens, &sums.Units.OutputTokens, &sums.Units.CachedTokens, &sums.Units.Seconds,
-		&sums.Units.EgressBytes, &sums.Units.Searches, &sums.AmountNanoUsd, &sums.RefundedNanoUsd, &sums.Count)
+		&sums.Units.EgressBytes, &sums.Units.Searches, &sums.AmountNanoUsd, &sums.RefundedNanoUsd, &sums.Count,
+		&sums.Units.CacheWriteTokens)
 	if err := rows.Scan(dest...); err != nil {
 		return nil, err
 	}
@@ -370,7 +372,7 @@ func ComputeStatementDaysInTx(env operator.Env, ctx context.Context, tx operator
 	rows, err := tx.Query(ctx, `
 		SELECT to_char(day, 'YYYY-MM-DD'), kind, sidecar_id, agent_id, catalog_id, member_id, provider, enclave_id,
 			input_tokens, output_tokens, cached_tokens, seconds, egress_bytes, searches,
-			amount_nano_usd, refunded_nano_usd, count
+			amount_nano_usd, refunded_nano_usd, count, cache_write_tokens
 		FROM compute_charge_day
 		WHERE network_id = $1 AND day >= $2::date AND day < $3::date`+filter+`
 		ORDER BY day, kind, sidecar_id, agent_id NULLS FIRST, catalog_id NULLS FIRST, member_id NULLS FIRST, provider,
@@ -387,7 +389,7 @@ func ComputeStatementDaysInTx(env operator.Env, ctx context.Context, tx operator
 		var kind int16
 		err := rows.Scan(&dayText, &kind, &row.SidecarId, &row.AgentId, &row.CatalogId, &row.MemberId, &row.Provider, &row.EnclaveId,
 			&row.Units.InputTokens, &row.Units.OutputTokens, &row.Units.CachedTokens, &row.Units.Seconds, &row.Units.EgressBytes,
-			&row.Units.Searches, &row.AmountNanoUsd, &row.RefundedNanoUsd, &row.Count)
+			&row.Units.Searches, &row.AmountNanoUsd, &row.RefundedNanoUsd, &row.Count, &row.Units.CacheWriteTokens)
 		if err != nil {
 			return nil, err
 		}

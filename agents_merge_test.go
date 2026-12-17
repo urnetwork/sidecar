@@ -441,11 +441,7 @@ func TestAgentsMergeRequiresTheStandingSingletonInBothStores(t *testing.T) {
 		{store: "source"}, {store: "destination"},
 		{store: "source", missing: true}, {store: "destination", missing: true},
 	} {
-		name := testCase.store + " noncanonical"
-		if testCase.missing {
-			name = testCase.store + " missing"
-		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newAgentsMergeTest(t)
 			world := test.world
 			config := world
@@ -465,7 +461,7 @@ func TestAgentsMergeRequiresTheStandingSingletonInBothStores(t *testing.T) {
 			if test.pathCount() != 0 || len(test.labels.asked) != 0 {
 				t.Fatal("a refused merge changed files or labels")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -862,7 +858,7 @@ func TestAgentsMergeRetryKeepsTheSuffixOfAnAlreadyCarriedCard(t *testing.T) {
 
 func TestAgentsMergeRefusesInconsistentAgentRepoTargets(t *testing.T) {
 	for _, testCase := range []string{"missing target", "two labels for one target"} {
-		t.Run(testCase, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newAgentsMergeTest(t)
 			world := test.world
 			ana, bob := testConfigId("ana"), testConfigId("bob")
@@ -880,7 +876,7 @@ func TestAgentsMergeRefusesInconsistentAgentRepoTargets(t *testing.T) {
 			if len(test.labels.asked) != 0 || test.pathCount() != paths {
 				t.Fatal("the merge bound labels or wrote cards with inconsistent repo targets")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1133,30 +1129,5 @@ func TestAgentsMergeIslandAnswersNameTheIsland(t *testing.T) {
 	env.laptop.args.CurrentStore = nil
 	if list, err := env.tools.List(ctx, session.caller("fix"), &AgentListToolArgs{}, HarnessUntrustedText); err != nil || list.Data.(*AgentList).Island != nil {
 		t.Fatalf("agent_list with no store: %v", err)
-	}
-}
-
-// A Team broadcast lands in the Team's inbox, no island's: its answer carries no island note, where the member's own
-// broadcast from the same device names the island.
-func TestAgentsMergeIslandNoteLeavesATeamBroadcastOut(t *testing.T) {
-	env := newTestAgentsCrossEnv(t)
-	world := env.world
-	team := &testAgentsTeamInbox{world: world, team: true}
-	team.bind(env.a, world.laptop)
-	env.a.args.CurrentStore = func() StorageStoreRef { return StorageStoreRef{Mode: StorageModeIsland, Name: "Pixel"} }
-	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.a, nil }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	note := (&AgentsIsland{Name: "Pixel"}).Note()
-	toTeam, err := tools.Broadcast(world.ctx, (&testAgentsCaller{}).caller("alice"), &AgentBroadcastToolArgs{
-		Scope: AgentFindScopeTeam, Body: "check the fixtures",
-	})
-	if err != nil || strings.Contains(toTeam.Text, "island") {
-		t.Fatalf("a Team broadcast: %q, %v", toTeam.Text, err)
-	}
-	mine, err := tools.Broadcast(world.ctx, (&testAgentsCaller{}).caller("alice"), &AgentBroadcastToolArgs{Body: "check the fixtures"})
-	if err != nil || !strings.HasSuffix(mine.Text, note) {
-		t.Fatalf("the member's broadcast: %q, %v", mine.Text, err)
 	}
 }

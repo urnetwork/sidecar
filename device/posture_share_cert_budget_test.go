@@ -118,7 +118,7 @@ func TestPostureShareCertRecordsCommitAndReclaimAtomically(t *testing.T) {
 		{"before publishing the manifest", 3, 3, ref3, ref4},
 		{"after publishing the manifest", 5, 4, ref4, ref3},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			attempt := store.survivor()
 			posture, _ := fixture.open(attempt)
 			attempt.killAtStep = test.killStep
@@ -131,7 +131,7 @@ func TestPostureShareCertRecordsCommitAndReclaimAtomically(t *testing.T) {
 			if len(survivor.record(test.present)) == 0 || len(survivor.record(test.removed)) != 0 {
 				t.Error("restart did not keep the referenced record and remove the orphan")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -214,7 +214,7 @@ func TestPostureReverifiesStoredShareCertificates(t *testing.T) {
 		{"matching digest but invalid signature", 3, damaged},
 		{"matching digest but invalid generation", 2, cert},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			corrupted := store.survivor()
 			manifest, err := decodePostureManifest(corrupted.record(postureManifestName))
 			if err != nil {
@@ -242,7 +242,7 @@ func TestPostureReverifiesStoredShareCertificates(t *testing.T) {
 			if _, err := restarted.SetState(state, fixture.log(1, fixture.tip())); !errors.Is(err, ErrPostureStoreFailed) {
 				t.Errorf("a compile reapplied the invalid floor: %v", err)
 			}
-		})
+		}(t)
 	}
 
 	legacy := store.survivor()

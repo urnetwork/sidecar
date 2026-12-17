@@ -1,8 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // Recording a Harness run (DESIGN-COMPUTE §7.7, §24.4-§24.6, §6.8, §21.6, D-HARN-3, R-HARN-8, R-CTXH-1, IC-19;
-// HARN-M11-08): a Harness run is a recURd run, recorded natively, never through hooks (DESIGN §16.7's table gains its
-// row, Appendix D). Two parts:
+// HARN-M11-08): a Harness run is recorded natively in sidecar (DESIGN §16.7 and Appendix D).
 //
 //	journal   harnessSessionJournal is the Harness's HarnessContextJournal over CTXH's SessionJournal and the harness-2
 //	          renderer: each node the loop journals becomes a session_entry of its run (SessionNodeOfHarness), its tool
@@ -12,7 +11,7 @@
 //	          what the record rebuilds wherever no redaction or stub marks a node, and the call's CallContext names
 //	          its input and system nodes, harness-2, the params and the request_sha256 of the path as recorded
 //	recorder  harnessRecorder writes the run's own entries beside them, observing the Harness's events in their
-//	          order: a stage-1 context at the run's first prompt (harness ur-harness, its version, the agent's label,
+//	          order: a stage-1 context at the run's first prompt (harness ur, its version, the agent's label,
 //	          the model, the title) and a stage-2 at each model change, carrying the run's prompts (RECORD.md section
 //	          4.3); each tool call a tool_call with empty input and output, its header's content a ContentRef to the
 //	          session entry that holds its result and details, the action id joining them (RecordToolActionId); each
@@ -47,7 +46,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The record's name for the Harness, as its runs' context and coverage entries carry it.
+// The name recorded in native context and coverage entries.
 const harnessRecordHarness = HarnessRunHarnessName
 
 var (
@@ -133,7 +132,8 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	}
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
 	root := &HarnessJournalNode{RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
-		Marks: node.Marks, Untrusted: node.Untrusted, Sender: node.Sender, Tool: node.Tool}
+		Marks: node.Marks, Untrusted: node.Untrusted, Sender: node.Sender, Tool: node.Tool,
+		ProgramId: node.ProgramId}
 	run, sessionNode, err := SessionNodeOfHarness(root, tool)
 	if err != nil {
 		return nil, nil, err
@@ -146,6 +146,7 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	return run, sessionNode, nil
 }
 
+// Copies an entry as a session root, leaving the original parent link intact.
 func harnessSessionRootEntry(entry *HarnessPiEntry) *HarnessPiEntry {
 	root := entry.Clone()
 	root.object.remove("parentId")
@@ -170,6 +171,45 @@ func (self *harnessSessionJournal) checkSystemItem(entry *HarnessPiEntry, contin
 
 // Journals node through the session journal, durable when it returns, and tells the recorder.
 func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
+	return self.journal(ctx, node, true)
+}
+
+// Journals a context_edit branch's node as Journal does, but as a copy (harness_context_edit.go): the recorder is not
+// told, since a copied prompt, response or tool result is no new prompt, call or tool execution, and no call's receipt
+// takes it. The copy is the run's own session entry, signed as any other, and the entry it copies stays as it was.
+func (self *harnessSessionJournal) journalCopy(ctx context.Context, node *HarnessJournalNode) error {
+	return self.journal(context.WithValue(ctx, harnessTurnAppendKey{}, (*harnessTurnReceipt)(nil)), node, false)
+}
+
+// The nodes of the path from key to its root, root first, as this journal holds them.
+func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJournalNode, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	path, err := self.pathWithLock(runId, key)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]*HarnessJournalNode, 0, len(path))
+	for _, node := range path {
+		nodes = append(nodes, node.node)
+	}
+	return nodes, nil
+}
+
+// Whether the run holds a node keyed key, on any of its branches.
+func (self *harnessSessionJournal) holdsKey(runId Id, key string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, ok := self.runs[runId]
+	if !ok {
+		return false
+	}
+	_, held := run.keyNodes[key]
+	return held
+}
+
+// Journals node, telling the recorder only where record.
+func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJournalNode, record bool) error {
 	if node == nil || node.Entry == nil {
 		return fmt.Errorf("%w: no entry", ErrSessionNodeRefused)
 	}
@@ -197,7 +237,7 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 		return fmt.Errorf("%w: the journal answered %d nodes for one", ErrSessionNodeRefused, len(journaled))
 	}
 	native, _ := store.(*SessionJournal)
-	func() {
+	committedModelChange := func() *HarnessPiEntry {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		sessionRun, ok := self.runs[node.RunId]
@@ -206,12 +246,46 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 			self.runs[node.RunId] = sessionRun
 		}
 		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
+		if self.recorder != nil && record {
+			return harnessModelChangeAfterAppend(sessionRun, node.Entry)
+		}
+		return nil
 	}()
 	if receipt != nil {
 		receipt.takeAppend(self, native, node, sessionNode, journaled[0])
 	}
-	if self.recorder != nil {
-		self.recorder.journaled(ctx, node, journaled[0])
+	if self.recorder != nil && record {
+		self.recorder.journaled(ctx, node, journaled[0], committedModelChange)
+	}
+	return nil
+}
+
+// A model change takes effect at its entry, or at the named tail of its system patch chain for a mode transition.
+func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry) *HarnessPiEntry {
+	if entry.Type() != HarnessPiEntryModelChange && !sessionHarnessIsSystem(entry) {
+		return nil
+	}
+	parentOf := func(entry *HarnessPiEntry) *HarnessPiEntry {
+		key, _ := entry.ParentId()
+		if parent, ok := run.keyNodes[key]; ok {
+			return parent.node.Entry
+		}
+		return nil
+	}
+	if entry.Type() == HarnessPiEntryModelChange {
+		if _, transition := harnessModeTransitionTail(parentOf(entry)); transition {
+			return nil
+		}
+		return entry
+	}
+	parent := parentOf(entry)
+	for parent != nil && sessionHarnessIsSystem(parent) {
+		parent = parentOf(parent)
+	}
+	if parent != nil && parent.Type() == HarnessPiEntryModelChange {
+		if tailId, transition := harnessModeTransitionTail(parentOf(parent)); transition && tailId == entry.Id() {
+			return parent
+		}
 	}
 	return nil
 }
@@ -249,6 +323,24 @@ func (self *harnessSessionJournal) pathWithLock(runId Id, inputKey string) ([]*h
 	}
 	slices.Reverse(path)
 	return path, nil
+}
+
+// Whether a held continuation parent sits on a path whose mode transition did not complete.
+func (self *harnessSessionJournal) hasInterruptedModeTransition(runId Id, inputKey string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run := self.runs[runId]; run == nil || run.keyNodes[inputKey] == nil {
+		return false
+	}
+	path, err := self.pathWithLock(runId, inputKey)
+	if err != nil {
+		return false
+	}
+	nodes := make([]*HarnessJournalNode, 0, len(path))
+	for _, node := range path {
+		nodes = append(nodes, node.node)
+	}
+	return len(harnessCompleteModePath(nodes)) < len(nodes)
 }
 
 // A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
@@ -573,7 +665,7 @@ type harnessRecorderArgs struct {
 	Redactor func() (*Redactor, error)
 	// The run files whose gaps a coverage entry names.
 	Runs HarnessRunStore
-	// The ur-harness version a context and a coverage entry name.
+	// The Harness version a context and a coverage entry name.
 	Version string
 	Clock   Clock
 	Log     Logger
@@ -751,36 +843,36 @@ func harnessUtf8Boundary(text string, at int) bool {
 	return at == len(text) || text[at]&0xC0 != 0x80
 }
 
-// What the journal tells the recorder of each node once it is journaled: a user's prompt, a model change, a tool's
-// result, whose tool_call names the session entry that holds it.
-func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournalNode, journaled *SessionJournaled) {
+// What the journal tells the recorder of each node once it is journaled: a user's prompt, a committed model change,
+// or a tool result whose tool_call names the session entry that holds it.
+func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournalNode, journaled *SessionJournaled, committedModelChange *HarnessPiEntry) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	run := self.runWithLock(node.RunId, node.AgentId)
-	switch node.Entry.Type() {
-	case HarnessPiEntryModelChange:
-		model := ""
-		node.Entry.object.decode("modelId", &model)
+	if committedModelChange != nil {
+		model := committedModelChange.object.str("modelId")
 		previous := run.model
 		run.model = model
 		if previous != "" && previous != model {
 			self.writeContextWithLock(ctx, node.RunId, run, 2)
 		}
-	case HarnessPiEntryMessage:
-		message := node.Entry.Message()
-		switch message.Role() {
-		case HarnessPiRoleUser:
-			run.prompts = append(run.prompts, self.redact(message.Text()))
-			if !run.started {
-				run.started = true
-				self.writeContextWithLock(ctx, node.RunId, run, 1)
-			}
-		case HarnessPiRoleAssistant:
-			// the response's node, journaled before its message_end
-			run.responseKey = node.Entry.Id()
-		case HarnessPiRoleToolResult:
-			self.writeToolCallWithLock(ctx, node, run, message, journaled)
+	}
+	if node.Entry.Type() != HarnessPiEntryMessage {
+		return
+	}
+	message := node.Entry.Message()
+	switch message.Role() {
+	case HarnessPiRoleUser:
+		run.prompts = append(run.prompts, self.redact(message.Text()))
+		if !run.started {
+			run.started = true
+			self.writeContextWithLock(ctx, node.RunId, run, 1)
 		}
+	case HarnessPiRoleAssistant:
+		// the response's node, journaled before its message_end
+		run.responseKey = node.Entry.Id()
+	case HarnessPiRoleToolResult:
+		self.writeToolCallWithLock(ctx, node, run, message, journaled)
 	}
 }
 
@@ -1000,10 +1092,19 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
 	}
 	sessionRun := &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
+	checkQuestionStop, _ := ctx.Value(harnessQuestionReopenKey{}).(harnessQuestionReopenCheck)
 	for _, node := range nodes {
 		key := node.Entry.Id()
 		nodeId, chain, ok := store.Node(runId, key)
 		if !ok {
+			if checkQuestionStop != nil && harnessQuestionStoppedEntry(node.Entry) && !slices.ContainsFunc(nodes, func(candidate *HarnessJournalNode) bool {
+				parent, _ := candidate.Entry.ParentId()
+				return parent == key
+			}) && checkQuestionStop(node) {
+				// A detached question stop is checked in the signed record,
+				// even when its separate session index did not write.
+				continue
+			}
 			if node.recorded == nil {
 				return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
 			}
@@ -1084,6 +1185,41 @@ type harnessSidecarRunReader struct {
 
 var _ HarnessRunReader = (*harnessSidecarRunReader)(nil)
 
+// Reads recorded content for the roles that interpret it as Pi blocks on reopen.
+func harnessRecordedBlocks(message *HarnessPiMessage) ([]*HarnessPiBlock, error) {
+	if message == nil {
+		return nil, nil
+	}
+	switch message.Role() {
+	case HarnessPiRoleUser, HarnessPiRoleAssistant, HarnessPiRoleToolResult:
+	default:
+		return nil, nil
+	}
+	blocks := message.Blocks()
+	if slices.Contains(blocks, nil) {
+		return nil, fmt.Errorf("%w: a recorded message contains a null block", ErrHarnessReopenUnread)
+	}
+	return blocks, nil
+}
+
+// Reads a recorded assistant's calls in their original order.
+func harnessRecordedToolCalls(message *HarnessPiMessage) ([]*HarnessPiToolCall, error) {
+	if message == nil || message.Role() != HarnessPiRoleAssistant {
+		return nil, nil
+	}
+	blocks, err := harnessRecordedBlocks(message)
+	if err != nil {
+		return nil, err
+	}
+	var calls []*HarnessPiToolCall
+	for _, block := range blocks {
+		if call := block.ToolCall(); call != nil {
+			calls = append(calls, call)
+		}
+	}
+	return calls, nil
+}
+
 // Carries the verified identity of an observed node. A Work call recorded
 // alongside large text needs its archived references on reopen as well.
 func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *HarnessPiEntry) *sessionRecordedNode {
@@ -1092,9 +1228,11 @@ func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *Ha
 		ChainSha256: [sha256.Size]byte(body.GetChainSha256()),
 	}
 	if 0 < len(held.GetParts()) {
-		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
-			slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return harnessWorkToolName(call.Name) }) {
-			node.workEntry = held
+		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
+			calls, err := harnessRecordedToolCalls(message)
+			if err == nil && slices.ContainsFunc(calls, func(call *HarnessPiToolCall) bool { return harnessWorkToolName(call.Name) }) {
+				node.workEntry = held
+			}
 		}
 	}
 	return node
@@ -1132,6 +1270,9 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 		if err != nil {
 			return nil, err
 		}
+		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
+			return nil, err
+		}
 		archive := &SessionJournaled{
 			Key: node.Entry.Id(), NodeId: Id(read.Body.GetNodeId()),
 			ItemSha256: [sha256.Size]byte(read.Body.GetItemSha256()), ChainSha256: [sha256.Size]byte(read.Body.GetChainSha256()),
@@ -1164,8 +1305,9 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 	}
 	untrusted, sender := sessionHarnessEntryTrust(entry)
 	entry.object.remove(sessionHarnessUntrustedMember)
+	// a flagged run keeps its flag on every node, and each entry keeps its own payload provenance
 	node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
-		Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
+		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
 	if sessionHasPackedWorkArguments(held.Body.GetItem()) {
 		node.recordedWork = &SessionJournaled{Item: held.Body.GetItem(), Parts: held.Body.GetParts(),
 			Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs())}

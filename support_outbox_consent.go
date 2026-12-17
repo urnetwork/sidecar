@@ -70,14 +70,14 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 }
 
 // Keeps the held bytes, retry and approval as they were. An obsolete draft no longer occupies a live queue slot.
-func (self *SupportClient) keepSupportHold(item *supportOutboxItem, err error) bool {
+func (self *SupportClient) keepSupportHold(owner supportWriteOwner, item *supportOutboxItem, err error) bool {
 	var held *supportConsentHold
 	if !errors.As(err, &held) {
 		return false
 	}
 	hold := held.hold
 	if item.Hold != hold {
-		err := self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.Hold = hold })
+		err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.Hold = hold })
 		if err != nil {
 			return true
 		}
@@ -86,7 +86,7 @@ func (self *SupportClient) keepSupportHold(item *supportOutboxItem, err error) b
 		// Recover if the previous pass stopped after writing the hold and before releasing the queue slot.
 		if state, err := self.loadState(); err == nil {
 			if _, waiting := state.Waiting[item.ClientRef]; waiting {
-				self.dropWaiting(item.ClientRef)
+				_ = self.dropWaitingFor(self.ctx, owner, item.ClientRef)
 			}
 		}
 	}

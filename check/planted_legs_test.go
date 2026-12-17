@@ -221,7 +221,7 @@ func plantIosExtensionLibrary(t *testing.T, constraintLine string, planted ...pl
 		fixture.writeSibling(path.Join(library.sibling, library.directory, library.packageName+".go"), "package "+library.packageName+"\n")
 		if !required[library.modulePath] {
 			required[library.modulePath] = true
-			fixture.writeSibling(library.sibling+"/go.mod", "module "+library.modulePath+"\n\ngo 1.27.4\n")
+			fixture.writeSibling(library.sibling+"/go.mod", "module "+library.modulePath+"\n\ngo 1.27.5\n")
 			fixture.requireLocal(library.modulePath, library.version, library.sibling)
 		}
 	}
@@ -259,7 +259,7 @@ func TestLegsAllowsARefusedModuleConnectAlreadyLinks(t *testing.T) {
 	brotli := plantedIosExtensionRefusedLibraries[brotliIndex]
 	fixture := newFixture(t)
 	fixture.keepLegs(iosExtensionLegName)
-	fixture.writeSibling(brotli.sibling+"/go.mod", "module "+brotli.modulePath+"\n\ngo 1.27.4\n")
+	fixture.writeSibling(brotli.sibling+"/go.mod", "module "+brotli.modulePath+"\n\ngo 1.27.5\n")
 	fixture.writeSibling(path.Join(brotli.sibling, brotli.directory, brotli.packageName+".go"), "package "+brotli.packageName+"\n")
 	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire "+brotli.modulePath+" "+brotli.version+"\n\nreplace "+brotli.modulePath+" => ../"+brotli.sibling+"\n")
 	fixture.writeSibling("connect/connect.go", "package connect\n\nimport (\n\t_ \"@glog@\"\n\t_ \""+brotli.importPath()+
@@ -410,7 +410,7 @@ func plantMailLibrary(t *testing.T, planted plantedMailLibrary, constraintLine s
 	t.Helper()
 	fixture := newFixture(t)
 	fixture.keepLegs(sidecarHttpLegName)
-	fixture.writeSibling(planted.sibling+"/go.mod", "module "+planted.modulePath+"\n\ngo 1.27.4\n")
+	fixture.writeSibling(planted.sibling+"/go.mod", "module "+planted.modulePath+"\n\ngo 1.27.5\n")
 	fixture.writeSibling(planted.sibling+"/"+planted.packageName+"/"+planted.packageName+".go", "package "+planted.packageName+"\n")
 	fixture.requireLocal(planted.modulePath, planted.version, planted.sibling)
 	fixture.write("mail_planted.go", "//go:build "+constraintLine+"\n\npackage sidecar\n\nimport _ \""+planted.importPath+"\"\n")
@@ -686,7 +686,7 @@ func TestLegsReadTheirOwnBuildConfiguration(t *testing.T) {
 	t.Setenv("GOOS", "plan9")
 	t.Setenv("GOFLAGS", "-tags=sdk_mobile_bind,macos")
 	fixture := newFixture(t)
-	fixture.writeSibling("marks/go.mod", "module example.com/marks\n\ngo 1.27.4\n")
+	fixture.writeSibling("marks/go.mod", "module example.com/marks\n\ngo 1.27.5\n")
 	for _, mark := range []string{"browser", "mobile", "native", "testonly", "macos", "arm", "ios"} {
 		fixture.writeSibling("marks/"+mark+"/"+mark+".go", "package "+mark+"\n")
 	}
@@ -741,7 +741,7 @@ func TestLegsReadNoGoEnvFile(t *testing.T) {
 	t.Setenv("GOENV", goEnvPath)
 	fixture := newFixture(t)
 	fixture.keepLegs("root linux/amd64")
-	fixture.writeSibling("marks/go.mod", "module example.com/marks\n\ngo 1.27.4\n")
+	fixture.writeSibling("marks/go.mod", "module example.com/marks\n\ngo 1.27.5\n")
 	for _, mark := range []string{"experiment", "level"} {
 		fixture.writeSibling("marks/"+mark+"/"+mark+".go", "package "+mark+"\n")
 	}
@@ -802,8 +802,67 @@ func TestGoEnvironmentReadsNoGoEnvFile(t *testing.T) {
 			t.Errorf("%s reads %q with a go env file and %q without one", key, withFile[key], defaults[key])
 		}
 	}
-	if withFile["GOFLAGS"] != "-trimpath" {
-		t.Errorf("GOFLAGS reads %q", withFile["GOFLAGS"])
+	// -trimpath, and the caller's -toolexec when it runs under one (lowgo's compile gate)
+	if want := environmentValue(goEnvironmentOver(os.Environ()), "GOFLAGS"); withFile["GOFLAGS"] != want {
+		t.Errorf("GOFLAGS reads %q, want %q", withFile["GOFLAGS"], want)
+	}
+}
+
+// The GOFLAGS goEnvironment builds keeps the caller's -toolexec, which lowgo sets so that every
+// compile waits for the owner's 3 compile slots, and nothing else of the caller's: -trimpath alone
+// without one, and never a caller's -tags beside it. Each spelling GOFLAGS can carry, quoted or
+// not, reads as the go command reads it, the last -toolexec winning. Each result is then read by
+// the go command itself, in go list, which fails on a GOFLAGS word it cannot parse and lists the
+// tagged file if the caller's tag got through (go list runs no tool, so no -toolexec here runs).
+func TestGoEnvironmentKeepsOnlyTheCallersToolexec(t *testing.T) {
+	moduleDirectory := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":     "module example.com/planted\n\ngo 1.27.5\n",
+		"planted.go": "package planted\n",
+		"tagged.go":  "//go:build sidecar_testhooks\n\npackage planted\n",
+	} {
+		if err := os.WriteFile(filepath.Join(moduleDirectory, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	caller := slices.DeleteFunc(slices.Clone(os.Environ()), func(entry string) bool {
+		return strings.HasPrefix(entry, "GOFLAGS=")
+	})
+	for _, c := range []struct {
+		goflags []string
+		want    string
+	}{
+		{goflags: nil, want: "-trimpath"},
+		{goflags: []string{""}, want: "-trimpath"},
+		{goflags: []string{"-tags=sidecar_testhooks -mod=mod"}, want: "-trimpath"},
+		{goflags: []string{"-trimpath -toolexec=/gate"}, want: "-trimpath -toolexec=/gate"},
+		{goflags: []string{"-tags=sidecar_testhooks -toolexec=/gate -mod=mod"}, want: "-trimpath -toolexec=/gate"},
+		{goflags: []string{"--toolexec=/gate '-tags=other sidecar_testhooks'"}, want: "-trimpath -toolexec=/gate"},
+		{goflags: []string{"'-toolexec=/a gate/gate -v' -tags=sidecar_testhooks"}, want: "-trimpath '-toolexec=/a gate/gate -v'"},
+		{goflags: []string{`"-toolexec='/a gate/gate' -v" -tags=sidecar_testhooks`}, want: `-trimpath "-toolexec='/a gate/gate' -v"`},
+		{goflags: []string{"-toolexec=/old -tags=sidecar_testhooks -toolexec=/gate"}, want: "-trimpath -toolexec=/gate"},
+		{goflags: []string{"-toolexec=/gate -toolexec="}, want: "-trimpath"},
+		// a command gets the last of a key's entries
+		{goflags: []string{"-toolexec=/gate", "-tags=sidecar_testhooks"}, want: "-trimpath"},
+		// neither is a GOFLAGS the go command runs under
+		{goflags: []string{"-toolexec /gate -tags=sidecar_testhooks"}, want: "-trimpath"},
+		{goflags: []string{"'-toolexec=/gate -tags=sidecar_testhooks"}, want: "-trimpath"},
+	} {
+		base := slices.Clone(caller)
+		for _, goflags := range c.goflags {
+			base = append(base, "GOFLAGS="+goflags)
+		}
+		environment := goEnvironmentOver(base)
+		if got := environmentValue(environment, "GOFLAGS"); got != c.want {
+			t.Errorf("under the caller's GOFLAGS %q, a leg's GOFLAGS is %q, want %q", c.goflags, got, c.want)
+			continue
+		}
+		output, err := runGo(moduleDirectory, environment, "list", "-f", `{{join .GoFiles " "}}`, ".")
+		if err != nil {
+			t.Errorf("under the caller's GOFLAGS %q: %v", c.goflags, err)
+		} else if files := strings.TrimSpace(string(output)); files != "planted.go" {
+			t.Errorf("under the caller's GOFLAGS %q, the leg compiles %s", c.goflags, files)
+		}
 	}
 }
 

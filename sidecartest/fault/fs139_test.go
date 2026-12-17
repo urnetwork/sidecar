@@ -52,7 +52,7 @@ func TestFs139GateCustodyRejectsDrift(t *testing.T) {
 			return nil
 		}, "the Pro gate answered"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := &fs139World{community: test.community}
 			check := world.gateCustody()
 			result := runBuilt(t.Context(), func(_ *Net) *Schedule {
@@ -69,6 +69,6 @@ func TestFs139GateCustodyRejectsDrift(t *testing.T) {
 				!strings.Contains(result.Violations[0].Err.Error(), test.want) {
 				t.Fatalf("wanted a custody violation containing %q after the change, got %s", test.want, result)
 			}
-		})
+		}(t)
 	}
 }

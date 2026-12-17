@@ -1,8 +1,7 @@
-//go:build !sidecar_http && (ios_extension || sidecar_page)
+//go:build !sidecar_http && ios_extension
 
-// The forwarding extension's and the page Worker's stand-ins for the storage seam (§5.4): neither leg has a
-// ServiceHost or a local disk, so neither holds a store. SidecarConnectSettings names both types on every connect leg;
-// here they are types no host can fill with anything but nil.
+// The forwarding extension has no ServiceHost or local disk. SidecarConnectSettings still names these storage
+// types on every connect leg (§5.4).
 
 package sidecar
 

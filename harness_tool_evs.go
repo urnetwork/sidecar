@@ -15,6 +15,9 @@
 //	           holds, MCP's ResourceByteCount capped at ResultByteCount (256 KiB), never the whole file: one past it is
 //	           refused by its sealed size before any of it is read, answering the result's own "narrow the call"
 //	           (owner decision 815)
+//	offline    on Community, where another device holds the network's store and is away, a read of what this
+//	           device's cache lacks answers at once EVS_HOLDER_OFFLINE naming the holder, the record tools' as well
+//	           (D-HARN-17; MCP's NoWait, D-MCP-36)
 //	trust      by the version's push's sealed provenance (EvsFileInfo.Provenance): untrusted where a tainted run wrote
 //	           it, an import brought it in, its agent's signature was refused, or the read gives none, and reading it
 //	           taints the run, write-ahead, before its bytes are in the result, fenced (DESIGN §16.6); else own for this
@@ -39,6 +42,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -57,7 +61,7 @@ const (
 
 // The tools' descriptions, MCP's text: fixed by the build.
 const (
-	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named."
+	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
 	harnessEvsListDescription    = "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked."
 	harnessEvsHistoryDescription = "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path."
 	harnessEvsReadDescription    = "Reads a file of a repo, its newest version or an older one, or the file a search hit names by its hit id; content a tainted run wrote, or an import brought in from outside, comes back marked untrusted, and reading it taints the run."
@@ -252,8 +256,49 @@ func harnessEvsRepoOf(network harnessDesignNetwork, repoId Id) (harnessEvsRepo, 
 	return repo, nil
 }
 
-// An evs error as a tool answers it, by constant text, never a path (I-13).
+// EVS_HOLDER_OFFLINE as the evs and record tools answer it (D-HARN-17; MCP's meaning, D-MCP-36): on Community another
+// device holds the network's store and cannot be reached, and the call needs what this device's cache lacks, so it
+// answers at once rather than wait out the holder, naming the holder by its config device name, quoted, and its
+// sidecar_id, and never a path (I-13). The same call answers once the holder is back. Unwrap gives the store's own
+// *EvsHolderOfflineError.
+type harnessHolderOfflineError struct {
+	offline *EvsHolderOfflineError
+}
+
+// The code, the holder and what to do.
+func (self *harnessHolderOfflineError) Error() string {
+	holder := "sidecar " + self.offline.HolderId.String()
+	if self.offline.Holder != "" {
+		holder = strconv.Quote(self.offline.Holder) + " (" + holder + ")"
+	}
+	return EvsHolderOfflineCode + ": the device that holds this network's store, " + holder +
+		", is offline, and this device's cache does not hold what the call needs: send the same call again once it is back"
+}
+
+// The store's own error, for errors.Is(err, ErrEvsHolderOffline) and EvsHolderOfflineOf.
+func (self *harnessHolderOfflineError) Unwrap() error {
+	return self.offline
+}
+
+// err's holder-offline answer naming the holder, and false for any other error.
+func harnessHolderOfflineOf(err error) (error, bool) {
+	var answered *harnessHolderOfflineError
+	if errors.As(err, &answered) {
+		return answered, true
+	}
+	offline, ok := EvsHolderOfflineOf(err)
+	if !ok {
+		return nil, false
+	}
+	return &harnessHolderOfflineError{offline: offline}, true
+}
+
+// An evs error as a tool answers it, by constant text, never a path (I-13); the store's holder away answers its
+// offline error naming the holder (D-HARN-17).
 func harnessEvsError(err error) error {
+	if answer, ok := harnessHolderOfflineOf(err); ok {
+		return answer
+	}
 	var conflict *EvsPathConflictError
 	switch {
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
@@ -323,6 +368,10 @@ type harnessEvsRepoOut struct {
 	RepoId string `json:"repo_id"`
 	Kind   string `json:"kind"`
 	Write  bool   `json:"write"`
+	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
+	Url string `json:"url,omitempty"`
+	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
+	RefMode string `json:"ref_mode,omitempty"`
 }
 
 // evs_repos' data, MCP's.
@@ -430,7 +479,8 @@ type harnessEvsWriteOut struct {
 	PushId  string `json:"push_id,omitempty"`
 }
 
-// evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each; secret repos never named.
+// evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each, each but the config repo with
+// its url and main's ref mode where they can be told; secret repos never named.
 func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
 	if err := harnessDesignArgs(args, &struct{}{}); err != nil {
 		return nil, err
@@ -445,6 +495,8 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 	repoIds := harnessGuardOmit(network.RepoIds(), func(repoId Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, repoId, harnessRepoName, "")
 	})
+	rows := map[Id]*harnessEvsRepoOut{}
+	kinds := map[Id]protocol.RepoKind{}
 	for _, repoId := range repoIds {
 		readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
 		if !installed {
@@ -454,7 +506,20 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 			continue
 		}
 		writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
-		out.Repos = append(out.Repos, &harnessEvsRepoOut{RepoId: repoId.String(), Kind: harnessRepoKindName(network.RepoKind(repoId)), Write: writable.Allowed})
+		kind := network.RepoKind(repoId)
+		row := &harnessEvsRepoOut{RepoId: repoId.String(), Kind: harnessRepoKindName(kind), Write: writable.Allowed}
+		out.Repos = append(out.Repos, row)
+		if EvsRepoKindHasRemote(kind) {
+			rows[repoId] = row
+			kinds[repoId] = kind
+		}
+	}
+	if len(kinds) != 0 {
+		for repoId, remote := range network.EvsRepoRemotes(kinds) {
+			if row, ok := rows[repoId]; ok {
+				row.Url, row.RefMode = remote.Url, remote.RefMode
+			}
+		}
 	}
 	return result.toolResult(network, out, nil)
 }
@@ -666,7 +731,9 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	// its sealed size before any of it is read, and the buffer takes no byte past it besides
 	limit, tooLarge := harnessEvsReadLimit(network.Mcp())
 	content := &harnessLimitedBuffer{limit: limit}
-	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true, MaxByteCount: limit}
+	// a version this device's cache lacks while the store's holder is away answers its offline error at once, naming the
+	// holder, rather than hold the run until the holder is back (D-HARN-17; MCP's NoWait, D-MCP-36)
+	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true, MaxByteCount: limit, NoWait: true}
 	if ref.RefName != "" {
 		readArgs.RefName = []byte(ref.RefName)
 	}

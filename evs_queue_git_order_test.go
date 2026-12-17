@@ -23,7 +23,7 @@ import (
 // mount, and check the Git tip at the holder before allowing another change through.
 func TestEvsQueueOrdersGitFileGitDepositAcrossRestart(t *testing.T) {
 	for _, first := range []string{"delivery", "mount"} {
-		t.Run(first, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
@@ -172,6 +172,6 @@ func TestEvsQueueOrdersGitFileGitDepositAcrossRestart(t *testing.T) {
 				pushes[3] != *writer.requireCommitted(t, d.Queued.QueueId).PushId || pushes[0] == pushes[2] {
 				t.Fatalf("wrong durable outcomes: %v", pushes)
 			}
-		})
+		}(t)
 	}
 }

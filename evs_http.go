@@ -240,10 +240,12 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 // A later refusal can leave an earlier send of the exact statement still unresolved.
 type evsUnsettledPushError struct{ cause error }
 
+// Says that an earlier send of the push may have committed, with the failure that left it so.
 func (self *evsUnsettledPushError) Error() string {
 	return fmt.Sprintf("evs: an earlier attempt may have committed: %v", self.cause)
 }
 
+// The failure of the push's last send.
 func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
 
 // The *EvsError err holds. An unsettled push has no effective refusal, even if its last send met one.
@@ -463,6 +465,8 @@ type evsHttpQueueEndpointKey struct{}
 
 var errEvsQueueStoreChanged = errors.New("evs: queued change belongs to a different or unverified store")
 
+// The endpoint a durable queue operation selected, held to the client and the endpoint configured when it was
+// selected.
 type evsHttpQueueEndpoint struct {
 	owner      *evsHttp
 	configured *evsHttpEndpoint
@@ -527,6 +531,7 @@ func (self *evsHttp) currentEndpoint() *evsHttpEndpoint {
 	return self.defaultEndpoint()
 }
 
+// The endpoint this client was built with: its base URL, transport and service token.
 func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	return &evsHttpEndpoint{
 		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,

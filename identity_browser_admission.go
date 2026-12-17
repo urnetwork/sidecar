@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	BrowserAdmissionPage   = "page"
-	BrowserAdmissionBurner = "burner"
+	BrowserAdmissionPage       = "page"
+	BrowserAdmissionMemberPage = "member_page"
+	BrowserAdmissionBurner     = "burner"
 )
 
 var ErrBrowserAdmissionConfirmation = errors.New("compare the browser safety number and confirm the displayed admission on the consented device")
@@ -116,10 +117,17 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 		return nil, "", ErrSidecarApprovalAuthority
 	}
 	caps := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	bindingMode := terms.Mode
 	switch terms.Mode {
-	case BrowserAdmissionPage:
+	case BrowserAdmissionPage, BrowserAdmissionMemberPage:
 		if terms.MailboxId != (Id{}) || terms.NotAfterMs != 0 {
 			return nil, "", ErrSidecarApiArgs
+		}
+		if terms.Mode == BrowserAdmissionMemberPage {
+			// Api checks the same top-level browser binding for both tiers of browser authority.
+			// The member-only capability is selected by the consenting device's confirmed act.
+			bindingMode = BrowserAdmissionPage
+			caps = 0
 		}
 	case BrowserAdmissionBurner:
 		mail, ok := authority.(browserMailboxAuthority)
@@ -130,21 +138,30 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 	default:
 		return nil, "", ErrSidecarApiArgs
 	}
-	binding, err := self.sidecarApi.browserAdmissionBinding(ctx, identity.NetworkId, target, terms.Mode)
+	binding, err := self.sidecarApi.browserAdmissionBinding(ctx, identity.NetworkId, target, bindingMode)
 	if err != nil {
 		return nil, "", err
 	}
-	if terms.Mode == BrowserAdmissionBurner {
-		previous, err := self.previousBrowserApproval(target, own.MemberId, binding.IdentityPublicKey)
-		if err != nil {
-			return nil, "", err
+	if previous, err := self.previousBrowserApproval(target, own.MemberId, binding.IdentityPublicKey); err != nil {
+		return nil, "", err
+	} else if previous != nil {
+		retained := previous.Browser
+		if retained.Mode != terms.Mode {
+			return nil, "", ErrSidecarApprovalAuthority
 		}
-		if previous != nil {
-			retained := previous.Browser
-			if retained.Mode != terms.Mode || retained.MailboxId != terms.MailboxId || retained.NotAfterMs > terms.NotAfterMs || retained.NotAfterMs <= self.clock.Now().UnixMilli() {
+		if terms.Mode == BrowserAdmissionBurner {
+			if retained.MailboxId != terms.MailboxId || retained.NotAfterMs > terms.NotAfterMs || retained.NotAfterMs <= self.clock.Now().UnixMilli() {
 				return nil, "", ErrSidecarApprovalAuthority
 			}
 			terms = *retained
+		}
+	}
+	if terms.Mode != BrowserAdmissionBurner {
+		if admitted := authority.Admission(target); admitted != nil && (admitted.Row == nil ||
+			admitted.Row.GetRevokedAt() != 0 || admitted.MemberId != own.MemberId || admitted.Ephemeral ||
+			len(admitted.TagIds) != 0 || admitted.Row.GetCapabilities() != caps ||
+			!bytes.Equal(admitted.IdentityKey, binding.IdentityPublicKey)) {
+			return nil, "", ErrSidecarApprovalAuthority
 		}
 	}
 	anchor, err := self.Anchor()
@@ -173,8 +190,16 @@ func (self *Sidecar) PreviewBrowserAdmission(ctx context.Context, target Id, ter
 }
 
 // Rechecks the displayed network, member, safety number and terms before completing the admission.
-func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, preview BrowserAdmissionPreview, check SidecarPresenceCheck) error {
+func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, preview BrowserAdmissionPreview, check SidecarPresenceCheck) (err error) {
 	terms := preview.Terms
+	alreadyConfirmed := false
+	if terms.Mode == BrowserAdmissionMemberPage {
+		defer func() {
+			if !alreadyConfirmed {
+				self.logMemberPageAdmission(err, ctx.Err() != nil)
+			}
+		}()
+	}
 	request, actual, err := self.browserAdmissionRequest(ctx, target, terms)
 	if err != nil {
 		return err
@@ -189,6 +214,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 		return ErrSidecarActNoAuthority
 	}
 	existing := authority.Admission(target)
+	wasAdmitted := existing != nil
 	if existing == nil {
 		previous, err := self.previousBrowserApproval(target, request.MemberId, request.IdentityPublicKey)
 		if err != nil {
@@ -227,6 +253,8 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 			return ErrSidecarApprovalAuthority
 		}
 		if existing.Row.GetOwnerConfirmedAt() != 0 && authority.Consented(target, request.MemberId) {
+			// A retry can finish the pending post above, even with nothing left to sign here.
+			alreadyConfirmed = wasAdmitted
 			return nil
 		}
 		return self.runAdmissionAct(ctx, SidecarActConfirmed, check, request.MemberId, &target, bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: target.Bytes()}, nil)

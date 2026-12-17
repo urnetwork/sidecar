@@ -120,7 +120,7 @@ func TestRotateKeychainRefusesMalformedFilesBesideNativeGitMount(t *testing.T) {
 		{name: "torn header in a mount", path: "git/" + EvsKeyId(evsTestId("mounted repo")) + ".git/torn", wire: []byte(sealMagic[:3])},
 		{name: "read error in a mount", path: "git/" + EvsKeyId(evsTestId("mounted repo")) + ".git/unreadable", wire: []byte("unreadable"), failed: true},
 	} {
-		t.Run(malformed.name, func(t *testing.T) {
+		func(t *testing.T) {
 			state := t.TempDir()
 			backend, err := NewSidecarOsBackend(state)
 			if err != nil {
@@ -152,7 +152,7 @@ func TestRotateKeychainRefusesMalformedFilesBesideNativeGitMount(t *testing.T) {
 					t.Fatal("rotation dropped the old unlock item with an unreadable file")
 				}
 			}
-		})
+		}(t)
 	}
 }
 

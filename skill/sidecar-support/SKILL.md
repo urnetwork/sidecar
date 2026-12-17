@@ -1,8 +1,9 @@
 ---
 name: sidecar-support
-description: Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
+description: >-
+  Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
   or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
-  or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.
+  or behaves unexpectedly and you cannot fix it, or when your person asks for support.
 ---
 - what it is: your person's one conversation with URnetwork's support team, the one the app's support tab
   shows; your messages appear there under your name, and your person sees each one and each reply
@@ -25,3 +26,7 @@ description: Talk with URnetwork's support team for your person: report a proble
   go on with your work; if support cannot be reached, your message waits and goes later
 - never ask support to change your person's account, billing, keys or access: support acts on those only when
   your person asks in the app
+
+## Send a message
+
+Call `support_send` with the message in `text`.

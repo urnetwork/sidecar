@@ -204,7 +204,7 @@ func TestStorageMigrateMergeMailcfgTakesTheUnion(t *testing.T) {
 // Mailcfg's refusals, each before anything is written: an address another device created, a record whose mailbox
 // stays behind, and a path that is no record.
 func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
-	for name, write := range map[string]func(test *storageMergeTest){
+	for _, write := range map[string]func(test *storageMergeTest){
 		"another creator": func(test *storageMergeTest) {
 			test.write(test.source, "addr/aa/sam@example.com", storageMergeTestRecord(t, &protocol.MailAddress{
 				Mailbox: evsTestId("kept mailbox").Bytes(), Creator: evsTestId("another device").Bytes(),
@@ -221,7 +221,7 @@ func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
 			test.write(test.source, "notes.txt", []byte("not a record"))
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILCFG)
 			// a record that would count, judged first, is not written either
 			test.write(test.source, "addr/00/first@example.com", storageMergeTestRecord(t, &protocol.MailAddress{
@@ -235,6 +235,6 @@ func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
 			if test.posted() != posted {
 				t.Fatal("a refused merge wrote")
 			}
-		})
+		}(t)
 	}
 }
