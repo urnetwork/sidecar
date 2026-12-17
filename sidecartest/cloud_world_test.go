@@ -124,3 +124,43 @@ func TestCloudWorldDaemonCreateToDesignation(t *testing.T) {
 		}
 	}
 }
+
+// On a tier that runs admin commands (T3's, here a stand-in), the world's invite is minted by the product's own minter
+// as the owner's admin command on POST /network/auth-keys (QD-1539), once for the create, and the VM enrolls with it;
+// on T2 the Net's NewAuthKey stands in, as TestCloudWorldDaemonCreateToDesignation runs it.
+func TestCloudWorldMintsTheInviteAsTheTiersAdminCommand(t *testing.T) {
+	net := newTestAdminTierNet(t)
+	world := NewCloudWorld(t, net, nil)
+	t.Cleanup(world.Close)
+	if err := world.SignIn(sidecar.CloudGcp, sidecar.Id{}); err != nil {
+		t.Fatal(err)
+	}
+	created := &sidecar.CloudCreateResult{}
+	if err := world.Call(sidecar.DaemonMethodCloudCreate, &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{Plan: cloudWorldTestPlan(sidecar.CloudGcp)}}, created); err != nil {
+		t.Fatalf("cloud.create: %v", err)
+	}
+	record := created.Record
+	if created.Pending != "admission" || record == nil || record.SidecarId == nil || record.InviteCount != 1 {
+		t.Fatalf("the create: %+v %+v", created, record)
+	}
+	vm := world.Vm(record.StackId)
+	if vm == nil || vm.Sidecar().Identity().SidecarId != *record.SidecarId {
+		t.Fatal("the record names another sidecar than its VM's")
+	}
+	tier, err := net.sidecarTier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := 0
+	for _, event := range tier.(*testAdminSidecarTier).Events() {
+		if event == "run POST /network/auth-keys" {
+			runs += 1
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the tier ran %d invite mints for one create", runs)
+	}
+	if invites := world.Invites(); len(invites) != 1 || invites[0].ExpiresAt.Sub(invites[0].IssuedAt) != world.CloudSettings().InviteLifetime {
+		t.Errorf("the world kept the invites %+v", invites)
+	}
+}
