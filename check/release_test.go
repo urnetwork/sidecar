@@ -32,13 +32,13 @@ const releaseSuffix = "/v2026"
 // sidecar_release_edit gives go_mod_fork.
 var releaseDocumentPattern = regexp.MustCompile(`^(design|research_notes|third_party|DESIGN.*|HANDOFF\.md|FEEDBACK-SYSTEM\.md)$`)
 
-// The go_mod_fork steps, in the order §4.9 gives them, on connect, glog and operator-core as earlier
+// The go_mod_fork steps, in the order §4.9 gives them, on connect, glog, quic-go and operator-core as earlier
 // release steps leave them and on this repository: every module's quoted paths rewritten in run.sh's
 // order, smtpproof's before the root's and coretest's before operator-core's, each module's exact
 // pass before its subpackage pass, and the nested modules' own passes after (releaseRewriteRepository);
 // each tree moved into v2026/ beside its nested modules, and the relative replaces rebased. connect,
 // glog, quic-go and operator-core keep a local replace here, where a release has their tags in a proxy;
-// quic-go's climbs at its development path, since no step of build's sidecar branch renames it yet.
+// quic-go takes the tag in place, so its versioned module still lives at the sibling's root.
 // QD-193's forks stay at the top, so a moved module's replace of one climbs out of its version
 // directory, and cli's and mlsinterop's stand.
 func (self *fixture) toRelease() {
@@ -74,12 +74,18 @@ func (self *fixture) toRelease() {
 	rewrite(filepath.Join(self.directory, "glog"), func(relativePath string, content string) string {
 		return releaseRewritePath(content, glogBasePath, releaseSuffix)
 	})
+	rewrite(filepath.Join(self.directory, "quic-go"), func(relativePath string, content string) string {
+		return releaseRewritePath(content, quicGoBasePath, releaseSuffix)
+	})
 	rewrite(filepath.Join(self.directory, "connect"), func(relativePath string, content string) string {
-		return releaseRewritePath(releaseRewritePath(content, connectBasePath, releaseSuffix), glogBasePath, releaseSuffix)
+		for _, modulePath := range []string{connectBasePath, glogBasePath, quicGoBasePath} {
+			content = releaseRewritePath(content, modulePath, releaseSuffix)
+		}
+		return content
 	})
 	rewrite(filepath.Join(self.directory, "operator-core"), func(relativePath string, content string) string {
 		content = releaseRewriteSubpackages(content, operatorCoreTestBasePath, releaseSuffix)
-		for _, modulePath := range []string{operatorCoreBasePath, connectBasePath, glogBasePath} {
+		for _, modulePath := range []string{operatorCoreBasePath, connectBasePath, glogBasePath, quicGoBasePath} {
 			content = releaseRewritePath(content, modulePath, releaseSuffix)
 		}
 		return content
@@ -123,11 +129,13 @@ func (self *fixture) toRelease() {
 		}
 	}
 	edit(filepath.Join(self.directory, "glog", "v2026", "go.mod"), "-module="+glogBasePath+releaseSuffix)
+	edit(filepath.Join(self.directory, "quic-go", "go.mod"), "-module="+quicGoBasePath+releaseSuffix)
 	edit(filepath.Join(self.directory, "connect", "v2026", "go.mod"), "-module="+connectBasePath+releaseSuffix,
-		"-droprequire="+glogBasePath, "-require="+glogBasePath+releaseSuffix+version)
+		"-droprequire="+glogBasePath, "-require="+glogBasePath+releaseSuffix+version,
+		"-droprequire="+quicGoBasePath, "-require="+quicGoBasePath+releaseSuffix+version)
 
-	// connect's and glog's tags in a module whose directory climbs to the siblings with climbs, with
-	// sctp's, quic-go's and gVisor's replaces climbing with the move
+	// connect's, glog's and quic-go's tags in a module whose directory climbs to the siblings with
+	// climbs, with sctp's and gVisor's replaces climbing with the move
 	connectSiblings := func(climbs string) []string {
 		return []string{
 			"-droprequire=" + connectBasePath, "-droprequire=" + glogBasePath,
@@ -136,7 +144,9 @@ func (self *fixture) toRelease() {
 			"-replace=" + connectBasePath + releaseSuffix + "=" + climbs + "connect/v2026",
 			"-replace=" + glogBasePath + releaseSuffix + "=" + climbs + "glog/v2026",
 			"-replace=" + sctpBasePath + "=" + climbs + "connect/sctp",
-			"-replace=" + quicGoBasePath + "=" + climbs + "quic-go",
+			"-droprequire=" + quicGoBasePath, "-dropreplace=" + quicGoBasePath,
+			"-require=" + quicGoBasePath + releaseSuffix + version,
+			"-replace=" + quicGoBasePath + releaseSuffix + "=" + climbs + "quic-go",
 			"-replace=" + gvisorBasePath + "=" + climbs + "gvisor",
 		}
 	}
