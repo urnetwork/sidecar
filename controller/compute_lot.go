@@ -50,9 +50,12 @@ var ErrComputeAccountClosed = errors.New("compute ledger: the network's account 
 
 // One credit to write (§9.4, §9.5).
 type ComputeCreditRequest struct {
-	NetworkId operator.Id
-	Kind      model.ComputeLotKind
-	Market    model.ComputeMarket
+	// The server's payment lock and evidence checks. Never opens another
+	// connection. Taken before the account fence for a consistent lock order.
+	VerifyInTx func(tx operator.DbTx) error
+	NetworkId  operator.Id
+	Kind       model.ComputeLotKind
+	Market     model.ComputeMarket
 	// The PaymentIntent's id, the App Store's transaction id, Play's order id (never its purchase token, which a
 	// subscription keeps across renewals), a crypto invoice's id, an x402 settlement's transaction, a redemption's id,
 	// or an operator's case.
@@ -282,6 +285,11 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 	now := clock.Now()
 	var answer *ComputeCreditAnswer
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		if request.VerifyInTx != nil {
+			if err := request.VerifyInTx(tx); err != nil {
+				return err
+			}
+		}
 		if err := model.ComputeFenceInTx(env, ctx, tx, request.NetworkId); err != nil {
 			return err
 		}
@@ -390,10 +398,29 @@ func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.Co
 	}
 	now := clock.Now()
 	var answer *ComputeReverseAnswer
-	stateBefore := model.ComputeAccountState(0)
+	var finish func()
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		answer = &ComputeReverseAnswer{}
-		stateBefore = 0
+		var inner error
+		answer, finish, inner = ComputeReverseLotInTx(env, ctx, tx, settings, request, now)
+		return inner
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return nil, err
+	}
+	finish()
+	return answer, nil
+}
+
+// Reverse the lot in the host's refund transaction, including the one-shot
+// refund marker and the ledger entry in one commit. Run finish only after a
+// successful commit, outside the transaction, to refresh derived state.
+func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, request *ComputeReverseRequest, now time.Time) (*ComputeReverseAnswer, func(), error) {
+	if !request.Market.Valid() || request.Market == model.ComputeMarketPromotion || request.MarketRef == "" {
+		return nil, nil, fmt.Errorf("%w: a reversal names a market's money and its reference", ErrComputeLedgerArgs)
+	}
+	answer := &ComputeReverseAnswer{}
+	stateBefore := model.ComputeAccountState(0)
+	err := func() error {
 		// the network first, unlocked, so the fence is taken before any row lock, as a booking takes them
 		found, err := model.ComputeLotByMarketRefInTx(env, ctx, tx, request.Market, request.MarketRef, false)
 		if err != nil || found == nil {
@@ -403,7 +430,7 @@ func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.Co
 			return err
 		}
 		lot, err := model.ComputeLotByMarketRefInTx(env, ctx, tx, request.Market, request.MarketRef, true)
-		if err != nil {
+		if err != nil || lot == nil {
 			return err
 		}
 		answer.Lot = lot
@@ -466,18 +493,19 @@ func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.Co
 			LapsedNanoUsd: lapsed, Account: account,
 		}
 		return nil
-	}, operator.DbIsolationReadCommitted)
+	}()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if answer.Reversed {
+	finish := func() {
+		if !answer.Reversed {
+			return
+		}
 		answer.Projected = computeProjectionRefresh(env, ctx, settings, answer.Lot.NetworkId, now, true)
-		// a chargeback's suspension stops the enclaves and hints the devices, and the balance a reversal leaves moves
-		// the state at once (§9.9; BAL-M12-12)
 		computeStateEffects(env, ctx, answer.Lot.NetworkId, stateBefore, answer.Account.State)
 		computeStateReview(env, ctx, settings, answer.Lot.NetworkId)
 	}
-	return answer, nil
+	return answer, finish, nil
 }
 
 // Whether a chargeback suspended networkId's compute (§9.11): what the promotion route refuses by, and what §9.9's
