@@ -1,15 +1,21 @@
-// QUOTA-M2-10's transfer tests on T2's fakes: every request's and reply's body bytes counted once on meter evs to
-// the caller's network, the token's and never the repo's, on a read, an upload and a push; a request with no
-// verified token counted for no one; and bytes reaching the batcher while a reply still streams.
+// QUOTA-M2-10's transfer tests on T2's fakes, with entry 23's heads (DESIGN-SECOND-PASS.md §48.11; tier-storage-charge):
+// every request's and reply's octets, heads and bodies, counted once on meter evs to the caller's network, the token's
+// and never the repo's, on a read, an upload and a push, each retry again; a request with no verified token counted for
+// no one; bytes reaching the batcher while a reply still streams; and the heads counted as the octets that cross a
+// real HTTP/1.1 connection.
 
 package evsservice
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -20,6 +26,39 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// Every request's transfer counts as the meter told them, in the order the requests ended.
+type testTransferRecords struct {
+	stateLock sync.Mutex
+	records   []*TransferMeterRecord
+}
+
+func (self *testTransferRecords) RecordTransfer(record *TransferMeterRecord) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	copied := *record
+	self.records = append(self.records, &copied)
+}
+
+// The last request's counts.
+func (self *testTransferRecords) last(t *testing.T) *TransferMeterRecord {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.records) == 0 {
+		t.Fatal("no request was recorded")
+	}
+	return self.records[len(self.records)-1]
+}
+
+// One request's counts: its bodies as given, both heads counted, and the caller's network.
+func requireTransferRecord(t *testing.T, record *TransferMeterRecord, networkId connect.Id, requestBodyByteCount int64, responseBodyByteCount int64) {
+	t.Helper()
+	if record.NetworkId != networkId || record.RequestBodyByteCount != requestBodyByteCount || record.ResponseBodyByteCount != responseBodyByteCount ||
+		record.RequestHeadByteCount <= 0 || record.ResponseHeadByteCount <= 0 {
+		t.Fatalf("recorded %+v, want network %s, bodies %d and %d, and both heads", record, networkId, requestBodyByteCount, responseBodyByteCount)
+	}
+}
 
 // The bytes api has applied on meter evs for the network, the open window sent first.
 func drainedTransfer(t *testing.T, usage *UsageBatcher, quota *sidecartest.FakeQuota, networkId connect.Id) int64 {
@@ -40,9 +79,11 @@ func TestMeterTransferCountsAnUploadToTheCallerNeverTheRepo(t *testing.T) {
 	segment := testSegment(fixture.repoId, 300*1024, 0x41)
 	recorder := fixture.upload(fixture.writer, "rw", segment, sha256.Sum256(segment), false)
 	fixture.receipt(recorder)
-	want := int64(len(segment) + recorder.Body.Len())
+	record := fixture.transfers.last(t)
+	requireTransferRecord(t, record, fixture.networkId, int64(len(segment)), int64(recorder.Body.Len()))
+	want := record.ByteCount()
 	if got := drainedTransfer(t, fixture.usage, fixture.host.Quota, fixture.networkId) - prior; got != want {
-		t.Fatalf("the caller's transfer %d, want the segment's and the receipt's %d", got, want)
+		t.Fatalf("the caller's transfer %d, want the segment's and the receipt's, with their heads, %d", got, want)
 	}
 	if got := fixture.host.Quota.TransferUsed(repoNetworkId, sidecar.QuotaMeterEvs); got != 0 {
 		t.Fatalf("the repo's network took %d of the caller's transfer", got)
@@ -85,7 +126,9 @@ func TestMeterTransferExcludesReseedSegmentRetries(t *testing.T) {
 		ordinary := testSegment(fixture.repoId, 4*1024, byte(i+1))
 		reply := fixture.upload(upload.owner, upload.role, ordinary, sha256.Sum256(ordinary), upload.closure)
 		fixture.receipt(reply)
-		prior += int64(len(ordinary) + reply.Body.Len())
+		record := fixture.transfers.last(t)
+		requireTransferRecord(t, record, fixture.networkId, int64(len(ordinary)), int64(reply.Body.Len()))
+		prior += record.ByteCount()
 		if got := drainedTransfer(t, fixture.usage, fixture.host.Quota, fixture.networkId); got != prior {
 			t.Fatalf("ordinary transfer %d, want %d for %+v", got, prior, upload)
 		}
@@ -128,9 +171,11 @@ func TestMeterTransferCountsARead(t *testing.T) {
 	if recorder.Code != http.StatusOK || recorder.Body.Len() < len(segment) {
 		t.Fatalf("read: %d, %d bytes", recorder.Code, recorder.Body.Len())
 	}
-	want := int64(len(bodyBytes) + recorder.Body.Len())
+	record := fixture.transfers.last(t)
+	requireTransferRecord(t, record, fixture.networkId, int64(len(bodyBytes)), int64(recorder.Body.Len()))
+	want := record.ByteCount()
 	if got := drainedTransfer(t, fixture.usage, fixture.host.Quota, fixture.networkId) - prior; got != want {
-		t.Fatalf("transfer %d, want the request's and the reply's %d", got, want)
+		t.Fatalf("transfer %d, want the request's and the reply's, with their heads, %d", got, want)
 	}
 	// a second drain finds nothing more: no byte counts twice
 	if got := drainedTransfer(t, fixture.usage, fixture.host.Quota, fixture.networkId) - prior; got != want {
@@ -155,20 +200,26 @@ func TestMeterTransferCountsAPush(t *testing.T) {
 	recorder := fixture.post(fixture.token(fixture.check.signerId), body)
 	fixture.requireCommitted(recorder, 1)
 	fixture.awaitStepEights()
-	want := int64(len(bodyBytes) + recorder.Body.Len())
+	record := fixture.transfers.last(t)
+	requireTransferRecord(t, record, networkId, int64(len(bodyBytes)), int64(recorder.Body.Len()))
+	want := record.ByteCount()
 	if got := drainedTransfer(t, usage, fixture.host.Quota, networkId) - prior; got != want {
-		t.Fatalf("transfer %d, want the push's and its reply's %d", got, want)
+		t.Fatalf("transfer %d, want the push's and its reply's, with their heads, %d", got, want)
 	}
-	// the same statement again answers its commit, and its bytes moved again
+	// the same statement again, a retry, answers its commit, and its bytes moved again and count again
 	again := fixture.post(fixture.token(fixture.check.signerId), body)
 	fixture.requireCommitted(again, 1)
 	fixture.awaitStepEights()
-	want += int64(len(bodyBytes) + again.Body.Len())
+	record = fixture.transfers.last(t)
+	requireTransferRecord(t, record, networkId, int64(len(bodyBytes)), int64(again.Body.Len()))
+	want += record.ByteCount()
 	// a deposit-only token is refused the read route: the refusal's bytes are its network's
 	fixture.auth.grant(fixture.check.otherId, fixture.check.repoId, sidecar.AclEvsDeposit)
 	refused := fixture.call(fixture.token(fixture.check.otherId, "deposit"), http.MethodGet, "/refs", nil)
 	requireRefusal(t, refused, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
-	want += int64(refused.Body.Len())
+	record = fixture.transfers.last(t)
+	requireTransferRecord(t, record, networkId, 0, int64(refused.Body.Len()))
+	want += record.ByteCount()
 	if got := drainedTransfer(t, usage, fixture.host.Quota, networkId) - prior; got != want {
 		t.Fatalf("transfer %d, want %d", got, want)
 	}
@@ -183,6 +234,9 @@ func TestMeterTransferCountsNothingWithoutAVerifiedToken(t *testing.T) {
 	for _, token := range []string{"", "not a token"} {
 		if recorder := fixture.serve(http.MethodGet, path, token, []byte("a body no one reads")); recorder.Code != http.StatusUnauthorized {
 			t.Fatalf("token %q: %d", token, recorder.Code)
+		}
+		if record := fixture.transfers.last(t); record.NetworkId != (connect.Id{}) || record.ResponseHeadByteCount <= 0 {
+			t.Fatalf("token %q recorded %+v", token, record)
 		}
 	}
 	if got := drainedTransfer(t, fixture.usage, fixture.host.Quota, fixture.networkId) - prior; got != 0 {
@@ -226,14 +280,20 @@ func TestMeterTransferCountsWhileAReplyStreams(t *testing.T) {
 		}
 	}), usage, &TransferMeterSettings{FlushByteCount: 64 * 1024}, nil)
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/evs/v1/x", strings.NewReader("ten bytes!")))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/evs/v1/x", strings.NewReader("ten bytes!"))
+	// the heads: the request's line, Host and blank line; the reply's 200 line, net/http's Date line and blank line
+	heads := transferRequestHeadByteCount(request) + transferResponseHeadByteCount(request.Proto, http.StatusOK, http.Header{})
+	if want := int64(len("POST /evs/v1/x HTTP/1.1\r\nHost: example.com\r\n\r\n") + len("HTTP/1.1 200 OK\r\nDate: Mon, 02 Jan 2006 15:04:05 GMT\r\n\r\n")); heads != want {
+		t.Fatalf("heads of %d octets, want %d", heads, want)
+	}
+	handler.ServeHTTP(recorder, request)
 	if beforeCallerTransfer != 0 {
 		t.Fatalf("transfer %d before the token verified", beforeCallerTransfer)
 	}
-	if want := int64(10 + 200*1024); streamingTransfer != want {
+	if want := heads + int64(10+200*1024); streamingTransfer != want {
 		t.Fatalf("transfer %d while streaming, want %d", streamingTransfer, want)
 	}
-	if got, want := drainedTransfer(t, usage, quota, networkId), int64(10+200*1024+10); got != want {
+	if got, want := drainedTransfer(t, usage, quota, networkId), heads+int64(10+200*1024+10); got != want {
 		t.Fatalf("transfer %d at the end, want %d", got, want)
 	}
 	if recorder.Body.Len() != 200*1024+10 {
@@ -266,4 +326,92 @@ func TestMeterTransferWithoutABatcherPassesThrough(t *testing.T) {
 	if served != 1 {
 		t.Fatalf("served %d times", served)
 	}
+}
+
+// The heads count the octets that cross a real HTTP/1.1 connection, request line and header lines and the reply's status
+// line, its header lines and net/http's Date line, besides the bodies, all to the token's network; a retried upload
+// crosses, and counts, twice.
+func TestMeterTransferCountsTheHeadsAsTheyCross(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	quota := sidecartest.NewFakeQuota(clock, nil, nil)
+	host := &sidecar.ServiceHost{Quota: quota, Metrics: sidecartest.NewFakeMetrics(nil), Clock: clock}
+	usage, err := NewUsageBatcher(t.Context(), host, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(usage.Close)
+	networkId := connect.NewId()
+	quota.SetBalance(networkId, 1024*1024*1024)
+	reply := []byte("a sealed receipt")
+	records := testTransferChannel(make(chan *TransferMeterRecord, 2))
+	server := httptest.NewServer(MeterTransferRecorded(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		meterTransferCaller(writer, networkId)
+		if _, err := io.ReadAll(request.Body); err != nil {
+			t.Error(err)
+		}
+		// a reply whose every header the handler sets, so net/http adds only its Date line
+		writer.Header().Set("Content-Type", "application/x-protobuf")
+		writer.Header().Set("Content-Length", strconv.Itoa(len(reply)))
+		writer.WriteHeader(http.StatusCreated)
+		writer.Write(reply)
+	}), usage, nil, records, nil))
+	t.Cleanup(server.Close)
+	connection, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	body := "ciphertext as the device sealed it"
+	requestHead := "PUT /evs/v1/repos/r/segments/s?push=p HTTP/1.1\r\n" +
+		"Host: " + server.Listener.Addr().String() + "\r\n" +
+		"Authorization: Bearer a-token\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n" +
+		"Content-Type: application/octet-stream\r\n" +
+		"\r\n"
+	reader := bufio.NewReader(connection)
+	total := int64(0)
+	for attempt := range 2 {
+		if _, err := io.WriteString(connection, requestHead+body); err != nil {
+			t.Fatal(err)
+		}
+		// the reply's head as it crossed, to its blank line, then its body
+		responseHeadByteCount := 0
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			responseHeadByteCount += len(line)
+			if line == "\r\n" {
+				break
+			}
+		}
+		if _, err := io.ReadFull(reader, make([]byte, len(reply))); err != nil {
+			t.Fatal(err)
+		}
+		// the meter tells the recorder once the handler returns, which may follow the reply's last byte
+		record := <-records
+		want := TransferMeterRecord{
+			NetworkId:             networkId,
+			RequestHeadByteCount:  int64(len(requestHead)),
+			RequestBodyByteCount:  int64(len(body)),
+			ResponseHeadByteCount: int64(responseHeadByteCount),
+			ResponseBodyByteCount: int64(len(reply)),
+		}
+		if *record != want {
+			t.Fatalf("attempt %d recorded %+v, want what crossed, %+v", attempt, record, want)
+		}
+		total += want.ByteCount()
+	}
+	if got := drainedTransfer(t, usage, quota, networkId); got != total {
+		t.Fatalf("transfer %d, want both attempts' %d", got, total)
+	}
+}
+
+// Each request's counts, sent as the meter tells them.
+type testTransferChannel chan *TransferMeterRecord
+
+func (self testTransferChannel) RecordTransfer(record *TransferMeterRecord) {
+	copied := *record
+	self <- &copied
 }
