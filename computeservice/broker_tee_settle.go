@@ -308,6 +308,7 @@ func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation
 		!computePrepareTokenValid(usage.RequestId, self.settings.IdMaxByteCount) ||
 		(replyId != "" && usage.RequestId != replyId) || usage.InputTokens > uint64(terms.contextWindow) ||
 		usage.OutputTokens > uint64(terms.maxOutput) || usage.CachedInputTokens > usage.InputTokens ||
+		usage.CacheWriteTokens > usage.InputTokens-usage.CachedInputTokens || usage.CacheWriteLongTokens > usage.CacheWriteTokens ||
 		usage.ReasoningTokens > usage.OutputTokens {
 		return nil, errComputeTeePending
 	}
