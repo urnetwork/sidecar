@@ -23,7 +23,7 @@ func (self *testProgramShareClock) Now() time.Time { return self.now }
 // a TLS grant fail the test. Consent is supplied only for one device.
 type testProgramShareView struct {
 	SocketGateView
-	evidence *socketProgramShareEvidence
+	evidence *sidecar.ProgramShareEvidence
 	network  connect.Id
 	device   connect.Id
 }
@@ -32,7 +32,7 @@ type testProgramShareView struct {
 func (self *testProgramShareView) Position() uint64 { return 19 }
 
 // The evidence must be for the listener's own network and device.
-func (self *testProgramShareView) programShareEvidence(network, device connect.Id, now time.Time) *socketProgramShareEvidence {
+func (self *testProgramShareView) programShareEvidence(network, device connect.Id, now time.Time) *sidecar.ProgramShareEvidence {
 	if network != self.network || device != self.device {
 		return nil
 	}
@@ -59,8 +59,8 @@ func newTestShareHost(t *testing.T) *testShareHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := &testProgramShareView{network: network, device: device, evidence: &socketProgramShareEvidence{member: member,
-		mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE}}
+	view := &testProgramShareView{network: network, device: device, evidence: &sidecar.ProgramShareEvidence{Member: member,
+		Mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE}}
 	facts := &TlsListenFacts{Verified: true, Standing: sidecar.AbuseStandingStandard, Tier: tlsNamespaceTierCommunity,
 		Certs: []*TlsListenCert{{SidecarId: device, NotAfter: now.Add(time.Hour), NetworkPair: true}}}
 	hooks := &TlsNamespaceHooks{clock: &testProgramShareClock{now: now}, settings: DefaultTlsNamespaceSettings(),
@@ -127,7 +127,7 @@ func TestShareHostTakesNoUnit(t *testing.T) {
 // The current authenticated member has to own this exact label.
 func TestShareHostRefusedForAnotherMembersDevice(t *testing.T) {
 	h := newTestShareHost(t)
-	h.gate.evidence.member = sidecar.NewId()
+	h.gate.evidence.Member = sidecar.NewId()
 	h.validate(t, false)
 	if h.reusable() {
 		t.Fatal("another member could reuse the page")
@@ -146,7 +146,7 @@ func TestShareHostRefusedWithoutProjection(t *testing.T) {
 func TestShareHostRefusedUnderOff(t *testing.T) {
 	h := newTestShareHost(t)
 	h.validate(t, true)
-	h.gate.evidence.mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
+	h.gate.evidence.Mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
 	h.validate(t, false)
 	if h.reusable() {
 		t.Fatal("reused a share under off")
@@ -198,9 +198,9 @@ func TestOrdinaryPublishOfProgramsHostRefused(t *testing.T) {
 // A scoped member needs that scope's pair and cannot take a bare host.
 func TestScopedShareHost(t *testing.T) {
 	h := newTestShareHost(t)
-	h.gate.evidence.scoped = true
-	h.gate.evidence.mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM
-	h.gate.evidence.scope = sidecar.AclScope{MemberId: h.gate.evidence.member, Label: "design"}
+	h.gate.evidence.Scoped = true
+	h.gate.evidence.Mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM
+	h.gate.evidence.Scope = sidecar.AclScope{MemberId: h.gate.evidence.Member, Label: "design"}
 	h.validate(t, false)
 	h.check.Name += ".design"
 	h.check.Registration.Name = h.check.Name
@@ -210,7 +210,7 @@ func TestScopedShareHost(t *testing.T) {
 	if !h.reusable() {
 		t.Fatal("refused the scope's pair")
 	}
-	h.gate.evidence.scope.MemberId = sidecar.NewId()
+	h.gate.evidence.Scope.MemberId = sidecar.NewId()
 	h.validate(t, false)
 }
 

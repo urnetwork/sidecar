@@ -11,43 +11,21 @@ import (
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// Facts from one pinned projection. An unknown, revoked or suspended
-// device, including an expired enclave, has no such evidence.
-type socketProgramShareEvidence struct {
-	member sidecar.Id
-	mode   protocol.ProgramsShareMode
-	scope  sidecar.AclScope
-	scoped bool
-}
 
 // Only a view with verified device and member rows can admit shares.
 // A Community view that only knows the network must refuse these names.
 type socketProgramShareView interface {
-	programShareEvidence(network, device connect.Id, now time.Time) *socketProgramShareEvidence
+	programShareEvidence(network, device connect.Id, now time.Time) *sidecar.ProgramShareEvidence
 }
 
 // EvsMember checks current consent, including an agents' enclave's
 // admission interval and its sponsor's consent at admission.
-func (self *socketProjectionView) programShareEvidence(network, device connect.Id, now time.Time) *socketProgramShareEvidence {
-	if self == nil || self.snapshot == nil || self.snapshot.Config == nil || self.snapshot.Acl == nil ||
-		self.snapshot.Config.NetworkId() != sidecar.Id(network) {
+func (self *socketProjectionView) programShareEvidence(network, device connect.Id, now time.Time) *sidecar.ProgramShareEvidence {
+	if self == nil {
 		return nil
 	}
-	id := sidecar.Id(device)
-	row := self.snapshot.Config.SidecarRow(id)
-	if row == nil || row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY|bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0 {
-		return nil
-	}
-	member, err := sidecar.IdFromBytes(row.GetMemberId())
-	if err != nil || !self.snapshot.Acl.EvsMember(id, member, now) {
-		return nil
-	}
-	scope, scoped := self.snapshot.Config.TeamScopeForDevice(id)
-	return &socketProgramShareEvidence{member: member, scope: scope, scoped: scoped, mode: sidecar.ProgramsShareOfRows(self.snapshot.Acl.ComputeRows())}
+	return self.snapshot.ProgramShareEvidence(sidecar.Id(network), sidecar.Id(device), now)
 }
 
 // All labels starting with the reserved prefix stay out of ordinary
@@ -81,15 +59,8 @@ func socketProgramShareListen(view SocketGateView, request *SocketGateRequest, a
 		return &SocketGateVerdict{}
 	}
 	facts := source.programShareEvidence(request.NetworkId, *request.SidecarId, now)
-	if facts == nil || sidecar.ProgramsShareModeOf(facts.mode) == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF {
-		return &SocketGateVerdict{}
-	}
-	label, err := sidecar.ProgramCommunityShareHost(facts.member, sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, nil)
-	if err != nil {
-		return &SocketGateVerdict{}
-	}
-	host, err := sidecar.ProgramShareScopedHost(label, facts.scope, facts.scoped, facts.member)
-	if err != nil || request.Name != "tls/443/"+host {
+	_, host, _ := tlsListenNameParts(request.Name)
+	if !facts.Holds(host) {
 		return &SocketGateVerdict{}
 	}
 	return &SocketGateVerdict{Allowed: true, PolicyVersion: view.Position()}
