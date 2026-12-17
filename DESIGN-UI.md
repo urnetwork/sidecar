@@ -1001,6 +1001,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 
 - **QD-1938 · Pending redactions.** A pending match goes through the live call as written under CO-75. Keep the existing marker when sealing by default. Show the device-only scope and the history limitation. Gate the alternate seal behavior on the scrub setting and test both choices before enabling a history rewrite.
 - **QD-1942 · Beta review access.** Operators may admit an eligible reviewer manually in `dry_run` or `on`. Confirm the digest, enforce the pause and membership cap, and count manual admissions separately. A missing or disabled program refuses admission. During a dry run the daily draw remains read-only.
+- **QD-1945 · Linux tray pairing (D2).** For each device already visible in the paged client list, optional `sidecar_ids` identifies current bindings of that client and its direct children in the same network. Keep child identities and pairing data private. Show a paired mark only for an unambiguous ID match to a standing local Community island pairing. Omit it for absent, stale or revoked mappings, including older servers. Never infer a pairing from a name or grant access based on this mark.
 
 ## Next
 
