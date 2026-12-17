@@ -2312,3 +2312,52 @@ func TestFakeEnclaveProviderArgs(t *testing.T) {
 		t.Fatalf("the policy lists %+v", policy.Providers)
 	}
 }
+
+// Both indexer setup choices must quote the room the broker can actually boot.
+func TestFakeEnclaveProviderIndexerShapes(t *testing.T) {
+	for _, setup := range []struct {
+		mailboxCount  int
+		shapeId       string
+		vcpuCount     int64
+		memoryGib     int64
+		hourNanoGamma int64
+	}{
+		{5, "cpu-1", 1, 2, 5_000_000},
+		{6, "cpu-2s", 2, 4, 10_000_000},
+	} {
+		t.Run(setup.shapeId, func(t *testing.T) {
+			ctx := context.Background()
+			world := newTestEnclaveWorld(t, nil)
+			world.role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+			offer := sidecar.EnclaveIndexerShapeFor(nil, setup.mailboxCount)
+			if offer.ShapeId != setup.shapeId {
+				t.Fatalf("offered %s to %d mailboxes", offer.ShapeId, setup.mailboxCount)
+			}
+			catalog, err := world.adapter.Catalog(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := slices.IndexFunc(catalog.Shapes, func(shape *computeservice.ComputeProviderShape) bool {
+				return shape.ShapeId == offer.ShapeId
+			})
+			if index < 0 {
+				t.Fatalf("missing shape %s", offer.ShapeId)
+			}
+			shape := catalog.Shapes[index]
+			if shape.VcpuCount != setup.vcpuCount || shape.MemoryByteCount != setup.memoryGib<<30 || shape.DiskByteCount != 10<<30 ||
+				shape.HourNanoGamma != setup.hourNanoGamma || catalog.GammaNanoUsd != 1_000_000_000 {
+				t.Fatalf("unexpected indexer quote %+v at %d nano-USD per gamma", shape, catalog.GammaNanoUsd)
+			}
+			spec := world.spec(1, world.bootstrap(1), nil)
+			spec.ShapeId = offer.ShapeId
+			vm, guest := world.create(spec)
+			if guest.BootErr() != nil || world.state(vm.VmId) != computeservice.ComputeVmRunning {
+				t.Fatalf("failed to boot %s indexer: %v", offer.ShapeId, guest.BootErr())
+			}
+			vms, err := world.provider.ListVms(ctx)
+			if err != nil || len(vms) != 1 || vms[0].VmId != vm.VmId || vms[0].ShapeId != offer.ShapeId {
+				t.Fatalf("indexer placement %+v: %v", vms, err)
+			}
+		})
+	}
+}
