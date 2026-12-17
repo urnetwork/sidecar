@@ -27,8 +27,8 @@
 //	remote    on a Community device whose store holds no mail repos, the reads, aliases, status and same-network sends
 //	          are the receiver's through remote mail where this device is paired with it, and MAIL_ON_RECEIVER where
 //	          it is not (mail_remote.go); so are a group's members' adds and its address's removal (STORAGE-814.md
-//	          T63), while a group's creation through the receiver is not built yet and refuses on a paired device,
-//	          nothing changed (ErrMailRemoteGroupAddress)
+//	          T63), while a group's creation is not offered through the receiver and refuses on a paired device,
+//	          nothing changed (ErrMailRemoteGroupAddress; QD-1891)
 //
 // Nothing here logs an address, an alias or a label (I-13), and no credential leaves through Read or Status (I-7).
 // Safe for concurrent use.
@@ -1017,12 +1017,13 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	})
 }
 
-// A group's creation on a device paired with the Community receiver (the file header's remote row), which remote mail
-// does not build yet, so nothing changed (fails closed): the signed inbox repo, its deposit grant and statement, and
-// the creation's journal would be the receiver's to make, which would make the receiver, not the person's device, the
-// group repo's creating device and admin (mail_repos_group.go). A group address's removal goes through the receiver
-// as an alias's does.
-var ErrMailRemoteGroupAddress = errors.New("mail: a paired device's group creation through the receiver is not built yet")
+// A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
+// device does not offer (QD-1891), so nothing changed (fails closed): D-MAIL-22's remote calls make aliases and
+// burners, not groups, whose signed inbox repo, deposit grant, statement and creation journal would be the receiver's
+// to make, making the receiver, not the person's device, the group repo's creating device and admin
+// (mail_repos_group.go). A group is made on the receiver itself, or on any device once a store indexer holds the mail
+// repos; a group address's removal goes through the receiver as an alias's does.
+var ErrMailRemoteGroupAddress = errors.New("mail: a paired device does not create a group through the receiver")
 
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {

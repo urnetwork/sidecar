@@ -26,7 +26,7 @@
 //	         the vault's TOTP among them only for such a device and the mail codes alone otherwise; the groups and
 //	         people, a group's member adds and removals, and its address's removal as an alias's is, alias_record and
 //	         alias_delete each checking that the address still delivers to the group the paired device selected. A
-//	         group's creation is not served (ErrMailRemoteGroupAddress on the paired device)
+//	         group's creation is no remote call (QD-1891; ErrMailRemoteGroupAddress on the paired device)
 //
 // Nothing here logs an address, a subject or the peer (I-13).
 
