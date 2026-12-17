@@ -27,8 +27,9 @@
 // refuses an enclave's admission, as ENC-M14-03 has it until then), and QD-1672 turns it on from a network's creation
 // once a release implements it. The run adds it to the process's implemented set through the root's sidecar_testhooks
 // seam before the world's network is created (fs145_testhooks.go), so FS-145 runs under that build alone and fails at
-// its setup without it (fs145_untagged.go); question cloud-fake-tee-fs145-enclaves-feature-unregistered asks when a
-// build registers it.
+// its setup without it (fs145_untagged.go). QD-1890 (question cloud-fake-tee-fs145-enclaves-feature-unregistered):
+// a CACL/ENC track registers it, after auditing every reader this build ships, for the release that ships cloud
+// enclaves; until then this run and T75's on T3 take the seam.
 //
 // What T2 leaves out here, each named so no reader takes it for covered:
 //
