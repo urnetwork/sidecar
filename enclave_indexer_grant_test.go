@@ -55,7 +55,7 @@ func newTestIndexerGrantWorld(t *testing.T) *testIndexerGrantWorld {
 	world := &testIndexerGrantWorld{
 		net: net, config: config, mailbox: mailbox,
 		consent: EnclaveIndexerConsent{EnclaveId: enclaveId, Provider: EnclaveProviderCathedral},
-		verdict: ComputeDisclosureVerdict{Id: EnclaveCathedralDisclosureId, Version: 2, Acknowledged: 2, Covered: true, Scope: ComputeDisclosureScopePerson},
+		verdict: ComputeDisclosureVerdict{Id: EnclaveCathedralDisclosureId, Version: 2, Acknowledged: 2, Covered: true, Asks: true, Scope: ComputeDisclosureScopePerson},
 	}
 	world.grant = &EnclaveIndexerGrant{
 		Config: config.storeOf(t, deviceId), Clock: clock,
@@ -165,5 +165,73 @@ func TestIndexerGrantWaitsForDisclosure(t *testing.T) {
 	}
 	if err := world.grant.Grant(ctx, *review, testMemberConfigConfirmed); !errors.Is(err, ErrEnclaveIndexerGrant) || world.config.vault.writeCount != 0 {
 		t.Fatal("a concurrent update lost the acknowledgment", err)
+	}
+}
+
+// A read-only preview can explain which current disclosure is needed. Only
+// a matching grant works after the member acknowledges it on their device.
+func TestIndexerGrantPreviewMatchesConfirmedMailbox(t *testing.T) {
+	world := newTestIndexerGrantWorld(t)
+	ctx := t.Context()
+	if _, err := world.grant.Plan(ctx, false, true); !errors.Is(err, ErrHarnessConfigRefused) || len(world.verified) != 0 {
+		t.Fatal("harness reached the verifier", err)
+	}
+	world.verdict.Acknowledged = 1
+	plan, err := world.grant.Plan(ctx, false, false)
+	if err != nil || !plan.NeedsDisclosure || plan.DisclosureVersion != 2 || plan.MailboxId != world.mailbox {
+		t.Fatal("preview", plan, err)
+	}
+	if err := world.grant.Confirm(ctx, *plan, testMemberConfigConfirmed); !errors.Is(err, ErrEnclaveIndexerGrant) {
+		t.Fatal("missing acknowledgment", err)
+	}
+	world.verdict.Acknowledged = 2
+	moved := *plan
+	moved.MailboxId = world.config.vaultId
+	if err := world.grant.Confirm(ctx, moved, testMemberConfigConfirmed); !errors.Is(err, ErrEnclaveIndexerGrant) {
+		t.Fatal("another mailbox", err)
+	}
+	moved = *plan
+	moved.DisclosureVersion++
+	if err := world.grant.Confirm(ctx, moved, testMemberConfigConfirmed); !errors.Is(err, ErrEnclaveIndexerGrant) {
+		t.Fatal("another disclosure", err)
+	}
+	if world.config.vault.writeCount != 0 {
+		t.Fatal("an unconfirmed plan changed the vault")
+	}
+	if err := world.grant.Confirm(ctx, *plan, testMemberConfigConfirmed); err != nil {
+		t.Fatal("confirmed grant", err)
+	}
+	if _, err := world.grant.Mailbox(ctx); err != nil {
+		t.Fatal("the confirmed grant did not stand", err)
+	}
+}
+
+// Revocation needs no provider observation. A review for the wrong network
+// cannot withdraw consent, and a successful withdrawal cannot grant access.
+func TestIndexerGrantWithdrawWithoutProvider(t *testing.T) {
+	world := newTestIndexerGrantWorld(t)
+	ctx := t.Context()
+	plan, err := world.grant.Plan(ctx, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.grant.Confirm(ctx, *plan, testMemberConfigConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	world.grant.Verify, world.grant.Check, world.grant.Services = nil, nil, nil
+	revoke, err := world.grant.Plan(ctx, true, false)
+	if err != nil || !revoke.Revoke || revoke.Consent != plan.Consent {
+		t.Fatal("withdrawal", revoke, err)
+	}
+	other := *revoke
+	other.NetworkId = testConfigId("another network")
+	if err := world.grant.Confirm(ctx, other, testMemberConfigConfirmed); !errors.Is(err, ErrEnclaveIndexerGrant) {
+		t.Fatal("changed network", err)
+	}
+	if err := world.grant.Confirm(ctx, *revoke, testMemberConfigConfirmed); err != nil {
+		t.Fatal("offline withdrawal", err)
+	}
+	if _, err := world.grant.Plan(ctx, true, false); !errors.Is(err, ErrEnclaveIndexerGrant) {
+		t.Fatal("a saved decision remained", err)
 	}
 }

@@ -30,7 +30,9 @@ type EnclaveMailboxReview struct {
 	SidecarId Id
 	// The exact personal decision source on this device. Neither field is persisted in the grant.
 	vaultId           Id
+	networkId         Id
 	disclosureVersion uint32
+	needsDisclosure   bool
 }
 
 // The member's local grant. Verify is the device's own fresh verification
@@ -53,6 +55,12 @@ var ErrEnclaveIndexerGrant = errors.New("review the verified indexer and grant a
 // The member's own mailbox and a current, verified search indexer.
 // No caller supplies a repo, and remote verification runs without locks.
 func (self *EnclaveIndexerGrant) Review(ctx context.Context) (*EnclaveMailboxReview, error) {
+	return self.review(ctx, false)
+}
+
+// Only a read-only preview may show a pending disclosure. A grant and every
+// later mailbox use recheck the exact current version independently.
+func (self *EnclaveIndexerGrant) review(ctx context.Context, preview bool) (*EnclaveMailboxReview, error) {
 	if self == nil || self.Config == nil || self.Clock == nil || self.State == nil || self.Services == nil ||
 		self.Verify == nil || self.Check == nil {
 		return nil, ErrEnclaveIndexerGrant
@@ -108,9 +116,12 @@ func (self *EnclaveIndexerGrant) Review(ctx context.Context) (*EnclaveMailboxRev
 	if err != nil {
 		return nil, err
 	}
-	if verdict == nil || verdict.Id != disclosureId || !verdict.Covered || verdict.Version == 0 ||
-		verdict.Acknowledged < verdict.Version || verdict.Scope != ComputeDisclosureScopePerson ||
+	if verdict == nil || verdict.Id != disclosureId || !verdict.Asks || verdict.Version == 0 || verdict.Scope != ComputeDisclosureScopePerson ||
 		(consent.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
+		return nil, ErrEnclaveIndexerGrant
+	}
+	needsDisclosure := !verdict.Covered || verdict.Acknowledged < verdict.Version
+	if needsDisclosure && !preview {
 		return nil, ErrEnclaveIndexerGrant
 	}
 	latest, err := self.State()
@@ -125,7 +136,7 @@ func (self *EnclaveIndexerGrant) Review(ctx context.Context) (*EnclaveMailboxRev
 	}
 	return &EnclaveMailboxReview{
 		Consent: consent, MemberId: memberId, MailboxId: mailboxId, SidecarId: indexer.Running,
-		vaultId: place.vaultId, disclosureVersion: verdict.Version,
+		vaultId: place.vaultId, networkId: state.NetworkId(), disclosureVersion: verdict.Version, needsDisclosure: needsDisclosure,
 	}, nil
 }
 
@@ -149,7 +160,13 @@ func (self *EnclaveIndexerGrant) Grant(ctx context.Context, review EnclaveMailbo
 	if *current != review {
 		return ErrEnclaveIndexerGrant
 	}
-	value, err := json.Marshal(review.Consent)
+	return self.writeGrant(ctx, current, actor)
+}
+
+// The caller authenticated the person and rechecked this exact review.
+// Keep the acknowledgment check inside each compare-and-set attempt.
+func (self *EnclaveIndexerGrant) writeGrant(ctx context.Context, current *EnclaveMailboxReview, actor *MemberHarnessConfigUpdateArgs) error {
+	value, err := json.Marshal(current.Consent)
 	if err != nil {
 		return err
 	}
