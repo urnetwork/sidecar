@@ -257,3 +257,13 @@ func (self scrubHistory) projectHistoryFields(kind RecordKind, body []byte) (map
 	}
 	return recordExportFields(message.ProtoReflect()), count, nil
 }
+
+// Returns a detached replacement for a cached display, or nil where
+// nothing changed. An error requires the display to withhold its cache.
+func (self *RedactionList) RedactedDisplay(data []byte) ([]byte, error) {
+	text, count, err := (scrubHistory{RedactionList: self}).projectHistory(data)
+	if err != nil || count == 0 {
+		return nil, err
+	}
+	return text, nil
+}

@@ -103,6 +103,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		value = read
 	}
 	defer clear(value)
+	if len(value) == 1 && value[0] == 0x1b {
+		return nil
+	}
 	preview := &sidecar.RedactionPreview{}
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodPreview, &sidecar.RedactionsValueParams{Network: network, Value: value}, false, preview); err != nil {
 		return err
@@ -148,7 +151,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodRedact, &sidecar.RedactionsValueParams{Network: network, Value: value}, true, decided); err != nil {
 		return err
 	}
-	cli.printf("Added to the redaction list on this device.\n")
+	cli.printf("Added to the redaction list on this device.\n%s\n", urRedactionOutsideConsole)
 	if decided.HistoryRewritePending {
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
