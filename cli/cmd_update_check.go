@@ -143,6 +143,20 @@ type urUpdateState struct {
 	// The last check's time, by the computer's clock, and its result.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	Result    string    `json:"result,omitempty"`
+
+	// The daily check's schedule (§45.10; cmd_update_daily.go): "off" once the person ran `ur update --daily off`; the
+	// time drawn for the next check; and the daily checks failed in a row since the last one that passed. And when the
+	// last check, the person's or the daily one, passed.
+	Daily       string    `json:"daily,omitempty"`
+	NextCheckAt time.Time `json:"next_check_at,omitzero"`
+	FailedCount int       `json:"failed_count,omitempty"`
+	GoodAt      time.Time `json:"good_at,omitzero"`
+	// `ur update --restart now`'s time: each of the person's daemons started before it restarts at once (§45.8;
+	// daemon_update.go).
+	RestartAt time.Time `json:"restart_at,omitzero"`
+	// The release the console's hint line last named, and when (DESIGN-UI.md CN1; cmd_update_status.go).
+	HintVersion string    `json:"hint_version,omitempty"`
+	HintAt      time.Time `json:"hint_at,omitzero"`
 }
 
 // Where the person's update state is kept.
@@ -250,8 +264,12 @@ func urUpdateDistance(distance time.Duration) string {
 		return "a day"
 	case 2*time.Hour <= distance:
 		return fmt.Sprintf("%d hours", int(distance/time.Hour))
+	case 2*time.Minute <= distance:
+		return fmt.Sprintf("%d minutes", int(distance/time.Minute))
+	case time.Minute <= distance:
+		return "a minute"
 	}
-	return fmt.Sprintf("%d minutes", int(distance/time.Minute))
+	return "under a minute"
 }
 
 // What one check found.
@@ -282,7 +300,7 @@ func (self *urUpdateCheckResult) expired() bool {
 func (self *urUpdateCheckResult) notes() []string {
 	notes := []string{}
 	if self.expired() {
-		notes = append(notes, fmt.Sprintf("The newest release statement ur can find expired on %s, so ur can't confirm it's up to date.", self.state.Expires.UTC().Format(time.DateOnly)))
+		notes = append(notes, urUpdateExpiredNote(self.state.Expires))
 	}
 	if self.clock.beforeSigned {
 		notes = append(notes, fmt.Sprintf("This computer's clock is %s behind: it is earlier than the newest release statement's signing, so ur judges by that time.", urUpdateDistance(self.clock.behind)))
@@ -293,6 +311,11 @@ func (self *urUpdateCheckResult) notes() []string {
 		notes = append(notes, fmt.Sprintf("This computer's clock is %s ahead of the api's time, so ur judges by the api's time.", urUpdateDistance(self.clock.ahead)))
 	}
 	return notes
+}
+
+// §45.7's words for an expired statement, which the check and `ur status` print.
+func urUpdateExpiredNote(expires time.Time) string {
+	return fmt.Sprintf("The newest release statement ur can find expired on %s, so ur can't confirm it's up to date.", expires.UTC().Format(time.DateOnly))
 }
 
 // Prints what a check found, for the person.
@@ -308,27 +331,43 @@ func (self *urUpdater) printCheck(result *urUpdateCheckResult) {
 }
 
 // One check (§45.7). Its result, refusals included, is kept in the person's state; the floor moves only on a verified
-// statement.
+// statement. It holds the person's update lock from reading the state to writing it (cmd_update_daily.go), waiting for
+// a daemon's daily check that holds it, so no two checks can lower the floor between them.
 func (self *urUpdater) check(ctx context.Context) (*urUpdateCheckResult, error) {
 	running, err := parseUrUpdateVersion(self.host.version)
 	if err != nil {
 		return nil, fmt.Errorf("this ur's version: %w", err)
 	}
+	unlock, _, err := self.lockState(true)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	state, err := self.readState()
 	if err != nil {
 		return nil, err
 	}
+	result, err := self.checkState(ctx, running, state)
+	if writeErr := self.writeState(state); writeErr != nil && err == nil {
+		return nil, fmt.Errorf("the update state could not be kept: %w", writeErr)
+	}
+	return result, err
+}
+
+// check's reads and verification against state, read under the lock, recording the check's time and result in it for
+// the caller to write.
+func (self *urUpdater) checkState(ctx context.Context, running urUpdateVersion, state *urUpdateState) (*urUpdateCheckResult, error) {
 	result, err := self.checkWith(ctx, running, state)
 	state.CheckedAt = self.host.now()
+	if err == nil {
+		state.GoodAt = state.CheckedAt
+	}
 	if err != nil {
 		state.Result = err.Error()
 	} else if result.newer() {
 		state.Result = "newer " + result.version.text
 	} else {
 		state.Result = "up to date"
-	}
-	if writeErr := self.writeState(state); writeErr != nil && err == nil {
-		return nil, fmt.Errorf("the update state could not be kept: %w", writeErr)
 	}
 	return result, err
 }

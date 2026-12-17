@@ -1,0 +1,272 @@
+// The daily check (DESIGN-COMPUTE §45.10, §45.11; D-UPD-11, D-UPD-12; UPD-8, UPD-9): each person's daemons check once a
+// day, at a random minute, and never install anything.
+//
+//	daily     every daemon of the person's steps the schedule (daemon_update.go); the one that takes the person's update
+//	          lock, update.lock beside their update state in $XDG_STATE_HOME/ur, reads the state and checks when the
+//	          drawn time has come, and the others read its result, so one check runs for all their instances; a check
+//	          that passes draws the next at a random minute of the next period (CheckPeriod, a day)
+//	first     a person who never checked, or whose last check is more than StaleCheckAfter old, checks at a minute
+//	          drawn within StaleCheckWithin, an hour; `--daily on` draws within the period
+//	retry     a failed check is tried again after each of CheckRetryDelays, 1 h and 3 h, then at the next period's
+//	          drawn minute
+//	off       `ur update --daily off` keeps "daily": "off" in the person's state; /etc/ur/update.json's
+//	          {"daily": "off"}, an administrator's, stops everyone's checks and wins, and `--daily on` is refused while
+//	          it does, naming it; a file there that cannot be read as on or off is read as off. `ur update` itself still
+//	          checks when a person runs it
+//	restart   `ur update --restart now` keeps its time in the state, and each daemon of the person's started before it
+//	          restarts at once (daemon_update.go)
+//
+// A check is cmd_update_check.go's: one GET of latest.json, with the sums and their signatures where a release needs
+// verifying, User-Agent ur and nothing else, over the computer's own routes and HTTPS_PROXY. The lock is held from
+// reading the state to writing it, by the daily check and by `ur update` alike, so no two checks can lower the floor
+// between them.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// The lock file's name beside the person's update state.
+const urUpdateLockName = "update.lock"
+
+// The daily setting's two values, in `--daily` and in the state and /etc/ur/update.json's "daily".
+const (
+	urUpdateDailyOn  = "on"
+	urUpdateDailyOff = "off"
+)
+
+// Takes the person's update lock, or with wait not set, answers false at once while another holds it. With wait, it
+// says on stderr that it waits for the check holding it. The release function lets the lock go.
+func (self *urUpdater) lockState(wait bool) (func(), bool, error) {
+	directory, err := self.host.stateDirectory(self.cli)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, false, err
+	}
+	file, err := os.OpenFile(filepath.Join(directory, urUpdateLockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	locked, err := urUpdateLockFile(file, false)
+	if err == nil && !locked && wait {
+		fmt.Fprintf(self.cli.stderr, "Another update check of yours is running; ur waits for it to end.\n")
+		locked, err = urUpdateLockFile(file, true)
+	}
+	if err != nil || !locked {
+		file.Close()
+		if err != nil {
+			return nil, false, fmt.Errorf("the update lock in %s cannot be taken: %w", directory, err)
+		}
+		return nil, false, nil
+	}
+	return func() { file.Close() }, true, nil
+}
+
+// Changes the person's update state under the lock, waiting for it: change edits the state read, which is written
+// whole after it.
+func (self *urUpdater) changeState(change func(state *urUpdateState) error) error {
+	unlock, _, err := self.lockState(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	state, err := self.readState()
+	if err != nil {
+		return err
+	}
+	if err := change(state); err != nil {
+		return err
+	}
+	if err := self.writeState(state); err != nil {
+		return fmt.Errorf("the update state could not be kept: %w", err)
+	}
+	return nil
+}
+
+// The administrator's /etc/ur/update.json.
+type urUpdateSystemConfig struct {
+	Daily string `json:"daily"`
+}
+
+// Whether the administrator's file turns the daily checks off for everyone, and the line that names it. A file that is
+// there but cannot be read, is past its cap, does not parse or names neither on nor off reads as off: the
+// administrator meant something, and checking anyway would be the wrong guess.
+func (self *urUpdater) systemDailyOff() (bool, string) {
+	path := self.settings.SystemConfigPath
+	if path == "" {
+		return false, ""
+	}
+	data, err := urReleaseReadBounded(path, self.settings.SystemConfigByteCount)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, ""
+	}
+	unreadable := fmt.Sprintf("%s, which an administrator writes, cannot be read as on or off, so ur reads it as off for everyone on this computer", path)
+	if err != nil {
+		return true, unreadable
+	}
+	config := &urUpdateSystemConfig{}
+	if err := json.Unmarshal(data, config); err != nil {
+		return true, unreadable
+	}
+	switch config.Daily {
+	case urUpdateDailyOff:
+		return true, fmt.Sprintf("%s, which an administrator writes, turns daily checks off for everyone on this computer", path)
+	case "", urUpdateDailyOn:
+		return false, ""
+	}
+	return true, unreadable
+}
+
+// Whether the daily checks are off for this person, and why: the administrator's file first, since it wins, then the
+// person's own setting.
+func (self *urUpdater) dailyOff(state *urUpdateState) (bool, string) {
+	if off, why := self.systemDailyOff(); off {
+		return true, why
+	}
+	if state.Daily == urUpdateDailyOff {
+		return true, "you turned them off with ur update --daily off"
+	}
+	return false, ""
+}
+
+// `ur update --daily on|off` (§45.12): this person's daily checks, kept in their state.
+func (self *urUpdater) setDaily(setting string) error {
+	switch setting {
+	case urUpdateDailyOff:
+		if err := self.changeState(func(state *urUpdateState) error {
+			state.Daily = urUpdateDailyOff
+			state.NextCheckAt = time.Time{}
+			state.FailedCount = 0
+			return nil
+		}); err != nil {
+			return err
+		}
+		self.cli.printf("ur no longer checks for updates by itself. ur update still checks when you run it.\n")
+		return nil
+	case urUpdateDailyOn:
+		if off, why := self.systemDailyOff(); off {
+			return fmt.Errorf("refused: daily checks stay off: %s, and it wins", why)
+		}
+		if err := self.changeState(func(state *urUpdateState) error {
+			state.Daily = ""
+			// drawn again by the next daemon step, within the period, or within the hour where the last check is old
+			state.NextCheckAt = time.Time{}
+			state.FailedCount = 0
+			return nil
+		}); err != nil {
+			return err
+		}
+		self.cli.printf("ur checks for updates once a day: the next check comes within the day.\n")
+		return nil
+	}
+	return fmt.Errorf("--daily takes %s or %s", urUpdateDailyOn, urUpdateDailyOff)
+}
+
+// `ur update --restart now`: every daemon of the person's started before now restarts at once, whatever is open, at its
+// next look at the state (WatchInterval). Only a Linux release's daemons watch for it.
+func (self *urUpdater) requestRestart() error {
+	if self.host.goos != "linux" || self.host.version == "" {
+		self.cli.printf("ur restarts no daemon itself here: its unit or the next ur that needs one starts it again.\n")
+		return nil
+	}
+	now := self.host.now()
+	if err := self.changeState(func(state *urUpdateState) error {
+		state.RestartAt = now
+		return nil
+	}); err != nil {
+		return err
+	}
+	self.cli.printf("Each of your daemons restarts within %s, whatever is open.\n", urUpdateDistance(self.settings.WatchInterval))
+	return nil
+}
+
+// A time drawn at random within window after from, to the minute: from itself where window is under a minute.
+func (self *urUpdater) drawWithin(from time.Time, window time.Duration) time.Time {
+	minuteCount := int64(window / time.Minute)
+	if minuteCount <= 0 {
+		return from
+	}
+	return from.Add(time.Duration(self.host.random(minuteCount)) * time.Minute)
+}
+
+// The next period's drawn minute after now: a random minute of the CheckPeriod after the one now is in.
+func (self *urUpdater) nextPeriodCheck(now time.Time) time.Time {
+	period := self.settings.CheckPeriod
+	return self.drawWithin(now.Truncate(period).Add(period), period)
+}
+
+// What one step of the daily check did.
+type urUpdateDailyStep struct {
+	// When the schedule needs a step again: zero while the checks are off or another daemon holds the lock, when the
+	// next look at the state (WatchInterval) is soon enough.
+	next time.Time
+	// A check ran, and its error.
+	checked bool
+	err     error
+}
+
+// One step of the person's daily check, which each of their daemons runs at the time the last step answered and at
+// each look at the state. Under the lock, taken at once or not at all, it draws the next check's time where none is
+// drawn, or where the last check is old and the drawn time is past or beyond StaleCheckWithin; checks when that time
+// has come; and keeps the schedule. A step whose lock another daemon holds does nothing: that daemon checks for both.
+func (self *urUpdater) dailyStep(ctx context.Context) *urUpdateDailyStep {
+	running, err := parseUrUpdateVersion(self.host.version)
+	if err != nil {
+		// a build from source compares no release, so it never checks by itself
+		return &urUpdateDailyStep{}
+	}
+	unlock, locked, err := self.lockState(false)
+	if err != nil || !locked {
+		return &urUpdateDailyStep{err: err}
+	}
+	defer unlock()
+	state, err := self.readState()
+	if err != nil {
+		return &urUpdateDailyStep{err: err}
+	}
+	if off, _ := self.dailyOff(state); off {
+		return &urUpdateDailyStep{}
+	}
+	now := self.host.now()
+	due := state.NextCheckAt
+	stale := state.CheckedAt.IsZero() || self.settings.StaleCheckAfter < now.Sub(state.CheckedAt)
+	switch {
+	case stale && (due.IsZero() || due.Before(now) || now.Add(self.settings.StaleCheckWithin).Before(due)):
+		due = self.drawWithin(now, self.settings.StaleCheckWithin)
+	case due.IsZero():
+		due = self.drawWithin(now, self.settings.CheckPeriod)
+	}
+	if now.Before(due) {
+		if !due.Equal(state.NextCheckAt) {
+			state.NextCheckAt = due
+			if err := self.writeState(state); err != nil {
+				return &urUpdateDailyStep{err: fmt.Errorf("the update state could not be kept: %w", err)}
+			}
+		}
+		return &urUpdateDailyStep{next: due}
+	}
+	_, checkErr := self.checkState(ctx, running, state)
+	if checkErr == nil {
+		state.FailedCount = 0
+		state.NextCheckAt = self.nextPeriodCheck(now)
+	} else if state.FailedCount < len(self.settings.CheckRetryDelays) {
+		state.NextCheckAt = now.Add(self.settings.CheckRetryDelays[state.FailedCount])
+		state.FailedCount += 1
+	} else {
+		state.FailedCount = 0
+		state.NextCheckAt = self.nextPeriodCheck(now)
+	}
+	if err := self.writeState(state); err != nil && checkErr == nil {
+		checkErr = fmt.Errorf("the update state could not be kept: %w", err)
+	}
+	return &urUpdateDailyStep{next: state.NextCheckAt, checked: true, err: checkErr}
+}

@@ -1,0 +1,275 @@
+// The daemon's update job (DESIGN-COMPUTE §45.8, §45.10; D-UPD-9, D-UPD-11; DESIGN §5.8): on a Linux release's daemon,
+// the person's daily check (cmd_update_daily.go) and the restart once `ur update` has put another release at ur's
+// stable path.
+//
+//	watch     at its start the daemon notes the stable path that names it, /usr/local/bin/ur for a script install or
+//	          /usr/bin/ur for a package's, and the file it resolves to then; where neither names it (a build from
+//	          source, another install, or a unit that names a release's folder) it watches none, so it never restarts
+//	          into a release its unit would not run
+//	idle      once the stable path names another file, the daemon restarts at its next idle minute: no session open,
+//	          so no harness session, git transfer or socket stream, and none for RestartIdleTimeout, no socket forward,
+//	          share or storage job (the root's Daemon.Quiet), no Harness run open and no model pull; and once
+//	          RestartTimeout, 24 h, has passed, whatever is open. A rollback before then is a change back, and nothing
+//	          restarts
+//	now       `ur update --restart now`'s time in the person's state, after this daemon started, restarts it at once
+//	how       a unit-run daemon asks its unit to restart it (unit.go's unitRestartCommand), and where that cannot run it
+//	          ends with an error, which its unit's Restart=on-failure starts again; an auto-spawned daemon ends, and the
+//	          next ur that needs one spawns the new release; a daemon run by hand says once that it keeps its release
+//	          until it is restarted
+//
+// One goroutine per daemon steps both at each WatchInterval and at the daily check's drawn time, on the daemon's clock,
+// and ends with the daemon. Another person's daemon on the computer watches the same stable path and restarts at its
+// own idle minute; until a daemon restarts, a newer ur's `ur status` names both releases (cmd_update_status.go).
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// What the daemon gives its update job.
+type urDaemonUpdateArgs struct {
+	// The daemon runs from its unit (--unit), or was spawned by a ur (--auto-spawned); neither is a daemon run by hand.
+	Unit        bool
+	AutoSpawned bool
+	// Whether the daemon has had its idle minute of quiet: the root's Daemon.Quiet with the host's runs and transfers.
+	Quiet func(quiet time.Duration) bool
+	// Ends the daemon, with err as its exit's error where it is not nil.
+	Stop func(err error)
+	// Runs a command of the unit's restart, answering its output.
+	Run func(ctx context.Context, argv []string) ([]byte, error)
+	// Nil is real time.
+	Clock sidecar.Clock
+	Log   sidecar.Logger
+}
+
+// One daemon's update job. Its fields are the job goroutine's alone.
+type urDaemonUpdate struct {
+	updater *urUpdater
+	args    *urDaemonUpdateArgs
+	clock   sidecar.Clock
+	// when the daemon started: a restart asked for before it is no ask of this daemon
+	startedAt time.Time
+	// the stable path that named this daemon's release at its start, and the file it resolved to; empty for none
+	stablePath string
+	stableInfo os.FileInfo
+	// since when the stable path names another file, zero while it names this daemon's
+	changedAt time.Time
+	// the daemon has restarted, or said it keeps its release
+	restarted bool
+	// when the daily check needs its next step
+	dailyNext time.Time
+}
+
+// The job of a daemon of cli's, nil where there is none: a system other than Linux, or a build from source, which
+// compares no release.
+func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
+	updater := cli.updater()
+	if updater.host.goos != "linux" || updater.host.version == "" {
+		return nil
+	}
+	clock := args.Clock
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
+	job := &urDaemonUpdate{updater: updater, args: args, clock: clock, startedAt: clock.Now()}
+	job.watchStablePath()
+	return job
+}
+
+// Notes the stable path that names this daemon's release now: the script install's link, else a package's /usr/bin/ur.
+func (self *urDaemonUpdate) watchStablePath() {
+	executable, err := self.updater.host.executable()
+	if err != nil {
+		return
+	}
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		resolved = executable
+	}
+	settings := self.updater.settings
+	for _, path := range []string{filepath.Join(settings.ScriptBinDirectory, "ur"), settings.PackageBinPath} {
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil || target != resolved {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		self.stablePath, self.stableInfo = path, info
+		return
+	}
+}
+
+// Why this daemon restarts now, empty while it does not: `--restart now` after its start; or another release at its
+// stable path, at the idle minute or past RestartTimeout.
+func (self *urDaemonUpdate) restartReason(now time.Time) string {
+	if state, err := self.updater.readState(); err == nil && state.RestartAt.After(self.startedAt) {
+		return "ur update --restart now asked for it"
+	}
+	if self.stablePath == "" {
+		return ""
+	}
+	info, err := os.Stat(self.stablePath)
+	if err != nil || os.SameFile(info, self.stableInfo) {
+		// the same release, or one put back before this daemon restarted; a path that is gone is no release to take
+		self.changedAt = time.Time{}
+		return ""
+	}
+	settings := self.updater.settings
+	if self.changedAt.IsZero() {
+		self.changedAt = now
+		self.args.Log.Infof("[ur]another release of ur is at %s: this daemon restarts on it at its next idle minute", self.stablePath)
+	}
+	if self.args.Quiet(settings.RestartIdleTimeout) {
+		return fmt.Sprintf("another release of ur is at %s, and this daemon had its idle minute", self.stablePath)
+	}
+	if settings.RestartTimeout <= now.Sub(self.changedAt) {
+		return fmt.Sprintf("another release of ur has been at %s for %s", self.stablePath, urUpdateDistance(now.Sub(self.changedAt)))
+	}
+	return ""
+}
+
+// Restarts this daemon for reason, as it runs: through its unit, by ending it, or not at all when run by hand.
+func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
+	self.restarted = true
+	log := self.args.Log
+	switch {
+	case self.args.Unit:
+		if argv := unitRestartCommand(self.updater.host.goos, self.updater.cli.instance); argv != nil {
+			runCtx, cancel := context.WithTimeout(ctx, self.updater.settings.RestartCommandTimeout)
+			output, err := self.args.Run(runCtx, argv)
+			cancel()
+			if err == nil {
+				// the unit stops this daemon and starts it again on the release it names
+				log.Infof("[ur]restarting through the unit: %s", reason)
+				return
+			}
+			log.Warningf("[ur]%s failed (%s: %s), so the daemon ends for its unit to start it again", strings.Join(argv, " "), err, strings.TrimSpace(string(output)))
+		}
+		self.args.Stop(fmt.Errorf("restarting on another release of ur: %s", reason))
+	case self.args.AutoSpawned:
+		log.Infof("[ur]ending, for the next ur to start the daemon again: %s", reason)
+		self.args.Stop(nil)
+	default:
+		log.Warningf("[ur]%s; this daemon was started by hand, so it keeps its release until you restart it", reason)
+	}
+}
+
+// One step: the restart's look, then the daily check where its time has come. Answers when to step again.
+func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
+	now := self.clock.Now()
+	if !self.restarted {
+		if reason := self.restartReason(now); reason != "" {
+			self.restart(ctx, reason)
+		}
+	}
+	next := now.Add(self.updater.settings.WatchInterval)
+	if self.dailyNext.IsZero() || !now.Before(self.dailyNext) {
+		step := self.updater.dailyStep(ctx)
+		if step.err != nil {
+			self.args.Log.Warningf("[ur]the daily update check: %s", step.err)
+		} else if step.checked && self.args.Log.V(1).Enabled() {
+			self.args.Log.Infof("[ur]the daily update check passed")
+		}
+		self.dailyNext = step.next
+	}
+	if !self.dailyNext.IsZero() && self.dailyNext.Before(next) {
+		next = self.dailyNext
+	}
+	return next
+}
+
+// Steps until ctx ends.
+func (self *urDaemonUpdate) run(ctx context.Context) {
+	for {
+		next := self.step(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-sidecar.ClockAfterAt(self.clock, next):
+		}
+	}
+}
+
+// A daemon's running update job: none on a system or build that has none.
+type urDaemonUpdateRun struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	stateLock sync.Mutex
+	// the error the daemon ends with, set by a restart that ends it for its unit
+	stopErr error
+}
+
+// Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls,
+// decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
+func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon, localInference *urLocalInference,
+	unit bool, autoSpawned bool, ephemeral bool, log sidecar.Logger) *urDaemonUpdateRun {
+	running := &urDaemonUpdateRun{}
+	if ephemeral {
+		return running
+	}
+	job := newUrDaemonUpdate(cli, &urDaemonUpdateArgs{
+		Unit:        unit,
+		AutoSpawned: autoSpawned,
+		Quiet: func(quiet time.Duration) bool {
+			return daemon.Quiet(quiet) && !localInference.pulling() && !urDaemonHarnessRunOpen(daemon)
+		},
+		Stop: func(err error) {
+			func() {
+				running.stateLock.Lock()
+				defer running.stateLock.Unlock()
+				running.stopErr = err
+			}()
+			daemon.Close()
+		},
+		Run: urUpdateRunCommand,
+		Log: log,
+	})
+	if job == nil {
+		return running
+	}
+	ctx, running.cancel = context.WithCancel(ctx)
+	running.done = make(chan struct{})
+	go func() {
+		defer close(running.done)
+		job.run(ctx)
+	}()
+	return running
+}
+
+// Ends the job and waits for it.
+func (self *urDaemonUpdateRun) stop() {
+	if self.cancel == nil {
+		return
+	}
+	self.cancel()
+	<-self.done
+}
+
+// The error a restart ended the daemon with, nil for none.
+func (self *urDaemonUpdateRun) exitErr() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopErr
+}
+
+// Whether a Harness of a network the daemon hosts holds a run open.
+func urDaemonHarnessRunOpen(daemon *sidecar.Daemon) bool {
+	for _, network := range daemon.Sidecars() {
+		if network.Sidecar.HarnessRunOpen() {
+			return true
+		}
+	}
+	return false
+}
