@@ -36,11 +36,11 @@ func TestDirectSendsTheRunsRoutingKeyWhereTheModelTakesOne(t *testing.T) {
 		line  string
 		cache *sidecar.InferRemoteCache
 	}{
-		{world.runId, rootLine, takesKey},
-		{world.runId, rootLine, takesKey},
-		{child, rootLine, takesKey},
-		{other, otherLine, takesKey},
-		{world.runId, rootLine, &sidecar.InferRemoteCache{RoutingKey: sidecar.InferCacheRoutingKey("x_session_affinity")}},
+		{runId: world.runId, line: rootLine, cache: takesKey},
+		{runId: world.runId, line: rootLine, cache: takesKey},
+		{runId: child, line: rootLine, cache: takesKey},
+		{runId: other, line: otherLine, cache: takesKey},
+		{runId: world.runId, line: rootLine, cache: &sidecar.InferRemoteCache{RoutingKey: sidecar.InferCacheRoutingKey("x_session_affinity")}},
 	}
 	for _, each := range calls {
 		call := world.call("hello")
