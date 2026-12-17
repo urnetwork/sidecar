@@ -53,3 +53,64 @@ func TestUrModelsPickerShowAndSet(t *testing.T) {
 		t.Fatalf("wrong pick or missing consent %v %v", calls, confirmed)
 	}
 }
+
+// A pair named for this run is confirmed against its actual host row. It
+// changes neither the worker's normal default nor the member's saved pick.
+func TestUrHarnessPickerCombination(t *testing.T) {
+	listing := testUrModelsListing()
+	worker, mentor := listing.Entries[0], listing.Entries[1]
+	listing.Picker = &sidecar.InferPicker{Task: picker.Files}
+	for _, role := range []string{"review", "fallback"} {
+		id := worker.Name + "+" + role + ":" + mentor.Name
+		listing.Picker.Rows = append(listing.Picker.Rows, &sidecar.InferPickerRow{
+			Id: id, Name: id, Worker: worker, Mentor: mentor, Role: role, Acknowledge: true,
+		})
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+	cli, _, tty := testUrModelsCli(t, stand, "no", "yes", "yes")
+	if _, err := cli.harnessCombination(t.Context(), "", "files", listing.Picker.Rows[0].Id); err == nil {
+		t.Fatal("the declined mentor was used")
+	}
+	if _, err := cli.harnessCombination(t.Context(), "", "chat", listing.Picker.Rows[0].Id); err == nil {
+		t.Fatal("chat accepted a pair")
+	}
+	for _, row := range listing.Picker.Rows {
+		choice, err := cli.harnessCombination(t.Context(), "", "files", row.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := &sidecar.HarnessAgentParams{Model: row.Id}
+		choice.apply(args)
+		if args.Model != worker.Name || (row.Role == "review") != args.MentorLabelAcknowledged || (args.Mentor == mentor.Name) != (row.Role == "review") || (args.Fallback == mentor.Name) != (row.Role == "fallback") {
+			t.Fatalf("wrong worker or companion %+v", args)
+		}
+	}
+	if !strings.Contains(tty.written.String(), mentor.DisclosureLine) {
+		t.Fatalf("missing mentor disclosure %q", tty.written)
+	}
+	calls, _, _ := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsList}) {
+		t.Fatalf("received %v", calls)
+	}
+}
+
+// A bare list requests Chat. A legacy daemon without picker data can
+// still answer the older catalog form.
+func TestUrModelsPickerStartsOnChat(t *testing.T) {
+	listing := testUrModelsListing()
+	var err error
+	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, picker.Chat, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+	cli, output, _ := testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "models"}); code != urExitOk {
+		t.Fatalf("list %d %s", code, output.stderr)
+	}
+	_, _, params := stand.recorded()
+	var read sidecar.DaemonModelsListParams
+	if len(params) != 1 || json.Unmarshal(params[0], &read) != nil || read.Task != "chat" || !strings.Contains(output.stdout.String(), "Local · free") {
+		t.Fatalf("lost task or local pricing %s", output.stdout)
+	}
+}

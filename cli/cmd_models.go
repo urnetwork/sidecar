@@ -268,7 +268,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params.Provider, _ = options.String("--provider")
 	params.Task, _ = options.String("--task")
 	params.All = urOptionBool(options, "--all") || urOptionBool(options, "show")
-	if params.All && params.Task == "" {
+	if params.Task == "" && (params.All || (!params.Local && !params.Tee && params.Provider == "")) {
 		params.Task = string(picker.Chat)
 	}
 	if params.Task != "" && picker.Task(params.Task).Label() == "" {

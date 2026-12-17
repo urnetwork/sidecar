@@ -147,6 +147,10 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
 	task, _ := options.String("--task")
+	combination, err := cli.harnessCombination(ctx, network, task, model)
+	if err != nil {
+		return err
+	}
 	runBudget, _ := options.String("--run-budget")
 	planFirst, _ := options.Bool("--plan")
 	jsonOut, _ := options.Bool("--json")
@@ -179,6 +183,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &sidecar.HarnessAgentParams{
 		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
 	}
+	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
 	if err != nil {
 		return err

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -21,6 +22,9 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 		tag = row.Disabled
 	}
 	parts := []string{name, row.Price, row.Privacy}
+	if row.Id != row.Name {
+		parts = append(parts, urModelsName(row.Id, signed))
+	}
 	if tag != "" {
 		parts = append(parts, tag)
 	}
@@ -71,7 +75,8 @@ func urPickerDetail(row *sidecar.InferPickerRow) []string {
 	}
 	if tag.Source != "" {
 		lines = append(lines, "Source "+sidecar.HarnessSanitizeLine(tag.Source)+" · prices "+sidecar.HarnessSanitizeLine(tag.PriceDate),
-			fmt.Sprintf("Finishes %.0f%% against %.0f%% · %.2f minutes per finished task", tag.Worker.Success*100, tag.Reference.Success*100, tag.Worker.MinutesPerPass))
+			fmt.Sprintf("Finishes %.0f%% against %.0f%% · %.2f against %.2f minutes per finished task", tag.Worker.Success*100, tag.Reference.Success*100, tag.Worker.MinutesPerPass, tag.Reference.MinutesPerPass),
+			fmt.Sprintf("Cost per finished task $%.6f against $%.6f", tag.Worker.NanoUsdPerPass/1e9, tag.Reference.NanoUsdPerPass/1e9))
 	}
 	for _, member := range []*sidecar.InferModelsEntry{row.Worker, row.Mentor} {
 		if member != nil {
@@ -108,4 +113,64 @@ func printUrPicker(cli *urCli, view *sidecar.InferPicker, id string, asJson bool
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	return nil
+}
+
+// A single terminal-confirmed worker and companion for a newly opened run.
+// The ordinary model flag is still a plain model unless it names both.
+type urHarnessCombination struct {
+	pair         picker.Combination
+	acknowledged bool
+}
+
+// Check the live host row before any console takes over the terminal. The
+// choice applies to one new run, without writing the member's task defaults.
+func (self *urCli) harnessCombination(ctx context.Context, network string, task string, model string) (*urHarnessCombination, error) {
+	if task != "" && picker.Task(task).Label() == "" {
+		return nil, sidecar.ErrModelsKeyInvalid
+	}
+	if !strings.Contains(model, "+") {
+		return nil, nil
+	}
+	pair, ok := picker.ParseCombination(model)
+	if !ok || task == "" || task == string(picker.Chat) || pair.Mentor == "" {
+		return nil, sidecar.ErrInferPickRequired
+	}
+	request := &sidecar.DaemonModelsListParams{Network: network, InferModelsFilter: sidecar.InferModelsFilter{Task: task}}
+	listing := &sidecar.InferModelsListing{}
+	if err := self.callDaemon(ctx, sidecar.DaemonMethodModelsList, request, false, listing); err != nil {
+		return nil, err
+	}
+	if listing.Picker == nil || string(listing.Picker.Task) != task {
+		return nil, sidecar.ErrInferPickRequired
+	}
+	row := listing.Picker.Entry(model)
+	if row == nil || row.Disabled != "" || row.Worker == nil || row.Mentor == nil || row.Role != pair.Role {
+		return nil, sidecar.ErrInferPickRequired
+	}
+	lines := append(urPickerDetail(row), "Use this combination for the new run?")
+	for i, line := range lines {
+		lines[i] = sidecar.HarnessSanitizeLine(line)
+	}
+	confirmed, err := confirmOnTty(self, strings.Join(lines, "\n"))
+	if err != nil {
+		return nil, err
+	}
+	if !confirmed {
+		return nil, sidecar.ErrHarnessPersonOnly
+	}
+	return &urHarnessCombination{pair: pair, acknowledged: row.Acknowledge}, nil
+}
+
+// A review and a fallback have different permissions. Never populate both.
+func (self *urHarnessCombination) apply(params *sidecar.HarnessAgentParams) {
+	if self == nil {
+		return
+	}
+	params.Model = self.pair.Worker
+	if self.pair.Role == "review" {
+		params.Mentor = self.pair.Mentor
+		params.MentorLabelAcknowledged = self.acknowledged
+	} else {
+		params.Fallback = self.pair.Mentor
+	}
 }
