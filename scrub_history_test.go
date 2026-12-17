@@ -138,3 +138,26 @@ func TestScrubHistoryCard(t *testing.T) {
 		}
 	}
 }
+
+// An ambiguous session opening must not leak a hidden first value on a
+// decoder's last-key-wins path. Numbers also carry short human inputs.
+func TestScrubHistoryJsonKeysAndNumbers(t *testing.T) {
+	list, err := NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Redact([]byte("456789")); err != nil {
+		t.Fatal(err)
+	}
+	projection := scrubHistory{RedactionList: list}
+	raw := []byte(`{"item":{"message":"456789","\u006dessage":"safe"}}`)
+	if _, _, err := projection.projectHistoryJson(raw); err == nil {
+		t.Fatal("an ambiguous opening was accepted")
+	}
+	raw = []byte(`{"item":[456789,4567890,987650,false,null,{"456789":"safe"}]}`)
+	out, n, err := projection.projectHistoryJson(raw)
+	if err != nil || n != 3 || !json.Valid(out) || bytes.Count(out, []byte("[REDACTED:")) != 3 ||
+		!bytes.Contains(out, []byte(",987650,false,null,")) {
+		t.Fatal("a numeric echo or object key escaped the list, or another literal changed")
+	}
+}

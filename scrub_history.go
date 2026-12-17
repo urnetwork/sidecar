@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -94,58 +95,100 @@ func (self *RedactionList) redactSurroundingsWithLock() {
 }
 
 // A session's opaque provider reasoning cannot be inspected, so an export
-// leaves it out. Each string is redacted independently before encoding.
+// leaves it out. Read the keys before building a map. Otherwise a duplicate
+// key could hide a match from the scan and release an unchanged opening.
 func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
-	var root any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&root); err != nil || !json.Valid(data) {
+	if !json.Valid(data) || !utf8.Valid(data) {
 		return nil, 0, errScrubHistoryUnreadable
 	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
 	count := 0
-	var walk func(any) (any, error)
-	walk = func(value any) (any, error) {
-		switch typed := value.(type) {
-		case string:
-			text, n, err := self.projectHistory([]byte(typed))
-			count += n
-			return string(text), err
-		case []any:
-			for i, item := range typed {
-				clean, err := walk(item)
-				if err != nil {
-					return nil, err
+	rewrite := func(text string) (string, error) {
+		out, n, err := self.projectHistory([]byte(text))
+		count += n
+		return string(out), err
+	}
+	var walk func() (any, error)
+	walk = func() (any, error) {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, errScrubHistoryUnreadable
+		}
+		switch token {
+		case json.Delim('{'):
+			out := map[string]any{}
+			seen := map[string]bool{}
+			for decoder.More() {
+				name, err := decoder.Token()
+				key, ok := name.(string)
+				if err != nil || !ok || seen[key] {
+					return nil, errScrubHistoryUnreadable
 				}
-				typed[i] = clean
-			}
-		case map[string]any:
-			out := make(map[string]any, len(typed))
-			for key, item := range typed {
+				seen[key] = true
 				switch strings.ToLower(key) {
 				case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent":
+					var opaque json.RawMessage
+					if decoder.Decode(&opaque) != nil {
+						return nil, errScrubHistoryUnreadable
+					}
 					if !self.preview {
 						count++
 					}
 					continue
 				}
-				redacted, n, err := self.projectHistory([]byte(key))
+				redacted, err := rewrite(key)
 				if err != nil {
 					return nil, err
 				}
-				count += n
-				clean, err := walk(item)
+				if _, exists := out[redacted]; exists {
+					return nil, errScrubHistoryUnreadable
+				}
+				out[redacted], err = walk()
 				if err != nil {
 					return nil, err
 				}
-				out[string(redacted)] = clean
+			}
+			if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+				return nil, errScrubHistoryUnreadable
 			}
 			return out, nil
+		case json.Delim('['):
+			items := []any{}
+			for decoder.More() {
+				item, err := walk()
+				if err != nil {
+					return nil, err
+				}
+				items = append(items, item)
+			}
+			if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
+				return nil, errScrubHistoryUnreadable
+			}
+			return items, nil
 		}
-		return value, nil
+		if text, ok := token.(string); ok {
+			return rewrite(text)
+		}
+		// A number can be a code. Preserve the JSON type unless it is
+		// replaced with a marker, including for booleans and null.
+		raw, err := json.Marshal(token)
+		if err != nil {
+			return nil, errScrubHistoryUnreadable
+		}
+		clean, n, err := self.projectHistory(raw)
+		if err != nil || n == 0 {
+			return token, err
+		}
+		count += n
+		return string(clean), nil
 	}
-	clean, err := walk(root)
-	if err != nil || count == 0 {
-		return data, count, err
+	clean, err := walk()
+	if err != nil {
+		return nil, 0, err
+	}
+	if count == 0 {
+		return data, 0, nil
 	}
 	encoded, err := json.Marshal(clean)
 	return encoded, count, err
