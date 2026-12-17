@@ -289,6 +289,37 @@ type ComputeProviderModel struct {
 	CapacityKnown bool
 	// For a TEE label, where §4.5 says the provider's serving code is not measured: "serving code measured: no".
 	ServingCodeUnmeasured bool
+	// Its prompt cache, per model (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16); nil where the provider says
+	// nothing of one, its writes then charged as plain input. Its read price is CachedInputNanoGammaPerMillion.
+	Cache *ComputeProviderCache
+}
+
+// A model's prompt cache as its provider documents it (§50.11): how it matches, its minimum prefix and reporting
+// step, its lifetimes with a write's price at each, whether a read renews them, its routing key, and for a TEE seller
+// whether it honors the salt, how it keeps affinity and what it reports and bills of cached tokens.
+type ComputeProviderCache struct {
+	Mode sidecar.InferCacheMode
+	// The shortest prefix it caches and the step its reads are reported in, in tokens; 0 where it names none.
+	MinPrefixTokens int64
+	StepTokens      int64
+	// Its lifetimes, shortest first; a charge's longer-lived writes are the last one's (QD-1884).
+	Lifetimes []*ComputeProviderCacheLifetime
+	// Whether a read renews an entry's lifetime.
+	ReadRenews bool
+	// The routing key it takes, none for "".
+	RoutingKey sidecar.InferCacheRoutingKey
+	// A TEE seller's facts.
+	HonorsSalt    bool
+	Affinity      sidecar.InferCacheAffinity
+	ReportsCached bool
+	BillsCached   bool
+}
+
+// One lifetime of a model's cache, and a write's price at it in nano-gamma per million tokens: 0 where the provider
+// charges none, as Chutes, a write then charged as plain input.
+type ComputeProviderCacheLifetime struct {
+	Seconds                  int64
+	WriteNanoGammaPerMillion int64
 }
 
 // One enclave shape of a provider's catalog (§11.5). Prices are in nano-gamma.
@@ -387,11 +418,17 @@ type ComputeUsage struct {
 	State ComputeUsageState
 	// The provider's own id for the model that served, which settlement compares with the declared one (§6.6).
 	ModelId string
-	// Tokens in, out (reasoning included), read from a cache, and spent reasoning.
+	// Tokens in, out (reasoning included), read from a cache, and spent reasoning. InputTokens is all the input: the
+	// reads, the writes and the fresh input together.
 	InputTokens       uint64
 	OutputTokens      uint64
 	CachedInputTokens uint64
 	ReasoningTokens   uint64
+	// The input written to the provider's cache, every lifetime's, and the part of it written at the model's longer
+	// lifetime, never more than CacheWriteTokens (entry 25 §50.11, QD-1884). A provider whose cache reports no writes,
+	// as Chat Completions' automatic caches, leaves both 0, its writes then in the fresh input.
+	CacheWriteTokens     uint64
+	CacheWriteLongTokens uint64
 	// The provider's own charge for it in nano-gamma, where it states one.
 	ChargeNanoGamma int64
 	// Whether every machine that received the prompt keeps no data (engy's served.zdr), where the provider says.
