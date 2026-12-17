@@ -302,7 +302,27 @@ func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result 
 	if head == nil || !bytes.Equal(head.body.GetLastRunId(), result.RunId.Bytes()) || !bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId.Bytes()) {
 		return ErrProgramScheduleRefused
 	}
-	return view.write(ctx, head, result)
+	// The host may have been occupied in the terminal callback throughout
+	// another due time. Consume that overlap even if no second timer could
+	// wake while this run was still working.
+	terminal := *result
+	if head.body.GetState() == programScheduleStateActive {
+		activation, err := view.history.activation(head)
+		if err != nil {
+			return err
+		}
+		trigger, err := ParseProgramTrigger(head.body.GetTrigger(), head.body.GetZone(), &self.Standing.program)
+		if err != nil {
+			return err
+		}
+		times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(head.body.GetLastTimeMillis()), clockOrReal(self.Clock).Now())
+		if !times.due.IsZero() {
+			terminal.Due = times.due
+			result.Missed = true
+		}
+		result.Next = times.next
+	}
+	return view.write(ctx, head, &terminal)
 }
 
 // Run at most one due occurrence. A rollback or simultaneous wake cannot
