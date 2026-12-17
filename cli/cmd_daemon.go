@@ -11,11 +11,13 @@
 // links (D-MCP-1, D-MCP-2). Its logs go to stderr, never stdout.
 //
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
-// idles out; neither does a daemon a person runs by hand. --ephemeral keeps everything in memory, for an ephemeral
-// enrollment (§5.6). --port sets the first port of the local services and --listen the addresses they bind, every
-// interface otherwise (owner decision 84; plan-CORE-cli-ui-missing #6). Service urls come from §18.9's host table, the
-// one copy of those names (QD-119), and every dial goes through HTTPS_PROXY when it names a proxy (https_proxy.go); a
-// table or a proxy ur cannot use runs no Sidecar, and status says why.
+// idles out; neither does a daemon a person runs by hand. On a Linux release each runs the person's daily update check,
+// and once ur update puts another release at ur's stable path it restarts at its idle minute (daemon_update.go).
+// --ephemeral keeps everything in memory, for an ephemeral enrollment (§5.6). --port sets the first port of the local
+// services and --listen the addresses they bind, every interface otherwise (owner decision 84; plan-CORE-cli-ui-missing
+// #6). Service urls come from §18.9's host table, the one copy of those names (QD-119), and every dial goes through
+// HTTPS_PROXY when it names a proxy (https_proxy.go); a table or a proxy ur cannot use runs no Sidecar, and status says
+// why.
 //
 // --cloud-boot=gcp|aws is a cloud VM image's unit's (D-CORE-26): while the instance records no network, the daemon
 // reads the wizard's invite from the cloud's metadata, enrolls with it and writes its boot record to the serial
@@ -1050,6 +1052,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
+	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
+	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
+	unit, _ := options.Bool("--unit")
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, log)
+	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)
 	defer stopOnSignal()
@@ -1058,5 +1065,5 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	if err != nil && !errors.Is(err, os.ErrClosed) {
 		return err
 	}
-	return nil
+	return update.exitErr()
 }
