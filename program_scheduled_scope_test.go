@@ -52,3 +52,31 @@ func TestScheduledCleanSendKeepsRestriction(t *testing.T) {
 		t.Fatal("ordinary send", err)
 	}
 }
+
+// The marker only explains this one request and cannot enable the
+// classifier, even if taint arrives while the approval is being filed.
+func TestScheduledRequestKeepsActualTaint(t *testing.T) {
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	args := &HarnessRunArgs{RunId: NewId(), AgentId: NewId(), Runs: runs}
+	run, err := NewHarnessRun(testScheduledOrigin().origin().bind(t.Context()), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := run.scheduledRequestReasons()
+	if len(reasons) != 1 || string(reasons[0]) != approvalScheduledScopeReason || run.Tainted() || len(run.TaintReasons()) != 0 {
+		t.Fatal("request changed the run", reasons)
+	}
+	stored, err := FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{Url: "https://docs.example/ab", TaintReasons: reasons, Secrets: &testSafetySecrets{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approvalAsksAuto(stored, false) || approvalAsksAuto(stored, true) {
+		t.Fatal("request eligible for the classifier")
+	}
+	if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	if reasons := run.scheduledRequestReasons(); len(reasons) != 1 || reasons[0] != RunTaintUntrustedData {
+		t.Fatal("real taint lost", reasons)
+	}
+}

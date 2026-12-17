@@ -131,15 +131,17 @@ type HarnessRunArgs struct {
 // One agent's run.
 type HarnessRun struct {
 	// Set only from the local scheduler after a durable claim.
-	schedule       *programScheduledRun
-	runId          Id
-	agentId        Id
-	billingAgentId *Id
-	runs           HarnessRunStore
-	gate           HarnessGate
-	approvals      HarnessApprovals
-	autoVerdicts   HarnessAutoVerdicts
-	emit           func(agentId Id, event *HarnessEvent) error
+	schedule *programScheduledRun
+	// A resumed file can retain the restriction without authority to proceed.
+	scheduleRestricted bool
+	runId              Id
+	agentId            Id
+	billingAgentId     *Id
+	runs               HarnessRunStore
+	gate               HarnessGate
+	approvals          HarnessApprovals
+	autoVerdicts       HarnessAutoVerdicts
+	emit               func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
 	// lazily populated by work_plan and work_items for this agent and run
@@ -170,11 +172,13 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
 	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled})
-	if scheduled && errors.Is(err, ErrRunExists) {
+	run.scheduleRestricted = scheduled
+	if errors.Is(err, ErrRunExists) {
 		previous, readErr := args.Runs.Get(args.RunId)
-		if readErr != nil || previous == nil || !previous.Scheduled {
+		if readErr != nil || previous == nil || scheduled && !previous.Scheduled {
 			return nil, ErrHarnessRunInvalid
 		}
+		run.scheduleRestricted = previous.Scheduled
 	}
 	if err != nil && !errors.Is(err, ErrRunExists) {
 		return nil, err
@@ -264,4 +268,14 @@ func (self *HarnessRun) Marks() (HarnessMark, error) {
 		return harnessMarkAll, err
 	}
 	return HarnessMarkOf(names), nil
+}
+
+// Only the outward request carries a clean schedule's reason to ask.
+// The run and any other message retain the actual taint state.
+func (self *HarnessRun) scheduledRequestReasons() []RunTaintReason {
+	reasons := self.TaintReasons()
+	if self.scheduleRestricted && len(reasons) == 0 && !self.Tainted() {
+		return []RunTaintReason{RunTaintReason(approvalScheduledScopeReason)}
+	}
+	return reasons
 }

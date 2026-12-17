@@ -117,7 +117,7 @@ func approvalFiledIn(state *ApprovalLedgerState) bool {
 func approvalAsksAuto(stored *StoredCanonicalAction, tainted bool) bool {
 	action := stored.Action
 	auto := action.GetAuto()
-	return tainted && !action.GetScope() && action.GetVersion() == canonicalActionVersionCompute &&
+	return tainted && !approvalScheduledScope(action) && !action.GetScope() && action.GetVersion() == canonicalActionVersionCompute &&
 		slices.Contains(aclComputeApprovalKindsAll, SidecarActionKind(action.GetKind())) &&
 		auto != nil && auto.GetBasis() == approvalComputeAutoBasisTaint && len(auto.GetRules()) == 0
 }
