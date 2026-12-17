@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Compute plans and the decision shared by every client (§48.15).
 package sidecar
 
