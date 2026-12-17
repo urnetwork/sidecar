@@ -21,7 +21,7 @@ func testIndexerSetup(t *testing.T) (*testEnclaveNet, *EnclaveIndexer, *EnclaveI
 	clock := newMailReceiverTestClock()
 	clock.now = time.UnixMilli(net.timeMs)
 	quote := &EnclaveIndexerQuote{
-		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: "cpu-1",
+		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: "cpu-1", MailboxCount: 5,
 		MonthlyNanoUsd: 4_380_000_000, HourNanoUsd: 6_000_000, ReserveNanoUsd: 4_320_000_000, ReserveFunded: true,
 		PinnedHost: true, Disclosure: "An indexer on the dedicated host.",
 	}
@@ -142,6 +142,7 @@ func TestIndexerSetupAndTeamNotice(t *testing.T) {
 func TestIndexerSetupCathedralHasNoTrustLabel(t *testing.T) {
 	_, setup, quote := testIndexerSetup(t)
 	quote.Shape = "cpu-2s"
+	quote.MailboxCount = 6
 	if _, err := setup.Offer(t.Context()); err != nil {
 		t.Fatal("larger brokered shape", err)
 	}
@@ -195,5 +196,28 @@ func TestIndexerSetupRequiresOwnerOrAdmin(t *testing.T) {
 	})
 	if _, err := setup.Offer(t.Context()); err != nil {
 		t.Fatal("an Admin was refused network mail setup", err)
+	}
+}
+
+// The sixth mailbox changes the room before approval. A stale shape and
+// its smaller reserve cannot slip into setup on the earlier quote.
+func TestIndexerSetupShapeFollowsMailboxes(t *testing.T) {
+	_, setup, quote := testIndexerSetup(t)
+	offer, err := setup.Offer(t.Context())
+	if err != nil || offer.StepUp || offer.Quote.Shape != "cpu-1" {
+		t.Fatal("default shape", offer, err)
+	}
+	quote.MailboxCount++
+	if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("stale shape after growth", err)
+	}
+	quote.Shape, quote.MonthlyNanoUsd, quote.HourNanoUsd = "cpu-2s", 8_760_000_000, 12_000_000
+	if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("old reserve after growth", err)
+	}
+	quote.ReserveNanoUsd = 8_640_000_000
+	larger, err := setup.Offer(t.Context())
+	if err != nil || !larger.StepUp || larger.Quote.Shape != "cpu-2s" {
+		t.Fatal("larger shape", larger, err)
 	}
 }

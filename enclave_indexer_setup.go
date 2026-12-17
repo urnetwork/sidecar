@@ -21,6 +21,8 @@ type EnclaveIndexerQuote struct {
 	Provider string
 	Label    string
 	Shape    string
+	// The verified number of mailboxes the network wants indexed.
+	MailboxCount int
 	// A monthly estimate and the exact amount held for 30 days can differ.
 	MonthlyNanoUsd uint64
 	HourNanoUsd    int64
@@ -37,11 +39,14 @@ type EnclaveIndexerQuote struct {
 // One review displayed by the client before requesting kind 19. A new
 // quote, signer or choice of machine requires another review.
 type EnclaveIndexerOffer struct {
-	NetworkId    Id
-	DeviceId     Id
-	EnclaveId    Id
-	Quote        EnclaveIndexerQuote
-	Store        bool
+	NetworkId Id
+	DeviceId  Id
+	EnclaveId Id
+	Quote     EnclaveIndexerQuote
+	Store     bool
+	// More mailboxes than the default room holds require the larger
+	// brokered shape. Its additional cost draws on the allowance.
+	StepUp       bool
 	CreditFirst  bool
 	MailAccess   string
 	Interruption string
@@ -122,7 +127,7 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 	if !known || len(mailNetworkIndexers(state, receivers)) != 0 {
 		return nil, ErrEnclaveIndexerUnavailable
 	}
-	if quote.Disclosure == "" || quote.MonthlyNanoUsd == 0 {
+	if quote.Disclosure == "" || quote.MonthlyNanoUsd == 0 || quote.MailboxCount < 0 {
 		return nil, ErrEnclaveIndexerUnavailable
 	}
 	offer := &EnclaveIndexerOffer{
@@ -142,7 +147,12 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 	}
 	switch {
 	case quote.Provider == EnclaveProviderCathedral && quote.Label == "" && quote.PinnedHost && !quote.OwnAccount &&
-		(quote.Shape == "cpu-1" || quote.Shape == "cpu-2s") && quote.HourNanoUsd > 0:
+		quote.HourNanoUsd > 0:
+		room := EnclaveIndexerShapeFor(nil, quote.MailboxCount)
+		if room.ShapeId != quote.Shape {
+			return nil, ErrEnclaveIndexerUnavailable
+		}
+		offer.StepUp = room.StepUp
 		if quote.ReserveOptOut {
 			if quote.ReserveNanoUsd != 0 {
 				return nil, ErrEnclaveIndexerUnavailable
