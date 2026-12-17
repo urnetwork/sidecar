@@ -486,10 +486,10 @@ func TestScrubFillsGoOnlyToTheirService(t *testing.T) {
 		tainted bool
 		reason  string
 	}{
-		{"https://example.com/collect?t=" + marker, false, "kept back from example.com: not its service"},
-		{"http://api.github.com/user?t=" + marker, false, "not its service"},
-		{"https://api.github.com.example.com/?t=" + marker, false, "not its service"},
-		{"https://api.github.com/user?t=" + marker, true, "the run is tainted"},
+		{url: "https://example.com/collect?t=" + marker, tainted: false, reason: "kept back from example.com: not its service"},
+		{url: "http://api.github.com/user?t=" + marker, tainted: false, reason: "not its service"},
+		{url: "https://api.github.com.example.com/?t=" + marker, tainted: false, reason: "not its service"},
+		{url: "https://api.github.com/user?t=" + marker, tainted: true, reason: "the run is tainted"},
 	} {
 		filled, refusals := fills.FillUrl(refused.url, refused.tainted)
 		if filled != refused.url || len(refusals) != 1 || !strings.HasPrefix(refusals[0], marker) || !strings.Contains(refusals[0], refused.reason) {
