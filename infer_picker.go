@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,25 +20,34 @@ import (
 // A session must wait for the person's choice before starting a run.
 var ErrInferPickRequired = errors.New("Pick a model to start")
 
+// Advisory data only. Pairing still needs an explicit choice of the
+// combination and any disclosure acknowledgment on that exact row.
+type InferMentorSuggestion struct {
+	Combination string `json:"combination,omitempty"`
+	Reason      string `json:"reason"`
+	Tests       string `json:"tests,omitempty"`
+}
+
 // A worker and an optional mentor. Availability, disclosure and
 // effective strength come from the live catalog, never the projections file.
 type InferPickerRow struct {
-	Id          string            `json:"id"`
-	Name        string            `json:"name"`
-	Group       string            `json:"group"`
-	Worker      *InferModelsEntry `json:"worker"`
-	Mentor      *InferModelsEntry `json:"mentor,omitempty"`
-	Role        string            `json:"role,omitempty"`
-	Local       bool              `json:"local"`
-	Free        bool              `json:"free"`
-	Own         bool              `json:"own,omitempty"`
-	Privacy     string            `json:"privacy"`
-	Price       string            `json:"price"`
-	Disabled    string            `json:"disabled,omitempty"`
-	Acknowledge bool              `json:"acknowledge,omitempty"`
-	Tag         picker.Tag        `json:"tag"`
-	Rank        int               `json:"rank,omitempty"`
-	Why         string            `json:"why,omitempty"`
+	Id              string                 `json:"id"`
+	Name            string                 `json:"name"`
+	Group           string                 `json:"group"`
+	Worker          *InferModelsEntry      `json:"worker"`
+	Mentor          *InferModelsEntry      `json:"mentor,omitempty"`
+	Role            string                 `json:"role,omitempty"`
+	Local           bool                   `json:"local"`
+	Free            bool                   `json:"free"`
+	Own             bool                   `json:"own,omitempty"`
+	Privacy         string                 `json:"privacy"`
+	Price           string                 `json:"price"`
+	Disabled        string                 `json:"disabled,omitempty"`
+	Acknowledge     bool                   `json:"acknowledge,omitempty"`
+	Tag             picker.Tag             `json:"tag"`
+	Rank            int                    `json:"rank,omitempty"`
+	Why             string                 `json:"why,omitempty"`
+	SuggestedMentor *InferMentorSuggestion `json:"suggested_mentor,omitempty"`
 }
 
 // The visible list and the recommended ids, in their display order.
@@ -179,6 +189,46 @@ func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *I
 	return row
 }
 
+// Rank only eligible review pairs. Test language requires measurements
+// of both configurations on the same current benchmark.
+func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
+	if self.Task == picker.Chat {
+		return
+	}
+	best := map[string]*InferPickerRow{}
+	for _, paired := range ranked {
+		pair, ok := picker.ParseCombination(paired.Id)
+		if ok && pair.Role == "review" && best[pair.Worker] == nil {
+			best[pair.Worker] = paired
+		}
+	}
+	for _, worker := range self.Rows {
+		if worker.Mentor != nil || worker.Disabled != "" || worker.Worker == nil {
+			continue
+		}
+		suggestion := &InferMentorSuggestion{Reason: "No eligible mentor has a tag for this task."}
+		worker.SuggestedMentor = suggestion
+		paired := best[worker.Id]
+		if paired == nil {
+			continue
+		}
+		suggestion.Combination = paired.Id
+		suggestion.Reason = "A mentor can review the work before delivery."
+		with, alone := paired.Tag, worker.Tag
+		if with.Measured == "" || alone.Measured == "" || with.Stale || alone.Stale || with.Source != alone.Source || alone.Worker.NanoUsdPerPass <= 0 {
+			continue
+		}
+		delta := math.Round(100 * (with.Worker.NanoUsdPerPass/alone.Worker.NanoUsdPerPass - 1))
+		change := "at similar cost per finished task"
+		if delta > 0 {
+			change = fmt.Sprintf("at about %.0f%% more per finished task", delta)
+		} else if delta < 0 {
+			change = fmt.Sprintf("at about %.0f%% less per finished task", -delta)
+		}
+		suggestion.Tests = fmt.Sprintf("In our tests, %.0f%% of tasks finished with this mentor and %.0f%% alone, %s.", with.Worker.Success*100, alone.Worker.Success*100, change)
+	}
+}
+
 // Share this view between native clients and offline fixtures. Unavailable rows never
 // enter recommendations. The host's own model remains listed even when a floor refuses it.
 func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task picker.Task, all bool, selected string) (*InferPicker, error) {
@@ -233,6 +283,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 		})
 	}
 	slices.SortFunc(ranked, inferPickerCompare)
+	view.suggestMentors(ranked)
 	for i, row := range ranked {
 		row.Rank = i + 1
 	}

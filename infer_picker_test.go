@@ -276,3 +276,34 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 		t.Fatal("untagged names reordered by cost")
 	}
 }
+
+// A measured recommendation may describe both arms. A projection,
+// fallback or stale observation cannot be called a test result.
+func TestInferPickerMentorSuggestion(t *testing.T) {
+	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{}, Tag: picker.Tag{Source: "bench", Measured: "2026-12-17", Worker: picker.Metrics{Success: 0.83, NanoUsdPerPass: 100}}}
+	mentor := &InferPickerRow{Id: "worker+review:expert", Mentor: &InferModelsEntry{}, Tag: picker.Tag{Source: "bench", Projected: true, Display: "19× · projected", Worker: picker.Metrics{Success: 0.85, NanoUsdPerPass: 110}}}
+	fallback := &InferPickerRow{Id: "worker+fallback:expert", Mentor: mentor.Mentor}
+	view := &InferPicker{Task: picker.Files, Rows: []*InferPickerRow{worker, mentor, fallback}}
+	ranked := []*InferPickerRow{fallback, mentor}
+	view.suggestMentors(ranked)
+	if worker.SuggestedMentor == nil || worker.SuggestedMentor.Combination != mentor.Id || worker.SuggestedMentor.Tests != "" || view.Pick != "" {
+		t.Fatalf("projection became a pick or a test claim %+v", worker.SuggestedMentor)
+	}
+	mentor.Tag.Measured = "2026-12-17"
+	mentor.Tag.Projected = false
+	view.suggestMentors(ranked)
+	for _, part := range []string{"85%", "83%", "10% more"} {
+		if !strings.Contains(worker.SuggestedMentor.Tests, part) {
+			t.Fatalf("missing %s in %s", part, worker.SuggestedMentor.Tests)
+		}
+	}
+	mentor.Tag.Stale = true
+	view.suggestMentors(ranked)
+	if worker.SuggestedMentor.Tests != "" {
+		t.Fatal("stale comparison")
+	}
+	view.suggestMentors(nil)
+	if worker.SuggestedMentor.Combination != "" || worker.SuggestedMentor.Reason == "" {
+		t.Fatal("missing reason for an absent pair")
+	}
+}

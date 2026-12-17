@@ -61,6 +61,15 @@ func urPickerLines(view *sidecar.InferPicker) []string {
 // even when the capability gate has removed its multiple from the list.
 func urPickerDetail(row *sidecar.InferPickerRow) []string {
 	lines := []string{urPickerRowLine(row)}
+	if suggestion := row.SuggestedMentor; suggestion != nil {
+		if suggestion.Combination != "" {
+			lines = append(lines, "Suggested mentor · "+sidecar.HarnessSanitizeLine(suggestion.Combination))
+		}
+		lines = append(lines, sidecar.HarnessSanitizeLine(suggestion.Reason))
+		if suggestion.Tests != "" {
+			lines = append(lines, sidecar.HarnessSanitizeLine(suggestion.Tests))
+		}
+	}
 	tag := row.Tag
 	if tag.Detail != "" {
 		lines = append(lines, sidecar.HarnessSanitizeLine(tag.Detail))
