@@ -447,7 +447,7 @@ func (self *Ingest) redactor(network McpNetwork) (*sidecar.Redactor, error) {
 
 // text redacted, each match a redaction gap on the run.
 func (self *Ingest) redact(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, text []byte) []byte {
-	redacted, matches := redactor.Redact(text)
+	redacted, matches := redactor.RedactAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
 	}
@@ -575,6 +575,11 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 		self.armIdleWithLock(run)
 		return nil
+	}
+	if event.Kind == HookEventSessionStart || !state.Started {
+		if err := redactor.StartSession(); err != nil {
+			self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
+		}
 	}
 	// a harness's copies of web_search results never reach a capture (§24.9)
 	payload := self.stubPayloadWithLock(ctx, run, event, captured.Payload)
