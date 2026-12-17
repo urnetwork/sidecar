@@ -119,8 +119,8 @@ type harnessContextNode struct {
 	tokens int64
 	// The node predates the salt patch of a reopened run.
 	needsCacheSaltPatch bool
-	// The node predates the system message of the run's newest mode change (harness_mode_dispatch.go).
-	needsModePatch bool
+	// The node predates the system message of the run's newest strength change (harness_strength_dispatch.go).
+	needsStrengthPatch bool
 	// The node predates the run's newest tools_load patch (harness_tools_load_run.go).
 	needsToolsLoadPatch bool
 }
@@ -145,12 +145,12 @@ type harnessAgent struct {
 
 	stateLock sync.Mutex
 	model     string
-	// the mode the context was built for (harness_mode_dispatch.go)
-	mode HarnessMode
-	// the run's cache salt line, which a mode change's skill section starts with
+	// the strength the context was built for (harness_strength_dispatch.go)
+	strength HarnessStrength
+	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
-	// the sections the run's mode changes gave, which a branch from before the newest carries
-	modePatchSections []*HarnessPiSection
+	// the sections the run's strength changes gave, which a branch from before the newest carries
+	strengthPatchSections []*HarnessPiSection
 	// the tools tools_load declared and accepted (harness_tools_load.go)
 	toolsLoad harnessToolsLoadState
 	// the edit context_edit accepted and the evidence of the run's results (harness_context_edit.go)
@@ -187,7 +187,7 @@ type harnessAgent struct {
 	parent *harnessAgent
 	depth  int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
-	// prefix (harness_cache_affinity.go), which a mode change never declares again
+	// prefix (harness_cache_affinity.go), which a change in strength never declares again
 	headExtra []string
 	// The entry agent owns the observed working clock of its tree.
 	workActivity agentWorkActivity
@@ -240,8 +240,8 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 		return nil, fmt.Errorf("%w: a continuation names the run and node it continues", ErrHarnessSpecInvalid)
 	}
 	if journal, native := self.journal.(*harnessSessionJournal); native &&
-		journal.hasInterruptedModeTransition(continuation.ParentRunId, continuation.ParentNodeId) {
-		return nil, fmt.Errorf("%w: the parent path has an interrupted Harness mode transition", ErrSessionContinueRefused)
+		journal.hasInterruptedStrengthTransition(continuation.ParentRunId, continuation.ParentNodeId) {
+		return nil, fmt.Errorf("%w: the parent path has an interrupted Harness strength transition", ErrSessionContinueRefused)
 	}
 	agent, err := self.startAgent(ctx, spec, &harnessAgentStart{continuation: continuation})
 	if err != nil {
@@ -316,9 +316,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	// the selected model's verified record picks the mode, and the mode the prompt and the tools (harness_mode_prompt.go)
-	mode := self.selectionMode(resolution)
-	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText,
+	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
+	strength := self.selectionStrength(resolution)
+	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -326,7 +326,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// a launched child on its parent's model declares its parent's head where it can (harness_cache_affinity.go)
 	head := harnessOwnHead(toolSet)
 	if start.parentHead != nil && continuation == nil {
-		head = self.childHead(start.parentHead, resolution, mode, toolSet)
+		head = self.childHead(start.parentHead, resolution, strength, toolSet)
 	}
 
 	program, newPromptProgram, err := self.agentProgram(spec, start)
@@ -378,7 +378,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCtx:      lifeCtx,
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
-		mode:         mode,
+		strength:     strength,
 		idle:         make(chan struct{}),
 		parent:       start.parent,
 		depth:        max(start.depth, 1),
@@ -429,7 +429,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -461,9 +461,21 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		// a continuation on another model than the continued run's: the change names the old one (§24.7)
 		modelChange.PreviousModelId = continuation.PreviousModel
 	}
-	// the run's first model_change records the mode it starts in, hanging from the last system message; prepared at the
+	// the run's first model_change records the strength it starts in, hanging from the last system message; prepared at the
 	// start's instant, so no timestamp depends on an earlier append
-	change := newHarnessModeChangeEntry(systemNodeId, now, modelChange, self.mode)
+	change := newHarnessStrengthChangeEntry(systemNodeId, now, modelChange, self.strength)
+	source := "default"
+	if _, bound := self.harness.router.(harnessSelectionRouter); bound {
+		if resolution.Entry.Measured {
+			source = "measurement"
+			if resolution.Entry.MeasuredOn != "" {
+				change.object.set("harnessMeasuredOn", resolution.Entry.MeasuredOn)
+			}
+		} else if resolution.Entry.Frontier {
+			source = "frontier"
+		}
+	}
+	change.object.set("harnessSource", source)
 	// each append is still its own; only the first system message can name a node of another run
 	if linkEntry != nil {
 		if err := self.journalWith(ctx, linkEntry, nil, false, ""); err != nil {
@@ -927,7 +939,7 @@ func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	if err != nil {
 		return &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
 	}
-	// the new model's mode, prompt and tools, as a policy refresh's mode change takes them (harness_mode_dispatch.go)
+	// the run keeps the strength, prompt and tools it started with
 	return self.changeSelection(ctx, resolution, previous, changedBy)
 }
 

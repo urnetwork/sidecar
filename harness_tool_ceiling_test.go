@@ -20,7 +20,7 @@ func (self *harnessToolCeilingTestRuns) List() ([]*harnessOpenRun, error) {
 	return []*harnessOpenRun{self.run}, nil
 }
 
-// Changing the caller's or the open-run reader's slice leaves the accepted ceiling and Guided catalog intact.
+// Changing the caller's or the open-run reader's slice leaves the accepted ceiling and Strong catalog intact.
 func TestHarnessOwnsToolCeilingOnStartAndReopen(t *testing.T) {
 	store := testWorkPlanReminderRegistryStore(t)
 	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
@@ -38,7 +38,7 @@ func TestHarnessOwnsToolCeilingOnStartAndReopen(t *testing.T) {
 		t.Fatalf("accepted tool ceiling = %v, want %v", got, want)
 	}
 	if got := agent.toolSet.names; !slices.Equal(got, want) {
-		t.Fatalf("initial Guided catalog = %v, want %v", got, want)
+		t.Fatalf("initial Strong catalog = %v, want %v", got, want)
 	}
 
 	saved, err := openRuns.List()
@@ -62,12 +62,12 @@ func TestHarnessOwnsToolCeilingOnStartAndReopen(t *testing.T) {
 		t.Fatalf("reopened tool ceiling = %v, want %v", got, want)
 	}
 	if got := again.toolSet.names; !slices.Equal(got, want) {
-		t.Fatalf("reopened Guided catalog = %v, want %v", got, want)
+		t.Fatalf("reopened Strong catalog = %v, want %v", got, want)
 	}
 }
 
-// An empty list still takes the tools of the Guided profile and leaves the accepted explicit ceiling empty.
-func TestHarnessEmptyToolCeilingUsesGuidedProfile(t *testing.T) {
+// An empty list still takes the tools of the Strong profile and leaves the accepted explicit ceiling empty.
+func TestHarnessEmptyToolCeilingUsesStrongProfile(t *testing.T) {
 	tools := map[string]*HarnessToolSpec{
 		"lookup": harnessTestSpec(&harnessTestTool{name: "lookup"}, true, HarnessProfileLocal),
 	}

@@ -207,9 +207,13 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ProviderModelId string `json:"provider_model_id"`
+	Provider        string          `json:"provider"`
+	Model           string          `json:"model"`
+	ProviderModelId string          `json:"provider_model_id"`
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	Measured        bool            `json:"measured,omitempty"`
+	MeasuredOn      string          `json:"measured_on,omitempty"`
+	Frontier        bool            `json:"frontier,omitempty"`
 }
 
 // A catalog model of a TEE provider, by its model part.
@@ -698,7 +702,12 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId}
+		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
+			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier}
+		if entry.Frontier || entry.Measured {
+			note("model %s of %s: frontier %t, harness %s, measured %t %s", entry.Model, provider.Id,
+				entry.Frontier, entry.HarnessStrength, entry.Measured, entry.MeasuredOn)
+		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
 			provider.Models[index] = entry

@@ -88,7 +88,7 @@ type harnessBashTool struct {
 
 var _ HarnessTool = (*harnessBashTool)(nil)
 
-// The registered name, which lean mode also declares where the profile serves it (harness_mode_prompt.go).
+// The registered name, which weak harness also declares where the profile serves it (harness_strength_prompt.go).
 func (self *harnessBashTool) Name() string {
 	return harnessToolBash
 }

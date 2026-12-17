@@ -64,7 +64,7 @@ func (self *programStartupClockJournal) Journal(ctx context.Context, node *Harne
 	return self.harnessSessionJournal.Journal(ctx, node)
 }
 
-// Follow the independently verified signed startup through the last system patch to the mode-bearing model change.
+// Follow the independently verified signed startup through the last system patch to the strength-bearing model change.
 func TestProgramStartupPreparesTheInitialModeBeforeWriting(t *testing.T) {
 	world := newTestHarnessToolCeilingWorld(t, map[string]*HarnessToolSpec{
 		"lookup": harnessTestSpec(&harnessTestTool{name: "lookup"}, true, HarnessProfileLocal),
@@ -85,8 +85,8 @@ func TestProgramStartupPreparesTheInitialModeBeforeWriting(t *testing.T) {
 	change, tail := signed[agent.leafNodeId], signed[agent.systemNodeId]
 	if len(signed) != 3 || change == nil || tail == nil || change.ref.Seq != 3 || tail.ref.Seq != 2 ||
 		change.entry.Type() != HarnessPiEntryModelChange || change.entry.object.str("modelId") != harnessTestModel ||
-		change.entry.object.str(harnessModelChangeModeMember) != string(agent.contextMode()) {
-		t.Fatal("the two signed patches did not end in the selected initial mode")
+		change.entry.object.str(harnessModelChangeStrengthMember) != string(agent.contextStrength()) {
+		t.Fatal("the two signed patches did not end in the selected initial strength")
 	}
 	parent, linked := change.entry.ParentId()
 	firstKey, patched := tail.entry.ParentId()

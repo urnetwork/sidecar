@@ -8,7 +8,7 @@ import (
 	"math/bits"
 )
 
-// The lean-minus-guided difference and the 90% percentile endpoints share the denominator of tasks times
+// The weak-minus-strong difference and the 90% percentile endpoints share the denominator of tasks times
 // paired rounds. The interval describes one completed look.
 type PairedInterval struct {
 	Difference  int
@@ -32,14 +32,14 @@ type PairedArmReport struct {
 }
 
 // The exact scores and task counts for a validated paired look. Comparable cost requires complete metered charges
-// and at least one solved trial in each mode.
+// and at least one solved trial in each strength.
 type PairedReport struct {
 	Provenance     Provenance
 	RoundCount     int
-	Guided         Score
-	Lean           Score
-	GuidedTasks    PairedArmReport
-	LeanTasks      PairedArmReport
+	Strong         Score
+	Weak           Score
+	StrongTasks    PairedArmReport
+	WeakTasks      PairedArmReport
 	Interval       PairedInterval
 	ComparableCost bool
 }
@@ -50,26 +50,34 @@ type pairedTaskPasses struct {
 	total      int
 }
 
-// A complete paired prefix and its decision. The zero value gives a guided fallback and no report.
+// A complete paired prefix and its decision. The zero value gives a strong fallback and no report.
 type PairedComparison struct {
 	provenance     Provenance
 	roundCount     int
-	guided         Score
-	lean           Score
-	guidedReport   PairedArmReport
-	leanReport     PairedArmReport
+	strong         Score
+	weak           Score
+	strongReport   PairedArmReport
+	weakReport     PairedArmReport
 	interval       PairedInterval
 	comparableCost bool
-	leanEligible   bool
+	weakEligible   bool
+	settled        bool
 	nextRound      int
 }
 
-// The selected mode for a terminal comparison, or guided while the comparison is undecided or unavailable.
-func (self PairedComparison) Mode() Mode {
-	if self.leanEligible {
-		return ModeLean
+// The selected strength for a model without a frontier mark.
+func (self PairedComparison) Strength() Strength {
+	strength, _ := self.Selection(false)
+	return strength
+}
+
+// The policy publisher records a measurement only after the interval no longer spans the margin.
+// An inconclusive final pair leaves the model at its signed default, including weak for a frontier model.
+func (self PairedComparison) Selection(frontier bool) (Strength, bool) {
+	if self.weakEligible || !self.settled && frontier {
+		return StrengthWeak, self.settled
 	}
-	return ModeGuided
+	return StrengthStrong, self.settled
 }
 
 // The next required pair when the interval remains undecided. Zero means no further pair is requested.
@@ -85,10 +93,10 @@ func (self PairedComparison) Report() (PairedReport, bool) {
 	return PairedReport{
 		Provenance:     self.provenance,
 		RoundCount:     self.roundCount,
-		Guided:         self.guided,
-		Lean:           self.lean,
-		GuidedTasks:    self.guidedReport,
-		LeanTasks:      self.leanReport,
+		Strong:         self.strong,
+		Weak:           self.weak,
+		StrongTasks:    self.strongReport,
+		WeakTasks:      self.weakReport,
 		Interval:       self.interval,
 		ComparableCost: self.comparableCost,
 	}, true
@@ -96,11 +104,11 @@ func (self PairedComparison) Report() (PairedReport, bool) {
 
 // One matched round in its canonical position.
 type pairedRound struct {
-	guided *Round
-	lean   *Round
+	strong *Round
+	weak   *Round
 }
 
-// Validates both modes and evaluates each completed look in order. Invalid evidence returns the zero
+// Validates both strengths and evaluates each completed look in order. Invalid evidence returns the zero
 // comparison and an error. A later round requires a threshold-spanning interval at the previous look.
 // The caller authenticates the independently pinned provenance and trial evidence before scoring.
 func ComparePaired(expected Provenance, rounds []Round) (PairedComparison, error) {
@@ -135,26 +143,26 @@ func (self scoreSettings) comparePaired(expected Provenance, rounds []Round) (Pa
 		taskIndexes[task.id] = index
 	}
 	differences := make([]int, len(tasks))
-	guidedPasses := make([]pairedTaskPasses, len(tasks))
-	leanPasses := make([]pairedTaskPasses, len(tasks))
+	strongPasses := make([]pairedTaskPasses, len(tasks))
+	weakPasses := make([]pairedTaskPasses, len(tasks))
 	seenRunIds := make(map[RunId]bool, len(rounds)*len(tasks))
 	taskProfiles := make(map[string]taskProfile, len(tasks))
-	guided := Score{ChargeMeasured: true}
-	lean := Score{ChargeMeasured: true}
+	strong := Score{ChargeMeasured: true}
+	weak := Score{ChargeMeasured: true}
 
 	var comparison PairedComparison
 	for index, pair := range pairs {
-		for _, round := range []*Round{pair.guided, pair.lean} {
+		for _, round := range []*Round{pair.strong, pair.weak} {
 			if len(round.Tasks) != len(tasks) {
 				return PairedComparison{}, fmt.Errorf("harness paired bench: %s round %d covers %d tasks, need %d",
-					round.Mode, round.Number, len(round.Tasks), len(tasks))
+					round.Strength, round.Number, len(round.Tasks), len(tasks))
 			}
-			score, passes, difference := &guided, guidedPasses, -1
-			if round.Mode == ModeLean {
-				score, passes, difference = &lean, leanPasses, 1
+			score, passes, difference := &strong, strongPasses, -1
+			if round.Strength == StrengthWeak {
+				score, passes, difference = &weak, weakPasses, 1
 			}
 			if err := scoreRound(score, round.Tasks, expectedTasks, seenRunIds, taskProfiles); err != nil {
-				return PairedComparison{}, fmt.Errorf("harness paired bench: %s round %d: %w", round.Mode, round.Number, err)
+				return PairedComparison{}, fmt.Errorf("harness paired bench: %s round %d: %w", round.Strength, round.Number, err)
 			}
 			for _, task := range round.Tasks {
 				if task.Checker == CheckerPass && task.Record == RecordClean {
@@ -171,14 +179,14 @@ func (self scoreSettings) comparePaired(expected Provenance, rounds []Round) (Pa
 		if roundCount < self.RoundCount {
 			continue
 		}
-		comparison = self.comparePairedLook(expected.Billing, roundCount, differences, guided, lean)
+		comparison = self.comparePairedLook(expected.Billing, roundCount, differences, strong, weak)
 		if comparison.nextRound == 0 && roundCount < len(pairs) {
 			return PairedComparison{}, fmt.Errorf("harness paired bench: comparison already stopped after round %d", roundCount)
 		}
 	}
 	comparison.provenance = expected
-	comparison.guidedReport = self.summarizePairedArm(tasks, guidedPasses, comparison.roundCount)
-	comparison.leanReport = self.summarizePairedArm(tasks, leanPasses, comparison.roundCount)
+	comparison.strongReport = self.summarizePairedArm(tasks, strongPasses, comparison.roundCount)
+	comparison.weakReport = self.summarizePairedArm(tasks, weakPasses, comparison.roundCount)
 	return comparison, nil
 }
 
@@ -206,29 +214,29 @@ func (self scoreSettings) summarizePairedArm(tasks []taskDefinition, passes []pa
 // Groups complete pairs by round number before the chronological walk.
 func (self scoreSettings) orderPairedRounds(expected Provenance, rounds []Round) ([]pairedRound, error) {
 	if len(rounds)%2 != 0 || len(rounds) < 2*self.RoundCount || 2*self.MaxPairedRoundCount < len(rounds) {
-		return nil, fmt.Errorf("harness paired bench: got %d mode rounds, need %d to %d complete pairs", len(rounds), self.RoundCount, self.MaxPairedRoundCount)
+		return nil, fmt.Errorf("harness paired bench: got %d strength rounds, need %d to %d complete pairs", len(rounds), self.RoundCount, self.MaxPairedRoundCount)
 	}
 	pairs := make([]pairedRound, len(rounds)/2)
 	for index := range rounds {
 		round := &rounds[index]
 		if round.Number < 1 || len(pairs) < round.Number {
-			return nil, fmt.Errorf("harness paired bench: unexpected round %q %d", round.Mode, round.Number)
+			return nil, fmt.Errorf("harness paired bench: unexpected round %q %d", round.Strength, round.Number)
 		}
 		if round.Provenance != expected {
-			return nil, fmt.Errorf("harness paired bench: %s round %d provenance differs from expected pins", round.Mode, round.Number)
+			return nil, fmt.Errorf("harness paired bench: %s round %d provenance differs from expected pins", round.Strength, round.Number)
 		}
 		pair := &pairs[round.Number-1]
 		var arm **Round
-		switch round.Mode {
-		case ModeGuided:
-			arm = &pair.guided
-		case ModeLean:
-			arm = &pair.lean
+		switch round.Strength {
+		case StrengthStrong:
+			arm = &pair.strong
+		case StrengthWeak:
+			arm = &pair.weak
 		default:
-			return nil, fmt.Errorf("harness paired bench: unknown mode %q", round.Mode)
+			return nil, fmt.Errorf("harness paired bench: unknown strength %q", round.Strength)
 		}
 		if *arm != nil {
-			return nil, fmt.Errorf("harness paired bench: duplicate round %q %d", round.Mode, round.Number)
+			return nil, fmt.Errorf("harness paired bench: duplicate round %q %d", round.Strength, round.Number)
 		}
 		*arm = round
 	}
@@ -237,37 +245,40 @@ func (self scoreSettings) orderPairedRounds(expected Provenance, rounds []Round)
 }
 
 // Applies the stop rule to one prefix. A lower endpoint exactly at the margin is still undecided.
-func (self scoreSettings) comparePairedLook(billing Billing, roundCount int, differences []int, guided Score, lean Score) PairedComparison {
+func (self scoreSettings) comparePairedLook(billing Billing, roundCount int, differences []int, strong Score, weak Score) PairedComparison {
 	interval := self.pairedBootstrapInterval(differences, roundCount)
-	if !guided.ChargeMeasured {
-		guided.TotalChargeNanoUsd = 0
+	if !strong.ChargeMeasured {
+		strong.TotalChargeNanoUsd = 0
 	}
-	if !lean.ChargeMeasured {
-		lean.TotalChargeNanoUsd = 0
+	if !weak.ChargeMeasured {
+		weak.TotalChargeNanoUsd = 0
 	}
 	comparison := PairedComparison{
 		roundCount: roundCount,
-		guided:     guided,
-		lean:       lean,
+		strong:     strong,
+		weak:       weak,
 		interval:   interval,
-		comparableCost: billing == BillingMetered && guided.ChargeMeasured && lean.ChargeMeasured &&
-			guided.PassedRunCount > 0 && lean.PassedRunCount > 0,
+		comparableCost: billing == BillingMetered && strong.ChargeMeasured && weak.ChargeMeasured &&
+			strong.PassedRunCount > 0 && weak.PassedRunCount > 0,
 	}
 	threshold := self.MinPairedScorePercentagePoints * interval.Denominator
 	switch {
 	case 100*interval.Lower > threshold:
-		comparison.leanEligible = comparison.comparableCost && pairedCostPerSolvedLess(lean, guided)
-	case 100*interval.Upper >= threshold && roundCount < self.MaxPairedRoundCount:
+		comparison.settled = true
+		comparison.weakEligible = comparison.comparableCost && pairedCostPerSolvedLess(weak, strong)
+	case 100*interval.Upper < threshold:
+		comparison.settled = true
+	case roundCount < self.MaxPairedRoundCount:
 		comparison.nextRound = roundCount + 1
 	}
 	return comparison
 }
 
 // Compares charge per solved trial exactly, for arms with positive solved counts.
-func pairedCostPerSolvedLess(lean Score, guided Score) bool {
-	leanHigh, leanLow := bits.Mul64(lean.TotalChargeNanoUsd, uint64(guided.PassedRunCount))
-	guidedHigh, guidedLow := bits.Mul64(guided.TotalChargeNanoUsd, uint64(lean.PassedRunCount))
-	return leanHigh < guidedHigh || (leanHigh == guidedHigh && leanLow < guidedLow)
+func pairedCostPerSolvedLess(weak Score, strong Score) bool {
+	weakHigh, weakLow := bits.Mul64(weak.TotalChargeNanoUsd, uint64(strong.PassedRunCount))
+	strongHigh, strongLow := bits.Mul64(strong.TotalChargeNanoUsd, uint64(weak.PassedRunCount))
+	return weakHigh < strongHigh || (weakHigh == strongHigh && weakLow < strongLow)
 }
 
 // Computes the central inverse-CDF interval from the exact bootstrap masses.

@@ -17,7 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A registered local tool whose declaration the ordinary Guided selector omits.
+// A registered local tool whose declaration the ordinary Strong selector omits.
 type harnessInitialCeilingUnavailableTestTool struct {
 	*harnessTestTool
 }

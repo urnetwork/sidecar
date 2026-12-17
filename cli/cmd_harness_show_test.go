@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A daemon target that answers a run as a test sets it, recording each taint and show in order.
@@ -115,5 +116,33 @@ func TestUrHarnessShowTaintsAncestorRuns(t *testing.T) {
 	}
 	if steps := target.taken(); len(steps) != 3 || !strings.HasPrefix(steps[2], "taint ") {
 		t.Fatalf("after a failed taint: %v", steps)
+	}
+}
+
+// A run's own recorded choice is displayed even off terminal. An invalid or foreign node cannot override it.
+func TestUrHarnessShowRecordedStrength(t *testing.T) {
+	node := func(item string) *sidecar.SessionReadNode {
+		return &sidecar.SessionReadNode{Body: &protocol.SessionEntryBody{Type: uint32(sidecar.SessionNodeModelChange), Item: []byte(item)}}
+	}
+	for _, row := range []struct {
+		item string
+		want sidecar.HarnessStrength
+	}{
+		{`{"harnessStrength":"weak"}`, sidecar.HarnessStrengthWeak},
+		{`{"harnessStrength":"strong"}`, sidecar.HarnessStrengthStrong},
+		{`{"harnessMode":"lean"}`, sidecar.HarnessStrengthWeak},
+		{`{"harnessMode":"guided"}`, sidecar.HarnessStrengthStrong},
+		{`{}`, sidecar.HarnessStrengthStrong},
+	} {
+		foreign := node(`{"harnessStrength":"weak"}`)
+		foreign.Untrusted = true
+		invalid := node(`{"harnessStrength":"strong"}`)
+		invalid.Invalid = errors.New("invalid")
+		mixed := node(`{"harnessStrength":"weak","harnessMode":"guided"}`)
+		view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{node(row.item), foreign, invalid, mixed}}
+		reply := urHarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
+		if reply.Strength != row.want || reply.Nodes[0].Item != "" {
+			t.Errorf("record %s returned %+v", row.item, reply)
+		}
 	}
 }

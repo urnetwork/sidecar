@@ -341,21 +341,21 @@ func checkHarnessQuestionAnswers(questions []HarnessQuestion, answers []HarnessQ
 // The context key for a turn's question admission.
 type harnessQuestionTurnKey struct{}
 
-// Binds a tool batch to its original prompt, active mode, and any recovered call.
+// Binds a tool batch to its original prompt, active strength, and any recovered call.
 type harnessQuestionTurn struct {
 	id        string
 	prompt    harnessQuestionPromptPosition
-	mode      HarnessMode
+	strength  HarnessStrength
 	turnCount int
 	recovered *harnessQuestionRecord
 }
 
-// Returns the question call limit for the active mode.
+// Returns the question call limit for the active strength.
 func (self harnessQuestionTurn) limit(settings *HarnessSettings) int {
-	if self.mode == HarnessModeLean {
-		return settings.QuestionLeanCallCount
+	if self.strength == HarnessStrengthWeak {
+		return settings.QuestionWeakCallCount
 	}
-	return settings.QuestionGuidedCallCount
+	return settings.QuestionStrongCallCount
 }
 
 // One active question whose persisted outcome wakes the waiting tool.
