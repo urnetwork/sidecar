@@ -21,15 +21,17 @@
 //  1. the body read whole under the route's bound before anything is answered (readComputeInferRequest), which also
 //     refuses a host writer that cannot bound a frame's write and flush (unavailable);
 //  2. the call's ComputeInferHeader from its one Ur-Compute-Infer request header, unpadded base64url of the header's
-//     deterministic encoding within HeaderMaxByteCount, asking for a stream with prepare's fields, and the
-//     InferInvokeRequest body with a non-empty envelope within EnvelopeMaxByteCount (invalid, reason request): a
-//     missing, repeated, padded, non-canonical or oversized header refuses before it is decoded, and an oversized
-//     envelope before the stream opens; only the streaming codec has a bounded relay;
+//     deterministic encoding within HeaderMaxByteCount, with prepare's fields, and the InferInvokeRequest body with a
+//     non-empty envelope within EnvelopeMaxByteCount (invalid, reason request): a missing, repeated, padded,
+//     non-canonical or oversized header refuses before it is decoded, and an oversized envelope before the stream
+//     opens;
 //  3. the caller's admission of the header's exact selection, asked once before the stream opens, so a refusal is an
 //     ordinary answer (capacity);
 //  4. the stream: computeTeeBroker.invoke spends the one grant the header names, holds, sends the envelope unread to the
-//     signed invoke route alone, relays the provider's frames byte for byte and settles from the provider's
-//     authenticated usage; then, and only then, the one ur_usage event with the booked charge (computeInferUsageData).
+//     signed invoke route alone, relays the provider's answer (a streamed call's frames byte for byte; a buffered
+//     call's answer read whole within AnswerMaxByteCount as one e2e_buffered event of its unpadded base64url, QD-1832)
+//     and settles from the provider's authenticated usage; then, and only then, the one ur_usage event with the
+//     booked charge (computeInferUsageData).
 //
 // A failure once the stream is open ends it with no ur_usage: invoke has released the call where nothing was sent, or
 // left its operation for reconciliation (§9.7), and the device's sealed answer decides what the person sees, with no
@@ -210,7 +212,7 @@ func serveComputeInferTee(request *ComputeRequest) {
 	invalid := &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeTeeInvalidRequest}
 	header, ok := computeInferHeaderOf(request.Http.Header, broker.settings.HeaderMaxByteCount)
 	parsed := &protocol.InferInvokeRequest{}
-	if !ok || proto.Unmarshal(body, parsed) != nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 ||
+	if !ok || proto.Unmarshal(body, parsed) != nil || len(parsed.GetEnvelope()) == 0 ||
 		broker.settings.EnvelopeMaxByteCount < len(parsed.GetEnvelope()) {
 		request.Refuse(invalid)
 		return

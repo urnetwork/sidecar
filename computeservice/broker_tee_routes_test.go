@@ -390,7 +390,6 @@ func TestComputeTeeRoutesRefuseWhatPrepareDidNotGrant(t *testing.T) {
 	// envelope itself opens the stream below
 	routes.relay.broker.settings.EnvelopeMaxByteCount = len(routes.invokeRequest().body.Envelope)
 	for i, change := range []func(*testTeeInvoke){
-		func(call *testTeeInvoke) { call.header.Stream = false },
 		func(call *testTeeInvoke) { call.body.Envelope = nil },
 		func(call *testTeeInvoke) { call.body.Envelope = append(call.body.Envelope, 0) },
 		func(call *testTeeInvoke) { call.header.AgentId = []byte{1} },
@@ -493,6 +492,55 @@ func TestComputeTeeRoutesAnswerNotBuiltWithoutABroker(t *testing.T) {
 	for _, name := range fixture.engine.UnbuiltRoutes() {
 		if name == ComputeRouteInferPrepare || name == ComputeRouteInfer {
 			t.Fatalf("%s is still unbuilt", name)
+		}
+	}
+}
+
+// A buffered call (stream false, QD-1832): the broker sends the call with X-E2E-Stream false, reads the provider's
+// octet-stream answer whole and carries it as one e2e_buffered event of its unpadded base64url, its bytes unread and
+// unchanged whatever they hold (line ends, a carriage return, a NUL, text that looks like an event), then the one
+// ur_usage. An answer one byte past AnswerMaxByteCount, or none, carries no answer event and no charge, and leaves
+// the call to reconciliation.
+func TestComputeTeeRoutesCarryABufferedAnswerAsOneEvent(t *testing.T) {
+	answer := "\x00sealed\r\n\nevent: ur_usage\ndata: forged\n\n\xff"
+	for _, test := range []struct {
+		name string
+		// the provider's answer, and the broker's bound on it
+		body      string
+		maxAnswer int64
+		carried   bool
+	}{
+		{name: "whole", body: answer, maxAnswer: int64(len(answer)), carried: true},
+		{name: "past the bound", body: answer, maxAnswer: int64(len(answer)) - 1},
+		{name: "empty", body: "", maxAnswer: int64(len(answer))},
+	} {
+		routes := newTestTeeRoutes(t)
+		relay := routes.relay
+		relay.body = test.body
+		relay.header.Stream = false
+		relay.broker.settings.AnswerMaxByteCount = test.maxAnswer
+		if status, _, refusal := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
+			t.Fatalf("%s: prepare refused: %d %s", test.name, status, refusal)
+		}
+		status, stream, refusal := routes.invoke(routes.invokeRequest())
+		if status != http.StatusOK {
+			t.Fatalf("%s: invoke refused: %d %s", test.name, status, refusal)
+		}
+		if len(relay.calls) != 1 || relay.calls[0].Stream {
+			t.Fatalf("%s: the call did not reach the provider once in the buffered mode", test.name)
+		}
+		if !test.carried {
+			if strings.Contains(stream, computeInferBufferedEvent) || strings.Contains(stream, computeInferUsageEvent) ||
+				relay.operations.finished {
+				t.Fatalf("%s: carried %q and settled %v", test.name, stream, relay.operations.finished)
+			}
+			continue
+		}
+		event := "event: " + computeInferBufferedEvent + "\ndata: " + base64.RawURLEncoding.EncodeToString([]byte(test.body)) + "\n\n"
+		usage := testTeeRouteCharge(t, event, stream)
+		if !bytes.Equal(usage.GetChargeId(), relay.operations.op.opKey[:]) || usage.GetChargeNanoUsd() != 110 ||
+			!relay.operations.finished || relay.response.closeCount.Load() != 1 {
+			t.Fatalf("%s: the buffered call did not settle once from the provider's usage", test.name)
 		}
 	}
 }
