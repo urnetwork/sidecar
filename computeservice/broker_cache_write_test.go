@@ -3,8 +3,8 @@ package computeservice
 // Cache writes in the catalog and in charges (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16, Q-CACHE-12, CACHE-12's
 // broker half): the hourly read checks a model's cache; the build lists it, each lifetime's write price at the markup,
 // rounded up; the prune takes out a model whose write cost passed what it charges a write; a kind 1 charge prices the
-// writes by lifetime, a write with no price at its lifetime as plain input, as on Chutes; and the direct hold counts a
-// write priced above input.
+// writes by lifetime, a write with no price at its lifetime as plain input, as on Chutes, and its units count them by
+// lifetime (QD-1884); a dispute carries them; and the direct hold counts a write priced above input.
 
 import (
 	"context"
@@ -322,7 +322,52 @@ func TestSettleChargesCacheWritesByLifetime(t *testing.T) {
 		counts.GetCacheWriteTokens() != 30_000 || counts.GetCacheWriteLongTokens() != 10_000 || counts.GetOutputTokens() != 2_000 {
 		t.Fatalf("usage %v", counts)
 	}
-	if settled, _ := world.settled(authorized.GetOpKey()); settled == nil || settled.ChargeNanoUsd != want {
+	// the kind 1 charge's units count the writes by lifetime, every write and the hour's part (QD-1884), which the
+	// rollups' cache_write_tokens takes whole
+	settled, _ := world.settled(authorized.GetOpKey())
+	if settled == nil || settled.ChargeNanoUsd != want {
 		t.Fatalf("the ledger settled %+v", settled)
+	}
+	if units := settled.Units; units.InputTokens != 100_000 || units.CachedTokens != 40_000 || units.CacheWriteTokens != 30_000 ||
+		units.CacheWriteLongTokens != 10_000 || units.OutputTokens != 2_000 || !units.Valid() || units.Rolled().CacheWriteTokens != 30_000 {
+		t.Fatalf("units %+v", units)
+	}
+}
+
+// A charge's units hold its counts as the charge priced them: reads within the input, writes within what the reads
+// leave, and the longer-lived writes within the writes, so a provider's impossible usage books no invalid units.
+func TestDirectUnitsHoldTheWritesTheChargePriced(t *testing.T) {
+	units := computeDirectUnits(&ComputeUsage{InputTokens: 1_000, CachedInputTokens: 600, CacheWriteTokens: 900, CacheWriteLongTokens: 5_000, OutputTokens: 7})
+	if units.InputTokens != 1_000 || units.CachedTokens != 600 || units.CacheWriteTokens != 400 || units.CacheWriteLongTokens != 400 ||
+		units.OutputTokens != 7 || !units.Valid() {
+		t.Errorf("units %+v", units)
+	}
+	if units := computeDirectUnits(&ComputeUsage{InputTokens: 10, CachedInputTokens: 50}); units.CachedTokens != 10 || units.CacheWriteTokens != 0 {
+		t.Errorf("reads past the input: %+v", units)
+	}
+}
+
+// A dispute carries each side's cache writes by lifetime into the ledger's units (compute-8; QD-1884), and one whose
+// longer-lived writes pass its writes is refused invalid before the ledger.
+func TestDisputeCarriesCacheWritesByLifetime(t *testing.T) {
+	world := newTestDisputeWorld(t)
+	token := world.networkToken("")
+	dispute := testDisputeOf(testComputeId("request-1"))
+	dispute.DeviceUsage.CacheWriteTokens, dispute.DeviceUsage.CacheWriteLongTokens = 40, 10
+	dispute.ProviderUsage.CacheWriteTokens, dispute.ProviderUsage.CacheWriteLongTokens = 90, 30
+	if !world.recorded(world.dispute(token, dispute)) {
+		t.Fatal("the dispute was not recorded")
+	}
+	world.ledger.stateLock.Lock()
+	recorded := world.ledger.requestDisputes[testComputeId("request-1")]
+	world.ledger.stateLock.Unlock()
+	if recorded == nil || recorded.DeviceUnits.CacheWriteTokens != 40 || recorded.DeviceUnits.CacheWriteLongTokens != 10 ||
+		recorded.ProviderUnits.CacheWriteTokens != 90 || recorded.ProviderUnits.CacheWriteLongTokens != 30 {
+		t.Fatalf("recorded %+v", recorded)
+	}
+	bad := testDisputeOf(testComputeId("request-2"))
+	bad.ProviderUsage.CacheWriteTokens, bad.ProviderUsage.CacheWriteLongTokens = 5, 6
+	if code, reason := testDirectRefusal(t, world.dispute(token, bad)); code != ComputeRefusalInvalid || reason != ComputeDirectInvalidRequest {
+		t.Errorf("longer-lived writes past the writes: %s %q", code, reason)
 	}
 }
