@@ -275,6 +275,9 @@ func checkHarnessInstallGateway(args *HarnessInstallArgs, adapter harnessInstall
 		return nil, nil, ErrHarnessGatewayRefused
 	}
 	path := gatewayAdapter.gatewayDefaultFile(args.Home)
+	if dir := args.Locations.ConfigDirectory; dir != "" {
+		path = filepath.Join(dir, filepath.Base(path))
+	}
 	content, _, existed, err := harnessReadFile(path, ingest)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
@@ -283,7 +286,7 @@ func checkHarnessInstallGateway(args *HarnessInstallArgs, adapter harnessInstall
 	undefaulted := *template
 	undefaulted.gateway = gateway.clone()
 	undefaulted.gateway.Default = false
-	for _, file := range adapter.files(args.Home, "") {
+	for _, file := range args.Locations.files(adapter, args.Home, "") {
 		if file.path == path {
 			content, err = harnessApplyTemplate(file, content, &undefaulted, ingest)
 			if err != nil {
@@ -401,6 +404,7 @@ func RefreshHarnessGateway(ctx context.Context, args *HarnessGatewayRefreshArgs)
 	}
 	template.gateway = gateway
 	installArgs := &HarnessInstallArgs{
+		Locations:      seal.Locations,
 		Harness:        seal.Harness,
 		Agent:          seal.Agent,
 		Instance:       seal.Instance,
@@ -444,7 +448,13 @@ func harnessGatewayFiles(adapter harnessInstallAdapter, home string, template *h
 	if !ok {
 		return nil
 	}
-	return gatewayAdapter.gatewayFiles(home)
+	files := gatewayAdapter.gatewayFiles(home)
+	if _, codex := adapter.(*codexInstallAdapter); codex && template.locations.ConfigDirectory != "" {
+		for _, file := range files {
+			file.path = filepath.Join(template.locations.ConfigDirectory, filepath.Base(file.path))
+		}
+	}
+	return files
 }
 
 // One of the gateway's own files: ur's whole, its bytes the rendering's.
@@ -602,7 +612,7 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, args.Harness)
 	}
-	gatewayAdapter, ok := adapter.(harnessGatewayAdapter)
+	_, ok = adapter.(harnessGatewayAdapter)
 	if !ok {
 		return nil, HarnessGatewayRefusal(args.Harness)
 	}
@@ -661,7 +671,11 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 		if !ok {
 			return nil, ErrHarnessGatewayRefused
 		}
-		file, err := planHarnessGatewayRestore(defaults, defaults.gatewayDefaultFile(seal.Home), args)
+		path := defaults.gatewayDefaultFile(seal.Home)
+		if dir := seal.Locations.ConfigDirectory; dir != "" {
+			path = filepath.Join(dir, filepath.Base(path))
+		}
+		file, err := planHarnessGatewayRestore(defaults, path, args)
 		if err != nil {
 			return nil, err
 		}
@@ -669,7 +683,7 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 			plan.Files = append(plan.Files, file)
 		}
 	}
-	for _, file := range gatewayAdapter.gatewayFiles(seal.Home) {
+	for _, file := range harnessGatewayFiles(adapter, seal.Home, template) {
 		before, mode, existed, err := readFile(file.path, ingest)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file.path, err)
@@ -678,6 +692,7 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 	}
 	template.gateway = nil
 	installArgs := &HarnessInstallArgs{
+		Locations:        seal.Locations,
 		Harness:          seal.Harness,
 		Agent:            seal.Agent,
 		Instance:         seal.Instance,
@@ -728,6 +743,7 @@ func planHarnessGatewayRestore(adapter harnessGatewayDefaultAdapter, path string
 // input but the gateway. A seal naming a port keeps it; the next install reads the pair again.
 func harnessTemplateOfSeal(seal *HarnessSeal, ingest *sidecar.SidecarIngestSettings) *harnessTemplate {
 	template := newHarnessTemplate(seal.Harness, seal.UrPath, seal.Agent, seal.Instance, seal.OutwardTools, ingest)
+	template.locations = seal.Locations
 	template.cloudKeyFile = seal.CloudKeyFile
 	template.recordRequired = seal.RecordRequired
 	template.skillEnclave = seal.SkillEnclave

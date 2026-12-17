@@ -60,8 +60,9 @@ const harnessSealDirectoryName = "harness"
 
 // One install's seal.
 type HarnessSeal struct {
-	Version int    `json:"version"`
-	Harness string `json:"harness"`
+	Locations HarnessInstallLocations `json:"locations,omitzero"`
+	Version   int                     `json:"version"`
+	Harness   string                  `json:"harness"`
 	// "" for the person's own files.
 	ProjectDirectory string `json:"project_directory,omitempty"`
 	// The home a user install's files were under.
@@ -102,6 +103,7 @@ type HarnessSealFile struct {
 // The seal of an install: the template's inputs and its entries' hashes.
 func newHarnessSeal(args *HarnessInstallArgs, template *harnessTemplate, adapter harnessInstallAdapter) (*HarnessSeal, error) {
 	seal := &HarnessSeal{
+		Locations:        args.Locations,
 		Version:          harnessSealVersion,
 		Harness:          args.Harness,
 		ProjectDirectory: args.ProjectDirectory,
@@ -153,7 +155,10 @@ func harnessTemplateHashes(files []*harnessFile, template *harnessTemplate) ([][
 
 // Matches the exact current or historical seal layout and returns only the protected configuration hashes.
 func harnessSealedConfigFiles(seal *HarnessSeal, adapter harnessInstallAdapter) ([]*harnessFile, [][sha256.Size]byte, bool) {
-	template := &harnessTemplate{gateway: seal.Gateway, supportSkill: seal.SupportSkill}
+	if seal.Locations.check(seal.Harness, seal.ProjectDirectory, harnessScopeFor(seal.Harness)) != nil {
+		return nil, nil, false
+	}
+	template := &harnessTemplate{locations: seal.Locations, gateway: seal.Gateway, supportSkill: seal.SupportSkill}
 	configFiles := harnessInstallFiles(adapter, seal.Home, seal.ProjectDirectory, template)
 	sealedFiles := configFiles
 	if len(seal.Files) != len(configFiles) {
@@ -417,6 +422,7 @@ func harnessDirectoryHolds(directory string, path string) bool {
 // names a port and that pair is gone, does not read, or names another port, which the check reads as changed.
 func (self *HarnessConfigHashes) templateOf(seal *HarnessSeal) (*harnessTemplate, error) {
 	template := newHarnessTemplate(seal.Harness, seal.UrPath, seal.Agent, seal.Instance, seal.OutwardTools, self.args.Ingest)
+	template.locations = seal.Locations
 	template.cloudKeyFile = seal.CloudKeyFile
 	template.recordRequired = seal.RecordRequired
 	template.skillEnclave = seal.SkillEnclave
