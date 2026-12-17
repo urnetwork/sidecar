@@ -119,7 +119,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		}
 	}
 	want := []string{HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
-		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodClose}
+		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)
 	}

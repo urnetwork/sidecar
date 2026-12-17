@@ -15,8 +15,8 @@ import (
 	"testing"
 )
 
-// A router that writes each request as engy's half writes its body and records those bytes as the direct path does
-// at its send, then answers from its scripted router; where alterNext is set, the next call's head moves by one byte
+// A router that writes each request as engy's half writes its body, its effort's parameter as the direct path gives
+// it, and records those bytes as the direct path does at its send, then answers from its scripted router; where alterNext is set, the next call's head moves by one byte
 // before it is recorded, as a half that wrote a varying byte would.
 type harnessCacheTestRouter struct {
 	*harnessScriptedRouter
@@ -54,6 +54,8 @@ func (self *harnessCacheTestRouter) Infer(ctx context.Context, request *InferReq
 	built, err := self.half.BuildRequest(&InferProviderRequestArgs{
 		Call:            &InferCall{Request: request, Entry: resolution.Entry, Effort: resolution.Effort, Name: resolution.Name},
 		ProviderModelId: resolution.Entry.Remote.ProviderModelId,
+		// the effort's parameter, as the direct path gives the half (a setting the prefix counts, D-CACHE-27)
+		EffortParameter: self.half.Efforts()[resolution.Effort],
 		CacheSaltLine:   "[ur:00112233445566778899aabbccddeeff]",
 		CallerValue:     bytes.Repeat([]byte{7}, 16),
 	})
