@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import json
 import re
+import runpy
 import sys
 import time
 from pathlib import Path
@@ -52,7 +53,13 @@ def main():
     if args.json:
         numbers = [int(m[1]) for p in (stack / "scratch").glob("land-batch-*")
                    if (m := re.fullmatch(r"land-batch-(\d+)[a-z]*", p.name))]
-        print(json.dumps(dict(tracks=tracks, next=max(numbers, default=0) + 1, error="")))
+        complete = False
+        if not tracks:
+            board = runpy.run_path(str(Path(__file__).with_name("board-progress")))["Board"](stack.parent)
+            complete = all(state in {"landed", "verified", "deferred", "blocked"}
+                           for state in board.tracks.values())
+        print(json.dumps(dict(tracks=tracks, next=max(numbers, default=0) + 1,
+                              error="", complete=complete)))
     else:
         print("\n".join(tracks) or "none queued")
         sys.exit(0 if tracks else 1)
