@@ -72,6 +72,45 @@ func TestRecorderKeepsEachRequestWithItsOutcome(t *testing.T) {
 	}
 }
 
+// A request made on a context marked as its actor's work is kept under the actor with the work beside it, and the
+// actor stays the process's: a fault plan naming it fires for its work too (QD-1889).
+func TestRecorderKeepsAnActorsWorkBesideIt(t *testing.T) {
+	fixture := newRecordedFixture(t)
+	driver := NewBarrierDriver(nil)
+	t.Cleanup(driver.Close)
+	actor := NewActorTable(fixture.clock, driver).Actor(t.Context(), "evs1")
+	work := WithActorWork(actor.Context(), "purge")
+	if ActorFromContext(work) != actor || ActorName(work) != "evs1" || ActorWork(work) != "purge" {
+		t.Fatalf("the work's context names actor %q and work %q", ActorName(work), ActorWork(work))
+	}
+	if ActorWork(actor.Context()) != "" || ActorWork(t.Context()) != "" {
+		t.Fatal("an unmarked context names a work")
+	}
+	if _, err := fixture.recorded.PutIfNoneMatch(actor.Context(), "seg/a/1", []byte("s1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	fixture.arm(t, &FaultPlan{Op: FaultOpDelete, Actor: "evs1", Result: FailBeforeApply})
+	if err := fixture.recorded.Delete(work, "seg/a/1"); err == nil {
+		t.Fatal("a plan naming the actor did not fire for its work")
+	}
+	if err := fixture.recorded.Delete(work, "seg/a/1"); err != nil {
+		t.Fatal(err)
+	}
+	history := fixture.recorder.History()
+	if len(history) != 3 {
+		t.Fatalf("history %v", history)
+	}
+	for i, want := range []string{"evs1", "evs1/purge", "evs1/purge"} {
+		entry := history[i]
+		if entry.Actor != "evs1" || entry.Who() != want || !strings.Contains(entry.String(), " "+want+" ") {
+			t.Errorf("entry %d: actor %q, work %q: %s", i, entry.Actor, entry.Work, entry)
+		}
+	}
+	if history[1].Outcome == BlobOutcomeOk || history[2].Outcome != BlobOutcomeOk {
+		t.Errorf("the deletes ended %s and %s", history[1].Outcome, history[2].Outcome)
+	}
+}
+
 func TestHistoryWithALostResponseHasAnOrder(t *testing.T) {
 	fixture := newRecordedFixture(t)
 	ctx := t.Context()

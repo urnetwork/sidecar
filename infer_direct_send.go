@@ -260,6 +260,8 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 	// the very bytes hashed, once: nothing may write them again
 	httpRequest.GetBody = nil
 	httpRequest.ContentLength = int64(len(plan.request.Body))
+	// the bytes sent, for the caller's cache miss label (infer_cache_miss.go)
+	inferObserveCacheBody(ctx, plan.request.Body)
 	for name, values := range plan.request.Header {
 		for _, value := range values {
 			httpRequest.Header.Add(name, value)
