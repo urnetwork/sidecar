@@ -73,6 +73,22 @@ func enclaveIndexerMailAccess(provider string) string {
 	return line
 }
 
+// Setup and replacement are reserved to an Owner's or Admin's current
+// signing device. Authority to publish a config head alone is insufficient.
+func enclaveIndexerAdministrator(state *ConfigState, deviceId Id, now int64) (*bridge.SidecarRow, bridge.MemberRole, bool) {
+	if state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) || !state.IsConfigWriter(deviceId) || state.Suspended(deviceId) {
+		return nil, bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, false
+	}
+	row, standing := state.standingSidecar(deviceId, now)
+	memberId, member := configRowMember(row)
+	if !standing || !member || configRowEnclave(row) {
+		return nil, bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, false
+	}
+	role := state.Member(memberId).GetRole()
+	acl, err := state.Acl()
+	return row, role, configRoleAdmitsMembers(role) && err == nil && acl != nil && acl.ConfigSigner(deviceId, memberId)
+}
+
 // A local preview. Nothing provisions an enclave or files a designation here.
 func (self *EnclaveIndexer) Offer(ctx context.Context) (*EnclaveIndexerOffer, error) {
 	return self.offer(ctx, NewEnclaveId())
@@ -91,12 +107,8 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 	if err != nil {
 		return nil, err
 	}
-	if state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) || !state.IsConfigWriter(self.DeviceId) {
-		return nil, ErrEnclaveIndexerUnavailable
-	}
-	row, ok := state.standingSidecar(self.DeviceId, self.Clock.Now().UnixMilli())
-	memberId, member := configRowMember(row)
-	if !ok || !member || configRowEnclave(row) || state.Suspended(self.DeviceId) {
+	row, role, allowed := enclaveIndexerAdministrator(state, self.DeviceId, self.Clock.Now().UnixMilli())
+	if !allowed {
 		return nil, ErrEnclaveIndexerUnavailable
 	}
 	mode, known := mailTeamMailMode(state)
@@ -120,7 +132,7 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 	}
 	switch quote.Tier {
 	case storageTierCommunity:
-		if !quote.PersistentVolume || state.Member(memberId).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || configRowStorePaired(row) {
+		if !quote.PersistentVolume || role != bridge.MemberRole_MEMBER_ROLE_OWNER || configRowStorePaired(row) {
 			return nil, ErrEnclaveIndexerUnavailable
 		}
 		offer.Store = true
@@ -174,11 +186,12 @@ func (self *EnclaveIndexer) Setup(ctx context.Context, reviewed EnclaveIndexerOf
 	if err != nil {
 		return err
 	}
-	if state == nil || state.NetworkId() != reviewed.NetworkId || !state.IsConfigWriter(self.DeviceId) ||
-		!state.AuthFeatureOn(AuthFeatureEnclaves) || state.Suspended(self.DeviceId) || state.Suspended(sidecarId) {
+	now := self.Clock.Now().UnixMilli()
+	_, role, allowed := enclaveIndexerAdministrator(state, self.DeviceId, now)
+	if !allowed || state.NetworkId() != reviewed.NetworkId || state.Suspended(sidecarId) ||
+		reviewed.Store && role != bridge.MemberRole_MEMBER_ROLE_OWNER {
 		return ErrEnclaveSettingsConflict
 	}
-	now := self.Clock.Now().UnixMilli()
 	row, standing := state.standingSidecar(sidecarId, now)
 	admission, ok := ConfigRowEnclaveAdmission(row)
 	if !standing || !ok || admission.Agents || admission.EnclaveTagId != EnclaveIdTagAtom(reviewed.EnclaveId) ||

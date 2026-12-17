@@ -83,21 +83,16 @@ type EnclaveKeeper struct {
 	StartNext  func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error
 }
 
-// The latest running-step entry and its bootstrap's admitted subject must
-// match the observed row before any card or effect may refer to it.
+// The keeper acts only after the admitted incarnation reached step 9.
 func enclaveKeeperTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (EnclaveLifecycleTarget, *protocol.EnclaveBootstrap, error) {
-	if file == nil || len(file.Incarnations) == 0 {
+	target, bootstrap, err := enclaveAdmittedTarget(file, settings)
+	if err != nil {
+		return EnclaveLifecycleTarget{}, nil, err
+	}
+	if file.Incarnations[len(file.Incarnations)-1].Step != EnclaveStepRunning {
 		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsUnavailable
 	}
-	current := file.Incarnations[len(file.Incarnations)-1]
-	if current.Step != EnclaveStepRunning || current.SidecarId == nil {
-		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsUnavailable
-	}
-	bootstrap, err := ParseEnclaveBootstrap(current.Bootstrap, settings.Formats)
-	if err != nil || !bytes.Equal(bootstrap.GetSidecarId(), current.SidecarId.Bytes()) {
-		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsConflict
-	}
-	return EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, Incarnation: current.Incarnation, SidecarId: *current.SidecarId}, bootstrap, nil
+	return target, bootstrap, nil
 }
 
 // Reads the current card. A stale provider view is not a loss, and a

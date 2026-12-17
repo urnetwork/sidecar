@@ -69,18 +69,31 @@ func (self *EnclaveLifecycle) RemovalPlan(ctx context.Context, enclaveId Id) (*S
 	return enclaveRemovalPlan(read.File, self.Store.settings)
 }
 
-// The canonical action covers both the stable enclave and the device it runs on.
-func enclaveRemovalPlan(file *EnclaveSettingsFile, settings *EnclaveSettings) (*StoredCanonicalAction, error) {
-	if file == nil || len(file.Incarnations) == 0 {
-		return nil, ErrEnclaveSettingsUnavailable
+// Bootstrap names the provisioning device. The distinct identity admitted
+// in step 7 is the subject of lifecycle operations, including revocation.
+func enclaveAdmittedTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (EnclaveLifecycleTarget, *protocol.EnclaveBootstrap, error) {
+	if file == nil || len(file.Incarnations) == 0 || settings == nil {
+		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsUnavailable
 	}
 	current := file.Incarnations[len(file.Incarnations)-1]
-	if current.Step < EnclaveStepAdmitted || current.SidecarId == nil || *current.SidecarId == (Id{}) {
-		return nil, ErrEnclaveSettingsUnavailable
+	if current == nil || current.Step < EnclaveStepAdmitted || current.SidecarId == nil || *current.SidecarId == (Id{}) {
+		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsUnavailable
 	}
 	bootstrap, err := ParseEnclaveBootstrap(current.Bootstrap, settings.Formats)
-	if err != nil || !bytes.Equal(bootstrap.GetSidecarId(), current.SidecarId.Bytes()) {
-		return nil, ErrEnclaveSettingsConflict
+	role, known := enclaveSettingsRole(file.Role)
+	if err != nil || !known || bootstrap.GetRole() != role || bootstrap.GetIncarnation() != current.Incarnation ||
+		!bytes.Equal(bootstrap.GetEnclaveId(), file.EnclaveId.Bytes()) ||
+		bytes.Equal(bootstrap.GetSidecarId(), current.SidecarId.Bytes()) {
+		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsConflict
+	}
+	return EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, Incarnation: current.Incarnation, SidecarId: *current.SidecarId}, bootstrap, nil
+}
+
+// The canonical action covers both the stable enclave and the device it runs on.
+func enclaveRemovalPlan(file *EnclaveSettingsFile, settings *EnclaveSettings) (*StoredCanonicalAction, error) {
+	current, _, err := enclaveAdmittedTarget(file, settings)
+	if err != nil {
+		return nil, err
 	}
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind: uint32(SidecarActionEnclaveDelete), Subject: current.SidecarId.Bytes(),

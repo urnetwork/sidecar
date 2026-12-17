@@ -77,10 +77,7 @@ func (self *EnclaveIndexerHandoff) pair(nextId Id) (*ConfigState, *ConfigEnclave
 		return nil, nil, err
 	}
 	now := self.Clock.Now().UnixMilli()
-	if state == nil || !state.IsConfigWriter(self.DeviceId) || state.Suspended(self.DeviceId) {
-		return nil, nil, ErrEnclaveIndexerHandoff
-	}
-	if _, ok := state.standingSidecar(self.DeviceId, now); !ok {
+	if _, _, allowed := enclaveIndexerAdministrator(state, self.DeviceId, now); !allowed {
 		return nil, nil, ErrEnclaveIndexerHandoff
 	}
 	indexer, ok := enclaveMailDesignation(state, nextId, self.Services, now, self.Settings.IndexerTeamReceptionDelay)
@@ -108,7 +105,7 @@ func (self *EnclaveIndexerHandoff) Advance(ctx context.Context) (*EnclaveIndexer
 	bootstrap, err := ParseEnclaveBootstrap(self.Next.Bootstrap, self.Settings.Formats)
 	if err != nil || bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER ||
 		bootstrap.GetIncarnation() != self.Next.Incarnation || !bytes.Equal(bootstrap.GetNetworkId(), state.NetworkId().Bytes()) ||
-		!bytes.Equal(bootstrap.GetSidecarId(), nextId.Bytes()) || !bytes.Equal(bootstrap.GetEnclaveId(), self.EnclaveId.Bytes()) ||
+		bytes.Equal(bootstrap.GetSidecarId(), nextId.Bytes()) || bytes.Equal(bootstrap.GetSidecarId(), self.OldId.Bytes()) || !bytes.Equal(bootstrap.GetEnclaveId(), self.EnclaveId.Bytes()) ||
 		self.Next.StepMs > self.Clock.Now().UnixMilli() {
 		return nil, ErrEnclaveIndexerHandoff
 	}
