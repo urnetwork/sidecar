@@ -146,7 +146,7 @@ func TestBridgeTransferFramesAreSealedAndCarryNoAddress(t *testing.T) {
 }
 
 // I-18's guard over the bridge's contract fields: connect's CreateContract.window_delegation and StoredContract's
-// window_delegation and C13 seals, at the numbers PROTO-M4-01 gave them, are values §2.8's connect-1 names, and the
+// window_delegation and C13 seals, at their wire numbers in transfer.proto, are values §2.8's connect-1 names, and the
 // guard's map files WindowDelegation under connect-1. The bridge adds no prefix or address to any of them: a
 // delegation names ids, keys, a target and a time.
 func TestBridgeContractFieldsAreConnect1(t *testing.T) {
@@ -155,7 +155,7 @@ func TestBridgeContractFieldsAreConnect1(t *testing.T) {
 		name    protoreflect.Name
 		number  protoreflect.FieldNumber
 	}{
-		{message: (&protocol.CreateContract{}).ProtoReflect(), name: "window_delegation", number: 10},
+		{message: (&protocol.CreateContract{}).ProtoReflect(), name: "window_delegation", number: 11},
 		{message: (&protocol.StoredContract{}).ProtoReflect(), name: "source_subject_client_id", number: 13},
 		{message: (&protocol.StoredContract{}).ProtoReflect(), name: "source_network_id", number: 14},
 		{message: (&protocol.StoredContract{}).ProtoReflect(), name: "contract_class", number: 15},

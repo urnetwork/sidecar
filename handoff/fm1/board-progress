@@ -153,19 +153,52 @@ class Board:
                 result["errors"][track] = str(error)
         return result
 
+    def pipeline(self):
+        """Classify each outstanding receipt once without inferring that its tests passed."""
+        groups = dict(claimed=[], queued=[], committed=[], waiting_with_commits=[],
+                      incomplete_receipt=[], held=[], other=[])
+        for track, status in self.tracks.items():
+            if status in DONE:
+                continue
+            commits = self.records[track].get("commits") or []
+            if status in {"queued", "claimed"}:
+                try:
+                    stage = self.verify(track)
+                except (KeyError, ValueError, OSError):
+                    stage = "incomplete_receipt"
+            elif status == "committed-not-landed":
+                stage = "committed" if commits else "incomplete_receipt"
+            elif status == "waiting" and commits:
+                stage = "waiting_with_commits"
+            elif status in {"blocked", "deferred"}:
+                stage = "held"
+            else:
+                stage = "other"
+            groups[stage].append(track)
+        return groups
+
     def render(self, args):
         """Keep the existing summary and launch formats available alongside structured output."""
         left = self.total - self.done
         details = ", ".join(f"{n} {s}" for s, n in self.counts.most_common() if s not in DONE)
         if args.json:
-            print(json.dumps(dict(done=self.done, total=self.total, remaining=left,
-                                  counts=self.counts, lanes={l: self.work(l) for l in self.items})))
+            summary = dict(done=self.done, total=self.total, remaining=left, counts=self.counts,
+                           lanes={l: self.work(l) for l in self.items})
+            if args.pipeline:
+                summary["pipeline"] = self.pipeline()
+            print(json.dumps(summary))
             return
         if args.bar:
             fill = 20 * self.done // self.total
             print("[" + "█" * fill + "░" * (20 - fill) + "]", end=" ")
         print(f'{self.done} of {self.total} tracks done ({self.counts["landed"]} landed, '
               f'{self.counts["verified"]} verified); {left} remaining' + (": " + details if left else ""))
+        if args.pipeline:
+            for stage, tracks in self.pipeline().items():
+                detail = ""
+                if stage in {"claimed", "queued", "committed", "incomplete_receipt"} and tracks:
+                    detail = " — " + ", ".join(tracks)
+                print(len(tracks), stage.replace("_", " ") + detail)
         for lid in sorted(self.items):
             if args.open:
                 print(lid + ": " + " ".join(f"{t}:{self.tracks[t]}"
@@ -189,6 +222,8 @@ def main():
     cli.add_argument("--root", type=Path, default=Path("/Users/builder/urnetwork-sidecar"))
     for flag in ("bar", "open", "launch", "ready", "json", "audit"):
         cli.add_argument("--" + flag, action="store_true")
+    cli.add_argument("--pipeline", action="store_true",
+                     help="group remaining tracks by receipt and queue evidence")
     cli.add_argument("--lane", help="show outstanding items for one workflow")
     cli.add_argument("--verify", nargs="+", metavar="TRACK", help="verify receipt or queue evidence")
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
