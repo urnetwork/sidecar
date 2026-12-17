@@ -1,18 +1,52 @@
 {
   "format": 1,
   "notes": [
-    "The release's data for the products page's \"Compared with frontier models\" card (DESIGN-COMPUTE §48.12, D-TIER-36, UI-71): the labs' list prices in dollars a million tokens (input, cached input, output), Artificial Analysis' Terminal-Bench 4.1 score in percent and Intelligence Index v5.0.2 score, and the owner's chosen rows and caveat. model/compute_frontier_compare.go computes the card from it and the catalog; nothing here is shown as is but names, scores and prices.",
+    "The release's data for the products page's \"Compared with frontier models\" card (DESIGN-COMPUTE §48.12, D-TIER-36, UI-71): the labs' list prices in dollars a million tokens (input, cached input, output), Artificial Analysis' Terminal-Bench 4.1 score in percent and Intelligence Index v5.0.2 score, the local row, each chosen row's Good for lines with the scores they rest on, and the owner's chosen rows and caveats. model/compute_frontier_compare.go computes the card from it and the catalog; nothing here is shown as is but names, scores and prices.",
     "Seeded 2026-12-16 from entry 23 §48.12 of DESIGN-SECOND-PASS.md and the Notes of design/mocks/ui-products-compute.html, \"Compared with frontier models\": prices from the labs' API pricing pages read 2026-12-15 (platform.claude.com/docs/en/about-claude/pricing; developers.openai.com/api/docs/pricing; aistudio.google.com/docs/pricing; docs.grok.com/docs/models), scores from artificialanalysis.ai/evaluations/terminalbench-4-1 and each model's page read 2026-12-15 and 2026-12-16. Terminal-Bench scores are for the one setting Artificial Analysis ran, each model's highest; for older models the 4.1 score is its regrading of their 4.0 runs.",
     "Refresh at each release's cut: read the four pages and Artificial Analysis again (an outside read, the owner's), update every figure and both read dates, and confirm each private model's catalog name; TestComputeFrontierReleaseDataIsReadAtTheReleaseCut with SIDECAR_RELEASE_CUT set refuses a file read before the cut.",
     "Private models are named as the catalog names them (§6.3): the provider's id lowercased without its organization. qwen3.8-27b-tee, gemma-4-31b-turbo-tee, qwen3.6-27b-tee, glm-5.1-tee, glm-5.2-tee and kimi-k3-tee follow ids read on 2026-11-23 (research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md); the five models new on 2026-12-16 follow Chutes' -TEE naming from the names the design gives, unconfirmed until the next read. A name the catalog does not list gives no row, never a wrong one. Community builds have no score of their own and are not listed.",
-    "A lab model with no score or no price is never paired: Gemini 3.7 Flash has no list price; Gemini 4 Neon, Carbon and Argon, Gemini 3.1 Pro and GPT-6.2 and GPT-6.3 Astra have no Terminal-Bench 4.1 score here. Grok 4.6 is deprecated on Artificial Analysis but still on xAI's list."
+    "A lab model with no score or no price is never paired: Gemini 3.7 Flash has no list price; Gemini 4 Neon, Carbon and Argon, Gemini 3.1 Pro and GPT-6.2 and GPT-6.3 Astra have no Terminal-Bench 4.1 score here. Grok 4.6 is deprecated on Artificial Analysis but still on xAI's list.",
+    "Amended for the designer's 13:35 change of 2026-12-16 (BUILD-DELTA item 3; UI-76, UI-79, UI-81 to UI-83, UI-85; D-TIER-36 amended): the local row first beside each lab's smallest current model (each lab's smallest names it; §48.12's table: Haiku 5.5, GPT-6 Luna, Gemini 3.8 Flash, Grok 4.3), and each chosen row's Good for lines, named from the ten cost centers of design/reports/AI spend by cost center.md, each with the claims it rests on, taken from that report's evidence table (read 2026-12-16) and research_notes/AI spend by cost center/two_models_task_fitness.md.",
+    "A score claim holds while the private model's score stays above each lab model it names as above, and no more than the points below each it names as within; a cost claim while every lab's closest model costs more on the agent mix. TestComputeFrontierReleaseDataSupportsEveryGoodForLine runs CheckGoodFor on this file at every build, so a refresh whose scores no longer support a line fails until the owner chooses the lines again; a cost claim the catalog's prices break leaves its line off the card. Within's points are the gap the report read (DeepSeek V4.1 Flash 1214 2.1 to 6.1 Terminal-Bench points behind Gemini 4 Hydrogen, GPT-6.1 Terra and Opus 5.5), so a refresh that widens it flags the line.",
+    "Footnote caveats (§48.12, the mock's Notes): on the Intelligence Index DeepSeek V4.1 Flash 1214 (41) sits nearer Haiku 5.5 (37) than Opus 5.5 (nearer), and Qwen4 35B A3B (25) scores below GPT-6 Luna (28) and Haiku 5.5 (37) (below); each shows while its row does and the index still disagrees so."
   ],
   "prices_read": "2026-12-15",
   "scores_read": ["2026-12-15", "2026-12-16"],
+  "local": {"name": "Gemma 4", "good_for": ["quick_research_web_search", "personal_information_processing"], "note": "UI-82, UI-85: the owner's two uses; quick research rests on no measured long research on a device (research runs average 38K to 54K tokens and reach about 175K, past a phone's 32K context), and personal information processing on privacy, the data staying on the device, not on a score. The row claims no scored match: on a device the model is E2B to 26B A4B, and Gemma 4 26B A4B scores 0.0% on Terminal-Bench 4.1. Its name is the release manifest's for the local model."},
   "private_models": [
-    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee", "name": "DeepSeek V4.1 Flash 1214", "score": "53.0", "index": 41, "note": "released 2026-12-14; its scores may move"},
+    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee", "name": "DeepSeek V4.1 Flash 1214", "score": "53.0", "index": 41, "note": "released 2026-12-14; its scores may move", "good_for": [
+      {"line": "product_development", "note": "coding agents: Terminal-Bench 4.1 53.0% vs 55.1 to 59.1% for Gemini 4 Hydrogen, GPT-6.1 Terra and Opus 5.5, and far above Haiku 5.5's 33.3%", "claims": [
+        {"kind": "score", "benchmark": "terminal-bench-4.1", "score": "53.0", "compared": [
+          {"model": "Gemini 4 Hydrogen", "score": "55.1", "relation": "within", "points": "6.1"},
+          {"model": "GPT-6.1 Terra", "score": "56.6", "relation": "within", "points": "6.1"},
+          {"model": "Opus 5.5", "score": "59.1", "relation": "within", "points": "6.1"},
+          {"model": "Haiku 5.5", "score": "33.3", "relation": "above"}]}]},
+      {"line": "it_operations", "note": "terminal and ops work: the same terminal-task benchmark, plus AutomationBench-AA 73.4%, above GPT-6.1 Terra (60.2%) and Opus 5.5 (69.5%)", "claims": [
+        {"kind": "score", "benchmark": "terminal-bench-4.1", "score": "53.0", "compared": [
+          {"model": "Gemini 4 Hydrogen", "score": "55.1", "relation": "within", "points": "6.1"},
+          {"model": "GPT-6.1 Terra", "score": "56.6", "relation": "within", "points": "6.1"},
+          {"model": "Opus 5.5", "score": "59.1", "relation": "within", "points": "6.1"}]},
+        {"kind": "score", "benchmark": "automationbench-aa", "score": "73.4", "compared": [
+          {"model": "GPT-6.1 Terra", "score": "60.2", "relation": "above"},
+          {"model": "Opus 5.5", "score": "69.5", "relation": "above"}]}]},
+      {"line": "document_processing", "note": "documents: GDP.pdf 22.8% above Haiku 5.5 (20.8%), AA-Briefcase Elo 1636 above GPT-6.1 Terra (1396)", "claims": [
+        {"kind": "score", "benchmark": "gdp-pdf", "score": "22.8", "compared": [
+          {"model": "Haiku 5.5", "score": "20.8", "relation": "above"}]},
+        {"kind": "score", "benchmark": "aa-briefcase", "score": "1636", "compared": [
+          {"model": "GPT-6.1 Terra", "score": "1396", "relation": "above"}]}]}]},
     {"provider": "chutes", "model": "amazon-ergo-tee", "name": "Amazon Ergo", "score": "49.0", "index": 38, "note": "released 2026-12-01"},
-    {"provider": "chutes", "model": "qwen4-35b-a3b-tee", "name": "Qwen4 35B A3B", "score": "21.2", "index": 25, "note": "released 2026-12-04"},
+    {"provider": "chutes", "model": "qwen4-35b-a3b-tee", "name": "Qwen4 35B A3B", "score": "21.2", "index": 25, "note": "released 2026-12-04; it claims no document processing (GDP.pdf 15.6%, long-context retrieval 5.6%), a limit kept in the design, off the page", "good_for": [
+      {"line": "support_center_triage", "note": "grounded short answers and triage: AA-Omniscience non-hallucination 79.6%, best in its tier, above Haiku 5.5 (65.8%), GPT-6 Luna (20.7%) and Gemini 3.8 Flash (44.9%)", "claims": [
+        {"kind": "score", "benchmark": "aa-omniscience-non-hallucination", "score": "79.6", "compared": [
+          {"model": "Haiku 5.5", "score": "65.8", "relation": "above"},
+          {"model": "GPT-6 Luna", "score": "20.7", "relation": "above"},
+          {"model": "Gemini 3.8 Flash", "score": "44.9", "relation": "above"}]}]},
+      {"line": "data_tagging_routing", "note": "tagging and routing: the cheapest in its comparison (the multiples); one author's tagging test put it at 76.0% against GPT-6 Luna's 77.5% (flaviocopes.com, not an Artificial Analysis score, not checked here)", "claims": [
+        {"kind": "cost"}]},
+      {"line": "sales_operations", "note": "workflow steps (UI-85, the owner kept it): AutomationBench-AA 57.9%, above GPT-6 Luna (53.2%) and Haiku 5.5 (35.4%); no sales benchmark exists", "claims": [
+        {"kind": "score", "benchmark": "automationbench-aa", "score": "57.9", "compared": [
+          {"model": "GPT-6 Luna", "score": "53.2", "relation": "above"},
+          {"model": "Haiku 5.5", "score": "35.4", "relation": "above"}]}]}]},
     {"provider": "chutes", "model": "kimi-k3-tee", "name": "Kimi K3", "score": "12.6", "index": 17, "note": "at low effort"},
     {"provider": "chutes", "model": "inkling-2-mini-tee", "name": "Inkling 2 Mini", "score": "5.6", "index": 20},
     {"provider": "chutes", "model": "qwen3.8-27b-tee", "name": "Qwen3.8 27B", "score": "5.6", "index": 20},
@@ -25,6 +59,7 @@
   "labs": [
     {
       "lab": "claude",
+      "smallest": "Haiku 5.5",
       "note": "Anthropic: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-15; Claude Code offers every model",
       "models": [
         {"name": "Haiku 5.5", "harness": true, "score": "33.3", "index": 37, "prices": [{"input": "0.10", "cached": "0.01", "output": "0.50", "note": "prompts up to 100,000 tokens; $0.50 / $0.05 / $2.50 above"}]},
@@ -35,6 +70,7 @@
     },
     {
       "lab": "openai",
+      "smallest": "GPT-6 Luna",
       "note": "OpenAI: developers.openai.com/api/docs/pricing, read 2026-12-15; Codex offers all five (learn.chatgpt.com/docs/models)",
       "models": [
         {"name": "GPT-6 Luna", "harness": true, "score": "12.6", "index": 28, "prices": [{"input": "0.10", "cached": "0.01", "output": "0.50"}]},
@@ -46,6 +82,7 @@
     },
     {
       "lab": "google",
+      "smallest": "Gemini 3.8 Flash",
       "note": "Google: aistudio.google.com/docs/pricing (ai.google.dev/gemini-api/docs/pricing redirects there), read 2026-12-15; Antigravity offers Gemini 4 Neon, Carbon, Hydrogen and Argon, Gemini 3.8, 3.7 and 3.6 Flash and Gemini 3.1 Pro (antigravity.google/docs/models), 3.8 Flash on Enterprise plans only",
       "models": [
         {"name": "Gemini 3.6 Flash", "harness": true, "score": "7.1", "prices": [{"input": "0.75", "cached": "0.075", "output": "3.75", "note": "through 2026-12-31"}, {"from": "2027-01-01", "input": "1.50", "cached": "0.15", "output": "7.50"}]},
@@ -60,6 +97,7 @@
     },
     {
       "lab": "grok",
+      "smallest": "Grok 4.3",
       "note": "xAI: docs.grok.com/docs/models (docs.x.ai/docs/models), read 2026-12-15; xAI lists no mini or fast model",
       "models": [
         {"name": "Grok 4.3", "harness": true, "score": "0.0", "prices": [{"input": "1.25", "cached": "0.20", "output": "2.50"}]},
@@ -73,6 +111,8 @@
     {"provider": "chutes", "model": "qwen4-35b-a3b-tee"}
   ],
   "footnote_caveats": [
-    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee", "lab": "claude"}
+    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee", "lab": "claude", "kind": "nearer"},
+    {"provider": "chutes", "model": "qwen4-35b-a3b-tee", "lab": "openai", "kind": "below"},
+    {"provider": "chutes", "model": "qwen4-35b-a3b-tee", "lab": "claude", "kind": "below"}
   ]
 }
