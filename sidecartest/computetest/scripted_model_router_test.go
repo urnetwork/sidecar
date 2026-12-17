@@ -313,11 +313,15 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		if request.RunId == nil || *request.RunId != agent.Run().Id() || request.AgentId == nil || *request.AgentId != agent.Id() {
 			t.Fatalf("call %d names another run or agent", i+1)
 		}
-		// the run's cache salt is the first line, then the skill
+		// the run's cache salt is the first line, then the skill; the agent's own instructions open its first message,
+		// after the shared head, and never sit in it (entry 25 §50.4, D-CACHE-5)
 		system := request.Messages[0]
 		saltLine, text := sidecar.InferCacheSaltCut(system.Text())
-		if system.Role != sidecar.InferRoleSystem || saltLine == "" || !strings.HasPrefix(text, skill.text) || !strings.Contains(text, "Answer briefly.") {
+		if system.Role != sidecar.InferRoleSystem || saltLine == "" || !strings.HasPrefix(text, skill.text) || strings.Contains(text, "Answer briefly.") {
 			t.Fatalf("call %d's system text: %q", i+1, system.Text())
+		}
+		if len(request.Messages) < 2 || request.Messages[1].Text() != "Answer briefly." {
+			t.Fatalf("call %d's first message does not open with the agent's instructions", i+1)
 		}
 		if len(request.Tools) != 1 || request.Tools[0].Name != "lookup" {
 			t.Fatalf("call %d offered %d tools", i+1, len(request.Tools))
