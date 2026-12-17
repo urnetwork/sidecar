@@ -82,8 +82,20 @@ func (self *harnessAgent) urTool(ctx context.Context, command harnessUrCommand) 
 	if len(self.spec.Tools) > 0 && (!slices.Contains(self.spec.Tools, harnessToolUr) || !slices.Contains(self.spec.Tools, command.tool)) {
 		return nil, nil, false
 	}
-	tool, spec, ok := self.harness.tools.Tool(command.tool, self.profile)
-	if !ok || !spec.BuiltIn || spec.Name != command.tool || tool.Name() != command.tool {
+	var tool HarnessTool
+	var spec *HarnessToolSpec
+	var ok bool
+	if command.tool == "mentor_ask" {
+		// Only this agent's admitted pairing carries the mentor. The shared registry and a
+		// matching agent name are never proof that the person authorized a pairing.
+		if self.toolSet == nil {
+			return nil, nil, false
+		}
+		tool, spec, ok = self.toolSet.tool(command.tool)
+	} else {
+		tool, spec, ok = self.harness.tools.Tool(command.tool, self.profile)
+	}
+	if !ok || spec == nil || tool == nil || !spec.BuiltIn || spec.Name != command.tool || tool.Name() != command.tool {
 		return nil, nil, false
 	}
 	if offered, dynamic := tool.(HarnessToolAvailable); dynamic && !offered.Available(ctx) {
