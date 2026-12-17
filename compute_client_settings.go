@@ -46,6 +46,9 @@ type ComputeClientSettings struct {
 	CreditStepNanoUsd int64
 	CreditMinNanoUsd  int64
 	CreditMaxNanoUsd  int64
+	// An agent's x402 top-up in $5 steps, one to twenty per payment.
+	CryptoStepMinCount int64
+	CryptoStepMaxCount int64
 	// The hosts a Checkout url may name, each over https: Stripe Checkout's own, checkout.stripe.com. A url naming
 	// any other is refused before any surface opens it, so an answer api did not mean cannot send a person's card
 	// elsewhere.
@@ -100,6 +103,8 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		CreditStepNanoUsd:             5 * 1_000_000_000,
 		CreditMinNanoUsd:              5 * 1_000_000_000,
 		CreditMaxNanoUsd:              500 * 1_000_000_000,
+		CryptoStepMinCount:            1,
+		CryptoStepMaxCount:            20,
 		CheckoutHosts:                 []string{"checkout.stripe.com"},
 		CheckoutUrlMaxByteCount:       2 * 1024,
 		PromoCodeMinCharacterCount:    8,

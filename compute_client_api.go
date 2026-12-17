@@ -111,6 +111,8 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search.
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	// An agent's own payment, counted on its budgets alone (QD-1904).
+	ComputeChargeKindX402Topup ComputeChargeKind = 8
 )
 
 // The kinds a charge may carry at launch: every one but enclave_disk.
@@ -137,6 +139,8 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindX402Topup:
+		return "x402_topup"
 	}
 	return "kind" + strconv.Itoa(int(self))
 }
