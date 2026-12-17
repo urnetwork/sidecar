@@ -61,7 +61,7 @@ As of 2026-12-16: 487 new tests in thirty entries, 248 of them P0, 229 P1 and 10
 | [27](DESIGN-SECOND-PASS.md#27-peer-identity-tls-sign-in-and-sharing-programs) | Peer identity, TLS sign-in and sharing programs | MERGE-1 to MERGE-17 (17) | 14 | second pass, wave 8 | none | pending in e2e-plan |
 | [28](DESIGN-SECOND-PASS.md#28-first-release-choices-for-compute-mail-and-support) | First-release choices for compute, mail and support | SCOPE-1 to SCOPE-15 (15) | 10 | second pass, wave 8 | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [ENC-1](INTEGRATION.md#enc-1), [SAFE-1](INTEGRATION.md#safe-1), [HELP-1](INTEGRATION.md#help-1), [HUMAN-6](DESIGN-SECOND-PASS.md#human-6) | pending in e2e-plan |
 | [29](DESIGN-SECOND-PASS.md#29-running-work-in-attached-harnesses-and-managing-integrations) | Running work in attached harnesses and managing integrations | ATTACH-1 to ATTACH-17 (17) | 11 | second pass, wave 8 | none | pending in e2e-plan |
-| [30](DESIGN-SECOND-PASS.md#30-launch-disclosures-team-accounts-and-android-mail) | Launch disclosures, team accounts and Android mail | NOTICE-1 to NOTICE-14 (14) | 11 | second pass, wave 8 | [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) | pending in e2e-plan |
+| [30](DESIGN-SECOND-PASS.md#30-launch-disclosures-team-accounts-and-android-mail) | Launch disclosures, team accounts and Android mail | NOTICE-1 to NOTICE-14 (14) | 11 | second pass, wave 8 | [MERGE-6](INTEGRATION.md#merge-6) | pending in e2e-plan |
 | **All** | | **487** | **248** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
@@ -676,23 +676,23 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [MERGE-1](DESIGN-SECOND-PASS.md#merge-1) | Peer and session checks survive delayed delivery | **P0** | second pass, on M1 | stack (test peers and session manager) |
-| [MERGE-2](DESIGN-SECOND-PASS.md#merge-2) | A delayed proof cannot replace a live epoch | **P0** | second pass, on M1 | stack (scripted handshake clock) |
-| [MERGE-3](DESIGN-SECOND-PASS.md#merge-3) | Overlay reach stops at the exit | **P0** | second pass, on M4 | stack (fake hosts and exits) |
-| [MERGE-4](DESIGN-SECOND-PASS.md#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
-| [MERGE-5](DESIGN-SECOND-PASS.md#merge-5) | Client removal and contract expiry free the right rows | **P0** | second pass, on M1 | stack (fake session store and clock) |
-| [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) | Network deletion preserves only the held copies | **P0** | second pass, on M12a | stack (transactional test database) |
-| [MERGE-7](DESIGN-SECOND-PASS.md#merge-7) | Every reader agrees on the enclave claimant | **P0** | second pass, on M14 | stack (two readers and a test log) |
-| [MERGE-8](DESIGN-SECOND-PASS.md#merge-8) | Publishing and route changes require the right approval | **P0** | second pass, on M6 | stack (test policy and terminal) |
-| [MERGE-9](DESIGN-SECOND-PASS.md#merge-9) | Invites, tokens and forwarded headers stay within one origin | **P0** | second pass, on M6 | stack (fake issuer and local HTTP service) |
-| [MERGE-10](DESIGN-SECOND-PASS.md#merge-10) | Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | stack (test keys and issuer) |
-| [MERGE-11](DESIGN-SECOND-PASS.md#merge-11) | A bind belongs to one prefix and one session | **P0** | second pass, on M6 | stack (fake edge and two sessions) |
-| [MERGE-12](DESIGN-SECOND-PASS.md#merge-12) | Revocation clears charge consent and roll-up counts bytes once | **P0** | second pass, on M6 | stack (test grant tables and clock) |
-| [MERGE-13](DESIGN-SECOND-PASS.md#merge-13) | Program import keeps the reviewed manifest and leaves history behind | **P0** | second pass, on M13a | stack (two test vaults) |
-| [MERGE-14](DESIGN-SECOND-PASS.md#merge-14) | A share exposes the description and protects its graph | **P0** | second pass, on M13a | stack (test DNS, sockets and page) |
-| [MERGE-15](DESIGN-SECOND-PASS.md#merge-15) | Only the scheduled runner can spend a standing approval | **P0** | second pass, on M13a | stack (two test devices and a clock) |
-| [MERGE-16](DESIGN-SECOND-PASS.md#merge-16) | Sponsor consent bounds access to agent summaries | **P0** | second pass, on M14 | stack (synthetic agents and enclave) |
-| [MERGE-17](DESIGN-SECOND-PASS.md#merge-17) | Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | stack (test terminal and bridge) |
+| [MERGE-1](INTEGRATION.md#merge-1) | Peer and session checks survive delayed delivery | **P0** | second pass, on M1 | stack (test peers and session manager) |
+| [MERGE-2](INTEGRATION.md#merge-2) | A delayed proof cannot replace a live epoch | **P0** | second pass, on M1 | stack (scripted handshake clock) |
+| [MERGE-3](INTEGRATION.md#merge-3) | Overlay reach stops at the exit | **P0** | second pass, on M4 | stack (fake hosts and exits) |
+| [MERGE-4](INTEGRATION.md#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
+| [MERGE-5](INTEGRATION.md#merge-5) | Client removal and contract expiry free the right rows | **P0** | second pass, on M1 | stack (fake session store and clock) |
+| [MERGE-6](INTEGRATION.md#merge-6) | Network deletion preserves only the held copies | **P0** | second pass, on M12a | stack (transactional test database) |
+| [MERGE-7](INTEGRATION.md#merge-7) | Every reader agrees on the enclave claimant | **P0** | second pass, on M14 | stack (two readers and a test log) |
+| [MERGE-8](INTEGRATION.md#merge-8) | Publishing and route changes require the right approval | **P0** | second pass, on M6 | stack (test policy and terminal) |
+| [MERGE-9](INTEGRATION.md#merge-9) | Invites, tokens and forwarded headers stay within one origin | **P0** | second pass, on M6 | stack (fake issuer and local HTTP service) |
+| [MERGE-10](INTEGRATION.md#merge-10) | Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | stack (test keys and issuer) |
+| [MERGE-11](INTEGRATION.md#merge-11) | A bind belongs to one prefix and one session | **P0** | second pass, on M6 | stack (fake edge and two sessions) |
+| [MERGE-12](INTEGRATION.md#merge-12) | Revocation clears charge consent and roll-up counts bytes once | **P0** | second pass, on M6 | stack (test grant tables and clock) |
+| [MERGE-13](INTEGRATION.md#merge-13) | Program import keeps the reviewed manifest and leaves history behind | **P0** | second pass, on M13a | stack (two test vaults) |
+| [MERGE-14](INTEGRATION.md#merge-14) | A share exposes the description and protects its graph | **P0** | second pass, on M13a | stack (test DNS, sockets and page) |
+| [MERGE-15](INTEGRATION.md#merge-15) | Only the scheduled runner can spend a standing approval | **P0** | second pass, on M13a | stack (two test devices and a clock) |
+| [MERGE-16](INTEGRATION.md#merge-16) | Sponsor consent bounds access to agent summaries | **P0** | second pass, on M14 | stack (synthetic agents and enclave) |
+| [MERGE-17](INTEGRATION.md#merge-17) | Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | stack (test terminal and bridge) |
 
 ### Entry 28. First-release choices for compute, mail and support
 
