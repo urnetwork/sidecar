@@ -9,6 +9,8 @@ The objective is working, tested behavior on the local sidecar branches. ROOT is
 3. Build the full assigned outcome. For inventory or split work, locate prior implementations and reconcile missing pieces. For a component, prove a usable path from caller to result. For verification, establish each repo's ancestry or document equivalent code, selectors and matching results. Split verification also writes per-track verdicts in $S/state/fm1/split-verify. Consult LOSS-2026-12-14.md for lost receipts.
 4. Diagnose failures, repair their cause, rerun the failing checks, then check related behavior. Preserve failures alongside fresh evidence. Do not weaken tests. Compare unrelated failures against a pinned baseline, record the evidence and coordinate with the responsible track. Resolve conflicts, regenerate shared outputs and retest affected paths. Retry transient failures with backoff. If the same failure repeats, change the approach. Document a real blocker, continue independent work and resume on new evidence. No fixed sitting count or idle wait per item.
 
+For shared lists, include the feature’s own entries and preserve other writers’ entries. This includes Android navigation and localizations (lane 11), server routes and migrations, wire declarations and SDK exports. Add a required repository to the track with track-new before editing it. Identify shared changes in the handoff. Regenerate outputs after merging and verify the combined result.
+
 ## Acceptance checks
 
 Record commands, selectors, profiles, actual exit codes and log paths. Confirm expected tests executed. A missing result, skipped test or empty selector provides no evidence.
