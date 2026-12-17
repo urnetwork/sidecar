@@ -30,9 +30,23 @@ InferCatalogModel.serving_code_unmeasured: {number: 18, type: bool, row: compute
 InferCatalogModel.host: {number: 19, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogModel.receiver_hotkey: {number: 20, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogModel.targets: {number: 21, type: repeated InferCatalogTarget, row: compute-7, sees: "a direct model's host, receiver and targets"}
+InferCatalogModel.cache: {number: 22, type: InferCatalogCache, row: compute-7, sees: "prices"}
 
 InferCatalogTarget.method: {number: 1, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogTarget.path: {number: 2, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
+
+InferCatalogCache.mode: {number: 1, type: InferCatalogCacheMode, row: compute-7, sees: "prices"}
+InferCatalogCache.min_prefix_tokens: {number: 2, type: int64, row: compute-7, sees: "limits"}
+InferCatalogCache.step_tokens: {number: 3, type: int64, row: compute-7, sees: "limits"}
+InferCatalogCache.lifetimes: {number: 4, type: repeated InferCatalogCacheLifetime, row: compute-7, sees: "prices"}
+InferCatalogCache.read_renews: {number: 5, type: bool, row: compute-7, sees: "prices"}
+InferCatalogCache.routing_key: {number: 6, type: InferCatalogCacheRoutingKey, row: compute-7, sees: "prices"}
+InferCatalogCache.honors_salt: {number: 7, type: bool, row: compute-7, sees: "label"}
+InferCatalogCache.affinity: {number: 8, type: InferCatalogCacheAffinity, row: compute-7, sees: "label"}
+InferCatalogCache.reports_cached: {number: 9, type: bool, row: compute-7, sees: "prices"}
+InferCatalogCache.bills_cached: {number: 10, type: bool, row: compute-7, sees: "prices"}
+InferCatalogCacheLifetime.seconds: {number: 1, type: int64, row: compute-7, sees: "prices"}
+InferCatalogCacheLifetime.write_nano_usd_per_million: {number: 2, type: int64, row: compute-7, sees: "prices"}
 
 InferCatalogSection.name: {number: 1, type: string, row: compute-7, sees: "the areas' sections"}
 InferCatalogSection.body: {number: 2, type: bytes, row: compute-7, sees: "the areas' sections"}
@@ -82,6 +96,8 @@ InferSettleUsage.input_tokens: {number: 1, type: uint64, row: compute-1, sees: "
 InferSettleUsage.output_tokens: {number: 2, type: uint64, row: compute-1, sees: "reported usage"}
 InferSettleUsage.cached_tokens: {number: 3, type: uint64, row: compute-1, sees: "reported usage"}
 InferSettleUsage.reasoning_tokens: {number: 4, type: uint64, row: compute-1, sees: "reported usage"}
+InferSettleUsage.cache_write_tokens: {number: 5, type: uint64, row: compute-1, sees: "reported usage"}
+InferSettleUsage.cache_write_long_tokens: {number: 6, type: uint64, row: compute-1, sees: "reported usage"}
 
 InferSettleAnswer.state: {number: 1, type: InferSettleState, row: compute-1, sees: "outcome code"}
 InferSettleAnswer.usage: {number: 2, type: InferSettleUsage, row: compute-1, sees: "reported usage"}
@@ -104,6 +120,8 @@ InferDisputeUsage.input_tokens: {number: 1, type: uint64, row: compute-8, sees: 
 InferDisputeUsage.output_tokens: {number: 2, type: uint64, row: compute-8, sees: "usage numbers"}
 InferDisputeUsage.cached_tokens: {number: 3, type: uint64, row: compute-8, sees: "usage numbers"}
 InferDisputeUsage.searches: {number: 4, type: uint64, row: compute-8, sees: "usage numbers"}
+InferDisputeUsage.cache_write_tokens: {number: 5, type: uint64, row: compute-8, sees: "usage numbers"}
+InferDisputeUsage.cache_write_long_tokens: {number: 6, type: uint64, row: compute-8, sees: "usage numbers"}
 
 InferDisputeAnswer.recorded: {number: 1, type: bool, row: compute-8, sees: "disputes"}
 

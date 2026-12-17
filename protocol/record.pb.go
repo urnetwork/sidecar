@@ -4369,7 +4369,7 @@ type ChangedPath struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // V: relative to the worktree
 	BeforeSha256  []byte                 `protobuf:"bytes,2,opt,name=before_sha256,json=beforeSha256,proto3" json:"before_sha256,omitempty"`
-	AfterSha256   []byte                 `protobuf:"bytes,3,opt,name=after_sha256,json=afterSha256,proto3" json:"after_sha256,omitempty"`   // §16.7's ledger; empty when absent or unknown
+	AfterSha256   []byte                 `protobuf:"bytes,3,opt,name=after_sha256,json=afterSha256,proto3" json:"after_sha256,omitempty"`   // after redaction (section 5's file hashes); empty when absent or unknown
 	Mode          uint32                 `protobuf:"varint,4,opt,name=mode,proto3" json:"mode,omitempty"`                                   // git's file mode
 	Attribution   uint32                 `protobuf:"varint,5,opt,name=attribution,proto3" json:"attribution,omitempty"`                     // 1 edit, 2 shell, 3 foreign (§16.7)
 	BlobEntryId   []byte                 `protobuf:"bytes,6,opt,name=blob_entry_id,json=blobEntryId,proto3" json:"blob_entry_id,omitempty"` // V: the blob with the after bytes; empty past §16.7's 8 MiB
@@ -6027,7 +6027,7 @@ type BlobBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Content       []byte                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"` // after redaction, <= 8 MiB (§16.7)
-	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`   // the bytes as captured, before redaction: the ledger's after_sha256
+	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`   // the bytes as sealed, after redaction: the change's after_sha256
 	Redacted      bool                   `protobuf:"varint,4,opt,name=redacted,proto3" json:"redacted,omitempty"`
 	Size          uint64                 `protobuf:"varint,5,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields

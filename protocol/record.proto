@@ -551,7 +551,7 @@ message ChangeBody {                        // change: one scan's changes (§16.
 }
 message ChangedPath {                       // in T a row keeps its hashes, as §16.7's `change` entry with hashes
   string path = 1;                          // V: relative to the worktree
-  bytes before_sha256 = 2; bytes after_sha256 = 3;  // §16.7's ledger; empty when absent or unknown
+  bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
   uint32 mode = 4;                          // git's file mode
   uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7)
   bytes blob_entry_id = 6;                  // V: the blob with the after bytes; empty past §16.7's 8 MiB
@@ -678,7 +678,7 @@ message FileEventBody {                     // file_event (M6)
 }
 message BlobBody {                          // blob: one changed file's after bytes
   string path = 1; bytes content = 2;       // after redaction, <= 8 MiB (§16.7)
-  bytes sha256 = 3;                         // the bytes as captured, before redaction: the ledger's after_sha256
+  bytes sha256 = 3;                         // the bytes as sealed, after redaction: the change's after_sha256
   bool redacted = 4; uint64 size = 5;
 }
 

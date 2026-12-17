@@ -18,6 +18,9 @@
 //	         is marked
 //	plans    the compute tiers' prices and grants, credits' and pay as you go's figures and storage's price, from the
 //	         broker settings' ledger, the one the charges and grants use
+//	card     the "Compared with frontier models" card (D-TIER-36), which model.ComputePriceListOf draws from the same
+//	         filtered version and community marks with the release's data file (model/compute_frontier_compare.json),
+//	         so a model the policy drops leaves the card with the list
 //
 // The source holds no state of its own beyond its immutable arguments, so it is safe for concurrent use as its stores
 // and callbacks are.
