@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# go with a build cache shared across worktrees: -trimpath keeps absolute paths out of
+# the cache key, so a package compiled in one track is reused by the others.
+#
+# smtpproof's tests hold gigabytes each, and a dozen at once push the machine into swap, which
+# slows everything. They take one of a few slots here, so they queue and then run as asked:
+# this changes when they run, never what runs.
+#
+# usage: lowgo <go args...>     e.g. lowgo test ./...
+export GOFLAGS="-trimpath ${GOFLAGS:-}"
+export GOWORK=off
+export GOTOOLCHAIN=local
+ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 2
+if [ -n "${SPLIT1_GO_ROOT:-}" ]; then
+  if [ ! -x "$SPLIT1_GO_ROOT/bin/go" ]; then
+    printf '%s\n' 'lowgo: SPLIT1_GO_ROOT must contain bin/go' >&2
+    exit 65
+  fi
+  export PATH="$SPLIT1_GO_ROOT/bin:$PATH"
+fi
+# modules come only through the module proxy, each checked against go.sum and Go's checksum
+# database (the owner's QD-025 decision, 2026-11-08): no direct VCS fetch, no check switched off
+export GOPROXY=https://proxy.golang.org
+export GOSUMDB=sum.golang.org
+unset GONOSUMDB GONOSUMCHECK GONOSUMDBPRIVATE GOINSECURE GOPRIVATE GOVCS
+cache_dir=${SPLIT1_CACHE_DIR:-"$ROOT/.stack/cache"}
+export GOCACHE="$cache_dir/go-build"
+export GOTMPDIR="$cache_dir/gotmp"
+mkdir -p "$GOCACHE" "$GOTMPDIR" || exit 73
+# An agent started before landcheck existed still runs the whole of make check before each
+# landing. check/ is make check's last leg, so its output's tail is where such an agent looks.
+if [ "${1:-}" = test ] && [ -z "${LANDCHECK:-}" ] && [ "$(basename "$PWD")" = check ]; then
+  go "$@"
+  status=$?
+  echo "lowgo: the brief changed. Before landing, run landcheck <track>, not make check: tip-check now runs make check on the tip of sidecar. See \"To land\" in the brief."
+  exit $status
+fi
+if [ "${1:-}" != test ] || [ "$(basename "$PWD")" != smtpproof ]; then
+  exec go "$@"
+fi
+slots=$ROOT/.stack/locks/smtpproof-tests
+mkdir -p "$slots"
+held=
+trap '[ -z "$held" ] || rm -rf "$held"' EXIT
+while [ -z "$held" ]; do
+  for slot in 1 2 3; do
+    if mkdir "$slots/$slot" 2>/dev/null; then
+      echo $$ > "$slots/$slot/pid"
+      held=$slots/$slot
+      break
+    fi
+    owner=$(cat "$slots/$slot/pid" 2>/dev/null || true)
+    # a slot whose owner died must not shrink the pool for good
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+      rm -rf "$slots/$slot"
+    fi
+  done
+  [ -n "$held" ] || sleep 5
+done
+go "$@"
