@@ -561,7 +561,9 @@ The lander loops. Each round:
    queue order with `rerere` on, keeping both sides. It runs the regenerations the hand-offs ask for (`go run ./gen`
    in sdk, protocol's make, license catalogs).
 3. It builds and vets the merged batch once (untagged and testhooks), runs the root source rules and check's fast
-   rules, and `track-land --merge land-batch-N`.
+   rules, and `track-land --merge land-batch-N`. Under QD-1959 the lander owns the shared 2c selector for
+   ordinary tracks. Check the exact batch after any changes and record evidence for each member. Dedicated fixes
+   and main merges keep their own checks.
 4. It records every member `landed`, and writes `ROOT/.stack/scratch/land-batch-N/BATCH.md`.
 
 A member that breaks the batch is dropped and requeued. A member dropped a second time goes to `failed/` as
@@ -692,12 +694,9 @@ from one item; don't run `go test ./...` in the sidecar repo yourself (the shard
 
 **disk-keeper** (always running) handles the routine:
 
-- it deletes build-cache entries not used for 75-120 minutes, by free space (Go refreshes an entry's time only once it
-  is an hour old, so it never cuts closer than 75 minutes);
-- it deletes Go work directories that killed commands left behind, and finished TLC runs' state;
-- under 80 GB free, it removes the worktrees of landed tracks.
-
-Its rules were made safe after it once deleted live evidence: don't loosen them.
+- It trims build caches according to each volume's available space. Extend keeps a day of cache entries while more than 1 TB is free.
+- It checks the process list and open files before removing abandoned Go work directories or completed TLC state. The [liveness check](handoff/fm1/keeper-in-use.sh) protects queued compilers even before they open files. Keep directories when inspection fails.
+- Worktree pruning is separate. Preserve all evidence, including scratch files and unlanded work.
 
 **Safe cleanup, by hand, when a disk is low:**
 
