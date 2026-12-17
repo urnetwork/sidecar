@@ -236,7 +236,10 @@ func TestHookReadsUnreleased(t *testing.T) {
 
 // The descriptors hold what the tables they replaced held, byte for byte: each harness's evidence event, path holds,
 // version field, fail-closed note, exporter settings or reason, gateway refusal, OTLP match and tool readings; and the
-// three harnesses §16.6 names no evidence event of keep none, so none of their prompts stands as approval.
+// three harnesses §16.6 names no evidence event of keep none, so none of their prompts stands as approval. The one
+// change since: Claude Code's gateway refusal ("its settings come with the Messages front, which this release does not
+// serve yet") went with GW-M13-02, which serves them as the overlay ur claude passes (DESIGN-COMPUTE §8.8), so only
+// its --default form is still refused.
 func TestHarnessDescriptorsKeepTheirTables(t *testing.T) {
 	const stops = "fail-closed: the harness stops while the daemon cannot take its events"
 	type row struct {
@@ -249,8 +252,7 @@ func TestHarnessDescriptorsKeepTheirTables(t *testing.T) {
 		gateway       string
 	}
 	rows := map[string]row{
-		claudeHookHarness: {evidenceEvent: "PermissionRequest", holdsPaths: true, failClosed: stops, exports: true,
-			gateway: "gateway settings not written for this harness: Claude Code's gateway settings come with the Messages front, which this release does not serve yet"},
+		claudeHookHarness: {evidenceEvent: "PermissionRequest", holdsPaths: true, failClosed: stops, exports: true},
 		codexHookHarness: {evidenceEvent: "PermissionRequest", holdsPaths: true,
 			failClosed:    "fail-closed only while each hook runs: Codex documents no fail-closed setting",
 			telemetryNone: "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it"},
@@ -294,6 +296,13 @@ func TestHarnessDescriptorsKeepTheirTables(t *testing.T) {
 		} else if !errors.Is(err, ErrHarnessGatewayRefused) || err.Error() != want.gateway {
 			t.Errorf("%s's gateway: %v", harness, err)
 		}
+	}
+	// Claude Code's gateway is its overlay alone: ur install claude --gateway is checked through, --default is refused
+	if err := CheckHarnessGatewayInstall(claudeHookHarness, false); err != nil {
+		t.Errorf("claude's gateway install: %v", err)
+	}
+	if err := CheckHarnessGatewayInstall(claudeHookHarness, true); !errors.Is(err, ErrHarnessGatewayRefused) {
+		t.Errorf("claude's gateway --default: %v", err)
 	}
 	for _, harness := range []string{geminiHookHarness, agyHookHarness, copilotHookHarness} {
 		if entry := mcpHarnesses[harness]; entry.evidenceEvent != "" || entry.evidenceByAnswer {
