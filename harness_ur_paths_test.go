@@ -99,3 +99,55 @@ func TestHarnessUrKeepsNativeSearchGrammar(t *testing.T) {
 		t.Fatal("an unregistered rg was treated as grep")
 	}
 }
+
+// The review command can reach only an admitted pairing. A registry name alone and another
+// agent's open pairing confer no authority.
+func TestHarnessUrReviewerUsesTheCallingAgentPair(t *testing.T) {
+	ur := harnessToolSpecs[harnessToolUr]
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: ur})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	other := world.agent(t, harnessStrengthTestWeakModel)
+	command := []byte(`{"command":"ur reviewer ask 'Is this complete?'"}`)
+	mentor := &harnessTestTool{name: "mentor_ask", tier: HarnessToolTierRead, schema: []byte(`{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}`)}
+	agent.toolSet.add(mentor.name, mentor, &HarnessToolSpec{Name: mentor.name, BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal}})
+	if _, err := other.urInvocation(t.Context(), ur, command); err == nil {
+		t.Fatal("unpaired agent could call a mentor")
+	}
+	resolved, err := agent.urInvocation(t.Context(), ur, command)
+	if err != nil || resolved.tool != mentor || string(resolved.args) != `{"question":"Is this complete?"}` {
+		t.Fatalf("mentor dispatch %+v, %v", resolved, err)
+	}
+	agent.spec.Tools = []string{harnessToolUr}
+	if _, err := agent.urInvocation(t.Context(), ur, command); err == nil {
+		t.Fatal("pair escaped a tool ceiling")
+	}
+}
+
+// A wait keeps its complete job list. A single-id reader or stopper cannot be used as a batch wait.
+func TestHarnessUrJobsWaitArguments(t *testing.T) {
+	var wait harnessUrCommand
+	for _, command := range harnessUrCommands() {
+		if command.name == "jobs wait" {
+			wait = command
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON([]byte(`{"type":"object","properties":{"ids":{"type":"array","minItems":1,"items":{"type":"string"}},"mode":{"type":"string","enum":["any","all"]},"timeout_ms":{"type":"integer","minimum":0}},"required":["ids","mode","timeout_ms"],"additionalProperties":false}`))
+	if !ok {
+		t.Fatal("invalid job fixture")
+	}
+	schema := compileHarnessToolSchema(shape)
+	args, err := wait.arguments(t.Context(), nil, []string{"a", "--mode", "any", "b", "--timeout-ms=25"}, nil, schema, 256)
+	if err != nil || string(args) != `{"ids":["a","b"],"mode":"any","timeout_ms":25}` {
+		t.Fatalf("jobs wait %s, %v", args, err)
+	}
+	for _, words := range [][]string{
+		{"--mode", "all", "--timeout-ms", "5"},
+		{"a", "--mode", "sometimes", "--timeout-ms", "5"},
+		{"a", "--mode", "all", "--timeout-ms", "-1"},
+		{"a", "--mode", "all", "--timeout-ms", "5", "--ids", `["b"]`},
+	} {
+		if _, err := wait.arguments(t.Context(), nil, words, nil, schema, 256); err == nil {
+			t.Errorf("accepted %q", words)
+		}
+	}
+}

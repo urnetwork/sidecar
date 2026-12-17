@@ -47,7 +47,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
 		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
 		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
-		{name: "threads", usage: "[--kind <kind>]", tool: "threads"},
+		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
 		{name: "models show", usage: "<name>", tool: inferModelsListToolName},
 		{name: "models", usage: "[--filter <provider|local|tee>]", tool: inferModelsListToolName},
 		{name: "compute status", tool: HarnessToolComputeBalance},
@@ -60,18 +60,18 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "agents close", tool: AgentToolClose},
 		{name: "agents wait", usage: "<agent>", tool: HarnessToolAgentWait, positionals: "agent"},
 		{name: "agents stop", usage: "<agent>", tool: HarnessToolAgentStop, positionals: "agent"},
-		{name: "harness ls", tool: "harness_list"},
-		{name: "harness models", tool: inferModelsListToolName},
-		{name: "harness runs", tool: "harness_runs"},
+		{name: "harness ls", usage: "[--enclave <name>] [--live]", tool: "harness_list"},
+		{name: "harness models", usage: "[model]", tool: "harness_models", positionals: "model"},
+		{name: "harness runs", usage: "[--agent <label or id>] [--size]", tool: harnessToolRuns},
 		{name: "listeners", tool: ListenersToolName},
 		{name: "connections ls", tool: "connections_list"},
 		{name: "jobs read", usage: "<id>", tool: "job_read", positionals: "id"},
-		{name: "jobs wait", usage: "<id>", tool: "job_wait", positionals: "id"},
+		{name: "jobs wait", usage: "<id>... --mode <any|all> --timeout-ms <n>", tool: "job_wait"},
 		{name: "jobs stop", usage: "<id>", tool: "job_stop", positionals: "id"},
 		{name: "result read", usage: "<id>", tool: HarnessToolResultRead, positionals: "id"},
 		{name: "skills read", usage: "<name>", tool: "skill_read", positionals: "name"},
-		{name: "memory note", usage: "<text>", tool: "memory_note", positionals: "text"},
-		{name: "reviewer ask", usage: "<question>", tool: "reviewer_ask", positionals: "question"},
+		{name: "memory note", usage: "<text> --why <reason> --how <application> --source <id|latest>", tool: "memory_note", positionals: "text"},
+		{name: "reviewer ask", usage: "<question>", tool: "mentor_ask", positionals: "question"},
 		{name: "support ls", tool: HarnessToolSupportList},
 		{name: "support read", usage: "<entry>", tool: HarnessToolSupportRead, positionals: "entry"},
 	}
@@ -240,6 +240,8 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 				name, value, hasValue := strings.Cut(word[2:], "=")
 				key = strings.ReplaceAll(name, "-", "_")
 				switch {
+				case self.name == "jobs wait" && key == "ids":
+					return nil, invalid
 				case self.name == "agents ls" && key == "retired":
 					key = "include_retired"
 				case self.name == "calendar list" && key == "from":
@@ -267,6 +269,14 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 					return nil, invalid
 				}
 			} else {
+				if self.name == "jobs wait" && (!flags || !strings.HasPrefix(word, "-")) {
+					if word == "" {
+						return nil, invalid
+					}
+					ids, _ := fields["ids"].([]string)
+					fields["ids"] = append(ids, word)
+					continue
+				}
 				if self.name == "web-search" && (!flags || !strings.HasPrefix(word, "-")) {
 					queries, _ := fields["queries"].([]string)
 					fields["queries"] = append(queries, word)
