@@ -19954,6 +19954,16 @@ Every Q- item, 535 in all, each answered (CO-14). An answer stands as the design
 | Q-GPLAN-16 | §46 | May other harnesses use the plan through the gateway? | (a): never, since that makes Antigravity a model for another loop, which term (b) bars. | peer review |
 | Q-GPLAN-17 | §46 | How long does a session stay open after its result? | (a): 30 minutes, for follow-ups in the run's thread. | peer review |
 
+### Implementation decisions of 2026-12-17
+
+- **QD-1934 · Advisory data.** The installed Go advisory checker may read the public database at `vuln.go.dev`. Record its result in the full rules run. A focused run that omits it covers only the selected checks.
+- **QD-1935 · Preparation counts.** Each call uses one fresh preparation bound to its broker. Prefetch on every response and join an outstanding fetch. Count speculative and expired unused preparations separately. A cold workload can require two preparations per call. Signed deadlines still apply.
+- **QD-1936 · Harness names.** When reading the former fields, map `guided` to `strong` and `lean` to `weak`. Reject a row that mixes naming schemes. Retain the original signed bytes and emit the new names in catalogs and runs.
+- **QD-1937 · Redaction history.** Keep sealed decisions local to the device until publication and confirmations exist. Cross-device history requires a versioned vault-only decision keyed by full HMAC and epoch, a predecessor ContentRef, and a distinct replacement body with the original ContentRef, kind and reason 5. Keep the redaction key in the owner-only secret repository with reader envelopes.
+- **QD-1939 · Language dependencies.** Exclude collate from every target and language from the extension. Check every other import into the language graph against the pinned Sidecar paths and files. Reject any additional path.
+- **QD-1940 · Compute credit purchases.** Amend the device permissions in DESIGN §7.4 and the purchase flow in §48.17. A device can use `POST /compute/credits/x402` only for `compute_credits` on its own network, with no email and a quantity of 1 through 20. Before calling the facilitator, require a matching one-use broker top-up under the payment-derived ID. Signed terms retain the `/x402/purchase` binding. Refuse general device payments, mismatches and replays. Void only a confirmed refusal before settlement.
+- **QD-1941 · Harness comparison.** Use deterministic repository fixtures. Keep the optional offline comparison closed until the owner provides a pinned artifact, verified provenance, license and notice files, and authorized private benchmark material. Report fixture results separately.
+
 ## Appendix C. Glossary
 
 | Term | Meaning |

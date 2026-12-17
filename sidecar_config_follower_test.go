@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -83,6 +85,8 @@ func newConfigFollowWorld(t *testing.T, networkCount int, settings func() *sidec
 	for range networkCount {
 		network := sidecartest.NewAdmissionNet(t, tier)
 		t.Cleanup(network.Close)
+		// Each log lives at api. Set its hosted tier before any follower chooses a store (QD-1895).
+		net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 		world.networks = append(world.networks, network)
 	}
 	world.instance, err = net.StartInstance("daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
