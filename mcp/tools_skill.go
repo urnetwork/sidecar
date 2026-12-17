@@ -58,10 +58,15 @@ func init() {
 	})
 }
 
+// Selects the daemon's release skills for skill_read and its startup instructions.
+func mcpSkillSet(settings *McpServerSettings) []*sidecar.SidecarSkill {
+	return sidecar.SkillSet(&sidecar.SidecarSettings{Skill: settings.Skill, Support: settings.Support})
+}
+
 // Registers skill_read on catalog over settings' skill set, taken now, as the catalog's tool list is: a set that
 // changes reaches the next daemon's sessions.
 func addSkillReadTool(catalog *McpCatalog, settings *McpServerSettings) {
-	set := sidecar.SkillSet(&sidecar.SidecarSettings{Skill: settings.Skill, Support: settings.Support})
+	set := mcpSkillSet(settings)
 	AddTool(catalog, &McpToolSpec[mcpSkillReadIn]{
 		Name:        mcpToolSkillRead,
 		Tier:        McpTierRead,
