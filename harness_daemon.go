@@ -46,7 +46,6 @@ import (
 
 // The control methods' names (DESIGN §5.8's remote mode).
 const (
-	HarnessDaemonMethodMentor          = "harness.mentor"
 	HarnessDaemonMethodAgent           = "harness.agent"
 	HarnessDaemonMethodPrompt          = "harness.prompt"
 	HarnessDaemonMethodEvents          = "harness.events"
@@ -429,6 +428,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				params := &HarnessMentorParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
+				}
+				if params.Read {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.AcknowledgeLabel {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessMentors(ctx)
 				}
 				harness, err := source.harness(call)
 				if err != nil {
