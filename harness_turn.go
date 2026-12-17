@@ -628,7 +628,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
 		return nil, refused, nil
 	}
-	self.run.bindInferRequest(request)
+	// the run's affinity, so a retry goes where the call before it went, and the tools it may call where the head
+	// lists more (harness_cache_affinity.go)
+	self.bindRequest(request)
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
@@ -677,7 +679,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	var failure *InferError
-	err := self.inferWithObservedWork(ctx, request, resolution, "working on a turn", func(event *InferEvent) {
+	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
+	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
+	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {
@@ -700,6 +704,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, inferErrorOf(err), nil
 	}
 	hold.end(stream.actualUsage, failure, stream.started)
+	self.labelCacheMiss(cacheBody, stream.actualUsage)
 	if receipt != nil && stream.actualUsage != nil {
 		usage := *stream.actualUsage
 		receipt.usage = &usage

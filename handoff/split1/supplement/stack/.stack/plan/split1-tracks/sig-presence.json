@@ -1,0 +1,17 @@
+{
+  "track": "sig-presence",
+  "repos": "sidecar sdk",
+  "after": "sig-switch-identity (step 6 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/record_presence.go",
+    "sidecar/record_spend.go",
+    "sidecar/identity_act.go",
+    "sidecar/daemon_presence.go",
+    "sidecar/identity_credential.go",
+    "sdk/sidecar_approvals.go",
+    "sidecar/protocol/bridge/signed_presence.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. A passkey never approves alone (§16.6, D-MCP-43): a `presence` decision is the deciding device's double signature with the presence key's countersignature over the act beside it; `VerifySigned` takes no presence algorithm as a signer any more except a KeyRegister's own proof; every gate that accepted a presence-key decision needs the identity signature first. Also SSH signing keys (§16.6): KEY_ALG_SSH_RSA = 4 and KEY_ALG_SSH_MLDSA44_ED25519 = 5 in auth.proto, `ur keys add-ssh` accepts RSA of 3,072 bits or more and OpenSSH's composite, refuses others, and the record shows an ssh-ed25519 key as resting on a 256-bit curve. If Go's crypto/ssh can't read the composite key file, refuse it and say so. Tests: a presence signature alone decides nothing; beside another device's decision it decides what that device may."
+}

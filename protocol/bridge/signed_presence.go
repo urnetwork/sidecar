@@ -110,7 +110,7 @@ func PresenceActPath(statementDigests [][sha256.Size]byte, actIndex uint32) ([][
 // row, or one registered to the approver, for a presence decision (§16.6's spend check, D-MCP-43); and decides that a
 // countersignature is required at all, ignoring it where neither asks for one (TEAM-M2-06).
 //
-// A presence key is P-256, so SignedKeyAlgEd25519 refuses. For SignedKeyAlgEcdsaP256 the user verification is the
+// A presence key is P-256, so SignedKeyAlgDouble refuses. For SignedKeyAlgEcdsaP256 the user verification is the
 // access control the key was created with, which no verifier can see (§16.6). For SignedKeyAlgWebAuthnEs256 the rp id
 // hash, client data type and origin come from this file's table.
 func VerifyPresenceCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {

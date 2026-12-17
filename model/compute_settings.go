@@ -284,6 +284,9 @@ type ComputeLedgerSettings struct {
 	StorageGbByteCount    int64
 	StorageMonthTime      time.Duration
 	StorageChargeInterval time.Duration
+	// The hourly storage job (compute_storage): the networks one page of the hosted store's sample names, each page's
+	// hours written before the next is read.
+	StorageSamplePageSize int
 	// §48.11's retention reserve: held bytes, live and retained, × the GB-month price for StorageRetentionTime, 30
 	// days of 24 hours, the longest a hosted byte can be kept unpaid (Q-TIER-28), so the target is 720 h ÷ 730 of a
 	// month's storage: 4.93 credits for 100 GB. Recomputed with each StorageChargeInterval's sample (Q-TIER-29).
@@ -547,6 +550,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		StorageGbByteCount:          1_000_000_000,
 		StorageMonthTime:            730 * time.Hour,
 		StorageChargeInterval:       time.Hour,
+		StorageSamplePageSize:       500,
 		StorageRetentionTime:        30 * day,
 		ReserveEstimateAboveNanoUsd: usd(1),
 		MonthReserveTime:            30 * day,

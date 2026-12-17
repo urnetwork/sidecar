@@ -8,7 +8,6 @@ package bridge
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/sha256"
 	"encoding/base64"
@@ -26,7 +25,7 @@ import (
 // Names the fixture presence key, as its KeyRegister would.
 var testPresenceKeyId = []byte("synthetic-presence-key")
 
-// The signer testSignEd25519 writes, which an act's countersigned bytes name.
+// The signer testSignIdentity writes, which an act's countersigned bytes name.
 var testSignerId = []byte("synthetic-signer")
 
 // The most an act holds, written here and not read from the constant under test.
@@ -184,7 +183,7 @@ func testCountersignedAct(t testing.TB, statements []*testActStatement, check te
 		if err != nil {
 			t.Fatal(err)
 		}
-		signed := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		signed.Webauthn = proto.CloneOf(evidence)
 		signed.Webauthn.ActSize = uint32(len(statements))
 		signed.Webauthn.ActIndex = uint32(i)
@@ -230,7 +229,7 @@ func TestVerifyPresenceCountersignFiveStatementAct(t *testing.T) {
 				t.Fatal(err)
 			}
 			statement := statements[i]
-			err = VerifySigned(signed, statement.purpose, statement.signedType, SignedKeyAlgEd25519, testEd25519Public())
+			err = VerifySigned(signed, statement.purpose, statement.signedType, SignedKeyAlgDouble, testIdentityPublic())
 			if err != nil {
 				t.Errorf("%s statement %d: identity signature: %v", profile.name, i, err)
 			}
@@ -293,7 +292,7 @@ func TestVerifyPresenceCountersignRefusesNoCountersignature(t *testing.T) {
 			t.Errorf("%s nil: %v", profile.name, err)
 		}
 
-		bare := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		bare := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		err = verifyPresenceCountersign(bare, statement.purpose, profile.alg, publicKey, origins)
 		if !errors.Is(err, ErrSignedEvidence) {
 			t.Errorf("%s no evidence: %v", profile.name, err)
@@ -321,7 +320,7 @@ func TestVerifyPresenceCountersignRefusesNoSignerId(t *testing.T) {
 	statement := testActStatements(1)[0]
 	for _, profile := range testPresenceProfiles(t) {
 		leaf := presenceActLeafHash(SignedBytesSha256(statement.purpose, statement.signedType, statement.body))
-		signed := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		signed.SignerId = nil
 		signed.Webauthn = profile.check(PresenceActBytes(nil, 1, leaf))
 		signed.Webauthn.ActSize = 1
@@ -647,7 +646,7 @@ func TestVerifyPresenceCountersignBoundsAnAct(t *testing.T) {
 		for i, statementDigest := range overDigests {
 			leafHashes[i] = presenceActLeafHash(statementDigest)
 		}
-		over := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		over := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		over.Webauthn = profile.check(PresenceActBytes(testSignerId, testActMaxSize+1, presenceActTreeHash(leafHashes)))
 		over.Webauthn.ActSize = testActMaxSize + 1
 		over.Webauthn.ActIndex = 5
@@ -662,7 +661,7 @@ func TestVerifyPresenceCountersignBoundsAnAct(t *testing.T) {
 
 		// an act of none, whose empty path would otherwise walk nowhere
 		leaf := presenceActLeafHash(leafDigest)
-		none := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		none := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		none.Webauthn = profile.check(PresenceActBytes(testSignerId, 0, leaf))
 		err = verifyPresenceCountersign(none, statement.purpose, profile.alg, profile.publicKey, origins)
 		if !errors.Is(err, ErrSignedAct) {
@@ -685,7 +684,7 @@ func TestVerifyPresenceCountersignBoundsAnAct(t *testing.T) {
 		// 17 hashes, the deepest act's 16 and one more
 		statementDigests := testRuleDigests(testActMaxSize)
 		statementDigests[0] = leafDigest
-		seventeen := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		seventeen := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		root, err := PresenceActRoot(statementDigests)
 		if err != nil {
 			t.Fatal(err)
@@ -1020,8 +1019,8 @@ func TestVerifyPresenceCountersignEvidenceMustFit(t *testing.T) {
 		{
 			name:      "an identity key's algorithm",
 			signed:    ecdsaSigned,
-			alg:       SignedKeyAlgEd25519,
-			publicKey: testEd25519Public(),
+			alg:       SignedKeyAlgDouble,
+			publicKey: testIdentityPublic(),
 			want:      ErrSignedKey,
 		},
 		{
@@ -1118,7 +1117,7 @@ func TestVerifyPresenceCountersignSignsTheActsBytesAlone(t *testing.T) {
 			PresenceActBytes(testSignerId, 2, leaf),
 			slices.Concat([]byte("urnetwork-sidecar-v1/presence-act\x00"), testSignerId, leaf[:]),
 		} {
-			signed := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+			signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 			signed.Webauthn = profile.check(message)
 			signed.Webauthn.ActSize = 1
 			err := verifyPresenceCountersign(signed, statement.purpose, profile.alg, profile.publicKey, origins)
@@ -1126,7 +1125,7 @@ func TestVerifyPresenceCountersignSignsTheActsBytesAlone(t *testing.T) {
 				t.Errorf("%s over %x: %v", profile.name, message, err)
 			}
 		}
-		signed := testSignEd25519(statement.purpose, statement.signedType, statement.body)
+		signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		signed.Webauthn = profile.check(actBytes)
 		signed.Webauthn.ActSize = 1
 		err := verifyPresenceCountersign(signed, statement.purpose, profile.alg, profile.publicKey, origins)
@@ -1229,7 +1228,7 @@ func TestCountersignatureAndIdentitySignatureAreApart(t *testing.T) {
 
 		spoiled := proto.CloneOf(act[0])
 		spoiled.Webauthn.Signature[len(spoiled.Webauthn.Signature)-1] ^= 0x01
-		err := VerifySigned(spoiled, statement.purpose, statement.signedType, SignedKeyAlgEd25519, testEd25519Public())
+		err := VerifySigned(spoiled, statement.purpose, statement.signedType, SignedKeyAlgDouble, testIdentityPublic())
 		if err != nil {
 			t.Errorf("%s a spoiled countersignature in VerifySigned: %v", profile.name, err)
 		}
@@ -1239,11 +1238,12 @@ func TestCountersignatureAndIdentitySignatureAreApart(t *testing.T) {
 		}
 
 		forged := proto.CloneOf(act[0])
-		forged.Signature = ed25519.Sign(
-			ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x44}, ed25519.SeedSize)),
-			SignedBytes(statement.purpose, statement.signedType, statement.body),
-		)
-		err = VerifySigned(forged, statement.purpose, statement.signedType, SignedKeyAlgEd25519, testEd25519Public())
+		forgedSignature, err := testFixedDoubleKey("forger").signDeterministic(statement.purpose, statement.signedType, statement.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged.Signature = forgedSignature
+		err = VerifySigned(forged, statement.purpose, statement.signedType, SignedKeyAlgDouble, testIdentityPublic())
 		if !errors.Is(err, ErrSignedSignature) {
 			t.Errorf("%s another identity's signature: %v", profile.name, err)
 		}

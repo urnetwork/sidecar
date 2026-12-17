@@ -1,0 +1,169 @@
+//go:build !sidecar_http && !ios_extension && !js
+
+// BR5's re-file at §16.6's real gate (tls_publish_refile.go; QD-1867, QD-1868), on the listen gate world's sidecar,
+// config log and ACL engine, as tls_publish_gate_test.go publishes there:
+//
+//   - a published name re-filed with a new audience waits for a person with a version-7 request naming its
+//     predecessor, its publication and the predecessor's expiry, the listener and the predecessor serving meanwhile;
+//     asked again with the member's decision it posts one GrantActivate, which retires the predecessor in the fold that
+//     activates the successor, the listener staying as it was, and the publication names the successor; the same
+//     re-file asked again files nothing, and the publication's end revokes the successor;
+//   - turning visitors' paying off from ask says the endpoint's charges are to end until TlsChargesEnded records them
+//     ended under the successor;
+//   - a name this device does not publish, a publication under a standing grant, and fields no publish takes are
+//     refused, filing nothing.
+//
+// Synthetic values only.
+
+package sidecar
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A published name re-filed with a new audience replaces its grant in one transition at the real gate (the file
+// header's first case).
+func TestTlsRefileReplacesThePublicationsGrantInOneTransition(t *testing.T) {
+	world, publisher, backend, _, target := newTlsPublishGateTest(t)
+	world.publishRequests("blog")
+	settings := &TlsPublishSettings{Host: "blog", Target: target}
+	_, err := publisher.publish(t.Context(), settings)
+	settings.Decision = world.decision(world.pendingRequest(err))
+	published, err := publisher.publish(t.Context(), settings)
+	if err != nil || len(published.GrantId) == 0 {
+		t.Fatalf("the publish: %+v, %v", published, err)
+	}
+	predecessor := published.GrantId
+
+	refile := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembersDevice}
+	_, err = publisher.refile(t.Context(), refile)
+	request := world.pendingRequest(err)
+	action := request.Action.Action
+	if action.GetVersion() != canonicalActionVersionTlsRefile || !bytes.Equal(action.GetPredecessorGrantId(), predecessor) ||
+		len(action.GetPublishGeneration()) != canonicalActionPublishGenerationByteCount ||
+		action.GetExpiresMillis() != published.Expires.UnixMilli() || action.GetHost() != "blog" {
+		t.Fatalf("the re-file's action: %+v", action)
+	}
+	// while the approval waits the predecessor serves, and nothing more is posted or listened on
+	if state := world.engine.State(); state.grantRule(predecessor) == nil {
+		t.Fatal("the predecessor left the engine before the decision")
+	}
+	if types := world.api.postedTypes(t); len(types) != 1 || len(backend.serves()) != 1 {
+		t.Fatalf("before the decision: posted %v, %d listens", types, len(backend.serves()))
+	}
+
+	refile.Decision = world.decision(request)
+	result, err := publisher.refile(t.Context(), refile)
+	if err != nil {
+		t.Fatalf("the approved re-file: %v (the log's last verdict %+v)", err, world.net.verdicts[world.net.n])
+	}
+	successor := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())
+	if !bytes.Equal(result.Publish.GrantId, successor[:]) || result.Publish.Audience != TlsPublishAudienceMembersDevice ||
+		result.ChargesToEnd || !result.Publish.Expires.Equal(published.Expires) {
+		t.Errorf("the result: %+v", result.Publish)
+	}
+	state := world.engine.State()
+	if state.grantRule(successor[:]) == nil || state.grantRule(predecessor) != nil {
+		t.Error("the engine does not hold the successor alone")
+	}
+	if types := world.api.postedTypes(t); !slices.Equal(types, []bridge.SignedType{bridge.SignedType_SIGNED_GRANT_ACTIVATE, bridge.SignedType_SIGNED_GRANT_ACTIVATE}) {
+		t.Errorf("posted %v", types)
+	}
+	if serves := backend.serves(); len(serves) != 1 {
+		t.Errorf("the re-file listened again: %d listens", len(serves))
+	}
+	if listed := publisher.list(); len(listed) != 1 || !bytes.Equal(listed[0].GrantId, successor[:]) {
+		t.Errorf("the publication lists %+v", listed)
+	}
+
+	// what the publication has already files nothing
+	filed := world.approvals.filedCount()
+	again, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembersDevice})
+	if err != nil || !bytes.Equal(again.Publish.GrantId, successor[:]) || world.approvals.filedCount() != filed {
+		t.Errorf("the same re-file again: %+v, %v, %d filed beside %d", again, err, world.approvals.filedCount(), filed)
+	}
+	if err := publisher.unpublish(t.Context(), "blog", 0, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if types := world.api.postedTypes(t); len(types) != 3 || types[2] != bridge.SignedType_SIGNED_GRANT_REVOKE {
+		t.Errorf("the end posted %v", types)
+	}
+}
+
+// Turning visitors' paying off from ask says the endpoint's charges are to end until they are recorded ended under the
+// successor; a record under another grant changes nothing.
+func TestTlsRefileOffSaysTheChargesAreToEnd(t *testing.T) {
+	world, publisher, _, _, target := newTlsPublishGateTest(t)
+	world.publishRequests("blog")
+	settings := &TlsPublishSettings{Host: "blog", Target: target, VisitorPays: TlsPublishVisitorPaysAsk}
+	_, err := publisher.publish(t.Context(), settings)
+	settings.Decision = world.decision(world.pendingRequest(err))
+	published, err := publisher.publish(t.Context(), settings)
+	if err != nil || published.VisitorPays != TlsPublishVisitorPaysAsk {
+		t.Fatalf("the publish: %+v, %v", published, err)
+	}
+
+	refile := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers, VisitorPays: TlsPublishVisitorPaysOff}
+	_, err = publisher.refile(t.Context(), refile)
+	refile.Decision = world.decision(world.pendingRequest(err))
+	result, err := publisher.refile(t.Context(), refile)
+	if err != nil || !result.ChargesToEnd || result.Publish.VisitorPays != TlsPublishVisitorPaysOff || result.Port != 443 ||
+		len(result.Publish.ServerNames) == 0 {
+		t.Fatalf("the off re-file: %+v, %v", result, err)
+	}
+	// asked again before the charges are ended, it says so again
+	again, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers})
+	if err != nil || !again.ChargesToEnd {
+		t.Fatalf("asked again: %+v, %v", again, err)
+	}
+	if err := publisher.chargesEnded("blog", 0, published.GrantId); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := publisher.refile(t.Context(), &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers}); !again.ChargesToEnd {
+		t.Error("a record under the predecessor ended the successor's charges")
+	}
+	if err := publisher.chargesEnded("blog", 443, result.Publish.GrantId); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := publisher.refile(t.Context(), &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers}); again.ChargesToEnd {
+		t.Error("the charges are still to end once recorded ended")
+	}
+	if err := publisher.chargesEnded("other", 0, result.Publish.GrantId); !errors.Is(err, ErrTlsPublishAbsent) {
+		t.Errorf("a record for a name not published: %v", err)
+	}
+}
+
+// A name this device does not publish, a publication under a standing grant, and fields no publish takes are refused,
+// filing nothing.
+func TestTlsRefileRefusesWhatNoRefileTakes(t *testing.T) {
+	world, publisher, _, _, target := newTlsPublishGateTest(t)
+	if _, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers}); !errors.Is(err, ErrTlsPublishAbsent) {
+		t.Errorf("a name not published: %v", err)
+	}
+	world.publishStanding("www", 0)
+	if _, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "www", Target: target}); err != nil {
+		t.Fatalf("the standing publish: %v", err)
+	}
+	if _, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "www", Audience: TlsPublishAudienceMembersDevice}); !errors.Is(err, ErrTlsRefileRefused) {
+		t.Errorf("a standing publication: %v", err)
+	}
+	for name, refused := range map[string]*TlsRefileSettings{
+		"no audience":            {Host: "www"},
+		"an unknown visitors'":   {Host: "www", Audience: TlsPublishAudienceMembers, VisitorPays: "sometimes"},
+		"visitors pay on public": {Host: "www", Audience: TlsPublishAudiencePublic, VisitorPays: TlsPublishVisitorPaysAsk},
+		"open routes on link":    {Host: "www", Audience: TlsPublishAudienceLink, OpenRoutes: true},
+		"another port":           {Host: "www", Port: 22, Audience: TlsPublishAudienceMembers},
+	} {
+		if _, err := publisher.refile(t.Context(), refused); !errors.Is(err, ErrTlsPublishInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if world.approvals.filedCount() != 0 {
+		t.Errorf("%d requests filed", world.approvals.filedCount())
+	}
+}
