@@ -19,13 +19,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An enclave's approved price in USD, with every significant fractional
-// digit. Rounding an hourly rate to cents can change the apparent cost of
-// a month. Use the exact same formatter as the signed approval.
-func EnclavePriceText(nanoUsd uint64) string {
-	return approvalComputeUsd(nanoUsd)
-}
-
 // The host's independently verified current status. Address and PrivateName
 // belong to the admission for this exact incarnation. A stop cause comes from
 // the member's record. Do not substitute a setup endpoint or a provider error.
