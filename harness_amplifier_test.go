@@ -268,11 +268,11 @@ func TestHarnessAmplifierProgramBinding(t *testing.T) {
 // record drops the pin and every amplifier even when other fields still match.
 func TestHarnessAmplifierPatchAndSignature(t *testing.T) {
 	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
-	model.HarnessMode = HarnessModeGuided
-	model.Amplifiers = InferAmplifiers{EditFormat: "apply_patch", WorkingBudget: 4096, ParseGate: "on"}
+	model.HarnessStrength = HarnessStrengthStrong
+	model.Amplifiers = InferAmplifiers{EditFormat: "apply_patch", WorkingBudget: 4096}
 	model.policyModel = &inferCatalogPolicyModel{
 		provider: model.Provider, model: model.Model, kind: model.Kind, label: model.Label,
-		providerModelId: model.Remote.ProviderModelId, harnessMode: model.HarnessMode, amplifiers: model.Amplifiers,
+		defaultEffort: model.DefaultEffort, providerEffort: model.DefaultEffort, providerModelId: model.Remote.ProviderModelId, harnessStrength: model.HarnessStrength, amplifiers: model.Amplifiers,
 	}
 	router := newHarnessScriptedRouter(t, model)
 	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{"edit": harnessToolSpecs["edit"], "write": harnessToolSpecs["write"]}, nil)
@@ -292,7 +292,7 @@ func TestHarnessAmplifierPatchAndSignature(t *testing.T) {
 	if copied.catalog.entries[0].Amplifiers != (InferAmplifiers{}) {
 		t.Fatal("unsigned change to edit format survived")
 	}
-	for _, invalid := range []InferAmplifiers{{EditFormat: "shell"}, {WorkingBudget: model.ContextWindow + 1}, {ParallelAttempts: 1}, {CommandSyntax: "?"}} {
+	for _, invalid := range []InferAmplifiers{{EditFormat: "shell"}, {WorkingBudget: model.ContextWindow + 1}, {ParallelAttempts: 1}, {Compaction: "?"}} {
 		model.Amplifiers = invalid
 		if _, err := NewInferCatalog([]*InferCatalogEntry{model}, DefaultInferSettings()); err == nil {
 			t.Errorf("accepted %#v", invalid)

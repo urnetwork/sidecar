@@ -53,7 +53,7 @@ func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, synt
 		return nil, errors.New("no enclave bash tool available for this check")
 	}
 	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, Profile: self.profile, ToolName: harnessToolBash})
-	call.parseCommand = syntax
+	call.commandSyntax = syntax
 	data, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		return nil, err

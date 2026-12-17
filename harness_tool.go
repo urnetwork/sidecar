@@ -118,10 +118,11 @@ type HarnessCall struct {
 	attached   func() bool
 	workspace  *harnessWorkspace
 	// Gates apply to calls from a turn, after tool admission.
-	parseFiles   bool
-	parseCommand bool
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
+	// Frozen from this run's strength and per-model measurements before the call.
+	parseGates    bool
+	commandSyntax bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of

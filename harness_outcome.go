@@ -277,7 +277,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 			}
 			guard.attempts = 1
 		}
-		if guard.policy.RetryStart == "fresh" || guard.policy.RetryStart == "" && !self.leanMode() {
+		if self.controls.FreshRetries.enabled(!self.weakHarness()) {
 			point = guard.start
 		}
 		guard.calls = nil

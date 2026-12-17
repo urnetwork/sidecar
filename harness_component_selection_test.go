@@ -8,7 +8,7 @@ import "testing"
 func TestHarnessSidecarRouterForwardsSignedSelection(t *testing.T) {
 	const name = "directtest-test-model-35b-high"
 	ctx := t.Context()
-	world, measured, _ := testInferHarnessModeCheck(t)
+	world, measured, _ := testInferHarnessStrengthCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: world.router}, nil
@@ -30,7 +30,7 @@ func TestHarnessSidecarRouterForwardsSignedSelection(t *testing.T) {
 	}
 	selected := resolve()
 	if entry := selected.Entry; !entry.matchesPolicyModel() || entry.policyModel.policy != measured ||
-		entry.HarnessMode != HarnessModeLean || entry.Remote.ProviderModelId != "test/model-35b" {
+		entry.HarnessStrength != HarnessStrengthWeak || entry.Remote.ProviderModelId != "test/model-35b" {
 		t.Fatalf("initial selection = %+v", entry)
 	}
 	request := testInferRequest(name, "")
@@ -40,7 +40,7 @@ func TestHarnessSidecarRouterForwardsSignedSelection(t *testing.T) {
 		t.Fatal("the wrapper dispatched without a selection")
 	}
 
-	replacement := testInferHarnessModeReplacement(t)
+	replacement := testInferHarnessStrengthReplacement(t)
 	world.policy.setPolicy(replacement, nil)
 	events, err = router.infer(ctx, request, selected)
 	refused := testInferErrorOf(t, err, InferErrorModelRefused)
@@ -60,8 +60,8 @@ func TestHarnessSidecarRouterForwardsSignedSelection(t *testing.T) {
 	}
 	calls := world.direct.called()
 	if len(calls) != 1 || world.dispatched() != 1 || calls[0].Name != name || calls[0].Request != fresh ||
-		calls[0].Policy != replacement || calls[0].Entry.HarnessMode != HarnessModeGuided ||
+		calls[0].Policy != replacement || calls[0].Entry.HarnessStrength != HarnessStrengthStrong ||
 		calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
-		t.Fatalf("the wrapper did not dispatch the new pin and mode: %+v", calls)
+		t.Fatalf("the wrapper did not dispatch the new pin and strength: %+v", calls)
 	}
 }

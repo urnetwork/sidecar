@@ -87,14 +87,14 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	logTool := &harnessTestTool{name: "test_log", execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 		return &HarnessToolResult{Text: log, Trust: HarnessToolUntrusted}, nil
 	}}
-	world := newHarnessModeTestWorldWith(t, nil, map[string]*HarnessToolSpec{
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{
 		"test_log":            harnessTestSpec(logTool, true, HarnessProfileLocal),
 		HarnessToolResultRead: harnessToolSpecs[HarnessToolResultRead],
 	})
 	script := newHarnessToolsLoadScript(world)
 	world.check.tee.script = world.check.direct.script
 	agent := harnessPrefixAgent(t, world, "")
-	resolution, err := world.harness.modelEntry(t.Context(), harnessModeTestGuidedModel)
+	resolution, err := world.harness.modelEntry(t.Context(), harnessStrengthTestStrongModel)
 	if err != nil {
 		t.Fatal(err)
 	}

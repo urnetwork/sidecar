@@ -629,8 +629,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 			return entry
 		}
 		current := entry.clone()
-		current.HarnessMode = HarnessModeGuided
-		current.Amplifiers = InferAmplifiers{}
+		current.clearHarnessStrength()
 		return current
 	})
 }

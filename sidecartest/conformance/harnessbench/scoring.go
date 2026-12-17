@@ -18,15 +18,15 @@ const (
 	MilestoneM13b Milestone = "M13b"
 )
 
-// The Harness mode used for a run or recommended by a comparison.
-type Mode string
+// The Harness strength used for a run or recommended by a comparison.
+type Strength string
 
 const (
-	ModeGuided Mode = "guided"
-	ModeLean   Mode = "lean"
+	StrengthStrong Strength = "strong"
+	StrengthWeak   Strength = "weak"
 )
 
-// How the benchmarked model is billed. Only metered charges can select lean under the current cost rule.
+// How the benchmarked model is billed. Only metered charges can select weak under the current cost rule.
 type Billing string
 
 const (
@@ -94,22 +94,22 @@ type TaskRun struct {
 	Elapsed       *time.Duration
 }
 
-// Profile capabilities must match for a task across modes and rounds.
+// Profile capabilities must match for a task across strengths and rounds.
 type taskProfile struct {
 	profile     Profile
 	bashEnabled bool
 }
 
-// One mode's runs for a numbered round. The other mode must have a round with the same number and task set.
+// One strength's runs for a numbered round. The other strength must have a round with the same number and task set.
 type Round struct {
 	Number     int
-	Mode       Mode
+	Strength   Strength
 	Provenance Provenance
 	Tasks      []TaskRun
 }
 
 // The score is the ratio of passed runs to all runs. The mean charge uses the same denominator and includes
-// charges from failed runs. The charge total is available when every charge in the mode is known.
+// charges from failed runs. The charge total is available when every charge in the strength is known.
 type Score struct {
 	RunCount           int
 	PassedRunCount     int
@@ -117,26 +117,26 @@ type Score struct {
 	ChargeMeasured     bool
 }
 
-// The scores of a fully covered comparison. ComparableCost requires all metered charges in both modes.
+// The scores of a fully covered comparison. ComparableCost requires all metered charges at both strengths.
 type Measurement struct {
 	Provenance     Provenance
-	Guided         Score
-	Lean           Score
+	Strong         Score
+	Weak           Score
 	ComparableCost bool
 }
 
-// The outcome of checking and comparing the evidence. The zero value selects guided and has no measurement.
+// The outcome of checking and comparing the evidence. The zero value selects strong and has no measurement.
 type Comparison struct {
 	measurement *Measurement
-	mode        Mode
+	strength    Strength
 }
 
-// The recommended mode. Guided is the fallback when there is no valid measurement or comparable improvement.
-func (self Comparison) Mode() Mode {
-	if self.mode == ModeLean {
-		return ModeLean
+// The recommended strength. Strong is the fallback when there is no valid measurement or comparable improvement.
+func (self Comparison) Strength() Strength {
+	if self.strength == StrengthWeak {
+		return StrengthWeak
 	}
-	return ModeGuided
+	return StrengthStrong
 }
 
 // A copy of the measurement, present only after validating full task and round coverage.
@@ -149,11 +149,11 @@ func (self Comparison) Measurement() (Measurement, bool) {
 
 // The fixed §18.1 and §31.4 comparison contracts. Scoring never takes these settings from the run evidence.
 type scoreSettings struct {
-	// Number of independently seeded rounds per mode before the first decision.
+	// Number of independently seeded rounds per strength before the first decision.
 	RoundCount int
-	// Maximum allowed lean score loss under the historical rule, in whole percentage points.
+	// Maximum allowed weak score loss under the historical rule, in whole percentage points.
 	MaxScoreLossPercentagePoints int
-	// Maximum number of rounds per mode, including extra pairs when the interval spans the margin.
+	// Maximum number of rounds per strength, including extra pairs when the interval spans the margin.
 	MaxPairedRoundCount int
 	// The paired interval's lower endpoint must exceed this difference in whole percentage points.
 	MinPairedScorePercentagePoints int
@@ -234,8 +234,8 @@ func hasPin(pin string) bool {
 
 // The two cases have the same denominator because every round covers the same named tasks. Cross multiplication
 // compares the score gap in percentage points without rounding.
-func (self scoreSettings) withinScoreTolerance(guidedPassedRunCount int, leanPassedRunCount int, runCount int) bool {
-	return 100*(guidedPassedRunCount-leanPassedRunCount) <= self.MaxScoreLossPercentagePoints*runCount
+func (self scoreSettings) withinScoreTolerance(strongPassedRunCount int, weakPassedRunCount int, runCount int) bool {
+	return 100*(strongPassedRunCount-weakPassedRunCount) <= self.MaxScoreLossPercentagePoints*runCount
 }
 
 // The applied limit and required profile for a task in this comparison.
@@ -245,7 +245,7 @@ type expectedTask struct {
 }
 
 // Checks the pinned rounds using the historical one-point rule. Invalid or incomplete evidence returns an error
-// and a guided comparison with no measurement. Use ComparePaired for the §31.4 rule and report.
+// and a strong comparison with no measurement. Use ComparePaired for the §31.4 rule and report.
 func Compare(expected Provenance, rounds []Round) (Comparison, error) {
 	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) {
 		return Comparison{}, fmt.Errorf("harness bench: expected Harness, model and fixture pins are required")
@@ -267,67 +267,67 @@ func Compare(expected Provenance, rounds []Round) (Comparison, error) {
 		expectedTasks[task.id] = expectedTask{limit: limit, requiredProfile: task.requiredProfile}
 	}
 
-	guided, lean, err := scoreModeRounds(expected, expectedTasks, rounds)
+	strong, weak, err := scoreStrengthRounds(expected, expectedTasks, rounds)
 	if err != nil {
 		return Comparison{}, fmt.Errorf("harness bench: %w", err)
 	}
-	measurement := Measurement{Provenance: expected, Guided: guided, Lean: lean}
-	measurement.ComparableCost = expected.Billing == BillingMetered && measurement.Guided.ChargeMeasured && measurement.Lean.ChargeMeasured
-	comparison := Comparison{measurement: &measurement, mode: ModeGuided}
-	if measurement.ComparableCost && measurement.Lean.TotalChargeNanoUsd < measurement.Guided.TotalChargeNanoUsd &&
-		settings.withinScoreTolerance(measurement.Guided.PassedRunCount, measurement.Lean.PassedRunCount, measurement.Guided.RunCount) {
-		comparison.mode = ModeLean
+	measurement := Measurement{Provenance: expected, Strong: strong, Weak: weak}
+	measurement.ComparableCost = expected.Billing == BillingMetered && measurement.Strong.ChargeMeasured && measurement.Weak.ChargeMeasured
+	comparison := Comparison{measurement: &measurement, strength: StrengthStrong}
+	if measurement.ComparableCost && measurement.Weak.TotalChargeNanoUsd < measurement.Strong.TotalChargeNanoUsd &&
+		settings.withinScoreTolerance(measurement.Strong.PassedRunCount, measurement.Weak.PassedRunCount, measurement.Strong.RunCount) {
+		comparison.strength = StrengthWeak
 	}
 	return comparison, nil
 }
 
-// Scores the guided and lean rounds under the expected pins: the settings' round count in each mode, numbered from 1,
+// Scores the strong and weak rounds under the expected pins: the settings' round count in each strength, numbered from 1,
 // each round covering every expected task once with a run id no other run shares. A charge total stays only where
-// every charge of the mode is known. Rejected evidence returns no scores.
-func scoreModeRounds(expected Provenance, expectedTasks map[string]expectedTask, rounds []Round) (Score, Score, error) {
+// every charge of the strength is known. Rejected evidence returns no scores.
+func scoreStrengthRounds(expected Provenance, expectedTasks map[string]expectedTask, rounds []Round) (Score, Score, error) {
 	settings := defaultScoreSettings()
-	guided, lean := Score{ChargeMeasured: true}, Score{ChargeMeasured: true}
-	modeScores := map[Mode]*Score{ModeGuided: &guided, ModeLean: &lean}
-	expectedRoundCount := len(modeScores) * settings.RoundCount
+	strong, weak := Score{ChargeMeasured: true}, Score{ChargeMeasured: true}
+	strengthScores := map[Strength]*Score{StrengthStrong: &strong, StrengthWeak: &weak}
+	expectedRoundCount := len(strengthScores) * settings.RoundCount
 	if len(rounds) != expectedRoundCount {
-		return Score{}, Score{}, fmt.Errorf("got %d mode rounds, need %d", len(rounds), expectedRoundCount)
+		return Score{}, Score{}, fmt.Errorf("got %d strength rounds, need %d", len(rounds), expectedRoundCount)
 	}
 	type roundKey struct {
-		mode   Mode
-		number int
+		strength Strength
+		number   int
 	}
 	seenRounds := make(map[roundKey]bool, len(rounds))
 	seenRunIds := make(map[RunId]bool, len(rounds)*len(expectedTasks))
 	taskProfiles := make(map[string]taskProfile, len(expectedTasks))
 	for _, round := range rounds {
-		score := modeScores[round.Mode]
+		score := strengthScores[round.Strength]
 		if score == nil || round.Number < 1 || settings.RoundCount < round.Number {
-			return Score{}, Score{}, fmt.Errorf("unexpected round %q %d", round.Mode, round.Number)
+			return Score{}, Score{}, fmt.Errorf("unexpected round %q %d", round.Strength, round.Number)
 		}
-		key := roundKey{mode: round.Mode, number: round.Number}
+		key := roundKey{strength: round.Strength, number: round.Number}
 		if seenRounds[key] {
-			return Score{}, Score{}, fmt.Errorf("duplicate round %q %d", round.Mode, round.Number)
+			return Score{}, Score{}, fmt.Errorf("duplicate round %q %d", round.Strength, round.Number)
 		}
 		seenRounds[key] = true
 		if round.Provenance != expected {
-			return Score{}, Score{}, fmt.Errorf("%s round %d provenance differs from expected pins", round.Mode, round.Number)
+			return Score{}, Score{}, fmt.Errorf("%s round %d provenance differs from expected pins", round.Strength, round.Number)
 		}
 		if len(round.Tasks) != len(expectedTasks) {
-			return Score{}, Score{}, fmt.Errorf("%s round %d covers %d tasks, need %d", round.Mode, round.Number, len(round.Tasks), len(expectedTasks))
+			return Score{}, Score{}, fmt.Errorf("%s round %d covers %d tasks, need %d", round.Strength, round.Number, len(round.Tasks), len(expectedTasks))
 		}
 		if err := scoreRound(score, round.Tasks, expectedTasks, seenRunIds, taskProfiles); err != nil {
-			return Score{}, Score{}, fmt.Errorf("%s round %d: %w", round.Mode, round.Number, err)
+			return Score{}, Score{}, fmt.Errorf("%s round %d: %w", round.Strength, round.Number, err)
 		}
 	}
-	for _, score := range modeScores {
+	for _, score := range strengthScores {
 		if !score.ChargeMeasured {
 			score.TotalChargeNanoUsd = 0
 		}
 	}
-	return guided, lean, nil
+	return strong, weak, nil
 }
 
-// Checks the task set, profile and checker evidence before adding each run to its mode's totals.
+// Checks the task set, profile and checker evidence before adding each run to its strength's totals.
 func scoreRound(score *Score, tasks []TaskRun, expectedTasks map[string]expectedTask, seenRunIds map[RunId]bool, taskProfiles map[string]taskProfile) error {
 	seenTaskIds := make(map[string]bool, len(tasks))
 	for _, task := range tasks {
@@ -376,7 +376,7 @@ func scoreRound(score *Score, tasks []TaskRun, expectedTasks map[string]expected
 		if task.ChargeNanoUsd == nil {
 			score.ChargeMeasured = false
 		} else if !score.addCharge(*task.ChargeNanoUsd) {
-			return fmt.Errorf("task %s causes the mode's charge total to overflow", task.TaskId)
+			return fmt.Errorf("task %s causes the strength's charge total to overflow", task.TaskId)
 		}
 	}
 	return nil

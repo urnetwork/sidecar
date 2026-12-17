@@ -9,14 +9,14 @@ import (
 
 // Repins a name once, after the Harness has read the catalog used to decide whether compaction is due.
 type harnessCompactionCatalogRouter struct {
-	*harnessModeTestRouter
+	*harnessStrengthTestRouter
 	lookups int
 	repin   func()
 }
 
 func (self *harnessCompactionCatalogRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 	self.lookups += 1
-	catalog, err := self.harnessModeTestRouter.Catalog(ctx)
+	catalog, err := self.harnessStrengthTestRouter.Catalog(ctx)
 	if err == nil && self.repin != nil {
 		self.repin()
 		self.repin = nil
@@ -38,19 +38,19 @@ func TestHarnessCompactionUsesTheDueSelection(t *testing.T) {
 	settings.CompactionReserveFraction = 1
 	settings.CompactionKeepTokenCount = 0
 	settings.CompactionKeepFraction = 0
-	world := newHarnessModeTestWorldWith(t, settings, nil)
-	router := &harnessCompactionCatalogRouter{harnessModeTestRouter: world.router}
+	world := newHarnessStrengthTestWorldWith(t, settings, nil)
+	router := &harnessCompactionCatalogRouter{harnessStrengthTestRouter: world.router}
 	world.harness.router = router
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	message := NewHarnessPiUserMessage("A message to summarize.", nil, agent.harness.clock.Now().UnixMilli())
 	if _, err := agent.journalMessage(t.Context(), message, false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if agent.contextTokens() <= 0 || agent.contextMode() != HarnessModeLean {
-		t.Fatal("expected a nonempty lean context")
+	if agent.contextTokens() <= 0 || agent.contextStrength() != HarnessStrengthWeak {
+		t.Fatal("expected a nonempty weak context")
 	}
 	before := router.lookups
-	replacement := testInferHarnessModeReplacement(t)
+	replacement := testInferHarnessStrengthReplacement(t)
 	router.repin = func() {
 		world.check.policy.setPolicy(replacement, nil)
 	}
@@ -60,8 +60,8 @@ func TestHarnessCompactionUsesTheDueSelection(t *testing.T) {
 	if refused.Reason != inferRefusedRuleSelectionChanged || router.lookups != before+1 || router.admissions != 1 {
 		t.Fatalf("compaction used %d catalog lookups and %d admissions, got %+v", router.lookups-before, router.admissions, refused)
 	}
-	if world.check.dispatched() != 0 || agent.contextMode() != HarnessModeLean ||
+	if world.check.dispatched() != 0 || agent.contextStrength() != HarnessStrengthWeak ||
 		len(world.journal.entries(agent.run.Id(), HarnessPiEntryCompaction)) != 0 {
-		t.Fatal("a stale compaction dispatched, changed mode or committed a summary")
+		t.Fatal("a stale compaction dispatched, changed strength or committed a summary")
 	}
 }

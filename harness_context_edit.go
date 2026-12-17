@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
-// context_edit(op, ids?, summary?) on a lean agent's loop (HARNESS-MODES's runtime contracts, DESIGN-COMPUTE §7.4's
-// Modes, §7.5, §24.4, Q-HARN-30). The tool is lean-only and W: a guided set never declares it (HarnessToolSpec.LeanOnly),
-// and a call from an agent that is not lean is refused.
+// context_edit(op, ids?, summary?) on a weak agent's loop (HARNESS-MODES's runtime contracts, DESIGN-COMPUTE §7.4's
+// Modes, §7.5, §24.4, Q-HARN-30). The tool is weak-only and W: a strong set never declares it (HarnessToolSpec.WeakOnly),
+// and a call from an agent that is not weak is refused.
 //
 //	drop       replaces earlier tool results in the model's view with a one-line stub naming the tool and the size
 //	shorten    keeps a result's first and last lines
@@ -48,8 +48,8 @@ const harnessContextEditDescription = "Trim your own context. op drop replaces e
 	"cannot be edited, and one id that cannot be edited refuses the whole call."
 
 var (
-	// A context_edit call that is not a lean agent's own.
-	errHarnessContextEditCaller = errors.New("context_edit runs only in a lean agent's own call")
+	// A context_edit call that is not a weak agent's own.
+	errHarnessContextEditCaller = errors.New("context_edit runs only in a weak agent's own call")
 	// A context_edit call whose arguments are not an op with ids or a summary within the Harness's limits.
 	errHarnessContextEditArgs = errors.New("context_edit takes op, then ids or a summary, within the Harness's limits")
 	// A run whose journal cannot branch its context.
@@ -83,13 +83,13 @@ type harnessContextEditState struct {
 	authority map[string]harnessContextEditAuthority
 }
 
-// Registers context_edit for both profiles, declared only by lean agents.
+// Registers context_edit for both profiles, declared only by weak agents.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     harnessToolContextEdit,
 		Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
 		BuiltIn:  true,
-		LeanOnly: true,
+		WeakOnly: true,
 		New:      newHarnessContextEditTool,
 	})
 }
@@ -135,7 +135,7 @@ func (self *harnessContextEditTool) Execute(ctx context.Context, callId string, 
 		return nil, errHarnessContextEditCaller
 	}
 	agent, ok := self.harness.agentOf(call.AgentId())
-	if !ok || agent.isClosed() || agent.run != call.Run() || agent.profile != call.Profile() || !agent.leanMode() {
+	if !ok || agent.isClosed() || agent.run != call.Run() || agent.profile != call.Profile() || !agent.weakHarness() {
 		return nil, errHarnessContextEditCaller
 	}
 	parsed, err := harnessContextEditArgsOf(self.harness.settings, args)
@@ -361,7 +361,7 @@ func (self *harnessAgent) applyContextEdit(ctx context.Context) error {
 		return nil
 	}
 	journal, ok := self.harness.journal.(harnessContextEditJournal)
-	if !ok || !self.leanMode() {
+	if !ok || !self.weakHarness() {
 		self.harness.log.Warningf("[harness]a context edit was not taken: %v", errHarnessContextEditCaller)
 		return nil
 	}
@@ -501,7 +501,7 @@ func (self *harnessAgent) contextEditNodes(branch *harnessContextEditBranch) []*
 			like = first
 		}
 		if like != nil {
-			next.needsCacheSaltPatch, next.needsModePatch, next.needsToolsLoadPatch = like.needsCacheSaltPatch, like.needsModePatch,
+			next.needsCacheSaltPatch, next.needsStrengthPatch, next.needsToolsLoadPatch = like.needsCacheSaltPatch, like.needsStrengthPatch,
 				like.needsToolsLoadPatch
 		}
 		nodes = append(nodes, next)

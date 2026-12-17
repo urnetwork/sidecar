@@ -313,7 +313,7 @@ func (self *harnessSessionJournal) questionStopAt(ctx context.Context, runId Id,
 
 // The device's sealed store keeps questions between the call and its ordinary
 // session tool result. A prompt document holds at most the calls the larger
-// mode cap admits, in at most QuestionRecordByteCount bytes for each.
+// strength cap admits, in at most QuestionRecordByteCount bytes for each.
 // A per-run operation lock covers read, decide and commit.
 type harnessQuestionJournal struct {
 	open      *harnessStoreOpenRuns
@@ -348,10 +348,10 @@ func newHarnessQuestionJournal(openRuns HarnessOpenRuns, settings *HarnessSettin
 	return &harnessQuestionJournal{open: open, settings: settings, memory: map[Id]map[string][]byte{}}
 }
 
-// The most calls one prompt document holds: the larger of the two modes' caps, so a prompt
-// asked in either mode reads back.
+// The most calls one prompt document holds: the larger of the two strengths' caps, so a prompt
+// asked at either strength reads back.
 func (self *harnessQuestionJournal) recordCount() int {
-	return max(self.settings.QuestionGuidedCallCount, self.settings.QuestionLeanCallCount)
+	return max(self.settings.QuestionStrongCallCount, self.settings.QuestionWeakCallCount)
 }
 
 // The most bytes one prompt document takes, written or read.
@@ -1472,12 +1472,12 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 
 // Adds the question's prompt and turn identity to the batch context.
 func harnessQuestionBatchTurn(ctx context.Context, message *HarnessPiMessage, prompt harnessQuestionPromptPosition,
-	mode HarnessMode, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
+	strength HarnessStrength, questionCap int64, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
 	id := message.object.str(harnessQuestionTurnIdMember)
 	if id == "" || prompt.Entry.Key == "" || message.object.str(harnessQuestionPromptIdMember) != prompt.Entry.Key {
 		return ctx, false
 	}
-	turn := harnessQuestionTurn{id: id, prompt: prompt, mode: mode, turnCount: turnCount, recovered: recovered}
+	turn := harnessQuestionTurn{id: id, prompt: prompt, strength: strength, questionCap: questionCap, turnCount: turnCount, recovered: recovered}
 	return context.WithValue(ctx, harnessQuestionTurnKey{}, turn), recovered != nil
 }
 

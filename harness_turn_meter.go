@@ -450,13 +450,13 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	}
 	policy := self.amplifier.policy
 	settled.WorkingShare = policy.MeterShare
-	settled.TimingHint = policy.TimingHint && self.leanMode()
+	settled.TimingHint = policy.TimingHint && self.weakHarness()
 	if self.amplifier.stalled > 0 {
 		settled.Stalled = self.amplifier.stalled
 		settled.StallLimit = self.noProgressLimit()
 	}
-	if policy.CostFactor > 0 && policy.TypicalCostNanoUsd <= ^uint64(0)/policy.CostFactor && !self.leanMode() {
-		settled.CostLimitNanoUsd = policy.TypicalCostNanoUsd * policy.CostFactor
+	if !self.weakHarness() {
+		settled.CostLimitNanoUsd = self.controls.CostStopNanoUsd
 	}
 	settled.MentorConsults = mentor.consults
 	settled.MentorNanoUsd = mentor.chargeNanoUsd

@@ -95,7 +95,7 @@ func TestHarnessToolSchemaPreservesAllowedArguments(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.Name(): spec}, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
 	message := &HarnessPiMessage{toolAdmission: newHarnessToolAdmission(
-		&InferRequest{Tools: []*InferTool{{Name: tool.Name(), Schema: []byte(schema)}}}, HarnessModeGuided)}
+		&InferRequest{Tools: []*InferTool{{Name: tool.Name(), Schema: []byte(schema)}}}, HarnessStrengthStrong)}
 	for _, args := range [][]byte{
 		nil,
 		[]byte(`{ "enabled" : true, "count" : 9007199254740993, "extra" : ["kept", 1e400] }`),
@@ -218,7 +218,7 @@ func TestHarnessToolSchemaRefusesUnsupportedDeclarations(t *testing.T) {
 		`{"type":"object","Properties":{}}`,
 	} {
 		admission := newHarnessToolAdmission(
-			&InferRequest{Tools: []*InferTool{{Name: "fixture", Schema: []byte(raw)}}}, HarnessModeGuided)
+			&InferRequest{Tools: []*InferTool{{Name: "fixture", Schema: []byte(raw)}}}, HarnessStrengthStrong)
 		if schema, seen := admission.schemas["fixture"]; !seen || schema != nil {
 			t.Errorf("schema %q admitted: %t, %v", raw, seen, schema)
 		}
@@ -276,20 +276,20 @@ func TestHarnessToolSchemaToolHintsUseOfferedNames(t *testing.T) {
 	request := &InferRequest{Tools: []*InferTool{
 		{Name: "read_fixture", Schema: []byte(`{}`)}, {Name: "tools_load", Schema: []byte(`{}`)},
 	}}
-	lean := newHarnessToolAdmission(request, HarnessModeLean)
-	guided := newHarnessToolAdmission(request, HarnessModeGuided)
-	if text := agent.modelToolChoices(t.Context(), lean, "unloaded_fixture"); text != `Use tools_load to load "unloaded_fixture" before calling it.` {
-		t.Fatalf("lean load hint: %q", text)
+	weak := newHarnessToolAdmission(request, HarnessStrengthWeak)
+	strong := newHarnessToolAdmission(request, HarnessStrengthStrong)
+	if text := agent.modelToolChoices(t.Context(), weak, "unloaded_fixture"); text != `Use tools_load to load "unloaded_fixture" before calling it.` {
+		t.Fatalf("weak load hint: %q", text)
 	}
-	for _, mode := range []*harnessToolAdmission{guided, lean} {
+	for _, mode := range []*harnessToolAdmission{strong, weak} {
 		text := agent.modelToolChoices(t.Context(), mode, "synthetic-actor-name")
 		if !strings.Contains(text, `"read_fixture"`) || strings.Contains(text, "synthetic-actor-name") ||
 			strings.Contains(text, "unloaded_fixture") {
 			t.Fatalf("available tools: %q", text)
 		}
 	}
-	if text := agent.modelToolChoices(t.Context(), guided, "unloaded_fixture"); strings.Contains(text, "unloaded_fixture") {
-		t.Fatalf("guided named a tool it did not offer: %q", text)
+	if text := agent.modelToolChoices(t.Context(), strong, "unloaded_fixture"); strings.Contains(text, "unloaded_fixture") {
+		t.Fatalf("strong named a tool it did not offer: %q", text)
 	}
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"unknown", "synthetic-actor-name", `{}`}), harnessTextCall("done"))

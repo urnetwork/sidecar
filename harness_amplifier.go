@@ -103,8 +103,8 @@ func harnessCallDigest(call *HarnessPiToolCall) [sha256.Size]byte {
 func (self *harnessAgent) detectLoop(calls []*HarnessPiToolCall) []harnessRepeatedCall {
 	settings := self.harness.settings
 	repeats := settings.LoopRepeatCount
-	if self.leanMode() {
-		repeats = settings.LeanLoopRepeatCount
+	if !self.controls.Guards.enabled(!self.weakHarness()) {
+		repeats = settings.WeakLoopRepeatCount
 	}
 	if repeats < 2 || settings.LoopCycleCount < 1 {
 		return nil
@@ -168,7 +168,7 @@ func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessa
 			names[index] = call.name
 		}
 		stage := "note"
-		if self.leanMode() || guard.detections >= 3 {
+		if !self.controls.Guards.enabled(!self.weakHarness()) || guard.detections >= 3 {
 			stage = "stop"
 		} else if guard.detections == 2 {
 			stage = "reset"
@@ -198,8 +198,8 @@ func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessa
 		}
 	}
 	limit := self.noProgressLimit()
-	if factor, cost := guard.policy.CostFactor, guard.policy.TypicalCostNanoUsd; !self.leanMode() && factor > 0 && cost > 0 {
-		if spent := self.runCharge(); spent > 0 && (spent-1)/factor >= cost {
+	if cost := self.controls.CostStopNanoUsd; !self.weakHarness() && cost > 0 {
+		if spent := self.runCharge(); spent > cost {
 			return self.guardStop(ctx, HarnessStopNoProgress, "The run passed its typical cost limit.")
 		}
 	}
@@ -216,11 +216,11 @@ func harnessEvidence(settings *HarnessSettings, text string) string {
 
 // The meter and the stop share the same limit, measured where available.
 func (self *harnessAgent) noProgressLimit() int {
-	if limit := self.amplifier.policy.NoProgressTurns; limit > 0 {
-		return limit
+	if limit := self.controls.NoProgressTurns; limit > 0 {
+		return int(min(limit, int64(^uint(0)>>1)))
 	}
-	if self.leanMode() {
-		return self.harness.settings.LeanNoProgressTurnCount
+	if self.weakHarness() {
+		return self.harness.settings.WeakNoProgressTurnCount
 	}
 	return self.harness.settings.NoProgressTurnCount
 }

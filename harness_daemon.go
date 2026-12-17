@@ -103,12 +103,13 @@ type HarnessAgentParams struct {
 
 // harness.agent's reply.
 type HarnessAgentReply struct {
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	Run     string `json:"run"`
-	Model   string `json:"model"`
-	Created bool   `json:"created"`
-	Running bool   `json:"running"`
+	Agent    string          `json:"agent"`
+	Name     string          `json:"name"`
+	Run      string          `json:"run"`
+	Model    string          `json:"model"`
+	Strength HarnessStrength `json:"harness,omitempty"`
+	Created  bool            `json:"created"`
+	Running  bool            `json:"running"`
 	// The agent's budget for its run, in nano-USD; 0 for none.
 	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
 }
@@ -322,6 +323,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		Name:             agent.Name(),
 		Run:              agent.Run().Id().String(),
 		Model:            model,
+		Strength:         HarnessAgentStrength(agent),
 		Created:          created,
 		Running:          agent.Running(),
 		RunBudgetNanoUsd: harnessAgentRunBudget(agent),

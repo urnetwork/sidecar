@@ -567,7 +567,7 @@ func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferReque
 
 // Relays a call with the same Work boundaries. A router that binds selections admits it only under expected, the
 // selection its context was built from, and carries its dispatch observation on the native path; another router
-// takes it as Infer does, its agents running guided (harness_mode_dispatch.go).
+// takes it as Infer does, its agents running strong (harness_strength_dispatch.go).
 func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, activity string, receive func(*InferEvent), observed *inferDispatchedCall) error {
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {

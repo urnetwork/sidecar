@@ -269,9 +269,18 @@ type ComputePolicyModel struct {
 	Model string `json:"model"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
-	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
-	// Bench measurements bound to the same model pin.
+	// The Harness bench's strength for the pinned model (§42.6).
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 }
 
@@ -360,16 +369,25 @@ type ComputePolicyDirectTarget struct {
 	Path string `json:"path"`
 }
 
-// One model a direct provider may serve. Its provider id, retention rule, route and Harness mode come from here.
+// One model a direct provider may serve. Its provider id, retention rule, route and Harness strength come from here.
 // The unsigned catalog adds prices and capacity (§5.4).
 type ComputePolicyDirectModel struct {
 	// The model part of its canonical names.
 	Model string `json:"model"`
 	// The id the provider knows it by.
 	ProviderModelId string `json:"provider_model_id"`
-	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
-	// Bench measurements bound to the same model pin.
+	// The Harness bench's strength for the pinned model (§42.6).
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
@@ -654,6 +672,9 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
 	}
+	if target == reflect.TypeFor[HarnessSwitch]() {
+		target = reflect.TypeFor[bool]()
+	}
 	token, err := self.decoder.Token()
 	if err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
@@ -746,6 +767,9 @@ func (self *computePolicyJsonWalk) object(target reflect.Type, path string, dept
 		if err := self.value(fieldType, path+"."+name, depth+1); err != nil {
 			return err
 		}
+	}
+	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["harness_settings"] || seen["frontier"]) {
+		return computePolicyFormatError("%s mixes legacy and current harness fields", computePolicyPathName(path))
 	}
 	if _, err := self.decoder.Token(); err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
@@ -992,6 +1016,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+				return computePolicyFormatError("the model has an invalid harness strength or measurement")
+			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
@@ -1153,6 +1180,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+				return computePolicyFormatError("the model has an invalid harness strength or measurement")
+			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("direct.providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Slug)
