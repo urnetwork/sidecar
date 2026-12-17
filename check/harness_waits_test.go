@@ -19,6 +19,8 @@ import (
 // Exceptions bind one operation to a specific file and function. A second receive
 // added to the function still needs its own reason.
 var harnessWaitExceptions = map[string]string{
+	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
+	"harness_agent.go:Close:self.parkedWorkers.Wait()":                         "Join approved actions before deleting the workspace.",
 	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",
 	"harness.go:run:<-self.queue":                                              "The event dispatcher sleeps between publications.",
 	"harness.go:run:<-self.done":                                               "Unsubscribe ends the dispatcher.",

@@ -125,6 +125,9 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
+	parkedDialog *harnessParkedError
+	dialogAnswer *harnessDialogAnswer
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -240,6 +243,11 @@ func (self *HarnessCall) Ask(ctx context.Context, request *HarnessUiRequest) (*H
 		}
 		return nil, ErrHarnessUiUnattached
 	}
+	if request != nil && self.agent != nil && self.outcome == nil && self.Attached() {
+		if response, err := self.parkDialog(request); response != nil || err != nil {
+			return response, err
+		}
+	}
 	return self.ask(ctx, request)
 }
 
@@ -331,6 +339,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, call.toolName)
 		}
 		request, err := outward.Outward(ctx, call, args)
+		if call.parkedDialog != nil {
+			return nil, call.parkedDialog
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -347,6 +358,10 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		update = func(*HarnessToolUpdate) {}
 	}
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
+	if err != nil && call.parkedDialog != nil {
+		// Some tools replace the broker's error with their own refusal.
+		return nil, call.parkedDialog
+	}
 	if err != nil {
 		return nil, err
 	}

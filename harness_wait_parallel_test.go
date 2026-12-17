@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A complete read may end in a held stream. A write and all following calls must wait.
@@ -256,5 +258,177 @@ func TestHarnessParallelParkedApproval(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 	if presentations, reserves := approval.gate.counts(); presentations != 2 || reserves != 1 || approval.effect.count() != 1 || len(world.router.made()) != 3 {
 		t.Fatalf("%d presentations %d reserves %d effects", presentations, reserves, approval.effect.count())
+	}
+}
+
+// Like the gate, keep a separate approval for each distinct canonical payload.
+type harnessTestPayloadGate struct {
+	stateLock sync.Mutex
+	gate      *harnessTestGate
+	ids       map[[sha256.Size]byte]Id
+}
+
+// Count uses only against the action the person actually saw.
+func (self *harnessTestPayloadGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := action.PayloadSha256()
+	id, ok := self.ids[key]
+	if !ok {
+		id = NewId()
+		self.ids[key] = id
+	}
+	self.gate.approvalId = id
+	return self.gate.Authorize(ctx, action, decision)
+}
+
+// An intervening edit requires another decision, and only the new effect runs.
+func TestHarnessParallelParkedChangedFile(t *testing.T) {
+	network := newHarnessTestNetwork()
+	approvals := newHarnessTestApprovals()
+	gate := &harnessTestPayloadGate{gate: &harnessTestGate{approvals: approvals}, ids: map[[sha256.Size]byte]Id{}}
+	world := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network, Gate: gate, Approvals: approvals})
+	gate.gate.runs = world.runs
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	path := network.ingest.AgentConfigPaths[0]
+	args := fmt.Sprintf(`{"repo":%q,"path":%q,"content":"be helpful","base_version":0}`, repoId.String(), path)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"write", HarnessToolEvsWrite, args}), harnessTextCall("waiting"), harnessTextCall("changed"), harnessTextCall("complete"))
+	harnessPromptIdle(t, agent, "write the config")
+	parked := log.until(t, HarnessEventCallParked)
+	before := parked[len(parked)-1].ParkedCall()
+	log.until(t, HarnessEventAgentSettled)
+	repo.put(path, "another edit", NewId(), nil)
+	approvals.decide(before.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	changed := log.until(t, HarnessEventCallResumed)
+	after := changed[len(changed)-1].ParkedCall()
+	if after == nil || after.Outcome != HarnessParkedChanged || after.ApprovalId == before.ApprovalId ||
+		after.ChangedFrom == nil || *after.ChangedFrom != before.ApprovalId || len(network.effects) != 2 ||
+		network.effects[0].runs != 0 || network.effects[1].runs != 0 || network.effects[1].effect.BaseVersion != 3 {
+		t.Fatalf("changed action %+v, effects %+v", after, network.effects)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	approvals.decide(after.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	resumed := log.until(t, HarnessEventCallResumed)
+	if got := resumed[len(resumed)-1].ParkedCall(); got == nil || got.Outcome != HarnessParkedRan || len(network.effects) != 3 ||
+		network.effects[2].effect.BaseVersion != 3 || network.effects[2].runs != 1 {
+		t.Fatalf("approved action %+v, effects %+v", got, network.effects)
+	}
+	log.until(t, HarnessEventAgentSettled)
+}
+
+// A dialog decision from an earlier check cannot confirm a different target.
+func TestHarnessParallelParkedDialogChanged(t *testing.T) {
+	var stateLock sync.Mutex
+	target, applied := "first target", ""
+	tool := harnessLoopTool("agent_stop", "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+		call, _ := HarnessCallFromContext(ctx)
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		response, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Stop?", Message: target})
+		if err != nil || response == nil || response.Confirmed == nil || !*response.Confirmed {
+			return nil, errors.New("stop was refused")
+		}
+		applied = target
+		return &HarnessToolResult{Text: "stopped", Trust: HarnessToolTrusted}, nil
+	})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"agent_stop": tool}, nil)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	broker := world.harness.UiBroker()
+	t.Cleanup(broker.AttachPerson(agent.Run().Id()))
+	world.router.script(harnessToolsCall([3]string{"stop", "agent_stop", `{"agent":"alias"}`}), harnessTextCall("waiting"), harnessTextCall("finished"))
+	harnessPromptIdle(t, agent, "stop the agent")
+	events := log.until(t, HarnessEventAgentSettled)
+	if !slices.ContainsFunc(events, func(event *HarnessEvent) bool {
+		parked := event.ParkedCall()
+		return parked != nil && parked.Row == "K-30"
+	}) {
+		t.Fatal("the confirmation held the turn")
+	}
+	if !slices.ContainsFunc(events, func(event *HarnessEvent) bool { return event.Type == HarnessEventUiRequest }) {
+		log.until(t, HarnessEventUiRequest)
+	}
+	respond := func(want string) {
+		t.Helper()
+		pending := broker.Pending(agent.Run().Id())
+		if len(pending) != 1 || pending[0].Message != want {
+			t.Fatalf("dialog for %q: %+v", want, pending)
+		}
+		yes := true
+		if err := broker.Respond(&HarnessUiResponse{Id: pending[0].Id, Confirmed: &yes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stateLock.Lock()
+	target = "second target"
+	stateLock.Unlock()
+	respond("first target")
+	log.until(t, HarnessEventUiRequest)
+	stateLock.Lock()
+	got := applied
+	stateLock.Unlock()
+	if got != "" {
+		t.Fatalf("the stale confirmation applied to %q", got)
+	}
+	respond("second target")
+	log.until(t, HarnessEventCallResumed)
+	log.until(t, HarnessEventAgentSettled)
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	if applied != "second target" {
+		t.Fatalf("applied %q", applied)
+	}
+}
+
+// A row is required even if the operation is already ready. The meter counts
+// canceled waits, never forms a wait for a closed channel, and owns both events.
+func TestHarnessWaitValidationAndCancellation(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, On: "an earlier write", Holds: HarnessWaitHoldsCall,
+		AgentId: agent.Id(), RunId: agent.Run().Id(), CallId: "write"}
+	ready := make(chan struct{})
+	close(ready)
+	if err := world.harness.Wait(t.Context(), wait, ready, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*HarnessWait){
+		func(w *HarnessWait) { w.Row = "unregistered" },
+		func(w *HarnessWait) { w.Cause = HarnessWaitProvider },
+		func(w *HarnessWait) { w.Holds = "" },
+		func(w *HarnessWait) { w.AgentId = Id{} },
+		func(w *HarnessWait) { w.On = "" },
+	} {
+		bad := *wait
+		mutate(&bad)
+		if err := world.harness.Wait(t.Context(), &bad, ready, nil); !errors.Is(err, ErrHarnessWaitInvalid) {
+			t.Fatalf("invalid wait %+v: %v", bad, err)
+		}
+	}
+	if err := world.harness.Emit(agent.Id(), NewHarnessWaitEvent(&HarnessWaitRecord{Row: "K-19", Phase: HarnessWaitPhaseStart})); !errors.Is(err, ErrHarnessEventInvalid) {
+		t.Fatalf("forged event %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- world.harness.Wait(ctx, wait, nil, nil) }()
+	log.until(t, HarnessEventWait)
+	open := world.harness.RunWaits(wait.RunId).Open
+	if len(open) != 1 || open[0].CallId != wait.CallId {
+		t.Fatalf("open %+v", open)
+	}
+	world.clock.Advance(3 * time.Second)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventWait)
+	end := events[len(events)-1].Wait()
+	if end == nil || end.Id != open[0].Id || end.Ended != HarnessWaitCanceled || end.DurationMs != 3000 ||
+		world.harness.RunWaits(wait.RunId).Total() != 3*time.Second {
+		t.Fatalf("wait %+v", end)
 	}
 }

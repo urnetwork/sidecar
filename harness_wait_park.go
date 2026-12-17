@@ -26,8 +26,7 @@
 //
 // Not yet: a parked call survives no restart of the daemon (its request stays in the approvals, and the person's
 // decision then reaches no one); the run's deadline does not yet withdraw a parked call of later work (§35.9); a
-// confirmation, a disclosure, a personal-data match and a connection request do not park yet (K-1, K-30, K-65, K-74),
-// since they ask through ui_request.
+// call with a native disclosure, confirmation or connection waits on the broker, separately from an O approval.
 //
 // Safe for concurrent use.
 
@@ -38,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -68,6 +68,7 @@ const harnessParkedNotice = "This hasn't happened yet. Go on with work that does
 
 // The before-hook's answer where the loop parks the call: the action waits for this person's approval.
 type harnessParkedError struct {
+	Dialog     *HarnessUiRequest
 	ApprovalId Id
 	Kind       SidecarActionKind
 	// the request's not_after, zero where it names none
@@ -76,6 +77,9 @@ type harnessParkedError struct {
 
 // Names the approval it waits on.
 func (self *harnessParkedError) Error() string {
+	if self.Dialog != nil {
+		return "the call is parked on a " + string(self.Dialog.Method)
+	}
 	return fmt.Sprintf("the call is parked on approval %s", self.ApprovalId)
 }
 
@@ -142,6 +146,8 @@ func (self *HarnessRun) ParkUnder(row string, deadline time.Time) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
+	dialog   *HarnessUiRequest
+	answer   *harnessDialogAnswer
 	view     HarnessParkedCall
 	agent    *harnessAgent
 	spec     *HarnessToolSpec
@@ -151,6 +157,7 @@ type harnessParkedCall struct {
 
 // Every agent's parked calls.
 type harnessParkedCalls struct {
+	screen    harnessKeyQueue
 	harness   *Harness
 	stateLock sync.Mutex
 	// by agent, then by parked id
@@ -164,7 +171,12 @@ func newHarnessParkedCalls(harness *Harness) *harnessParkedCalls {
 
 // Whether agent's next call may park: parking on, approvals to watch, and fewer than ParkedCallCount parked.
 func (self *harnessParkedCalls) mayPark(agent *harnessAgent) bool {
-	if !self.harness.settings.ParkCalls || self.harness.approvals == nil {
+	return self.harness.approvals != nil && self.hasRoom(agent)
+}
+
+// Dialogs use the native broker even in a build without approvals.
+func (self *harnessParkedCalls) hasRoom(agent *harnessAgent) bool {
+	if !self.harness.settings.ParkCalls {
 		return false
 	}
 	self.stateLock.Lock()
@@ -205,17 +217,26 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	if !parked.NotAfter.IsZero() && parked.NotAfter.Before(expires) {
 		expires = parked.NotAfter
 	}
+	waitingOn := ""
+	if parked.Dialog != nil {
+		row = parked.Dialog.waitRow
+		waitingOn = parked.Dialog.waitingOn()
+	} else {
+		waitingOn = harnessParkedWaitingOn(self.harness, parked.ApprovalId, toolCall.Name)
+	}
 	if policy := call.run.parkPolicy.Load(); policy != nil {
-		row = policy.row
+		if parked.Dialog == nil {
+			row = policy.row
+		}
 		if policy.deadline.Before(expires) {
 			expires = policy.deadline
 		}
 	}
 	entry := &harnessParkedCall{
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
-			ToolName: toolCall.Name, Row: row, WaitingOn: harnessParkedWaitingOn(self.harness, parked.ApprovalId, toolCall.Name),
+			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
-		agent: agent, spec: spec, tool: tool, toolCall: toolCall,
+		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog,
 	}
 	self.stateLock.Lock()
 	if self.agents[agent.id] == nil {
@@ -225,7 +246,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	self.stateLock.Unlock()
 	view := entry.view
 	self.emit(agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
-	go self.watch(entry)
+	agent.parkedWorkers.Go(func() { self.watch(entry) })
 
 	answer := struct {
 		Parked    Id     `json:"parked"`
@@ -250,6 +271,12 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	ctx := entry.agent.lifeCtx
+	defer self.forget(entry)
+	for entry.dialog != nil {
+		if self.watchDialog(ctx, entry) {
+			return
+		}
+	}
 	// each move of the approvals closes the current wait's ready, or is kept for the next wait where none waits
 	var movedLock sync.Mutex
 	var ready chan struct{}
@@ -265,10 +292,16 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		}
 	})
 	defer removeCallback()
-	defer self.forget(entry)
 
 	var seen *ApprovalStatus
 	for {
+		if entry.dialog != nil {
+			if self.watchDialog(ctx, entry) {
+				return
+			}
+			seen = nil
+			continue
+		}
 		movedLock.Lock()
 		missed = false
 		movedLock.Unlock()
@@ -280,9 +313,11 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		}
 		switch status.State {
 		case ApprovalStatusDenied, ApprovalStatusCancelled:
+			entry.agent.run.emitResolved(approvalId)
 			self.settle(ctx, entry, HarnessParkedDenied, fmt.Sprintf("the person %s it, so it did not run", status.State))
 			return
 		case ApprovalStatusExpired:
+			entry.agent.run.emitResolved(approvalId)
 			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired with no decision, so it did not run")
 			return
 		}
@@ -320,8 +355,8 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			// the agent closed: its parked calls end with it, unrun
 			return
 		case err != nil:
-			self.harness.log.Warningf("[harness]a parked call's wait did not run through the wait helper: %v", err)
-			harnessAwaitUnseen(ctx, next)
+			self.settle(ctx, entry, HarnessParkedRefused, err.Error())
+			return
 		}
 	}
 }
@@ -340,10 +375,24 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
 	call.parkable = func() bool { return true }
-	call.announcedApprovals = []Id{entry.view.ApprovalId}
+	call.dialogAnswer = entry.answer
+	entry.answer = nil
+	if entry.view.ApprovalId != (Id{}) {
+		call.announcedApprovals = []Id{entry.view.ApprovalId}
+	}
 	ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, nil)
 	parked := (*harnessParkedError)(nil)
 	switch {
+	case errors.As(err, &parked) && parked.Dialog != nil:
+		self.stateLock.Lock()
+		entry.dialog = parked.Dialog
+		entry.view.ApprovalId = Id{}
+		entry.view.Row = parked.Dialog.waitRow
+		entry.view.WaitingOn = parked.Dialog.waitingOn()
+		view := entry.view
+		self.stateLock.Unlock()
+		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
+		return false
 	case errors.As(err, &parked) && parked.ApprovalId == entry.view.ApprovalId:
 		return false
 	case errors.As(err, &parked):
@@ -351,7 +400,14 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		waitingOn := harnessParkedWaitingOn(self.harness, parked.ApprovalId, entry.toolCall.Name)
 		self.stateLock.Lock()
 		was := entry.view.ApprovalId
-		entry.view.ChangedFrom = &was
+		entry.dialog = nil
+		entry.view.Row = harnessParkedRowOf(parked.Kind)
+		if policy := call.run.parkPolicy.Load(); policy != nil {
+			entry.view.Row = policy.row
+		}
+		if was != (Id{}) {
+			entry.view.ChangedFrom = &was
+		}
 		entry.view.ApprovalId = parked.ApprovalId
 		entry.view.WaitingOn = waitingOn
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
@@ -360,6 +416,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		entry.view.Outcome = HarnessParkedChanged
 		view := entry.view
 		self.stateLock.Unlock()
+		if was != (Id{}) {
+			entry.agent.run.emitResolved(was)
+		}
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
 			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
@@ -524,4 +583,85 @@ func (self *harnessAgent) resumeOnLater(ctx context.Context, idle chan struct{},
 			self.harness.log.Warningf("[harness]a later message did not reach its agent: %v", err)
 		}
 	}
+}
+
+// A confirmation belongs to exactly one call, for the request the broker showed.
+type harnessDialogAnswer struct {
+	request  *HarnessUiRequest
+	response *HarnessUiResponse
+}
+
+// Detach only native preflight dialogs. Rechecking a disclosure or connection reads the
+// live store. Confirmation is consumed once, after the fresh request matches.
+func (self *HarnessCall) parkDialog(request *HarnessUiRequest) (*HarnessUiResponse, error) {
+	dialog := *request
+	dialog.Options = slices.Clone(request.Options)
+	dialog.Connect = slices.Clone(request.Connect)
+	switch dialog.Method {
+	case HarnessUiDisclosure:
+		dialog.waitRow = "K-1"
+	case HarnessUiConfirm:
+		dialog.waitRow = "K-30"
+		if self.toolName == "web_search" {
+			dialog.waitRow = "K-65"
+		}
+	case HarnessUiConnect:
+		dialog.waitRow = "K-74"
+	default:
+		return nil, nil
+	}
+	if answer := self.dialogAnswer; answer != nil {
+		self.dialogAnswer = nil
+		if dialog.Method == HarnessUiConfirm && reflect.DeepEqual(answer.request, &dialog) {
+			return answer.response, nil
+		}
+	} else if !self.agent.harness.parked.hasRoom(self.agent) {
+		return nil, nil
+	}
+	self.parkedDialog = &harnessParkedError{Dialog: &dialog}
+	return nil, self.parkedDialog
+}
+
+// A public summary contains no query, connection body or free-form text.
+func (self *HarnessUiRequest) waitingOn() string {
+	switch self.Method {
+	case HarnessUiDisclosure:
+		return "your acknowledgment of " + self.DisclosureId
+	case HarnessUiConnect:
+		return "your connection on this device"
+	default:
+		return "your confirmation"
+	}
+}
+
+// The screen is shared by all agents. Release it before reacquiring tool keys.
+func (self *harnessParkedCalls) watchDialog(ctx context.Context, entry *harnessParkedCall) bool {
+	claim := self.screen.reserve([]HarnessToolKey{{Kind: "screen", Writes: true}}, entry.view.CallId)
+	answer, err := func() (*HarnessUiResponse, error) {
+		defer self.screen.release(claim)
+		if err := claim.acquire(ctx, entry.agent); err != nil {
+			return nil, err
+		}
+		dialog := *entry.dialog
+		dialog.waitCall = entry.view.CallId
+		dialog.waitDeadline = entry.view.Expires
+		return self.harness.ui.Ask(ctx, entry.view.RunId, entry.agent.id, &dialog)
+	}()
+	switch {
+	case ctx.Err() != nil:
+		return true
+	case !self.harness.clock.Now().Before(entry.view.Expires):
+		self.settle(ctx, entry, HarnessParkedExpired, "no decision came before the call expired")
+		return true
+	case err != nil:
+		self.settle(ctx, entry, HarnessParkedRefused, err.Error())
+		return true
+	case answer == nil || answer.Cancelled || (answer.Confirmed != nil && !*answer.Confirmed) ||
+		(entry.dialog.Method == HarnessUiConfirm && answer.Confirmed == nil):
+		self.settle(ctx, entry, HarnessParkedDenied, "the person declined, so it did not run")
+		return true
+	}
+	entry.answer = &harnessDialogAnswer{request: entry.dialog, response: answer}
+	entry.dialog = nil
+	return self.remake(ctx, entry)
 }

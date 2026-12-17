@@ -32,6 +32,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -369,10 +370,13 @@ type harnessStreamBlock struct {
 	text     strings.Builder
 	toolCall *HarnessPiToolCall
 	closed   bool
+	deferred bool
 }
 
 // The response as it streams: its blocks, its usage and its charge.
 type harnessStream struct {
+	responseEnd  chan struct{}
+	waitingCalls sync.WaitGroup
 	nextRead     int
 	prefixClosed bool
 	earlyReads   []*harnessEarlyRead
@@ -494,6 +498,9 @@ func (self *harnessStream) take(event *InferEvent) {
 	case InferEventReasoning:
 		self.delta(HarnessPiBlockThinking, event.Text)
 	case InferEventToolCallStart:
+		if _, seen := self.toolIndexes[event.ToolCall.Id]; seen {
+			return
+		}
 		self.closeOpen()
 		toolCall := &HarnessPiToolCall{Id: event.ToolCall.Id, Name: event.ToolCall.Name}
 		self.blocks = append(self.blocks, &harnessStreamBlock{kind: HarnessPiBlockToolCall, toolCall: toolCall})
@@ -507,6 +514,9 @@ func (self *harnessStream) take(event *InferEvent) {
 			return
 		}
 		block := self.blocks[index]
+		if block.closed {
+			return
+		}
 		block.text.WriteString(event.ToolCall.Arguments)
 		self.update(&HarnessAssistantMessageEvent{Type: HarnessAssistantEventToolCallDelta, ContentIndex: index,
 			Delta: event.ToolCall.Arguments, workPayload: block.toolCall.Name == "" || harnessWorkToolName(block.toolCall.Name)})
@@ -520,6 +530,9 @@ func (self *harnessStream) take(event *InferEvent) {
 			self.toolIndexes[event.ToolCall.Id] = index
 		}
 		block := self.blocks[index]
+		if block.closed {
+			return
+		}
 		if event.ToolCall.Name != "" {
 			block.toolCall.Name = event.ToolCall.Name
 		}
@@ -710,9 +723,14 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			stream.take(event)
 			if event.Kind == InferEventToolCallEnd && failure == nil {
 				stream.startReadyReads(ctx, toolAdmission)
+				stream.waitForResponseEnd(ctx)
 			}
 		}
 	}, observed)
+	if stream.responseEnd != nil {
+		close(stream.responseEnd)
+		stream.waitingCalls.Wait()
+	}
 	if err != nil {
 		hold.release()
 		return nil, inferErrorOf(err), nil

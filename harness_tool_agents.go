@@ -395,7 +395,7 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if call.Run().Tainted() && !target.launchedBy(caller) {
 		// another's agent from a tainted run: only the person's confirmation stops it
 		response, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Stop an agent?",
-			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s, which it did not launch.", target.name)})
+			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s (%s), which it did not launch.", target.name, target.id)})
 		if err != nil || response == nil || response.Confirmed == nil || !*response.Confirmed {
 			return nil, errHarnessAgentStopNo
 		}

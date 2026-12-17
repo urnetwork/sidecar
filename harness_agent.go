@@ -128,19 +128,21 @@ type harnessContextNode struct {
 // One agent.
 type harnessAgent struct {
 	// The tools and deferred calls sharing this workspace.
-	keyQueue     harnessKeyQueue
-	harness      *Harness
-	id           Id
-	statusCardId Id
-	name         string
-	spec         *HarnessAgentSpec
-	profile      HarnessProfile
-	run          *HarnessRun
-	workspace    *harnessWorkspace
-	toolSet      *harnessToolSet
-	subscribers  *harnessSubscribers
-	workEvents   harnessWorkEvents
-	maxTurns     int
+	keyQueue harnessKeyQueue
+	// The workspace outlives watchers that may run an approved action on it.
+	parkedWorkers sync.WaitGroup
+	harness       *Harness
+	id            Id
+	statusCardId  Id
+	name          string
+	spec          *HarnessAgentSpec
+	profile       HarnessProfile
+	run           *HarnessRun
+	workspace     *harnessWorkspace
+	toolSet       *harnessToolSet
+	subscribers   *harnessSubscribers
+	workEvents    harnessWorkEvents
+	maxTurns      int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -975,6 +977,7 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.parkedWorkers.Wait()
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)

@@ -58,9 +58,11 @@ var (
 // A question raised on a run: Pi's extension_ui_request members, in Pi's order, with sidecar's disclosure and connect.
 type HarnessUiRequest struct {
 	// Only a native caller can specialize the wait.
-	waitRow string
-	Id      string
-	Method  HarnessUiKind
+	waitRow      string
+	waitCall     string
+	waitDeadline time.Time
+	Id           string
+	Method       HarnessUiKind
 	// A dialog's title, a confirm's message, a select's options, an input's placeholder.
 	Title       string
 	Message     string
@@ -431,8 +433,15 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	} else if 0 < asked.TimeoutMs {
 		wait.Deadline = self.clock.Now().Add(time.Duration(asked.TimeoutMs) * time.Millisecond)
 	}
-	if asked.waitRow != "" {
-		wait.Row = asked.waitRow
+	if request.waitRow != "" {
+		wait.Row = request.waitRow
+	}
+	if request.waitCall != "" {
+		wait.CallId = request.waitCall
+		wait.Holds = HarnessWaitHoldsCall
+		if wait.Deadline.IsZero() || request.waitDeadline.Before(wait.Deadline) {
+			wait.Deadline = request.waitDeadline
+		}
 	}
 	err := owner.Wait(ctx, wait, pending.done, func() error {
 		pending.finish(&HarnessUiResponse{Id: asked.Id, Cancelled: true})
@@ -465,7 +474,26 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 	if err := self.emit(agentId, NewHarnessUiRequestEvent(request)); err != nil {
 		return nil, err
 	}
-	answer, err := handler(ctx, runId, request)
+	answer, err := func() (*HarnessUiResponse, error) {
+		if self.harness == nil || request.waitCall == "" {
+			return handler(ctx, runId, request)
+		}
+		operation, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var response *HarnessUiResponse
+		var handlerErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			response, handlerErr = handler(operation, runId, request)
+		}()
+		wait := &HarnessWait{Row: "K-74", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, RunId: runId, AgentId: agentId,
+			On: request.waitingOn(), CallId: request.waitCall, Deadline: request.waitDeadline}
+		if err := self.harness.Wait(ctx, wait, done, nil); err != nil {
+			return nil, err
+		}
+		return response, handlerErr
+	}()
 	resumeWork()
 	if err != nil {
 		// every view closes the dialog its handler could not answer

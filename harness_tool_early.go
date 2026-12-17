@@ -102,3 +102,36 @@ func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent
 		Tool: &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},
 	})
 }
+
+// After the first unstarted call, each complete call awaits the same response
+// boundary. Track it independently so the stream can keep taking arguments.
+func (self *harnessStream) waitForResponseEnd(ctx context.Context) {
+	if !self.prefixClosed {
+		return
+	}
+	skipped := 0
+	for _, block := range self.blocks {
+		if block.kind != HarnessPiBlockToolCall {
+			continue
+		}
+		if skipped < len(self.earlyReads) {
+			skipped++
+			continue
+		}
+		if !block.closed || block.deferred {
+			continue
+		}
+		block.deferred = true
+		if self.responseEnd == nil {
+			self.responseEnd = make(chan struct{})
+		}
+		agent := self.agent
+		wait := &HarnessWait{Row: "K-20", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+			On: "the model's response to end", RunId: agent.run.Id(), AgentId: agent.id, CallId: block.toolCall.Id}
+		self.waitingCalls.Go(func() {
+			if err := agent.harness.Wait(ctx, wait, self.responseEnd, nil); err != nil && ctx.Err() == nil {
+				agent.harness.log.Warningf("[harness]the response wait did not register: %v", err)
+			}
+		})
+	}
+}

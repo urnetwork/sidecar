@@ -318,8 +318,14 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		if !self.ui.Attached(runId) {
 			return refused
 		}
-		_, askErr := self.ui.Ask(ctx, runId, agentId, &HarnessUiRequest{Method: HarnessUiDisclosure,
-			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion})
+		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
+			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion}
+		var askErr error
+		if call, ok := HarnessCallFromContext(ctx); ok && call.agent == parent {
+			_, askErr = call.Ask(ctx, disclosure)
+		} else {
+			_, askErr = self.ui.Ask(ctx, runId, agentId, disclosure)
+		}
 		if askErr != nil {
 			refused.Err = askErr
 			return refused
