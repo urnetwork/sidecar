@@ -19,7 +19,7 @@ import (
 //go:embed projections.json
 var inferProjectionsJson []byte
 
-// parseProjections applies the same shape, duplicate, integer and size rules as policy.
+// Apply the same shape, duplicate, integer and size rules as policy.
 func parseProjections(document []byte, settings *AttestSettings) (*picker.Release, error) {
 	if len(document) == 0 || len(document) > settings.PolicyMaxByteCount {
 		return nil, inferManifestFault("invalid projections size")
@@ -37,7 +37,7 @@ func parseProjections(document []byte, settings *AttestSettings) (*picker.Releas
 	return release, nil
 }
 
-// VerifyProjections checks a publisher's detached copy before it is pinned in the release.
+// Check a publisher's detached copy before it is pinned in the release.
 // A downloaded copy can never override the manifest's price table on a device.
 func (self *ComputePolicyVerifier) VerifyProjections(document []byte, signature []byte, now time.Time) (*picker.Release, error) {
 	if len(document) > self.settings.PolicyMaxByteCount {
@@ -49,7 +49,7 @@ func (self *ComputePolicyVerifier) VerifyProjections(document []byte, signature 
 	return parseProjections(document, self.settings)
 }
 
-// VerifyTagResults checks a public results file using the signed policy's certified key.
+// Check a public results file using the signed policy's certified key.
 // The returned counts alone do not authorize a policy change.
 func (self *ComputePolicyVerifier) VerifyTagResults(document []byte, signature []byte, now time.Time) (*picker.Results, error) {
 	if len(document) > self.settings.PolicyMaxByteCount {
@@ -61,7 +61,7 @@ func (self *ComputePolicyVerifier) VerifyTagResults(document []byte, signature [
 	return ParseTagResults(document, self.settings)
 }
 
-// ParseTagResults is the owner's build input, shared with the public verifier.
+// The owner's build input, shared with the public verifier.
 func ParseTagResults(document []byte, settings *AttestSettings) (*picker.Results, error) {
 	if settings == nil {
 		settings = DefaultAttestSettings()
@@ -82,7 +82,7 @@ func ParseTagResults(document []byte, settings *AttestSettings) (*picker.Results
 	return results, nil
 }
 
-// pickerTable accepts only the file whose bytes match the release's own pin.
+// Accept only the file whose bytes match the release's own pin.
 func (self *InferManifest) pickerTable(document []byte, measurements *picker.Results) (*picker.Table, error) {
 	digest := sha256.Sum256(document)
 	if self.ProjectionsSha256 == "" || self.ProjectionsSha256 != hex.EncodeToString(digest[:]) {
@@ -95,7 +95,7 @@ func (self *InferManifest) pickerTable(document []byte, measurements *picker.Res
 	return picker.NewTable(*release, measurements)
 }
 
-// PickerTable never takes input from catalog price changes, telemetry or a person's own runs.
+// Compute tags independently of catalog price changes, telemetry or a person's own runs.
 // A source build with no signed projections supplies no numbers.
 func (self *ComputePolicyStore) PickerTable() (*picker.Table, error) {
 	manifest, err := InferReleaseManifest(DefaultInferSettings())
