@@ -13,7 +13,8 @@
 //     sidecar's only (ur_sidecar_id, else 403 scope); then rev/ for its three subjects (401 when one voids it, 503 when
 //     unknown); then the newest verified state (ComputeAuthState): an admitted, unrevoked sidecar of the token's
 //     network in standing, else 403 scope, 503 while the network's state is not loaded, never an allow; then §16.6's
-//     hold, 503 upgrade_required for a network whose newest base turns on a feature this release does not implement.
+//     hold, 503 upgrade_required for a network whose newest base turns on a feature this release does not implement;
+//     then an agents' enclave's incarnation (capability bit 3), 403 scope until the broker reads its spend.
 //     A route with no caller (collateral) and one that checks its own credential (an enclave VM's evidence) skip it;
 //  3. §19.11's compute gate: the caller's network not admitted, or a write while `writes: false` holds, or for a
 //     route with no caller the gate not enabled at all, answers 503 with the gate's Retry-After, the engine staying
@@ -490,8 +491,8 @@ func (self *ComputeEngine) serveUnrouted(writer http.ResponseWriter, httpRequest
 	request.RefuseCode(ComputeRefusalNotFound)
 }
 
-// Step 2 for a sidecar route: the token, a sidecar's, rev/, the state and the features. false once it has answered the
-// refusal.
+// Step 2 for a sidecar route: the token, a sidecar's, rev/, the state, the features and no bit-3 caller. false once it
+// has answered the refusal.
 func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	jwt, ok := strings.CutPrefix(request.Http.Header.Get(computeAuthorizationHeader), computeBearerPrefix)
 	if !ok || jwt == "" {
@@ -538,6 +539,11 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	if computeFeaturesLacking(features) != 0 {
 		// §16.6's hold: the network waits for this broker's update, which no retry time can name
 		request.RefuseCode(ComputeRefusalUpgradeRequired)
+		return false
+	}
+	if caller.EnclaveIncarnation {
+		// an agents' enclave's own call: no area reads its spend as its sponsor's yet, so it takes nothing here
+		request.RefuseCode(ComputeRefusalScope)
 		return false
 	}
 	request.Caller = caller
