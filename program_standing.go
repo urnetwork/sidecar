@@ -180,8 +180,15 @@ type ProgramStandingRequest struct {
 
 // A standing approval built for the person's review, and the action File files. Never changed once built.
 type ProgramStandingReview struct {
-	Approval *ProgramStandingApproval
-	Action   *StoredCanonicalAction
+	// A retry may spend only the request previously returned as pending.
+	pending Id
+	// Eligible for a confirmed narrowing against a verified active head.
+	previous *ProgramStandingApproval
+	// For a held app review, refuse a changed predecessor even at the
+	// last writer check. Unheld callers have no such precondition.
+	selection *programScheduleSelection
+	Approval  *ProgramStandingApproval
+	Action    *StoredCanonicalAction
 	// The program version the approval names.
 	Version *ProgramVersion
 }
@@ -240,6 +247,7 @@ type ProgramStandingArgs struct {
 
 // The standing approvals of this device's schedules, as the file header says.
 type ProgramStanding struct {
+	schedules *ProgramSchedules
 	record    func() (*SidecarRecord, error)
 	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	models    ProgramStandingModels
@@ -289,6 +297,9 @@ const programStandingComponentName = "program-standing"
 // Registers the component, its close removing kind 29's Lookup.
 func init() {
 	registerComputeComponent(programStandingComponentName, newSidecarProgramStanding, func(component *ProgramStanding) {
+		if component.schedules != nil {
+			component.schedules.close()
+		}
 		if component.unregister != nil {
 			component.unregister()
 		}
@@ -314,6 +325,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 	if err != nil {
 		return nil, err
 	}
+	standing.schedules = NewProgramSchedules(standing, sidecar.settings.ClockOrReal(), sidecar.programPageDevices, sidecar.programScheduleDecision)
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -693,7 +705,7 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 	}
 	// the person's own act, so the request's words are the daemon's title, never an agent's
 	action.Summary = programStandingTitle(review.Approval)
-	action.Effect = &programStandingEffect{standing: self, canonical: bytes.Clone(checked.Bytes)}
+	action.Effect = &programStandingEffect{pending: review.pending, selection: review.selection, standing: self, canonical: bytes.Clone(checked.Bytes)}
 	if err := self.authorize(ctx, action, nil); err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			self.supportLog.Event(SupportLogCodeProgramsStandingPending, SupportLogFieldRequest(pending.ApprovalId.Bytes()))
@@ -716,6 +728,8 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 
 // Kind 29's effect for one approved action, as the file header's effect row says.
 type programStandingEffect struct {
+	pending   Id
+	selection *programScheduleSelection
 	standing  *ProgramStanding
 	canonical []byte
 }
@@ -726,12 +740,15 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 	if !ok || !bytes.Equal(spend.Action, self.canonical) {
 		return nil, fmt.Errorf("%w: the use spends another action than this schedule's approval", ErrSidecarEffectNotDone)
 	}
-	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey)
+	if self.pending != (Id{}) && spend.ApprovalId != self.pending {
+		return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+	}
+	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey, self.selection)
 }
 
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
-func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte) ([]byte, error) {
+func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte, selection *programScheduleSelection) ([]byte, error) {
 	approval, err := ParseProgramScheduleAction(canonical, &self.actions)
 	if err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
@@ -777,6 +794,12 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		if err != nil {
 			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
 			return nil, err
+		}
+		if selection != nil {
+			selected, _, err := catalog.selectProgram(schedule.ProgramId, record.writer.sidecarId, vaultId)
+			if err != nil || selected != *selection {
+				return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+			}
 		}
 		// no narrowing: a new approval starts from the scope the person approved
 		body := &protocol.ProgramScheduleBody{

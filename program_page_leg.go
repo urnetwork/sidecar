@@ -471,6 +471,8 @@ type ProgramPageRunner struct {
 
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
+	// The person may confirm narrower terms under the existing approval.
+	Narrows  bool                     `json:"narrows,omitempty"`
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`
@@ -948,16 +950,9 @@ func (self *ProgramPageHost) importReview(ctx context.Context, archive io.Reader
 	return importer.Review(ctx, io.LimitReader(archive, self.settings.CompressedMaxByteCount+1), true)
 }
 
-// program_schedule_review: the leg's runner refusals first, then the standing review, held here by a random id.
-func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *programPageRequest) (*ProgramPageScheduleReview, error) {
-	picked := request.Schedule
-	if picked == nil {
-		return nil, fmt.Errorf("%w: schedule is required", errProgramPageRequest)
-	}
-	programId, err := programPageId(request.Program)
-	if err != nil {
-		return nil, err
-	}
+// Map the shared page and app choices to the standing review. Neither
+// caller can supply an earlier approval or the identity of the approver.
+func (picked *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramStandingRequest, error) {
 	runnerId, err := ParseId(picked.Runner)
 	if err != nil || runnerId == (Id{}) {
 		return nil, fmt.Errorf("%w: not a runner's id", errProgramPageRequest)
@@ -981,6 +976,24 @@ func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *progra
 	if picked.Scope != nil {
 		standing.Scope = *picked.Scope
 	}
+	return standing, nil
+}
+
+// program_schedule_review: the leg's runner refusals first, then the standing review, held here by a random id.
+func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *programPageRequest) (*ProgramPageScheduleReview, error) {
+	picked := request.Schedule
+	if picked == nil {
+		return nil, fmt.Errorf("%w: schedule is required", errProgramPageRequest)
+	}
+	programId, err := programPageId(request.Program)
+	if err != nil {
+		return nil, err
+	}
+	standing, err := picked.standingRequest(programId)
+	if err != nil {
+		return nil, err
+	}
+	runnerId := standing.RunnerSidecarId
 	if self.args.Devices == nil || self.args.ScheduleReview == nil {
 		return nil, ErrProgramVaultUnavailable
 	}

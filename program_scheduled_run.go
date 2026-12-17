@@ -41,6 +41,8 @@ type ProgramScheduler struct {
 // The effective, possibly narrower, approval and its checked version.
 // Approval.Agents supplies the exact model and disclosure per named agent.
 type ProgramScheduledStart struct {
+	// Actual start plus the signed window, zero for a program-defined deadline.
+	Deadline   time.Time
 	RunId      Id
 	ApprovalId Id
 	Due        time.Time
@@ -74,6 +76,11 @@ func (self *ProgramScheduler) read(ctx context.Context, record *SidecarRecord, s
 	if record.writer == nil || self.RunnerId == (Id{}) || record.writer.sidecarId != self.RunnerId {
 		return nil, ErrProgramScheduleRefused
 	}
+	return readProgramScheduleView(ctx, record, store)
+}
+
+// Capture the member's signed journal and synced log together.
+func readProgramScheduleView(ctx context.Context, record *SidecarRecord, store *ProgramStore) (*programScheduleView, error) {
 	vaultId, err := store.readableVault()
 	if err != nil {
 		return nil, err
@@ -95,21 +102,6 @@ func (self *ProgramScheduler) read(ctx context.Context, record *SidecarRecord, s
 // Save an outcome on the writer's current chain and never to a spool. A
 // changed reader revision, writer head or member forces a fresh scan.
 func (self *programScheduleView) write(ctx context.Context, head *programScheduleVersion, result *ProgramScheduleResult) error {
-	current := false
-	if err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
-		current = log != nil && log.complete && log.searchRevision == self.catalog.revision
-	}); err != nil {
-		return err
-	}
-	if !current {
-		return ErrProgramStandingHistoryUnproved
-	}
-	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
 	body.Replaces = head.entryId.Bytes()
 	body.LastTimeMillis = max(body.LastTimeMillis, result.Due.UnixMilli())
@@ -117,16 +109,38 @@ func (self *programScheduleView) write(ctx context.Context, head *programSchedul
 	if result.RunId != (Id{}) {
 		body.LastRunId = result.RunId.Bytes()
 	}
+	_, err := self.appendVersion(ctx, body)
+	return err
+}
+
+// A user's off version and a runner's claim obey the same writer checks.
+// The caller holds the program writer lock and supplies the prior entry.
+func (self *programScheduleView) appendVersion(ctx context.Context, body *protocol.ProgramScheduleBody) (Id, error) {
+	current := false
+	if err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
+		current = log != nil && log.complete && log.searchRevision == self.catalog.revision
+	}); err != nil {
+		return Id{}, err
+	}
+	if !current {
+		return Id{}, ErrProgramStandingHistoryUnproved
+	}
+	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {
+		return Id{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Id{}, err
+	}
 	refs, err := self.record.writer.appendDraft(&RecordDraft{
 		Kind: RecordKindProgramSchedule, Source: RecordSourceObserved, NoSession: true, Body: body, LogId: &self.vaultId,
 	}, &self.catalog.head, &self.vaultId)
 	if err != nil {
-		return err
+		return Id{}, err
 	}
 	if len(refs) != 1 || refs[0] == nil || refs[0].Spooled || refs[0].LogId != self.vaultId {
-		return ErrProgramVaultUnavailable
+		return Id{}, ErrProgramVaultUnavailable
 	}
-	return nil
+	return refs[0].EntryId, nil
 }
 
 // Obtain the verified activation and the current head before taking the
@@ -282,7 +296,15 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &ProgramScheduledStart{RunId: result.RunId, ApprovalId: approvalId, Due: result.Due, Version: start.Version, Approval: start.Scope}, nil
+	trigger, err := ParseProgramTrigger(start.Scope.Schedule.Trigger, start.Scope.Schedule.Zone, &self.Standing.program)
+	if err != nil {
+		return nil, err
+	}
+	scheduled := &ProgramScheduledStart{RunId: result.RunId, ApprovalId: approvalId, Due: result.Due, Version: start.Version, Approval: start.Scope}
+	if window := trigger.Window(); window != 0 {
+		scheduled.Deadline = clockOrReal(self.Clock).Now().Add(window)
+	}
+	return scheduled, nil
 }
 
 // A simultaneous skipped occurrence may have advanced the due time.
