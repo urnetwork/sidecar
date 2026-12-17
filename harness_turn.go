@@ -295,7 +295,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				toolCalls = message.ToolCalls()
 			}
 
-			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), turnCount, recoveredQuestion)
+			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
 			if 0 < len(toolCalls) {
 				response := harnessResponseUsageOf(message)
 				var meter *HarnessTurnMeter

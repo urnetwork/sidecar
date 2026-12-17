@@ -12,12 +12,12 @@ import (
 func TestHeldOutSettingUsesGoodput(t *testing.T) {
 	pins := testProvenance(MilestoneM13b, BillingMetered)
 	source := testCalibrationSource(t)
-	model, err := CalibrateModel(t.Context(), pins, ModeLean, []string{"high", "medium", "low"}, source)
+	model, err := CalibrateModel(t.Context(), pins, StrengthWeak, []string{"high", "medium", "low"}, source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := func(ctx context.Context, request SettingRequest) (CalibrationObservation, error) {
-		if request.Trial.TaskId == "HB-1" || request.Trial.Effort != "medium" || request.Trial.Strength != ModeLean {
+		if request.Trial.TaskId == "HB-1" || request.Trial.Effort != "medium" || request.Trial.Strength != StrengthWeak {
 			return CalibrationObservation{}, errors.New("not held out or wrong effort")
 		}
 		obs, err := source(ctx, request.Trial)
@@ -73,7 +73,7 @@ func TestSettingRetirementProtectsBoundaries(t *testing.T) {
 		t.Fatalf("active setting proposed for removal: %v", candidates)
 	}
 	source := testCalibrationSource(t)
-	model, err := CalibrateModel(t.Context(), testProvenance(MilestoneM11, BillingMetered), ModeGuided, []string{"off"}, source)
+	model, err := CalibrateModel(t.Context(), testProvenance(MilestoneM11, BillingMetered), StrengthStrong, []string{"off"}, source)
 	if err != nil {
 		t.Fatal(err)
 	}

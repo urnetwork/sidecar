@@ -53,8 +53,8 @@ func TestCalibrateEffortAndTaskBudgets(t *testing.T) {
 	source := testCalibrationSource(t)
 	var levels []string
 	var calibrated []string
-	report, err := CalibrateModel(t.Context(), pins, ModeLean, []string{"high", "minimal", "low", "medium"}, func(ctx context.Context, request CalibrationRequest) (CalibrationObservation, error) {
-		if request.Strength != ModeLean {
+	report, err := CalibrateModel(t.Context(), pins, StrengthWeak, []string{"high", "minimal", "low", "medium"}, func(ctx context.Context, request CalibrationRequest) (CalibrationObservation, error) {
+		if request.Strength != StrengthWeak {
 			return CalibrationObservation{}, errors.New("changed strength")
 		}
 		if request.BudgetCalibration {
@@ -105,7 +105,7 @@ func TestCalibrateEffortAndTaskBudgets(t *testing.T) {
 func TestCalibrateOffAndCapped(t *testing.T) {
 	pins := testProvenance(MilestoneM11, BillingMetered)
 	source := testCalibrationSource(t)
-	report, err := CalibrateModel(t.Context(), pins, ModeGuided, []string{"off"}, func(ctx context.Context, request CalibrationRequest) (CalibrationObservation, error) {
+	report, err := CalibrateModel(t.Context(), pins, StrengthStrong, []string{"off"}, func(ctx context.Context, request CalibrationRequest) (CalibrationObservation, error) {
 		if !request.BudgetCalibration || request.Effort != "off" {
 			return CalibrationObservation{}, errors.New("measured an unsupported effort")
 		}
@@ -141,7 +141,7 @@ func TestCalibrateRefusesInvalidEvidence(t *testing.T) {
 		func(obs *CalibrationObservation) { obs.SpentNanoUsd++ },
 	} {
 		source := testCalibrationSource(t)
-		report, err := CalibrateModel(t.Context(), pins, ModeGuided, []string{"medium"}, func(ctx context.Context, request CalibrationRequest) (CalibrationObservation, error) {
+		report, err := CalibrateModel(t.Context(), pins, StrengthStrong, []string{"medium"}, func(ctx context.Context, request CalibrationRequest) (CalibrationObservation, error) {
 			obs, err := source(ctx, request)
 			edit(&obs)
 			return obs, err

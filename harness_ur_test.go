@@ -39,9 +39,9 @@ func TestHarnessUrArguments(t *testing.T) {
 func TestHarnessUrCommandThroughRun(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	settings.SmallToolNames = []string{harnessToolUr, "read"}
-	world := newHarnessModeTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	if _, _, offered := agent.toolSet.tool("ls"); offered {
 		t.Fatal("a hidden command was declared as a tool")
 	}
@@ -66,7 +66,7 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 			t.Errorf("%s: name %q failed %t, text %q", row.id, result.ToolName(), result.IsError(), result.Text())
 		}
 	}
-	if names := world.agent(t, harnessModeTestGuidedModel).toolSet.names; slices.Contains(names, harnessToolUr) {
+	if names := world.agent(t, harnessStrengthTestStrongModel).toolSet.names; slices.Contains(names, harnessToolUr) {
 		t.Errorf("strong run declared ur: %v", names)
 	}
 }
@@ -101,10 +101,10 @@ func TestHarnessUrKeepsGateAndTaint(t *testing.T) {
 	}}
 	settings := DefaultHarnessSettings()
 	settings.SmallToolNames = []string{harnessToolUr, "read"}
-	world := newHarnessModeTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr],
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr],
 		"ls": harnessTestSpec(read, true, HarnessProfileLocal), "evs_write": harnessTestSpec(write, true, HarnessProfileLocal)})
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	script.push([][3]string{
 		{"read", harnessToolUr, `{"command":"ls"}`},
 		{"invalid", harnessToolUr, `{"command":"evs write ur://acme/file","stdin":"⟦ask:token:name⟧"}`},
@@ -116,5 +116,46 @@ func TestHarnessUrKeepsGateAndTaint(t *testing.T) {
 	}
 	if result := harnessToolsLoadResult(t, world, agent, "write"); !result.IsError() || !strings.Contains(result.Text(), "write refused") {
 		t.Fatalf("write outcome %q", result.Text())
+	}
+}
+
+// The build owns the weak prompt before the skill core. Count exactly what the model receives.
+func TestHarnessUrPromptBudget(t *testing.T) {
+	text := harnessStrengthSkillText(HarnessStrengthWeak, "core")
+	prompt, ok := strings.CutSuffix(text, "\n\ncore")
+	if !ok || len(strings.Fields(prompt)) > 300 || !strings.Contains(prompt, "ur help") || !strings.Contains(prompt, "report_problem") {
+		t.Fatalf("weak prompt has %d words and missing instructions", len(strings.Fields(prompt)))
+	}
+	for _, phrase := range []string{"think harder", "be thorough", "take care", "check your work again", "show your reasoning", "IMPORTANT", "MUST"} {
+		if strings.Contains(prompt, phrase) || strings.Contains(harnessUrDescription, phrase) {
+			t.Errorf("depth instruction %q", phrase)
+		}
+	}
+}
+
+// The UI receives the concrete handler name. Neither a restricted command nor a command absent from the
+// explicit ceiling acquires a card, and a command cannot be reintroduced as a typed tool.
+func TestHarnessUrCardsAndCeiling(t *testing.T) {
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr], harnessToolToolsLoad: harnessToolSpecs[harnessToolToolsLoad]})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	call := &HarnessPiToolCall{Id: "c", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur ls"}`)}
+	event := agent.toolStartEvent(t.Context(), call)
+	var name, command string
+	if !event.Decode("commandTool", &name) || name != "ls" || !event.Decode("command", &command) || command != "ur ls" {
+		t.Fatalf("card %s", name)
+	}
+	if _, _, err := agent.acceptToolsLoad(t.Context(), []string{"ls"}); err == nil || !strings.Contains(err.Error(), "ur ls") {
+		t.Fatalf("typed load: %v", err)
+	}
+	limited, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Tools: []string{harnessToolUr, "grep"}, Budget: &HarnessBudget{Id: NewId()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := limited.(*harnessAgent)
+	if offer := other.toolStartEvent(t.Context(), call); offer.Field("commandTool") != nil {
+		t.Fatal("unavailable command received a card")
+	}
+	if result := other.runCall(t.Context(), other.run, call); !result.isError {
+		t.Fatal("ur escaped the explicit tool ceiling")
 	}
 }

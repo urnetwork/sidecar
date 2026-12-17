@@ -74,7 +74,7 @@ type BaselineFixture func(context.Context, BaselineRequest) (BaselineReply, erro
 // A result row written beside task scores and projections, with the measurement date provided by the release.
 type BaselineReport struct {
 	Model         string             `json:"model"`
-	Strength      Mode               `json:"harness"`
+	Strength      Strength           `json:"harness"`
 	Effort        string             `json:"effort"`
 	MeasuredOn    string             `json:"measured_on"`
 	BudgetNanoUsd uint64             `json:"budget_nano_usd"`
@@ -98,7 +98,7 @@ func NewBaselineSession(trial CalibrationRequest, measuredOn string, maxOutputTo
 	pins := trial.Provenance
 	if run == nil || pins.Billing != BillingMetered || !hasPin(pins.Model) || !hasPin(pins.ModelVersion) || !hasPin(pins.HarnessVersion) || !hasPin(pins.FixtureVersion) ||
 		!slices.Contains(TaskIds(pins.Milestone), trial.TaskId) || trial.Limit.BudgetNanoUsd == 0 || trial.Limit.Duration != 0 || maxOutputTokens <= 0 ||
-		(trial.Strength != ModeGuided && trial.Strength != ModeLean) {
+		(trial.Strength != StrengthStrong && trial.Strength != StrengthWeak) {
 		return nil, errors.New("missing or invalid baseline trial")
 	}
 	if _, err := time.Parse(time.DateOnly, measuredOn); err != nil {

@@ -205,6 +205,11 @@ func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []strin
 	if !self.weakHarness() {
 		return nil, nil, errHarnessToolsLoadCaller
 	}
+	for _, name := range requested {
+		if hint := self.urHint(ctx, name); hint != "" {
+			return nil, nil, errors.New(hint)
+		}
+	}
 	selection, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {
 		return nil, nil, err

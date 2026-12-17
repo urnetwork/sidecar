@@ -62,6 +62,8 @@ type InferModelsEntry struct {
 	MaxOutput       int64           `json:"max_output"`
 	Tools           bool            `json:"tools"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -165,7 +167,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			ContextWindow:   entry.ContextWindow,
 			MaxOutput:       entry.MaxOutput,
 			Tools:           entry.Tools,
-			HarnessStrength: entry.HarnessStrength, Measured: entry.Measured, MeasuredOn: entry.MeasuredOn, Frontier: entry.Frontier,
+			HarnessSettings: entry.HarnessSettings.clone(), HarnessStrength: entry.HarnessStrength, Measured: entry.Measured, MeasuredOn: entry.MeasuredOn, Frontier: entry.Frontier,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
@@ -176,6 +178,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Signed:           entry.Kind == InferCatalogKindLocal,
 		}
 		if entry.policyChanged(policy) {
+			listed.HarnessSettings = nil
 			listed.HarnessStrength = HarnessStrengthStrong
 			listed.Measured, listed.MeasuredOn, listed.Frontier = false, "", false
 			if listed.Unavailable == "" {

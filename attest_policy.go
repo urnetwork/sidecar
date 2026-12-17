@@ -278,6 +278,8 @@ type ComputePolicyModel struct {
 	Frontier bool `json:"frontier,omitempty"`
 	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -381,6 +383,8 @@ type ComputePolicyDirectModel struct {
 	Frontier bool `json:"frontier,omitempty"`
 	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -664,6 +668,9 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
 	}
+	if target == reflect.TypeFor[HarnessSwitch]() {
+		target = reflect.TypeFor[bool]()
+	}
 	token, err := self.decoder.Token()
 	if err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
@@ -757,7 +764,7 @@ func (self *computePolicyJsonWalk) object(target reflect.Type, path string, dept
 			return err
 		}
 	}
-	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["frontier"]) {
+	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["harness_settings"] || seen["frontier"]) {
 		return computePolicyFormatError("%s mixes legacy and current harness fields", computePolicyPathName(path))
 	}
 	if _, err := self.decoder.Token(); err != nil {
@@ -1005,7 +1012,7 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
-			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
@@ -1169,7 +1176,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
-			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||

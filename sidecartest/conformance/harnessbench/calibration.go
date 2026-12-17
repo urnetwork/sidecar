@@ -17,7 +17,7 @@ import (
 type CalibrationRequest struct {
 	Provenance        Provenance
 	TaskId            string
-	Strength          Mode
+	Strength          Strength
 	Effort            string
 	Limit             RunLimit
 	BudgetCalibration bool
@@ -53,14 +53,14 @@ type SettingReport struct {
 // the paired runner's task budgets. A missing passing sample retains the original size floor.
 type ModelCalibration struct {
 	Provenance      Provenance
-	Strength        Mode
+	Strength        Strength
 	Effort          string
 	Efforts         []SettingReport
 	Budgets         SettingReport
 	settings        scoreSettings
 	pins            Provenance
 	selectedEffort  string
-	defaultStrength Mode
+	defaultStrength Strength
 	runIds          map[RunId]bool
 	profiles        map[string]taskProfile
 }
@@ -151,9 +151,9 @@ func calibrationEfforts(supported []string) ([]string, error) {
 
 // Runs one sweep on a fixed third of the canonical task list, then one full budget round at the winning
 // effort. Record-derived spend and time cover all runs. Comparisons of other settings follow this step.
-func CalibrateModel(ctx context.Context, pins Provenance, strength Mode, supported []string, run CalibrationRunner) (*ModelCalibration, error) {
+func CalibrateModel(ctx context.Context, pins Provenance, strength Strength, supported []string, run CalibrationRunner) (*ModelCalibration, error) {
 	tasks := taskDefinitions(pins.Milestone)
-	if run == nil || len(tasks) == 0 || (strength != ModeLean && strength != ModeGuided) ||
+	if run == nil || len(tasks) == 0 || (strength != StrengthWeak && strength != StrengthStrong) ||
 		!hasPin(pins.Model) || !hasPin(pins.ModelVersion) || !hasPin(pins.FixtureVersion) || !hasPin(pins.HarnessVersion) ||
 		(pins.Billing != BillingLocal && pins.Billing != BillingPlan && pins.Billing != BillingMetered) {
 		return nil, errors.New("calibration requires the model, fixture, harness, billing and task pins")

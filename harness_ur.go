@@ -28,7 +28,7 @@ func init() {
 		Name:     harnessToolUr,
 		Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
 		BuiltIn:  true,
-		LeanOnly: true,
+		WeakOnly: true,
 		New:      newHarnessUrTool,
 	})
 }
@@ -103,7 +103,7 @@ type harnessUrInvocation struct {
 // Parse and authorize the route before any tier, tool update or approval is requested. The typed handler
 // retains every access check it already enforces. Refusal text does not echo a secret or arbitrary argv.
 func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpec, args []byte) (*harnessUrInvocation, error) {
-	if spec == nil || !spec.BuiltIn || !self.leanMode() {
+	if spec == nil || !spec.BuiltIn || !self.weakHarness() {
 		return nil, ErrHarnessToolOutsideProfile
 	}
 	var input struct {
@@ -183,4 +183,51 @@ func (self *harnessUrInvocation) selectModel(result *HarnessToolResult) error {
 		}
 	}
 	return errors.New("That model is unavailable in this run. Try ur models.")
+}
+
+// A native command already served by ur is unavailable as a second, typed interface in a default
+// weak run. Keep the same reachability check for the hint as for the command itself.
+func (self *harnessAgent) urHint(ctx context.Context, name string) string {
+	if self.controls.TypedTools.enabled(false) {
+		return ""
+	}
+	if _, _, offered := self.toolSet.tool(harnessToolUr); !offered {
+		return ""
+	}
+	for _, command := range harnessUrCommands() {
+		if command.tool != name || command.name == "models show" {
+			continue
+		}
+		if _, _, allowed := self.urTool(ctx, command); allowed {
+			return "Use " + command.help() + "."
+		}
+	}
+	return ""
+}
+
+// Show the typed card for an admitted command while keeping the original name for correlation.
+func harnessUrCard(event *HarnessEvent, call *HarnessPiToolCall, commandTool string) *HarnessEvent {
+	if call.Name == harnessToolUr && commandTool != "" {
+		var args struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(call.Arguments, &args) == nil {
+			event.SetField("command", args.Command)
+			event.SetField("commandTool", commandTool)
+		}
+	}
+	return event
+}
+
+// Resolve the command for the start card without invoking its handler. The dispatch rechecks availability.
+func (self *harnessAgent) toolStartEvent(ctx context.Context, call *HarnessPiToolCall) *HarnessEvent {
+	event := NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments)
+	if call.Name == harnessToolUr {
+		if _, spec, ok := self.toolSet.tool(call.Name); ok {
+			if resolved, err := self.urInvocation(ctx, spec, call.Arguments); err == nil {
+				return harnessUrCard(event, call, resolved.spec.Name)
+			}
+		}
+	}
+	return event
 }

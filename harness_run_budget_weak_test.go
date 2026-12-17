@@ -33,7 +33,7 @@ func newHarnessRunBudgetWeakWorld(t *testing.T) (*harnessStrengthTestWorld, *har
 	}
 	settings.MaxTurnCount = harnessRunBudgetWeakTestStrongCap
 	settings.WeakMaxTurnCount = harnessRunBudgetWeakTestBackstop
-	world := newHarnessStrengthTestWorldWith(t, settings, nil)
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
 	budgets := newHarnessTestRunBudgets(t, newHarnessRunBudgetEmptyInstance(t), world.harness.clock)
 	world.harness.runBudgets = budgets
 	resolution, err := world.harness.modelEntry(t.Context(), harnessStrengthTestWeakModel)
@@ -48,10 +48,14 @@ func newHarnessRunBudgetWeakWorld(t *testing.T) (*harnessStrengthTestWorld, *har
 	callCount := atomic.Int64{}
 	script := func(ctx context.Context, call *InferCall, emit InferEmit) error {
 		id := fmt.Sprintf("ls-%d", callCount.Add(1))
+		name, args := "ls", "{}"
+		if harnessToolsLoadDeclared(call.Request, harnessToolUr) != nil {
+			name, args = harnessToolUr, `{"command":"ls"}`
+		}
 		emit(&InferEvent{Kind: InferEventStart})
-		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: "ls"}})
-		emit(&InferEvent{Kind: InferEventToolCallArgs, ToolCall: &InferToolCall{Id: id, Arguments: "{}"}})
-		emit(&InferEvent{Kind: InferEventToolCallEnd, ToolCall: &InferToolCall{Id: id, Name: "ls", Arguments: "{}"}})
+		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: name}})
+		emit(&InferEvent{Kind: InferEventToolCallArgs, ToolCall: &InferToolCall{Id: id, Arguments: args}})
+		emit(&InferEvent{Kind: InferEventToolCallEnd, ToolCall: &InferToolCall{Id: id, Name: name, Arguments: args}})
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 3, OutputTokens: 1, ChargeNanoUsd: chargeNanoUsd}})
 		return nil
 	}

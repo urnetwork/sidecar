@@ -30,13 +30,22 @@ import (
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §7.4: a weak agent's skill section holds it after the salt line and
 // before the sidecar skill.
-const testHarnessStrengthWeakPrompt = `You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
-call and adds their results. Nothing else is decided for you. How you approach the task and how you use
-your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
-shortens earlier tool results and summarizes finished work; the full record is kept either way. After
-each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
-left, and the time elapsed. Some actions ask the person first. When the task is done, reply without
-calling a tool, and say what you produced and where.`
+const testHarnessStrengthWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
+Nothing else is decided for you: how you approach the task, the order of the work and how you use your
+context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
+them. Give a part of the work to a child only when it needs its own context, or when running it beside
+the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
+work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
+the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
+budget left, the time used of the deadline with its phase, and the turns without progress once they
+count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
+pass, and once they are past due no later step starts until they are; later steps are kept only where
+the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
+When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
+environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
+and say what you produced and where.`
 
 // The plan reminder a strong agent takes after five worked turns with no plan, at most twice a run (DESIGN-UI
 // Q-UI-101).
@@ -473,13 +482,17 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	// a prompt that keeps working: every call lists the workspace, so the run ends only at the turn cap
 	working := func(modelName string, prompt string) int {
 		turns := []*computetest.ScriptedTurn{}
+		toolName, toolArgs := "ls", "{}"
+		if modelName == testHarnessStrengthWeakName {
+			toolName, toolArgs = "ur", `{"command":"ls"}`
+		}
 		for i := range testHarnessStrengthMaxTurns {
 			match := &computetest.ScriptedMatch{Model: modelName}
 			if i == 0 {
 				match.UserText = prompt
 			}
 			turns = append(turns, &computetest.ScriptedTurn{Match: match,
-				ToolCalls: []*computetest.ScriptedToolCall{{Name: "ls", Arguments: "{}"}}, Usage: usage()})
+				ToolCalls: []*computetest.ScriptedToolCall{{Name: toolName, Arguments: toolArgs}}, Usage: usage()})
 		}
 		return script(turns...)
 	}
@@ -503,14 +516,14 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		}
 		return kept
 	}
-	// weak: the small set, then bash, context_edit and tools_load, each where the local profile serves it (§7.4)
-	weakTools := served(append(slices.Clone(sidecar.DefaultHarnessSettings().SmallToolNames), "bash", "context_edit", "tools_load"))
+	// weak: the local profile's primitives (§42.7)
+	weakTools := served([]string{"ur", "read", "write", "edit", sidecar.HarnessToolAgentLaunch, sidecar.HarnessToolAskPerson, sidecar.AgentToolWorkPlan, "thread_file", "report_problem", "context_edit", "tools_load"})
 	// strong: the profile's whole set but the tools only a weak agent declares, which the window's tool budget holds
 	strongTools := slices.DeleteFunc(served(registry.Names(sidecar.HarnessProfileLocal)), func(name string) bool {
 		_, spec, _ := registry.Tool(name, sidecar.HarnessProfileLocal)
 		return spec.WeakOnly
 	})
-	if !slices.Contains(weakTools, "ls") || !slices.Contains(weakTools, sidecar.AgentToolWorkPlan) || len(strongTools) <= len(weakTools) {
+	if !slices.Contains(weakTools, "ur") || slices.Contains(weakTools, "ls") || !slices.Contains(weakTools, sidecar.AgentToolWorkPlan) || len(strongTools) <= len(weakTools) {
 		t.Fatalf("the sets to expect: weak %v, strong %v", weakTools, strongTools)
 	}
 	skillText, err := sidecar.SkillText(sidecar.SkillProfileLocal)
@@ -627,7 +640,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["find"]}`},
 				{Id: "early-find", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "find-1", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "find-1", Name: "ur", Arguments: `{"command":"find '*'"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName}, Text: []string{"Found them."}, Usage: usage()})
 	if printed := view("loading-agent", testHarnessStrengthWeakName, "--plain", loadPrompt); !strings.Contains(printed, "Found them.") {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
@@ -636,17 +649,17 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	if _, sent := received(loads[0]); !slices.Equal(sent, weakTools) {
 		t.Fatalf("the loading agent's first tools: %v, want %v", sent, weakTools)
 	}
-	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded find") {
+	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "ur find") {
 		t.Fatalf("tools_load answered %q", loaded)
 	}
 	// the batch was admitted against the tools its turn offered, which did not hold find yet (§31.5); the daemon's
 	// results end with the run's status line
-	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, `Use tools_load to load "find" before calling it.`+"\n") {
+	if early := resultOf(loads[1], "early-find"); !strings.Contains(early, "ur find") {
 		t.Fatalf("the same batch's find answered %q", early)
 	}
 	for i, call := range loads[1:] {
-		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(weakTools), "find")) {
-			t.Fatalf("the loading agent's call %d tools: %v, want the weak set then find", i+2, sent)
+		if _, sent := received(call); !slices.Equal(sent, weakTools) {
+			t.Fatalf("the loading agent's call %d tools: %v, want only weak primitives", i+2, sent)
 		}
 	}
 	// find's own answer on the new agent's empty workspace
@@ -665,7 +678,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	const editPrompt = "List the workspace, then trim the listing."
 	editFrom := script(
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName, UserText: editPrompt},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-1", Name: "ls", Arguments: "{}"}}, Usage: usage()},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-1", Name: "ur", Arguments: `{"command":"ls"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
 			ToolCalls: []*computetest.ScriptedToolCall{{Id: "edit-1", Name: "context_edit", Arguments: `{"op":"drop","ids":["ls-1"]}`}},
 			Usage:     usage()},

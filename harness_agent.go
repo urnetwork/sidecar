@@ -147,6 +147,8 @@ type harnessAgent struct {
 	model     string
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
+	// Immutable for the lifetime of this run.
+	controls HarnessModelSettings
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
 	// the sections the run's strength changes gave, which a branch from before the newest carries
@@ -318,7 +320,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
-	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, profile, toolCeiling, skillText,
+	controls := self.selectedSettings(resolution)
+	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -379,6 +382,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
 		strength:     strength,
+		controls:     controls,
 		idle:         make(chan struct{}),
 		parent:       start.parent,
 		depth:        max(start.depth, 1),
@@ -476,6 +480,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		}
 	}
 	change.object.set("harnessSource", source)
+	if self.controls.MeasuredOn != "" {
+		if err := change.object.set("harnessSettings", self.controls); err != nil {
+			return err
+		}
+	}
 	// each append is still its own; only the first system message can name a node of another run
 	if linkEntry != nil {
 		if err := self.journalWith(ctx, linkEntry, nil, false, ""); err != nil {

@@ -13,7 +13,7 @@ import (
 func TestBaselinePreservesThinkingAfterClearing(t *testing.T) {
 	pins := testProvenance(MilestoneM13b, BillingMetered)
 	pins.ModelVersion = "fixture-opus-5-5"
-	trial := CalibrationRequest{TaskId: "HB-1", Provenance: pins, Effort: "max", Strength: ModeLean, Limit: RunLimit{BudgetNanoUsd: 2_000_000_000}}
+	trial := CalibrationRequest{TaskId: "HB-1", Provenance: pins, Effort: "max", Strength: StrengthWeak, Limit: RunLimit{BudgetNanoUsd: 2_000_000_000}}
 	const thinking = `[{"type":"thinking","thinking":"fixture","signature":"signed-fixture"},{"type":"tool_use","id":"r"}]`
 	const user = `[{"type":"text","text":"Run the checks."}]`
 	const answer = `[{"type":"tool_result","tool_use_id":"r","content":"ok"}]`
@@ -88,7 +88,7 @@ func TestBaselineSweepAndStops(t *testing.T) {
 	pins.ModelVersion = "fixture-opus-5-5"
 	source := testCalibrationSource(t)
 	levels := map[string]bool{}
-	calibration, err := CalibrateModel(t.Context(), pins, ModeLean, []string{"low", "medium", "high", "xhigh", "max"}, func(ctx context.Context, trial CalibrationRequest) (CalibrationObservation, error) {
+	calibration, err := CalibrateModel(t.Context(), pins, StrengthWeak, []string{"low", "medium", "high", "xhigh", "max"}, func(ctx context.Context, trial CalibrationRequest) (CalibrationObservation, error) {
 		session, err := NewBaselineSession(trial, "2026-12-14", 8192, nil, func(ctx context.Context, r BaselineRequest) (BaselineReply, error) {
 			if r.Messages.OutputConfig.Effort != trial.Effort {
 				return BaselineReply{}, errors.New("sweep effort absent")
@@ -115,7 +115,7 @@ func TestBaselineSweepAndStops(t *testing.T) {
 		{pins.ModelVersion, "max_tokens", "cut"},
 		{"other-model", "end_turn", "model_changed"},
 	} {
-		request := CalibrationRequest{Provenance: pins, TaskId: "HB-1", Strength: ModeGuided, Effort: calibration.Effort, Limit: limit}
+		request := CalibrationRequest{Provenance: pins, TaskId: "HB-1", Strength: StrengthStrong, Effort: calibration.Effort, Limit: limit}
 		session, err := NewBaselineSession(request, "2026-12-14", 8192, nil, func(ctx context.Context, request BaselineRequest) (BaselineReply, error) {
 			return BaselineReply{Model: row.model, StopReason: row.reason}, nil
 		})

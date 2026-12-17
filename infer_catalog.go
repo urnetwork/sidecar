@@ -268,6 +268,9 @@ type inferCatalogPolicyModel struct {
 	label           ComputeLabel
 	providerModelId string
 	harnessStrength HarnessStrength
+	harnessSettings *HarnessModelSettings
+	defaultEffort   InferEffort
+	providerEffort  InferEffort
 	measured        bool
 	measuredOn      string
 	frontier        bool
@@ -298,6 +301,8 @@ type InferCatalogEntry struct {
 	ToolBudget int64 `json:"tool_budget,omitempty"`
 	// The effective Harness strength from the release manifest or verified compute policy. Empty for a search endpoint.
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -325,6 +330,7 @@ type InferCatalogEntry struct {
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
 	clone.Efforts = slices.Clone(self.Efforts)
+	clone.HarnessSettings = self.HarnessSettings.clone()
 	clone.Modalities = slices.Clone(self.Modalities)
 	if self.Local != nil {
 		clone.Local = self.Local.clone()
@@ -345,7 +351,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
 		self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
-		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier
+		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort
 }
 
 // Discard every unverified claim, including the source of the strength.
@@ -354,6 +360,10 @@ func (self *InferCatalogEntry) clearHarnessStrength() {
 	self.Measured = false
 	self.MeasuredOn = ""
 	self.Frontier = false
+	if self.policyModel != nil && self.policyModel.harnessSettings != nil {
+		self.DefaultEffort = self.policyModel.providerEffort
+	}
+	self.HarnessSettings = nil
 	self.policyModel = nil
 }
 
@@ -423,7 +433,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
+		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -583,6 +593,12 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 		if entry.remote() && !entry.matchesPolicyModel() {
 			entry.clearHarnessStrength()
 		}
+		if !entry.HarnessSettings.valid() || !entry.HarnessSettings.supports(entry.Efforts) {
+			return nil, fmt.Errorf("%w: invalid harness settings", ErrInferCatalogInvalid)
+		}
+		if entry.HarnessSettings != nil && entry.HarnessSettings.Effort != "" {
+			entry.DefaultEffort = entry.HarnessSettings.Effort
+		}
 		entry.ToolBudget = 0
 		if 0 < settings.ToolBudgetWindowDivisor {
 			entry.ToolBudget = entry.ContextWindow / settings.ToolBudgetWindowDivisor
@@ -678,7 +694,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 			ContextWindow:   model.ContextWindow,
 			MaxOutput:       model.MaxOutput,
 			Tools:           model.Tools,
-			HarnessStrength: strength, Measured: measured, MeasuredOn: model.MeasuredOn,
+			HarnessStrength: strength, Measured: measured, MeasuredOn: model.MeasuredOn, HarnessSettings: model.HarnessSettings.clone(),
 			StructuredOutput: model.StructuredOutput,
 			Modalities:       model.Modalities,
 			License:          model.License,
