@@ -307,17 +307,24 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	})
 }
 
-// Records a protocol milestone from the authenticated relay or a device whose readiness was
-// verified. The provider alone cannot enter running.
+// Records a provisioning milestone from the authenticated relay. Only the
+// sponsor device's separate readiness report can open the billing window.
 func (self *EnclaveOrchestrator) Transition(ctx context.Context, ref EnclaveIncarnation, to protocol.EnclaveState) (*EnclaveRecord, error) {
 	switch to {
-	case enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveRunning, enclaveFailed:
+	case enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveFailed:
+		return self.transition(ctx, ref, to, nil)
 	default:
 		return nil, ErrEnclaveInvalid
 	}
+}
 
+// Commits the approved milestone and its journal time under one lease.
+func (self *EnclaveOrchestrator) transition(ctx context.Context, ref EnclaveIncarnation, to protocol.EnclaveState, ready *enclaveReadiness) (*EnclaveRecord, error) {
 	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
 		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if to == enclaveRunning && !ready.matches(record) {
+				return ErrEnclaveConflict
+			}
 			if expired, err := self.expire(record); expired || err != nil {
 				return err
 			}

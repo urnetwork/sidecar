@@ -384,12 +384,7 @@ func TestEnclaveProviderBootAndSilenceDoNotEnterOrEndRunning(t *testing.T) {
 	if err != nil || record == nil || record.State != enclaveCreating {
 		t.Fatalf("provider boot moved the state: %+v, %v", record, err)
 	}
-	for next := enclaveAttesting; next <= enclaveRunning; next++ {
-		record, err = orchestrator.Transition(t.Context(), ref, next)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	record = testEnclaveAdvanceMilestones(t, orchestrator, record, enclaveRunning)
 	clock.Advance(orchestrator.settings.Enclave.UnreachableAfter)
 	record, err = orchestrator.Reconcile(t.Context(), ref)
 	if err != nil || record == nil || record.State != enclaveRunning || !orchestrator.Unreachable(record) {

@@ -1,6 +1,7 @@
 package computeservice
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -22,21 +23,20 @@ func TestIndexerRunningWindowStartsAtHealthAndEndsAtProviderLoss(t *testing.T) {
 	}
 	joining := testEnclaveAdvanceMilestones(t, orchestrator, created, enclaveJoining)
 	var noTime time.Time
+	caller, report := testEnclaveReadiness(joining)
 	for _, partial := range []sidecar.EnclaveReadiness{
 		{HarnessServing: true, CardsTakenOver: true}, {MailReceiverUp: true}, {SearchUp: true},
 	} {
-		if partial.RoleReady(joining.Role) {
+		report.Health = partial
+		if _, err := orchestrator.Ready(t.Context(), caller, report); !errors.Is(err, ErrEnclaveConflict) {
 			t.Fatalf("incomplete role health accepted: %+v", partial)
 		}
 		clock.Advance(time.Second)
 		testReadEnclaveRunWindow(t, store, joining, noTime, noTime)
 	}
-	up := sidecar.EnclaveReadiness{MailReceiverUp: true, SearchUp: true}
-	if !up.RoleReady(joining.Role) {
-		t.Fatal("a healthy indexer was held for an unrelated service")
-	}
+	report.Health = sidecar.EnclaveReadiness{MailReceiverUp: true, SearchUp: true}
 	start := clock.Now()
-	running, err := orchestrator.Transition(t.Context(), ref, enclaveRunning)
+	running, err := orchestrator.Ready(t.Context(), caller, report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +71,15 @@ func TestIndexerDelayedDaemonHeldInJoining(t *testing.T) {
 	}
 	joining := testEnclaveAdvanceMilestones(t, orchestrator, created, enclaveJoining)
 	var noTime time.Time
-	health := sidecar.EnclaveReadiness{MailReceiverUp: true}
-	if health.RoleReady(joining.Role) {
+	caller, report := testEnclaveReadiness(joining)
+	report.Health.SearchUp = false
+	if _, err := orchestrator.Ready(t.Context(), caller, report); !errors.Is(err, ErrEnclaveConflict) {
 		t.Fatal("charged before search was ready")
 	}
 	clock.Advance(orchestrator.settings.Enclave.JoiningTimeout)
-	failed, err := orchestrator.Reconcile(t.Context(), ref)
-	if err != nil || failed == nil || failed.StateCause != EnclaveCauseTimeout || !failed.VmGone || provider.deleteCount != 1 || holds.releases != 1 {
+	report.Health.SearchUp = true
+	failed, err := orchestrator.Ready(t.Context(), caller, report)
+	if !errors.Is(err, ErrEnclaveTimeout) || failed == nil || failed.StateCause != EnclaveCauseTimeout || !failed.VmGone || provider.deleteCount != 1 || holds.releases != 1 {
 		t.Fatalf("joining timed out without cleanup: %v, %v", failed, err)
 	}
 	testReadEnclaveRunWindow(t, store, failed, noTime, noTime)
