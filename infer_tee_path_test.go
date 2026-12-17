@@ -701,6 +701,10 @@ type testTeePathWorld struct {
 	// where set, the providers' halves in place of the synthetic one (the Chutes adapter's tests take the registered
 	// halves)
 	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
+	// where set, the path's runner of each fetch ahead (the pin's tests run it in place); a goroutine where nil
+	ahead func(fetch func())
+	// the TEE path the router dispatches to
+	path *inferTeePath
 
 	stateLock sync.Mutex
 	received  []*testTeeReceived
@@ -1045,10 +1049,12 @@ func testTeePathWithRouter(t *testing.T, world *testTeePathWorld) *testTeePathWo
 		Charges:    charges,
 		Halves:     world.half,
 		SupportLog: world.supportLog,
+		Ahead:      world.ahead,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.path = path
 
 	paths := &inferRemotePaths{
 		paths: map[InferCatalogKind]InferRemotePath{InferCatalogKindTee: path, InferCatalogKindDirect: world.direct},
