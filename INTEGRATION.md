@@ -36,7 +36,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 560 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 577 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -56,7 +56,7 @@ This document refers to it rather than repeating it.
   the same day for TEE placement (CO-113, CO-116), and HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, for the improvement
   loops (CO-114, CO-117), which gate the second pass instead (section 10.7). HIMP-12 gates version 0 at M14.
   TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
-  IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16 gate the second pass.
+  IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17 gate the second pass.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -300,9 +300,9 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner asked to fold [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) into the designs (QD-1838).
-Entries 1 to 26 are folded. Section 10.10 holds 560 tests through DEC. Entry 17's fold (`c8f8f8efc`) brought UPD
+Entries 1 to 27 are folded. Section 10.10 holds 577 tests through MERGE. Entry 17's fold (`c8f8f8efc`) brought UPD
 after section 11's assessment of the other 400 tests, so 11.3.37 gives its targets from the handoff. Sections
-11.4.1 to 11.4.9 keep the later targets until the next assessment. Entries 27 to 30 follow in order. Once
+11.4.1 to 11.4.10 keep the later targets until the next assessment. Entries 28 to 30 follow in order. Once
 all are in, section 10 plans 623 tests ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6).
 Each fold updates §1, 10.4 to 10.7, 10.9 and 10.10. Status in §11 remains as assessed on the recorded tips.
 
@@ -792,7 +792,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **560 tests** in 46 areas: 247 P0, 292 P1 and 21 P2. It assumes the first version is all of
+This section plans **577 tests** in 47 areas: 261 P0, 295 P1 and 21 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -898,6 +898,8 @@ CACHE-9 and CACHE-13 to CACHE-16 the second pass, after the IREV tests. Entry 21
 test already in INTEGRATION.md changed its holds.
 
 Entry 26 adds DEC-1 to DEC-16 and revises MODEL-7’s removal case. The new tests use synthetic data and gate the second pass alone.
+
+Entry 27 adds MERGE-1 to MERGE-17. Connect’s three wire tests cover C23 separately. The 14 December field 18 assignment moved to 19 in QD-1928. The new tests use synthetic data and gate the second pass alone.
 
 ### 10.1 What a test is, and is not
 
@@ -1827,6 +1829,28 @@ parentheses.
 | [DEC-15](#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
 | [DEC-16](#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |
 
+**MERGE.** Peer identity, TLS sign-in and sharing programs
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MERGE-1](#merge-1) | Peer and session checks survive delayed delivery | P0 | second pass, on M1 | stack (test peers and session manager) |
+| [MERGE-2](#merge-2) | A delayed proof cannot replace a live epoch | P0 | second pass, on M1 | stack (scripted handshake clock) |
+| [MERGE-3](#merge-3) | Overlay reach stops at the exit | P0 | second pass, on M4 | stack (fake hosts and exits) |
+| [MERGE-4](#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
+| [MERGE-5](#merge-5) | Client removal and contract expiry free the right rows | P0 | second pass, on M1 | stack (fake session store and clock) |
+| [MERGE-6](#merge-6) | Network deletion preserves only the held copies | P0 | second pass, on M12a | stack (transactional test database) |
+| [MERGE-7](#merge-7) | Every reader agrees on the enclave claimant | P0 | second pass, on M14 | stack (two readers and a test log) |
+| [MERGE-8](#merge-8) | Publishing and route changes require the right approval | P0 | second pass, on M6 | stack (test policy and terminal) |
+| [MERGE-9](#merge-9) | Invites, tokens and forwarded headers stay within one origin | P0 | second pass, on M6 | stack (fake issuer and local HTTP service) |
+| [MERGE-10](#merge-10) | Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | stack (test keys and issuer) |
+| [MERGE-11](#merge-11) | A bind belongs to one prefix and one session | P0 | second pass, on M6 | stack (fake edge and two sessions) |
+| [MERGE-12](#merge-12) | Revocation clears charge consent and roll-up counts bytes once | P0 | second pass, on M6 | stack (test grant tables and clock) |
+| [MERGE-13](#merge-13) | Program import keeps the reviewed manifest and leaves history behind | P0 | second pass, on M13a | stack (two test vaults) |
+| [MERGE-14](#merge-14) | A share exposes the description and protects its graph | P0 | second pass, on M13a | stack (test DNS, sockets and page) |
+| [MERGE-15](#merge-15) | Only the scheduled runner can spend a standing approval | P0 | second pass, on M13a | stack (two test devices and a clock) |
+| [MERGE-16](#merge-16) | Sponsor consent bounds access to agent summaries | P0 | second pass, on M14 | stack (synthetic agents and enclave) |
+| [MERGE-17](#merge-17) | Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | stack (test terminal and bridge) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1961,8 +1985,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3), [PICK-17](#pick-17) |
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [IMP-7](#imp-7) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14), [GPLAN-8](#gplan-8), [HIMP-14](#himp-14), [IREV-2](#irev-2) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [IREV-4](#irev-4), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14), [GPLAN-8](#gplan-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [MERGE-13](#merge-13), [MERGE-14](#merge-14) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [IREV-4](#irev-4), [CACHE-9](#cache-9), [CACHE-14](#cache-14), [MERGE-15](#merge-15) |
 | CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-9](#fl-9), [FL-10](#fl-10) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [FL-9](#fl-9), [FL-10](#fl-10) |
@@ -2872,8 +2896,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 247 |
-| P1 | every other use case, at its milestone | 292 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 261 |
+| P1 | every other use case, at its milestone | 295 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2888,7 +2912,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30), [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-18](#cache-18), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-17](#cache-17), [CACHE-10](#cache-10), [CACHE-22](#cache-22), [CACHE-11](#cache-11); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29), [CACHE-23](#cache-23), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-19](#cache-19), [CACHE-24](#cache-24), [CACHE-12](#cache-12), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-25](#cache-25); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC, then entry 27's MERGE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16). Then MERGE: **P0** [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7), [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-11](#merge-11), [MERGE-12](#merge-12), [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16); **P1** [MERGE-4](#merge-4), [MERGE-10](#merge-10), [MERGE-17](#merge-17) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2903,8 +2927,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 951 `stack` leg-runs take at most 122 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 82 shards a night and 92 a week at the bounds,
+All 969 `stack` leg-runs take at most 124 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 83 shards a night and 93 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2915,7 +2939,7 @@ and fewer once the first runs measure real times.
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
   HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10,
-  TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, and DEC-1 to DEC-16 gate the second pass alone, by the same rule: neither
+  TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, and MERGE-1 to MERGE-17 gate the second pass alone, by the same rule: neither
   version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds
   on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
@@ -3058,7 +3082,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, and DEC-1 to DEC-16 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -21471,9 +21495,203 @@ model that caches by itself.
 2. Refresh the policy so the same name is measured for a strong harness. The next call journals a `model_change` of the same name with `changedBy: "policy"`, then a system message giving the strong harness’s skill section and tools. No tool the run had is taken back.
 3. Stop the run after a mode change’s `model_change` is journaled and before its system message, then reopen it. It resumes on one consistent path, in the mode that path records. Renderer IDs and earlier records are unchanged.
 
+#### MERGE. Peer identity, TLS sign-in and sharing programs
+
+<a id="merge-1"></a>
+
+##### MERGE-1. Peer and session checks survive delayed delivery
+
+*P0 · second pass, on M1 · stack (test peers and session manager) · from QD-1522, QD-1524*
+
+**Who** — Two peers, a third sender and a paused delivery queue.
+
+1. Send a frame on each P2P lane with its own peer’s source and then with a third party, control or self source. Only the first passes. Check the forged-source count independently of the opt-in counter.
+2. Queue a session-opened item and change verification, history admission and current session separately before delivery. Each change withholds the key. With key exposure enabled an unchanged session supplies the original cached key. With exposure disabled or a plaintext item the Peer carries none.
+
+<a id="merge-2"></a>
+
+##### MERGE-2. A delayed proof cannot replace a live epoch
+
+*P0 · second pass, on M1 · stack (scripted handshake clock) · from QD-1522*
+
+**Who** — A receiver and a peer making overlapping attempts.
+
+1. Present a proof for an unanswered attempt. The server opens no epoch.
+2. Complete a current attempt, delay an older attempt and replay it before and after the current epoch ends. Only the latter may open the older attempt.
+
+<a id="merge-3"></a>
+
+##### MERGE-3. Overlay reach stops at the exit
+
+*P0 · second pass, on M4 · stack (fake hosts and exits) · from QD-1522, QD-1523*
+
+**Who** — A bridge window, a host hook and two test exits.
+
+1. Send an overlay flow through the configured window to the hook. Repeat with an adjacent shared address outside the overlay. The exception covers only the overlay.
+2. Check the ordinary provider’s refusal and the enforcing exit’s drop. With enforcement off check the shadow count and incident. Both IPv6 documentation ranges fail the public-address check.
+
+<a id="merge-4"></a>
+
+##### MERGE-4. The simulated release resolves the same sibling modules
+
+*P1 · second pass, on M0 · stack (local module and license fixtures) · from QD-1522, QD-1530, QD-1583, QD-1618*
+
+**Who** — A release reviewer with offline module fixtures and test producer records.
+
+1. Compare root, CLI and release simulation. Check the first-party QUIC sibling, MIT-0 admission for asm v1.2.1 and the matched v1.36.12 protobuf tool and library. Change one in the fixture and require the discrepancy to surface.
+2. Order sn before server. Replace a historical producer seal in a fixture. The operator still sees qualification pending and cannot select the unqualified version.
+
+<a id="merge-5"></a>
+
+##### MERGE-5. Client removal and contract expiry free the right rows
+
+*P0 · second pass, on M1 · stack (fake session store and clock) · from QD-1620, QD-1622*
+
+**Who** — A network enrolling short-lived clients under a small test cap.
+
+1. Enroll once by auth key and once by API key. Remove both and observe both client sessions leave the count while a personal sign-in remains.
+2. Enroll a lifetime no-egress client. Check the separate sidecar limit still binds. Advance past one contract’s deadline. Only its origin row disappears.
+
+<a id="merge-6"></a>
+
+##### MERGE-6. Network deletion preserves only the held copies
+
+*P0 · second pass, on M12a · stack (transactional test database) · from QD-1621*
+
+**Who** — Two networks, each with a custom host, certificate account and all seven compute rows.
+
+1. Delete one under a partial hold. Check the required copies, map version change and all nine live-row removals. The other network stays intact.
+2. Inject a failure after the compute account closes and before commit in a fresh fixture. Neither partial copies nor live-row deletions become visible.
+
+<a id="merge-7"></a>
+
+##### MERGE-7. Every reader agrees on the enclave claimant
+
+*P0 · second pass, on M14 · stack (two readers and a test log) · from QD-1531, QD-1532*
+
+**Who** — Two sponsors and an indexer enclave.
+
+1. On independent devices derive both tag atoms with no saved policy. Claim the id once. Both readers reject a conflicting admission by the other sponsor.
+2. Project the designation and verify the id, effective time, claim, position and SSH signer. A replay at a later time does not restart the Team’s 24 hours.
+
+<a id="merge-8"></a>
+
+##### MERGE-8. Publishing and route changes require the right approval
+
+*P0 · second pass, on M6 · stack (test policy and terminal) · from QD-1506, QD-1508, QD-1510, QD-1711*
+
+**Who** — A config writer, a member, an admin and an older approver.
+
+1. Request invited access, accounts access and an open route separately. Check members approval for the first and admin approval for the latter two. Setting either new field makes an older approver refuse the whole version-6 request.
+2. Exercise the policy and standalone file forms. An unattended route or invite write fails. After confirmation the local table changes and the projection contains no emails.
+3. Without the open grant even a public prefix requires sign-in. With it, distinguish `/api/x` from `/apix` and keep encoded separators, double slashes and dot segments required.
+
+<a id="merge-9"></a>
+
+##### MERGE-9. Invites, tokens and forwarded headers stay within one origin
+
+*P0 · second pass, on M6 · stack (fake issuer and local HTTP service) · from QD-1502, QD-1503, QD-1508*
+
+**Who** — A visitor with two verified emails and sessions with and without an app client.
+
+1. Check the origin-specific invite digest against both emails and repeat on a second origin. The second origin cannot use the first digest. Enforce the invite limit.
+2. Read the visitor token’s claims. Check the user id for a Team member, the absent client on a browser sign-in and expiry under the controlled clock. The token’s key and MAC follow QD-1781 and are tested where that answer is folded.
+3. Capture service headers on each route. Preserve caller authorization and mixed-case `Ur-` headers only on public routes. No route leaks front cookies or accepts visitor-supplied forwarding headers.
+
+<a id="merge-10"></a>
+
+##### MERGE-10. Rotation and renewal retain only the intended charge authority
+
+*P1 · second pass, on M6 · stack (test keys and issuer) · from QD-1501, QD-1509, QD-1712*
+
+**Who** — An issuer with a head row, one without it and an edge using a test key set.
+
+1. Send a payment hint that conflicts with the stored grant. Check the stored grant wins on consent and renewal. With no head row use the hint. Omit it when payment is off.
+2. Load the test successor before promoting it. Verify grants across reload, retirement and expiry. Keys outside the charge set never authorize a bind.
+
+<a id="merge-11"></a>
+
+##### MERGE-11. A bind belongs to one prefix and one session
+
+*P0 · second pass, on M6 · stack (fake edge and two sessions) · from QD-1510, QD-1724*
+
+**Who** — A visitor whose sign-in and service connections can use different address families.
+
+1. Bind within the indicated prefix. Require visitor charge and return 421 on a different counted session. Repeat with an IPv4 /32 and an IPv6 /64.
+2. Change address family between login and bind. Count `OUTSIDE_PREFIX`. With ask the site can pay. With required the service gets no request.
+3. On required, exercise empty balance, unavailable edge and an unknown status. Require the top-up page, a retryable 503 and a protocol error respectively.
+
+<a id="merge-12"></a>
+
+##### MERGE-12. Revocation clears charge consent and roll-up counts bytes once
+
+*P0 · second pass, on M6 · stack (test grant tables and clock) · from QD-1504, QD-1505, QD-1507, QD-1719*
+
+**Who** — A visitor who remembers two sites, one with a grant.
+
+1. List both sites while hours retire across a month boundary. The monthly count includes each bound byte once and the grant row has no address.
+2. Revoke by id. The site remains but the next charge asks again. Revoke by origin and the site disappears. Expire another sign-in 90 days past its last use.
+
+<a id="merge-13"></a>
+
+##### MERGE-13. Program import keeps the reviewed manifest and leaves history behind
+
+*P0 · second pass, on M13a · stack (two test vaults) · from CO-50, CO-51, CA-108, CA-111, CA-115, CA-120*
+
+**Who** — A person exporting an agent graph and a colleague importing it.
+
+1. Start a prompt, launch children and favorite the program. Inspect the list and root ids. The launches appear in the run without duplicating program versions.
+2. Review an export with history and import it to the other vault. Verify the source file digest, agents and instructions. History remains in the file. No agent starts from the review.
+3. Remove a frozen file piece from the owner’s test vault. The list shows the share unavailable and the download answers 404.
+
+<a id="merge-14"></a>
+
+##### MERGE-14. A share exposes the description and protects its graph
+
+*P0 · second pass, on M13a · stack (test DNS, sockets and page) · from CA-112, CA-113, CA-114, CA-116, CA-117, CA-118, CA-121*
+
+**Who** — A member with a scope, an outside visitor and a Team admin.
+
+1. Approve sharing in a verified zone without other services. Check the scoped link and certificate, no endpoint use even after a downgrade and refusal of an ordinary registration. A wildcard alone opens no listener.
+2. Read the description signed out. The graph and file require sign-in. Change anyone to team and repeat with a nonmember. Off withdraws the share and denies new ones.
+3. Restore an allowed share in a new fixture. Include its live lease in the hourly scan. A synthetic hit kills that host.
+
+<a id="merge-15"></a>
+
+##### MERGE-15. Only the scheduled runner can spend a standing approval
+
+*P0 · second pass, on M13a · stack (two test devices and a clock) · from CA-109, CA-110, CA-119, QD-1520*
+
+**Who** — A member approving a scheduled digest and another member’s device.
+
+1. Review the disclosed tools, destinations and budgets. Check the approval’s body hash, stored effect key and the in-scope runner’s signed basis against the named run root.
+2. Vary signer, member, schedule, manifest, revocation, scope and each budget independently. Every mismatch pauses. A rule excludes a basis with the wrong evidence channel. A server gate never takes standing alone.
+
+<a id="merge-16"></a>
+
+##### MERGE-16. Sponsor consent bounds access to agent summaries
+
+*P0 · second pass, on M14 · stack (synthetic agents and enclave) · from QD-1292, QD-1314*
+
+**Who** — A sponsor, an agents’ enclave with egress and another member.
+
+1. Apply scoped consent and open a clean summary from the sponsor. The other member’s summary stays private. The enclave cannot admit a device or change sponsor settings.
+2. Write a tainted version. It waits for the person’s release. Verify the generated SDK surface needs no summaries switch.
+
+<a id="merge-17"></a>
+
+##### MERGE-17. Whole-device hiding and listing use distinct arguments
+
+*P1 · second pass, on M13a · stack (test terminal and bridge) · from CSURF-M11-02*
+
+**Who** — A person with two devices and a listed service.
+
+1. Filter the list by device name. Hides remain unchanged. Run `ur listeners hide device` and check both the listener and discovery views.
+2. Refuse an unattended unhide. Confirm `ur listeners unhide device` on the local test terminal and observe both views return. A per-port hide still acts only on that port.
+
 ## 11. Build targets (2026-12-16)
 
-*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. Entries 18 to 26 also joined after assessment. Their targets remain in 11.4.1 to 11.4.9 until the next assessment. It changes no test in section 10 and no gate.*
+*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. Entries 18 to 27 also joined after assessment. Their targets remain in 11.4.1 to 11.4.10 until the next assessment. It changes no test in section 10 and no gate.*
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the tests by status, priority and area.
@@ -21515,7 +21733,7 @@ model that caches by itself.
 | waits: harness | 5 | 0 | 4 | 1 | 5 |
 | **All** | **400** | **157** | **228** | **15** | **124** |
 
-UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. FL-1 to FL-10 (11.4.3), which joined with entry 20's fold, wait on the product too, since no code on the tips builds §47's checks, `ur install`'s line or the labs' training lines: 5 P0, 4 P1 and 1 P2. With the tests added through entry 26, 10.10 holds 560 tests.
+UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. FL-1 to FL-10 (11.4.3), which joined with entry 20's fold, wait on the product too, since no code on the tips builds §47's checks, `ur install`'s line or the labs' training lines: 5 P0, 4 P1 and 1 P2. With the tests added through entry 27, 10.10 holds 577 tests.
 
 By area, in 10.10's order:
 
@@ -22690,7 +22908,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 ### 11.4 Second-pass tests not yet in 10.10
 
-These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 26 stay in 11.4.1 to 11.4.9 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 27 stay in 11.4.1 to 11.4.10 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
 
 #### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
 
@@ -22907,23 +23125,23 @@ These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries th
 
 | Test | Pri. | Milestone | Status | Built by, or waits on |
 |---|---|---|---|---|
-| [MERGE-1](DESIGN-SECOND-PASS.md#merge-1) Peer and session checks survive delayed delivery | P0 | second pass, on M1 | after the fold lands | — |
-| [MERGE-2](DESIGN-SECOND-PASS.md#merge-2) A delayed proof cannot replace a live epoch | P0 | second pass, on M1 | after the fold lands | — |
-| [MERGE-3](DESIGN-SECOND-PASS.md#merge-3) Overlay reach stops at the exit | P0 | second pass, on M4 | after the fold lands | — |
-| [MERGE-4](DESIGN-SECOND-PASS.md#merge-4) The simulated release resolves the same sibling modules | P1 | second pass, on M0 | after the fold lands | — |
-| [MERGE-5](DESIGN-SECOND-PASS.md#merge-5) Client removal and contract expiry free the right rows | P0 | second pass, on M1 | after the fold lands | — |
-| [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) Network deletion preserves only the held copies | P0 | second pass, on M12a | after the fold lands | — |
-| [MERGE-7](DESIGN-SECOND-PASS.md#merge-7) Every reader agrees on the enclave claimant | P0 | second pass, on M14 | after the fold lands | — |
-| [MERGE-8](DESIGN-SECOND-PASS.md#merge-8) Publishing and route changes require the right approval | P0 | second pass, on M6 | after the fold lands | — |
-| [MERGE-9](DESIGN-SECOND-PASS.md#merge-9) Invites, tokens and forwarded headers stay within one origin | P0 | second pass, on M6 | after the fold lands | — |
-| [MERGE-10](DESIGN-SECOND-PASS.md#merge-10) Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | after the fold lands | — |
-| [MERGE-11](DESIGN-SECOND-PASS.md#merge-11) A bind belongs to one prefix and one session | P0 | second pass, on M6 | after the fold lands | — |
-| [MERGE-12](DESIGN-SECOND-PASS.md#merge-12) Revocation clears charge consent and roll-up counts bytes once | P0 | second pass, on M6 | after the fold lands | — |
-| [MERGE-13](DESIGN-SECOND-PASS.md#merge-13) Program import keeps the reviewed manifest and leaves history behind | P0 | second pass, on M13a | after the fold lands | — |
-| [MERGE-14](DESIGN-SECOND-PASS.md#merge-14) A share exposes the description and protects its graph | P0 | second pass, on M13a | after the fold lands | — |
-| [MERGE-15](DESIGN-SECOND-PASS.md#merge-15) Only the scheduled runner can spend a standing approval | P0 | second pass, on M13a | after the fold lands | — |
-| [MERGE-16](DESIGN-SECOND-PASS.md#merge-16) Sponsor consent bounds access to agent summaries | P0 | second pass, on M14 | after the fold lands | — |
-| [MERGE-17](DESIGN-SECOND-PASS.md#merge-17) Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | after the fold lands | — |
+| [MERGE-1](#merge-1) Peer and session checks survive delayed delivery | P0 | second pass, on M1 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-2](#merge-2) A delayed proof cannot replace a live epoch | P0 | second pass, on M1 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-3](#merge-3) Overlay reach stops at the exit | P0 | second pass, on M4 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-4](#merge-4) The simulated release resolves the same sibling modules | P1 | second pass, on M0 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-5](#merge-5) Client removal and contract expiry free the right rows | P0 | second pass, on M1 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-6](#merge-6) Network deletion preserves only the held copies | P0 | second pass, on M12a | not assessed | entry 27, pending review against a new tip |
+| [MERGE-7](#merge-7) Every reader agrees on the enclave claimant | P0 | second pass, on M14 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-8](#merge-8) Publishing and route changes require the right approval | P0 | second pass, on M6 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-9](#merge-9) Invites, tokens and forwarded headers stay within one origin | P0 | second pass, on M6 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-10](#merge-10) Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-11](#merge-11) A bind belongs to one prefix and one session | P0 | second pass, on M6 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-12](#merge-12) Revocation clears charge consent and roll-up counts bytes once | P0 | second pass, on M6 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-13](#merge-13) Program import keeps the reviewed manifest and leaves history behind | P0 | second pass, on M13a | not assessed | entry 27, pending review against a new tip |
+| [MERGE-14](#merge-14) A share exposes the description and protects its graph | P0 | second pass, on M13a | not assessed | entry 27, pending review against a new tip |
+| [MERGE-15](#merge-15) Only the scheduled runner can spend a standing approval | P0 | second pass, on M13a | not assessed | entry 27, pending review against a new tip |
+| [MERGE-16](#merge-16) Sponsor consent bounds access to agent summaries | P0 | second pass, on M14 | not assessed | entry 27, pending review against a new tip |
+| [MERGE-17](#merge-17) Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | not assessed | entry 27, pending review against a new tip |
 
 #### 11.4.11 Entry 28, SCOPE: First-release choices for compute, mail and support
 
