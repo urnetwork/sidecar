@@ -36,20 +36,22 @@
   },
   {
     "id": "inference:chutes",
-    "version": 1,
+    "version": 2,
     "revision": 0,
     "grace_days": 14,
     "since_ms": 1796083200000,
     "locales": [
       {
         "locale": "en",
-        "summary": "In a TEE that keeps Chutes' miners out, short of a physical attack; Chutes itself is trusted.",
+        "summary": "In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. It keeps the miner out, short of a physical attack; Chutes itself is trusted.",
         "exposed": [
           "Chutes itself. The check does not cover its code that reads your conversation inside the TEE, and its platform holds the disk keys, so Chutes could change what reads it without the check showing it.",
           "Other customers' models can run in the same TEE, kept apart by Chutes' software alone.",
           "Chutes' code reads a value fixed for you at the head of each request, which keeps others out of your cache and lets Chutes tell your requests from others', never who you are.",
           "The machine's holder, by a physical attack on its memory that no check detects. Published attacks need under $1,000 in parts, and a holder who has done this once can fake the check on every machine they run.",
           "The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it has, someone could fake the check without touching a machine.",
+          "Who holds the machine, and where it is: neither Chutes nor this device can tell.",
+          "Without touching the machine, its holder can see the size and timing of each piece of the answer, which can tell the conversation's topic, and can read a prompt from how Intel's chip splits it into tokens (2026 research).",
           "The external audit of the code on your device that checks the TEE is still pending.",
           "URnetwork's servers see the model, the token counts, the sizes, the times and the charge."
         ],

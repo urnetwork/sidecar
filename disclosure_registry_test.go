@@ -1,11 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
-// The disclosure registry (CTRUST-M11-01) on a fixture store built from testdata/disclosure/: §2.8's ids, the version-1
+// The disclosure registry (CTRUST-M11-01) on a fixture store built from testdata/disclosure/: §2.8's ids, the current
 // texts held to DESIGN-COMPUTE.md byte for byte, which ids ask, the locale's fallback, and a registry with no policy or
 // with an entry it refuses.
 //
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
-// version 1, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
+// version 2 for Chutes and version 1 otherwise, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
 // the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), the harness
 // form with each binary's <harness>, <vendor> and <readers> lines (CO-52) and its <training> line (CO-112, §47.8), and
 // the connect form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
@@ -233,7 +233,7 @@ func testDisclosureFilled(text *testDisclosureDesignText, replacements map[strin
 // enclave:gcp. Every other enclave id is its provider's name lowercased.
 var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aws"}
 
-// Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
+// The current version of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
 // filled for each provider, the cloud form for each customer cloud and the harness form for each binary; §21.6's search,
 // §25.12's connect form for Google and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
 // ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support with the
@@ -369,7 +369,7 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 	return version1
 }
 
-// Each fixture text is its section's version 1, byte for byte, the three enclave texts the one form filled with each
+// Each fixture text is its section's current version, byte for byte, the three enclave texts the one form filled with each
 // provider's line; each header's asks words are the registry's.
 func TestComputeDisclosureTextsVersion1(t *testing.T) {
 	version1 := testDisclosureDesignVersion1(t)
@@ -382,11 +382,18 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 		ids = append(ids, entry.Id)
 		want := version1[entry.Id]
 		if want == nil {
-			t.Errorf("the fixture carries %s, which no section's version 1 gives", entry.Id)
+			t.Errorf("the fixture carries %s, which no section gives", entry.Id)
 			continue
 		}
 		english := entry.English()
-		if entry.Version != 1 || entry.Revision != 0 || english == nil || entry.Locales[0] != english {
+		version := uint32(1)
+		if entry.Id == "inference:chutes" {
+			version = 2
+			if !strings.Contains(want.header, " · version 2 · AP: in a TEE, Chutes trusted · anonymous holder · ") {
+				t.Errorf("Chutes disclosure lacks its version or holder in §2.8: %s", want.header)
+			}
+		}
+		if entry.Version != version || entry.Revision != 0 || english == nil || entry.Locales[0] != english {
 			t.Errorf("%s: version %d revision %d, English first %v", entry.Id, entry.Version, entry.Revision, english != nil)
 			continue
 		}
@@ -500,7 +507,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 	for _, id := range order {
 		text := version1[id]
 		if text == nil {
-			t.Fatalf("no version 1 of %s", id)
+			t.Fatalf("no disclosure of %s", id)
 		}
 		english := &ComputePolicyDisclosureText{Locale: computePolicyEnglish, Summary: text.summary, Exposed: text.exposed, Private: text.private}
 		entry := &ComputePolicyDisclosure{Id: id, Version: 1, GraceDays: 14, SinceMs: 1796083200000, Locales: []*ComputePolicyDisclosureText{english}}

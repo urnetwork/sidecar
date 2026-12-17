@@ -161,11 +161,11 @@ const (
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
 // IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
 // IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, §46's GPLAN, which IC-42 names,
-// and §47's FL, which IC-43 names; no invariant names the sections between.
+// §47's FL, which IC-43 names, and §4.3.1's TEE, which IC-1 names.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
@@ -180,7 +180,7 @@ var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
 	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN", "FL"},
 	"E":             {"IMP"},
-	"C":             {"OVR"},
+	"C":             {"OVR", "TEE"},
 	"updates":       {"UPD"},
 }
 
@@ -220,9 +220,16 @@ type computeInvariantRow struct {
 var computeInvariantMatrix = []*computeInvariant{
 	{
 		id:      "IC-1",
-		summary: "a call to a model labeled A1, A2 or AP reaches only an instance its provider lists, whose evidence the device verified within 10 minutes against the newest policy and a current ticket; a failure refuses, with no fallback",
-		areas:   []string{"ATTEST", "INFER"},
+		summary: "a call to a model labeled A1, A2 or AP reaches only an instance its provider lists, whose evidence the device verified within 10 minutes against the newest policy and a current ticket, on a machine whose holder and location meet the run’s data and residency rules; a failure refuses, with no fallback",
+		areas:   []string{"ATTEST", "INFER", "TEE"},
 		rows: []*computeInvariantRow{
+			{
+				area:      "TEE",
+				point:     "the device refuses a machine whose custody evidence fails the data or residency rule, including a seller's unverified location claim",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
+			},
 			{
 				area:      "ATTEST",
 				point:     "the TDX verifier: a quote checked against the policy's profiles, its collateral fetched only by its client",
@@ -1735,7 +1742,7 @@ var computeInvariantMatrix = []*computeInvariant{
 	{
 		id:      "IC-40",
 		summary: "no direct-call overrun metric, dashboard query or monitor alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not: each counts by provider and model alone, and the monitor counts networks inside PostgreSQL without naming them",
-		areas:   []string{"OVR"},
+		areas:   []string{"OVR", "TEE"},
 		rows: []*computeInvariantRow{
 			{
 				area:      "OVR",
