@@ -310,14 +310,14 @@ func TestComputeTierCheckoutRefusesWithoutStripe(t *testing.T) {
 	}
 }
 
-// A checkout naming the monthly mode is refused as the tiers it became, as is a tier with a pack or threshold beside it
+// A checkout naming the monthly mode is refused as the tiers it became, as is a tier with credits or threshold beside it
 // or one §48.5 does not name; a tier alone passes the shape check (§48.6).
 func TestComputeCheckoutTiersReplaceTheMonthlyPlan(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	networkId, memberId := sidecar.NewId(), sidecar.NewId()
 	for name, request := range map[string]*ComputeCheckoutRequest{
 		"the monthly mode":      {NetworkId: networkId, MemberId: memberId, AutoRenew: model.ComputeAutoRenewModeMonthly},
-		"a tier with a pack":    {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierMini, PackCredits: 25},
+		"a tier with credits":   {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierMini, Credits: 25},
 		"a tier with threshold": {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierPro, AutoRenew: model.ComputeAutoRenewModeThreshold},
 		"a tier with a T":       {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierUltra, BelowNanoUsd: 1},
 		"a tier not sold":       {NetworkId: networkId, MemberId: memberId, Tier: 4},
