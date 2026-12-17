@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The compute tiers' products (DESIGN-COMPUTE §48.5, §48.6; D-TIER-1, D-TIER-2, D-TIER-12, D-TIER-18; R-TIER-1 to
 // R-TIER-3; entry 23 of DESIGN-SECOND-PASS.md until its fold): the compute.* product family the App Store, Google Play
 // and Stripe sell, which server's store and Stripe paths credit and the apps' sdk offers, all reading it here so they
