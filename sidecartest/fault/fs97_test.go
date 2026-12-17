@@ -10,7 +10,10 @@ package fault
 // two devices at one pin.
 //
 // The world: the admission suite's network (sidecartest.AdmissionNet), every verifier of it compared after each entry,
-// on the Net's FakeApi, where the owner's device enrolls and posts its acts as any sidecar does. The device's
+// on the Net's FakeApi, where the owner's device enrolls and posts its acts as any sidecar does. That log is a hosted
+// network's, so the network answers Pro's tier: every device learns its tier at each generation (QD-1887), and on
+// Community the owner's device, which holds no storage engines, would find its log on an island it cannot open
+// ("storage store unreachable") and post none of its acts. The device's
 // authority is the suite's reference state, read through fs97Authority as TEAM-M2-10's ConfigAuthority reads a
 // follower's, since no host here runs a ConfigClient for the device. Its group view is sidecartest.FakeStaleGroupView
 // until a host installs KEYS-M4-01's; the groups' calendar is a fake clock of its own that moves a week each
@@ -33,6 +36,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -194,6 +199,8 @@ func newFs97WorldOn(t *testing.T, beforeDevice func(net *sidecartest.Net)) *fs97
 	tier.Settings = settings
 	suite := sidecartest.NewAdmissionNet(t, tier)
 	t.Cleanup(suite.Close)
+	// the suite's log is api's, a hosted network's: Pro, set before the owner's device first asks for its limits
+	net.Fakes().Quota.SetLimits(connect.Id(suite.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 
 	if beforeDevice != nil {
 		beforeDevice(net)
