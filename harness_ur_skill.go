@@ -32,7 +32,9 @@ func harnessWeakSkill(text string) string {
 	}
 	commands := map[string]string{}
 	for _, command := range harnessUrCommands() {
-		commands[command.tool] = "ur " + command.name
+		if command.name != "harness models" {
+			commands[command.tool] = "ur " + command.name
+		}
 	}
 	return harnessSkillToolName.ReplaceAllStringFunc(strings.Join(retained, "\n"), func(name string) string {
 		if command, ok := commands[name]; ok {

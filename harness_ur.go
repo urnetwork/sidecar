@@ -68,7 +68,7 @@ func (self *harnessUrTool) Tier() string {
 	return HarnessToolTierRead
 }
 
-// Execute only a help request resolved by a live run. Other commands already dispatched to their built-ins.
+// Only help is served here, after resolution in a live run. Other commands already dispatched to their built-ins.
 func (self *harnessUrTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	if self.help == "" {
 		return nil, ErrHarnessToolOutsideProfile
@@ -162,6 +162,27 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	}
 	if help && len(lines) > 0 {
 		return &harnessUrInvocation{tool: &harnessUrTool{help: strings.Join(lines, "\n")}, spec: spec, args: args}, nil
+	}
+	if len(words) > 0 {
+		closest := ""
+		best := self.harness.settings.ToolRefusalByteCount
+		for _, command := range harnessUrCommands() {
+			prefix := strings.Fields(command.name)
+			typed := strings.Join(words[:min(len(prefix), len(words))], " ")
+			if len(typed) > len(command.name)+best {
+				continue
+			}
+			distance := harnessCommandDistance(typed, command.name)
+			if distance < best {
+				if _, _, ok := self.urTool(ctx, command); ok {
+					best = distance
+					closest = command.help()
+				}
+			}
+		}
+		if closest != "" {
+			return nil, fmt.Errorf("No such command in this run. Did you mean %s?", closest)
+		}
 	}
 	return nil, errors.New("No such command in this run. Try ur help.")
 }
