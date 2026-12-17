@@ -174,6 +174,8 @@ type MailReceiverStream struct {
 
 // What NewMailReceiver builds on.
 type MailReceiverArgs struct {
+	// The indexer enclave's additional serving restrictions, nil for an ordinary receiver.
+	Indexer *EnclaveIndexerServingGate
 	// mx, or mx.<scope> for a Team scope's receiver, as POST /dns/key-record and smtp/25/<host> name it.
 	Host string
 	// Sidecar.Listen, through §5.4's gate, which may answer *ApprovalPendingError.
@@ -575,6 +577,10 @@ func (self *MailReceiver) serve(ctx context.Context, listener MailReceiverListen
 		conn.reset(protocol.StreamResetCode_RST_IDENTITY)
 		return
 	}
+	if allowed, _ := self.args.Indexer.receiving(self.clock.Now()); !allowed {
+		conn.Close()
+		return
+	}
 	if self.args.Admit != nil {
 		served := func() []byte {
 			self.stateLock.Lock()
@@ -675,6 +681,10 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 		self.problem = problem
 	}()
 
+	// Revoke serving even during a failure reading the keychain or the published records.
+	if allowed, _ := self.args.Indexer.receiving(self.clock.Now()); !allowed {
+		self.setServed(listener, nil, nil)
+	}
 	if err := self.tlsa.load(); err != nil {
 		// unread records publish nothing and serve nothing new, never a key taken as live that is not
 		fail("tlsa records", err)
@@ -734,6 +744,20 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 	if pending != nil {
 		if at, ok := keyLiveAt(pending); ok && now.Before(at) {
 			soonestLive(at)
+		}
+	}
+	if serve == nil && self.args.Indexer != nil && !liveAt.IsZero() && problem == "" {
+		problem = "waiting for the mail host key to go live"
+	}
+	if serve != nil {
+		if allowed, at := self.args.Indexer.receiving(self.clock.Now()); !allowed {
+			serve = nil
+			if !at.IsZero() {
+				soonestLive(at)
+				problem = "waiting for the Team's indexer notice period"
+			} else {
+				problem = "waiting for an active mail designation and listen grant"
+			}
 		}
 	}
 	if serve != nil && served == nil && !self.communityMayServe(ctx, listener) {

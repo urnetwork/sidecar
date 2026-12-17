@@ -92,6 +92,8 @@ type mailReceiverFactory func(args *mailReceiverFactoryArgs) (*MailReceiver, fun
 
 // What a receiver is built over.
 type mailReceiverFactoryArgs struct {
+	// Only the network's indexer enclave waits for its Team notice period.
+	Indexer *EnclaveIndexerServingGate
 	// The signed network-scope mail designation of this daemon, checked before each direct bind.
 	DirectMxEligible func() bool
 	Evs              *EvsClient
@@ -801,6 +803,12 @@ func (self *MailClient) receiverEligible(binding *MailBinding) bool {
 	if err != nil {
 		return false
 	}
+	if state != nil {
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			_, ok := enclaveMailDesignation(state, self.sidecarId, binding.IndexerServices, self.clock.Now().UnixMilli(), 0)
+			return ok
+		}
+	}
 	return MailReceiverEligible(state, self.sidecarId, binding.IndexerServices)
 }
 
@@ -876,6 +884,22 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		Settings: self.settings.Receive,
 		Clock:    self.clock,
 		Log:      self.log,
+	}
+	if binding.Config != nil {
+		state, err := binding.Config()
+		if err != nil || state == nil {
+			return nil, errors.New("mail receiver needs the current network configuration")
+		}
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			settings := DefaultEnclaveSettings()
+			if self.sidecar != nil {
+				settings = self.sidecar.settings.Enclave
+			}
+			args.Indexer = &EnclaveIndexerServingGate{
+				SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: settings,
+				MayListen: func() bool { return self.mayReceive(binding) },
+			}
+		}
 	}
 	if self.Profile().MayIndex() && binding.Config != nil {
 		args.DirectMxEligible = func() bool {
