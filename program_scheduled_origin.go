@@ -14,6 +14,7 @@ import (
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
 	program      Id
+	approval     Id
 	schedule     Id
 	root         Id
 	models       map[string]string
@@ -29,7 +30,7 @@ type programScheduledRun struct {
 // cannot install a standing origin from a tool, control or attach request.
 func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	approval := self.Approval
-	run := &programScheduledRun{program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
+	run := &programScheduledRun{approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
 		tools: slices.Clone(approval.Tools), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	if self.Version != nil {

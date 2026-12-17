@@ -18,6 +18,24 @@ import (
 // This does not spend the request a second time. The original decision
 // authorized the activation, whose linked effect the caller must verify.
 func (self *Sidecar) programScheduleDecision(ctx context.Context, id Id) ([]byte, error) {
+	verified, err := self.programScheduleApproval(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return verified.action, nil
+}
+
+// What the runner must be able to read again before a scheduled action.
+// The governing evidence remains the person's own decision channel.
+type programScheduleApproval struct {
+	action  []byte
+	channel protocol.ApprovalChannel
+	member  Id
+}
+
+// Read the signed request and decision from the same member's vault.
+// A different member's approval cannot serve as this schedule's basis.
+func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*programScheduleApproval, error) {
 	record, err := self.Record()
 	if err != nil {
 		return nil, err
@@ -73,7 +91,7 @@ func (self *Sidecar) programScheduleDecision(ctx context.Context, id Id) ([]byte
 		return nil, err
 	}
 	approver := recordIdOf(decision.Decision.GetApproverMemberId())
-	if rule.ApproverCount() > 1 || !rule.Names(approver) || !rule.AdminClauseMet([]Id{approver}) {
+	if approver != owner || rule.ApproverCount() > 1 || !rule.Names(approver) || !rule.AdminClauseMet([]Id{approver}) {
 		return nil, ErrProgramScheduleRefused
 	}
 	if refusal := spendUnderRuleAt(decision, rule, request.Action, states); refusal != nil {
@@ -82,5 +100,5 @@ func (self *Sidecar) programScheduleDecision(ctx context.Context, id Id) ([]byte
 	if follower != self.ConfigFollower() || client != follower.Client() || client.Fork() != nil {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	return bytes.Clone(request.Action.Bytes), ctx.Err()
+	return &programScheduleApproval{action: bytes.Clone(request.Action.Bytes), member: owner, channel: protocol.ApprovalChannel(decision.Decision.GetChannel())}, ctx.Err()
 }
