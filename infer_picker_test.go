@@ -217,3 +217,37 @@ func TestInferPickerPlanPair(t *testing.T) {
 		t.Fatalf("disconnected plan visible %+v %v", hidden, err)
 	}
 }
+
+// A below-threshold pick can run after the person chooses it. The advisory
+// attaches to its first start, without entering any prompt seen by the model.
+func TestInferPickerWarningOnce(t *testing.T) {
+	const warning = "Not recommended for hard bugs"
+	row := &InferPickerRow{Id: harnessTestModel, Tag: picker.Tag{Task: picker.HardBug, Status: warning, Worker: picker.Metrics{Success: 0.2}, Reference: picker.Metrics{Success: 0.9}}}
+	listing := &InferModelsListing{Picker: &InferPicker{Rows: []*InferPickerRow{row}}}
+	spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "hard_bug", Name: "fixture"}, &InferModelsSettings{Picks: map[string]string{"hard_bug": row.Id}}, listing)
+	if err != nil || spec.pickWarning != warning {
+		t.Fatalf("lost advisory %+v %v", spec, err)
+	}
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, spec)
+	router.script(harnessTextCall("first"), harnessTextCall("second"))
+	for i := range 2 {
+		warned := 0
+		for _, event := range harnessAmplifierPrompt(t, agent) {
+			var line string
+			if event.Type == HarnessEventAgentStart && event.Decode("pick_warning", &line) && line == warning {
+				warned++
+			}
+		}
+		if warned != 1-i {
+			t.Fatalf("turn %d got %d advisories", i, warned)
+		}
+	}
+	for _, request := range router.made() {
+		data, err := json.Marshal(request.Messages)
+		if err != nil || strings.Contains(string(data), warning) {
+			t.Fatalf("picker leaked into the prompt: %v", err)
+		}
+	}
+}

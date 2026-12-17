@@ -325,6 +325,14 @@ func (self *Harness) resolveTask(ctx context.Context, spec *HarnessAgentSpec) (*
 	return inferTaskSpec(spec, settings, listing)
 }
 
+// Missing evidence does not imply that a model failed a capability test.
+func (self *InferPickerRow) pickWarning() string {
+	if !self.Tag.Disabled && !self.Tag.Recommended && self.Tag.Reference.Success > 0 && self.Tag.Worker.Success*2 < self.Tag.Reference.Success {
+		return self.Tag.Status
+	}
+	return ""
+}
+
 // Keep the explicit combination intact, including a saved choice of worker alone.
 func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listing *InferModelsListing) (*HarnessAgentSpec, error) {
 	task := cmp.Or(spec.Task, string(picker.Chat))
@@ -338,6 +346,7 @@ func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listin
 			return nil, fmt.Errorf("%w: %s is unavailable", ErrInferPickRequired, choice)
 		}
 		out.picked = true
+		out.pickWarning = row.pickWarning()
 		out.Model = pair.Worker
 		if out.Mentor == "" && out.Fallback == "" {
 			if pair.Role == "review" {
@@ -360,6 +369,7 @@ func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listin
 					if row == nil || row.Disabled != "" {
 						return nil, ErrInferPickRequired
 					}
+					out.pickWarning = row.pickWarning()
 				}
 				if entry.Unavailable != "" || (settings.Default == "" && entry.Kind != InferCatalogKindLocal) {
 					return nil, ErrInferPickRequired

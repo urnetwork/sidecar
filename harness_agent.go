@@ -41,6 +41,8 @@ type HarnessAgentSpec struct {
 	// The type is chosen by the person or the program, never inferred from a prompt.
 	Task   string
 	picked bool
+	// A single advisory upon opening an allowed row below the recommendation threshold.
+	pickWarning string
 	// Restricts a prompt to reads until the person accepts the plan.
 	PlanFirst bool
 	// Keep a single workspace when the bench suggests concurrent attempts.
@@ -142,19 +144,21 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	reader       *harnessReaderSchema
-	harness      *Harness
-	id           Id
-	statusCardId Id
-	name         string
-	spec         *HarnessAgentSpec
-	profile      HarnessProfile
-	run          *HarnessRun
-	workspace    *harnessWorkspace
-	toolSet      *harnessToolSet
-	subscribers  *harnessSubscribers
-	workEvents   harnessWorkEvents
-	maxTurns     int
+	// Accessed only by the serialized turn loop.
+	pickWarningShown bool
+	reader           *harnessReaderSchema
+	harness          *Harness
+	id               Id
+	statusCardId     Id
+	name             string
+	spec             *HarnessAgentSpec
+	profile          HarnessProfile
+	run              *HarnessRun
+	workspace        *harnessWorkspace
+	toolSet          *harnessToolSet
+	subscribers      *harnessSubscribers
+	workEvents       harnessWorkEvents
+	maxTurns         int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
