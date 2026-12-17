@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The redactor's kinds and decoding, the person's list and the live check (DESIGN-COMPUTE §37.5 to §37.8; SCRUB-1,
 // SCRUB-2, SCRUB-3, SCRUB-5, SCRUB-6, SCRUB-8, SCRUB-11 at the unit's level): a token found in every encoding the
 // decoder reads, never-candidates left as written, an AWS key's pair, ur's formats redacted by rule with no question
@@ -501,5 +503,105 @@ func TestScrubFillsGoOnlyToTheirService(t *testing.T) {
 	fills.Clear()
 	if filled, _ := fills.FillUrl(marked, false); filled != marked {
 		t.Fatalf("cleared, filled %q", filled)
+	}
+}
+
+// The same list decision follows a secret across private seals and shared
+// writes, including a generic password echoed without its original field.
+func TestScrubSharedWriteUsesTheDecision(t *testing.T) {
+	list := newTestRedactionList(t, nil, 24)
+	list.settings.KeepNewValuesUntilAnswered = true
+	redactor := newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	value := testScrubToken("", testScrubAlnum, 26, 41)
+	text := []byte("postgres://fixture:" + value + "@db.example/")
+	encoded := []byte(base64.StdEncoding.EncodeToString([]byte("x=" + value)))
+	if sealed, _ := redactor.Redact(text); !bytes.Equal(sealed, text) {
+		t.Fatal("the pending value changed before the answer")
+	}
+	if len(redactor.Scan(encoded)) != 1 {
+		t.Fatal("pending match permitted on a shared write")
+	}
+	view, err := list.List()
+	if err != nil || len(view.Entries) != 1 {
+		t.Fatal("expected one question")
+	}
+	id := view.Entries[0].Id
+	if _, err := list.Decide([]*RedactionDecision{{EntryId: id, Answer: RedactionAnswerKeep}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(redactor.Scan(text)) != 0 || len(redactor.Scan(encoded)) != 0 {
+		t.Fatal("kept match still blocks a shared write")
+	}
+	if _, err := list.Decide([]*RedactionDecision{{EntryId: id, Answer: RedactionAnswerRedact}}); err != nil {
+		t.Fatal(err)
+	}
+	if shared, _ := redactor.RedactShared(encoded); !bytes.Contains(shared, []byte("[REDACTED:url-credential]")) {
+		t.Fatalf("unexpected shared marker %q", shared)
+	}
+	if sealed, _ := redactor.Redact([]byte("echo " + value)); bytes.Contains(sealed, []byte(value)) {
+		t.Fatal("the bare value survived the seal")
+	}
+}
+
+// A forged Keep must never weaken a rule-mandated decision, even inside a
+// batch containing an otherwise valid decision.
+func TestScrubAlwaysCannotBeKept(t *testing.T) {
+	list := newTestRedactionList(t, nil, 25)
+	redactor := newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	token := testScrubToken("urn_", testScrubUpper, 52, 45)
+	pat := testScrubToken("ghp_", testScrubAlnum, 36, 46)
+	redactor.Redact([]byte(token + " " + pat))
+	view, _ := list.List()
+	decisions := []*RedactionDecision{}
+	for _, entry := range view.Entries {
+		decisions = append(decisions, &RedactionDecision{EntryId: entry.Id, Answer: RedactionAnswerKeep})
+	}
+	if _, err := list.Decide(decisions); !errors.Is(err, ErrRedactionAnswer) {
+		t.Fatal("rule change accepted")
+	}
+	view, _ = list.List()
+	if len(view.Asks) != 1 || !view.Asks[0].Open() {
+		t.Fatal("batch applied partially")
+	}
+	if len(redactor.Scan([]byte(token))) != 1 {
+		t.Fatal("mandatory match escaped")
+	}
+}
+
+// A repeated sighting after Drop must join the current question even when
+// all of the changes occurred on the same clock tick.
+func TestScrubSingleOpenQuestionAfterDrop(t *testing.T) {
+	list := newTestRedactionList(t, nil, 26)
+	runId := NewId()
+	where := &RedactWhere{RunId: &runId}
+	for seed := uint64(1); seed <= 3; seed++ {
+		pat := testScrubToken("ghp_", testScrubAlnum, 36, seed)
+		if _, _, err := list.redactText([]byte(pat), false, where, true, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if seed == 1 {
+			if _, err := list.Drop("run:" + runId.String()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	view, _ := list.List()
+	if len(view.Asks) != 2 || len(view.Asks[0].EntryIds) != 2 {
+		t.Fatal("a later occurrence replaced an open question")
+	}
+}
+
+// Short marker pointers can collide. Neither secret can be filled after a collision.
+func TestScrubAmbiguousMarkerRefusesFill(t *testing.T) {
+	const marker = "[REDACTED:github-pat:1234abcd]"
+	fills := &ScrubRunFills{}
+	for _, value := range []string{"first synthetic value", "other synthetic value"} {
+		fills.add(marker, []byte(value), "github-pat", []string{"api.github.com"})
+	}
+	url := "https://api.github.com/user?token=" + marker
+	if got, refusals := fills.FillUrl(url, false); got != url || len(refusals) != 1 {
+		t.Fatal("ambiguous marker was filled")
 	}
 }

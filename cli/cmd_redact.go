@@ -50,7 +50,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "redactions",
 		usage:   urRedactionsUsage,
-		summary: "list your redaction list and its open questions, and answer them",
+		summary: "show redaction decisions and answer open questions",
 		run:     runUrRedactions,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urRedactionsMethods)
@@ -80,10 +80,18 @@ const urRedactArgvWarning = "Your shell may keep this in its history file"
 
 // Reads the string, shows what the list will do, asks once, then has the daemon add it as redact.
 func runUrRedact(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	network := urOptionString(options, "--network")
-	var value []byte
-	if text := urOptionString(options, "<string>"); text != "" {
+	text := urOptionString(options, "<string>")
+	if text != "" {
 		fmt.Fprintf(cli.stderr, "%s.\n", urRedactArgvWarning)
+	}
+	return urRedact(ctx, cli, urOptionString(options, "--network"), text)
+}
+
+// The terminal and console share the same preview and confirmation. An omitted
+// value is always read from the controlling terminal with echo disabled.
+func urRedact(ctx context.Context, cli *urCli, network string, text string) error {
+	var value []byte
+	if text != "" {
 		value = []byte(text)
 	} else {
 		read, err := readPassFromTty(cli, "String to redact (not shown): ")
@@ -114,7 +122,7 @@ func runUrRedact(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("It is short, so it may be part of other text.\n")
 	}
 	if !preview.PlacesCounted {
-		cli.printf("Earlier history is not searched yet: the history rewrite is not built, so what was recorded before keeps it.\n")
+		cli.printf("Earlier history will still contain this text. Only future matches on this device will be redacted.\n")
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
@@ -128,9 +136,9 @@ func runUrRedact(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodRedact, &sidecar.RedactionsValueParams{Network: network, Value: value}, true, decided); err != nil {
 		return err
 	}
-	cli.printf("On your redaction list as redact: it is redacted wherever it is met from now on, before any model reads it.\n")
+	cli.printf("Added to the redaction list on this device.\n")
 	if decided.HistoryRewritePending {
-		cli.printf("Earlier history that holds it is rewritten once the history rewrite is built.\n")
+		cli.printf("Earlier history has not been rewritten.\n")
 	}
 	return nil
 }
@@ -182,7 +190,7 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 		}
 		cli.printf("\n")
 		if decided.HistoryRewritePending {
-			cli.printf("Redacted from now on; earlier history that holds them is rewritten once the history rewrite is built.\n")
+			cli.printf("Redacted from now on. Earlier history has not been rewritten.\n")
 		}
 		return nil
 	}

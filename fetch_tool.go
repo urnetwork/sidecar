@@ -474,10 +474,9 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 	if run := call.Run(); run != nil {
 		fills = run.ScrubFills()
 	}
-	tainted := 0 < len(view.TaintReasons())
 	effect := &fetchUnlistedUrlEffect{
 		fetch: func(ctx context.Context) (*FetchedPage, error) {
-			return self.fetch(ctx, runId, agentId, arguments.Url, fills, tainted)
+			return self.fetch(ctx, runId, agentId, arguments.Url, fills, view.Tainted())
 		},
 		entries: self.entries,
 		ran: func(effect *fetchUnlistedUrlEffect) {
@@ -535,7 +534,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 		if self.listing(call, view, arguments.Url, true) == FetchListingOutward {
 			return nil, ErrWebFetchAskAgain
 		}
-		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run().ScrubFills(), 0 < len(view.TaintReasons()))
+		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run().ScrubFills(), view.Tainted())
 		if err != nil {
 			return nil, err
 		}
@@ -605,9 +604,30 @@ func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUr
 	if fills != nil {
 		filledUrl, _ = fills.FillUrl(rawUrl, tainted)
 	}
+	if filledUrl != rawUrl {
+		ctx = context.WithValue(ctx, fetchFilledRequest{}, true)
+	}
 	page, err := self.fetcher.Fetch(ctx, filledUrl, route)
 	if err != nil {
+		if filledUrl != rawUrl {
+			// A transport error can quote the request URL.
+			return nil, &FetchError{Code: FetchCodeOf(err), Sent: FetchSent(err), Message: "the private request failed"}
+		}
 		return nil, err
+	}
+	if fills != nil && fills.Count() != 0 {
+		// Sanitize the entire structured result before deriving links or
+		// retaining any page in the run cache.
+		encoded, err := json.Marshal(page)
+		if err != nil {
+			return nil, fetchRefusal(FetchCodeUnreachable, nil, "the page could not be read")
+		}
+		defer clear(encoded)
+		clean := &FetchedPage{}
+		if json.Unmarshal(fills.Unfill(encoded), clean) != nil {
+			return nil, fetchRefusal(FetchCodeUnreachable, nil, "the page could not be redacted")
+		}
+		page = clean
 	}
 	self.cache.Put(runId, rawUrl, page)
 	return page, nil

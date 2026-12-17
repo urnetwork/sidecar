@@ -9,7 +9,10 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -101,5 +104,70 @@ func TestHarnessLiveCheckWithoutAListKeepsUrFormats(t *testing.T) {
 	encoded, _ := json.Marshal(router.made())
 	if strings.Contains(string(encoded), urKey) || !strings.Contains(string(encoded), "[REDACTED:urn-api-key:") {
 		t.Fatalf("%s", encoded)
+	}
+}
+
+// The fetcher's copy, the cache, the model text, and the details all have
+// different lifetimes. Only the single outbound hop gets the filled URL.
+func TestScrubWebFetchOnlyFillsOwnService(t *testing.T) {
+	world := newTestWebFetchWorld(t, nil)
+	value := testScrubToken("ghp_", testScrubAlnum, 36, 61)
+	marker := "[REDACTED:github-pat:1234abcd]"
+	world.run.ScrubFills().add(marker, []byte(value), "github-pat", []string{"api.github.com"})
+	const base = "https://api.github.com/user?token="
+	encoded := base64.StdEncoding.EncodeToString([]byte("x=" + value))
+	world.fetcher.fetch = func(ctx context.Context, rawUrl string) (*FetchedPage, error) {
+		if rawUrl != base+value || ctx.Value(fetchFilledRequest{}) == nil {
+			return nil, errors.New("expected a private single-hop fetch")
+		}
+		page := testWebFetchPage(rawUrl, "echo "+encoded+" "+value)
+		page.Links = []*FetchLink{{Url: rawUrl}}
+		return page, nil
+	}
+	result, err := world.call(`{"url":"` + base + marker + `"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, ok := world.tool.cache.Get(world.run.Id(), base+marker)
+	if !ok {
+		t.Fatal("missing cached page")
+	}
+	data, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{result.Text, string(result.Details), string(data)} {
+		if strings.Contains(text, value) || strings.Contains(text, encoded) || !strings.Contains(text, marker) {
+			t.Fatal("raw value in the page projection or missing marker")
+		}
+	}
+}
+
+// A listed value split at every possible delta boundary stays out of the
+// rendered stream, and the final text precedes the termination event.
+func TestScrubStreamBoundaries(t *testing.T) {
+	value := "private-fixture"
+	list := newTestRedactionList(t, nil, 49)
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for split := 1; split < len(value); split++ {
+		var out strings.Builder
+		stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) {
+			if event.Kind == InferEventEnd && !strings.HasSuffix(out.String(), " done") {
+				t.Fatal("tail came after end")
+			}
+			out.WriteString(event.Text)
+		}}
+		stream.accept(&InferEvent{Kind: InferEventText, Text: "echo " + value[:split]})
+		stream.accept(&InferEvent{Kind: InferEventText, Text: value[split:] + " done"})
+		stream.accept(&InferEvent{Kind: InferEventEnd})
+		if !strings.HasPrefix(out.String(), "echo [REDACTED:redact:") || strings.Contains(out.String(), value) {
+			t.Fatalf("split %d leaked", split)
+		}
 	}
 }

@@ -39,7 +39,7 @@ type scrubSpan struct {
 func scrubFindCandidates(text []byte, pii bool, settings *ScrubSettings, windows func(data []byte) []scrubCandidate) []scrubCandidate {
 	candidates := []scrubCandidate{}
 	direct, _ := findRedactMatches(text, pii)
-	direct = append(direct, scrubPairMatches(text, direct, settings.PairLineCount)...)
+	direct = append(scrubPairMatches(text, direct, settings.PairLineCount), direct...)
 	for _, match := range direct {
 		candidates = append(candidates, scrubCandidate{start: match.Start, end: match.End, rule: match.Rule, class: match.Class,
 			value: text[match.Start:match.End]})
@@ -51,6 +51,7 @@ func scrubFindCandidates(text []byte, pii bool, settings *ScrubSettings, windows
 		inner := []scrubCandidate{}
 		if settings.DecodePrintableFraction <= scrubPrintableFraction(decoded.data) {
 			matches, _ := findRedactMatches(decoded.data, false)
+			matches = append(scrubPairMatches(decoded.data, matches, settings.PairLineCount), matches...)
 			for _, match := range matches {
 				inner = append(inner, scrubCandidate{start: match.Start, end: match.End, rule: match.Rule, class: match.Class,
 					value: decoded.data[match.Start:match.End]})
@@ -78,7 +79,9 @@ func scrubFindCandidates(text []byte, pii bool, settings *ScrubSettings, windows
 		return b.end - a.end
 	})
 	return slices.CompactFunc(kept, func(a scrubCandidate, b scrubCandidate) bool {
-		return a.start == b.start && a.end == b.end && a.rule == b.rule && bytes.Equal(a.value, b.value)
+		// A window can find the same value as a service-specific rule.
+		// Keep the first match so one displayed marker has only one fill.
+		return a.start == b.start && a.end == b.end && bytes.Equal(a.value, b.value)
 	})
 }
 
@@ -123,7 +126,18 @@ func scrubSurroundings(text []byte, candidate *scrubCandidate, candidates []scru
 	if byteCount <= 0 {
 		return scrubSurroundingMask
 	}
+	// Adjacent masked values consume no context budget. Otherwise a single
+	// long key can hide the entire lead-in to a second key on the same card.
 	start := max(0, candidate.start-byteCount)
+	for i := len(candidates) - 1; i >= 0; i-- {
+		other := candidates[i]
+		if other.end <= start {
+			break
+		}
+		if other.end <= candidate.start && other.start < start {
+			start = max(0, other.start-(other.end-start))
+		}
+	}
 	for start < candidate.start && !utf8.RuneStart(text[start]) {
 		start += 1
 	}

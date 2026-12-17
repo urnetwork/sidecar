@@ -163,6 +163,9 @@ var scrubNeverPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`⟦`),
 }
 
+// The user part immediately before a connection string's password.
+var scrubUrlPasswordPrefix = regexp.MustCompile(`://[^[:space:]:/?#@'"<>]{1,128}:$`)
+
 // A UUID or GUID, which a generic rule never takes on entropy alone.
 var scrubUuidPattern = regexp.MustCompile(`^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`)
 

@@ -21,7 +21,6 @@ package sidecar
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -71,9 +70,10 @@ func (self *RedactionList) redactText(text []byte, pii bool, where *RedactWhere,
 
 // One marker's value in a run, and the hosts its kind names.
 type scrubFill struct {
-	value []byte
-	rule  string
-	hosts []string
+	value     []byte
+	rule      string
+	hosts     []string
+	ambiguous bool
 }
 
 // A run's fills (the file's comment): each marker the live check wrote in the run, with its value, in memory alone.
@@ -90,8 +90,12 @@ func (self *ScrubRunFills) add(marker string, value []byte, rule string, hosts [
 	if self.fills == nil {
 		self.fills = map[string]*scrubFill{}
 	}
-	if _, ok := self.fills[marker]; !ok {
+	if previous := self.fills[marker]; previous == nil {
 		self.fills[marker] = &scrubFill{value: bytes.Clone(value), rule: rule, hosts: hosts}
+	} else if !bytes.Equal(previous.value, value) {
+		// The displayed hash is only a pointer. A collision must never
+		// authorize submitting either value in place of the other.
+		previous.ambiguous = true
 	}
 }
 
@@ -155,9 +159,11 @@ func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []strin
 		switch {
 		case err != nil || host == "":
 			refusals = append(refusals, fmt.Sprintf("%s kept back: the URL names no host", location))
+		case fill.ambiguous:
+			refusals = append(refusals, fmt.Sprintf("%s kept back: this marker is ambiguous", location))
 		case tainted:
 			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: the run is tainted", location, host))
-		case parsed.Scheme != "https" || !scrubHostAllowed(host, fill.hosts):
+		case parsed.Scheme != "https" || parsed.User != nil || (parsed.Port() != "" && parsed.Port() != "443") || !scrubHostAllowed(host, fill.hosts):
 			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: not its service", location, host))
 		default:
 			filled = strings.Replace(filled, location, url.QueryEscape(string(fill.value)), 1)
@@ -166,24 +172,61 @@ func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []strin
 	return filled, refusals
 }
 
-// text with every value this run filled turned back into its marker, as written and JSON-escaped (§37.8's echo
-// row), so a result that echoes a filled value shows the marker to the record, the events and the screen.
+// Masks echoes before they reach the cache, links, tool output or model. Use
+// original byte spans for encoded matches, merging overlaps in one pass.
 func (self *ScrubRunFills) Unfill(text []byte) []byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if len(self.fills) == 0 {
+		return text
+	}
+	spans := []scrubSpan{}
+	find := func(data []byte, decoded *scrubDecoded) {
+		for marker, fill := range self.fills {
+			if len(fill.value) == 0 {
+				continue
+			}
+			for offset := 0; offset < len(data); {
+				i := bytes.Index(data[offset:], fill.value)
+				if i < 0 {
+					break
+				}
+				start := offset + i
+				end := start + len(fill.value)
+				offset = start + 1
+				if decoded != nil {
+					start, end = decoded.sourceSpan(start, end)
+				}
+				spans = append(spans, scrubSpan{start: start, end: end, marker: marker})
+			}
+		}
+	}
+	find(text, nil)
+	for _, decoded := range scrubDecodeAll(text, DefaultScrubSettings()) {
+		find(decoded.data, decoded)
+	}
 	for marker, fill := range self.fills {
 		if len(fill.value) == 0 {
 			continue
 		}
-		text = bytes.ReplaceAll(text, fill.value, []byte(marker))
-		if escaped, err := json.Marshal(string(fill.value)); err == nil && 2 < len(escaped) {
-			text = bytes.ReplaceAll(text, escaped[1:len(escaped)-1], []byte(marker))
-		}
-		if queried := url.QueryEscape(string(fill.value)); queried != string(fill.value) {
-			text = bytes.ReplaceAll(text, []byte(queried), []byte(marker))
+		// Query encoding can also represent a space as a plus.
+		if query := url.QueryEscape(string(fill.value)); query != string(fill.value) {
+			for offset := 0; offset < len(text); {
+				i := bytes.Index(text[offset:], []byte(query))
+				if i < 0 {
+					break
+				}
+				start := offset + i
+				offset = start + len(query)
+				spans = append(spans, scrubSpan{start: start, end: offset, marker: marker})
+			}
 		}
 	}
-	return text
+	if len(spans) == 0 {
+		return text
+	}
+	out, _ := scrubApply(text, spans)
+	return out
 }
 
 // The check before every model call (the file's comment).
@@ -235,7 +278,8 @@ func (self *ScrubLiveCheck) RedactText(text string, where *RedactWhere, fills *S
 		if out, _, err := list.redactText([]byte(text), false, where, true, fills, sentTo); err == nil {
 			return string(out)
 		}
-		return string(self.redactWithKey([]byte(text), false, fills))
+		masked, _ := scrubUnavailable([]byte(text))
+		return string(masked)
 	}
 	return string(self.redactWithKey([]byte(text), true, fills))
 }
@@ -257,44 +301,4 @@ func (self *ScrubLiveCheck) redactWithKey(text []byte, alwaysOnly bool, fills *S
 	}
 	out, _ := scrubApply(text, spans)
 	return out
-}
-
-// A copy of request as the model may read it: every text part, reasoning, tool call's arguments and tool result
-// through RedactText. The request itself is left as it was. Images are sent as they are: the check reads text.
-func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWhere, fills *ScrubRunFills, sentTo *RedactionSentTo) *InferRequest {
-	if request == nil || self == nil {
-		return request
-	}
-	copied := *request
-	copied.Messages = make([]*InferMessage, 0, len(request.Messages))
-	for _, message := range request.Messages {
-		if message == nil {
-			copied.Messages = append(copied.Messages, nil)
-			continue
-		}
-		messageCopy := *message
-		messageCopy.Parts = make([]*InferPart, 0, len(message.Parts))
-		for _, part := range message.Parts {
-			if part == nil || part.Kind != InferPartText {
-				messageCopy.Parts = append(messageCopy.Parts, part)
-				continue
-			}
-			partCopy := *part
-			partCopy.Text = self.RedactText(part.Text, where, fills, sentTo)
-			messageCopy.Parts = append(messageCopy.Parts, &partCopy)
-		}
-		messageCopy.Reasoning = self.RedactText(message.Reasoning, where, fills, sentTo)
-		messageCopy.ToolCalls = make([]*InferToolCall, 0, len(message.ToolCalls))
-		for _, call := range message.ToolCalls {
-			if call == nil {
-				messageCopy.ToolCalls = append(messageCopy.ToolCalls, nil)
-				continue
-			}
-			callCopy := *call
-			callCopy.Arguments = self.RedactText(call.Arguments, where, fills, sentTo)
-			messageCopy.ToolCalls = append(messageCopy.ToolCalls, &callCopy)
-		}
-		copied.Messages = append(copied.Messages, &messageCopy)
-	}
-	return &copied
 }

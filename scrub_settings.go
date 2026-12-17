@@ -10,13 +10,16 @@ import (
 
 // The redaction list's and the live check's settings.
 type ScrubSettings struct {
+	// The daemon's environment at session start. Nil on hosts without an
+	// environment. Only keyed fingerprints survive the read.
+	Environment func() []string `json:"-"`
 	// How many encodings deep the redactor decodes before it matches: 5, as §37.5's decodes row and gitleaks and
 	// TruffleHog do. 0 decodes nothing, so only text as written is matched.
 	DecodeDepth int
 	// The shortest run of base64 or hex characters tried as an encoded form: 16, so a word or a short id is never
 	// decoded. Non-positive takes 16.
 	DecodeMinRunByteCount int
-	// The most bytes every decoding of one text may produce together, as a multiple of the text's length: 2, a bound
+	// The most bytes every decoding of one text may produce together, as a multiple of the text's length: 8, a bound
 	// on the work and memory one text costs; past it the rest is matched as written only. Non-positive decodes nothing.
 	DecodeByteMultiple int
 	// The share of printable characters a decoded form needs before the rules run over it: 0.85, so random bytes that
@@ -65,7 +68,7 @@ func DefaultScrubSettings() *ScrubSettings {
 	return &ScrubSettings{
 		DecodeDepth:                5,
 		DecodeMinRunByteCount:      16,
-		DecodeByteMultiple:         2,
+		DecodeByteMultiple:         8,
 		DecodePrintableFraction:    0.85,
 		LastCharacterCount:         4,
 		LastCharacterMinByteCount:  20,

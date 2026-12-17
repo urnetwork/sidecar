@@ -5,6 +5,8 @@
 
 package sidecar
 
+import "unicode/utf8"
+
 // The place a model call's text is met. A format value.
 const harnessScrubPlaceModelCall = "model_call"
 
@@ -34,4 +36,76 @@ func harnessScrubRefusalNote(refusals []string) string {
 		note += refusal + "\n"
 	}
 	return note
+}
+
+// A single call's adjacent text deltas. Retaining the tail across callbacks
+// lets a match span chunks before either a record or a subscriber reads it.
+type harnessScrubStream struct {
+	check   *ScrubLiveCheck
+	fills   *ScrubRunFills
+	where   *RedactWhere
+	receive func(*InferEvent)
+	kind    InferEventKind
+	tail    string
+}
+
+// The retained text belongs only to this dispatch and ends with its stream.
+func (self *harnessAgent) newScrubStream(receive func(*InferEvent)) *harnessScrubStream {
+	stream := &harnessScrubStream{receive: receive}
+	if self.harness != nil && self.run != nil {
+		stream.check = self.harness.liveCheck
+		stream.fills = self.run.ScrubFills()
+		id := self.run.Id()
+		stream.where = &RedactWhere{RunId: &id, Place: "model_output"}
+	}
+	return stream
+}
+
+// Flushes before the next kind of event so reasoning and visible text stay separate.
+func (self *harnessScrubStream) accept(event *InferEvent) {
+	if self.kind != event.Kind {
+		self.flush()
+	}
+	if self.check == nil || (event.Kind != InferEventText && event.Kind != InferEventReasoning) {
+		self.receive(event)
+		return
+	}
+	self.kind = event.Kind
+	self.tail = self.check.RedactText(self.tail+event.Text, self.where, self.fills, nil)
+	keep := 0
+	if list := self.check.activeList(); list != nil {
+		func() {
+			list.stateLock.Lock()
+			defer list.stateLock.Unlock()
+			for _, lengths := range list.windows {
+				for length := range lengths {
+					keep = max(keep, length-1)
+				}
+			}
+		}()
+	}
+	cut := len(self.tail) - keep
+	if cut <= 0 {
+		return
+	}
+	for cut < len(self.tail) && cut > 0 && !utf8.RuneStart(self.tail[cut]) {
+		cut--
+	}
+	for _, span := range redactMarkerPattern.FindAllStringIndex(self.tail, -1) {
+		if span[0] < cut && cut < span[1] {
+			cut = span[1]
+		}
+	}
+	if cut > 0 {
+		self.receive(&InferEvent{Kind: self.kind, Text: self.tail[:cut]})
+		self.tail = self.tail[cut:]
+	}
+}
+
+// Emits a completed tail, if any.
+func (self *harnessScrubStream) flush() {
+	if self.tail != "" {
+		self.receive(&InferEvent{Kind: self.kind, Text: self.tail})
+		self.tail = ""
+	}
 }

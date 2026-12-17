@@ -888,3 +888,42 @@ func TestIngestOnRecordStreams(t *testing.T) {
 		t.Errorf("the coverage does not name the redaction: %v", coverage.Gaps)
 	}
 }
+
+// An attached harness's hook and transcript share the native list and one
+// question for the session. The original transcript belongs to the harness.
+func TestScrubAttachedSessionUsesList(t *testing.T) {
+	env := newIngestTestEnv(t)
+	settings := sidecar.DefaultScrubSettings()
+	value := "fixture-prompt-phrase"
+	envValue := "fixture-env-phrase"
+	settings.Environment = func() []string { return []string{"SAMPLE_PASSWORD=" + envValue} }
+	list, err := sidecar.NewRedactionList(&sidecar.RedactionListArgs{Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.redactor.SetList(list, func() bool { return true })
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	path := env.writeTranscript("s1", `{"text":"`+value+" "+envValue+`"}`+"\n")
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "use " + value + " " + envValue}))
+	harness.SessionEnd("s1", "exit")
+	if len(env.writer.of(sidecar.RecordKindTranscript)) == 0 {
+		t.Fatal("missing transcript")
+	}
+	for _, draft := range env.writer.drafts {
+		body, err := proto.Marshal(draft.Body)
+		if err != nil || bytes.Contains(body, []byte(value)) || bytes.Contains(body, []byte(envValue)) {
+			t.Fatalf("unredacted session data in %s", draft.Kind)
+		}
+	}
+	view, err := list.List()
+	if err != nil || len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != env.runOf("claude", "s1") {
+		t.Fatal("the question did not belong to the attached run")
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(value)) {
+		t.Fatal("changed a harness-owned transcript without consent")
+	}
+}

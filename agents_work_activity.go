@@ -610,6 +610,7 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 // Measures and forwards an accepted inference stream.
 func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity string, receive func(*InferEvent)) {
 	var operation *agentWorkOperation
+	stream := self.newScrubStream(receive)
 	for event := range events {
 		switch event.Kind {
 		case InferEventStart:
@@ -621,8 +622,9 @@ func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity
 				operation.finish()
 			}
 		}
-		receive(event)
+		stream.accept(event)
 	}
+	stream.flush()
 	if operation != nil {
 		operation.finish()
 	}

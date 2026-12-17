@@ -400,7 +400,7 @@ func (self *RedactionList) loadWithLock() error {
 		file.Epochs = []*redactionEpoch{{Epoch: 1, Key: key}}
 	}
 	for _, epoch := range file.Epochs {
-		if len(epoch.Key) != redactionKeyByteCount {
+		if epoch == nil || epoch.Epoch <= 0 || len(epoch.Key) != redactionKeyByteCount {
 			return fmt.Errorf("%w: a redaction key is not %d bytes", ErrRedactionListUnavailable, redactionKeyByteCount)
 		}
 		testHookSecret("K_r", epoch.Key)
@@ -411,9 +411,25 @@ func (self *RedactionList) loadWithLock() error {
 	self.windows = map[int]map[int]map[uint64][]*RedactionEntry{}
 	self.asks = map[string]*RedactionAsk{}
 	for _, entry := range file.Entries {
+		if entry == nil || len(entry.Id) != 2*sha256.Size || self.entries[entry.Id] != nil ||
+			(entry.State != RedactionStateAsked && entry.State != RedactionStateKept && entry.State != RedactionStateRedact) ||
+			!slices.ContainsFunc(file.Epochs, func(epoch *redactionEpoch) bool { return epoch.Epoch == entry.Epoch }) {
+			return ErrRedactionListUnavailable
+		}
+		if _, err := hex.DecodeString(entry.Id); err != nil {
+			return ErrRedactionListUnavailable
+		}
+		if entry.Length != 0 || entry.Fingerprint != "" {
+			if _, err := strconv64(entry.Fingerprint); err != nil || entry.Length <= 0 {
+				return ErrRedactionListUnavailable
+			}
+		}
 		self.indexWithLock(entry)
 	}
 	for _, ask := range file.Asks {
+		if ask == nil || ask.Id == "" || self.asks[ask.Id] != nil {
+			return ErrRedactionListUnavailable
+		}
 		self.asks[ask.Id] = ask
 	}
 	if self.variables == nil {
@@ -477,6 +493,10 @@ func (self *RedactionList) flushWithLock() error {
 		if err != nil {
 			return err
 		}
+		defer clear(data)
+		if int64(len(data)) > self.settings.ListByteCount {
+			return ErrRedactionListUnavailable
+		}
 		if err := self.store.WriteList(data); err != nil {
 			return fmt.Errorf("%w: %w", ErrRedactionListUnavailable, err)
 		}
@@ -535,6 +555,9 @@ func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *Re
 	} else {
 		self.seenWithLock(entry, where)
 	}
+	if candidate.class == ScrubClassAlways || entry.Class == ScrubClassAlways {
+		return true, marker, entry
+	}
 	switch entry.State {
 	case RedactionStateRedact:
 		return true, marker, entry
@@ -566,10 +589,10 @@ func (self *RedactionList) newEntryWithLock(candidate *scrubCandidate, where *Re
 		0 < self.settings.LastCharacterCount {
 		entry.LastCharacters = string(candidate.value[len(candidate.value)-min(self.settings.LastCharacterCount, len(candidate.value)):])
 	}
-	if candidate.class == ScrubClassExact {
-		entry.Length = len(candidate.value)
-		entry.Fingerprint = hex64(epoch.fingerprint.of(candidate.value))
-	}
+	// A rule may need surrounding words (for example a cookie header). A
+	// later bare echo must follow the same decision even without them.
+	entry.Length = len(candidate.value)
+	entry.Fingerprint = hex64(epoch.fingerprint.of(candidate.value))
 	if candidate.class == ScrubClassAlways {
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = RedactionStateRedact, RedactionDeciderRule,
 			RedactionDecidedRule, now.UnixMilli()
@@ -588,12 +611,15 @@ func (self *RedactionList) askWithLock(entry *RedactionEntry, where *RedactWhere
 	if where != nil && where.RunId != nil {
 		askId, runId = "run:"+where.RunId.String(), where.RunId
 	}
+	// Reuse the open question even after an earlier one closed. Sequence
+	// numbers also distinguish new questions on the same clock tick.
+	base := askId
 	ask := self.asks[askId]
-	if ask == nil || !ask.Open() {
-		// a closed loose ask, or a run's closed one, opens again for its new values under a fresh id
-		if ask != nil {
-			askId = fmt.Sprintf("%s:%d", askId, now.UnixMilli())
-		}
+	for sequence := 1; ask != nil && !ask.Open(); sequence++ {
+		askId = fmt.Sprintf("%s:%d", base, sequence)
+		ask = self.asks[askId]
+	}
+	if ask == nil {
 		ask = &RedactionAsk{Id: askId, RunId: runId, OpenedMs: now.UnixMilli()}
 		self.asks[askId] = ask
 	}
@@ -775,7 +801,11 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		entry  *RedactionEntry
 		answer string
 	}
+	if len(decisions) == 0 {
+		return nil, ErrRedactionAnswer
+	}
 	answers := []answered{}
+	seenIds := map[string]bool{}
 	for _, decision := range decisions {
 		if decision == nil || (decision.Answer != RedactionAnswerRedact && decision.Answer != RedactionAnswerKeep) {
 			return nil, ErrRedactionAnswer
@@ -784,6 +814,12 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		if err != nil {
 			return nil, err
 		}
+		// Keep applies only to a pending question or a repeated Keep. A
+		// previous Redact and an always-redacted rule cannot be undone.
+		if seenIds[entry.Id] || (decision.Answer == RedactionAnswerKeep && (entry.State == RedactionStateRedact || entry.Class == ScrubClassAlways)) {
+			return nil, ErrRedactionAnswer
+		}
+		seenIds[entry.Id] = true
 		answers = append(answers, answered{entry: entry, answer: decision.Answer})
 	}
 	decided := &RedactionDecided{EntryIds: []string{}}
@@ -899,7 +935,8 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 		entry = &RedactionEntry{Id: hex.EncodeToString(redactionMac(epoch.Key, value)), Epoch: epoch.Epoch, Rule: scrubRuleRedact,
 			Class: ScrubClassRedact, FirstSeenMs: now.UnixMilli()}
 	}
-	if entry.Length == 0 {
+	needsIndex := entry.Length == 0
+	if needsIndex {
 		// whatever found it first, a window finds it from now on too
 		for _, other := range self.file.Epochs {
 			if other.Epoch == entry.Epoch {
@@ -909,8 +946,10 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	}
 	entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = RedactionStateRedact, RedactionDeciderYou,
 		RedactionDecidedRedact, now.UnixMilli()
-	delete(self.entries, entry.Id)
-	self.indexWithLock(entry)
+	if needsIndex {
+		self.indexWithLock(entry)
+	}
+	entry.LastCharacters = ""
 	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true}
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
 	self.dirty = true
