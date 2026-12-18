@@ -162,7 +162,7 @@ def disk_layout(image):
 
 
 def read_boot_uki(image, esp, offset):
-    subprocess.run(["mcopy", "-s", "-i", f"{image}@@{offset}", "::/*", esp], check=True)
+    subprocess.run(["mcopy", "-s", "-i", f"{image}@@{offset}", "::/*", esp], stdout=sys.stderr, check=True)
     files = sorted(path for path in esp.rglob("*") if path.is_file() and path.suffix.lower() == ".efi")
     if len(files) != 1 or files[0].relative_to(esp).as_posix().lower() != EFI_BOOT_PATH:
         raise ValueError("the EFI partition needs a single x86-64 fallback UKI")
@@ -266,7 +266,7 @@ def verify_initrd_archive(payload):
 
 
 def verify_initrd(recipe, initrd, unpack, reference):
-    subprocess.run(["lsinitrd", "--unpack", initrd], cwd=unpack, check=True)
+    subprocess.run(["lsinitrd", "--unpack", initrd], cwd=unpack, stdout=sys.stderr, check=True)
     init = rooted(unpack, "/init")
     if init != rooted(unpack, "/usr/lib/systemd/systemd") or not rooted(unpack, "/etc/initrd-release").is_file():
         raise ValueError("the boot UKI initrd does not select the systemd initrd manager")
@@ -344,6 +344,9 @@ def verify(image, recipe, reference_file):
         initrd = work / "initrd"
         initrd.write_bytes(payload[".initrd"])
         verify_initrd(recipe, initrd, unpack, reference)
+        # verify_cmdline bound the UKI's root hash to these two GPT ids.
+        # Export it only after the rest of the embedded boot path passed.
+        return identifiers["root"].hex + identifiers["verity"].hex
 
 
 try:
@@ -352,7 +355,7 @@ try:
         record_reference(root, destination)
     else:
         image, recipe, reference = (Path(argument).absolute() for argument in sys.argv[1:])
-        verify(image, recipe, reference)
+        print(verify(image, recipe, reference))
 except (IndexError, KeyError, OSError, RuntimeError, StopIteration, TypeError, ValueError,
         struct.error, subprocess.CalledProcessError, zlib.error) as err:
     sys.exit(f"enclave guest UKI verification: {err}")
