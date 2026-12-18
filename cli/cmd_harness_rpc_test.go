@@ -111,23 +111,49 @@ func TestUrHarnessRpcPipedSessionUnconfirmedAndRefusalFails(t *testing.T) {
 	}
 }
 
-// The session mode, --harness pig with --manage, and a harness of neither name are refused before any daemon is
-// reached.
+// The session mode is refused before any daemon is reached.
 func TestUrHarnessRpcRefusesUnbuiltFormsBeforeTheDaemon(t *testing.T) {
 	hellos := make(chan *sidecar.DaemonHello, 4)
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), fakeUrHarnessRpcMode(hellos, ""))
-	for _, test := range []struct {
-		args []string
-		err  error
-	}{
-		{args: []string{"ur", "harness", "rpc", "--new"}, err: errUrHarnessRpcSessionNotBuilt},
-		{args: []string{"ur", "harness", "rpc", "--session=run-1", "--harness=pig"}, err: errUrHarnessRpcSessionNotBuilt},
-		{args: []string{"ur", "harness", "rpc", "--manage", "--harness=pig"}, err: errUrHarnessRpcManagePig},
-		{args: []string{"ur", "harness", "rpc", "--manage", "--harness=other"}, err: errUrHarnessRpcHarness},
+	for _, args := range [][]string{
+		{"ur", "harness", "rpc"},
+		{"ur", "harness", "rpc", "--new"},
+		{"ur", "harness", "rpc", "--session=run-1", "--network=k7q2m9"},
 	} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		if code := cli.main(context.Background(), test.args); code != urExitFailed || !strings.Contains(stderr.String(), test.err.Error()) {
-			t.Fatalf("%v: exit %d, stderr %q", test.args, code, stderr.String())
+		if code := cli.main(context.Background(), args); code != urExitFailed || !strings.Contains(stderr.String(), errUrHarnessRpcSessionNotBuilt.Error()) {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+	if len(hellos) != 0 {
+		t.Fatalf("%d sessions reached the daemon", len(hellos))
+	}
+}
+
+// HIMP-12: the link reaches the ur Harness alone, so neither form takes --harness. `ur harness rpc --harness pig`, with
+// --manage or without, is an unknown option: ur exits with its usage, whose forms name no --harness, and no session
+// reaches the daemon. Naming ur changes nothing, since there is no choice to make.
+func TestUrHarnessRpcHarnessIsAnUnknownOption(t *testing.T) {
+	hellos := make(chan *sidecar.DaemonHello, 4)
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), fakeUrHarnessRpcMode(hellos, ""))
+	for _, args := range [][]string{
+		{"ur", "harness", "rpc", "--harness", "pig"},
+		{"ur", "harness", "rpc", "--harness=pig"},
+		{"ur", "harness", "rpc", "--manage", "--harness", "pig"},
+		{"ur", "harness", "rpc", "--manage", "--harness=pig"},
+		{"ur", "harness", "rpc", "--manage", "--harness=pig", "--network=k7q2m9"},
+		{"ur", "harness", "rpc", "--new", "--harness=pig"},
+		{"ur", "harness", "rpc", "--session=run-1", "--harness=pig"},
+		{"ur", "harness", "rpc", "--manage", "--harness=ur"},
+	} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.stdin = strings.NewReader(`{"id":"1","type":"ur_hello","version":1,"pi":"1.5.0","mode":"manage","harness":"pig"}` + "\n")
+		code := cli.main(context.Background(), args)
+		if code != urExitUsage || !strings.Contains(stderr.String(), "Usage:") || !strings.Contains(stderr.String(), "ur harness rpc --manage") {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, stderr.String())
+		}
+		if strings.Contains(stderr.String(), "--harness") || stdout.Len() != 0 {
+			t.Fatalf("%v: a form takes --harness, or an answer was relayed: stdout %q, stderr %q", args, stdout.String(), stderr.String())
 		}
 	}
 	if len(hellos) != 0 {

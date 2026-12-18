@@ -164,6 +164,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 		if _, known := mcp.HookAdapterFor(seal.Harness); !known || seal.RecordRequired {
 			continue
 		}
+		cli.statusNeedsDoctor = true
 		where := "your own files"
 		if seal.ProjectDirectory != "" {
 			where = seal.ProjectDirectory

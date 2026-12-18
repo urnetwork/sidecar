@@ -16,7 +16,9 @@
 //	          listeners:publish and its current version, the store scope, and every device with its name, private name,
 //	          address, whose it is, whether it is online, its list's time, its withheld reason and its badge, and its
 //	          entries with address, private name, description, kind, protocol, badge and the rule the badge names; the
-//	          own-view and hidden entries only where include_own_view asks; each entry's openable mark (§26.10)
+//	          own-view and hidden entries only where include_own_view asks; each entry's openable mark (§26.10); and
+//	          where the bound host's discovery views (a ur daemon's, ListenersHost.LanDevices), each other device's
+//	          lan_devices, the LAN devices it shares as its watch answered this viewer (QD-1863), none on a phone
 //	open      an entry opens in the system browser where it is a tls entry, a TCP entry its person labeled http or
 //	          https, or one on a common web port (WebPorts): judged by port and label, never by connecting (IC-21)
 //	prompt    ListenersComponent.DisclosurePrompt: listeners:publish's ui_request of kind disclosure, its id and version
@@ -278,8 +280,19 @@ type ListenersAppDevice struct {
 	// admitted and suspended: its list is ignored
 	Suspended bool `json:"suspended,omitempty"`
 	// A listed peer's subnet routes at the view's pin, in the form a sender addresses. No reach is implied.
-	Subnets []string             `json:"subnets,omitempty"`
-	Entries []*ListenersAppEntry `json:"entries"`
+	Subnets []string `json:"subnets,omitempty"`
+	// The LAN devices this host shares that this viewer may reach, as discovery's watch answers them (QD-1863): only
+	// where this device runs ur daemon's discovery and views, so never on a phone, which shows a shared device's /32
+	// in subnets alone until DESIGN §17.7.1's Later gives it a DNS-SD view.
+	LanDevices []*ListenersAppLanDevice `json:"lan_devices,omitempty"`
+	Entries    []*ListenersAppEntry     `json:"entries"`
+}
+
+// One LAN device of a device row (QD-1863), the host's words: its host label, the name its host shares it by (DESIGN
+// §17.7.1's share row), and the address this viewer reaches it at, its route's or the host's for a map.
+type ListenersAppLanDevice struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
 }
 
 // One entry of List's answer.
@@ -444,7 +457,41 @@ func (self *ListenersComponent) AppList(ctx context.Context, options *ListenersA
 	disclosure := ListenersAppDisclosureOf(self.publishVerdict(ctx))
 	answer := ListenersAppListOf(view, disclosure, options, self.overlayNow(), self.settings)
 	subnets.addTo(answer, self)
+	self.addLanDevices(answer)
 	return answer, nil
+}
+
+// Joins the bound host's discovery view into the answer's device rows as lan_devices (QD-1863): each other device's
+// shared LAN devices as its watch answered this viewer, a suspended device's left out. Nothing where the host binds no
+// such source, a phone's or a desktop's whose daemon runs no discovery.
+func (self *ListenersComponent) addLanDevices(answer *ListenersAppList) {
+	binding := self.currentBinding()
+	if binding == nil || binding.host.LanDevices == nil {
+		return
+	}
+	byHost := map[string][]*ListenersAppLanDevice{}
+	for hostId, devices := range binding.host.LanDevices() {
+		byHost[hostId.String()] = devices
+	}
+	for _, device := range answer.Devices {
+		if device.Whose == string(ListenersGroupThisDevice) || device.Suspended {
+			continue
+		}
+		for _, lanDevice := range byHost[device.Sidecar] {
+			if lanDevice != nil {
+				copied := *lanDevice
+				device.LanDevices = append(device.LanDevices, &copied)
+			}
+		}
+	}
+}
+
+// Discovery's view changed (BridgeDiscoveryArgs.OnView): every open view is told, so List's lan_devices follow it. Off
+// the caller's goroutine, since a view's listener may read the list.
+func (self *ListenersComponent) LanDevicesChanged() {
+	if self.viewer != nil {
+		go self.viewer.changed()
+	}
 }
 
 // §26.8's List answer over a view (the file's list row). Pure.

@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// The native reader returns the trusted Programs body only for an explicitly selected and eligible skill.
+// The native reader returns the trusted Programs body wherever the release's set holds it, the default set included
+// (QD-1869), and a tier allows it.
 func TestHarnessReadsSelectedProgramsSkill(t *testing.T) {
 	const request = `{"name":"sidecar-programs"}`
 	want := testSkillReadFixture(t, "testdata/skill/sidecar-programs.md")
@@ -26,8 +27,8 @@ func TestHarnessReadsSelectedProgramsSkill(t *testing.T) {
 		settings  *SkillSettings
 		available bool
 	}{
-		{name: "default selection"},
-		{name: "settings predating selection", settings: legacy},
+		{name: "default selection", available: true},
+		{name: "settings predating selection", settings: legacy, available: true},
 		{name: "explicit selection", settings: selected, available: true},
 		{name: "tier withholds", settings: withheld},
 	} {
