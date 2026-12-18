@@ -58,6 +58,7 @@ type agentxWrittenManifest struct {
 	Entry       string            `json:"entry"`
 	Inputs      []ProgramInput    `json:"inputs"`
 	Files       map[string]string `json:"files"`
+	Template    jsontext.Value    `json:"template,omitzero"`
 	Work        jsontext.Value    `json:"work,omitzero"`
 }
 
@@ -269,6 +270,12 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 		return 0, 0, agentxRefusal("archive entry count")
 	}
 	memberCount := 2 + 2*len(program.Agents)
+	if program.Template != nil {
+		if settings.EntryMaxCount-memberCount < len(program.Template.Install) {
+			return 0, 0, agentxRefusal("archive entry count")
+		}
+		memberCount += len(program.Template.Install)
+	}
 	if prepared.schedule != nil {
 		if memberCount == settings.EntryMaxCount {
 			return 0, 0, agentxRefusal("archive entry count")
@@ -477,6 +484,21 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		Format: 1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
 		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,
+	}
+	if program.Template != nil {
+		metadata := program.Template.clone()
+		for i, file := range metadata.Install {
+			member, err := writer.member("install/"+file.Path, strings.NewReader(file.Content), int64(len(file.Content)))
+			if err != nil {
+				return err
+			}
+			members = append(members, member)
+			metadata.Install[i].Content = ""
+		}
+		manifest.Template, err = programCanonicalJson(metadata)
+		if err != nil {
+			return agentxRefusal("archive template")
+		}
 	}
 	if program.Parent != nil {
 		parent := program.Parent.String()

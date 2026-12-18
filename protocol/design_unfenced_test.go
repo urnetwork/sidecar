@@ -1090,7 +1090,7 @@ message ThreadClose { uint32 by = 1; int64 at_ms = 2; uint32 evidence = 3; strin
 message ProgramBody {
   bytes program_id = 1;
   bytes replaces = 2;  // the prior entry id, empty on the first version
-  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived
+  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived, 4 template, 5 import
   string name = 4;
   string description = 5;
   bytes parent = 6;  // the source program id of a derived program
@@ -1103,6 +1103,8 @@ message ProgramBody {
   bool favorite = 13;
   bytes manifest_sha256 = 14;
   bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  bytes template_json = 16;  // QD-1944, canonical template definition for kind 4 alone
+  bytes import_json = 17;  // QD-1944, canonical import definition for kind 5 alone
   string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
 }
 

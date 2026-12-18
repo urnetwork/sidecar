@@ -1,0 +1,101 @@
+//go:build ignore
+
+// Run from the sidecar root to prepare the archives and their digest list for release signing.
+// It reads only the versioned sources here and never installs or executes a tool.
+
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// One release entry. SHA-256 covers every byte including archive metadata.
+type entry struct {
+	Id      string `json:"id"`
+	Version string `json:"version"`
+	Sha256  string `json:"sha256"`
+}
+
+// Refuses to publish an incomplete set.
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+// Source documents contain only text, integer counts and flags. Go's encoder sorts object keys.
+func encode(value any) []byte {
+	var buf bytes.Buffer
+	writer := json.NewEncoder(&buf)
+	writer.SetEscapeHTML(false)
+	check(writer.Encode(value))
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+// Packs one source with a fixed order and timestamp for reproducible builds.
+func pack(id string) entry {
+	data, err := os.ReadFile(filepath.Join("programtemplates", id+".json"))
+	check(err)
+	var manifest map[string]any
+	check(json.Unmarshal(data, &manifest))
+	template := manifest["template"].(map[string]any)
+	if template["id"] != id {
+		panic("template id mismatch")
+	}
+	files := map[string][]byte{}
+	for _, raw := range template["install"].([]any) {
+		file := raw.(map[string]any)
+		files["install/"+file["path"].(string)] = []byte(file["content"].(string))
+		delete(file, "content")
+	}
+	names := []string{"fixer"}
+	if id == "evals" {
+		names = append(names, "runner")
+	}
+	files["graph.json"] = encode(map[string]any{"nodes": names, "edges": []any{}})
+	for _, name := range names {
+		files["agents/"+name+".json"] = encode(map[string]any{"model": "picker", "profile": "enclave", "role": name, "tools": []string{"read", "write", "bash"}})
+		files["agents/"+name+".md"] = []byte(fmt.Sprintf("Goal\n%s\nWhy\n%s\nDone\n%s\nChecks\n%s\n", template["goal"], template["why"], template["done"], manifest["checks"]))
+	}
+	delete(manifest, "checks")
+	digest := map[string]string{}
+	paths := []string{}
+	for path, data := range files {
+		digest[path] = fmt.Sprintf("%x", sha256.Sum256(data))
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	manifest["files"] = digest
+	files["agentx.json"] = encode(manifest)
+	var compressed bytes.Buffer
+	zipped := gzip.NewWriter(&compressed)
+	writer := tar.NewWriter(zipped)
+	for _, path := range append([]string{"agentx.json"}, paths...) {
+		data := files[path]
+		check(writer.WriteHeader(&tar.Header{Name: path, Mode: 0644, Size: int64(len(data)), Typeflag: tar.TypeReg, Format: tar.FormatUSTAR}))
+		_, err = writer.Write(data)
+		check(err)
+	}
+	check(writer.Close())
+	check(zipped.Close())
+	check(os.WriteFile(filepath.Join("programtemplates", id+".agentx"), compressed.Bytes(), 0644))
+	return entry{Id: id, Version: template["version"].(string), Sha256: fmt.Sprintf("%x", sha256.Sum256(compressed.Bytes()))}
+}
+
+// The release's display order.
+func main() {
+	var entries []entry
+	for _, id := range strings.Fields("guardrails ci-gate mutation properties dead-code evals") {
+		entries = append(entries, pack(id))
+	}
+	check(os.WriteFile("programtemplates/manifest.json", append(encode(entries), '\n'), 0644))
+}

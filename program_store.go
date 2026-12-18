@@ -914,6 +914,10 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
 		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work, StartingPrompt: program.startingPrompt,
 	}
+	body.TemplateJson, err = program.templateBytes(settings)
+	if err != nil {
+		return nil, err
+	}
 	if replaces != nil {
 		body.Replaces = replaces.Bytes()
 	}
@@ -943,6 +947,8 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 // Check these optional members on the exact stored wire bytes.
 const (
 	programWorkField           = 15
+	programTemplateField       = 16
+	programImportField         = 17
 	programStartingPromptField = 18
 )
 
@@ -950,6 +956,7 @@ const (
 // field would otherwise merge to its last value, and an empty one would read as absent.
 func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, error) {
 	present, prompt := false, false
+	hasTemplate := false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
 		if size < 0 {
@@ -965,6 +972,20 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 				return false, ErrProgramInvalid
 			}
 			prompt = true
+		}
+		if number == programImportField {
+			return false, ErrProgramInvalid
+		}
+		if number == programTemplateField {
+			if hasTemplate || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			definition, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(definition) == 0 || len(definition) > settings.TemplateMaxByteCount {
+				return false, ErrProgramInvalid
+			}
+			hasTemplate = true
 		}
 		if number == programWorkField {
 			if present || wireType != protowire.BytesType {
@@ -1045,8 +1066,22 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		program.Kind = ProgramKindImported
 	case 3:
 		program.Kind = ProgramKindDerived
+	case 4:
+		program.Kind = ProgramKindTemplate
 	default:
 		return nil, ErrProgramInvalid
+	}
+	if len(body.GetImportJson()) != 0 {
+		return nil, ErrProgramInvalid
+	}
+	if raw := body.GetTemplateJson(); len(raw) > 0 {
+		if len(raw) > settings.TemplateMaxByteCount || json.Unmarshal(raw, &program.Template) != nil || program.Template == nil {
+			return nil, ErrProgramInvalid
+		}
+		canonical, err := programCanonicalJson(program.Template)
+		if err != nil || !bytes.Equal(raw, canonical) {
+			return nil, ErrProgramInvalid
+		}
 	}
 	if len(body.GetParent()) != 0 {
 		parent, err := IdFromBytes(body.GetParent())

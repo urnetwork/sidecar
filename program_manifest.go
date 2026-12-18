@@ -52,6 +52,7 @@ type programManifest struct {
 	Edges          []ProgramEdge          `json:"edges"`
 	Work           json.RawMessage        `json:"work,omitempty"`
 	StartingPrompt string                 `json:"starting_prompt,omitempty"`
+	Template       *ProgramTemplate       `json:"template,omitempty"`
 }
 
 // Freezes the declared work as the bytes shared by the body, the archive and the execution manifest. Nil settings
@@ -92,6 +93,7 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 		Inputs:         append([]ProgramInput{}, program.Inputs...),
 		Agents:         make([]programManifestAgent, 0, len(program.Agents)),
 		Edges:          append([]ProgramEdge{}, program.Edges...),
+		Template:       program.Template,
 	}
 	if len(work) != 0 {
 		manifest.Work = work

@@ -1,0 +1,105 @@
+{
+  "format": 1,
+  "kind": "template",
+  "id": "00000003-0000-0000-0000-000000000000",
+  "created": "2026-12-08T00:00:00Z",
+  "parent": null,
+  "source": "",
+  "name": "Mutation testing",
+  "description": "Add tests for surviving mutants on changed, covered lines.",
+  "entry": "fixer",
+  "inputs": [],
+  "template": {
+    "id": "mutation",
+    "version": "1.0",
+    "sha256": "",
+    "goal": "Add tests for surviving mutants on changed, covered lines.",
+    "why": "Mutants expose assertions that would miss a real fault.",
+    "done": "One mutant per line. Tests build, assert a result, pass five times on unchanged code and fail on their mutant. Keep the weekly score from falling.",
+    "task": "quick_fix",
+    "trigger": "weekly mon 06:00",
+    "prefix": "ur/mutation/",
+    "run_nano_usd": 2000000000,
+    "month_nano_usd": 20000000000,
+    "checks": [
+      {
+        "language": "Go",
+        "tool": "Gremlins",
+        "version": "0.8.0",
+        "licence": "Apache-2.0",
+        "command": [
+          "gremlins",
+          "unleash",
+          "--diff"
+        ],
+        "reader": "mutation",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "StrykerJS",
+        "version": "10.1.1",
+        "licence": "Apache-2.0",
+        "command": [
+          "stryker",
+          "run"
+        ],
+        "reader": "mutation",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Python",
+        "tool": "Cosmic Ray",
+        "version": "8.9.0",
+        "licence": "Apache-2.0",
+        "command": [
+          "cosmic-ray",
+          "exec"
+        ],
+        "reader": "mutation",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-mutants",
+        "version": "27.1.0",
+        "licence": "MIT",
+        "command": [
+          "cargo",
+          "mutants",
+          "--in-diff"
+        ],
+        "reader": "mutation",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      }
+    ],
+    "install": [
+      {
+        "language": "Any",
+        "path": ".ur/mutation/env",
+        "strategy": "adopt",
+        "content": "DO_NOT_TRACK=1\nCI=true\nGOTOOLCHAIN=local\nGOTELEMETRY=off\nCARGO_NET_OFFLINE=true\nUV_OFFLINE=1\nNEXT_TELEMETRY_DISABLED=1\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/mutation/pins.json",
+        "strategy": "adopt",
+        "content": "{\n  \"Gremlins\": \"0.8.0\",\n  \"StrykerJS\": \"10.1.1\",\n  \"Cosmic Ray\": \"8.9.0\",\n  \"cargo-mutants\": \"27.1.0\"\n}\n"
+      }
+    ],
+    "evals": []
+  },
+  "checks": "Gremlins, StrykerJS, Cosmic Ray, cargo-mutants."
+}
