@@ -51,7 +51,7 @@ func templateCheckRevisions(template *ProgramTemplate) (map[string]string, error
 		raw, err := programCanonicalJson(struct {
 			Check ProgramTemplateCheck `json:"check"`
 			Files map[string]string    `json:"files"`
-		}{check, files})
+		}{Check: check, Files: files})
 		if err != nil {
 			return nil, err
 		}
