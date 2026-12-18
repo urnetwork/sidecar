@@ -179,6 +179,8 @@ type SmtpProofResult struct {
 	// Every reply code the MX gave inside TLS, in the order read, which SmtpOutcome.reply_codes
 	// carries (§14.5's self-report). No reply text: a reply can quote a recipient.
 	ReplyCodes []uint32
+	// Private to the local mail component. Carries no text, recipient or address.
+	CheckMailRecords bool
 }
 
 // Where a prover sends what the edge must see beside the stream.

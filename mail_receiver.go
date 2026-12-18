@@ -235,6 +235,8 @@ type MailReceiverStatus struct {
 
 // §15.5's receiver. See the file header.
 type MailReceiver struct {
+	// Desktop-only private authority lookup, installed before the receiver starts.
+	recordLookup mailKeyLookup
 	// The direct-MX listener shares the lifetime of the approved registration.
 	runDirect func(context.Context)
 	// Closed after the registration, key worker and every registered or direct session have exited.

@@ -64,6 +64,8 @@ type MailSettings struct {
 	// How often the component looks again at what it runs: the mailbox, mailcfg and whether policy grants this
 	// device the receiver's listen. A change it hears of wakes it sooner.
 	CheckInterval time.Duration
+	// Desktop DNS checks on held keys. A nonpositive interval suppresses the daily timer.
+	RecordsCheckInterval time.Duration
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
 	// land without telling mail.
 	UnboundCheckInterval time.Duration
@@ -105,6 +107,7 @@ func DefaultMailSettings() *MailSettings {
 		ReadHeaderMaxCount:          32,
 		AddressScanMaxCount:         4096,
 		CheckInterval:               5 * time.Minute,
+		RecordsCheckInterval:        24 * time.Hour,
 		UnboundCheckInterval:        30 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,

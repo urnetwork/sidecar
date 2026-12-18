@@ -388,6 +388,8 @@ const (
 	SidecarEventErasure SidecarEventKind = "erasure"
 	// An internet send's outcome for a recipient domain changed (§14.5).
 	SidecarEventMailSend SidecarEventKind = "mail_send"
+	// Mail DNS status changed. The event carries neither a domain nor a key.
+	SidecarEventMailRecords SidecarEventKind = "mail_records"
 	// A local git ref the sync engine could not move, its commits kept under the conflict ref Path names
 	// (§11.11's restart row; plan-EVS1-evs-events).
 	SidecarEventEvsConflict SidecarEventKind = "evs_conflict"

@@ -49,6 +49,11 @@ var ErrSmtpDkimSelectorUnanswered = errors.New("smtp dkim: the domain does not a
 
 // What tells SmtpDkimKeys whether a Team custom domain answers a selector (QD-1130).
 type SmtpDkimDomainAnswers struct {
+	// Installed by the desktop mail component. Only operator authorities see hosted selectors.
+	authority mailKeyLookup
+	zone      string
+	watch     func(string, string)
+	event     func(SidecarEvent)
 	// The device's own DoH (§2.8 ext-3), connect's DohCache.Forward, as TL2 and TL3 take it. nil answers nothing,
 	// so a custom domain's new selector never signs.
 	Doh SmtpDohForwarder
@@ -64,7 +69,7 @@ func (self *SmtpDkimKeys) SetDomainAnswers(answers *SmtpDkimDomainAnswers) {
 	var copied *SmtpDkimDomainAnswers
 	if answers != nil {
 		copied = &SmtpDkimDomainAnswers{
-			Doh:  answers.Doh,
+			Doh: answers.Doh, authority: answers.authority, event: answers.event, watch: answers.watch, zone: answers.zone,
 			Root: strings.TrimSuffix(strings.ToLower(answers.Root), "."),
 		}
 	}
@@ -114,7 +119,13 @@ func (self *SmtpDkimKeys) answerWithPublishLock(ctx context.Context, records map
 		return false, nil
 	}
 	testHookBarrier("smtp.dkim_answer.before", record.Selector)
-	answered := smtpDkimLookupAnswer(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, record)
+	var answered bool
+	if answers.authority != nil {
+		_, _, err := self.checkWithPublishLock(ctx, record, false, "")
+		answered = err == nil
+	} else {
+		answered = smtpDkimLookupAnswer(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, record)
+	}
 	testHookBarrier("smtp.dkim_answer.after", record.Selector)
 	if !answered {
 		if self.log.V(1).Enabled() {
@@ -223,6 +234,9 @@ func SmtpDkimKeyRecordHolds(text string, publicKey []byte) bool {
 		return false
 	}
 	if services, ok := tags["s"]; ok && !listHas(services, "*", "email") {
+		return false
+	}
+	if flags, ok := tags["t"]; ok && listHas(flags, "y") {
 		return false
 	}
 	encoded := stripFws(tags["p"])

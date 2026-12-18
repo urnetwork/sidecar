@@ -64,7 +64,8 @@ func newMailSenderResolver(settings *MailSendSettings, inTest bool) (*MailSender
 func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, mailboxId Id) (*mailComponentSmtp, error) {
 	sidecar := client.sidecar
 	env := run.env
-	root := client.networkRow().Root
+	network := client.networkRow()
+	root := network.Root
 	if env == nil || env.SidecarApi == nil || env.Subprotocol == nil || sidecar.instance == nil || root == "" {
 		return nil, ErrMailUnbound
 	}
@@ -126,9 +127,29 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	policy := NewSmtpTlsPolicy(NewSmtpDane(resolver.Anchors, clock, nil), NewSmtpMtaSts(resolver.Doh, env.SidecarApi.Transport(), store, settings, clock),
 		pins, NewSmtpTlsAllowanceStore(store, settings, clock), sidecar, resolver.Doh, nil, settings, clock)
 	dkim := NewSmtpDkimKeys(sidecar.instance.secrets(client.networkId, SmtpDkimSecretsNamespace), env.SidecarApi, settings, clock, client.log)
-	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root})
+	authority := newMailAuthority(root, resolver.Doh, clock, settings.DkimAnswerLookupTimeout)
+	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root, authority: authority.lookup, event: sidecar.emitEvent, zone: network.Label + "." + root,
+		watch: func(owner, value string) {
+			if watch := sidecar.mailDnsWatch(); watch != nil {
+				var err error
+				if value == "" {
+					err = watch.RetireDkimSelector(owner)
+				} else {
+					err = watch.WatchDkimSelector(owner, value)
+				}
+				if err != nil {
+					client.log.Warningf("[mail]the zone watch did not take the signing key")
+				}
+			}
+		}})
 	sender, err := NewSmtpSender(&SmtpSenderArgs{
 		Dialer: NewSidecarSmtpEdgeDialer(sidecar, settings), Prover: prover, Policy: policy, Pins: pins, Dkim: dkim,
+		CheckMailRecords: func() {
+			select {
+			case run.verifyRecords <- struct{}{}:
+			default:
+			}
+		},
 		Mailbox: mailbox, MemberDevice: func(id Id) bool { return memberKey(id) != nil },
 		Measure: host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
 		Envelope: client.BounceSender, Events: sidecar.emitEvent, ReachGrant: client.smtpReachGrant, Store: store,

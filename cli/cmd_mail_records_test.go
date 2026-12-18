@@ -1,0 +1,134 @@
+// Exercise the CLI and daemon together with public, synthetic DNS values.
+package main
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// A network-bound mail client with two copyable changes and a local key.
+type testUrMailRecordsClient struct {
+	testUrMailInboxClient
+	recordsLock sync.Mutex
+	actions     []string
+}
+
+// Record the full sequence presented by the daemon, including reads.
+func (self *testUrMailRecordsClient) MailRecords(_ context.Context, request *sidecar.MailRecordsRequest) (*sidecar.MailRecords, error) {
+	self.recordsLock.Lock()
+	defer self.recordsLock.Unlock()
+	self.actions = append(self.actions, request.Action)
+	if request.Action == "apply" && request.Preview != "two" || request.Action == "replace" && request.Preview != "one" {
+		return nil, sidecar.ErrMailRecordsApproval
+	}
+	return &sidecar.MailRecords{Preview: "two", Fixes: []string{"copy MX\x1b[2J", "copy SPF"}, Domains: []*sidecar.MailDomain{{
+		Domain: "acct.example", Prompt: "fix", Records: []*sidecar.MailRecord{{Owner: "sel._domainkey.acct.example.", Type: "TXT", State: "wrong", Have: "before", Want: "after", Replacement: "one"}},
+	}}}, nil
+}
+
+// Return a detached view of the observed sequence.
+func (self *testUrMailRecordsClient) calls() []string {
+	self.recordsLock.Lock()
+	defer self.recordsLock.Unlock()
+	return slices.Clone(self.actions)
+}
+
+// A synthetic daemon with a distinct originating-process check for writes.
+type testUrMailRecordsTarget struct {
+	testUrDaemonTarget
+	client  *testUrMailRecordsClient
+	refused bool
+}
+
+func (self *testUrMailRecordsTarget) mailClient(network string) (urMailClient, error) {
+	if network != "" && network != "acct" {
+		return nil, errors.New("wrong network")
+	}
+	return self.client, nil
+}
+
+func (self *testUrMailRecordsTarget) mailFlagsClient(_ context.Context, network string, pid int) (urMailInboxClient, error) {
+	if self.refused || pid <= 0 || network != "acct" {
+		return nil, errors.New("refused caller")
+	}
+	return self.client, nil
+}
+
+// A dry run, a default No, an absent terminal and a harness ancestor can
+// approve nothing. Even --yes cannot apply the separate key substitution.
+func TestUrMailRecordsConfirmations(t *testing.T) {
+	for _, test := range []struct {
+		name                       string
+		args, answers, actions     []string
+		denied, underHarness, fail bool
+	}{
+		{name: "read", actions: []string{"read"}},
+		{name: "check", args: []string{"--check"}, actions: []string{"check"}},
+		{name: "preview", args: []string{"fix", "--dry-run"}, actions: []string{"preview"}},
+		{name: "no", args: []string{"fix"}, answers: []string{""}, actions: []string{"preview"}},
+		{name: "no terminal", args: []string{"fix"}, fail: true, actions: []string{"preview"}},
+		{name: "approved", args: []string{"fix"}, answers: []string{"y", "y"}, actions: []string{"preview", "apply", "replace"}},
+		{name: "ordinary only", args: []string{"fix"}, answers: []string{"y", "n"}, actions: []string{"preview", "apply"}},
+		{name: "yes", args: []string{"fix", "--yes"}, actions: []string{"preview", "apply"}},
+		{name: "ancestor", args: []string{"fix", "--yes"}, underHarness: true, fail: true},
+		{name: "daemon", args: []string{"fix", "--yes"}, denied: true, fail: true, actions: []string{"preview"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			target := &testUrMailRecordsTarget{client: &testUrMailRecordsClient{}, refused: test.denied}
+			daemon := startTestControlDaemon(t, target, nil)
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			tty := &testTty{lines: slices.Clone(test.answers)}
+			cli.openTty = func() (urTty, error) {
+				if test.answers == nil {
+					return nil, errUrNoTty
+				}
+				return tty, nil
+			}
+			cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return test.underHarness, nil }
+			args := append([]string{"ur", "mail", "records"}, test.args...)
+			code := cli.main(t.Context(), append(args, "--network=acct"))
+			if (code != urExitOk) != test.fail || !slices.Equal(target.client.calls(), test.actions) {
+				t.Fatalf("exit %d: %s, calls %v", code, stderr.String(), target.client.calls())
+			}
+			if strings.Contains(stdout.String(), "\x1b") {
+				t.Fatal("terminal escape in preview")
+			}
+			if len(test.answers) > 0 && strings.Count(tty.written.String(), "Apply these 2 fixes?") != 1 {
+				t.Fatalf("prompt %q", tty.written.String())
+			}
+			if test.name == "read" && !strings.Contains(stdout.String(), "TXT  wrong") {
+				t.Fatalf("missing record %q", stdout.String())
+			}
+		})
+	}
+}
+
+// Confirm checks live in the daemon, even when a caller bypasses the CLI.
+func TestUrMailRecordsUnconfirmedAndStatus(t *testing.T) {
+	client := &testUrMailRecordsClient{}
+	client.status = &sidecar.MailClientStatus{Enabled: true}
+	target := &testUrMailRecordsTarget{client: client}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	request := &sidecar.MailRecordsRequest{Network: "acct", Action: "apply", Preview: "two"}
+	for _, method := range []string{urMethodMailRecords, urMethodMailRecordsFix} {
+		if err := cli.callDaemon(t.Context(), method, request, false, &sidecar.MailRecords{}); err == nil || len(client.calls()) != 0 {
+			t.Fatal("unconfirmed write")
+		}
+	}
+	printUrStatusMail(t.Context(), cli)
+	if !strings.Contains(stdout.String(), "Mail records: 3 fixes · ur mail records fix") {
+		t.Fatal(stdout.String())
+	}
+	doctor := &urDoctor{cli: cli}
+	notes := doctor.mailRecords(t.Context())
+	if len(notes) != 1 || !notes[0].note || notes[0].apply != nil || notes[0].message != "data, not doctor's: ur mail records fix" || !slices.Equal(client.calls(), []string{"read", "read"}) {
+		t.Fatalf("doctor %+v, calls %v", notes, client.calls())
+	}
+}

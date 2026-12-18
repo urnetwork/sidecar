@@ -1,0 +1,179 @@
+//go:build !ios_extension && !sidecar_http
+
+// The signing gate checks the key a recipient will see against the public
+// half of this device's own private key. A published database row alone
+// cannot prove the selector survived a restore or a zone change.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"slices"
+	"strings"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// The authority for hosted names, never the public recursive resolver.
+type mailKeyLookup func(context.Context, string, uint16) ([]string, error)
+
+// A reproducible display hash binds approval to one exact before/after pair.
+func mailKeyPreview(row *MailRecord) string {
+	digest := sha256.Sum256([]byte(strings.Join([]string{row.Owner, row.Type, row.Have, row.Want}, "\x00")))
+	return hex.EncodeToString(digest[:])
+}
+
+// A custom domain's own signed selector is either scoped under ur, or at
+// its legacy owner. Never fall back from a positive, conflicting answer.
+func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDomainAnswers, record *smtpDkimRecord) (string, []string, error) {
+	if answers.Doh == nil {
+		return "", nil, ErrSmtpDkimSelectorUnanswered
+	}
+	for _, selector := range []string{record.Selector + ".ur", record.Selector} {
+		name := SmtpDkimKeyName(selector, record.Domain)
+		answer, ok := smtpDohLookup(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, dnsmessage.TypeTXT, name)
+		if !ok {
+			return "", nil, ErrSmtpDkimSelectorUnanswered
+		}
+		if !answer.exists || len(answer.resources) == 0 {
+			continue
+		}
+		var records []string
+		for _, resource := range answer.resources {
+			txt, ok := resource.Body.(*dnsmessage.TXTResource)
+			if !ok {
+				return "", nil, ErrSmtpDkimSelectorUnanswered
+			}
+			records = append(records, strings.Join(txt.TXT, ""))
+		}
+		return selector, records, nil
+	}
+	return record.Selector + ".ur", nil, nil
+}
+
+// Report only a hosted selector under the network itself to the public
+// zone watch. A burner is never a public resolver question. A delegated
+// domain stores the selector at the network, behind its public CNAME.
+func (self *SmtpDkimKeys) postWithPublishLock(ctx context.Context, args *SmtpDkimKeysArgs) error {
+	if _, err := self.publisher.SmtpDkimKeys(ctx, args); err != nil {
+		return err
+	}
+	answers := self.domainAnswers()
+	if answers == nil || answers.watch == nil || answers.zone == "" {
+		return nil
+	}
+	for _, row := range args.Publish {
+		if row.Domain == answers.zone || self.awaitsAnswer(row.Domain) {
+			answers.watch(SmtpDkimKeyName(row.Selector, answers.zone), "v=DKIM1; k=rsa; p="+base64.StdEncoding.EncodeToString(row.PublicKey))
+		}
+	}
+	for _, row := range args.Retire {
+		if row.Domain == answers.zone || self.awaitsAnswer(row.Domain) {
+			answers.watch(SmtpDkimKeyName(row.Selector, answers.zone), "")
+		}
+	}
+	return nil
+}
+
+// Reads one selector under publishLock. A different key must be explicitly
+// approved on this device, even when the operator requests a restore.
+func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtpDkimRecord, repair bool, approval string) (string, *MailRecord, error) {
+	a := self.domainAnswers()
+	if a == nil || a.authority == nil {
+		return record.Selector, nil, nil
+	}
+	selector := record.Selector
+	var values []string
+	var err error
+	custom := self.awaitsAnswer(record.Domain)
+	domain := record.Domain
+	if custom && a.zone != "" {
+		domain = a.zone
+	}
+	if !custom || a.zone != "" {
+		values, err = a.authority(ctx, SmtpDkimKeyName(selector, domain), uint16(dnsmessage.TypeTXT))
+	}
+	// Check a custom domain's delegated selector only after its hosted
+	// target is right. An external CNAME is the domain admin's to change.
+	external := custom && (a.zone == "" || err == nil && len(values) == 1 && SmtpDkimKeyRecordHolds(values[0], record.PublicKey))
+	if external {
+		domain = record.Domain
+		selector, values, err = self.customAnswer(ctx, a, record)
+	}
+	if err != nil {
+		return "", nil, ErrSmtpDkimSelectorUnanswered
+	}
+	if len(values) == 1 && SmtpDkimKeyRecordHolds(values[0], record.PublicKey) {
+		return selector, nil, nil
+	}
+	slices.Sort(values)
+	row := &MailRecord{
+		Owner: SmtpDkimKeyName(selector, domain) + ".", Type: "TXT", State: "missing", Reason: "device_key_missing",
+		Want: "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(record.PublicKey), Have: strings.Join(values, "\n"),
+	}
+	if len(values) > 0 {
+		row.State, row.Reason = "wrong", "device_key_changed"
+		row.Replacement = mailKeyPreview(row)
+	}
+	if a.event != nil {
+		a.event(SidecarEvent{Kind: SidecarEventMailRecords})
+		if row.Replacement != "" {
+			a.event(SidecarEvent{Kind: SidecarEventDnsAlarm, DnsAlarm: SidecarDnsAlarmZoneMismatch})
+		}
+	}
+	if external {
+		return "", nil, ErrSmtpDkimSelectorUnanswered
+	}
+	if repair && approval == row.Replacement && ctx.Err() == nil {
+		err = self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Publish: []*SmtpDkimKeyPublish{{
+			Selector: record.Selector, Domain: record.Domain, PublicKey: slices.Clone(record.PublicKey),
+		}}})
+		if err != nil {
+			return "", row, err
+		}
+		row.State, row.Reason = "propagating", "waiting_for_dns"
+	}
+	return "", row, ErrSmtpDkimSelectorUnanswered
+}
+
+// Every signing path, including a rotation failure falling back to the old
+// key, rechecks service. The preamble and keychain retain the raw selector.
+func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record *smtpDkimRecord) (*SmtpDkimSelector, error) {
+	selector, _, err := self.checkWithPublishLock(ctx, record, true, "")
+	if err != nil {
+		return nil, err
+	}
+	held := self.pinWithPublishLock(record)
+	held.signingSelector = selector
+	return held, nil
+}
+
+// Reads the device's active and waiting selectors without ever exposing a private key.
+func (self *SmtpDkimKeys) checkRecords(ctx context.Context, repair bool, approval string) ([]*MailRecord, error) {
+	self.publishLock.Lock()
+	defer self.publishLock.Unlock()
+	records, err := self.loadWithPublishLock()
+	if err != nil {
+		return nil, err
+	}
+	var rows []*MailRecord
+	for _, record := range records {
+		if record.State != smtpDkimStatePublished && record.State != smtpDkimStateAwaiting {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		_, row, err := self.checkWithPublishLock(ctx, record, repair, approval)
+		if err != nil && err != ErrSmtpDkimSelectorUnanswered {
+			return nil, err
+		}
+		if row != nil {
+			rows = append(rows, row)
+		}
+	}
+	slices.SortFunc(rows, func(a, b *MailRecord) int { return strings.Compare(a.Owner, b.Owner) })
+	return rows, nil
+}
