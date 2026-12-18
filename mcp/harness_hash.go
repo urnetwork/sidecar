@@ -459,8 +459,14 @@ func ReadHarnessSeals(stateDirectory string, byteCount int64) ([]*HarnessSeal, i
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") || entry.Name() == harnessTelemetryFileName {
 			continue
 		}
+		// Never follow a link or block on a pipe while building a removal checklist.
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			unreadable++
+			continue
+		}
 		seal, err := readHarnessSeal(filepath.Join(directory, entry.Name()), byteCount)
-		if err != nil {
+		if err != nil || filepath.Base(seal.path(stateDirectory)) != entry.Name() {
 			unreadable += 1
 			continue
 		}
