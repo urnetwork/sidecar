@@ -129,14 +129,14 @@ func TestAgentStatusWaitNativeWriter(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 		got, err := env.phone.Status(ctx, "planner")
-		if err != nil || got.Status == nil || got.Status.RunId != agent.run.Id() || got.Status.Work != nil || got.Provenance == nil || got.Provenance.AgentId == nil || *got.Provenance.AgentId != agent.statusCardId || got.Trusted {
+		if err != nil || got.Status == nil || got.Status.RunId != agent.run.Id() || got.Provenance == nil || got.Provenance.AgentId == nil || *got.Provenance.AgentId != agent.statusCardId || got.Trusted {
 			t.Fatal("lost run, writer or taint", err)
 		}
 		return got
 	}
 	note()
 	got := read()
-	if got.Status.WorkWaits == nil || got.Status.WorkWaits.NeedsYou != 1 || got.Status.WorkWaits.Oldest.Kind != AgentWorkAttentionApproval {
+	if got.Status.Work != nil || got.Status.WorkWaits == nil || got.Status.WorkWaits.NeedsYou != 1 || got.Status.WorkWaits.Oldest.Kind != AgentWorkAttentionApproval {
 		t.Fatal("missing native wait")
 	}
 	repo := env.world.agentsRepo()
@@ -159,7 +159,27 @@ func TestAgentStatusWaitNativeWriter(t *testing.T) {
 		t.Fatal("clear bypassed the minute gate")
 	}
 	env.world.timers.Advance(env.world.settings.StatusMinInterval)
-	if read().Status.WorkWaits != nil || env.statusVersions("planner") != 2 {
+	if clear := read(); clear.Status.Work != nil || clear.Status.WorkWaits != nil || env.statusVersions("planner") != 2 {
 		t.Fatal("stale pending wait")
+	}
+
+	plan := &AgentWorkPlan{Goal: "Review changes", Steps: []AgentWorkStep{{Id: "read", Title: "Read changes", State: AgentWorkDoing}}}
+	if _, err := agent.run.work.apply(ctx, "plan", &agentWorkUpdate{Plan: plan}, world.clock.Now(), work.settings); err != nil {
+		t.Fatal(err)
+	}
+	answer := operation.wait("waiting for question", &AgentWorkAttention{Kind: AgentWorkAttentionQuestion, Id: "another-private-id"}, agent.id)
+	note()
+	env.world.timers.Advance(env.world.settings.StatusMinInterval)
+	reported := read().Status
+	if reported.WorkWaits != nil || reported.Work == nil || reported.Work.Goal != plan.Goal || reported.Work.NeedsYou != 1 ||
+		reported.Work.Oldest == nil || reported.Work.Oldest.Kind != AgentWorkAttentionQuestion || env.statusVersions("planner") != 3 {
+		t.Fatal("the native plan lost a wait or duplicated it in the fallback")
+	}
+	answer()
+	note()
+	env.world.timers.Advance(env.world.settings.StatusMinInterval)
+	clear := read().Status
+	if clear.WorkWaits != nil || clear.Work == nil || clear.Work.NeedsYou != 0 || clear.Work.Oldest != nil || env.statusVersions("planner") != 4 {
+		t.Fatal("clearing the wait lost the plan or left a stale target")
 	}
 }
