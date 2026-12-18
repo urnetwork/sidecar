@@ -432,6 +432,29 @@ exec "{shutil.which('ps')}" "$@"
         self.assertNotIn("accepted", failed.stdout)
         self.assertEqual(self.status()["state"], "launch-failed")
 
+    def test_missing_start_time(self):
+        """Missing ps data gives an uncertain start and never launches a replacement."""
+        unavailable = self.root / "empty"
+        unavailable.mkdir()
+        self.env["PATH"] = str(unavailable)
+        reply = self.call([*self.start, *self.hold])
+        self.assertNotEqual(reply.returncode, 0)
+        notice = json.loads(reply.stderr)
+        self.assertEqual(notice["state"], "unknown")
+        self.assertIsNone(notice["started"])
+        self.assertIsNone(notice["reporter"]["started"])
+        self.assertNotIn("exit", notice)
+        self.wait_for(self.root / "ready")
+        self.env["PATH"] = os.environ["PATH"]
+        self.assertEqual(self.status()["state"], "unknown")
+        self.assertNotEqual(self.call([*self.start, *self.hold]).returncode, 0)
+        self.assertFalse((self.out / "result.json").exists())
+        self.release()
+        self.wait_for(self.out / "result.json")
+        result = self.status()
+        self.assertEqual((result["state"], result["exit"]), ("finished", 19))
+        self.assertEqual(result["pid"], int((self.root / "ready").read_text()))
+
     def test_lost_supervisor(self):
         """A surviving ordinary command without a reporter has no verdict."""
         self.assertEqual(self.call([*self.start, *self.hold]).returncode, 0)

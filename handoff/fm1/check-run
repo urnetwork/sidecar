@@ -118,7 +118,7 @@ def shard_status(record, directory, state):
     if state == "running" and reporter:
         started = identity(reporter["pid"])
         if not started or started != reporter["started"]:
-            state = "unknown" if started is None else "incomplete"
+            state = "unknown" if started is None or not reporter["started"] else "incomplete"
     if state == "running":
         return dict(record, state=state)
     try:
@@ -188,12 +188,13 @@ def detach(out, argv):
     with job.stdout:
         reply = job.stdout.read()
     try:
-        accepted = json.loads(reply).get("state") == "accepted"
+        state = json.loads(reply).get("state")
     except (ValueError, AttributeError):
-        accepted = False
-    if accepted:
-        write_reply(1, reply)
-        return 0
+        state = None
+    if state in ("accepted", "unknown"):
+        accepted = state == "accepted"
+        write_reply(1 if accepted else 2, reply)
+        return 0 if accepted else 1
     write_reply(2, reply or b"Missing launch acknowledgment. Inspect the attempt before retrying.\n")
     return job.wait() or 1
 
@@ -244,7 +245,11 @@ def execute(out, argv, detached, inherited=()):
             record.update(pid=job.pid, started=identity(job.pid))
             save(out / "running.json", record)
             if detached:
-                notice = dict(state="accepted", directory=str(out), pid=job.pid, reporter=record["reporter"])
+                notice = dict(state="accepted", directory=str(out), pid=job.pid, started=record["started"],
+                              reporter=record["reporter"])
+                if not record["started"] or not record["reporter"]["started"]:
+                    notice.update(state="unknown", inspection="Missing process start time. "
+                                  "The command started. Inspect the original attempt before any retry.")
                 write_reply(reply.fileno(), (json.dumps(notice) + "\n").encode())
                 reply.close()
             code = job.wait()
