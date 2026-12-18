@@ -134,12 +134,12 @@ func TestParseStoredApprovalRequestHoldsUsesToItsVersion(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	if _, err := parse(single, 3, 1); !errors.Is(err, ErrApprovalVersionUnknown) {
-		t.Errorf("version 3: %v", err)
+	if _, err := parse(single, 4, 1); !errors.Is(err, ErrApprovalVersionUnknown) {
+		t.Errorf("version 4: %v", err)
 	}
 }
 
-// The requester files every request at version 2 naming its uses: 1 for an action that is no template, which an
+// The requester normally files at version 2 naming its uses: 1 for an action that is no template, which an
 // agent's ask for more cannot raise, and a template's own count, which a template asking fewer than 2 cannot leave
 // unnamed; a template asked again for its count finds its request, and for another count files anew.
 func TestRequestNamesTheUsesItsAgentAsks(t *testing.T) {
