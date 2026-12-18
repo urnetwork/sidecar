@@ -44,12 +44,20 @@ func (self *templateCiEvidence) check() error {
 			return fmt.Errorf("test %s failed the five shuffled runs", id)
 		}
 	}
-	durations := slices.Clone(self.fastDurations)
-	slices.Sort(durations)
-	if len(durations) == 0 || durations[0] <= 0 || durations[(len(durations)*9-1)/10] >= self.fastLimit {
+	if measured, ok := self.percentile(); !ok || measured >= self.fastLimit {
 		return fmt.Errorf("fast loop did not meet its p90 budget")
 	}
 	return nil
+}
+
+// The same ordered sample determines both the gate and its display.
+func (self *templateCiEvidence) percentile() (time.Duration, bool) {
+	if self == nil || self.fastLimit <= 0 || len(self.fastDurations) == 0 {
+		return 0, false
+	}
+	durations := slices.Clone(self.fastDurations)
+	slices.Sort(durations)
+	return durations[(len(durations)*9-1)/10], durations[0] > 0
 }
 
 // The checker counts every generated example, including the discarded ones.
