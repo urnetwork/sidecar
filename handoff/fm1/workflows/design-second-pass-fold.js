@@ -10,7 +10,7 @@ const schema = {type: 'object', properties: {
   status: {type: 'string', enum: ['folded', 'blocked', 'partial']},
   commit: {type: 'string'}, evidence: {type: 'string'}, outstanding: {type: 'array', items: {type: 'string'}},
 }, required: ['status', 'commit', 'evidence', 'outstanding']}
-const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Resolve incoming updates by merge. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked.`
+const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Resolve incoming updates by merge. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.`
 
 // Require a real outcome at each boundary. Never advance on an empty agent response.
 async function complete(phaseName, label, prompt) {

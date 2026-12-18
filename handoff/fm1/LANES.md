@@ -11,11 +11,17 @@ The objective is working, tested behavior on the local sidecar branches. ROOT is
 
 For shared lists, include the feature’s own entries and preserve other writers’ entries. This includes Android navigation and localizations (lane 11), server routes and migrations, wire declarations and SDK exports. Add a required repository to the track with track-new before editing it. Identify shared changes in the handoff. Regenerate outputs after merging and verify the combined result.
 
+## Progress reports
+
+Relay meaningful results and changed blockers to the coordinator. Summarize the log briefly and give the full evidence path. Keep the evidence and all checks, reviews and recovery steps intact. The coordinator owns the combined bar in BRIEF.md. Continue independent work while jobs run. When waiting, use long interruptible waits and resume on a result, a change in dependencies or a message. Skip repeat reports of an unchanged wait.
+
 ## Acceptance checks
 
 Record commands, selectors, profiles, actual exit codes and log paths. Confirm expected tests executed. A missing result, skipped test or empty selector provides no evidence.
 
 For Go overlays, build each key from the directory that `"$T/lowgo" list -find -f '{{.Dir}}' <package>` reports in the test environment. A worktree and its physical path can name the same file while Go applies only one spelling. Confirm the intended input with the same target, tags and overlay before interpreting a comparison. Prefer the actual merged checkout when available.
+
+For a finite noninteractive check, use the optional `"$F/check-run" --detach <attempt-directory> <command> ...` to free the terminal. This acknowledges launch only. Wait for the actual result and preserve the blocking default in dependent command chains.
 
 For long checks, persist the entire script’s output and exit status independently of the terminal. Use `"$F/check-run" "$S/scratch/<track>/<attempt>" <command> ...` with a fresh directory, or an existing launcher that records equivalent evidence. Keep the normal wrappers inside the command. After an interruption inspect `"$F/check-run" --status <attempt-directory>`, the live process and the log before continuing. Let a live job finish. Recheck an unknown status and recover missing evidence only after confirming that the original job ended.
 

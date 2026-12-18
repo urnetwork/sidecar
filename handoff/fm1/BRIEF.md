@@ -6,7 +6,7 @@ Finish the assigned behavior on the local sidecar branches, including its real c
 
 ROOT is the parent of the canonical sidecar checkout. The live board and delivery instructions are in ROOT/.stack/scratch/lanes/fm1 (FM1). Read LANES.md there for acceptance and delivery. Use current statuses and pins over the snapshot in FINALIZE2.md.
 
-Use Astra 6.3 at xhigh for this run, including coordination, implementation, repairs, reviews and verification. The coordinator sends regular progress bars from FM1/board-progress --bar with completed and remaining counts. Workers relay outcomes and gaps as they change.
+Use Astra 6.3 at xhigh for this run, including coordination, implementation, repairs, reviews and verification. The coordinator uses FM1/board-progress --bar when counts move, a meaningful result arrives or a blocker changes (QD-2068). Show a concise bar, completed and remaining counts and what changed. Label provisional work separately. Workers send short summaries with paths to the full evidence. Use long interruptible waits when only a running job or a dependency can advance the work.
 
 Use lane scopes, notes, linked briefs and older handoffs for technical requirements, dependencies, file ownership, previous work and evidence. This brief, LANES.md and subsequent owner decisions replace their model choices, session limits, restart instructions, approval loops and delivery procedures. Keep product gates and genuine external holds intact.
 

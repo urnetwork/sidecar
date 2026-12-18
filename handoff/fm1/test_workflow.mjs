@@ -18,6 +18,7 @@ for (const file of readdirSync(scripts)) {
 
 // Fail on unexpected calls, including retries of already delivered work.
 async function run(file, args, replies) {
+  const events = []
   const calls = []
   const agent = async (prompt, options) => {
     calls.push({prompt, ...options})
@@ -26,10 +27,10 @@ async function run(file, args, replies) {
     if (reply instanceof Error) throw reply
     return reply
   }
-  const result = await compile(file)(args, agent, () => {}, () => {},
+  const result = await compile(file)(args, agent, message => events.push(message), () => {},
     tasks => Promise.all(tasks.map(task => task())))
   assert.equal(replies.length, 0)
-  return {result, calls}
+  return {result, calls, events}
 }
 
 const args = {lane: '67-plans', expectItems: 1}
@@ -335,5 +336,49 @@ test('each direct entry point is generated from the same runner and role objecti
   assert.deepEqual(Object.keys(roles).sort(), direct)
   for (const name of direct) {
     assert.equal(readFileSync(new URL(name + '.js', scripts), 'utf8'), render(name))
+  }
+})
+
+test('unchanged waits stay quiet and a changed blocker still reaches the coordinator', async () => {
+  const waiting = (...waitFor) => ({...ready, items: [{...item, waitFor}]})
+  const {calls, events, result} = await run(lane, args, [
+    waiting('sdk', 'server'), waiting('server', 'sdk'), waiting('sdk'), waiting('sdk'),
+    ready, report, receipt, done,
+  ])
+  assert.equal(events.length, 2)
+  assert.match(events[0], /server/)
+  assert.match(events[1], /waiting for sdk$/)
+  assert.ok(calls.slice(1, 5).every(c => c.prompt.includes('--wait-minutes 9')))
+  assert.deepEqual(calls.filter(c => c.phase !== 'Load').map(c => c.phase), ['Deliver', 'Verify'])
+  assert.deepEqual(result.results.map(r => r.track), ['child'])
+})
+
+test('a dependency that returns after work resumed is a new blocker', async () => {
+  const waiting = {...ready, items: [{...item, waitFor: ['provider']}]}
+  const {events, calls} = await run(lane, args, [waiting, ready, report, receipt, waiting, done])
+  assert.deepEqual(events, Array(2).fill('67-plans waiting for provider'))
+  assert.equal(calls.filter(c => c.phase === 'Verify').length, 1)
+})
+
+test('delivery prompts relay events and keep complete evidence on disk', async () => {
+  const jobs = [
+    run(lane, args, [ready, report, receipt, done]),
+    run(lander, {}, [claimed, integrated, audited, finished]),
+    run(fold, {}, Array.from({length: 10}, (_, i) => checkedFold(i + 20))),
+    ...direct.map(name => {
+      const count = name === 'tip-fix-1200' ? 4 : 1
+      return run(name + '.js', {}, [...Array(count).fill(report), ...Array(count).fill(accepted)])
+    }),
+  ]
+  for (const {calls} of await Promise.all(jobs)) {
+    const writers = calls.filter(c => !['Load', 'Claim', 'Verify'].includes(c.phase))
+    assert.ok(writers.length)
+    for (const {prompt, effort} of writers) {
+      assert.equal(effort, 'xhigh')
+      assert.match(prompt, /long interruptible waits/)
+      assert.match(prompt, /changed blockers/)
+      assert.match(prompt, /full evidence on disk/)
+    }
+    assert.ok(calls.some(c => c.phase === 'Verify'))
   }
 })
