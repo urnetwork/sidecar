@@ -18,7 +18,7 @@ func (self *gitTestToolWorld) recordFiles(id string, redactor func() (*Redactor,
 	self.t.Helper()
 	log := newHarnessTestRecordLog()
 	recorder := newHarnessRecorder(&harnessRecorderArgs{Writer: func() (RecordWriter, error) { return log, nil }, Redactor: redactor}, &harnessSessionJournal{})
-	node := &HarnessJournalNode{RunId: self.run.Id(), names: &self.workspace.names}
+	node := &HarnessJournalNode{RunId: self.run.Id(), names: &self.workspace.names, Tool: &HarnessJournalTool{files: self.files}}
 	message := NewHarnessPiToolResultMessage(id, HarnessToolGit, nil, nil, false, 0)
 	recorder.writeToolCallWithLock(self.t.Context(), node, &harnessRecordRun{agentId: self.run.AgentId()}, message, &SessionJournaled{})
 	drafts, _ := log.ofKind(RecordKindToolCall)
@@ -141,12 +141,17 @@ func TestFileLinkGitDirectory(t *testing.T) {
 		}
 	}
 	activity := &gitFileActivity{workspace: world.workspace, links: body.Links}
-	activity.publish(world.fileKey("pending"))
+	publish := func(id string) {
+		call := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: id, ToolName: HarnessToolGit, Workspace: world.workspace})
+		activity.publish(call)
+		world.files = call.files.Swap(nil)
+	}
+	publish("pending")
 	world.workspace.names.setDevice(NewId())
 	if len(world.recordFiles("pending", nil).Links) != 0 {
 		t.Fatal("switched device inherited pending activity")
 	}
-	activity.publish(world.fileKey("another"))
+	publish("another")
 	if len(world.recordFiles("another", nil).Links) != 0 {
 		t.Fatal("switched device inherited activity")
 	}
@@ -158,26 +163,29 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	world := newGitTestToolWorld(t, nil)
 	world.workspace.names.setDevice(NewId())
 	tools := harnessTestFileTools(t)
-	call := func(t *testing.T, id, name, args string) {
+	call := func(t *testing.T, id, name, args string) *fileCallActivity {
 		t.Helper()
 		held := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: id, ToolName: name, Workspace: world.workspace})
 		if _, err := tools[name].Execute(harnessCallContext(t.Context(), held), id, []byte(args), nil); err != nil {
 			t.Fatal(err)
 		}
+		return held.files.Swap(nil)
 	}
+	var writes [2]*fileCallActivity
+	// Join both parallel writers before either result is consumed.
 	t.Run("writers", func(t *testing.T) {
-		for _, text := range []string{"first", "second"} {
+		for i, text := range []string{"first", "second"} {
 			t.Run(text, func(t *testing.T) {
 				t.Parallel()
-				call(t, text, "write", `{"path":"same.md","content":"`+text+`"}`)
+				writes[i] = call(t, text, "write", `{"path":"same.md","content":"`+text+`"}`)
 			})
 		}
 	})
 	created := 0
 	var file Id
 	var latest string
-	for _, text := range []string{"first", "second"} {
-		links := world.workspace.names.takeActivity(world.fileKey(text))
+	for i, text := range []string{"first", "second"} {
+		links := writes[i].take(&world.workspace.names, world.fileKey(text))
 		sum := sha256.Sum256([]byte(text))
 		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) {
 			t.Fatalf("incorrect writer digest for %s", text)
@@ -198,11 +206,12 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	if created != 1 || latest == "" {
 		t.Fatal("expected one created file and one overwrite")
 	}
-	call(t, "read", "read", `{"path":"same.md"}`)
-	call(t, "edit", "edit", `{"path":"same.md","edits":[{"oldText":"`+latest+`","newText":"edited"}]}`)
-	call(t, "overwrite", "write", `{"path":"same.md","content":"next"}`)
+	results := map[string]*fileCallActivity{}
+	results["read"] = call(t, "read", "read", `{"path":"same.md"}`)
+	results["edit"] = call(t, "edit", "edit", `{"path":"same.md","edits":[{"oldText":"`+latest+`","newText":"edited"}]}`)
+	results["overwrite"] = call(t, "overwrite", "write", `{"path":"same.md","content":"next"}`)
 	for id, content := range map[string]string{"read": latest, "edit": "edited", "overwrite": "next"} {
-		links := world.workspace.names.takeActivity(world.fileKey(id))
+		links := results[id].take(&world.workspace.names, world.fileKey(id))
 		sum := sha256.Sum256([]byte(content))
 		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) || Id(links[0].FileId) != file {
 			t.Fatalf("%s inherited another call's version", id)
@@ -244,7 +253,7 @@ func TestFileLinkSharedWorkspaceCalls(t *testing.T) {
 	move(second, "two.md", "second.md")
 	later := first.fileKey("c")
 	later.runId = NewId()
-	if len(first.workspace.names.takeActivity(later)) != 0 {
+	if len(first.files.take(&first.workspace.names, later)) != 0 {
 		t.Fatal("another run consumed an earlier call")
 	}
 	expect(first, "repo/first.md")
@@ -258,7 +267,7 @@ func TestFileLinkSharedWorkspaceCalls(t *testing.T) {
 		t.Fatal("failed retry retained stale activity")
 	}
 	expect(first, "repo/one.md")
-	if len(first.workspace.names.calls) != 0 {
-		t.Fatal("consumed calls retained")
+	if first.files == nil || !first.files.consumed.Load() || second.files != nil {
+		t.Fatal("calls retained after delivery or failure")
 	}
 }
