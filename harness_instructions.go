@@ -34,9 +34,10 @@ var (
 type HarnessInstructions struct {
 	ChangedAt    time.Time `json:"changed_at,omitzero"`
 	mentors      *harnessMentorSettings
-	Text         string `json:"text"`
-	VaultId      Id     `json:"vault"`
-	MaxByteCount int    `json:"max_byte_count"`
+	Deadline     *HarnessDeadlineDefaults `json:"deadline,omitempty"`
+	Text         string                   `json:"text"`
+	VaultId      Id                       `json:"vault"`
+	MaxByteCount int                      `json:"max_byte_count"`
 }
 
 // The byte limit settings sets (§33.7's 8 KiB by default). An unset limit takes the default.
@@ -159,7 +160,11 @@ func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount
 			changed = time.Time{}
 		}
 	}
-	return &HarnessInstructions{ChangedAt: changed, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
+	defaults, err := harnessDeadlineDefaultsFromConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	return &HarnessInstructions{ChangedAt: changed, Deadline: defaults, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
 }
 
 // Reads exactly one UTF-8 string. Strict decoding refuses lone surrogate escapes

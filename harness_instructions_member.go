@@ -32,10 +32,12 @@ type HarnessInstructionsShowParams struct {
 
 // The editor's vault, its starting text and the confirmed replacement.
 type HarnessInstructionsSetParams struct {
-	Network string  `json:"network,omitempty"`
-	VaultId Id      `json:"vault"`
-	Before  *string `json:"before"`
-	Text    *string `json:"text"`
+	Network        string                   `json:"network,omitempty"`
+	VaultId        Id                       `json:"vault"`
+	Before         *string                  `json:"before"`
+	Text           *string                  `json:"text"`
+	BeforeDeadline *HarnessDeadlineDefaults `json:"before_deadline,omitempty"`
+	Deadline       *HarnessDeadlineDefaults `json:"deadline,omitempty"`
 }
 
 // The owner of one native read or write of the instructions and how to check it still holds.
@@ -106,6 +108,23 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if err != nil {
 		return err
 	}
+	return self.saveHarnessPreferences(ctx, vaultId, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
+}
+
+// Save the personal deadline defaults shown by the same member's editor.
+func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, next HarnessDeadlineDefaults) error {
+	if err := checkHarnessConfigConfirmation(args); err != nil {
+		return err
+	}
+	change, err := harnessDeadlineDefaultsChange(vaultId, before, next)
+	if err != nil {
+		return err
+	}
+	return self.saveHarnessPreferences(ctx, vaultId, change)
+}
+
+// Preserve identity, authority and vault across native preferences writes.
+func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, change MemberHarnessConfigChange) error {
 	owner, err := self.harnessInstructionsOwner()
 	if err != nil {
 		return err
@@ -131,7 +150,7 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if place.vaultId != vaultId {
 		return ErrHarnessInstructionsChanged
 	}
-	_, err = self.writeHarnessMemberFile(ctx, owner, store, place, MemberHarnessConfigPath, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
+	_, err = self.writeHarnessMemberFile(ctx, owner, store, place, MemberHarnessConfigPath, change)
 	return err
 }
 
