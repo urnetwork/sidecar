@@ -65,6 +65,8 @@ func (self *ComputeModelRefusedError) Unwrap() error {
 
 // The network's part of the gate: its assurance_floor and providers, as its compute block gives them.
 type ComputeNetworkModels struct {
+	// The Team's routing restriction. Empty means any.
+	Egress AclComputeModelEgress
 	// none, AP, A1 or A2.
 	Floor ComputeLabel
 	// Provider slugs, `*` for every one; empty names none.
