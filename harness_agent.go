@@ -591,7 +591,7 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{
+	node := &HarnessJournalNode{names: self.workspaceNames(),
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
