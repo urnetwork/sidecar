@@ -1309,6 +1309,8 @@ func TestEvsWriteSealsTheSessionsAgentId(t *testing.T) {
 	defer cancel()
 	net := sidecartest.NewNet(ctx, sidecartest.DefaultNetSettings())
 	defer net.Close()
+	// Give the writer a hosted store before enrollment. It has no engines to open a Community island.
+	net.Fakes().Quota.SetDefaultLimits(&sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 	testSidecar, err := net.AddSidecar("writer", nil)
 	if err != nil {
 		t.Fatal(err)
