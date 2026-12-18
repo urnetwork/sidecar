@@ -91,6 +91,12 @@ func TestGuardRefusesItsTable(t *testing.T) {
 
 		// QD-1097: the rcpt/ family on a mailbox, and on a general repo mailcfg does not confirm is an ordinary file
 		// repo, a group inbox or one mailcfg could not be read for, the target's OrdinaryFileRepo unset
+		{name: "Block Wizard decisions listed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoList, "", "bw"), refused: true},
+		{name: "Block Wizard decision read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "bw/ab/x"), refused: true},
+		{name: "Block Wizard decision written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoWrite, "other", "bw/ab/x"), refused: true},
+		{name: "Block Wizard decision deleted", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoDelete, "", "bw/ab/x"), refused: true},
+		{name: "Block Wizard decision searched", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoSearch, "", "bw/ab"), refused: true},
+		{name: "Block Wizard sibling", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "bws/ab")},
 		{name: "a mailbox's approved recipient read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "rcpt/ab/x"), refused: true},
 		{name: "a mailbox's rcpt directory listed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoList, "", "rcpt"), refused: true},
 		{name: "a mailbox's rcpt shard searched", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoSearch, "", "rcpt/ab"), refused: true},

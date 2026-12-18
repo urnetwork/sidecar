@@ -6,7 +6,7 @@
 //	                  runs, as mail.flags is, so no MCP session, hook or ur command reaches it and ur native-host relays
 //	                  none. The request it makes is an outward action (kind 30, I-8): the core files it at the
 //	                  daemon's gate, so the reply names the approval a person decides while it waits, and the list's
-//	                  answer, sent or refused, once the gate passes it
+//	                  answer, sent, queued or refused, once the gate passes it
 //
 // Params are read strictly. The reply carries a state, a status and an approval id, never the list's URL, an address
 // or a header, and no refusal names one (I-13).
@@ -43,7 +43,7 @@ type urMailUnsubscribeParams struct {
 	Id      string `json:"id"`
 }
 
-// mail.unsubscribe's reply: the list's answer, sent or refused, with its status; or the approval a person decides.
+// mail.unsubscribe's reply: the list's answer or a queued job, with its status; or the approval a person decides.
 type urMailUnsubscribeReply struct {
 	State      string      `json:"state,omitempty"`
 	Status     int         `json:"status,omitempty"`

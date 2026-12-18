@@ -391,6 +391,7 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	defer self.watchMailBlocks(run)()
 	var beforeWork sidecarWorkWait
 	if self.sidecar != nil {
 		beforeWork = self.sidecar.awaitWorkItem
@@ -409,6 +410,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		wait := self.settings.CheckInterval
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
+		} else if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
+			wait = retry
 		}
 		release()
 		if run.ctx.Err() != nil {
@@ -724,8 +727,9 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) *MailIngestArgs {
 	root := self.networkRow().Root
 	return &MailIngestArgs{
-		SidecarId: self.sidecarId,
-		Root:      root,
+		blockDelivery: self.mailBlockIngest,
+		SidecarId:     self.sidecarId,
+		Root:          root,
 		Authority: &MailIngestAclAuthority{
 			Engine: binding.Engine,
 			Root:   root,

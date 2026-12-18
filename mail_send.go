@@ -244,6 +244,8 @@ func (self *MailClient) sendSettings() *MailSendSettings {
 
 // What a send carries: a draft whose message Send builds, or the message a submission handed in.
 type mailSendContent struct {
+	// An automatic unsubscribe reply expires seven days from its owner's decision (D-BW-9).
+	replyDeadline time.Time
 	// A draft; nil for a submission.
 	draft *MailSendArgs
 	// A submission's message as its client wrote it, read at offsets, which the submission holds still until the send
@@ -656,7 +658,11 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	// copy: before any deposit or queue, so one that cannot be kept sends nothing
 	resuming := checkpoint != nil
 	mailboxId, mailboxErr := self.mailboxId()
-	if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) || self.mailWaits() {
+	if !content.replyDeadline.IsZero() {
+		// D-BW-9 keeps the automatic reply in its outbox and history only.
+		// It cannot start a thread or protect this address as a correspondent.
+		mailboxId = Id{}
+	} else if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) || self.mailWaits() {
 		// no mailbox this device writes, or one a downgrade's grace holds read-only, whose sent copies wait with it
 		mailboxId = Id{}
 	}
@@ -718,7 +724,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			recipients: addresses,
 			message:    sendable,
 			flags:      flags,
-			notAfter:   mailSendNotAfterOf(ctx),
+			notAfter:   content.notAfter(ctx),
 		})
 		if err != nil {
 			return nil, err
@@ -1156,4 +1162,13 @@ func mailStoreHolds(ctx context.Context, store mailStore, path string, size int6
 		return false, err
 	}
 	return bytes.Equal(heldSum, sum), nil
+}
+
+// The earlier of an explicit reply expiry and the sender's approval expiry.
+func (self *mailSendContent) notAfter(ctx context.Context) time.Time {
+	deadline := mailSendNotAfterOf(ctx)
+	if !self.replyDeadline.IsZero() && (deadline.IsZero() || self.replyDeadline.Before(deadline)) {
+		return self.replyDeadline
+	}
+	return deadline
 }

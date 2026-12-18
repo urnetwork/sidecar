@@ -423,6 +423,7 @@ type MailIngestPass struct {
 
 // What NewMailIngestor builds on.
 type MailIngestArgs struct {
+	blockDelivery func(context.Context, Id, *protocol.MailDeposit, BlobSource) (mailBlockDelivery, error)
 	// The mailbox or the group repo.
 	Repo *EvsRepo
 	// This sidecar.
@@ -456,20 +457,21 @@ type MailIngestArgs struct {
 
 // One mail repo's ingester on this device. See the file header.
 type MailIngestor struct {
-	repoId    Id
-	sidecarId Id
-	root      string
-	repo      mailIngestRepo
-	index     *MailIndexWriter
-	scorer    *MailSpamScorer
-	erased    *mailErasedView
-	eraser    *MailEraser
-	authority MailIngestAuthority
-	operators *MailOperatorList
-	args      *MailIngestArgs
-	clock     Clock
-	log       Logger
-	settings  *MailIngestSettings
+	blockFlags *MailFlagWriter
+	repoId     Id
+	sidecarId  Id
+	root       string
+	repo       mailIngestRepo
+	index      *MailIndexWriter
+	scorer     *MailSpamScorer
+	erased     *mailErasedView
+	eraser     *MailEraser
+	authority  MailIngestAuthority
+	operators  *MailOperatorList
+	args       *MailIngestArgs
+	clock      Clock
+	log        Logger
+	settings   *MailIngestSettings
 
 	// Held over a pass, so one runs at a time.
 	passLock sync.Mutex
@@ -526,20 +528,21 @@ func newMailIngestor(repoId Id, repo mailIngestRepo, store mailStore, args *Mail
 		log = NewNoopLogger()
 	}
 	return &MailIngestor{
-		repoId:    repoId,
-		sidecarId: args.SidecarId,
-		root:      args.Root,
-		repo:      repo,
-		index:     NewMailIndexWriter(store, storeSettings),
-		scorer:    NewMailSpamScorer(store, spamSettings),
-		erased:    newMailErasedView(),
-		authority: args.Authority,
-		operators: args.Operators,
-		args:      args,
-		clock:     clockOrReal(args.Clock),
-		log:       log,
-		settings:  settings,
-		wake:      make(chan struct{}, 1),
+		blockFlags: NewMailFlagWriter(store, NewMailHlc(args.Clock), args.SidecarId, storeSettings),
+		repoId:     repoId,
+		sidecarId:  args.SidecarId,
+		root:       args.Root,
+		repo:       repo,
+		index:      NewMailIndexWriter(store, storeSettings),
+		scorer:     NewMailSpamScorer(store, spamSettings),
+		erased:     newMailErasedView(),
+		authority:  args.Authority,
+		operators:  args.Operators,
+		args:       args,
+		clock:      clockOrReal(args.Clock),
+		log:        log,
+		settings:   settings,
+		wake:       make(chan struct{}, 1),
 	}
 }
 
@@ -817,6 +820,7 @@ const (
 
 // One deposit as ingest would write it: its message, row, path and what it rests on.
 type mailPreparedDeposit struct {
+	blocked   bool
 	messageId Id
 	month     MailYearMonth
 	entry     *protocol.IndexEntry
@@ -945,6 +949,16 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	if err != nil {
 		return nil, mailDepositStands, err
 	}
+	var delivery mailBlockDelivery
+	if !sameNetwork && self.args.blockDelivery != nil {
+		delivery, err = self.args.blockDelivery(ctx, self.repoId, effective, message)
+		if err != nil {
+			return nil, mailDepositStands, err
+		}
+		if delivery.kept {
+			verdict.Score = 0
+		}
+	}
 	entry, err := MailBuildIndexEntry(&MailIndexEntryInput{
 		Id:             messageId,
 		Deposit:        effective,
@@ -964,7 +978,7 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	}
 	headers := MailIngestHeaders(effective, messageId, parsed.FromDomain)
 	return &mailPreparedDeposit{
-		messageId: messageId, month: month, entry: entry,
+		blocked: delivery.blocked, messageId: messageId, month: month, entry: entry,
 		content: BlobConcat(bytes.NewReader(headers), message), path: MailMessagePath(month, messageId),
 		label: label, effective: effective, parsed: parsed, receiveTimeMillis: receiveTimeMillis,
 		messageByteCount: messageByteCount,
@@ -1013,6 +1027,15 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		pass.Erased += 1
 		return true, nil
 	}
+	if prepared.blocked {
+		_, err := self.blockFlags.Apply(ctx, []*MailFlagChange{
+			{MessageId: messageId, Month: prepared.month, Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true},
+			{MessageId: messageId, Month: prepared.month, Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Label: MailLabelBlocked, Set: true},
+		})
+		if err != nil {
+			return false, err
+		}
+	}
 	testHookBarrier("mail.ingest.push.before", "")
 	// the m/ write's mark: where the search index is on, its rows of the message carry the outside bit (search's)
 	_, err = self.index.Append(ctx, entry, &mailStoreWrite{Path: prepared.path, Source: prepared.content, Outside: MailEntryUntrusted(entry)})
@@ -1038,6 +1061,9 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		return true, nil
 	}
 	pass.Ingested += 1
+	if prepared.blocked {
+		return true, nil
+	}
 
 	ingested := &MailMessage{
 		RepoId: self.repoId, Id: messageId, Month: prepared.month, Entry: entry, Label: prepared.label, DepositorId: depositorId,

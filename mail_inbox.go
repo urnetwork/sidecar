@@ -252,6 +252,8 @@ type MailInboxRead struct {
 	// From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References and
 	// Authentication-Results, in that order, each one line (MailClient.Read).
 	Headers []*MailInboxHeader `json:"headers"`
+	// A list field was present. Unsubscribe still validates the message independently at the tap.
+	ListMail bool `json:"list_mail,omitempty"`
 	// The first text part's text, decoded: no HTML part, so no remote content.
 	Text        string                 `json:"text"`
 	Attachments []*MailInboxAttachment `json:"attachments"`
@@ -298,8 +300,9 @@ type MailInboxUnread struct {
 
 // What SetMessageFlags changes of each message it names; nil keeps what a message holds.
 type MailInboxFlags struct {
-	Seen    *bool `json:"seen,omitempty"`
-	Flagged *bool `json:"flagged,omitempty"`
+	fromBlock bool
+	Seen      *bool `json:"seen,omitempty"`
+	Flagged   *bool `json:"flagged,omitempty"`
 	// Into Trash, or out of it.
 	Trash *bool `json:"trash,omitempty"`
 	// Into the Archive folder, setting the archive label, or back out of it to the Inbox folder (QD-1477).
@@ -597,6 +600,7 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 	result := &MailInboxRead{
 		MailInboxMessage: *message,
 		Headers:          []*MailInboxHeader{},
+		ListMail:         read.listMail,
 		Text:             read.Text,
 		Attachments:      []*MailInboxAttachment{},
 		TlsStatement:     read.LabelStatement,
@@ -818,6 +822,7 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	for _, month := range months {
 		self.invalidateMonth(mailboxId, month)
 	}
+	self.noteBlockMoves(mailboxId, entries, flags)
 	result := &MailInboxFlagsResult{}
 	if flags.Verdict == "" {
 		return result, nil
