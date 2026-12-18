@@ -104,6 +104,8 @@ type HarnessSettings struct {
 	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
 	// the design's bound. Non-positive takes the default.
 	ToolRefusalByteCount int
+	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
+	AskAndContinue bool
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
@@ -123,6 +125,23 @@ type HarnessSettings struct {
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
+
+	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
+	// seen dropped first once none of its waits is open. Below 1 keeps one.
+	WaitRunCount int
+	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
+	// goes on, rather than holding its agent on approval_pending. On by default for every model (§34.1); the bench
+	// turns it off for a model where results that come later cost it more than Q-AMP-1's margin (§34.12).
+	ParkCalls bool
+	// A confirmation, disclosure or connection request waits up to 24 hours.
+	// An approval with its own not_after uses that deadline instead.
+	ParkedCallTimeout time.Duration
+	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
+	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
+	ParkedCallCount int
+	// The most bytes of a parked call's result its message carries to the agent: 50 KiB, the file tools' output
+	// bound. The whole result is in the record.
+	ParkedResultByteCount int
 
 	// §7.5's workspace: the most an agent's temp directory may hold, its files and git worktrees counted together,
 	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser, whose workspace is
@@ -287,6 +306,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		ToolRefusalByteCount:    1024,
+		AskAndContinue:          true,
 		QuestionGuidedCallCount: 3,
 		QuestionLeanCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
@@ -294,6 +314,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
+		WaitRunCount:            256,
+		ParkCalls:               true,
+		ParkedCallTimeout:       24 * time.Hour,
+		ParkedCallCount:         64,
+		ParkedResultByteCount:   50 * 1024,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,
