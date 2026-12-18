@@ -48,12 +48,15 @@ func harnessScrubRefusalNote(refusals []string) string {
 // A single call's adjacent text deltas. Retaining the tail across callbacks
 // lets a match span chunks before either a record or a subscriber reads it.
 type harnessScrubStream struct {
-	check            *ScrubLiveCheck
-	fills            *ScrubRunFills
-	where            *RedactWhere
-	receive          func(*InferEvent)
-	kind             InferEventKind
-	tail             string
+	check   *ScrubLiveCheck
+	fills   *ScrubRunFills
+	where   *RedactWhere
+	receive func(*InferEvent)
+	kind    InferEventKind
+	tail    string
+	// The last short word already delivered, in case the next delta
+	// continues a longer encoded run at an unaligned offset.
+	lookback         string
 	list             *RedactionList
 	pending          []string
 	pendingByteCount int
@@ -97,18 +100,26 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 	// A boundary at the start of a delta also completes the prior word.
 	if scrubStreamSpace(event.Text[0]) {
 		self.release(false)
+		if !self.hold {
+			self.lookback = ""
+		}
 	}
 	if self.hidden {
 		return
 	}
-	if len(event.Text) > self.holdByteCount-self.pendingByteCount || self.check.activeList() != self.list {
+	if len(event.Text) > self.holdByteCount-self.pendingByteCount-len(self.lookback) || self.check.activeList() != self.list {
 		self.withhold()
 		return
 	}
 	self.pending = append(self.pending, event.Text)
 	self.pendingByteCount += len(event.Text)
-	if scrubStreamSpace(event.Text[len(event.Text)-1]) || len(self.pending) == 1 && self.plainWordEnd(event.Text) {
+	if scrubStreamSpace(event.Text[len(event.Text)-1]) {
 		self.release(false)
+	} else if self.lookback == "" && len(self.pending) == 1 && self.plainWordEnd(event.Text) {
+		self.release(false)
+		if !self.hold && !self.hidden {
+			self.lookback = strings.Clone(event.Text[strings.LastIndexAny(event.Text, " \r\n\t")+1:])
+		}
 	}
 }
 
@@ -153,6 +164,7 @@ func scrubStreamSpace(b byte) bool {
 // Losing the list or reaching the bound makes the rest of this block unsafe.
 func (self *harnessScrubStream) withhold() {
 	self.hidden = true
+	self.lookback = ""
 	self.pending = nil
 	self.tail = ""
 	self.receive(&InferEvent{Kind: self.kind, Text: "[REDACTED]"})
@@ -177,11 +189,13 @@ func (self *harnessScrubStream) release(final bool) {
 	pieces := self.pending
 	self.pending = nil
 	self.pendingByteCount = 0
-	clean := self.check.RedactText(self.tail+raw, self.where, self.fills, nil)
-	if self.check.activeList() != self.list {
+	clean := self.check.RedactText(self.lookback+self.tail+raw, self.where, self.fills, nil)
+	if self.check.activeList() != self.list || !strings.HasPrefix(clean, self.lookback) {
 		self.withhold()
 		return
 	}
+	clean = clean[len(self.lookback):]
+	self.lookback = ""
 	keep := 0
 	if !final && self.list != nil {
 		self.list.stateLock.Lock()
@@ -226,6 +240,7 @@ func (self *harnessScrubStream) release(final bool) {
 func (self *harnessScrubStream) flush() {
 	self.release(true)
 	self.kind = ""
+	self.lookback = ""
 	self.list = nil
 	self.hold = false
 	self.hidden = false
