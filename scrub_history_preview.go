@@ -93,7 +93,8 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	if _, err := temporary.Redact(value); err != nil {
 		return err
 	}
-	projection := scrubHistory{RedactionList: temporary, preview: true}
+	self.fileNames = map[Id]bool{}
+	projection := scrubHistory{RedactionList: temporary, preview: true, fileNames: self.fileNames}
 	reads := newScrubHistoryReads()
 	for i := range self.Caveats {
 		sent := &self.Caveats[i].Sent

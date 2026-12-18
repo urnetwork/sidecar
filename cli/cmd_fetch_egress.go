@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -92,6 +93,8 @@ type urFetchExitLinks struct {
 	// the bridge's: every link ends with it
 	ctx    context.Context
 	source urFetchExitLinkSource
+	// Read a recently synced models key on the next compile, if one is installed.
+	refreshModelExits func()
 	// the bridge's host: the client generation its window clients mint under
 	host *urBridgeHost
 	// the bridge's link settings, whose LinkSign and LinkTargetKey are the Sidecar's signer and api
@@ -107,7 +110,7 @@ func newUrFetchExitLinks(wire *urBridgeWire) *urFetchExitLinks {
 	if log == nil {
 		log = sidecar.NewNoopLogger()
 	}
-	return &urFetchExitLinks{ctx: wire.host.ctx, source: wire.bridge, host: wire.host, settings: wire.host.settings, log: log}
+	return &urFetchExitLinks{ctx: wire.host.ctx, source: wire.bridge, refreshModelExits: wire.component.RefreshModelExits, host: wire.host, settings: wire.host.settings, log: log}
 }
 
 // Opens a link to the exit selector resolves to, the first by target, its replies to receive. Returns at once: the
@@ -115,9 +118,15 @@ func newUrFetchExitLinks(wire *urBridgeWire) *urFetchExitLinks {
 func (self *urFetchExitLinks) open(ctx context.Context, selector string, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
 	links := self.source.ComputeExitLinks(selector)
 	if len(links) == 0 {
+		if strings.HasPrefix(selector, "sidecar:") && self.refreshModelExits != nil {
+			self.refreshModelExits()
+		}
 		return nil, errUrFetchExitUnresolved
 	}
 	target, ok := device.BridgeComputeExitTarget(links[0])
+	if strings.HasPrefix(selector, "sidecar:") && (len(links) != 1 || selector != "sidecar:"+sidecar.Id(target.SidecarId).String()) {
+		return nil, errUrFetchExitUnresolved
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w: a link the rules do not hold whole", errUrFetchExitUnresolved)
 	}

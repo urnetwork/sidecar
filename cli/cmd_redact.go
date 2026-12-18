@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,6 +120,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	for _, export := range preview.Exports {
 		cli.printf("The export recorded on %s (%s) may still contain this text.\n", time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339), export.DisclosureId)
 	}
+	for _, repo := range preview.FileRepositories {
+		cli.printf("Also in a file's name in %s. The name will stay the same.\n", repo)
+	}
 	for _, caveat := range preview.Caveats {
 		cli.printf("%s\n", urRedactionCaveat(caveat))
 	}
@@ -138,7 +142,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if !preview.PlacesCounted {
 		cli.printf("Some earlier history could not be checked.\n")
 	}
-	cli.printf("Earlier history will still contain this text. Only future matches on this device will be redacted.\n")
+	cli.printf("Search and exports on this device will mask earlier matches. Original copies may still contain this text.\n")
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -152,6 +156,11 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		return err
 	}
 	cli.printf("Added to the redaction list on this device.\n%s\n", urRedactionOutsideConsole)
+	for _, repo := range decided.FileRepositories {
+		if !slices.Contains(preview.FileRepositories, repo) {
+			cli.printf("Also in a file's name in %s. The name has not changed.\n", repo)
+		}
+	}
 	if decided.HistoryRewritePending {
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
@@ -242,6 +251,15 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	}
 	if open == 0 {
 		cli.printf("no open questions\n")
+	}
+	if view.HistoryRewritePending {
+		cli.printf("Earlier history has not been rewritten.\n")
+	}
+	if view.RescanPending {
+		cli.printf("Checking older history on this device for new matches.\n")
+	}
+	if view.TeamDeliveryPending {
+		cli.printf("Team notices are pending. No notice has been sent.\n")
 	}
 	cli.printf("%d entries (rules version %d)", len(view.Entries), view.RulesVersion)
 	if view.DeviceOnly {

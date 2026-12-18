@@ -498,7 +498,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 				exclude(SearchExcludedReceipt)
 				return nil
 			}
-			if searchBreadthOf(self.request) == SearchBreadthRepo && engine.args.Scan != nil {
+			if (searchBreadthOf(self.request) == SearchBreadthRepo || entry.repo.privateScan) && engine.args.Scan != nil {
 				view, err := engine.args.Scan(ctx, repoId, refId)
 				if errors.Is(err, errSearchSyncReceipt) {
 					exclude(SearchExcludedReceipt)

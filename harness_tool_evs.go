@@ -801,6 +801,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		}
 		text = result.Fence(text)
 	}
+	harnessEvsActivity(ctx, call, network, ref.RepoId, ref.RefName, ref.Path, info.Version, 2)
 	out.Content = text
 	// the UI's view of a read holds its metadata, its content once, in the text the model reads
 	details := *out
@@ -1030,6 +1031,13 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	}
 	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: &agentId, Tainted: tainted, LimitedUse: limitedUse})
 	if err == nil {
+		if !plan.remove {
+			kind := uint32(3)
+			if plan.base == 0 {
+				kind = 4
+			}
+			harnessEvsActivity(ctx, call, network, plan.repoId, "", plan.path, written.PathVersions[0], kind)
+		}
 		result.Meter(int64(len(plan.content)))
 		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Version: written.PathVersions[0], PushId: written.PushId.String()}, nil)
 	}

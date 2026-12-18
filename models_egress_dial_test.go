@@ -1,0 +1,213 @@
+//go:build !ios_extension && !sidecar_http
+
+// The same window boundary used by model calls. The fake reports the path it
+// actually opened. Returning the wrong provider or country must end the window.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A synchronous clock for attempts with no network or goroutine.
+type testModelExitClock struct {
+	now time.Time
+}
+
+// See Clock.
+func (self *testModelExitClock) Now() time.Time { return self.now }
+
+// Move only when the caller waits.
+func (self *testModelExitClock) After(wait time.Duration) <-chan time.Time {
+	self.now = self.now.Add(wait)
+	answer := make(chan time.Time, 1)
+	answer <- self.now
+	return answer
+}
+
+// No in-flight operation in this fixture can outlast its wait.
+func (self *testModelExitClock) AfterFunc(wait time.Duration, f func()) func() bool {
+	return func() bool { return true }
+}
+
+// A trap for any attempt to dial before opening a checked window.
+type testModelWindow struct {
+	ServiceEgressDialSession
+	id      Id
+	country string
+	closed  bool
+}
+
+// See ServiceEgressDialSession.
+func (self *testModelWindow) Exit() (Id, string) { return self.id, self.country }
+
+// See ServiceEgressDialSession.
+func (self *testModelWindow) Close() error { self.closed = true; return nil }
+
+// One path only. A wrong route fails the test at the call, including retries.
+type testModelRoute struct {
+	t        *testing.T
+	mode     AclComputeEgress
+	country  string
+	selector string
+	id       Id
+	attempts int
+	away     int
+	window   *testModelWindow
+}
+
+// The window or a scripted failure.
+func (self *testModelRoute) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	self.t.Helper()
+	self.attempts++
+	if args.Egress != self.mode || args.RequiredCountry != self.country || args.Exit != self.selector || (self.id != (Id{}) && (args.ClientId == nil || *args.ClientId != self.id)) {
+		self.t.Fatalf("attempt %d used another way: %+v", self.attempts, args)
+	}
+	if self.attempts <= self.away {
+		return nil, ErrServiceEgressUnavailable
+	}
+	return self.window, nil
+}
+
+// The service route under a steady policy.
+func (self *testModelRoute) dialer() *ModelEgressDialer {
+	return &ModelEgressDialer{settings: DefaultPlanSettings(), clock: &testModelExitClock{now: time.Unix(100, 0)}, route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
+		return self, self.selector, nil
+	}}
+}
+
+// Every choice has exactly one allowed session mode.
+func TestModelEgressEachChoiceShowsItsAddressAlone(t *testing.T) {
+	for _, test := range []struct {
+		choice            ModelEgress
+		mode              AclComputeEgress
+		country, selector string
+	}{
+		{choice: ModelEgressDevice, mode: AclComputeEgressDirect},
+		{choice: ModelEgressAuto, mode: AclComputeEgressAuto},
+		{choice: "auto:ca", mode: AclComputeEgressAuto, country: "ca"},
+		{choice: "exit:home", mode: AclComputeEgressExits, selector: "sidecar:" + NewId().String()},
+	} {
+		route := &testModelRoute{t: t, mode: test.mode, country: test.country, selector: test.selector, window: &testModelWindow{id: NewId(), country: strings.ToUpper(test.country)}}
+		window, err := route.dialer().open(t.Context(), &modelEgressRequest{choice: test.choice, provider: "engy"})
+		if err != nil || window != route.window || route.attempts != 1 {
+			t.Fatalf("%s: %v", test.choice, err)
+		}
+		window.Close()
+	}
+}
+
+// Keep asking for that exit, then name it and offer choices. No fallback.
+func TestModelEgressAwayFailsAfter20sNamingIt(t *testing.T) {
+	route := &testModelRoute{t: t, mode: AclComputeEgressExits, selector: "sidecar:" + NewId().String(), away: 100}
+	dialer := route.dialer()
+	start := dialer.clock.Now()
+	_, err := dialer.open(t.Context(), &modelEgressRequest{choice: "exit:home", provider: "engy"})
+	var unavailable *ModelEgressUnavailable
+	if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), "exit:home") || !strings.Contains(err.Error(), "egress_unavailable") || dialer.clock.Now().Sub(start) != 20*time.Second || route.attempts != 20 {
+		t.Fatalf("%v after %v, %d attempts", err, dialer.clock.Now().Sub(start), route.attempts)
+	}
+}
+
+// A recovery during the bounded wait permits the original selection.
+func TestModelEgressExitBackAgain(t *testing.T) {
+	route := &testModelRoute{t: t, mode: AclComputeEgressExits, selector: "sidecar:" + NewId().String(), away: 3, window: &testModelWindow{}}
+	window, err := route.dialer().open(t.Context(), &modelEgressRequest{choice: "exit:home", provider: "engy"})
+	if err != nil || window != route.window || route.attempts != 4 {
+		t.Fatal(err)
+	}
+	window.Close()
+}
+
+// A plan must use its stored provider and country on every attempt, even
+// though another provider in the same country might be available.
+func TestModelEgressPlanKeepsOneExit(t *testing.T) {
+	id := NewId()
+	for _, window := range []*testModelWindow{{id: id, country: "CA"}, {id: id, country: "gb"}, {id: NewId(), country: "ca"}} {
+		route := &testModelRoute{t: t, mode: AclComputeEgressAuto, country: "ca", id: id, window: window}
+		opened, err := route.dialer().open(t.Context(), &modelEgressRequest{provider: "grok", choice: "auto:ca", plan: true, pin: &ServiceExit{ClientId: id, Country: "ca"}})
+		if window.id == id && window.country == "CA" {
+			if err != nil || opened != window {
+				t.Fatal(err)
+			}
+			opened.Close()
+		} else if err == nil || !window.closed || route.attempts != 20 {
+			t.Fatal("a different exit was usable")
+		}
+	}
+}
+
+// Neither local work nor an unavailable enclave opens any window.
+func TestModelEgressLocalSendsNothing(t *testing.T) {
+	route := &testModelRoute{t: t}
+	for _, request := range []*modelEgressRequest{{provider: computeLocalProvider, choice: ModelEgressDevice}, {provider: "engy", choice: "enclave:lab"}} {
+		if _, err := route.dialer().open(t.Context(), request); err == nil || route.attempts != 0 {
+			t.Fatal("unexpected network call")
+		}
+	}
+}
+
+// Config names distinguish the two devices. Ambiguity fails closed.
+func TestChosenExitOneOfTwoNames(t *testing.T) {
+	first, second := NewId(), NewId()
+	names := map[Id]string{first: "home", second: "home-2"}
+	if id, ok := modelExitId(names, "home-2"); !ok || id != second {
+		t.Fatal("wrong device")
+	}
+	names[first] = "home-2"
+	if _, ok := modelExitId(names, "home-2"); ok {
+		t.Fatal("ambiguous name")
+	}
+}
+
+// Prevent any actual network call. The test observes whether the route got
+// as far as a lookup of the signed issuer.
+func (self *testModelWindow) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	return nil, ErrServiceEgressUnavailable
+}
+
+// Refusals before a request leaves do not spend a renewal token. The pin
+// survives the failed lookup, and a revoked policy ends further attempts.
+func TestModelEgressPlanRejectsOtherOriginsAndKeepsItsPin(t *testing.T) {
+	source, err := NewPlanDefinitionsForTest([]byte(testPlansLine), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewId()
+	window := &testModelWindow{id: id, country: "ca"}
+	route := &testModelRoute{t: t, mode: AclComputeEgressAuto, country: "ca", window: window}
+	transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: route.dialer(), planId: PlanIdGrok, choice: "auto:ca", version: 7}
+	send := func(address string) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := transport.RoundTrip(request); !errors.Is(err, ErrPlanRefused) {
+			t.Fatal(err)
+		}
+	}
+	send("https://other.example/token")
+	send("http://issuer.device.example/token")
+	if route.attempts != 0 {
+		t.Fatal("an unauthorized host opened a window")
+	}
+	send("https://issuer.device.example/token")
+	if pin := transport.PlanExit(); pin == nil || pin.ClientId != id || !window.closed {
+		t.Fatal("missing provider pin or leaked window")
+	}
+	route.id = id
+	send("https://issuer.device.example/token")
+	if err := source.Set([]byte("[]"), 8); err != nil {
+		t.Fatal(err)
+	}
+	send("https://issuer.device.example/token")
+	if route.attempts != 2 {
+		t.Fatal("the old route survived policy withdrawal")
+	}
+}

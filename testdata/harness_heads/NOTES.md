@@ -18,3 +18,4 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-lean` f903cf3e35a6ea273ac4374fa3cafb6c29d0ad277c4f3f3aeb00a4952cc6bab9: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
 - `local-guided` 99355e2ac930b60480279e0d30c14776cc09d5a014d360a65833731004b92a65: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
 - `local-lean` 16453dfa80d07633a4cc6fc63e3da04be584621c0874af22ea1737bf13b8c9eb: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
+- `local-guided` a11d0320c0631be8f01f161ad5c43dee5cd59af427bcdf30078a6e5c0a2e1887: Expose file search by name and session history in the find tool. Each run on this head rewrites its cache once.

@@ -254,7 +254,7 @@ func (self *scrubRecordCheck) validReplacement(row *protocol.RedactedBody, heade
 		return false
 	}
 	switch kind {
-	case RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent, RecordKindBlob:
+	case RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent, RecordKindBlob, RecordKindSessionEntry:
 	default:
 		return false
 	}
@@ -262,9 +262,26 @@ func (self *scrubRecordCheck) validReplacement(row *protocol.RedactedBody, heade
 	if !ok || proto.Unmarshal(original, message) != nil || RecordBodyValidate(kind, message) != nil {
 		return false
 	}
+	if node, ok := message.(*protocol.SessionEntryBody); ok {
+		if !self.history.projectRoot(node) {
+			return false
+		}
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(node)
+		return err == nil && bytes.Equal(encoded, row.Body) && RecordBodyValidate(kind, node) == nil
+	}
+	var lines []byte
+	if transcript, ok := message.(*protocol.TranscriptBody); ok {
+		lines = transcript.Lines
+	}
 	count, err := self.history.projectHistoryMessage(message.ProtoReflect())
 	if err != nil || count == 0 {
 		return false
+	}
+	if transcript, ok := message.(*protocol.TranscriptBody); ok {
+		transcript.Links, err = self.history.moveHistorySpans(lines, transcript.Lines, transcript.Links, true)
+		if err != nil {
+			return false
+		}
 	}
 	if blob, ok := message.(*protocol.BlobBody); ok {
 		sum := sha256.Sum256(blob.Content)
@@ -274,4 +291,49 @@ func (self *scrubRecordCheck) validReplacement(row *protocol.RedactedBody, heade
 	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
 	return err == nil && bytes.Equal(encoded, row.Body) && RecordBodyValidate(kind, message) == nil
+}
+
+// A self-contained root can be checked without trusting a submitted parent,
+// sibling, or piece. A parent or blob requires its own authenticated set.
+// Retake the detached node's hashes after dropping its affected links.
+func (self scrubHistory) projectRoot(node *protocol.SessionEntryBody) bool {
+	if len(node.ParentNodeId) != 0 || len(node.SameAs) != 0 || len(node.Parts) != 0 || SessionNodeCheck(node, nil) != nil ||
+		len(node.ProtoReflect().GetUnknown()) != 0 {
+		return false
+	}
+	clean, count, err := self.projectHistoryJson(node.Item)
+	if err != nil {
+		return false
+	}
+	links := make([]*protocol.FileLink, 0, len(node.Links))
+	for _, link := range node.Links {
+		drop, err := self.dropLink(link)
+		if err != nil {
+			return false
+		}
+		if !drop {
+			links = append(links, link)
+		}
+	}
+	if count == 0 && len(links) == len(node.Links) {
+		return false
+	}
+	node.Links = links
+	if count != 0 {
+		canonical, err := CanonicalJson(clean)
+		if err != nil || uint64(node.Redactions)+uint64(count) > uint64(^uint32(0)) {
+			return false
+		}
+		node.Links, err = self.moveHistorySpans(node.Item, canonical, node.Links, false)
+		if err != nil {
+			return false
+		}
+		node.Item = canonical
+		node.Redactions += uint32(count)
+		item := sessionItemSha256(node.Item)
+		chain := sessionChainSha256(nil, item[:])
+		node.ItemSha256 = item[:]
+		node.ChainSha256 = chain[:]
+	}
+	return SessionNodeCheck(node, nil) == nil
 }
