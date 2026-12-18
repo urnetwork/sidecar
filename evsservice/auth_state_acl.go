@@ -106,7 +106,10 @@ func (self *AclEvsAuthState) MatchBinding(principal *sidecar.Principal) EvsAuthA
 	if principal.SidecarId == nil {
 		return EvsAuthDenied
 	}
-	if !snapshot.Acl.Admitted(sidecar.Id(*principal.SidecarId)) {
+	id := sidecar.Id(*principal.SidecarId)
+	// A runner's token must have been issued inside this incarnation's interval. HonorScope checks the live
+	// vault and time again at the operation.
+	if !snapshot.Acl.Admitted(id) && !snapshot.Acl.HoldsSponsorVault(id, principal.IssuedAt) {
 		return EvsAuthDenied
 	}
 	return EvsAuthAllowed
