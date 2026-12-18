@@ -1,0 +1,100 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+// Exercise the actual daemon method, including the hosted-networks
+// ancestor check. A session or pid change invalidates the view handle.
+func TestHarnessRemoteDaemonSession(t *testing.T) {
+	core, _, name, count, _ := testHarnessRemoteControl(t)
+	network := *core.NetworkId()
+	otherId := NewId()
+	other := &Sidecar{networkId: &otherId}
+	underOther := false
+	hosted := func() []DaemonNetwork {
+		return []DaemonNetwork{{Sidecar: core, NetworkId: network}, {Sidecar: other, NetworkId: otherId}}
+	}
+	methods := harnessDaemonMethods(&harnessDaemonSource{underHarness: func(ctx context.Context, call *DaemonCall) bool {
+		return harnessDaemonHostedAncestor(ctx, call, hosted, func(candidate *Sidecar, _ context.Context, pid int) bool {
+			return candidate == other && underOther || pid != 12
+		})
+	}})
+	var method *DaemonMethod
+	for _, candidate := range methods {
+		if candidate.Name == HarnessDaemonMethodRemote {
+			method = candidate
+		}
+	}
+	if method == nil || !method.Network || !method.Confirm {
+		t.Fatal("remote registration")
+	}
+	done := make(chan struct{})
+	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: network, SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 12}}
+	request := &HarnessRemoteParams{Network: "example", Operation: "manage", Harness: name}
+	run := func() (*HarnessRemoteReply, error) {
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.Params = raw
+		result, err := method.Handler(t.Context(), call)
+		if err != nil {
+			return nil, err
+		}
+		return result.(*HarnessRemoteReply), nil
+	}
+	call.Confirmed = false
+	if _, err := run(); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatal("unconfirmed", err)
+	}
+	call.Confirmed = true
+	call.Hello.PeerPid = 0
+	if _, err := run(); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatal("missing pid", err)
+	}
+	call.Hello.PeerPid = 12
+	underOther = true
+	if _, err := run(); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatal("cross-network ancestry", err)
+	}
+	underOther = false
+	request.Network = "other"
+	if _, err := run(); !errors.Is(err, errHarnessDaemonParams) || count.Load() != 0 {
+		t.Fatal("wrong network", err)
+	}
+	request.Network = "example"
+	reply, err := run()
+	if err != nil || reply.View == "" || count.Load() != 1 {
+		t.Fatal("no live management", err)
+	}
+	request.Operation, request.View = "events", reply.View
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	underOther = true
+	if _, err := run(); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatal("stale authority", err)
+	}
+	underOther = false
+	replacement := make(chan struct{})
+	call.SessionDone = replacement
+	if _, err := run(); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatal("transferred view", err)
+	}
+	close(replacement)
+	call.SessionDone = done
+	request.Operation = "unmanage"
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	close(done)
+	if _, err := run(); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatal("closed session", err)
+	}
+}

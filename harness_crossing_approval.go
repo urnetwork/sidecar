@@ -1,0 +1,163 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"sync/atomic"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Build the one-use review from the same run and current tool that the
+// daemon will execute. Arguments remain stand-ins (QD-2066).
+func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, view *harnessCrossingView, private bool) (*StoredCanonicalAction, error) {
+	if !self.validCrossingCall(call) || !view.valid() || !view.reaches() {
+		return nil, ErrConnectionPrivateContainer
+	}
+	self.harness.stateLock.Lock()
+	current := self.harness.agents[self.agentId]
+	self.harness.stateLock.Unlock()
+	if current != call.agent || current.toolSet == nil {
+		return nil, ErrConnectionPrivateContainer
+	}
+	if _, _, ok := current.toolSet.tool(call.ToolName()); !ok {
+		return nil, ErrConnectionPrivateContainer
+	}
+	reader, err := view.owner.SessionContinue()
+	if err != nil || reader.harness != self.harness {
+		return nil, ErrConnectionPrivateContainer
+	}
+	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId})
+	if err != nil {
+		return nil, ErrConnectionPrivateContainer
+	}
+	fields, digest, err := harnessCrossingContext(work)
+	if err != nil || work.plan.WriterSidecarId != view.guest || work.plan.AgentId != self.agentId || work.plan.RunId != self.runId {
+		return nil, ErrConnectionPrivateContainer
+	}
+	current.stateLock.Lock()
+	same := current.running && !current.closed && current.leafNodeId != "" && current.leafNodeId == work.tip.entry.Id()
+	current.stateLock.Unlock()
+	if !same {
+		return nil, ErrConnectionPrivateContainer
+	}
+	return self.crossingCard(call, view, private, fields, digest)
+}
+
+// Keep the typed recipient, tool, direction and call bound to the
+// complete context, independently of any later send or service gate.
+func (self *HarnessRun) crossingCard(call *HarnessCall, view *harnessCrossingView, private bool, fields *protocol.ContextFields, digest []byte) (*StoredCanonicalAction, error) {
+	mode, ok := enclaveEgressBridgeMode(view.mode)
+	egress := uint32(mode)
+	if view.mode == EnclaveEgressDirect {
+		egress = approvalComputeEgressModeDirect
+	} else if !ok {
+		return nil, ErrConnectionPrivateContainer
+	}
+	direction := "private data to container"
+	if private {
+		direction = "container to private data"
+	}
+	send := &protocol.SendFields{TargetAgentId: self.agentId.Bytes(), TargetMemberId: view.sponsor.Bytes(),
+		Text: fmt.Sprintf("%s, service dial %t, tool call %q, arguments SHA-256 %x", direction, view.dials, call.ToolCallId(), call.dispatchHash)}
+	reasons := []string{}
+	for _, reason := range self.TaintReasons() {
+		reasons = append(reasons, string(reason))
+	}
+	return NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionTaintedSend), Version: canonicalActionVersionCompute,
+		Tool: call.ToolName(), Subject: view.guest.Bytes(), Enclave: view.enclave, EgressMode: egress, Send: send, Context: fields,
+		BodySha256: digest, TaintReasons: reasons,
+		Auto: SafetyAutoFields(SidecarActionTaintedSend, &SafetyAutoFacts{PrivateContainer: true, OutwardInAnyRun: true}, nil)})
+}
+
+// A successful spend unlocks only the waiting invocation, once. A
+// prior recorded outcome and an automatic or standing grant cannot.
+type harnessCrossingEffect struct {
+	action *StoredCanonicalAction
+	view   *harnessCrossingView
+	fresh  func(context.Context) (*harnessCrossingView, *StoredCanonicalAction, error)
+	spent  atomic.Bool
+}
+
+// The gate already validated signatures, expiry, rule and action. The
+// effect additionally requires a device or presence grant by the person.
+func (self *harnessCrossingEffect) approved(spend *ApprovalSpend) bool {
+	return harnessPersonSpend(spend, self.action.Bytes, self.view.guest, self.view.sponsor)
+}
+
+// Both a private crossing and a release require a real person on
+// the exact current sponsor and requester, for just one use.
+func harnessPersonSpend(spend *ApprovalSpend, canonical []byte, requester, sponsor Id) bool {
+	if spend == nil || spend.ApprovalId == (Id{}) || len(spend.Decisions) == 0 ||
+		!bytes.Equal(spend.Action, canonical) {
+		return false
+	}
+	hash := sha256.Sum256(canonical)
+	person := false
+	for _, stored := range spend.Decisions {
+		signed := &bridge.Signed{}
+		decision := &protocol.ApprovalDecision{}
+		if proto.Unmarshal(stored, signed) != nil || proto.Unmarshal(signed.GetBody(), decision) != nil ||
+			!bytes.Equal(decision.GetApprovalId(), spend.ApprovalId.Bytes()) ||
+			!bytes.Equal(decision.GetRequesterSidecarId(), requester.Bytes()) ||
+			!bytes.Equal(decision.GetPayloadSha256(), hash[:]) || decision.GetUses() != 1 ||
+			protocol.ApprovalVerdict(decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+			return false
+		}
+		switch protocol.ApprovalChannel(decision.GetChannel()) {
+		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+		default:
+			return false
+		}
+		if bytes.Equal(decision.GetApproverMemberId(), sponsor.Bytes()) {
+			person = true
+		}
+	}
+	return person
+}
+
+// Rebuild the ticket before spending it. The effect grants no durable
+// scope, and never records any private body in the effect reference.
+func (self *harnessCrossingEffect) Run(ctx context.Context, key []byte) ([]byte, error) {
+	spend, ok := ApprovalSpendFromContext(ctx)
+	if !ok || len(key) != sha256.Size || !self.approved(spend) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	current, action, err := self.fresh(ctx)
+	if err != nil || !current.valid() || current.owner != self.view.owner || current.sponsor != self.view.sponsor ||
+		current.guest != self.view.guest || current.mode != self.view.mode || current.dials != self.view.dials ||
+		!proto.Equal(current.pin, self.view.pin) || !proto.Equal(current.enclave, self.view.enclave) ||
+		action == nil || !bytes.Equal(action.Bytes, self.action.Bytes) || ctx.Err() != nil || !self.spent.CompareAndSwap(false, true) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	return spend.ApprovalId.Bytes(), nil
+}
+
+// Present with one use and no template. The caller still owns the run
+// crossing lock while the person considers the current exact action.
+func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role harnessCrossingRole, view *harnessCrossingView, private bool) error {
+	action, err := self.prepareCrossing(ctx, call, view, private)
+	if err != nil {
+		return ErrConnectionPrivateContainer
+	}
+	effect := &harnessCrossingEffect{action: action, view: view, fresh: func(ctx context.Context) (*harnessCrossingView, *StoredCanonicalAction, error) {
+		current, err := role.crossingView(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		rebuilt, err := self.prepareCrossing(ctx, call, current, private)
+		return current, rebuilt, err
+	}}
+	outcome, err := self.Authorize(ctx, &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: action, PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: effect})
+	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !effect.spent.Load() {
+		return ErrConnectionPrivateContainer
+	}
+	return ctx.Err()
+}

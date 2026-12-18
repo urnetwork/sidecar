@@ -304,7 +304,7 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 	var failure *InferError
 	var usage *InferUsage
 	started := false
-	err = self.inferWithWork(ctx, rendered, selection, "compacting context", func(event *InferEvent) {
+	err = self.inferWithObservedWork(ctx, rendered, selection, "compacting context", "K-25", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -316,7 +316,7 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 		case InferEventError:
 			failure = event.Error
 		}
-	})
+	}, nil)
 	if err != nil {
 		hold.release()
 	} else {

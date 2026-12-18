@@ -1,0 +1,459 @@
+//go:build !ios_extension && !sidecar_http
+
+// T18, the person's schedule sheet. An approval request is filed only
+// for the canonical bytes reviewed on this member's active device.
+// A pending request keeps the handle. Other outcomes consume it.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The instance's bounded table contains no mutable pointers to the sheet
+// returned to a caller. No provider, ledger or record call holds its lock.
+type ProgramSchedules struct {
+	standing *ProgramStanding
+	clock    Clock
+	devices  func() (*ProgramPageDevices, error)
+	decision func(context.Context, Id) ([]byte, error)
+
+	lock sync.Mutex
+	held map[string]*programScheduleHeld
+}
+
+// Bind a review to the selected predecessor, even when it was off.
+type programScheduleSelection struct {
+	vaultId     Id
+	device      Id
+	predecessor Id
+}
+
+// Pending approvals retry this same review, one caller at a time.
+type programScheduleHeld struct {
+	canonical []byte
+	selection programScheduleSelection
+	expires   time.Time
+	busy      bool
+	pending   Id
+}
+
+// A host supplies the current member's devices and the original approved
+// bytes for an existing schedule. Neither comes from the draft.
+func NewProgramSchedules(standing *ProgramStanding, clock Clock, devices func() (*ProgramPageDevices, error), decision func(context.Context, Id) ([]byte, error)) *ProgramSchedules {
+	return &ProgramSchedules{standing: standing, clock: clock, devices: devices, decision: decision, held: map[string]*programScheduleHeld{}}
+}
+
+// Return this instance's reviews, scoped to the same lifetime as kind 29.
+func (self *Sidecar) ProgramSchedules() (*ProgramSchedules, error) {
+	standing, err := self.ProgramStanding()
+	if err != nil {
+		return nil, err
+	}
+	if standing.schedules == nil {
+		return nil, ErrProgramVaultUnavailable
+	}
+	return standing.schedules, nil
+}
+
+// Invalidate all pending handles with the instance.
+func (self *ProgramSchedules) close() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.held = nil
+}
+
+// A program selection cannot silently choose between two active or paused
+// schedules. A historical off version permits an idempotent cancellation.
+func (self *programScheduleCatalog) selectProgram(programId, device, vaultId Id) (programScheduleSelection, *programScheduleVersion, error) {
+	selection := programScheduleSelection{device: device, vaultId: vaultId}
+	if !self.complete {
+		return selection, nil, ErrProgramStandingHistoryUnproved
+	}
+	heads, err := self.heads()
+	if err != nil {
+		return selection, nil, err
+	}
+	var chosen *programScheduleVersion
+	for _, head := range heads {
+		if !bytes.Equal(head.body.GetProgramId(), programId[:]) {
+			continue
+		}
+		if chosen != nil {
+			if head.body.GetState() == programScheduleStateOff {
+				if chosen.body.GetState() != programScheduleStateOff || head.writtenMillis < chosen.writtenMillis ||
+					head.writtenMillis == chosen.writtenMillis && head.entryId.Cmp(chosen.entryId) <= 0 {
+					continue
+				}
+			} else if chosen.body.GetState() != programScheduleStateOff {
+				return selection, nil, ErrProgramVersionConflict
+			}
+		}
+		chosen = head
+	}
+	if chosen != nil {
+		selection.predecessor = chosen.entryId
+	}
+	return selection, chosen, nil
+}
+
+// Resolve the actual writable vault and membership together. The user
+// may pick an offline candidate, but only its own daemon can arm it.
+func (self *ProgramSchedules) prepare(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
+	if draft == nil || programId == (Id{}) || self.devices == nil {
+		return nil, nil, ErrProgramStandingInvalid
+	}
+	request, err := draft.standingRequest(programId)
+	if err != nil {
+		return nil, nil, ErrProgramStandingInvalid
+	}
+	record, store, err := self.standing.open()
+	if err != nil {
+		return nil, nil, err
+	}
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, nil, err
+	}
+	device := record.writer.sidecarId
+	vaultId, ok := recordProgramVault(record.writer.auth(), device)
+	if !ok || vaultId != view.vaultId {
+		return nil, nil, ErrProgramVaultUnavailable
+	}
+	scope, err := store.readableVaultScope()
+	if err != nil || scope.vaultId != vaultId {
+		return nil, nil, ErrProgramVaultUnavailable
+	}
+	devices, err := self.devices()
+	if err != nil {
+		return nil, nil, err
+	}
+	if devices == nil || devices.Devices == nil || devices.Devices.MemberId != scope.memberId || devices.SidecarId != device {
+		return nil, nil, ErrProgramVaultUnavailable
+	}
+	readers := *devices.Devices
+	readers.Daemon = func(id Id) bool { return id == request.RunnerSidecarId }
+	if err := ProgramCommunityMayRun(&readers, request.RunnerSidecarId); err != nil {
+		return nil, nil, err
+	}
+	if request.RunnerName == "" {
+		request.RunnerName = request.RunnerSidecarId.String()
+	}
+	selected, head, err := view.catalog.selectProgram(programId, device, vaultId)
+	if err != nil {
+		return nil, nil, err
+	}
+	if expected != nil && selected != *expected {
+		return nil, nil, ErrProgramVersionConflict
+	}
+	if head != nil && head.body.GetState() != programScheduleStateOff {
+		if request.ScheduleId != recordIdOf(head.body.GetScheduleId()) {
+			return nil, nil, ErrProgramVersionConflict
+		}
+		request.Previous, err = self.effective(ctx, view.history, head)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else if expected == nil && request.ScheduleId != (Id{}) {
+		return nil, nil, ErrProgramVersionConflict
+	}
+	review, err := self.standing.Review(ctx, request)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := view.catalog.admit(ctx, store, vaultId, &review.Approval.Schedule); err != nil {
+		return nil, nil, err
+	}
+	if prior := request.Previous; prior != nil && len(review.Approval.Widens) == 0 &&
+		prior.Schedule.ProgramEntryId == review.Approval.Schedule.ProgramEntryId &&
+		prior.Schedule.RunnerName == review.Approval.Schedule.RunnerName {
+		review.previous = prior
+	}
+	review.selection = &selected
+	return review, devices, nil
+}
+
+// Compare an edit to the current, possibly narrowed terms of the exact
+// linked action. A stale or unprovable earlier approval has no scope.
+func (self *ProgramSchedules) effective(ctx context.Context, history *programScheduleHistory, head *programScheduleVersion) (*ProgramStandingApproval, error) {
+	activation, err := history.activation(head)
+	if err != nil {
+		return nil, err
+	}
+	id := recordIdOf(activation.body.GetApprovalId())
+	if id == (Id{}) || self.decision == nil {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	canonical, err := self.decision(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	action := ApprovalActionId(id, canonical)
+	if !bytes.Equal(action[:], activation.actionId) {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	return self.standing.Scope(id, canonical, head.body)
+}
+
+// Keep an immutable copy of exactly the terms shown to the person.
+func (self *ProgramSchedules) Review(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest) (*ProgramPageScheduleReview, error) {
+	review, devices, err := self.prepare(ctx, programId, draft, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Include the reviewing device as a candidate for a native daemon.
+	runners, candidates := programPageRunners(&ProgramPageDevices{Devices: devices.Devices})
+	id := rand.Text()
+	testHookSecret("program.schedule.review", []byte(id))
+	now := self.clock.Now()
+	held := &programScheduleHeld{canonical: bytes.Clone(review.Action.Bytes), selection: *review.selection, expires: now.Add(self.standing.program.ReviewTtl)}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if self.held == nil {
+		return nil, ErrProgramPageScheduleReviewExpired
+	}
+	for key, other := range self.held {
+		if !other.busy && !now.Before(other.expires) {
+			delete(self.held, key)
+		}
+	}
+	if self.standing.program.PageScheduleReviewMaxCount <= len(self.held) {
+		return nil, errProgramPageScheduleReviewsFull
+	}
+	self.held[id] = held
+	return &ProgramPageScheduleReview{Narrows: review.previous != nil, ReviewId: id, Expires: held.expires, Approval: review.Approval, Runners: runners, Candidates: candidates}, nil
+}
+
+// The effective, capped choices are the only inputs to the second review.
+// It must reproduce the exact same action, including any widening lines.
+func programApprovedDraft(approval *ProgramStandingApproval) *ProgramPageScheduleRequest {
+	schedule := approval.Schedule
+	return &ProgramPageScheduleRequest{ScheduleId: schedule.ScheduleId.String(), Trigger: schedule.Trigger, Zone: schedule.Zone,
+		Runner: schedule.RunnerSidecarId.String(), RunnerName: schedule.RunnerName, CatchUpMinutes: &schedule.CatchUpMinutes,
+		PauseLimitMinutes: &schedule.PauseLimitMinutes, Tools: approval.Tools, Scope: &approval.Scope,
+		RunBudgetNanoUsd: approval.RunBudget.Amount, MonthBudgetNanoUsd: approval.MonthBudget.Amount}
+}
+
+// Claim this handle for one filing. Leave it alone if a caller is polling.
+func (self *ProgramSchedules) take(id string) (*programScheduleHeld, error) {
+	now := self.clock.Now()
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	held := self.held[id]
+	if held == nil || held.busy {
+		return nil, ErrProgramPageScheduleReviewExpired
+	}
+	if !now.Before(held.expires) {
+		delete(self.held, id)
+		return nil, ErrProgramPageScheduleReviewExpired
+	}
+	held.busy = true
+	return held, nil
+}
+
+// File the reviewed kind 29 action. A pending response is not a schedule.
+func (self *ProgramSchedules) Schedule(ctx context.Context, id string) (*ProgramPageScheduleFiled, error) {
+	held, err := self.take(id)
+	if err != nil {
+		return nil, err
+	}
+	retry := false
+	defer func() {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		if retry {
+			held.busy = false
+		} else {
+			delete(self.held, id)
+		}
+	}()
+	approval, err := ParseProgramScheduleAction(held.canonical, &self.standing.actions)
+	if err != nil {
+		return nil, err
+	}
+	review, _, err := self.prepare(ctx, approval.Schedule.ProgramId, programApprovedDraft(approval), &held.selection)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(review.Action.Bytes, held.canonical) {
+		return nil, ErrProgramVersionConflict
+	}
+	self.lock.Lock()
+	current := self.held[id] == held
+	self.lock.Unlock()
+	if !current || !self.clock.Now().Before(held.expires) {
+		return nil, ErrProgramPageScheduleReviewExpired
+	}
+	if review.previous != nil {
+		return self.narrow(ctx, review)
+	}
+	review.pending = held.pending
+	filed, err := self.standing.File(ctx, review)
+	var pending *ApprovalPendingError
+	if errors.As(err, &pending) {
+		if pending.ApprovalId == (Id{}) || held.pending != (Id{}) && held.pending != pending.ApprovalId {
+			return nil, ErrProgramVersionConflict
+		}
+		held.pending = pending.ApprovalId
+		retry = true
+		approvalId := pending.ApprovalId
+		return &ProgramPageScheduleFiled{State: ProgramPageStatePending, ApprovalId: &approvalId}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ProgramPageScheduleFiled{State: ProgramPageStateFiled, ScheduleId: &filed.ScheduleId, ScheduleEntryId: &filed.ScheduleEntryId}, nil
+}
+
+// A smaller scope or window retains the original approval and activation.
+// Compare with the latest effective terms, including any prior narrowing,
+// and bind the write to the same active predecessor seen at review.
+func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandingReview) (*ProgramPageScheduleFiled, error) {
+	chosen := review.Approval
+	narrowed, err := NewProgramStandingNarrowed(chosen.Tools, &chosen.Scope, chosen.RunBudget.Amount, chosen.MonthBudget.Amount, &self.standing.actions)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := narrowed.Body(review.previous, &self.standing.actions)
+	if err != nil {
+		return nil, err
+	}
+	record, store, err := self.standing.open()
+	if err != nil {
+		return nil, err
+	}
+	record.programWriteLock.Lock()
+	defer record.programWriteLock.Unlock()
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	vault, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	if !ok || vault != view.vaultId {
+		return nil, ErrProgramVaultUnavailable
+	}
+	selected, head, err := view.catalog.selectProgram(chosen.Schedule.ProgramId, record.writer.sidecarId, vault)
+	if err != nil {
+		return nil, err
+	}
+	if selected != *review.selection || head == nil || head.body.GetState() != programScheduleStateActive ||
+		chosen.Schedule.ScheduleId != recordIdOf(head.body.GetScheduleId()) || len(ProgramStandingWidens(review.previous, chosen)) != 0 {
+		return nil, ErrProgramVersionConflict
+	}
+	body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
+	body.Replaces = head.entryId.Bytes()
+	body.NarrowedScopeJson = canonical
+	body.CatchUpMinutes = chosen.Schedule.CatchUpMinutes
+	body.PauseLimitMinutes = chosen.Schedule.PauseLimitMinutes
+	entryId, err := view.appendVersion(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	self.standing.changes.changed()
+	return &ProgramPageScheduleFiled{State: ProgramPageStateFiled, ScheduleId: &chosen.Schedule.ScheduleId, ScheduleEntryId: &entryId}, nil
+}
+
+// Narrow by turning the exact current schedule off. Preserve its approval,
+// last run, scope and history. A subsequent edit cannot silently rearm it.
+func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*ProgramUnscheduleResult, error) {
+	if programId == (Id{}) {
+		return nil, ErrProgramStandingInvalid
+	}
+	record, store, err := self.standing.open()
+	if err != nil {
+		return nil, err
+	}
+	record.programWriteLock.Lock()
+	defer record.programWriteLock.Unlock()
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	vault, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	if !ok || vault != view.vaultId {
+		return nil, ErrProgramVaultUnavailable
+	}
+	_, head, err := view.catalog.selectProgram(programId, record.writer.sidecarId, vault)
+	if err != nil {
+		return nil, err
+	}
+	if head == nil {
+		return nil, ErrProgramNotFound
+	}
+	result := &ProgramUnscheduleResult{ScheduleId: recordIdOf(head.body.GetScheduleId()), ScheduleEntryId: head.entryId}
+	if head.body.GetState() != programScheduleStateOff {
+		body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
+		body.Replaces = head.entryId.Bytes()
+		body.State = programScheduleStateOff
+		result.ScheduleEntryId, err = view.appendVersion(ctx, body)
+		if err != nil {
+			return nil, err
+		}
+		self.standing.changes.changed()
+	}
+	return result, nil
+}
+
+// Read T14's status directly from the selected member's verified history.
+// An off schedule stays on its program for history but has no next run.
+func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule, error) {
+	record, store, err := self.standing.open()
+	if err != nil {
+		return nil, err
+	}
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[Id]bool{}
+	for _, head := range view.history.heads {
+		ids[recordIdOf(head.body.GetProgramId())] = true
+	}
+	now := self.clock.Now()
+	rows := []*ProgramListSchedule{}
+	for id := range ids {
+		_, head, err := view.catalog.selectProgram(id, record.writer.sidecarId, view.vaultId)
+		if err != nil {
+			return nil, err
+		}
+		body := head.body
+		scheduleId := recordIdOf(body.GetScheduleId())
+		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
+			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
+			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
+		switch body.GetState() {
+		case programScheduleStateOff:
+			row.State = "off"
+		case programScheduleStatePaused:
+			row.State = "paused"
+			row.Paused = true
+		case programScheduleStateActive:
+			row.State = "active"
+			activation, err := view.history.activation(head)
+			if err != nil {
+				return nil, err
+			}
+			trigger, err := ParseProgramTrigger(body.GetTrigger(), body.GetZone(), &self.standing.program)
+			if err != nil {
+				return nil, err
+			}
+			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
+			row.NextRun = times.next
+			if !times.due.IsZero() && !now.After(times.due.Add(time.Duration(body.GetCatchUpMinutes())*time.Minute)) {
+				row.NextRun = times.due
+			}
+		}
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(a, b *ProgramListSchedule) int { return a.ProgramId.Cmp(b.ProgramId) })
+	return rows, store.checkReadVault(ctx, view.vaultId)
+}

@@ -100,6 +100,10 @@ type Sidecar struct {
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
+	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
+	fileFolders atomic.Value
+	// File editors are held on enrolled devices only.
+	fileEditors atomic.Value
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
@@ -307,6 +311,14 @@ type SidecarEffectHolder interface {
 	HolderAway() error
 }
 
+// The signed fields a run needs for the note on an immediate device
+// decision. A receipt grants no authority and never crosses a transport.
+type approvalAutoReceipt struct {
+	approvalId Id
+	reason     uint32
+	score      uint32
+}
+
 // What a use's effect came to (§16.6's Outcome).
 type SidecarOutcome struct {
 	// done, not_done or uncertain.
@@ -316,6 +328,8 @@ type SidecarOutcome struct {
 	// The reserved use that returned this outcome, supplied in memory by the gate. A component can recover a
 	// receipt under this key when an older ledger entry recorded an incomplete reference.
 	effectKey []byte
+	// Only the caller making the first use announces the device decision.
+	automatic *approvalAutoReceipt
 	// The effect's error in this call; nil on a retry that found a recorded outcome. Never stored.
 	Err error
 }

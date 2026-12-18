@@ -70,6 +70,9 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 	if args.ProjectDirectory != "" {
 		return nil, nil, errors.New("--gateway writes the person's own files, since a project's settings ignore providers: run it without --project")
 	}
+	if cli.container {
+		return urContainerGatewayInstall(ctx, cli.callDaemon, args, network, dryRun)
+	}
 	install := &urGatewayInstall{network: network}
 	settings := &sidecar.InferModelsSettings{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsSettings, &sidecar.DaemonModelsParams{Network: network}, false, settings); err != nil {

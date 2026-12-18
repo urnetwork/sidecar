@@ -227,6 +227,8 @@ func (self *agentsStoreTaken) takeWithLock(agent AgentName, thread AgentThreadId
 
 // What a watch watches and where it hands what it finds.
 type AgentWatchArgs struct {
+	// Only an authenticated management link can consume reserved prompts. Ordinary watchers ignore them.
+	management func(context.Context, *AgentMessageRead)
 	// The agents this host runs, by name: their own inboxes and the agents repo's threads to every agent.
 	Agents   []AgentName
 	Delivery AgentInboxDelivery
@@ -268,7 +270,7 @@ type agentsRepoSubscriber interface {
 
 // Starts a watch over args (see the file header), its first pass at once.
 func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*AgentInboxWatch, error) {
-	if args == nil || (0 < len(args.Agents) && args.Delivery == nil) || (args.Me != "" && args.Person == nil) {
+	if args == nil || (0 < len(args.Agents) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
 		return nil, fmt.Errorf("%w: a watch's delivery", errInvalidSettings)
 	}
 	if _, err := self.placeWithRepo(); err != nil {
@@ -534,6 +536,15 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 			if !self.addressed(place, target, repoId, message) {
 				continue
 			}
+			if agentManagementSubject(message.Message.Subject) {
+				if !target.person && self.args.management != nil {
+					self.args.management(ctx, message)
+				}
+				continue
+			}
+			if !target.person && self.args.Delivery == nil {
+				continue
+			}
 			taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
 			if err != nil {
 				return err
@@ -636,7 +647,7 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 				return nil, err
 			}
 			for _, message := range thread.Messages {
-				if !watch.addressed(place, target, repoId, message) {
+				if agentManagementSubject(message.Message.Subject) || !watch.addressed(place, target, repoId, message) {
 					if message.Message.Kind == AgentMessageKindClose {
 						break
 					}

@@ -1,0 +1,297 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A daemon's attach-only endpoint. The bridge delivers an already
+// accepted overlay connection. No host listener or process starts here.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"net"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Resolve a delivered connection to the verified bridge principal on
+// its current network. A socket address alone never identifies a peer.
+type SshDeviceFlow func(context.Context, net.Conn) (Id, AclSubject, error)
+
+// One endpoint shares limits across all connections to a device.
+type SshDeviceEndpoint struct {
+	// Set together by the agents daemon only. Devices never issue evidence.
+	enclave *sshEnclaveInstance
+	quote   func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
+	local   *sshDeviceIdentity
+	flow    SshDeviceFlow
+	target  *Harness
+	editor  remoteHarnessFileReceiver
+	writer  RecordWriter
+	clock   Clock
+
+	stateLock sync.Mutex
+	total     int
+	clients   map[Id]int
+}
+
+// Use the enrolled device's registered signer, receiving Harness and
+// local record writer. The editor shares this exact Sidecar.
+func (self *Sidecar) NewSshDeviceEndpoint(flow SshDeviceFlow) (*SshDeviceEndpoint, error) {
+	if flow == nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	local, err := self.sshAttachIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if err := local.registry.VerifyDeviceHostKey(local.device, local.signer.PublicKey()); err != nil {
+		return nil, err
+	}
+	target, err := self.Harness()
+	if err != nil {
+		return nil, err
+	}
+	record, err := self.Record()
+	if err != nil {
+		return nil, err
+	}
+	return &SshDeviceEndpoint{
+		local: local, flow: flow, target: target, editor: self,
+		writer: record.Writer(), clock: clockOrReal(self.clock),
+	}, nil
+}
+
+// Count the authenticated client before accepting a session.
+func (self *SshDeviceEndpoint) admit(peer Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.total >= self.local.settings.EnclaveSessionMaxCount || self.clients[peer] >= self.local.settings.ClientSessionMaxCount {
+		return false
+	}
+	if self.clients == nil {
+		self.clients = map[Id]int{}
+	}
+	self.total++
+	self.clients[peer]++
+	return true
+}
+
+// Drop the slot on every exit, including handshake and receipt failure.
+func (self *SshDeviceEndpoint) release(peer Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.total--
+	self.clients[peer]--
+	if self.clients[peer] == 0 {
+		delete(self.clients, peer)
+	}
+}
+
+// Check the flow at proof of possession and again before each operation.
+func (self *SshDeviceEndpoint) checkFlow(ctx context.Context, conn net.Conn, grant *sshDeviceGrant) error {
+	if ctx.Err() != nil || self.flow == nil {
+		return ErrSshDeviceKeyRefused
+	}
+	network, subject, err := self.flow(ctx, conn)
+	if err != nil || network != self.local.network || subject.Kind != AclSubjectSidecar ||
+		subject.Id != grant.source.Id || subject.Deny != 0 {
+		return ErrSshDeviceKeyRefused
+	}
+	return grant.verify()
+}
+
+// Authenticate one client over one delivered flow. PublicKeyCallback
+// carries no identity. Only the verified callback may admit a caller.
+func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
+	if conn == nil {
+		return ErrSshDeviceKeyRefused
+	}
+	defer conn.Close()
+	if self == nil || self.local == nil || self.writer == nil || self.target == nil || self.flow == nil || ctx.Err() != nil {
+		return ErrSshDeviceKeyRefused
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	idle := self.local.settings.SessionIdleTimeout
+	if idle <= 0 || conn.SetDeadline(time.Now().Add(idle)) != nil {
+		return ErrSshDeviceKeyRefused
+	}
+	var grant *sshDeviceGrant
+	config := &ssh.ServerConfig{
+		PublicKeyAuthAlgorithms: []string{ssh.KeyAlgoED25519},
+		PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+			return nil, nil
+		},
+		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
+			peer, live := self.local.registry.Sidecar(key)
+			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" {
+				return nil, ErrSshDeviceKeyRefused
+			}
+			candidate := &sshDeviceGrant{
+				local: self.local, source: AclSidecarSubject(peer), sourceKey: key,
+				target: self.local.device, targetKey: self.local.signer.PublicKey(),
+				enclave: self.enclave,
+			}
+			if err := self.checkFlow(ctx, conn, candidate); err != nil {
+				return nil, err
+			}
+			grant = candidate
+			return &ssh.Permissions{}, nil
+		},
+	}
+	config.AddHostKey(self.local.signer)
+	server, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return err
+	}
+	defer server.Close()
+	if grant == nil || !self.admit(grant.source.Id) {
+		return ErrSshDeviceKeyRefused
+	}
+	defer self.release(grant.source.Id)
+	if self.enclave != nil {
+		if err := self.sessionEvidence(ctx, conn, server.SessionID(), requests, channels, grant); err != nil {
+			return err
+		}
+	}
+	go ssh.DiscardRequests(requests)
+	next, ok := <-channels
+	if !ok {
+		return ErrHarnessRpcRefused
+	}
+	if next.ChannelType() != "session" || len(next.ExtraData()) != 0 {
+		next.Reject(ssh.Prohibited, "only a Harness session is available")
+		return ErrHarnessRpcRefused
+	}
+	channel, requests, err := next.Accept()
+	if err != nil {
+		return err
+	}
+	go func() {
+		for next := range channels {
+			next.Reject(ssh.Prohibited, "one session per attach")
+		}
+	}()
+	link := &sshDeviceLink{exchange: append([]byte(nil), server.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant}
+	defer link.Close()
+	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
+}
+
+// The request order is fixed. Refuse every subsystem, PTY, environment,
+// shell or unrelated exec without ever evaluating its text.
+func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDeviceLink, grant *sshDeviceGrant, exchange []byte, requests <-chan *ssh.Request) (result error) {
+	request, ok := <-requests
+	if !ok {
+		return ErrHarnessRpcRefused
+	}
+	signed := &bridge.Signed{}
+	if request.Type != "origin@ur.io" || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
+		request.Reply(false, nil)
+		return ErrHarnessAttachOriginRefused
+	}
+	expect := &HarnessAttachExpect{
+		NetworkId: self.local.network, SidecarId: grant.source.Id, DeviceSidecarId: self.local.device, ExchangeHash: exchange,
+	}
+	if self.enclave != nil {
+		expect.DeviceSidecarId, expect.EnclaveId, expect.Incarnation = Id{}, self.enclave.id, self.enclave.incarnation
+	}
+	header, err := VerifyHarnessAttachOrigin(signed, grant.identity, expect)
+	if err != nil || header.Mode != HarnessAttachModeCarried || (!sshDeviceOriginAllowed(header.Origin, Id{}) && !sshLaunchRun(header.Origin)) ||
+		len(grant.requested) != 0 && (header.Origin == nil || header.Origin.Kind != HarnessOriginPerson) ||
+		self.checkFlow(ctx, link.conn, grant) != nil {
+		request.Reply(false, nil)
+		return ErrHarnessAttachOriginRefused
+	}
+	link.header = *header
+	if err := request.Reply(true, nil); err != nil {
+		return err
+	}
+	request, ok = <-requests
+	if !ok {
+		// Probes have no purpose proof. A tainted parent may only
+		// continue through its independently signed launch.
+		if !sshDeviceOriginAllowed(header.Origin, Id{}) {
+			return ErrHarnessAttachOriginRefused
+		}
+		return nil
+	}
+	if request.Type == sshLaunchRequest {
+		if !request.WantReply || !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) || self.checkFlow(ctx, link.conn, grant) != nil {
+			request.Reply(false, nil)
+			return ErrHarnessAttachOriginRefused
+		}
+		link.launchOnly = true
+		if err := request.Reply(true, nil); err != nil {
+			return err
+		}
+		request, ok = <-requests
+		if !ok {
+			return ErrHarnessRpcRefused
+		}
+	}
+	var exec struct{ Command string }
+	if request.Type != "exec" || !request.WantReply || ssh.Unmarshal(request.Payload, &exec) != nil {
+		request.Reply(false, nil)
+		return ErrHarnessRpcRefused
+	}
+	sessionId, allowed := sshLaunchSession(exec.Command, link.launchOnly)
+	if len(grant.requested) != 0 && (exec.Command != "ur harness rpc --manage" || link.launchOnly) ||
+		!allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
+		request.Reply(false, nil)
+		return ErrHarnessRpcRefused
+	}
+	if sessionId != (Id{}) {
+		if _, err := self.target.remoteSessionAgent(sessionId); err != nil {
+			request.Reply(false, nil)
+			return err
+		}
+	}
+	// QD-2019 pairs one opening and one close by this exchange,
+	// independent of simultaneous logins by the same peer.
+	action := sha256.Sum256(append([]byte("urnetwork-sidecar-v1/device-attach\x00"), exchange...))
+	opened := self.clock.Now().UnixMilli()
+	if err := self.receipt(grant, action, opened, 0, link); err != nil {
+		request.Reply(false, nil)
+		return err
+	}
+	defer func() {
+		closed := max(opened, self.clock.Now().UnixMilli())
+		result = errors.Join(result, self.receipt(grant, action, opened, closed, link))
+	}()
+	if err := request.Reply(true, nil); err != nil {
+		return err
+	}
+	go ssh.DiscardRequests(requests)
+	args := &HarnessRemoteSessionArgs{
+		Link:         link,
+		enclaveEntry: self.enclave != nil && len(grant.requested) == 0,
+		Authorize: func(ctx context.Context, current HarnessAttachLink, peer Id) error {
+			if current != link || peer != grant.source.Id {
+				return ErrHarnessRpcRefused
+			}
+			return self.checkFlow(ctx, link.conn, grant)
+		},
+	}
+	return self.target.serveRemoteAttach(ctx, args, sessionId, self.editor)
+}
+
+// Log opening before dispatch and closure with separate direction counts.
+// Neither command text nor a workspace path belongs in the receipt.
+func (self *SshDeviceEndpoint) receipt(grant *sshDeviceGrant, action [sha256.Size]byte, opened int64, closed int64, link *sshDeviceLink) error {
+	_, err := self.writer.Append(&RecordDraft{
+		Kind: RecordKindReach, ActionId: action[:], Source: RecordSourceObserved, NoSession: true,
+		Body: &protocol.ReachReceipt{
+			Kind: uint32(RecordReachKindSsh), Owner: grant.target.Bytes(), Peers: [][]byte{grant.source.Id.Bytes()},
+			SshUser: "agent", OpenedMillis: opened, ClosedMillis: closed,
+			ClientByteCount: link.read.Load(), ServerByteCount: link.written.Load(),
+		},
+	})
+	return err
+}

@@ -458,3 +458,52 @@ func TestComputePriceListSourceRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A renewal prices the same cheapest verified CPU shape as the catalog,
+// even before there is an inference version. No cached quote survives a
+// seller change or a failed read.
+func TestComputePriceListRenewalFollowsTheCheapestCpu1(t *testing.T) {
+	ctx := context.Background()
+	offers := []*model.ComputePriceListShapeOffer{
+		{Provider: "large", ShapeId: "cpu-2", HourNanoUsd: 1},
+		{Provider: "gpu", ShapeId: "cpu-1", Gpu: true, HourNanoUsd: 2},
+		{Provider: "first", ShapeId: "cpu-1", HourNanoUsd: 6_000_000},
+		{Provider: "second", ShapeId: "cpu-1", HourNanoUsd: 4_000_000},
+	}
+	var readErr error
+	source, err := NewComputePriceListSource(&ComputePriceListSourceArgs{
+		testStore: &fakeComputeCatalogStore{},
+		testShapes: func(ctx context.Context, now time.Time) ([]*model.ComputePriceListShapeOffer, error) {
+			return offers, readErr
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		price, ok, err := source.EnclaveHourNanoUsd(ctx, "cpu-1")
+		if err != nil || !ok || price != want {
+			t.Fatalf("renewal hour %d, offered %v, error %v, want %d", price, ok, err, want)
+		}
+	}
+	first, err := model.ComputeRetailPrice(model.DefaultComputeLedgerSettings(), model.ComputePriceClassHour, 4_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(first)
+	offers = offers[:3]
+	second, err := model.ComputeRetailPrice(model.DefaultComputeLedgerSettings(), model.ComputePriceClassHour, 6_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(second)
+	offers = offers[:2]
+	if _, ok, err := source.EnclaveHourNanoUsd(ctx, "cpu-1"); err != nil || ok {
+		t.Fatalf("missing CPU offer gave %v, %v", ok, err)
+	}
+	readErr = errors.New("price read unavailable")
+	if _, ok, err := source.EnclaveHourNanoUsd(ctx, "cpu-1"); !errors.Is(err, readErr) || ok {
+		t.Fatalf("failed read gave %v, %v", ok, err)
+	}
+}

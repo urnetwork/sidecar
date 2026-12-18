@@ -389,6 +389,9 @@ func socketFindReaches(caller *socketCaller, networkId connect.Id, name *socketP
 // Step 3's dial check on view: the grant a ticket rests on, and whether the Find may go on. An smtp/ edge Find
 // is checked per receiver at step 7, and so is §13.9's system publish, so each passes here with no grant.
 func (self *SocketsService) dialCheck(caller *socketCaller, view SocketGateView, networkId connect.Id, name *socketParsedName, now time.Time) (*socketTicketGrant, bool) {
+	if socketProgramShareReserved(name) {
+		return nil, socketProgramSharePublish(name.name)
+	}
 	if name.namespace == sidecar.SocketNamespaceSmtp || socketSystemPublish(name) {
 		return nil, true
 	}
@@ -537,6 +540,9 @@ func (self *SocketsService) checkListener(view SocketGateView, networkId connect
 		SidecarId:       listener.SidecarId,
 		Name:            name.name,
 		NameToken:       name.nameToken,
+	}
+	if socketProgramShareReserved(name) {
+		return self.checkProgramShare(view, request, listener, now)
 	}
 	if socketSystemPublish(name) {
 		return socketSystemPublishListenerCheck(view, request, listener, now)

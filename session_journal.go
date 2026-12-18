@@ -43,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,6 +98,8 @@ type SessionJournalArgs struct {
 
 // One node as journaled: its id, its hashes and its entry.
 type SessionJournaled struct {
+	// The sealed node's links, separate from the item, its hashes and every export.
+	links       []*protocol.FileLink
 	Key         string
 	NodeId      Id
 	ItemSha256  [sha256.Size]byte
@@ -439,6 +442,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	body := &protocol.SessionEntryBody{Type: uint32(node.Type), Marks: run.Marks & recordSessionMarkBits}
 	if node.ProgramId != nil {
 		body.ProgramId = node.ProgramId.Bytes()
+		if node.scheduleId != nil {
+			body.ScheduleId = node.scheduleId.Bytes()
+		}
 	}
 	var parentChain []byte
 	switch {
@@ -507,8 +513,26 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	body.ChainSha256 = chainSha256[:]
 	body.Redactions = uint32(counts.redactions)
 	body.Stubs = uint32(counts.stubs)
+	var words []fileWords
+	if node.names != nil {
+		if record, ok := self.record.(*SidecarRecord); ok && record.writer != nil {
+			node.names.setDevice(record.writer.sidecarId)
+		}
+		words = fileVisibleWords(item)
+		body.Links = node.names.linkIndex().links(words, run.AgentId, recordBody.FileLinkCount)
+		if self.redactor != nil {
+			body.Links = slices.DeleteFunc(body.Links, func(link *protocol.FileLink) bool {
+				_, matches := self.redactor.Redact([]byte(link.Path))
+				return len(matches) > 0
+			})
+		}
+	}
+	if node.fileEdit != nil && node.Type == SessionNodeFileEdit && !node.FromHarness && counts.redactions == 0 {
+		body.Links = []*protocol.FileLink{proto.CloneOf(node.fileEdit.link)}
+	}
 	written := &SessionJournaled{
-		Key: node.Key, NodeId: nodeId, ItemSha256: itemSha256, ChainSha256: chainSha256,
+		links: sessionFileLinks(body),
+		Key:   node.Key, NodeId: nodeId, ItemSha256: itemSha256, ChainSha256: chainSha256,
 		Redactions: counts.redactions, Stubs: counts.stubs, Form: counts.form, Item: item,
 	}
 	if earlier, ok := state.itemNodeIds[itemSha256]; ok {
@@ -557,6 +581,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	})
 	if err != nil {
 		return nil, err
+	}
+	if node.names != nil && len(words) > 0 {
+		node.names.remember(words, body.Links, self.clock.Now(), run.Tainted, body.Marks != 0)
 	}
 	if len(refs) == 1 && !refs[0].Spooled {
 		written.Entry = refs[0]
@@ -933,4 +960,14 @@ func (self *SidecarRecord) pendingSessionWorkNode(header *StoredRecordHeader, en
 func (self *sessionRecordedNode) matches(node *protocol.SessionEntryBody) bool {
 	return bytes.Equal(node.GetNodeId(), self.NodeId[:]) &&
 		bytes.Equal(node.GetItemSha256(), self.ItemSha256[:]) && bytes.Equal(node.GetChainSha256(), self.ChainSha256[:])
+}
+
+// Keep a node's own links. A same_as points at another node for the
+// bytes of the item alone, even when the two nodes named different files.
+func sessionFileLinks(body *protocol.SessionEntryBody) []*protocol.FileLink {
+	var links []*protocol.FileLink
+	for _, link := range body.GetLinks() {
+		links = append(links, proto.CloneOf(link))
+	}
+	return links
 }

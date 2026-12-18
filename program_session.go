@@ -160,8 +160,14 @@ func (self *ProgramStore) programRunBinding(ctx context.Context, runId Id) (*pro
 // Views the first entry and the other session entries of this locally written run under the reader's locks.
 func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId Id,
 	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
+	return self.viewProgramWriter(ctx, vaultId, self.record.writer.sidecarId, runId, view)
+}
+
+// QD-2074 also checks a remote parent in this member's authenticated
+// vault. Only that private verifier can select another writer.
+func (self *ProgramStore) viewProgramWriter(ctx context.Context, vaultId, writer, runId Id,
+	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
 	result := ErrProgramRunUnavailable
-	writer := self.record.writer.sidecarId
 	if err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete || log.pins == nil {
 			return
@@ -499,6 +505,8 @@ type HarnessPrograms interface {
 	// has run over the whole text, control characters as spaces, within ProgramSettings.NameMaxCharCount; fallback
 	// where no line is left, or where the text cannot be redacted.
 	PromptProgramName(text string, fallback string) string
+	// Freezes only the first admitted prompt, redacted and scoped to the current vault.
+	CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error)
 	// Writes the program's first version in the member's vault, kind prompt, source observed: nil once a version
 	// stands, by this call or an earlier one.
 	RecordPromptProgram(ctx context.Context, start *ProgramPromptStart) error
@@ -506,7 +514,10 @@ type HarnessPrograms interface {
 
 // A new session's prompt program as its first prompt starts it.
 type ProgramPromptStart struct {
-	ProgramId Id
+	// Private until prepared for the encrypted vault or its sealed retry.
+	startingPrompt string
+	scope          programVaultScope
+	ProgramId      Id
 	// The run whose root names the program, which the support log's codes name.
 	RunId Id
 	// The entry agent: its registered name and the spec it runs on, with no per-run settings.
@@ -553,15 +564,42 @@ func NewProgramSession(args *ProgramSessionArgs) (*ProgramSession, error) {
 
 // See HarnessPrograms. The whole text is redacted before any line is taken, so a secret across a cut leaves nothing.
 func (self *ProgramSession) PromptProgramName(text string, fallback string) string {
-	if redactor, err := self.redactor(); err == nil && redactor != nil {
-		redacted, _ := redactor.RedactKind(RecordKindProgram, []byte(text))
-		for line := range strings.SplitSeq(string(redacted), "\n") {
-			if name := programPromptLine(line, self.settings); name != "" {
-				return name
-			}
+	_, name := self.redactedPrompt(text, fallback)
+	return name
+}
+
+// Computes both fields from one redaction, before cutting the first line to the name limit.
+func (self *ProgramSession) redactedPrompt(text string, fallback string) (string, string) {
+	redactor, err := self.redactor()
+	if err != nil || redactor == nil {
+		return "", programPromptLine(fallback, self.settings)
+	}
+	redacted, _ := redactor.RedactKind(RecordKindProgram, []byte(text))
+	prompt := string(redacted)
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if name := programPromptLine(line, self.settings); name != "" {
+			return prompt, name
 		}
 	}
-	return programPromptLine(fallback, self.settings)
+	return prompt, programPromptLine(fallback, self.settings)
+}
+
+// Freezes a prompt in the member's own vault scope. A failed capture is never retried with a different prompt.
+func (self *ProgramSession) CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error) {
+	store, err := self.store()
+	if err != nil || store == nil {
+		return nil, ErrProgramVaultUnavailable
+	}
+	scope, err := store.readableVaultScope()
+	if err != nil {
+		return nil, err
+	}
+	prompt, name := self.redactedPrompt(text, fallback)
+	program := Program{Kind: ProgramKindPrompt, startingPrompt: prompt}
+	if prompt == "" || !program.startingPromptValid(self.settings) {
+		return nil, ErrProgramInvalid
+	}
+	return &ProgramPromptStart{startingPrompt: prompt, Name: name, scope: scope}, nil
 }
 
 // A line as a name: valid UTF-8, control characters and line separators as spaces, trimmed, within the bound.
@@ -596,15 +634,32 @@ func (self *ProgramSession) record(ctx context.Context, start *ProgramPromptStar
 	if err != nil {
 		return err
 	}
+	if store == nil {
+		return ErrProgramVaultUnavailable
+	}
+	name := start.Name
+	var expected *programVaultScope
+	if start.startingPrompt != "" {
+		// A retry can cross a change in redaction policy or consent. Never substitute new text.
+		if scope, err := store.readableVaultScope(); err != nil || scope != start.scope {
+			return ErrProgramInvalid
+		}
+		var prompt string
+		prompt, name = self.redactedPrompt(start.startingPrompt, start.Entry.Name)
+		if prompt != start.startingPrompt {
+			return ErrProgramInvalid
+		}
+		expected = &start.scope
+	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.PromptRecordTimeout)
 	defer cancel()
 	program := &Program{
-		Id: start.ProgramId, Kind: ProgramKindPrompt, Name: start.Name, Entry: start.Entry.Name, Trusted: start.Trusted,
-		Agents: []ProgramAgent{{Spec: start.Entry}},
+		Id: start.ProgramId, Kind: ProgramKindPrompt, Name: name, Entry: start.Entry.Name, Trusted: start.Trusted,
+		Agents: []ProgramAgent{{Spec: start.Entry}}, startingPrompt: start.startingPrompt,
 	}
 	err = fmt.Errorf("%w: no write attempted", ErrProgramJournalUnavailable)
 	for range max(self.settings.PromptWriteCount, 0) {
-		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceObserved})
+		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceObserved, expectedScope: expected})
 		if !errors.Is(err, ErrProgramJournalUnavailable) || ctx.Err() != nil {
 			break
 		}
@@ -629,6 +684,11 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return nil, false, fmt.Errorf("%w: the zero program", ErrHarnessSpecInvalid)
 	}
 	switch {
+	case start.remoteParent != "":
+		if start.parent != nil || spec.Parent == nil || spec.Program != start.remoteGroup || start.continuation != nil {
+			return nil, false, ErrHarnessSpecInvalid
+		}
+		return harnessProgramCopy(start.remoteGroup), false, nil
 	case start.parent != nil:
 		parentProgram := start.parent.spec.Program
 		if (spec.Program == nil) != (parentProgram == nil) || (spec.Program != nil && *spec.Program != *parentProgram) {
@@ -653,46 +713,22 @@ func harnessProgramCopy(program *Id) *Id {
 	return &copied
 }
 
-// A new session's prompt program this Harness drew, until its first version is recorded: the name and trust its first
-// prompt gave it, unset on a reopened run until its next prompt.
+// The first admitted prompt fixes the definition until a write stands or a refusal ends capture.
 type harnessPromptProgram struct {
-	named    bool
-	name     string
-	trusted  bool
-	recorded bool
+	start *ProgramPromptStart
 }
 
-// What a prompt records of the agent's prompt program, nil where there is nothing to record: the first prompt names
-// it, and each prompt until it lands tries again under that name.
+// A running agent admits one prompt at a time. Each retry uses that same definition, including the original trust.
 func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string) *ProgramPromptStart {
-	programs := self.harness.programs
-	if programs == nil || self.spec.Program == nil {
-		return nil
-	}
-	pending, named := func() (*harnessPromptProgram, bool) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.promptProgram == nil || self.promptProgram.recorded {
-			return nil, false
-		}
-		return self.promptProgram, self.promptProgram.named
-	}()
-	if pending == nil {
-		return nil
-	}
-	if !named {
-		// a prompt from an origin that is not trusted tainted the run before this, so it reads as untrusted here
-		name, trusted := programs.PromptProgramName(text, self.name), origin.Trusted() && !self.run.Tainted()
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if !pending.named {
-				pending.named, pending.name, pending.trusted = true, name, trusted
-			}
-		}()
-	}
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	pending := self.promptProgram
+	if pending == nil || pending.start != nil {
+		self.stateLock.Unlock()
+		if pending != nil {
+			return pending.start
+		}
+		return nil
+	}
 	entry := HarnessAgentSpec{
 		Name: self.name, Model: self.model, Profile: self.profile, Tools: slices.Clone(self.spec.Tools),
 		Instructions: self.spec.Instructions,
@@ -701,33 +737,41 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 		copied := *budget
 		entry.Budget = &copied
 	}
-	return &ProgramPromptStart{ProgramId: *self.spec.Program, RunId: self.run.Id(), Entry: entry, Name: pending.name,
-		Trusted: pending.trusted}
+	self.stateLock.Unlock()
+	start, err := self.harness.programs.CapturePromptProgram(text, entry.Name)
+	if err != nil || start == nil || start.startingPrompt == "" {
+		self.finishPromptProgram(false)
+		return nil
+	}
+	start.ProgramId, start.RunId, start.Entry = *self.spec.Program, self.run.Id(), entry
+	start.Trusted = origin.Trusted() && !self.run.Tainted()
+	self.stateLock.Lock()
+	pending.start = start
+	self.stateLock.Unlock()
+	return start
 }
 
-// Writes the prompt program's version, where start names one: a version that does not land is logged, and the run
-// goes on without it.
+// Clears the in-memory and sealed marks after the first version lands or a terminal refusal.
+func (self *harnessAgent) finishPromptProgram(recorded bool) {
+	self.stateLock.Lock()
+	self.ordinaryPrompt = self.ordinaryPrompt && recorded
+	self.promptProgram = nil
+	self.stateLock.Unlock()
+	self.harness.openRunPromptUpdate(self, nil)
+}
+
+// A transient failure leaves only the frozen definition for another attempt, never a newly named prompt.
 func (self *harnessAgent) recordPromptProgram(ctx context.Context, start *ProgramPromptStart) {
 	if start == nil {
 		return
 	}
-	if err := self.harness.programs.RecordPromptProgram(ctx, start); err != nil {
-		self.harness.log.Warningf("[harness]a session's program was not recorded; its next prompt tries again: %v", err)
+	self.harness.openRunPromptUpdate(self, start)
+	err := self.harness.programs.RecordPromptProgram(ctx, start)
+	if err != nil && !errors.Is(err, ErrProgramInvalid) {
+		self.harness.log.Warningf("[harness]a session's program was not recorded, its next prompt tries again")
 		return
 	}
-	marked := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.promptProgram == nil || self.promptProgram.recorded {
-			return false
-		}
-		self.promptProgram.recorded = true
-		return true
-	}()
-	if marked {
-		// the open-run registry stops asking a reopened run to record it again
-		self.harness.openRunPromptRecorded(self)
-	}
+	self.finishPromptProgram(err == nil && start.Trusted && self.spec.Program != nil && *self.spec.Program == start.ProgramId && self.run.Id() == start.RunId)
 }
 
 // The Program of each agent of a Sidecar's Harness: the session's records in the member's vault, through its

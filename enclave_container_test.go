@@ -114,7 +114,7 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	}
 	want := []string{
 		settings.UrPath, "--", settings.NsenterPath, "--target", "4242",
-		"--user", "--mount", "--pid", "--net", "--ipc", "--uts", "--cgroup", "--root", "--wd=/root/work",
+		"--user", "--mount", "--pid", "--net", "--ipc", "--uts", "--cgroup", "--root", "--wdns=/root/work",
 		"--setuid", "0", "--setgid", "0", "--", "bash", "-c", "make",
 	}
 	if !slices.Equal(exec.Argv, want) || exec.Name != enclaveSeccompShimName || exec.CgroupPath != agents.ExecCgroupPath || !exec.CgroupLeaf {

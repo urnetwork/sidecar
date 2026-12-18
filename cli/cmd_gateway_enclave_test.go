@@ -1,0 +1,77 @@
+// No socket, host credentials or listening process participates.
+package main
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
+)
+
+// Both previews ask only for the named harness. A missing listener
+// proof must refuse before any token request or stdout write.
+func TestContainerGatewayInstallAndTokenCommands(t *testing.T) {
+	network := sidecar.NewId()
+	requests := []sidecar.EnclaveContainerGrantRequest{}
+	call := func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
+		if method != sidecar.EnclaveContainerGatewayGrantMethod || confirmed || len(spawnArgs) != 0 {
+			t.Errorf("unexpected method %s", method)
+			return errors.New("wrong method")
+		}
+		req := params.(*sidecar.EnclaveContainerGrantRequest)
+		requests = append(requests, *req)
+		*result.(*sidecar.EnclaveContainerGrant) = sidecar.EnclaveContainerGrant{
+			NetworkId: network, Port: 31990, Harness: "codex", Agent: "codex", Container: true,
+			Tiers:  map[string]string{"model": "engy-glm-5.2-high"},
+			Models: []*sidecar.EnclaveContainerModel{{Name: "engy-glm-5.2-high", ContextWindow: 26000, Tools: true, Effort: "high"}},
+		}
+		return nil
+	}
+	args := &mcp.HarnessInstallArgs{Harness: "codex"}
+	for _, preview := range []bool{true, false} {
+		gateway, install, err := urContainerGatewayInstall(t.Context(), call, args, "", preview)
+		if err != nil || gateway.Port != 31990 || gateway.NetworkId != network || gateway.Default ||
+			gateway.Tiers["model"] != "engy-glm-5.2-high" || len(gateway.Models) != 1 || install.made {
+			t.Fatal("wrong gateway", err)
+		}
+	}
+	var stdout strings.Builder
+	err := urContainerGatewayToken(t.Context(), call, &stdout, &sidecar.GatewayTokenParams{Harness: "codex"})
+	if !errors.Is(err, sidecar.ErrGatewayListenerUnproven) || stdout.Len() != 0 {
+		t.Fatal("unproven listener", err)
+	}
+	want := []sidecar.EnclaveContainerGrantRequest{{Harness: "codex", Preview: true}, {Harness: "codex"}, {Harness: "codex", Preview: true, Existing: true}}
+	if !slices.Equal(requests, want) {
+		t.Fatal(requests)
+	}
+	args.CloudKeyFile = "forbidden"
+	if _, _, err := urContainerGatewayInstall(t.Context(), call, args, "", false); err == nil || len(requests) != len(want) {
+		t.Fatal("imported a credential")
+	}
+}
+
+// A failed connection to the image's fixed socket cannot spawn a
+// desktop daemon, consult a different instance or fall back to a key.
+func TestContainerGatewayMissingSocket(t *testing.T) {
+	cli := newUrCli()
+	cli.container = true
+	const path = "/run/ur/ur.sock"
+	cli.socketPath = func(string) (string, error) { return path, nil }
+	cli.spawnDaemon = func([]string) error { t.Fatal("spawn"); return nil }
+	count := 0
+	missing := errors.New("container socket missing")
+	cli.dialDaemon = func(ctx context.Context, asked string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		count++
+		if asked != path || hello.Mode != sidecar.DaemonModeControl {
+			t.Fatal("foreign socket")
+		}
+		return nil, missing
+	}
+	if err := cli.callDaemon(t.Context(), sidecar.EnclaveContainerGatewayGrantMethod, nil, false, nil); !errors.Is(err, missing) || count != 1 {
+		t.Fatal(err, count)
+	}
+}

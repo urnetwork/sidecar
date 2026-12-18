@@ -398,6 +398,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	return []*DaemonMethod{
+		harnessRemoteDaemonMethod(person),
 		{
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
@@ -649,14 +650,15 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if _, err := harnessDaemonAgent(harness, params.Agent); err != nil {
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
 					return nil, err
 				}
 				if params.Response == nil {
 					return nil, ErrHarnessUiAnswerInvalid
 				}
 				// Respond refuses an acknowledgment, which only CTRUST's store records
-				return nil, harness.UiBroker().Respond(params.Response)
+				return nil, harness.UiBroker().RespondConfirmed(agent.Id(), params.Response, SidecarActConfirmed)
 			},
 		},
 		{

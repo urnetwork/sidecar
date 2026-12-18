@@ -42,8 +42,9 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mail",
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
-			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]",
-		summary: "turn mail on for the network, show its status, make its IMAP credential, remove an approved recipient, or say where its mail is",
+			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n" +
+			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]",
+		summary: "turn mail on for the network, show its status, make its IMAP credential, remove an approved recipient, review placement or manage mailbox indexing",
 		run:     runUrMail,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailMethods)
@@ -224,10 +225,12 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrMailCredential(ctx, cli, network)
 	case options["recipients"] == true && options["rm"] == true:
 		return runUrMailRecipientsRemove(ctx, cli, network, urOptionString(options, "<alias>"), urOptionString(options, "<recipient>"))
+	case options["indexer"] == true:
+		return runUrMailIndexer(ctx, cli, network, options["revoke"] == true)
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes enable, status, credential, recipients rm or place")
+	return errors.New("ur mail takes enable, status, credential, recipients rm, place, indexer grant or indexer revoke")
 }
 
 // The status as a person reads it.

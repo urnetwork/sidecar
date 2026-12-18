@@ -40,6 +40,14 @@ func (self *testUrHarnessHistoryTarget) harnessContinuePlan(ctx context.Context,
 	self.step("plan " + string(params.Act) + " " + params.At)
 	plan := &sidecar.SessionContinuePlan{RunId: params.RunId, Act: sidecar.SessionContinueActContinue, Model: "engy-glm-5.2-high",
 		PreviousModel: "local-gemma-4-e4b-high", NodeCount: 4, FlaggedCount: 1, Tainted: true, Private: true}
+	if params.Enclave != "" {
+		plan.NodeId = sidecar.NewId()
+		plan.Enclave = &sidecar.SessionEnclaveReview{
+			Target: sidecar.SessionEnclaveTarget{Name: params.Enclave, EnclaveId: sidecar.NewId(), Incarnation: 4,
+				Egress: sidecar.EnclaveEgressNone, ReachesListeners: true},
+			ConfirmationId: sidecar.NewId(),
+		}
+	}
 	if params.Act != "" {
 		plan.Act = params.Act
 	}
@@ -50,6 +58,10 @@ func (self *testUrHarnessHistoryTarget) harnessContinuePlan(ctx context.Context,
 }
 
 func (self *testUrHarnessHistoryTarget) harnessContinue(ctx context.Context, params *sidecar.HarnessContinueParams, pid int, confirmed bool) (*sidecar.SessionContinued, error) {
+	if params.Enclave != "" && (params.Confirmed == nil || params.Confirmed.Enclave == nil ||
+		params.Confirmed.Enclave.Target.Name != params.Enclave || params.Confirmed.Enclave.ConfirmationId == (sidecar.Id{})) {
+		return nil, sidecar.ErrSessionEnclaveConfirm
+	}
 	self.step("continue " + string(params.Act) + " " + map[bool]string{true: "own", false: "other"}[pid == os.Getpid()] + " " + map[bool]string{true: "confirmed", false: "unconfirmed"}[confirmed])
 	return &sidecar.SessionContinued{AgentId: sidecar.NewId(), Name: "planner", NewRunId: sidecar.NewId()}, nil
 }
@@ -129,5 +141,33 @@ func TestUrHarnessContinuePrintsPlanAndAsks(t *testing.T) {
 	}
 	if steps := target.taken(); len(steps) != 5 || asked.written.Len() != 0 {
 		t.Fatalf("a live run: steps %v, asked %q", steps, asked.written.String())
+	}
+}
+
+// Consent names the enclave and the ways it can reach out. Declining leaves the review local.
+func TestUrHarnessContinueEnclaveAsksOnTheTerminal(t *testing.T) {
+	target := &testUrHarnessHistoryTarget{}
+	daemon := startTestControlDaemon(t, target, nil)
+	runId := sidecar.NewId().String()
+	for _, answer := range []string{"n", "y"} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "harness", "continue", runId, "--enclave=studio"}); code != urExitOk {
+			t.Fatalf("answer %s, exit %d: %s", answer, code, stderr.String())
+		}
+		for _, clue := range []string{runId, "from node", `enclave "studio"`, "incarnation 4", `egress "none"`, "listener rules", "1 flagged", "private data"} {
+			if !strings.Contains(tty.written.String(), clue) {
+				t.Fatalf("terminal omitted %q from %q", clue, tty.written.String())
+			}
+		}
+		steps := target.taken()
+		if answer == "n" {
+			if len(steps) != 1 || !strings.Contains(stdout.String(), "nothing was started") {
+				t.Fatalf("declined, steps %v and reply %q", steps, stdout.String())
+			}
+		} else if len(steps) != 3 || steps[2] != "continue  own confirmed" || !strings.Contains(stdout.String(), `in enclave "studio"`) {
+			t.Fatalf("confirmed, steps %v and reply %q", steps, stdout.String())
+		}
 	}
 }

@@ -79,6 +79,30 @@ type metadataListAddition struct {
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
 	{
+		// connect-1 records the platform's sidecar mark alongside the source subject (QD-1872).
+		question: "bridge-d-acl-27-sdk-provider-sidecar-clients",
+		block:    "roles, principal, source subject and source network, the contract class",
+		list:     "roles, principal, source subject, whether that subject is a sidecar client (source_subject_sidecar_held), source network, the contract class",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "the Redis contract-hole projection (existing)",
+		list:     "the Redis contract-hole projection (existing) and the Redis contract_create_request record for retries",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "the contract-hole projection's client pairs",
+		list:     "the contract-hole projection's client pairs, and for a repeated CreateContract the client and request ids, request fingerprint, claim token or created contract facts and seals including the sidecar mark, only the presence of a window delegation",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "projection keys with their contract, and in ops-3's bundles",
+		list:     "projection keys with their contract, and in ops-3's bundles, request claims 20 seconds and created request records one minute by default",
+	},
+	{
 		// tls-signin-plan-metadata-rows (QD-1504): what sign-in at the TLS edge stores beyond §2.8's api-11 and tls-5 (owner
 		// decisions 811 to 813; the plan's section 7), ahead of the columns tls-signin-issuer and tls-signin-charge-api create
 		// (I-18): api-11's store gains the authorization code's two columns
@@ -301,22 +325,42 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "ttl: \"life + 90 days; a reserve 400 days; the lease while its orchestrator renews it\"",
 	},
 	{
+		// The web setup replaces the threshold route (QD-1948).
+		question: "tier-paygo-team-meter-evidence",
+		block:    "api (the auto-renew and budget raise routes)",
+		list:     "api (the pay as you go and budget raise routes)",
+	},
+	{
 		// compute-6 stores compute_tier and compute_paygo, MG-C1's (§48.17, §48.19).
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "store: compute_auto_renew and compute_budget_raise (MG-C1);",
-		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier and compute_paygo (MG-C1);",
+		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup and compute_paygo_usage (MG-C1);",
 	},
 	{
 		// compute-6 sees the tier and pay as you go (entry 23 item 40); auto-renew settings stay while compute_auto_renew does.
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "sees: \"auto-renew settings and budget amounts by subject id (from the projection),",
-		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); budget amounts by subject id (from the projection),",
+		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection),",
 	},
 	{
 		// compute-6's why: the compute tiers and pay as you go.
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
+	},
+	{
+		// tls-signin-br5-atomic-refile-action (QD-1867): api-7's sees gains what a version-7 tls_publish activation shows, the
+		// predecessor grant it retires in the same fold and the publication's 16-byte nonce (CanonicalAction's
+		// predecessor_grant_id and publish_generation, 122 and 123)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "the fields §16.8's server row lists, a requested dial",
+		list:     "the fields §16.8's server row lists, a TLS re-file's also naming the predecessor grant's id and a 16-byte random nonce for the one live local publication (QD-1867), a requested dial",
+	},
+	{
+		// api-10's sees: a server gate's ApprovalDecision for a TLS re-file shows the same two values api-7 shows (QD-1867)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "and a dns action's name, type, value and ttl), a requested dial",
+		list:     "and a dns action's name, type, value and ttl, and for a TLS re-file its already-known predecessor grant id and opaque publication nonce as api-7 shows them, QD-1867), a requested dial",
 	},
 }
 

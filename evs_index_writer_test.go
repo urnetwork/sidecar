@@ -109,7 +109,7 @@ func TestIndexWriterAddsItsHeadToTheContentPlan(t *testing.T) {
 		t.Fatalf("hooked %v, time %d, epoch %d", plan.indexHooked, plan.SignedTimeMs, plan.IndexEpoch)
 	}
 	planned := testIndexPlanned(plan)
-	if len(planned) != 1 {
+	if len(planned) != 3 {
 		t.Fatalf("%d index files planned", len(planned))
 	}
 	var contentPath *EvsPlannedPath
@@ -121,6 +121,9 @@ func TestIndexWriterAddsItsHeadToTheContentPlan(t *testing.T) {
 	for path, indexPlanned := range planned {
 		if indexPlanned.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_INDEX) || len(indexPlanned.Chain) != 1 || !indexPlanned.Chain[0].Staged {
 			t.Fatalf("the head is not a staged versioning-2 file: %+v", indexPlanned)
+		}
+		if strings.HasPrefix(path, indexNewPaths(false, indexRootNumber).root+"/n/") {
+			continue
 		}
 		slot := testIndexWrittenSlot(t, plan, path)
 		if len(slot.entries) != 1 {
@@ -239,8 +242,9 @@ func TestIndexWriterWritesNothingWhereTheIndexDoesNot(t *testing.T) {
 	binary.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, binary, testNewIndexRef())
 	plan = binary.plan(t, false, &EvsPathWrite{Path: "image.bin", Content: bytes.NewReader([]byte{0, 1, 2, 0, 0, 0, 3})})
-	if len(testIndexPlanned(plan)) != 0 {
-		t.Fatal("a binary creation carried an index entry")
+	names := indexNewPaths(false, indexRootNumber)
+	if files := testIndexPlanned(plan); len(files) != 2 || files[names.namesManifest()] == nil || files[names.namesShard(0)] == nil {
+		t.Fatal("a binary creation must carry its name and no content entry")
 	}
 }
 

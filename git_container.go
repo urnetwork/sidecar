@@ -1,0 +1,281 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// One authority for a native tool or an authenticated socket call.
+// No part of the worktree is resolved on the daemon's filesystem.
+type gitContainerTool struct{ *GitTool }
+
+// Even a nominal read can update local Git state in the container.
+func (self *gitContainerTool) RunTier(*HarnessCall, []byte) string { return HarnessToolTierWrite }
+
+// A guest absolute directory and relative porcelain arguments. Only
+// the measured worker may open this path or create a clone directory.
+func gitContainerDir(dir string, parsed *GitParsedArgs) (string, error) {
+	if !path.IsAbs(dir) || path.Clean(dir) != dir || strings.ContainsAny(dir, "\\\x00") || parsed == nil {
+		return "", errGitDaemonParams
+	}
+	if parsed.Dir != "" && !gitPipePath(parsed.Dir) {
+		return "", errGitDaemonParams
+	}
+	dir = path.Join(dir, parsed.Dir)
+	if parsed.Command == "clone" {
+		target := gitCloneDirectory(parsed.Args)
+		if target == "." || !gitPipePath(target) {
+			return "", errGitDaemonParams
+		}
+		dir = path.Join(dir, target)
+	}
+	if !gitPipePath(strings.TrimPrefix(dir, "/")) && dir != "/" {
+		return "", errGitDaemonParams
+	}
+	return dir, nil
+}
+
+// This path is usable only by the registered socket handler. A caller
+// cannot put its own PID, a host cwd, a project or an approval in play.
+func gitContainerCaller(call *DaemonCall) bool {
+	return call != nil && !call.Confirmed && call.Hello != nil && call.Hello.fromContainer && !call.Hello.Confirmed &&
+		call.Hello.Mode == DaemonModeControl && call.Hello.PeerPid > 0 && call.Hello.PeerPid == call.Hello.Pid && call.Hello.Cwd == ""
+}
+
+// The same exact remote, read grant and ordinary-repo guard apply to
+// both entry points. The caller cannot choose an inbox, service repo,
+// another network or an unlisted repo by editing its local Git state.
+func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, owner *Sidecar, hold *HarnessHold, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+	if remote == nil || owner == nil || remote.RepoId == (Id{}) {
+		return nil, errGitToolRepoUnlisted
+	}
+	network := self.harness.network
+	identity := network.Identity()
+	if identity == nil || remote.Network != identity.NetworkId.String() {
+		return nil, errGitToolRepoUnlisted
+	}
+	client, err := self.networkEvs(ctx, call, remote)
+	if err != nil {
+		return nil, err
+	}
+	authorize := func(ctx context.Context, write bool) error {
+		current := network.Identity()
+		if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
+			network.RepoKind(remote.RepoId) != protocol.RepoKind_REPO_KIND_GENERAL || owner.EvsClient() != client {
+			return errGitToolRepoUnlisted
+		}
+		live, err := self.networkEvs(ctx, call, remote)
+		if err != nil || live != client {
+			return errGitToolRepoUnlisted
+		}
+		if write {
+			return harnessDesignAllow(network, self.harness.clock.Now(), harnessDesignRepoAccess(remote.RepoId, protocol.AclAction_ACL_ACTION_WRITE))
+		}
+		return ctx.Err()
+	}
+	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize}
+	if err := guard.prepare(ctx); err != nil {
+		return nil, ErrHarnessHoldUnavailable
+	}
+	return &GitEvsArgs{Evs: client, container: guard, Taint: func(ctx context.Context) error {
+		// Both entrances persisted the caller's taint before starting the
+		// worker. Every lazy read still needs a current authorization.
+		return guard.current(ctx, false)
+	}}, nil
+}
+
+// The worker has just two pipes. Close both on cancellation and kill
+// the entire exec leaf before releasing a failed exchange.
+func gitContainerExchange(ctx context.Context, role HarnessContainer, spec *EnclaveContainerExec, settings *GitSettings, run func(GitFileSystem) *GitResult) (*GitResult, error) {
+	requests, send, err := os.Pipe()
+	if err != nil {
+		return nil, errGitPipe
+	}
+	defer send.Close()
+	replies, answer, err := os.Pipe()
+	if err != nil {
+		requests.Close()
+		return nil, errGitPipe
+	}
+	defer replies.Close()
+	spec.Stdin, spec.Stdout = requests, answer
+	process, err := role.Exec(ctx, spec)
+	requests.Close()
+	answer.Close()
+	if err != nil {
+		return nil, errGitPipe
+	}
+	stop := context.AfterFunc(ctx, func() {
+		send.Close()
+		replies.Close()
+		process.Kill()
+	})
+	defer stop()
+	files := &gitPipeFS{ctx: ctx, in: replies, out: send, fileCount: settings.FileCount}
+	result := run(files)
+	finish := files.send(&gitPipeFrame{Op: "finish"})
+	send.Close()
+	replies.Close()
+	if finish != nil {
+		process.Kill()
+	}
+	code, err := process.Wait()
+	if err != nil || code != 0 || finish != nil || result == nil || ctx.Err() != nil {
+		return nil, errGitPipe
+	}
+	return result, nil
+}
+
+// A sealed worker entry in the agents' namespace. A shell and an edit
+// container have no path to this call's pipes. No PATH search, git
+// front, inherited environment or host cwd is involved.
+func (self *enclaveHarnessRole) gitWorker(ctx context.Context, dir string, create bool) (*enclaveHarnessService, *EnclaveContainerExec, error) {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service == nil || service.ctx.Err() != nil || service.check(ctx) != nil {
+		return nil, nil, errGitPipe
+	}
+	container, ok := service.container.(*EnclaveContainer)
+	if !ok || container == nil || container.plan == nil {
+		return nil, nil, errGitPipe
+	}
+	spec, err := gitContainerWorkerSpec(container.plan, dir, create)
+	return service, spec, err
+}
+
+// Private execution protocol for the packaged, read-only ur binary.
+const gitContainerWorkerArg = "--ur-enclave-worktree-pipe"
+
+// Refuse a missing or mutable worker mount. The mount plan, including
+// the uid layout, comes from measured boot, never a caller parameter.
+func gitContainerWorkerSpec(plan *EnclaveContainerPlan, dir string, create bool) (*EnclaveContainerExec, error) {
+	if plan == nil || plan.Role != EnclaveContainerRoleAgents || plan.UidBase == 0 || plan.UidCount == 0 || !path.IsAbs(plan.UrPath) || len(plan.InitArgv) == 0 {
+		return nil, errGitPipe
+	}
+	for _, mount := range plan.Mounts {
+		if mount != nil && mount.Source == plan.UrPath && mount.ReadOnly && path.IsAbs(mount.Target) && mount.Target != plan.InitArgv[0] {
+			return &EnclaveContainerExec{User: "root", Argv: []string{mount.Target, gitContainerWorkerArg, dir, fmt.Sprint(create), fmt.Sprint(plan.UidBase), fmt.Sprint(plan.UidCount)}, Env: []string{"HOME=/root"}}, nil
+		}
+	}
+	return nil, errGitPipe
+}
+
+// A typed Git command. The credential-bearing half stays with the
+// daemon. System Git remains available to the shell in the container.
+func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params *DaemonGitRunParams) (*DaemonGitRunResult, error) {
+	parsed, err := gitParseArgs(params.Args)
+	var unsupported *GitUnsupportedError
+	if errors.As(err, &unsupported) {
+		return &DaemonGitRunResult{Stderr: unsupported.Error() + "\n", ExitCode: unsupported.ExitCode(), Details: &GitToolDetails{Command: unsupported.Command, ExitCode: unsupported.ExitCode(), Unsupported: unsupported.Error()}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dir, err := gitContainerDir(params.Dir, parsed)
+	if err != nil {
+		return nil, err
+	}
+	role, ok := self.harness.container.(*enclaveHarnessRole)
+	if !ok || role == nil {
+		return nil, ErrHarnessContainerUnavailable
+	}
+	network, ok := self.harness.network.(*harnessSidecarNetwork)
+	if !ok || network == nil || network.sidecar == nil {
+		return nil, errHarnessEvsUnavailable
+	}
+	identity := network.Identity()
+	if identity == nil || params.Network != "" && params.Network != identity.NetworkId.String() {
+		return nil, errGitToolRepoUnlisted
+	}
+	service, spec, err := role.gitWorker(ctx, dir, parsed.Command == "clone" || parsed.Command == "init")
+	if err != nil {
+		return nil, err
+	}
+	life, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(service.ctx, cancel)
+	defer stop()
+	hold := harnessLiveHold(role, network.sidecar)
+	name := gitDaemonCommitterName
+	var agent *Id
+	if call != nil {
+		id := call.AgentId()
+		agent = &id
+		name = call.AgentName()
+	}
+	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
+		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args,
+			Committer: &GitCommitter{ClientId: identity.ClientId, Name: name}, AgentId: agent, RunTainted: true,
+			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+				return self.remote(ctx, call, network.sidecar, hold, remote)
+			}}
+		return GitRun(life, args)
+	})
+	if err != nil || life.Err() != nil || service.check(ctx) != nil {
+		return nil, errGitPipe
+	}
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
+	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
+}
+
+// Native calls always persist the crossing and taint first, including
+// commands that normally read only. Refresh names after failed writes.
+func (self *gitContainerTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call.Run() == nil || call.Run().harness != self.harness || call.Profile() != HarnessProfileEnclave ||
+		call.Workspace() == nil || call.Workspace().container == nil || !call.Workspace().container.belongsTo(self.harness.container) {
+		return nil, ErrHarnessContainerUnavailable
+	}
+	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
+		return nil, err
+	}
+	argv, err := gitToolArgv(args)
+	if err != nil {
+		return nil, err
+	}
+	result, err := self.run(ctx, call, &DaemonGitRunParams{Args: argv, Dir: "/"})
+	if scan := call.rescanContainerFiles(self.harness.container); scan != nil {
+		return nil, scan
+	}
+	if err != nil {
+		return nil, err
+	}
+	text := result.Stdout + result.Stderr
+	if result.ExitCode != 0 {
+		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	}
+	details, err := json.Marshal(result.Details)
+	if err != nil {
+		return nil, err
+	}
+	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolUntrusted}, nil
+}
+
+// Never install the desktop daemon's Git methods on this dispatcher.
+func (self *Sidecar) gitContainerMethod() *DaemonMethod {
+	return &DaemonMethod{Name: DaemonMethodGitRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		if !gitContainerCaller(call) {
+			return nil, ErrEnclaveContainerCaller
+		}
+		params := &DaemonGitRunParams{}
+		if json.Unmarshal(call.Params, params) != nil || len(params.Args) == 0 {
+			return nil, errGitDaemonParams
+		}
+		harness, err := self.Harness()
+		if err != nil || harness == nil || harness.profile() != HarnessProfileEnclave {
+			return nil, ErrHarnessContainerUnavailable
+		}
+		tool := &gitContainerTool{GitTool: NewGitTool(harness, nil)}
+		return tool.run(ctx, nil, params)
+	}}
+}

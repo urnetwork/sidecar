@@ -67,6 +67,7 @@ func TestSessionWireFieldNumbersMatchDesign(t *testing.T) {
 			{name: "marks", number: 12, kind: protoreflect.Uint32Kind},
 			{name: "program_id", number: 13, kind: protoreflect.BytesKind},
 			{name: "schedule_id", number: 14, kind: protoreflect.BytesKind},
+			{name: "links", number: 15, kind: protoreflect.MessageKind, repeated: true, message: "FileLink"},
 		}},
 		{message: &protocol.SessionPart{}, whole: true, fields: []testSessionWireField{
 			{name: "pointer", number: 1, kind: protoreflect.StringKind},
@@ -621,7 +622,8 @@ func TestSessionCapsRefusedPastSettings(t *testing.T) {
 		{name: "a short node id", edit: func(body *protocol.SessionEntryBody) { body.NodeId = id(1)[:15] }},
 		{name: "a parent run with no parent node", edit: func(body *protocol.SessionEntryBody) { body.ParentNodeId = nil }},
 		{name: "type 0", edit: func(body *protocol.SessionEntryBody) { body.Type = 0 }},
-		{name: "type 10", edit: func(body *protocol.SessionEntryBody) { body.Type = 10 }},
+		{name: "file edit without a person write", edit: func(body *protocol.SessionEntryBody) { body.Type = 10 }},
+		{name: "type 11", edit: func(body *protocol.SessionEntryBody) { body.Type = 11 }},
 		{name: "a third mark", edit: func(body *protocol.SessionEntryBody) { body.Marks = 4 }},
 		{name: "no item and no same_as", edit: func(body *protocol.SessionEntryBody) {
 			body.Item = nil

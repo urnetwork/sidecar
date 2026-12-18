@@ -57,8 +57,15 @@ var (
 
 // A question raised on a run: Pi's extension_ui_request members, in Pi's order, with sidecar's disclosure and connect.
 type HarnessUiRequest struct {
-	Id     string
-	Method HarnessUiKind
+	// Only a native caller can specialize the wait.
+	waitRow      string
+	waitCall     string
+	waitDeadline time.Time
+	// A continuation can only be confirmed by this device's native view.
+	// The digest is local. It is never serialized or supplied by a model.
+	continuationReview string
+	Id                 string
+	Method             HarnessUiKind
 	// A dialog's title, a confirm's message, a select's options, an input's placeholder.
 	Title       string
 	Message     string
@@ -136,11 +143,13 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 // An answer: Pi's extension_ui_response members. Acknowledged is set by the broker alone, once a disclosure's
 // acknowledgment landed in CTRUST's store; a view never sets it.
 type HarnessUiResponse struct {
-	Id           string
-	Value        *string
-	Confirmed    *bool
-	Cancelled    bool
-	Acknowledged bool
+	// Set only by the native broker on the approved pending request.
+	continuationReview string
+	Id                 string
+	Value              *string
+	Confirmed          *bool
+	Cancelled          bool
+	Acknowledged       bool
 }
 
 // The answer in Pi's member order.
@@ -220,6 +229,7 @@ func RegisterHarnessUiHandler(kind HarnessUiKind, handler HarnessUiHandler) {
 
 // What a broker is built on.
 type HarnessUiBrokerArgs struct {
+	harness *Harness
 	// Emits a ui_request or ui_response as agentId's. Required.
 	Emit func(agentId Id, event *HarnessEvent) error
 	// CTRUST's store; nil answers every disclosure request disclosure_required.
@@ -235,12 +245,25 @@ type harnessUiPending struct {
 	runId   Id
 	agentId Id
 	request *HarnessUiRequest
-	// takes the one answer; buffered, so the answerer never waits
-	answer chan *HarnessUiResponse
+	done    chan struct{}
+	once    sync.Once
+	answer  *HarnessUiResponse
+}
+
+// Publish the first answer exactly once before waking the waiter.
+func (self *harnessUiPending) finish(answer *HarnessUiResponse) bool {
+	won := false
+	self.once.Do(func() {
+		self.answer = answer
+		won = true
+		close(self.done)
+	})
+	return won
 }
 
 // A Harness's ui broker: one per Harness.
 type HarnessUiBroker struct {
+	harness  *Harness
 	emit     func(agentId Id, event *HarnessEvent) error
 	acks     HarnessDisclosureAcks
 	handlers map[HarnessUiKind]HarnessUiHandler
@@ -259,6 +282,7 @@ func NewHarnessUiBroker(args *HarnessUiBrokerArgs) *HarnessUiBroker {
 		handlers = harnessUiHandlers
 	}
 	return &HarnessUiBroker{
+		harness:             args.harness,
 		emit:                args.Emit,
 		acks:                args.Acks,
 		handlers:            handlers,
@@ -372,7 +396,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 		}
 	}
 
-	pending := &harnessUiPending{runId: runId, agentId: agentId, request: &asked, answer: make(chan *HarnessUiResponse, 1)}
+	pending := &harnessUiPending{runId: runId, agentId: agentId, request: &asked, done: make(chan struct{})}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -397,28 +421,43 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 			if err := self.acks.Await(waitCtx, asked.DisclosureId, asked.DisclosureVersion); err != nil {
 				return
 			}
-			select {
-			case pending.answer <- &HarnessUiResponse{Id: asked.Id, Acknowledged: true}:
-			default:
-			}
+			pending.finish(&HarnessUiResponse{Id: asked.Id, Acknowledged: true})
 		}()
 	}
-	var timeout <-chan time.Time
-	if 0 < asked.TimeoutMs && asked.Method != HarnessUiDisclosure {
-		timeout = self.clock.After(time.Duration(asked.TimeoutMs) * time.Millisecond)
+	owner := self.harness
+	if owner == nil {
+		owner = &Harness{clock: self.clock}
 	}
-
-	var answer *HarnessUiResponse
-	select {
-	case answer = <-pending.answer:
-	case <-timeout:
-		answer = &HarnessUiResponse{Id: asked.Id, Cancelled: true}
-	case <-ctx.Done():
-		// every view closes the dialog the run stopped waiting on
+	wait := &HarnessWait{Row: "K-18", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsAgent, On: "your answer to " + asked.Id, AgentId: agentId, RunId: runId}
+	if asked.Method == HarnessUiDisclosure {
+		wait.Row = "K-1"
+		wait.On = "your acknowledgment of " + asked.DisclosureId
+		if owner.settings != nil {
+			wait.Deadline = self.clock.Now().Add(owner.settings.ParkedCallTimeout)
+		}
+	} else if 0 < asked.TimeoutMs {
+		wait.Deadline = self.clock.Now().Add(time.Duration(asked.TimeoutMs) * time.Millisecond)
+	}
+	if request.waitRow != "" {
+		wait.Row = request.waitRow
+	}
+	if request.waitCall != "" {
+		wait.CallId = request.waitCall
+		wait.Holds = HarnessWaitHoldsCall
+		if wait.Deadline.IsZero() || request.waitDeadline.Before(wait.Deadline) {
+			wait.Deadline = request.waitDeadline
+		}
+	}
+	err := owner.Wait(ctx, wait, pending.done, func() error {
+		pending.finish(&HarnessUiResponse{Id: asked.Id, Cancelled: true})
+		return nil
+	})
+	if err != nil {
 		resumeWork()
 		self.emit(agentId, NewHarnessUiResponseEvent(&HarnessUiResponse{Id: asked.Id, Cancelled: true}))
-		return nil, ctx.Err()
+		return nil, err
 	}
+	answer := pending.answer
 	// every view closes the dialog
 	resumeWork()
 	self.emit(agentId, NewHarnessUiResponseEvent(answer))
@@ -440,7 +479,26 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 	if err := self.emit(agentId, NewHarnessUiRequestEvent(request)); err != nil {
 		return nil, err
 	}
-	answer, err := handler(ctx, runId, request)
+	answer, err := func() (*HarnessUiResponse, error) {
+		if self.harness == nil || request.waitCall == "" {
+			return handler(ctx, runId, request)
+		}
+		operation, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var response *HarnessUiResponse
+		var handlerErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			response, handlerErr = handler(operation, runId, request)
+		}()
+		wait := &HarnessWait{Row: "K-74", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, RunId: runId, AgentId: agentId,
+			On: request.waitingOn(), CallId: request.waitCall, Deadline: request.waitDeadline}
+		if err := self.harness.Wait(ctx, wait, done, nil); err != nil {
+			return nil, err
+		}
+		return response, handlerErr
+	}()
 	resumeWork()
 	if err != nil {
 		// every view closes the dialog its handler could not answer
@@ -461,6 +519,20 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 // acknowledgment or acceptance of a disclosure (only the person's acknowledgment in CTRUST's store answers one), an
 // answer to a connect, an unknown id, an option not offered.
 func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
+	return self.respond(response, Id{})
+}
+
+// A continuation requires a native app choice or the confirmed terminal
+// on this device. A management or session UI response is insufficient.
+func (self *HarnessUiBroker) RespondConfirmed(agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed || agent == (Id{}) {
+		return ErrHarnessUiAnswerRefused
+	}
+	return self.respond(response, agent)
+}
+
+// Bind the native answer to the pending agent and its exact review.
+func (self *HarnessUiBroker) respond(response *HarnessUiResponse, local Id) error {
 	if response == nil || response.Id == "" {
 		return ErrHarnessUiAnswerInvalid
 	}
@@ -476,6 +548,12 @@ func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
 		return fmt.Errorf("%w: only the person's acknowledgment answers a disclosure", ErrHarnessUiAnswerRefused)
 	}
 	answer := &HarnessUiResponse{Id: response.Id}
+	if pending.request.continuationReview != "" {
+		if local == (Id{}) || local != pending.agentId || pending.request.Method != HarnessUiConfirm {
+			return ErrHarnessUiAnswerRefused
+		}
+		answer.continuationReview = pending.request.continuationReview
+	}
 	switch pending.request.Method {
 	case HarnessUiDisclosure:
 		declined := response.Cancelled || (response.Value != nil && *response.Value == HarnessUiDisclosureDecline)
@@ -512,10 +590,8 @@ func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
 			answer.Value = &value
 		}
 	}
-	select {
-	case pending.answer <- answer:
+	if pending.finish(answer) {
 		return nil
-	default:
-		return fmt.Errorf("%w: request %s is already answered", ErrHarnessUiAnswerInvalid, response.Id)
 	}
+	return fmt.Errorf("%w: request %s is already answered", ErrHarnessUiAnswerInvalid, response.Id)
 }

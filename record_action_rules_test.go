@@ -103,11 +103,11 @@ func TestApproverRefusesUnknownVersion(t *testing.T) {
 		t.Error("the parse did not keep the action or its bytes")
 	}
 	// The set is a set: 2, field 37's, known from M10 beside 1, 3 and 4 (RECORD-M10-03), 5 from M12a, 6 with §13.17's
-	// v1 and 7 with BR5 (QD-1867); 0 and 8 not.
-	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(8) || CanonicalActionVersionKnown(0) ||
+	// v1, 7 with BR5 (QD-1867) and 8 with the requested Harness grant (QD-2084).
+	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(9) || CanonicalActionVersionKnown(0) ||
 		!CanonicalActionVersionKnown(1) || !CanonicalActionVersionKnown(3) || !CanonicalActionVersionKnown(4) ||
-		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) {
-		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7}")
+		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) {
+		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7, 8}")
 	}
 	// version 5 is DESIGN-COMPUTE.md's kinds' and kind 5's, never a dns action's
 	dnsAt5 := testRecordDnsAction()

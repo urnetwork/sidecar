@@ -29,10 +29,6 @@ type ComputeAccount struct {
 	NegativeFloorNanoUsd int64
 	// The UTC day of the network's first charge, the spend view's "since"; nil before any.
 	FirstChargeDay *time.Time
-	// §9.9's indexer reserve, which neither available nor the balance the states read counts
-	// (compute-plan-money-schema-gaps, QD-1252); zero while the network has none. compute_reserve's enclave months
-	// replace it at M14 (§48.13; tier-month-reserve-shapes).
-	IndexerReserveNanoUsd int64
 	// §9.11's per-network search cap set by URnetwork's review (`sidecarctl compute search-cap`), nil for the
 	// default cap (compute-plan-money-schema-gaps, QD-1252).
 	SearchCapOverride *int64

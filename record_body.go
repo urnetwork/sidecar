@@ -123,6 +123,14 @@ type RecordBodySettings struct {
 	BlobByteCount int
 	// The paths a tool call names: 256.
 	ToolPathCount int
+	// File links per session node or tool call. Zero permits none.
+	FileLinkCount int
+	// File links in a transcript chunk. Zero permits none.
+	TranscriptLinkCount int
+	// Bytes each spelling in a file link may take. Zero permits no text.
+	FileLinkPathByteCount int
+	// Maximum bytes of a file export destination name. Zero omits it.
+	FileTargetByteCount int
 	// DESIGN-COMPUTE §28.12's support_message: a message's or a reply's text, in bytes: 64 KiB, the most of one event
 	// the support client reads (SupportSettings.EventMaxByteCount), past a message's 16 KiB and room for a reply support
 	// wrote.
@@ -207,6 +215,10 @@ func DefaultRecordBodySettings() *RecordBodySettings {
 		CaptureByteCount:          1024 * 1024,
 		BlobByteCount:             8 * 1024 * 1024,
 		ToolPathCount:             256,
+		FileLinkCount:             256,
+		TranscriptLinkCount:       1024,
+		FileLinkPathByteCount:     512,
+		FileTargetByteCount:       64,
 
 		SupportTextByteCount:       64 * 1024,
 		SupportAgentLabelByteCount: 192,
@@ -446,10 +458,11 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 	case *protocol.CopyBody:
 		return recordBodyRule(len(typed.GetEntries()) <= settings.CopyEntryCount, "%d copied entries", len(typed.GetEntries()))
 	case *protocol.TranscriptBody:
-		return recordBodyRule(len(typed.GetLines()) <= settings.CaptureByteCount, "transcript lines of %d bytes", len(typed.GetLines()))
+		return errors.Join(recordBodyRule(len(typed.GetLines()) <= settings.CaptureByteCount, "transcript lines of %d bytes", len(typed.GetLines())), recordValidateLinks(typed.GetLinks(), settings.TranscriptLinkCount, settings))
 	case *protocol.ToolCallBody:
 		return errors.Join(
 			recordBodyRule(len(typed.GetInput())+len(typed.GetOutput()) <= settings.CaptureByteCount, "tool input and output of %d bytes", len(typed.GetInput())+len(typed.GetOutput())),
+			recordValidateLinks(typed.GetLinks(), settings.FileLinkCount, settings),
 			recordBodyRule(len(typed.GetPaths()) <= settings.ToolPathCount, "%d tool paths", len(typed.GetPaths())),
 			recordBodyRule(typed.GetToolClass() <= 5, "tool_class %d", typed.GetToolClass()),
 		)
@@ -474,7 +487,7 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 	case *protocol.SupportMessageBody:
 		return recordSupportMessageValidate(typed)
 	case *protocol.SessionEntryBody:
-		return recordSessionEntryValidate(typed)
+		return errors.Join(recordSessionEntryValidate(typed), recordValidateLinks(typed.GetLinks(), settings.FileLinkCount, settings))
 	case *protocol.SessionBlobBody:
 		return recordSessionBlobValidate(typed)
 	case *protocol.EnclaveEntryBody:
@@ -485,9 +498,39 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 	return nil
 }
 
-// SessionEntryBody.type's last value, 9 link: 1 message to 9 link, as §24.5's fence numbers them (session_node.go
-// names each).
-const recordSessionNodeTypeLast uint32 = 9
+// A link holds one actor, one address and a bounded byte span. Zero
+// length denotes call activity and cannot carry a text offset.
+func recordFileLinkValid(link *protocol.FileLink, settings *RecordBodySettings) bool {
+	if link == nil || link.Kind < 1 || link.Kind > 8 || link.Who < 1 || link.Who > 3 || link.Where < 1 || link.Where > 4 ||
+		len(link.FileId) != recordIdByteCount || len(link.Written) > settings.FileLinkPathByteCount ||
+		len(link.Path) > settings.FileLinkPathByteCount || !recordBodyLength(link.Sha256, recordHashByteCount, true) ||
+		link.Length == 0 && link.Start != 0 || link.Start+uint64(link.Length) < link.Start {
+		return false
+	}
+	if link.Who == 2 && len(link.AgentId) != recordIdByteCount || link.Who != 2 && len(link.AgentId) != 0 {
+		return false
+	}
+	if link.Where == 1 {
+		return len(link.RepoId) == recordIdByteCount && len(link.RefId) == recordIdByteCount && len(link.SidecarId) == 0
+	}
+	return len(link.RepoId) == 0 && len(link.RefId) == 0 && len(link.SidecarId) == recordIdByteCount
+}
+
+// Check the count before touching the nested rows.
+func recordValidateLinks(links []*protocol.FileLink, limit int, settings *RecordBodySettings) error {
+	if len(links) > limit {
+		return recordBodyRule(false, "%d file links", len(links))
+	}
+	for i, link := range links {
+		if !recordFileLinkValid(link, settings) {
+			return recordBodyRule(false, "invalid file link %d", i)
+		}
+	}
+	return nil
+}
+
+// Last session node type on every leg, including those without the editor.
+const recordSessionFileEdit uint32 = 10
 
 // SessionEntryBody.marks' bits: 0 limited_use (§25.10), 1 private (§7.8). Any other bit is no mark.
 const recordSessionMarkBits uint32 = 1<<0 | 1<<1
@@ -511,7 +554,7 @@ func recordSessionEntryValidate(body *protocol.SessionEntryBody) error {
 		recordBodyRule(len(body.GetScheduleId()) == 0 || len(body.GetProgramId()) != 0, "a schedule without a program"),
 		recordBodyRule(len(body.GetProgramId()) == 0 || len(body.GetParentNodeId()) == 0 || len(body.GetParentRunId()) != 0,
 			"a program id on a node with a parent in this run"),
-		recordBodyRule(1 <= body.GetType() && body.GetType() <= recordSessionNodeTypeLast, "session node type %d", body.GetType()),
+		recordBodyRule(1 <= body.GetType() && body.GetType() <= recordSessionFileEdit, "session node type %d", body.GetType()),
 		recordBodyRule(len(body.GetItem()) <= settings.SessionItemByteCount, "a session item of %d bytes", len(body.GetItem())),
 		recordBodyRule(len(body.GetParts()) <= settings.SessionPartCount, "%d session parts", len(body.GetParts())),
 		recordBodyRule(recordBodyLength(body.GetItemSha256(), recordHashByteCount, false), "item_sha256 of %d bytes", len(body.GetItemSha256())),
@@ -520,6 +563,12 @@ func recordSessionEntryValidate(body *protocol.SessionEntryBody) error {
 		recordBodyRule(!sameAs || (len(body.GetItem()) == 0 && len(body.GetParts()) == 0), "a same_as node holding an item or parts"),
 		recordBodyRule(sameAs || len(body.GetItem()) != 0, "a session node with no item and no same_as"),
 		recordBodyRule(body.GetMarks()&^recordSessionMarkBits == 0, "session marks %#x", body.GetMarks()),
+	}
+	if body.GetType() == recordSessionFileEdit {
+		// A person's write has exactly one link unless redaction removed it.
+		links := body.GetLinks()
+		valid := len(links) == 1 && links[0].GetWho() == 1 && links[0].GetKind() == 3
+		checks = append(checks, recordBodyRule(valid || len(links) == 0 && body.GetRedactions() > 0, "file edit without a person write"))
 	}
 	for _, part := range body.GetParts() {
 		checks = append(checks, recordSessionPartValidate(settings, part))
@@ -951,7 +1000,7 @@ func recordChangeValidate(body *protocol.ChangeBody) error {
 		checks = append(checks,
 			recordBodyRule(recordBodyLength(path.GetBeforeSha256(), recordHashByteCount, true), "before_sha256 of %d bytes", len(path.GetBeforeSha256())),
 			recordBodyRule(recordBodyLength(path.GetAfterSha256(), recordHashByteCount, true), "after_sha256 of %d bytes", len(path.GetAfterSha256())),
-			recordBodyRule(path.GetAttribution() <= 3, "attribution %d", path.GetAttribution()),
+			recordBodyRule(path.GetAttribution() <= 4, "attribution %d", path.GetAttribution()),
 			recordBodyRule(recordBodyLength(path.GetBlobEntryId(), recordIdByteCount, true), "blob_entry_id of %d bytes", len(path.GetBlobEntryId())),
 		)
 	}

@@ -145,8 +145,13 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 // One call as the component sees it: who makes it, its run's taint and marks, the run's gate, and the person where one
 // can answer.
 type ServiceToolEnv struct {
-	AgentId Id
-	RunId   Id
+	// Only the daemon's native call supplies this. Its MarkPrivate
+	// callback holds the per-run crossing check before any private read.
+	crossing *HarnessCall
+	// A lost tool context must not drop a native run's scheduled restriction.
+	scheduled bool
+	AgentId   Id
+	RunId     Id
 	// Whether the run reads tainted now. Required.
 	Tainted func() bool
 	// The run's taint reasons, field 48's; nil for none read.
@@ -176,7 +181,11 @@ func (self *ServiceToolEnv) check() error {
 	if self == nil || self.Tainted == nil || self.Taint == nil || self.MarkPrivate == nil || self.MarkRead == nil {
 		return errServiceToolNoRun
 	}
-	if self.Container || (self.TaintReasons != nil && slices.Contains(self.TaintReasons(), connectionContainerTaint)) {
+	if self.Container {
+		return ErrConnectionPrivateContainer
+	}
+	if self.TaintReasons != nil && slices.Contains(self.TaintReasons(), connectionContainerTaint) &&
+		(self.crossing == nil || self.crossing.Run() == nil || self.crossing.Run().crossingRole() == nil || self.crossing.Run().Id() != self.RunId || self.crossing.AgentId() != self.AgentId) {
 		return ErrConnectionPrivateContainer
 	}
 	return nil

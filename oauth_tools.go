@@ -349,6 +349,7 @@ func (self *serviceHarnessTool) Execute(ctx context.Context, callId string, args
 func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	run := call.Run()
 	env := &ServiceToolEnv{
+		scheduled:    run.scheduleRestricted,
 		AgentId:      call.AgentId(),
 		RunId:        run.Id(),
 		Tainted:      run.Tainted,
@@ -369,6 +370,9 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	}
 	if call.Profile() == HarnessProfileEnclave {
 		env.Ask = connectionEnclaveAsk(env.Ask)
+		if run.crossingRole() != nil {
+			env.crossing = call
+		}
 	}
 	return env
 }

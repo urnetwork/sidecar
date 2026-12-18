@@ -1153,6 +1153,7 @@ message ProgramBody {
   bool favorite = 13;
   bytes manifest_sha256 = 14;
   bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
 }
 
 message ProgramAgentBody {
@@ -1424,16 +1425,7 @@ var testSecondPassFields = []struct {
 	message string
 	future  testFenceField
 	entry   string
-}{
-	// entry 9, files: links from history to files (DESIGN-COMPUTE.md §39.8, §39.9; RECORD.md section 6.4), and a file
-	// the person shared or exported (§39.19); SessionEntryBody's at 15, past QD-1516's program_id and schedule_id
-	{"TranscriptBody", testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"ToolCallBody", testFenceField{name: "links", number: 11, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
-	{"SessionEntryBody", testFenceField{name: "links", number: 15, typeName: "FileLink", repeated: true}, "entry 9"},
-}
+}{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
@@ -1441,10 +1433,7 @@ var testSecondPassMessages = []struct {
 	name  string
 	path  string
 	entry string
-}{
-	// entry 9, files (DESIGN-COMPUTE.md §39.8; RECORD.md section 6.4)
-	{"FileLink", "protocol/record.proto", "entry 9"},
-}
+}{}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.

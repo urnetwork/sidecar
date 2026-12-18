@@ -70,7 +70,9 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 
 // §5.8's hello, as a session opens with it.
 type DaemonHello struct {
-	UrLocal int `json:"ur_local"`
+	// Set only by the restricted in-process container dispatcher.
+	fromContainer bool
+	UrLocal       int `json:"ur_local"`
 	// mcp, control, hook, git, git-hook, socket or harness-rpc.
 	Mode string `json:"mode"`
 	// The ur's version, which must be the daemon's.

@@ -355,3 +355,32 @@ func TestProgramExportRefusesUnrelatedStage(t *testing.T) {
 		t.Fatal("an unrelated store received a reviewed definition")
 	}
 }
+
+func TestProgramExportScansStartingPromptAsEntryInstructions(t *testing.T) {
+	for _, instructions := range []string{"", "Write a report."} {
+		held := []byte("synthetic task credential for the export fixture")
+		fixture := newTestProgramExport(t, true, nil)
+		fixture.custody.credentials = [][]byte{held}
+		program := testProgramDefinition()
+		program.Inputs = nil
+		program.Agents[1].Spec.Instructions = instructions
+		program.startingPrompt = "Use " + string(held) + "\nThen finish."
+		review, sheet := fixture.review(t, program)
+		if sheet.removedByRule[SecretMatchCredential] != 1 || review.definition.startingPrompt != "" {
+			t.Fatal("review omitted or duplicated the prompt")
+		}
+		data, err := fixture.write(t, review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "Use [removed]\nThen finish."
+		if instructions != "" {
+			want = instructions + "\n\n" + want
+		}
+		got := testReadAgentxWrittenDefinition(t, data, nil).definition
+		if got.Agents[1].Spec.Name != program.Entry || got.Agents[1].Spec.Instructions != want ||
+			got.Agents[0].Spec.Instructions != "" || got.startingPrompt != "" || got.Trusted {
+			t.Fatal("archive carried text outside the reviewed entry markdown")
+		}
+	}
+}

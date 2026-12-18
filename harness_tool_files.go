@@ -68,13 +68,13 @@ func init() {
 		construct := tool.new
 		RegisterHarnessTool(&HarnessToolSpec{
 			Name:     tool.name,
-			Profiles: []HarnessProfile{HarnessProfileLocal},
+			Profiles: harnessFileProfiles(),
 			BuiltIn:  true,
 			New: func(harness *Harness) (HarnessTool, error) {
 				if harness == nil || harness.settings == nil {
 					return nil, errors.New("a file tool needs the Harness's settings")
 				}
-				return construct(harness), nil
+				return harnessProfileFileTool(harness, construct(harness)), nil
 			},
 		})
 	}
@@ -272,6 +272,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	default:
 		text = strings.Join(kept, "\n")
 	}
+	workspace.names.localActivity(ctx, callId, held, 2)
 	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
 }
 
@@ -340,9 +341,18 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
+	held, err := harnessWorkspacePath(write.Path)
+	if err != nil {
+		return nil, err
+	}
+	kind := uint32(3)
+	if workspace.names.snapshot().paths[held] == nil {
+		kind = 4
+	}
 	if _, err := workspace.WriteFile(write.Path, []byte(write.Content)); err != nil {
 		return nil, err
 	}
+	workspace.names.localActivity(ctx, callId, held, kind)
 	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted}, nil
 }
 
@@ -565,6 +575,7 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
+	workspace.names.localActivity(ctx, callId, held, 3)
 	return &HarnessToolResult{
 		Text:    fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
 		Details: details,

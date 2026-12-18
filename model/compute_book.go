@@ -452,7 +452,7 @@ func ComputeAccountBookInTx(env operator.Env, ctx context.Context, tx operator.D
 // compute_account's columns, in the order computeAccountScan reads them; the first charge day written as YYYY-MM-DD
 // whatever the session's date style.
 const computeAccountColumns = `network_id, settled_nano_usd, state, negative_floor_nano_usd, to_char(first_charge_day, 'YYYY-MM-DD'),
-	indexer_reserve_nano_usd, search_cap_override, version, update_time, credit_expire_time`
+	search_cap_override, version, update_time, credit_expire_time`
 
 func computeAccountQuery(ctx context.Context, querier operator.DbQuerier, sql string, args ...any) ([]*ComputeAccount, error) {
 	rows, err := querier.Query(ctx, sql, args...)
@@ -466,7 +466,7 @@ func computeAccountQuery(ctx context.Context, querier operator.DbQuerier, sql st
 		var state int16
 		var firstDay *string
 		err := rows.Scan(&account.NetworkId, &account.SettledNanoUsd, &state, &account.NegativeFloorNanoUsd, &firstDay,
-			&account.IndexerReserveNanoUsd, &account.SearchCapOverride, &account.Version, &account.UpdateTime,
+			&account.SearchCapOverride, &account.Version, &account.UpdateTime,
 			&account.CreditExpireTime)
 		if err != nil {
 			return nil, err
@@ -521,12 +521,14 @@ func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx oper
 	return account, err
 }
 
-// The projection's settled is the account's less what its open storage reserve holds (§9.7's projection as entry 23's
-// item 18 amends it: available leaves the open reserves out), so a hold never spends the reserve, and a recompute that
-// moves it raises the account's version, which the drop script's guard then takes (compute_reserve.go).
+// The projection's settled is the account's less what its open reserves have yet to pay for beyond what their
+// enclaves' unbooked intervals already stand on in the projection (§9.7's projection as entry 23's item 18 amends it:
+// available leaves the open reserves out; computeReservedProjectionSql, ComputeReserved.ProjectionNanoUsd's sum), so
+// a hold never spends a reserve, and whatever moves a reserve raises the account's version, which the drop script's
+// guard then takes (compute_reserve.go).
 func computeAccountProjectionReadInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.version, a.settled_nano_usd - `+computeStorageReservedSql+`, a.negative_floor_nano_usd, a.state,
+		SELECT a.version, a.settled_nano_usd - `+computeReservedProjectionSql+`, a.negative_floor_nano_usd, a.state,
 			(SELECT coalesce(sum(remaining_nano_usd), 0)::bigint FROM compute_lot
 				WHERE network_id = $1 AND kind = $2 AND reversed_time IS NULL AND expire_time > $3)
 		FROM compute_account a WHERE a.network_id = $1
@@ -908,15 +910,20 @@ type ComputeBookedDay struct {
 }
 
 // networkId's booked charges of calls and searches since since's UTC day, by day, kind, sidecar, agent and member,
-// from compute_charge_day.
+// from compute_charge_day, and paid top-ups from compute_op. A top-up has no spend row.
 func ComputeRebuildDaysInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, since time.Time) ([]*ComputeBookedDay, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT day::text, kind, sidecar_id, agent_id, member_id, sum(amount_nano_usd + refunded_nano_usd)::bigint
 		FROM compute_charge_day
 		WHERE network_id = $1 AND day >= $2::date AND kind IN ($3, $4)
 		GROUP BY day, kind, sidecar_id, agent_id, member_id
-		ORDER BY day, kind, sidecar_id
-	`, networkId, ComputeUtcDay(since).Format(computeDayLayout), int16(ComputeChargeKindInference), int16(ComputeChargeKindWebSearch))
+		UNION ALL
+		SELECT ((start_time AT TIME ZONE 'UTC')::date)::text, kind, sidecar_id, agent_id, member_id, sum(reserve_nano_usd)::bigint
+		FROM compute_op
+		WHERE network_id = $1 AND start_time >= ($2::date::timestamp AT TIME ZONE 'UTC') AND kind = 8 AND state = $5
+		GROUP BY 1, kind, sidecar_id, agent_id, member_id
+		ORDER BY 1, 2, 3
+	`, networkId, ComputeUtcDay(since).Format(computeDayLayout), int16(ComputeChargeKindInference), int16(ComputeChargeKindWebSearch), int16(ComputeOpStateApplied))
 	if err != nil {
 		return nil, err
 	}

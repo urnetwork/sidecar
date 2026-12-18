@@ -63,5 +63,5 @@ func HarnessSendIsOutward(tainted bool, target *HarnessSendTarget) bool {
 
 // Whether this run's send to target is kind 24 tainted_send, its taint read now.
 func (self *HarnessRun) SendIsOutward(target *HarnessSendTarget) bool {
-	return HarnessSendIsOutward(self.Tainted(), target)
+	return HarnessSendIsOutward(self.scheduleRestricted || self.Tainted(), target)
 }

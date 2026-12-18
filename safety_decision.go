@@ -165,6 +165,9 @@ func (self *SafetyAutoApprover) AutoVerdict(ctx context.Context, args *ApprovalA
 		return nil, err
 	}
 	request := args.Request
+	if args.enclave != nil {
+		ctx = context.WithValue(ctx, approvalEnclaveContextKey{}, args.enclave)
+	}
 	verdict := self.args.AutoOk(ctx, self.autoArgsOf(ctx, request, args.MemberId))
 	if verdict == nil || !verdict.AutoMode {
 		// before auto applies: field 70's rule, a kind or version it never decides, or the person's own ask
@@ -211,6 +214,12 @@ func (self *SafetyAutoApprover) AutoDecision(ctx context.Context, args *Approval
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if args.enclave != nil {
+		classifier, ok := any(self).(approvalEnclaveClassifier)
+		if !ok || !classifier.checkEnclaveAuto(ctx, args, verdict, nil) {
+			return nil, nil
+		}
 	}
 	decision, err := self.args.Signer.SignAutoDecision(request, args.MemberId, args.Pin, entry)
 	if err != nil {

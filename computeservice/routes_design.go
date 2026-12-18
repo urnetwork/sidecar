@@ -18,6 +18,7 @@ const (
 	ComputeRouteInferSettle         = "POST /v1/infer/settle"
 	ComputeRouteSearchAuthorize     = "POST /v1/search/authorize"
 	ComputeRouteSearchOutcomes      = "POST /v1/search/outcomes"
+	ComputeRouteBudgetTopup         = "POST /v1/budget/topup"
 	ComputeRouteBudgetRaise         = "POST /v1/budget/raise"
 	ComputeRouteCollateral          = "GET /v1/collateral/{vendor}/{item}"
 	ComputeRouteEnclaveCreate       = "POST /v1/enclaves"
@@ -65,6 +66,8 @@ func computeRouteDesign() []*ComputeRoute {
 		{Method: "POST", Pattern: "/v1/search/outcomes", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerSrch},
 		// kind 21's raise past a default budget (§16.3)
 		{Method: "POST", Pattern: "/v1/budget/raise", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerBal, IdempotencyKey: true, Approval: ComputeApprovalKindBudgetRaise},
+		// A network's agent pays from its own wallet, bounded by its budget (QD-1904).
+		{Method: "POST", Pattern: "/v1/budget/topup", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerBal, IdempotencyKey: true},
 		// vendor-signed collateral (§5.7)
 		{Method: "GET", Pattern: "/v1/collateral/{vendor}/{item}", Auth: ComputeRouteAuthNone, Owner: computeOwnerAttest},
 		// kind 19's create (§11.7, §16.3)

@@ -295,8 +295,9 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		Kind:     SidecarActionAccessRequest,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldGrantDst, 11},
 		Optional: []protoreflect.FieldNumber{8, 14, 26, 29, canonicalActionFieldSealedDetail},
-		Versions: []uint32{canonicalActionVersionAccessRequest},
-		Server:   []protoreflect.FieldNumber{8, canonicalActionFieldGrantDst, 11, 14, 26, 29, canonicalActionFieldSealedDetail},
+		Versions: []uint32{canonicalActionVersionAccessRequest, canonicalActionVersionHarnessGrant},
+		// Only version 8 carries rule_id. Version 3 still excludes it.
+		Server: []protoreflect.FieldNumber{8, canonicalActionFieldGrantDst, 11, 14, 26, 28, 29, canonicalActionFieldSealedDetail},
 	},
 	{
 		// run_restore: the run, its preview and, for shell paths, the paths named (16.7)
@@ -329,6 +330,9 @@ func CanonicalActionFields(kind SidecarActionKind) (*CanonicalActionKindFields, 
 
 // Whether an action of this row at version may fill field.
 func (self *CanonicalActionKindFields) allows(field protoreflect.FieldNumber, version uint32) bool {
+	if version == canonicalActionVersionHarnessGrant {
+		return self.Kind == SidecarActionAccessRequest && (field == canonicalActionFieldKind || field == canonicalActionFieldVersion || slices.Contains(canonicalActionGrantFields, field))
+	}
 	return slices.Contains(canonicalActionCommonFields, field) || slices.Contains(self.Required, field) ||
 		slices.Contains(self.Optional, field) || (version == 2 && slices.Contains(self.Version2, field)) ||
 		(version == canonicalActionVersionCompute && slices.Contains(self.Version5, field)) ||

@@ -16,8 +16,9 @@ type HarnessRpcListAgentsAuthorize func(ctx context.Context, link HarnessAttachL
 // What a session the management endpoint does not admit is told: nothing of why, the origin, the grant or the Harness.
 const harnessRpcManageRefusal = "this session may not manage this Harness"
 
-// The receiving Harness's read-only management endpoint.
+// The receiving Harness management endpoint. Listing is independent of control.
 type HarnessRpcServer struct {
+	programEntry        HarnessRemoteHandler
 	harness             *Harness
 	authorizeListAgents HarnessRpcListAgentsAuthorize
 }
@@ -61,7 +62,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	header := codec.Header()
 	peer := header.SidecarId
 	if peer == (Id{}) || header.Mode != HarnessAttachModeCarried || harnessOriginCheck(header.Origin) != nil ||
-		header.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, link, peer) {
+		(header.Origin.Kind != HarnessOriginPerson && !sshDeviceRunList(link, header.Origin)) || !self.mayListAgents(ctx, link, peer) {
 		codec.RefuseHello(harnessRpcManageRefusal)
 		return ErrHarnessRpcRefused
 	}
@@ -69,6 +70,10 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		return err
 	}
 
+	threads, endThreads := self.managementThreads(ctx, link, peer)
+	defer endThreads()
+	sender := &harnessWatchSender{codec: codec, harness: self.harness, authorize: func(ctx context.Context) bool { return self.mayListAgents(ctx, link, peer) }}
+	defer sender.close()
 	for {
 		command, err := codec.ReadCommand()
 		if _, answered := err.(*HarnessRpcRefusal); answered {
@@ -80,7 +85,19 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		if err != nil {
 			return err
 		}
-		if err := self.serveManageCommand(ctx, codec, peer, command); err != nil {
+		if command.Type == HarnessRpcUiResponse {
+			if err := sender.answer(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
+		if command.Type == HarnessRpcManageSubscribe {
+			if err := sender.subscribe(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := self.serveManageCommand(ctx, codec, peer, command, threads); err != nil {
 			return err
 		}
 	}
@@ -98,10 +115,40 @@ func (self *HarnessRpcServer) mayListAgents(ctx context.Context, link HarnessAtt
 	return open && ctx.Err() == nil
 }
 
-// Answers only the parameterless list request. Other operations stay behind their own future grants.
-func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand) error {
+// A list grant alone authorizes no launch, even on a management link.
+func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand, threads *harnessThreadReceiver) error {
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
+	}
+	if command.Type == HarnessRpcContinue {
+		response, err := self.continueHere(ctx, codec.link, peer, command)
+		if err != nil || response == nil {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
+	}
+	if sshRequestedManagement(codec.link) && command.Type != HarnessRpcListAgents && command.Field("agent") == nil {
+		return refuse(harnessRpcManageRefusal)
+	}
+	if command.Field("agent") != nil && sshAgentManagement(codec.link) {
+		response, err := self.manageExisting(ctx, codec.link, peer, command, threads)
+		if err != nil || response == nil {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
+	}
+	if command.Type == HarnessRpcLaunchAgent && command.Field("program") == nil {
+		return self.launchPerson(ctx, codec, peer, command)
+	}
+	if command.Type == HarnessRpcLaunchAgent && self.programEntry != nil {
+		if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
+			return refuse(harnessRpcManageRefusal)
+		}
+		response, err := self.programEntry(ctx, command)
+		if err != nil || response == nil || !self.mayListAgents(ctx, codec.link, peer) {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
 	}
 	if command.Type != HarnessRpcListAgents {
 		return refuse("this Harness management operation is unavailable")
@@ -109,12 +156,17 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	if len(command.fields) != 0 {
 		return refuse("ur_list_agents takes no parameters")
 	}
-	if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
+	if command.Origin == nil || (command.Origin.Kind != HarnessOriginPerson && !sshDeviceRunList(codec.link, command.Origin)) || !self.mayListAgents(ctx, codec.link, peer) {
 		return refuse("the agent list is not authorized")
 	}
 	listing, err := self.harness.manageListAgents()
 	if err != nil {
 		return refuse("the agent list is unavailable")
+	}
+	if sshRequestedManagement(codec.link) {
+		harnessRequestedList(&listing)
+	} else if harnessSponsorPerson(codec.link) {
+		harnessRemoteSummaries(ctx, codec.link, listing.Agents)
 	}
 	response, err := NewHarnessRpcSuccess(command.Id, command.Type, listing)
 	if err != nil {

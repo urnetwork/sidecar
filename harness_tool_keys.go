@@ -1,0 +1,439 @@
+//go:build !ios_extension && !sidecar_http
+
+// Calls ordered by what they touch (DESIGN-COMPUTE §34.6, D-PAR-4, R-PAR-2, R-PAR-5): each call names, from its
+// arguments, the keys it touches and whether it writes each, and a batch's calls are serialized only where those
+// conflict, in the order the model gave them (AsyncFC). This replaces §7.5's Mode() and "a tool marked sequential
+// makes its batch sequential" for every tool but those whose effect is the turn's own (harnessToolTurnWide).
+//
+//	file      file:<path>: read reads; write and edit write. ls, find, grep and rg read the directory they name as a
+//	          workspace:<dir>, which holds every file beneath it, so a listing never overlaps a write under it
+//	repo      repo:<root>: git status, log, diff, show and grep read; every other git command writes
+//	evs       evs:<repo>/<path>: evs_read, evs_list and evs_history read; evs_write and evs_delete write; a read by a
+//	          search hit, which names no path, reads every evs: key
+//	workspace workspace:<dir>: bash reads its workspace for a command on the read-only list and writes it otherwise;
+//	          a read-only pipeline whose only writes are > or >> to plain names, or tee's, writes those names as file:
+//	          keys and reads its workspace
+//	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
+//
+// Keys nest: a workspace:<dir> or repo:<root> holds every file: and repo: key beneath it. Two keys conflict where one
+// holds the other, or they are the same, and at least one writes. Paths are compared in the workspace's form
+// (harnessWorkspacePath) and case-folded, so two spellings of one file on a case-insensitive disk are one key; a path
+// the workspace refuses names its whole workspace, which the call's own refusal then answers.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Where a key points (§34.6's kinds).
+type harnessKeyKind string
+
+const (
+	harnessKeyFile      harnessKeyKind = "file"
+	harnessKeyRepo      harnessKeyKind = "repo"
+	harnessKeyEvs       harnessKeyKind = "evs"
+	harnessKeyWorkspace harnessKeyKind = "workspace"
+	// every key: what a call of a tool that names none writes
+	harnessKeyEvery harnessKeyKind = "*"
+)
+
+// One key a call touches.
+type HarnessToolKey struct {
+	// file, repo, evs or workspace, or * for every key; §34.6's conn, enclave, agent and screen keys come with their
+	// tools' own Keys
+	Kind string
+	// the path, id or name, "" for screen and *
+	Name   string
+	Writes bool
+}
+
+// The key as the run shows it: kind:name.
+func (self HarnessToolKey) String() string {
+	if self.Name == "" {
+		return self.Kind
+	}
+	return self.Kind + ":" + self.Name
+}
+
+// Beside HarnessTool: a tool that names the keys a call touches from its arguments (§34.6). An empty, non-nil answer
+// touches nothing the run shares; nil writes every key, as a tool that names none.
+type HarnessToolKeyed interface {
+	Keys(args []byte) []HarnessToolKey
+}
+
+// Whether a tool's calls are the turn's own business, so a batch holding one runs in call order as Pi's sequential
+// tools did: ask_person, whose question binds its turn (harness_question.go), work_plan and work_items, tools_load,
+// which changes the turn's tool set, and context_edit, which edits the turn's context.
+func harnessToolTurnWide(tool HarnessTool) bool {
+	switch tool.(type) {
+	case *harnessAskPersonTool, *harnessWorkTool, *harnessToolsLoadTool, *harnessContextEditTool:
+		return true
+	}
+	return false
+}
+
+// The keys one call touches, as the file header says.
+func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
+	if keyed, ok := tool.(HarnessToolKeyed); ok {
+		if keys := keyed.Keys(args); keys != nil {
+			return keys
+		}
+		return []HarnessToolKey{{Kind: string(harnessKeyEvery), Writes: true}}
+	}
+	path := func() string {
+		var named struct {
+			Path string `json:"path"`
+		}
+		if json.Unmarshal(args, &named) != nil {
+			return ""
+		}
+		return named.Path
+	}
+	switch tool.Name() {
+	case "read":
+		return []HarnessToolKey{harnessFileKey(path(), false)}
+	case "write", "edit":
+		return []HarnessToolKey{harnessFileKey(path(), true)}
+	case "ls", "find", "grep":
+		return []HarnessToolKey{harnessWorkspaceKey(path(), false)}
+	case "rg":
+		var command struct {
+			Args []string `json:"args"`
+		}
+		keys := []HarnessToolKey{harnessWorkspaceKey(path(), false)}
+		if json.Unmarshal(args, &command) == nil {
+			for _, arg := range command.Args {
+				if remote, ok := strings.CutPrefix(arg, "ur://"); ok {
+					keys = append(keys, HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(strings.Trim(remote, "/"))})
+				}
+			}
+		}
+		return keys
+	case HarnessToolSearch:
+		var scope struct {
+			Repos []string `json:"repos"`
+		}
+		if json.Unmarshal(args, &scope) != nil || len(scope.Repos) == 0 {
+			return []HarnessToolKey{{Kind: string(harnessKeyEvs)}}
+		}
+		keys := make([]HarnessToolKey, 0, len(scope.Repos))
+		for _, repo := range scope.Repos {
+			keys = append(keys, HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(repo)})
+		}
+		return keys
+	case "calendar_list", "calendar_add", "calendar_update", "calendar_delete":
+		var link struct {
+			Calendar string `json:"calendar"`
+		}
+		if json.Unmarshal(args, &link) == nil {
+			return []HarnessToolKey{{Kind: "conn", Name: strings.ToLower(link.Calendar), Writes: tool.Name() != "calendar_list"}}
+		}
+	case "connections_list":
+		return []HarnessToolKey{{Kind: "conn"}}
+	case "service_call":
+		var request struct {
+			Connection string `json:"connection"`
+			Method     string `json:"method"`
+		}
+		if json.Unmarshal(args, &request) == nil {
+			read := request.Method == "GET" || request.Method == "HEAD"
+			return []HarnessToolKey{{Kind: "conn", Name: strings.ToLower(request.Connection), Writes: !read}}
+		}
+	case harnessToolBash:
+		var named struct {
+			Command *string `json:"command"`
+		}
+		if json.Unmarshal(args, &named) != nil || named.Command == nil {
+			return []HarnessToolKey{harnessWorkspaceKey(".", true)}
+		}
+		return harnessBashKeys(*named.Command)
+	case "git":
+		var named struct {
+			Args []string `json:"args"`
+		}
+		if json.Unmarshal(args, &named) != nil || len(named.Args) == 0 {
+			return []HarnessToolKey{{Kind: string(harnessKeyRepo), Name: ".", Writes: true}}
+		}
+		root := "."
+		if len(named.Args) >= 3 && named.Args[0] == "-C" {
+			root = harnessWorkspaceKey(named.Args[1], false).Name
+			named.Args = named.Args[2:]
+		}
+		key := HarnessToolKey{Kind: string(harnessKeyRepo), Name: root}
+		switch named.Args[0] {
+		case "status", "log", "diff", "show", "grep":
+		default:
+			key.Writes = true
+		}
+		return []HarnessToolKey{key}
+	case "agent_wait", "agent_prompt", "agent_stop", "agent_send":
+		var target struct {
+			Agent string `json:"agent"`
+		}
+		if json.Unmarshal(args, &target) == nil {
+			if agentTool, ok := tool.(*harnessAgentTool); ok {
+				if agent, err := agentTool.harness.agentByIdOrName(target.Agent); err == nil {
+					target.Agent = agent.id.String()
+				}
+			}
+			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: tool.Name() != "agent_wait"}}
+		}
+	case "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
+		var target struct {
+			Name    string `json:"name"`
+			Enclave string `json:"enclave"`
+		}
+		if json.Unmarshal(args, &target) == nil {
+			if target.Name == "" {
+				target.Name = target.Enclave
+			}
+			return []HarnessToolKey{{Kind: "enclave", Name: target.Name, Writes: tool.Name() != "enclave_list"}}
+		}
+	case "ui_request":
+		return []HarnessToolKey{{Kind: "screen", Writes: true}}
+	case HarnessToolEvsRead, HarnessToolEvsList, HarnessToolEvsHistory:
+		return []HarnessToolKey{harnessEvsKey(args, false)}
+	case HarnessToolEvsWrite, HarnessToolEvsDelete:
+		return []HarnessToolKey{harnessEvsKey(args, true)}
+	case HarnessToolEvsRepos, HarnessToolResultRead, HarnessToolSkillRead, WebSearchToolName, "web_fetch",
+		"compute_balance", "models_list", "listeners_list":
+		return []HarnessToolKey{}
+	}
+	return []HarnessToolKey{{Kind: string(harnessKeyEvery), Writes: true}}
+}
+
+// A file: key for a workspace path, or its whole workspace where the path does not read.
+func harnessFileKey(name string, writes bool) HarnessToolKey {
+	held, err := harnessWorkspacePath(name)
+	if err != nil || name == "" {
+		return harnessWorkspaceKey(".", writes)
+	}
+	if held == "." {
+		return HarnessToolKey{Kind: string(harnessKeyWorkspace), Name: ".", Writes: writes}
+	}
+	return HarnessToolKey{Kind: string(harnessKeyFile), Name: strings.ToLower(held), Writes: writes}
+}
+
+// A workspace: key for a directory, "." where it names none or does not read.
+func harnessWorkspaceKey(name string, writes bool) HarnessToolKey {
+	held, err := harnessWorkspacePath(name)
+	if err != nil || name == "" {
+		held = "."
+	}
+	return HarnessToolKey{Kind: string(harnessKeyWorkspace), Name: strings.ToLower(held), Writes: writes}
+}
+
+// An evs: key for an evs tool's repo and path; every evs: key where it names no path.
+func harnessEvsKey(args []byte, writes bool) HarnessToolKey {
+	var named struct {
+		Repo string `json:"repo"`
+		Path string `json:"path"`
+	}
+	if json.Unmarshal(args, &named) != nil || named.Repo == "" {
+		return HarnessToolKey{Kind: string(harnessKeyEvs), Name: "", Writes: writes}
+	}
+	path := strings.Trim(strings.ReplaceAll(named.Path, "\\", "/"), "/")
+	return HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(named.Repo + "/" + path), Writes: writes}
+}
+
+// The commands §34.6 reads as reading only, alone or piped into one another.
+var harnessReadOnlyCommands = map[string]bool{
+	"ls": true, "cat": true, "head": true, "tail": true, "wc": true, "stat": true, "rg": true, "grep": true,
+	"find": true, "git": true,
+}
+
+// A bash command's keys (§34.6's read-only and writes rows): workspace:. read for a read-only pipeline, with the plain
+// names it redirects to or tees written as file: keys; workspace:. written for anything else.
+func harnessBashKeys(command string) []HarnessToolKey {
+	write := []HarnessToolKey{harnessWorkspaceKey(".", true)}
+	if strings.ContainsAny(command, ";&`$(){}<\n\\'\"") {
+		return write
+	}
+	keys := []HarnessToolKey{harnessWorkspaceKey(".", false)}
+	for _, stage := range strings.Split(command, "|") {
+		words := strings.Fields(stage)
+		if len(words) == 0 {
+			return write
+		}
+		// a redirect's target: "> name", ">name", ">> name"
+		kept := []string{}
+		for i := 0; i < len(words); i++ {
+			word := words[i]
+			if !strings.HasPrefix(word, ">") && strings.Contains(word, ">") {
+				// a numbered descriptor's redirect, 2>name: its target is not read here
+				return write
+			}
+			if strings.HasPrefix(word, ">") {
+				target := strings.TrimLeft(word, ">")
+				if target == "" {
+					if i+1 == len(words) {
+						return write
+					}
+					i += 1
+					target = words[i]
+				}
+				if strings.HasPrefix(target, "&") || strings.ContainsAny(target, "*?[") {
+					return write
+				}
+				keys = append(keys, harnessFileKey(target, true))
+				continue
+			}
+			kept = append(kept, word)
+		}
+		if len(kept) == 0 {
+			return write
+		}
+		name, arguments := kept[0], kept[1:]
+		switch {
+		case name == "tee":
+			for _, target := range arguments {
+				if strings.HasPrefix(target, "-") || strings.ContainsAny(target, "*?[") {
+					return write
+				}
+				keys = append(keys, harnessFileKey(target, true))
+			}
+		case !harnessReadOnlyCommands[name]:
+			return write
+		case name == "find":
+			for _, argument := range arguments {
+				if argument == "-delete" || strings.HasPrefix(argument, "-exec") || strings.HasPrefix(argument, "-ok") ||
+					strings.HasPrefix(argument, "-fprint") {
+					return write
+				}
+			}
+		case name == "git":
+			if len(arguments) == 0 {
+				return write
+			}
+			switch arguments[0] {
+			case "status", "log", "diff", "show":
+			default:
+				return write
+			}
+			for _, argument := range arguments[1:] {
+				if argument == "--output" || strings.HasPrefix(argument, "--output=") || argument == "--ext-diff" {
+					return write
+				}
+			}
+		}
+	}
+	return keys
+}
+
+// Whether one key holds the other: a workspace: or repo: key holds every file: and repo: key beneath it.
+func harnessKeyHolds(outer HarnessToolKey, inner HarnessToolKey) bool {
+	if outer.Kind != string(harnessKeyWorkspace) && outer.Kind != string(harnessKeyRepo) {
+		return false
+	}
+	if inner.Kind != string(harnessKeyFile) && inner.Kind != string(harnessKeyRepo) && inner.Kind != string(harnessKeyWorkspace) {
+		return false
+	}
+	return outer.Name == "." || inner.Name == outer.Name || strings.HasPrefix(inner.Name, outer.Name+"/")
+}
+
+// Whether two keys conflict: the same or one holding the other, and at least one writes. Every key conflicts with *,
+// and an evs: key naming no path with every evs: key.
+func harnessKeysConflict(a HarnessToolKey, b HarnessToolKey) bool {
+	if !a.Writes && !b.Writes {
+		return false
+	}
+	if a.Kind == string(harnessKeyEvery) || b.Kind == string(harnessKeyEvery) {
+		return true
+	}
+	if a.Kind == string(harnessKeyEvs) && b.Kind == string(harnessKeyEvs) {
+		left, right := strings.TrimSuffix(a.Name, "/"), strings.TrimSuffix(b.Name, "/")
+		return left == "" || right == "" || left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/")
+	}
+	if a.Kind == b.Kind && (a.Name == b.Name || a.Name == "" || b.Name == "") {
+		return true
+	}
+	return harnessKeyHolds(a, b) || harnessKeyHolds(b, a)
+}
+
+// The first key of a that conflicts with one of b's, and whether any does.
+func harnessCallsConflict(a []HarnessToolKey, b []HarnessToolKey) (HarnessToolKey, bool) {
+	for _, left := range a {
+		for _, right := range b {
+			if harnessKeysConflict(left, right) {
+				return left, true
+			}
+		}
+	}
+	return HarnessToolKey{}, false
+}
+
+// Reservations are made in call order before dispatch. A retry after approval joins the same queue anew.
+type harnessKeyQueue struct {
+	stateLock sync.Mutex
+	active    []*harnessKeyClaim
+}
+
+// One call and the completions that must precede it.
+type harnessKeyClaim struct {
+	keys    []HarnessToolKey
+	callId  string
+	done    chan struct{}
+	earlier []*harnessKeyClaim
+}
+
+// Capture the dependencies before any later call may enter.
+func (self *harnessKeyQueue) reserve(keys []HarnessToolKey, callId string) *harnessKeyClaim {
+	claim := &harnessKeyClaim{keys: keys, callId: callId, done: make(chan struct{})}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, earlier := range self.active {
+		if _, conflict := harnessCallsConflict(keys, earlier.keys); conflict {
+			claim.earlier = append(claim.earlier, earlier)
+		}
+	}
+	self.active = append(self.active, claim)
+	return claim
+}
+
+// Canceled calls cannot execute, even when the conflicting key is released simultaneously.
+func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) error {
+	for _, earlier := range self.earlier {
+		key, _ := harnessCallsConflict(self.keys, earlier.keys)
+		wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: agent.run.Id(),
+			AgentId: agent.id, CallId: self.callId, On: "call " + earlier.callId + " touching " + key.String()}
+		if err := agent.harness.Wait(ctx, wait, earlier.done, nil); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// A parked action may expire in the queue for its target or the screen.
+// Recheck the clock after acquiring the key even when the timer fired late.
+func (self *harnessKeyClaim) acquireUntil(ctx context.Context, agent *harnessAgent, expires time.Time) error {
+	if !agent.harness.clock.Now().Before(expires) {
+		return ErrHarnessWaitDeadline
+	}
+	bounded, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := ClockAfterFuncAt(agent.harness.clock, expires, cancel)
+	defer stop()
+	if err := self.acquire(bounded, agent); err != nil {
+		return err
+	}
+	if !agent.harness.clock.Now().Before(expires) {
+		return ErrHarnessWaitDeadline
+	}
+	return nil
+}
+
+// Wake all dependent calls only after the effect and its result have settled.
+func (self *harnessKeyQueue) release(claim *harnessKeyClaim) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	index := slices.Index(self.active, claim)
+	self.active = slices.Delete(self.active, index, index+1)
+	close(claim.done)
+}

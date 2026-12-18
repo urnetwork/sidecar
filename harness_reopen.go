@@ -6,7 +6,7 @@
 //
 //	registry  each open run's agent, run, name, model, profile, tools, budget, parent and depth, one record a run in the
 //	          Harness's sealed store, written when the agent starts and removed when it closes; it holds no item of
-//	          the run, which the record holds
+//	          the run. A failed first vault write can leave its redacted program definition pending here (QD-2049)
 //	reopen    Harness.Reopen reads each registered run's nodes back (CTXH's SessionReader on a Sidecar), restores its
 //	          session tree to the agent, its leaf the last node the run journaled on its path and its system node the
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
@@ -55,11 +55,31 @@ type harnessOpenRun struct {
 	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
 	// version a reopened run's next prompt writes where none stands yet (program_session.go).
-	Program       *Id  `json:"program,omitempty"`
-	PromptProgram bool `json:"prompt_program,omitempty"`
+	Program       *Id                   `json:"program,omitempty"`
+	PromptProgram bool                  `json:"prompt_program,omitempty"`
+	PendingPrompt *harnessPendingPrompt `json:"pending_prompt,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
+}
+
+// Only the original redacted definition travels through the sealed retry slot. The agent
+// fields already in the record have to match, so this never carries entry instructions.
+type harnessPendingPrompt struct {
+	Text     string `json:"text"`
+	Name     string `json:"name"`
+	Trusted  bool   `json:"trusted"`
+	MemberId Id     `json:"member_id"`
+	VaultId  Id     `json:"vault_id"`
+}
+
+// Compares a first capture with the immutable fields in the registered run.
+func (self *harnessOpenRun) canRetryPrompt(start *ProgramPromptStart) bool {
+	entry := start.Entry
+	return self.Program != nil && start.ProgramId == *self.Program && start.RunId == self.RunId &&
+		start.startingPrompt != "" && entry.Name == self.Name && entry.Instructions == "" &&
+		entry.Model == self.Model && entry.Profile == self.Profile && slices.Equal(entry.Tools, self.Tools) &&
+		(entry.Budget == nil && self.Budget == nil || entry.Budget != nil && self.Budget != nil && *entry.Budget == *self.Budget)
 }
 
 // The registry of open runs: a sealed store's files on a Sidecar, or a test's.
@@ -79,7 +99,7 @@ type harnessWorkPlanReminderStore interface {
 // writes it no more (program_session.go).
 type harnessPromptProgramStore interface {
 	// The rest of the run's record stays as it stands.
-	promptProgramRecorded(runId Id) error
+	promptProgramUpdate(runId Id, start *ProgramPromptStart) error
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -182,9 +202,9 @@ func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (in
 	return count, err
 }
 
-// Clears run's PromptProgram, read and written under the registry's lock so a reminder spent meanwhile stays spent. A
+// Saves or clears a pending program under the registry's lock so a reminder spent meanwhile stays spent. A
 // record without the mark is left unwritten; one that is gone, its run closed, is an error the caller only logs.
-func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
+func (self *harnessStoreOpenRuns) promptProgramUpdate(runId Id, start *ProgramPromptStart) error {
 	store, err := self.store()
 	if err != nil {
 		return err
@@ -201,7 +221,13 @@ func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
 	if !run.PromptProgram {
 		return nil
 	}
-	run.PromptProgram = false
+	if start != nil && run.canRetryPrompt(start) {
+		run.PendingPrompt = &harnessPendingPrompt{Text: start.startingPrompt, Name: start.Name, Trusted: start.Trusted,
+			MemberId: start.scope.memberId, VaultId: start.scope.vaultId}
+	} else {
+		run.PromptProgram = false
+		run.PendingPrompt = nil
+	}
 	_, err = self.putWithLock(store, run)
 	return err
 }
@@ -278,15 +304,14 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 }
 
-// Marks agent's run as one whose prompt program is recorded, where the registry keeps the mark; one that does not write
-// is logged, and a later reopen's next prompt finds the version standing.
-func (self *Harness) openRunPromptRecorded(agent *harnessAgent) {
+// Records the sealed retry before the first vault write. Clear the mark once the version stands.
+func (self *Harness) openRunPromptUpdate(agent *harnessAgent, start *ProgramPromptStart) {
 	store, ok := self.openRuns.(harnessPromptProgramStore)
 	if !ok {
 		return
 	}
-	if err := store.promptProgramRecorded(agent.run.Id()); err != nil {
-		self.log.Warningf("[harness]an open run's recorded program was not marked: %v", err)
+	if err := store.promptProgramUpdate(agent.run.Id(), start); err != nil {
+		self.log.Warningf("[harness]an open run's prompt program mark could not be updated")
 	}
 }
 
@@ -368,6 +393,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
+	hadUserPrompt := false
 	keyNodes := map[string]*HarnessJournalNode{}
 	order := []string{}
 	for _, node := range nodes {
@@ -376,6 +402,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		}
 		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
 			return nil, err
+		}
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser {
+			hadUserPrompt = true
 		}
 		keyNodes[node.Entry.Id()] = node
 		order = append(order, node.Entry.Id())
@@ -493,7 +522,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
-	runArgs := &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
 		runArgs.AffinityRunId = *open.AffinityRunId
@@ -521,7 +550,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened run's downtime was not counted: %v", err)
 		}
 	}
-	workspace, err := newHarnessWorkspace(self.workspaceArgs())
+	workspace, err := self.agentWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -569,8 +598,19 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	close(agent.idle)
 	if open.Program != nil && open.PromptProgram && self.programs != nil {
-		// unnamed until its next prompt, which writes the version where none stands yet
-		agent.promptProgram = &harnessPromptProgram{}
+		if pending := open.PendingPrompt; pending != nil {
+			// No model alias, system patch, mode change or later prompt can redefine this entry.
+			entry := HarnessAgentSpec{Name: open.Name, Model: open.Model, Profile: open.Profile,
+				Tools: slices.Clone(open.Tools), Budget: open.Budget}
+			start := &ProgramPromptStart{ProgramId: *open.Program, RunId: open.RunId, Entry: entry,
+				Name: pending.Name, Trusted: pending.Trusted, startingPrompt: pending.Text,
+				scope: programVaultScope{memberId: pending.MemberId, vaultId: pending.VaultId}}
+			if open.canRetryPrompt(start) {
+				agent.promptProgram = &harnessPromptProgram{start: start}
+			}
+		} else if !hadUserPrompt {
+			agent.promptProgram = &harnessPromptProgram{}
+		}
 	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
@@ -618,6 +658,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if restoredWork {
 		agent.restoreWorkProgress()
 	}
+	if len(agent.reopenedQuestions) != 0 {
+		// The caller may close the agent as soon as it becomes visible.
+		agent.parkedWorkers.Add(1)
+		defer agent.parkedWorkers.Done()
+	}
 	if err := self.publishSessionAgent(agent); err != nil {
 		workspace.Remove()
 		lifeCancel()
@@ -633,6 +678,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
 		}
 	}
+	self.questions.reopenReceipts(agent)
 	self.listenSupport()
 	return agent, nil
 }

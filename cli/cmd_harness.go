@@ -8,7 +8,7 @@
 //	    the root's harness_render_terminal.go), or with --json printed raw, one a line. --run-budget caps a new
 //	    agent's run in USD to the cent (the root's harness_run_budget.go); an open agent keeps its own
 //	ur harness --enclave=<name> [--plain | --json] [--network=<net>]
-//	    an attached remote session, which urHarnessAttachEntry runs (HARN-M14-03): refused while it is nil
+//	    an attached remote session, which runUrHarnessAttach runs (HARN-M14-03)
 //	ur harness <subcommand> ...
 //	    each subcommand (rpc, ls, serve, show, runs, continue, export) from its own cmd_harness_<name>.go, which
 //	    registers it with registerUrHarnessSubcommand at init, as registerUrCommand does for commands
@@ -51,8 +51,6 @@ const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--run-bu
 	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
-	// --enclave until HARN-M14-03's attach lands.
-	errUrHarnessAttachNotBuilt = errors.New("attaching to an enclave's Harness is not built yet")
 	// The run the view watched closed: the view ends without an error.
 	errUrHarnessRunClosed = errors.New("the run is closed")
 )
@@ -101,9 +99,6 @@ func urHarnessUsageLines() string {
 	return strings.Join(lines, "\n")
 }
 
-// What `ur harness --enclave <name>` runs, an attached remote session: HARN-M14-03 sets it. Nil, --enclave refuses.
-var urHarnessAttachEntry func(ctx context.Context, cli *urCli, options docopt.Opts) error
-
 // The signed policy's disclosure texts and the person's acknowledgment that ur harness's disclosure prompts use, for
 // network: CTRUST's registry and its /dev/tty acknowledgment (§2.8), which its own cli file sets. Nil, a disclosure
 // prompt says its text is not available here, and a line can only decline it.
@@ -138,10 +133,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	if enclave, _ := options.String("--enclave"); enclave != "" {
-		if urHarnessAttachEntry == nil {
-			return errUrHarnessAttachNotBuilt
-		}
-		return urHarnessAttachEntry(ctx, cli, options)
+		return runUrHarnessAttach(ctx, cli, options)
 	}
 	network, _ := options.String("--network")
 	name, _ := options.String("--agent")

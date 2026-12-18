@@ -636,6 +636,8 @@ type sidecarModels struct {
 	infer    *InferSettings
 	// the store, which keeps only which versions it alarmed on across calls
 	store *MemberHarnessConfig
+	// The same member's enclave settings, with a separate alarm record.
+	enclaves *EnclaveSettingsStore
 }
 
 // Registers the component, from this file (compute_sidecar.go).
@@ -680,6 +682,13 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 		return nil, err
 	}
 	self.store = store
+	self.enclaves, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self: store.args.Self, Authority: store.args.Authority, Vault: store.args.Vault, Alarm: store.args.Alarm,
+		Settings: sidecar.settings.Enclave,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return self, nil
 }
 
@@ -712,6 +721,13 @@ func (self *Sidecar) MemberHarnessConfig() (*MemberHarnessConfig, error) {
 // no file or key stands, an unreadable key where the file or the key does not read. An error reads nothing: no
 // verified state or evs client, or a read of the vault that failed.
 func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if source := self.enclaveInferenceSponsor(); source != nil {
+		config, err := source.sponsorConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return readHarnessModelsKey(config, self.settings.ModelsKey, self.settings.Infer), nil
+	}
 	models, err := self.models()
 	if err != nil {
 		return nil, err
@@ -799,4 +815,19 @@ func harnessModelsGlobMatch(glob string, name string) bool {
 		rest = rest[index+len(part):]
 	}
 	return len(last) <= len(rest) && strings.HasSuffix(rest, last)
+}
+
+// Only the measured daemon reserves this role. An unavailable sponsor
+// reading is a refusal, never a fallback to another member's settings.
+type enclaveInferenceSettings interface {
+	sponsorConfig(context.Context) (*MemberHarnessConfigRead, error)
+}
+
+// Scope the read to inference. Tagged devices gain no member store.
+func (self *Sidecar) enclaveInferenceSponsor() enclaveInferenceSettings {
+	if self == nil || self.settings == nil || self.settings.Harness == nil {
+		return nil
+	}
+	source, _ := self.settings.Harness.container.(enclaveInferenceSettings)
+	return source
 }

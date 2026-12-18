@@ -14,20 +14,19 @@
 //	          exists); its tools within that profile and its model's tool budget (tool_refused); and its budget within
 //	          the person's ceilings, the tightest day and month caps an agent of this device spends under (§16.4's device
 //	          check, CACL-M12-05; budget_limit). One refusal fails the run, naming the agent and why
-//	          (ProgramRunRefusedError); a check its own calls meet again (a balance, a budget's room now) does not
+//	          (ProgramRunRefusedError). An attended run can meet a transient check such as a balance at the next call.
+//	          A scheduled run stops on any model eligibility error before starting an agent.
 //	start     the entry agent starts on its spec with the program's id, so its run's root and its card name the program
 //	          (§29.5) and every agent it launches takes it; its instructions open its context after the sidecar skill,
-//	          and its first prompt, the person's, carries the run's inputs, or a start line where the program asks for
+//	          and its first prompt carries the verified redacted task, the person's inputs or a start line where it asks for
 //	          none. The entry launches the others as its instructions direct (§7.9)
 //	trust     an untrusted program's run starts tainted: untrusted_program is written ahead through RunStore.Taint when
 //	          the run opens, before its first node is journaled or a prompt reaches the model, so every outward action
 //	          asks as a tainted run's does (§7.8, I-9) and every child it launches starts tainted. Trusting the program
 //	          changes later runs only
 //	run       a run is its entry agent's: the list's runs and spend come from it and its children (program_list.go)
-//	refused   a run in an enclave answers not_built until PROG-M14-01; a manifest that fails Validate never starts; and
-//	          a program whose entry agent has no instructions and that asks for no input has nothing to start on
-//	          (nothing_to_run), which is a prompt program's Run again until its first prompt has a place in the
-//	          manifest (.stack/questions/prog-m13-05-run-again-prompt-program.md)
+//	refused   a remote run needs a verified agents host, a manifest that fails Validate never starts, and
+//	          a legacy program with no starting prompt, entry instructions or inputs still has nothing to run
 //	support   the programs component's codes: run_started naming the entry agent's run, and run_refused with no field
 //
 // The person's act: the daemon's program.run under PROG-M13-04's rule, ur program run and the sdk's Run; no Harness or
@@ -110,13 +109,15 @@ type ProgramRunArgs struct {
 	// Each of the manifest's inputs by name, the person's own: a file input's text as its caller read it, a date as
 	// YYYY-MM-DD.
 	Inputs map[string]string
-	// An enclave to run in, by name; "" runs here. Refused not_built until PROG-M14-01.
+	// An enclave to run in, by name. An empty name selects this host.
 	Enclave string
 	// The caller's word that the person acts: the daemon's rule, or an app's UI.
 	Confirmed bool
 	// The daemon's: called with the entry agent once it has started, before its first prompt, to open its view so ur
 	// harness follows the run from its start (Harness.OpenView, which only the daemon's leg builds). Nil opens nothing.
 	started func(harness *Harness, agent Id)
+	// The admitted receiving host checks the exact binding again before opening and prompting the entry.
+	recheck func(context.Context) error
 }
 
 // A run as it started.
@@ -138,8 +139,14 @@ type ProgramRunCeilings struct {
 	MonthNanoUsd uint64
 }
 
+// Only the verified native transport can open a named remote entry.
+type programEnclaveLauncher interface {
+	runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error)
+}
+
 // What a ProgramRun reads and starts on.
 type ProgramRunSources struct {
+	enclave programEnclaveLauncher
 	// Required: the member's newest definition of a program, ErrProgramNotFound where they have none.
 	Program func(ctx context.Context, id Id) (*ProgramVersion, error)
 	// Required: this device's Harness, which runs the entry agent and the checks.
@@ -193,7 +200,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if !args.Confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
-	if args.Enclave != "" {
+	if args.Enclave != "" && self.sources.enclave == nil {
 		return nil, ErrProgramRunNotBuilt
 	}
 	version, err := self.sources.Program(ctx, args.Program)
@@ -204,6 +211,14 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
+	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if scheduled != nil {
+		digest, err := ProgramManifestSha256(program)
+		if err != nil || !program.Trusted || program.Id != scheduled.program || version.EntryId != scheduled.version ||
+			ProgramSha256(digest) != scheduled.manifest || len(args.Inputs) != 0 {
+			return nil, ErrProgramScheduleRefused
+		}
+	}
 	// a manifest that fails Validate never starts
 	if err := program.Validate(&self.settings); err != nil {
 		return nil, err
@@ -221,9 +236,21 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if entry == nil {
 		return nil, fmt.Errorf("%w: entry names no agent", ErrProgramInvalid)
 	}
-	if strings.TrimSpace(entry.Spec.Instructions) == "" && len(program.Inputs) == 0 {
+	if strings.TrimSpace(entry.Spec.Instructions) == "" && len(program.Inputs) == 0 && program.startingPrompt == "" {
 		return nil, &ProgramRunRefusedError{Agent: entry.Spec.Name, Code: ProgramRunRefusedNothing,
 			Message: "the entry agent has no instructions and the program asks for no input, so a run has nothing to start on"}
+	}
+	if args.Enclave != "" {
+		if scheduled != nil || args.recheck != nil || version.EntryId == (Id{}) {
+			return nil, ErrProgramConfirmationRequired
+		}
+		for _, agent := range program.Agents {
+			if agent.Spec.Profile != "" && agent.Spec.Profile != HarnessProfileEnclave {
+				return nil, &ProgramRunRefusedError{Agent: agent.Spec.Name, Code: ProgramRunRefusedProfile,
+					Message: "a local profile cannot run on the selected enclave"}
+			}
+		}
+		return self.sources.enclave.runProgramInEnclave(ctx, version, args)
 	}
 	harness, err := self.sources.Harness()
 	if err != nil {
@@ -245,6 +272,16 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}
 	}
+	if scheduled != nil {
+		if err := scheduled.checkWindow(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if args.recheck != nil {
+		if err := args.recheck(ctx); err != nil {
+			return nil, err
+		}
+	}
 	agent, err := harness.startAgent(ctx, &spec, start)
 	if err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
@@ -255,8 +292,21 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if args.started != nil {
 		args.started(harness, agent.Id())
 	}
-	// the inputs are the person's own
-	if err := agent.Prompt(ctx, prompt, nil); err != nil {
+	if args.recheck != nil {
+		if err := args.recheck(ctx); err != nil {
+			agent.Close()
+			return nil, err
+		}
+	}
+	origin := HarnessPersonOrigin()
+	if scheduled != nil {
+		if err := scheduled.checkWindow(ctx); err != nil {
+			agent.Close()
+			return nil, err
+		}
+		origin = &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: scheduled}
+	}
+	if err := agent.PromptAs(ctx, origin, prompt, nil); err != nil {
 		agent.Close()
 		return nil, err
 	}
@@ -285,6 +335,9 @@ func (self *ProgramRun) firstPrompt(program *Program, inputs map[string]string) 
 		}
 	}
 	if len(program.Inputs) == 0 {
+		if program.startingPrompt != "" {
+			return program.startingPrompt, nil
+		}
 		return programRunStartText, nil
 	}
 	lines := []string{"The run's inputs, as the person gave them:", ""}
@@ -366,18 +419,21 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	refuse := func(code string, message string, err error) *ProgramRunRefusedError {
 		return &ProgramRunRefusedError{Agent: spec.Name, Code: code, Message: message, Err: err}
 	}
-	profile := spec.Profile
-	if profile == "" {
-		profile = HarnessProfileLocal
-	}
-	if profile != HarnessProfileLocal {
-		// the enclave profile runs only in an enclave's Harness (HARN-M14-05), which runs no program yet (PROG-M14-01)
-		return refuse(ProgramRunRefusedProfile, fmt.Sprintf("profile %s runs only in an enclave's Harness", profile), nil)
+	// The same profile check governs the entry and each prospective child.
+	// An empty profile takes the receiving Harness's own environment.
+	profile, err := self.agentProfile(spec.Profile)
+	if err != nil {
+		return refuse(ProgramRunRefusedProfile, fmt.Sprintf("profile %s is unavailable in this Harness", spec.Profile), err)
 	}
 	if self.skill == nil {
 		return ErrHarnessSkillUnavailable
 	}
-	err := self.router.Check(ctx, &InferRequest{Model: spec.Model})
+	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if scheduled != nil && scheduled.models[spec.Name] != spec.Model {
+		return ErrProgramScheduleRefused
+	}
+	ctx = scheduled.modelContext(ctx, spec.Model)
+	err = self.router.Check(ctx, &InferRequest{Model: spec.Model})
 	inferError := &InferError{}
 	if err != nil && errors.As(err, &inferError) {
 		switch inferError.Code {
@@ -394,6 +450,14 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 			}
 		}
 	}
+	// Only an attended run can recover from an inconclusive model
+	// check at the next prompt. An unattended one must stop here.
+	if scheduled != nil && err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return refuse(ProgramRunRefusedModel, "The selected model is unavailable for this scheduled run. Check its access and limits.", err)
+	}
 	resolution, err := self.modelEntry(ctx, spec.Model)
 	if err != nil {
 		return refuse(ProgramRunRefusedModel, fmt.Sprintf("%s: the catalog does not name the model", spec.Model), err)
@@ -402,8 +466,8 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	if _, err := newHarnessModeToolSet(self.settings, self.tools, self.selectionMode(resolution), profile,
-		slices.Clone(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
+	if _, err := scheduled.toolSet(self.settings, self.tools, self.selectionMode(resolution), profile,
+		scheduled.ceiling(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)
 		}
@@ -418,8 +482,22 @@ func (self *Sidecar) ProgramRun() (*ProgramRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	launcher, _ := any(self).(programEnclaveLauncher)
 	return NewProgramRun(&ProgramRunSources{
-		Program:    store.Get,
+		enclave: launcher,
+		Program: func(ctx context.Context, id Id) (*ProgramVersion, error) {
+			origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+			if origin == nil {
+				return store.Get(ctx, id)
+			}
+			if origin.runner != self || origin.program != id {
+				return nil, ErrProgramScheduleRefused
+			}
+			// Only this invocation reads the verified runner's program.
+			view := *store
+			view.scheduleReader = store.record.writer.sidecarId
+			return view.Get(ctx, id)
+		},
 		Harness:    self.Harness,
 		Ceilings:   self.programCeilingsSource(),
 		SupportLog: self.settings.SupportLog,

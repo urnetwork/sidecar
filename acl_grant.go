@@ -202,6 +202,13 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	if err != nil {
 		return nil, err
 	}
+	if body.ask.harnessRequest() {
+		for _, decision := range body.decisions {
+			if !harnessGrantDecision(decision.Decision) {
+				return nil, fmt.Errorf("%w: a Harness grant needs single-use human decisions", ErrConfigAuthority)
+			}
+		}
+	}
 	// no grant ever takes a channel-4 decision (DESIGN-COMPUTE §27.9, IC-22): refused whole, as a reader built before
 	// decision version 3 refuses it whole at its parse, so the two agree on the entry
 	for _, decision := range body.decisions {
@@ -213,6 +220,9 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	// grant_id, then refuse
 	if !bytes.Equal(activate.GetGrantId(), body.grantId[:]) {
 		return nil, fmt.Errorf("%w: a grant_id the approval does not fix", ErrConfigRule)
+	}
+	if body.ask.harnessRequest() && signer.id != body.ask.Subject {
+		return nil, fmt.Errorf("%w: a different Harness grant requester", ErrConfigAuthority)
 	}
 	if self.spentGrant(body.grantId[:]) != nil || self.grantRule(body.grantId[:]) != nil {
 		return nil, fmt.Errorf("%w: a grant_id already in the log", ErrConfigReplay)
@@ -475,8 +485,8 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclRequestRule, ask *AclGrantAsk, action *StoredCanonicalAction,
 	decisions []*StoredApprovalDecision, spendCheck AclSpendCheck) error {
 	now := aclTime(statement.TimeMs)
-	subject := AclSidecarSubject(ask.Subject)
-	approvers := self.ResolveApprovers(rule.GetApproverAtoms(), subject, ask.Dst, now)
+	approvers := self.grantApprovers(rule, ask, now)
+	owner := self.harnessRequestOwner(rule, ask, now)
 	required := max(1, int(rule.GetApprovers()))
 	evidence := rule.GetEvidence()
 	if len(evidence) == 0 {
@@ -519,6 +529,12 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 			return fmt.Errorf("%w: %d of %d approvers spend: %w", ErrConfigAuthority, len(counted), required, spendError)
 		}
 		return fmt.Errorf("%w: %d of %d approvers", ErrConfigAuthority, len(counted), required)
+	}
+	if ask.harnessRequest() {
+		if owner == (Id{}) || !slices.Contains(counted, owner) {
+			return fmt.Errorf("%w: a Harness grant needs the destination owner's decision", ErrConfigAuthority)
+		}
+		// SSH also retains the independent admin clause below (§8.6).
 	}
 	if !adminNeeded || adminApproved {
 		return nil

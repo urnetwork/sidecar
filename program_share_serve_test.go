@@ -716,7 +716,7 @@ func TestSystemPublishTargetTakesShareHostAndMtaSts(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, name := range []string{"tls/8443/programs-abcdefgh", "tls/443/programs-abcdefg1", "tls/443/programs-", "tls/443/programs-abc.a.b",
+	for _, name := range []string{"tls/8443/programs-abcdefgh", "tls/443/programs-abcdefg1", "tls/443/programs-short", "tls/443/programs-abcdefghi", "tls/443/programs-", "tls/443/programs-abc.a.b",
 		"tls/443/programsabcdefgh", "tls/443/app"} {
 		if _, err := newTlsFrontTarget(target(name, "x.example-label.sidecar.example", true)); !errors.Is(err, errInvalidSettings) {
 			t.Errorf("%s as the system publish: %v", name, err)
