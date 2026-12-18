@@ -74,5 +74,12 @@ func (self *ComputeEngine) syncSignerStop(ctx context.Context, client SearchSign
 	if err != nil {
 		return err
 	}
-	return computeSyncSignerStop(ctx, NewComputeChainStop(db), client)
+	stop := NewComputeChainStop(db)
+	err = computeSyncSignerStop(ctx, stop, client)
+	if paused, readErr := stop.Standing(ctx); readErr == nil && paused {
+		self.alarm(ComputeAlarmChainStopped, "operator or watcher has stopped new chain signatures")
+	} else if err == nil {
+		err = readErr
+	}
+	return err
 }
