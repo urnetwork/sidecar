@@ -20,6 +20,10 @@ func harnessAmplifierPrompt(t *testing.T, agent HarnessAgent) []*HarnessEvent {
 		t.Fatal(err)
 	}
 	events := log.until(t, HarnessEventAgentSettled)
+	// A child settles on the same subscription before its parent's receipts.
+	for events[len(events)-1].Agent != agent.Id().String() {
+		events = append(events, log.until(t, HarnessEventAgentSettled)...)
+	}
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}

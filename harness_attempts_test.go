@@ -69,18 +69,22 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 		router.script(harnessTextCall("Tests passed."))
 		events := harnessAmplifierPrompt(t, agent)
 		var attempts []HarnessAttempt
+		children := map[string]bool{}
 		for _, e := range events {
-			if e.Type == HarnessEventAgentEnd {
+			if e.Type == HarnessEventAgentSettled && e.Agent != agent.Id().String() {
+				children[e.Agent] = true
+			}
+			if e.Type == HarnessEventAgentEnd && e.Agent == agent.Id().String() {
 				e.Decode("attempts", &attempts)
 			}
 		}
 		if variant != "eligible" {
-			if len(attempts) != 0 || len(container.clones) != 0 || len(router.made()) != 1 {
+			if len(children) != 0 || len(attempts) != 0 || len(container.clones) != 0 || len(router.made()) != 1 {
 				t.Fatalf("%s launched attempts %+v", variant, attempts)
 			}
 			continue
 		}
-		if len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" || attempts[0].Run == attempts[1].Run || attempts[0].NanoUsd != 1000 || attempts[1].NanoUsd != 1000 {
+		if len(children) != 2 || len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" || attempts[0].Run == attempts[1].Run || attempts[0].NanoUsd != 1000 || attempts[1].NanoUsd != 1000 {
 			worker := agent.(*harnessAgent)
 			count, _ := worker.attemptBudget(t.Context())
 			t.Fatalf("attempt receipts %+v, eligible %d, profile %s, test %q, directory %q, copies %v, calls %d, stop %s", attempts,
