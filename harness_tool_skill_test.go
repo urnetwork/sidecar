@@ -4,7 +4,10 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // testSkillReadHarnessTools selects the production skill_read spec through HarnessArgs.
@@ -12,15 +15,20 @@ func testSkillReadHarnessTools() map[string]*HarnessToolSpec {
 	return map[string]*HarnessToolSpec{HarnessToolSkillRead: HarnessSkillReadSpec()}
 }
 
+// The names of the default set with the support switch off, as an unknown name's refusal lists them.
+const testSkillReadDefaultNames = "sidecar, sidecar-git, sidecar-approvals, sidecar-network, sidecar-sharing, " +
+	"sidecar-publish, sidecar-mail, sidecar-search, sidecar-calendar, sidecar-programs, sidecar-connections, " +
+	"sidecar-enclaves"
+
 func TestSkillReadHarness(t *testing.T) {
-	if HarnessToolRegistered(HarnessToolSkillRead) {
-		t.Fatal("skill_read appeared in the default registry")
+	if !HarnessToolRegistered(HarnessToolSkillRead) || !slices.Contains(DefaultHarnessSettings().SmallToolNames, HarnessToolSkillRead) {
+		t.Fatal("skill_read is not in the default registry and the small set (QD-1869)")
 	}
 	world := newHarnessTestWorld(t, nil, testSkillReadHarnessTools(), nil)
 	world.router.script(harnessToolsCall(
 		[3]string{"call_core", HarnessToolSkillRead, `{"name":"sidecar"}`},
 		[3]string{"call_git", HarnessToolSkillRead, `{"name":"sidecar-git"}`},
-		[3]string{"call_unknown", HarnessToolSkillRead, `{"name":"sidecar-network"}`},
+		[3]string{"call_unknown", HarnessToolSkillRead, `{"name":"sidecar-models"}`},
 	), harnessTextCall("Read the release instructions."))
 	agent := world.agent(t, &HarnessAgentSpec{Tools: []string{HarnessToolSkillRead}})
 	log := harnessCollect(t, agent)
@@ -37,7 +45,7 @@ func TestSkillReadHarness(t *testing.T) {
 	want := map[string]string{
 		"call_core":    testSkillReadFixture(t, "testdata/skill/sidecar.local.md"),
 		"call_git":     testSkillReadFixture(t, "testdata/skill/sidecar-git.md"),
-		"call_unknown": "unknown skill (available skills: sidecar, sidecar-git)",
+		"call_unknown": "unknown skill (available skills: " + testSkillReadDefaultNames + ")",
 	}
 	for id, text := range want {
 		result := harnessToolResultOf(t, events, id)
@@ -153,6 +161,125 @@ func TestSkillReadTakesOnlyAName(t *testing.T) {
 	} {
 		if got, err := read(args); got != nil || !errors.Is(err, errHarnessSkillReadArguments) {
 			t.Errorf("arguments %q returned a result or the wrong error: %v", args, err)
+		}
+	}
+}
+
+// An agent whose tools hold skill_read gets the core first, then one section listing the set's other skills by name and
+// description, support's included with the switch on and its body only through skill_read; the list is the same on the
+// small set, names no switched-off skill, and is absent for an agent whose named tools leave skill_read out.
+func TestHarnessSystemMessageListsSkills(t *testing.T) {
+	specs := func() map[string]*HarnessToolSpec {
+		tools := harnessSupportTestSpecs()
+		tools[HarnessToolSkillRead] = HarnessSkillReadSpec()
+		return tools
+	}
+	systemOf := func(t *testing.T, world *harnessTestWorld, spec *HarnessAgentSpec) string {
+		t.Helper()
+		world.router.script(harnessTextCall("hello"))
+		agent := world.agent(t, spec)
+		log := harnessCollect(t, agent)
+		harnessPromptIdle(t, agent, "hi")
+		log.until(t, HarnessEventAgentSettled)
+		requests := world.router.made()
+		_, system := InferCacheSaltCut(requests[len(requests)-1].Messages[0].Text())
+		return system
+	}
+	support := newTestSupportWorld(t)
+	supportOn := func() (*SupportClient, error) { return support.client, nil }
+	on := SkillSet(&SidecarSettings{Skill: DefaultSkillSettings(), Support: &SupportSettings{ServiceEnabled: true}})
+	list, err := harnessSkillReadSkill(on)
+	if err != nil || list == nil || list.Name != harnessSkillReadSection {
+		t.Fatalf("no list section for the default set: %v", err)
+	}
+	for _, skill := range on {
+		description, err := skill.Description()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line := "\n- " + skill.Name + ": " + description; strings.Contains(list.Text, line) != (skill.Name != SkillName) {
+			t.Errorf("the list holds %s: %t", skill.Name, !strings.Contains(list.Text, line))
+		}
+	}
+
+	world := newHarnessTestWorld(t, nil, specs(), &HarnessArgs{Support: supportOn})
+	system := systemOf(t, world, &HarnessAgentSpec{Name: "lister"})
+	if !strings.HasPrefix(system, world.skill.text+"\n\n"+harnessStrongLimits+"\n\n"+list.Text) || strings.Count(system, list.Text) != 1 {
+		t.Fatalf("the system message does not hold the core and then the list once: %q", system)
+	}
+	if strings.Contains(system, SupportSkillText()) {
+		t.Fatal("support's body is in the system message")
+	}
+	read := testDispatchSkillRead(t, &HarnessArgs{Support: supportOn}, HarnessProfileLocal)
+	if body, err := read(`{"name":"sidecar-support"}`); err != nil || body.result.Text != testSkillReadFixture(t, "skill/sidecar-support/SKILL.md") {
+		t.Fatalf("skill_read does not answer support's body: %v", err)
+	}
+
+	// a quarter of a 2,048-token window cannot hold the whole set, so the agent takes the small set, skill_read in it
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	entry.ContextWindow = 2048
+	entry.MaxOutput = 1024
+	small := newHarnessTestWorld(t, newHarnessScriptedRouter(t, entry), specs(), &HarnessArgs{Support: supportOn})
+	smallSystem := systemOf(t, small, &HarnessAgentSpec{Name: "small"})
+	if smallSystem != system {
+		t.Fatalf("the small set's system message differs: %q", smallSystem)
+	}
+	requests := small.router.made()
+	if tools := requests[len(requests)-1].Tools; len(tools) != 1 || tools[0].Name != HarnessToolSkillRead {
+		t.Fatalf("the small set declares %d tools", len(tools))
+	}
+
+	off := newHarnessTestWorld(t, nil, specs(), nil)
+	offSystem := systemOf(t, off, &HarnessAgentSpec{Name: "switched-off"})
+	if strings.Contains(offSystem, SupportSkillName) || !strings.Contains(offSystem, "\n- "+SkillMailName+": ") {
+		t.Fatalf("with the switch off the list names support or misses mail: %q", offSystem)
+	}
+
+	named := newHarnessTestWorld(t, nil, specs(), &HarnessArgs{Support: supportOn})
+	namedSystem := systemOf(t, named, &HarnessAgentSpec{Name: "named", Tools: []string{HarnessToolSupportList}})
+	if namedSystem != named.skill.text+"\n\n"+harnessStrongLimits {
+		t.Fatalf("an agent without skill_read got more than the core: %q", namedSystem)
+	}
+}
+
+// A continuation can narrow the tool list or move to a release with a different set. Only the new list belongs
+// in its prompt, even if a previous release carried the support body in a separate section.
+func TestHarnessContinuationReplacesTheSkillList(t *testing.T) {
+	now := time.UnixMilli(1_765_000_000_000)
+	item := func(sections []*HarnessPiSection) *SessionRenderItem {
+		t.Helper()
+		message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, message)
+		data, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &SessionRenderItem{Item: data}
+	}
+	parent := item([]*HarnessPiSection{
+		{Name: sessionHarnessSectionFirst, Text: "old core"},
+		{Name: SupportSkillName, Text: SupportSkillText()},
+		{Name: harnessSkillReadSection, Text: "old list"},
+	})
+	list, err := harnessSkillReadSkill(SkillSet(nil))
+	if err != nil || list == nil {
+		t.Fatalf("no default list: %v", err)
+	}
+	saltLine, err := NewInferCacheSalt(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, withReader := range []bool{false, true} {
+		set := &harnessToolSet{}
+		want := inferCacheSaltText(saltLine, "current core"+"\n\n"+harnessStrongLimits)
+		if withReader {
+			set.skills = []*HarnessToolSkill{list}
+			want += "\n\n" + list.Text
+		}
+		sections := harnessStrengthSections(HarnessStrengthStrong, saltLine, "current core", set, "", true)
+		system, _, _, err := sessionHarnessSystem([]*SessionRenderItem{parent, item(sections)})
+		if err != nil || system != want {
+			t.Errorf("continued prompt with reader %t: %q (%v), want %q", withReader, system, err, want)
 		}
 	}
 }

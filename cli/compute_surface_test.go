@@ -34,7 +34,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	// the Harness in the terminal (§7.11), its RPC and management (§7.10), and its history (§24.6, §24.7, §24.10)
 	{form: "harness --agent --model --json", owner: "HARN-M11-09"},
 	{form: "harness --enclave", owner: "HARN-M14-03"},
-	{form: "harness rpc --session --new --harness", owner: "HARN-M14-02"},
+	{form: "harness rpc --session --new", owner: "HARN-M14-02"},
 	{form: "harness rpc --manage", owner: "HARN-M14-02"},
 	{form: "harness ls --enclave --live --json", owner: "HARN-M14-04"},
 	{form: "harness export", owner: "CTXH-M11-05"},
@@ -172,7 +172,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 var urComputeCommandUnbuilt = []string{
 	// registered, and refused until HARN-M14-03's attach lands (cmd_harness.go's urHarnessAttachEntry)
 	"harness --enclave",
-	"harness rpc --session --new --harness",
+	"harness rpc --session --new",
 	"harness rpc --manage",
 	"harness ls --enclave --live --json",
 	"harness continue --enclave",

@@ -256,11 +256,13 @@ func TestHarnessManageRefusesOtherOperationsAndForgedOrigin(t *testing.T) {
 	}
 }
 
-func TestHarnessManageRefusesPigAndSessionMode(t *testing.T) {
+// The management receiver answers the ur Harness's manage hello alone: a hello naming pig, which no receiver answers
+// (HIMP-12), or the session mode is refused as a mismatch.
+func TestHarnessManageRefusesOtherHarnessAndSessionMode(t *testing.T) {
 	h := &Harness{settings: DefaultHarnessSettings()}
 	header := testHarnessManageVerifiedHeader(t, HarnessAttachModeCarried, HarnessPersonOrigin())
 	for _, hello := range []*HarnessRpcHelloArgs{
-		NewHarnessRpcHelloArgs(HarnessRpcModeManage, HarnessRpcHarnessPig),
+		NewHarnessRpcHelloArgs(HarnessRpcModeManage, "pig"),
 		NewHarnessRpcHelloArgs(HarnessRpcModeSession, HarnessRpcHarnessUr),
 	} {
 		caller, _, done := testHarnessManageLink(t, t.Context(), h, header, func() error { return nil })

@@ -2,12 +2,16 @@
 // Pi's RPC on stdio, relayed to the daemon's Harness through its harness-rpc hello mode (the root's
 // harness_rpc_daemon.go):
 //
-//	ur harness rpc --manage [--harness=<name>] [--network=<net>]
+//	ur harness rpc --manage [--network=<net>]
 //	    the management mode: JSON lines, the first ur_hello {version, pi, mode: "manage", harness: "ur"}, then
 //	    ur_list_agents {} for each open agent's name, id, model, run, parent and status; the other management commands
-//	    answer that they are not available yet. --harness pig refuses it, since PiG runs one session
-//	ur harness rpc [--session=<id> | --new] [--harness=<name>] [--network=<net>]
+//	    answer that they are not available yet
+//	ur harness rpc [--session=<id> | --new] [--network=<net>]
 //	    one session's mode: not built yet, refused before any daemon is reached
+//
+// The link reaches the ur Harness alone, so neither form takes a harness (§15.1's `harness rpc --session --new`;
+// DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20: no enclave runs PiG): `--harness` is an unknown option, refused as
+// docopt refuses any, and the hello always names ur.
 //
 // Each answer comes back on stdout one a line, made terminal-safe (sidecar.HarnessJsonTerminalSafe), the same JSON
 // value. Lines the person types at the terminal are read from /dev/tty and the session is opened confirmed, so the
@@ -32,17 +36,11 @@ import (
 
 // ur harness rpc's forms. The session form comes first: docopt-go's match of `ur harness rpc --manage` fails when the
 // form that takes no --manage follows it.
-const urHarnessRpcUsage = "  ur harness rpc [--session=<id> | --new] [--harness=<name>] [--network=<net>]\n" +
-	"  ur harness rpc --manage [--harness=<name>] [--network=<net>]"
+const urHarnessRpcUsage = "  ur harness rpc [--session=<id> | --new] [--network=<net>]\n" +
+	"  ur harness rpc --manage [--network=<net>]"
 
-var (
-	// Until the session mode lands.
-	errUrHarnessRpcSessionNotBuilt = errors.New("the session mode of ur harness rpc is not built yet: only --manage is served")
-	// §7.10: PiG runs one session.
-	errUrHarnessRpcManagePig = errors.New("--manage serves the ur Harness alone: pig runs one session")
-	// --harness names neither.
-	errUrHarnessRpcHarness = errors.New("--harness is ur or pig")
-)
+// Until the session mode lands.
+var errUrHarnessRpcSessionNotBuilt = errors.New("the session mode of ur harness rpc is not built yet: only --manage is served")
 
 // Registers ur harness rpc.
 func init() {
@@ -52,24 +50,14 @@ func init() {
 // ur harness rpc: the management mode relayed to the daemon, the session mode refused.
 func runUrHarnessRpc(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	manage, _ := options.Bool("--manage")
-	harness, _ := options.String("--harness")
-	if harness == "" {
-		harness = sidecar.HarnessRpcHarnessUr
-	}
-	if harness != sidecar.HarnessRpcHarnessUr && harness != sidecar.HarnessRpcHarnessPig {
-		return errUrHarnessRpcHarness
-	}
 	if !manage {
 		return errUrHarnessRpcSessionNotBuilt
-	}
-	if harness == sidecar.HarnessRpcHarnessPig {
-		return errUrHarnessRpcManagePig
 	}
 	network, _ := options.String("--network")
 	hello := cli.hello(sidecar.DaemonModeHarnessRpc)
 	hello.Network = network
 	hello.RpcMode = string(sidecar.HarnessRpcModeManage)
-	hello.RpcHarness = harness
+	hello.RpcHarness = sidecar.HarnessRpcHarnessUr
 	// what the person types is read from /dev/tty; anything else on stdin is relayed as it comes, unconfirmed
 	var tty urTty
 	if cli.stdinIsTerminal() {
