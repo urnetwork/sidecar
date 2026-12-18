@@ -17,6 +17,7 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
 "$F/board-progress" --verify plan-m12-03
+"$F/board-progress" --bar --implementation
 "$F/board-progress" --bar --pipeline
 "$F/board-progress" --json --pipeline
 ```
@@ -36,9 +37,19 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check current evidence and skip delivered work.
 4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
 
+### Implementation before delivery
+
+QD-2121 keeps the two decisions separate. Each lane item retains all delivery dependencies in `waitFor`. The board reports inputs still needed for implementation in `implementationWaitFor`. By default, a pending predecessor with its own substantive branch changes can supply an isolated projection. Check the interface, exact source and ownership before using it. Unknown prerequisites, missing commit ancestry and holds stay blocked. An owner can specify an explicit subset of the delivery dependencies in the lane item when an interface is already available or an input must land first. Keep all original checks and refresh the board before delivery.
+
+Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Wait to enqueue until the delivery conditions and the [lane checks](LANES.md#acceptance-checks) are met.
+
 ### Progress reports
 
 Under QD-2068, read `"$F/board-progress" --bar` when counts change, a meaningful result arrives or a blocker changes. Share a concise bar with completed and remaining counts and the material change. Only landed and verified tracks count as complete. Label provisional work separately. A failed check or a lifted hold can warrant an update even when the count stays the same.
+
+Use `--bar --implementation` for a one-time inventory of open tracks, including those without attributable source evidence. `--json --implementation` gives each track's source and path. This read-only scan checks first-parent changes written on that member’s branch, surviving differences and active edits in its own worktrees. It recognizes source, tests, product assets and actual design deliverables. Receipts alone, preparation notes, merged prerequisites and unreviewed scratch material do not count. Inspection errors remain separate. Missing evidence calls for review, particularly with renamed branches or expired reflogs. No provisional work advances the completion bar.
+
+For an independently reviewed companion or private artifact, pass an optional JSON file after `--implementation`. Map each track name to either `{"repo":"sidecar","commit":"<full revision>"}` or `{"path":"<relative path inside this track’s scratch directory>","sha256":"<digest>"}`. Attribute only work that belongs to that track. The report checks the commit or private content, counts each open member once and never uses this supplement to grant delivery or change dispatch.
 
 Keep full logs and exact results on disk. Workers send short summaries and evidence paths to the coordinator. Use long interruptible waits when no independent work is ready. Resume on completion, new work or an incoming message. The optional `--watch SECONDS` is for local inspection. An unchanged observation needs no message. Continuous execution, autonomous repairs, internal reviews and acceptance checks continue throughout.
 

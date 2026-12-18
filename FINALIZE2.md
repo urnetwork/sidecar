@@ -467,7 +467,9 @@ A lane file is `ROOT/.stack/scratch/lanes/fm1/lanes/<id>.json`:
 `{"id", "name", "scope", "items": [{"track", "kind", "note", "waitFor", "tracks"?, "brief"?}]}`.
 
 - `note` is the orchestrator's instruction to the agent. You may edit notes at any time: the agent reads them live.
-- `waitFor` names tracks that must land first.
+- Keep all delivery prerequisites in `waitFor`. Start implementation and focused tests now when a published
+  interface or a pinned private projection suffices. See the [QD-2121 workflow](handoff/fm1/README.md#implementation-before-delivery)
+  for the optional `implementationWaitFor` subset and the separate source evidence report.
 - Some items cover several tracks (`tracks`). An item whose note begins "Moved to lane N" is owned by lane N: the
   older lane only verifies it later.
 - Before editing a lane file, copy the whole `lanes/` directory to `lanes.before-<date>-<reason>/`, as the earlier
@@ -483,7 +485,7 @@ Refresh the board after each handoff and before resuming interrupted writes.
 
 ### 6.3 Capacity and recovery
 
-Assign up to 30 lanes within section 9's live limits. Prefer ready work that releases other tracks. Preserve
+Keep up to 20 active lanes under section 9's reduced schedule. Prefer ready work that releases other tracks. Preserve
 one writer per track and one lander. Continue checks alongside independent work. Reconcile a lost result with
 the job's live state, logs, commit ancestry and receipts. Fix verified gaps and rerun affected checks.
 

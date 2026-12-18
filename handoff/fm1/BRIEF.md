@@ -2,11 +2,11 @@
 
 ## Objective
 
-Finish the assigned behavior on the local sidecar branches, including its real caller, storage and refusal paths. Work continuously by default. Make routine decisions, correct errors and verify the result. While a dependency is outstanding, finish independent work and take the next ready item. Return to it when the dependency lands.
+Finish the assigned behavior on the local sidecar branches, including its real caller, storage and refusal paths. Work continuously by default. Make routine decisions, correct errors and verify the result. Start ready implementation and deterministic tests immediately (QD-2121). Use available interfaces or isolated pinned work while other checks and deliveries are pending. Keep independent work moving within the current gates. Preserve every prerequisite for delivery.
 
 ROOT is the parent of the canonical sidecar checkout. The live board and delivery instructions are in ROOT/.stack/scratch/lanes/fm1 (FM1). Read LANES.md there for acceptance and delivery. Use current statuses and pins over the snapshot in FINALIZE2.md.
 
-Use Astra 6.3 at xhigh for this run, including coordination, implementation, repairs, reviews and verification. The coordinator uses FM1/board-progress --bar when counts move, a meaningful result arrives or a blocker changes (QD-2068). Show a concise bar, completed and remaining counts and what changed. Label provisional work separately. Workers send short summaries with paths to the full evidence. Use long interruptible waits when only a running job or a dependency can advance the work.
+Use Astra 6.3 at xhigh for this run, including coordination, implementation, repairs, reviews and verification. The coordinator uses FM1/board-progress --bar when counts move, a meaningful result arrives or a blocker changes (QD-2068). Show a concise bar, completed and remaining counts and what changed. Use FM1/board-progress --bar --implementation for a separate source inventory when useful. Only landed or verified tracks advance completion. Workers send short summaries with paths to the full evidence. Use long interruptible waits when only a running job or a dependency can advance the work.
 
 Use lane scopes, notes, linked briefs and older handoffs for technical requirements, dependencies, file ownership, previous work and evidence. This brief, LANES.md and subsequent owner decisions replace their model choices, session limits, restart instructions, approval loops and delivery procedures. Keep product gates and genuine external holds intact.
 

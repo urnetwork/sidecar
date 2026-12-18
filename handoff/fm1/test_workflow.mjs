@@ -382,3 +382,36 @@ test('delivery prompts relay events and keep complete evidence on disk', async (
     assert.ok(calls.some(c => c.phase === 'Verify'))
   }
 })
+
+test('private inputs permit implementation while delivery stays dependent', async () => {
+  const projected = {...item, waitFor: ['child-input'], implementationWaitFor: []}
+  const wait = {status: 'waiting', waitingOn: ['child-input'], ownerHolds: []}
+  const state = {...ready, items: [projected]}
+  const {calls, result} = await run(lane, {...args, waitMinutes: 0}, [state, wait, missing, state])
+  const prompt = calls.find(c => c.phase === 'Deliver').prompt
+  assert.match(prompt, /Implementation only/)
+  assert.match(prompt, /child-input/)
+  assert.match(prompt, /focused/)
+  assert.match(prompt, /queue/i)
+  assert.equal(result.stalled[0].track, 'child')
+})
+
+test('an outstanding implementation dependency still waits', async () => {
+  const held = {...item, waitFor: ['provider', 'child-input'], implementationWaitFor: ['provider']}
+  const {calls, events} = await run(lane, {...args, waitMinutes: 0}, [{...ready, items: [held]}])
+  assert.equal(calls.length, 1)
+  assert.deepEqual(events, ['67-plans waiting for provider'])
+})
+
+test('implementation resumes delivery when all original dependencies clear', async () => {
+  const projected = {...item, waitFor: ['input'], implementationWaitFor: []}
+  const wait = {status: 'waiting', waitingOn: ['input'], ownerHolds: []}
+  const {calls, result} = await run(lane, args, [
+    {...ready, items: [projected]}, wait, missing, ready, report, receipt, done,
+  ])
+  const work = calls.filter(c => c.phase === 'Deliver')
+  assert.match(work[0].prompt, /Implementation only/)
+  assert.match(work[1].prompt, /Finish child in lane/)
+  assert.equal(result.stalled.length, 0)
+  assert.equal(result.results.length, 2)
+})
