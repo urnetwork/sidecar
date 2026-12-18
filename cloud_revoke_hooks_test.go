@@ -445,3 +445,92 @@ func TestCloudRevokeStandingRetryRefusedWhilePairWritesBinding(t *testing.T) {
 		t.Fatal("Pair did not finish after the barrier was released")
 	}
 }
+
+// A reader can sample the selected device after the watch took its snapshot. It does not consume the
+// authorization. A suspension while waiting for that same reader does.
+func TestCloudRevokeWaitsForStateReader(t *testing.T) {
+	cloudRevokeTestStateReader(t, false)
+}
+
+// A new authority judgment still refuses the attempt after the device lock becomes available.
+func TestCloudRevokeRefusesSuspensionWhileWaitingForStateReader(t *testing.T) {
+	cloudRevokeTestStateReader(t, true)
+}
+
+// Hold the sidecar state lock between the binding read and the last provider admission. The old path
+// returns from runCloudRevoke without invoking the provider. No elapsed time decides the ordering.
+func cloudRevokeTestStateReader(t *testing.T, suspend bool) {
+	t.Helper()
+	world := newCloudRevokeTestWorld(t)
+	core := world.sidecar
+	world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
+	var attempts []CloudRevokeAttempt
+	t.Cleanup(core.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			attempts = append(attempts, attempt)
+			return nil
+		},
+	}))
+	identity, authority, scope, err := core.deviceRevokeState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := deviceCloudRevoke{scope: scope, targetId: world.otherId, memberId: world.memberId}
+	atBinding, resume, waiting, done := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	wait := cloudRevokeTestWait(t)
+	final := false
+	SetTestHooks(&TestHooks{Barrier: func(name, key string) {
+		switch {
+		case name == "identity.revoke.cloud.before" && key == world.otherId.String():
+			final = true
+		case name == "identity.revoke.cloud.binding.before" && key == identity.NetworkId.String() && final:
+			close(atBinding)
+			select {
+			case <-resume:
+			case <-wait.Done():
+			}
+		case name == "identity.revoke.cloud.state.wait" && key == identity.NetworkId.String() && final:
+			close(waiting)
+		}
+	}})
+	t.Cleanup(func() { SetTestHooks(nil) })
+	go func() {
+		defer close(done)
+		core.runCloudRevoke(wait, cloud, authority.Pin())
+	}()
+	select {
+	case <-atBinding:
+	case <-done:
+		t.Fatal("the applied revocation never reached the final provider check")
+	case <-wait.Done():
+		t.Fatal("the applied revocation stalled before the binding check")
+	}
+	func() {
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		close(resume)
+		select {
+		case <-waiting:
+		case <-done:
+			t.Fatal("a state reader consumed the applied revocation before provider cleanup")
+		case <-wait.Done():
+			t.Fatal("the provider admission did not reach the state reader")
+		}
+		if suspend {
+			world.authority.edit(func() { world.authority.suspended[world.selfId] = true })
+		}
+	}()
+	select {
+	case <-done:
+	case <-wait.Done():
+		t.Fatal("provider cleanup did not finish after the reader released the state")
+	}
+	want := []CloudRevokeAttempt{{NetworkId: identity.NetworkId, SidecarId: world.otherId, RevokedAt: world.n}}
+	if suspend {
+		want = nil
+	}
+	if !slices.Equal(attempts, want) {
+		t.Fatalf("after the state reader, cleanup attempts %v, want %v", attempts, want)
+	}
+}
