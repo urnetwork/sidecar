@@ -15,7 +15,6 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -104,7 +103,11 @@ type EnclaveLaunchRequest struct {
 	AccountCpuMaxCount int
 	// A keeper will restart this enclave.
 	Kept bool
-	// The person's choice on the start's approval (kind 19). A nil choice takes the default for the role and keeper.
+	// The exact, transient bytes previously authorized by the caller.
+	// Stored records keep just the approval id, use and effect key.
+	ApprovedAction []byte
+	// Optional redundant request value. If supplied it must match the
+	// authorized fields. A nil choice leaves the signed choice intact.
 	ReserveMonth *bool
 }
 
@@ -214,11 +217,9 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	if request == nil || request.Spec == nil || request.Shape == nil {
 		return nil, ErrEnclaveInvalid
 	}
-	reserveMonth := controller.ComputeEnclaveReserveDefault(controller.ComputeEnclaveReserveDefaultArgs{
-		Indexer: request.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, Kept: request.Kept,
-	})
-	if request.ReserveMonth != nil {
-		reserveMonth = *request.ReserveMonth
+	reserveMonth, err := request.approvedMonth()
+	if err != nil {
+		return nil, err
 	}
 	if reserveMonth && self.monthly == nil {
 		return nil, ErrEnclaveInvalid

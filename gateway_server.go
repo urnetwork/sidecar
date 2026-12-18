@@ -248,6 +248,7 @@ func NewGatewayServer(args *GatewayServerArgs) *GatewayServer {
 		self.inheritedFiles = append(self.inheritedFiles, file)
 	}
 	self.mux.Handle(GatewayListenerPath, self.proof)
+	self.Handle("POST /v1/ur/compute/credits", self.credits)
 	return self
 }
 

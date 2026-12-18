@@ -1,0 +1,195 @@
+//go:build !ios_extension
+
+// Compute plans and the decision shared by every client (§48.15).
+package sidecar
+
+import "encoding/json"
+
+// A network or compute plan, in the order the plan sheet displays it.
+type ComputePlan struct {
+	Plan              string `json:"plan"`
+	Name              string `json:"name"`
+	MonthNanoUsd      int64  `json:"month_nano_usd"`
+	YearNanoUsd       int64  `json:"year_nano_usd,omitempty"`
+	Tier              string `json:"tier,omitempty"`
+	ComputeCredits    int64  `json:"compute_credits,omitempty"`
+	GrantNanoUsd      int64  `json:"grant_nano_usd,omitempty"`
+	AppStoreProductId string `json:"app_store_product_id,omitempty"`
+	PlayProductId     string `json:"play_product_id,omitempty"`
+}
+
+// The paying market and the next renewal, without a subscription reference.
+type ComputePeriod struct {
+	Tier    string `json:"tier"`
+	State   string `json:"state"`
+	Market  string `json:"market"`
+	StartMs int64  `json:"start_ms"`
+	EndMs   int64  `json:"end_ms"`
+}
+
+// Pay as you go's public figures without Stripe's references.
+type ComputePaygo struct {
+	State               string `json:"state"`
+	ThresholdNanoUsd    int64  `json:"threshold_nano_usd"`
+	BlockNanoUsd        int64  `json:"block_nano_usd"`
+	BillAtNanoUsd       int64  `json:"bill_at_nano_usd"`
+	CapNanoUsd          int64  `json:"cap_nano_usd"`
+	PeriodBlocksNanoUsd int64  `json:"period_blocks_nano_usd"`
+	FirstPaid           bool   `json:"first_paid"`
+	CheckoutUrl         string `json:"checkout_url,omitempty"`
+}
+
+// A member's outstanding request. Neither the work nor a recipient travels in it.
+type ComputePlanRequest struct {
+	MemberId    string `json:"member_id"`
+	Action      string `json:"action"`
+	Plan        string `json:"plan"`
+	RequestedMs int64  `json:"requested_ms"`
+}
+
+// The device reads the catalog as JSON so new columns travel through the
+// daemon and SDK unchanged, without linking the service's ledger.
+type ComputeTiers struct {
+	// Only the paired control session supplies its resolved network to
+	// bind a later confirmation. The public price feed has no network.
+	NetworkId   *Id                   `json:"network_id,omitempty"`
+	SalesOpen   bool                  `json:"sales_open"`
+	Plans       []*ComputePlan        `json:"plans"`
+	PriceList   json.RawMessage       `json:"price_list"`
+	NetworkPlan string                `json:"network_plan"`
+	Period      *ComputePeriod        `json:"period,omitempty"`
+	Paygo       *ComputePaygo         `json:"paygo"`
+	MayBuy      bool                  `json:"may_buy"`
+	Requests    []*ComputePlanRequest `json:"requests,omitempty"`
+}
+
+// The only kinds of work a device may name in a compute request.
+const (
+	ComputeActionModel   = "model"
+	ComputeActionEnclave = "enclave"
+	ComputeActionSearch  = "search"
+	ComputeActionStorage = "storage"
+)
+
+// The facts about a particular refusal that affect the choice of sheet.
+type ComputeAction struct {
+	Action        string `json:"action"`
+	Reason        string `json:"reason"`
+	Onboarding    bool   `json:"onboarding,omitempty"`
+	CanBuyCredits bool   `json:"can_buy_credits,omitempty"`
+	CanLink       bool   `json:"can_link,omitempty"`
+}
+
+// The chosen sheet and what to show there. Empty sheet means no prompt.
+type ComputeUpsell struct {
+	Sheet          string `json:"sheet"`
+	Plan           string `json:"plan,omitempty"`
+	RenewMs        int64  `json:"renew_ms,omitempty"`
+	ComputeCredits int64  `json:"compute_credits,omitempty"`
+	RaiseCap       bool   `json:"raise_cap,omitempty"`
+}
+
+// The suggested tier also names the plan an administrator is asked to buy.
+func ComputeSuggestedPlan(action string, current string) string {
+	switch action {
+	case ComputeActionModel, ComputeActionEnclave, ComputeActionSearch, ComputeActionStorage:
+	default:
+		return ""
+	}
+	switch current {
+	case "":
+		if action == ComputeActionModel {
+			return ComputeTierPro.String()
+		}
+		return ComputeTierMini.String()
+	case ComputeTierMini.String():
+		return ComputeTierPro.String()
+	case ComputeTierPro.String():
+		return ComputeTierUltra.String()
+	case ComputeTierUltra.String():
+		return "credits"
+	}
+	return ""
+}
+
+// Chooses a sheet only for an actual balance refusal on an eligible action.
+func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
+	answer := &ComputeUpsell{}
+	if self == nil || action.Onboarding || action.Reason != "balance" {
+		return answer
+	}
+	current := ""
+	if self.Period != nil && self.Period.State != "ended" {
+		current = self.Period.Tier
+	}
+	plan := ComputeSuggestedPlan(action.Action, current)
+	if plan == "" {
+		return answer
+	}
+	if row := self.Paygo; row != nil && row.State == "on" {
+		if 0 < row.BlockNanoUsd && row.BlockNanoUsd <= row.CapNanoUsd-row.PeriodBlocksNanoUsd {
+			return answer
+		}
+		answer.RaiseCap = self.MayBuy && action.CanLink
+	}
+	answer.Plan = plan
+	switch {
+	case !self.MayBuy:
+		answer.Sheet = "request"
+	case current == "":
+		answer.Sheet = "tiers"
+	case current != ComputeTierUltra.String():
+		answer.Sheet = "upgrade"
+	case action.CanBuyCredits:
+		answer.Sheet = "credits"
+	default:
+		answer.Sheet = "renewal"
+		answer.Plan = current
+		answer.RenewMs = self.Period.EndMs
+		for _, row := range self.Plans {
+			if row != nil && row.Tier == current {
+				answer.ComputeCredits = row.ComputeCredits
+			}
+		}
+	}
+	return answer
+}
+
+// A control session's reviewed subscription (QD-1983). A change in the
+// current period, market or network also invalidates the confirmation.
+type ComputeTierReview struct {
+	NetworkId    Id            `json:"network_id"`
+	NetworkPlan  string        `json:"network_plan"`
+	Tier         ComputeTier   `json:"tier"`
+	MonthNanoUsd int64         `json:"month_nano_usd"`
+	Current      ComputePeriod `json:"current"`
+}
+
+// The exact change the control app or CLI presents to the person.
+// A public feed or an unverified or duplicate offer cannot authorize it.
+func (self *ComputeTiers) Review(tier ComputeTier) *ComputeTierReview {
+	if self == nil || self.NetworkId == nil || *self.NetworkId == (Id{}) || self.NetworkPlan == "" ||
+		!self.MayBuy || !self.SalesOpen || tier.String() == "" {
+		return nil
+	}
+	review := &ComputeTierReview{NetworkId: *self.NetworkId, NetworkPlan: self.NetworkPlan, Tier: tier}
+	if self.Period != nil {
+		if self.Period.Market != "stripe" {
+			return nil
+		}
+		review.Current = *self.Period
+	}
+	for _, plan := range self.Plans {
+		if plan == nil || plan.Plan != tier.String() {
+			continue
+		}
+		if review.MonthNanoUsd != 0 || plan.Tier != plan.Plan || plan.MonthNanoUsd <= 0 {
+			return nil
+		}
+		review.MonthNanoUsd = plan.MonthNanoUsd
+	}
+	if review.MonthNanoUsd == 0 {
+		return nil
+	}
+	return review
+}

@@ -361,6 +361,9 @@ func computeRollupPrune(env operator.Env, ctx context.Context, settings *model.C
 		if moved, err = model.ComputeRollupPruneInTx(env, ctx, tx, networkIds, before); err != nil {
 			return err
 		}
+		if err := model.ComputeX402TopupsPruneInTx(ctx, tx, networkIds, now.Add(-settings.ChargeRetention)); err != nil {
+			return err
+		}
 		mismatches, err = model.ComputeDirectMismatchPruneInTx(env, ctx, tx, networkIds, mismatchBefore)
 		return err
 	}, operator.DbIsolationReadCommitted)

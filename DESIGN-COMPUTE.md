@@ -5410,7 +5410,8 @@ field              carries                                                      
 39 egress_mode     the mode at create; the receiving enclave's mode                             19, 24
 42 enclave         EnclaveFields{enclave_id 1, name 2 (empty on kind 19, whose name rides in    19, 20, 22, 24
                    38), shape 3, provider 4, label 5, price_per_hour 6 (nano-USD),
-                   incarnation 7}
+                   incarnation 7, reserve_month 8 (kind 19 only, 0 legacy | 1 on | 2 off),
+                   reserve_nano_usd 9 (on, 720 times price_per_hour, else zero)}
 43 budget          BudgetFields{agent_id 1, period 2 (day | month | run), amount 3, current 4    21
                    (nano-USD)}
 44 url             the whole URL as the agent composed it                                       23

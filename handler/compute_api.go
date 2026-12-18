@@ -7,8 +7,10 @@
 //
 //	GET  /compute/balance       a sidecar or the network's credential
 //	POST /compute/checkout      MayBuy
-//	GET  /compute/auto-renew    MayBuy
-//	POST /compute/auto-renew    MayBuy
+//	GET  /compute/tiers         plans, with account information for member devices
+//	POST /compute/request       an untagged member device
+//	GET  /compute/paygo         member read, signed-in web payer setup
+//	POST /compute/paygo         member read, signed-in web payer setup
 //	GET  /compute/charges       SeesNetwork, or a Member's own (SeesMember); ?cursor=&limit=, as the device pages
 //	GET  /compute/statement     as charges
 //	GET  /compute/spend         as charges, and only from the person's consented device, on Community the network's
@@ -188,6 +190,24 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	computeApiTiersMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialNetwork && !caller.CommunityOwnerSignedIn && !caller.WebSignedIn {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		return computeApiPaygoRead(caller)
+	}
+	computeApiPaygoRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.personSurface() || caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
+			return nil
+		}
+		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+	}
+	computeApiPaygoSetup = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential != ComputeApiCredentialNetwork || !caller.WebSignedIn || caller.MemberId == nil {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		return computeApiMayRefund(caller)
+	}
 	computeApiMayAcceptTerms = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if !caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN) {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalRoleRequired)
@@ -204,8 +224,11 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 	return []*ComputeApiRoute{
 		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
-		route(http.MethodGet, "/compute/auto-renew", computeApiMayBuy),
-		route(http.MethodPost, "/compute/auto-renew", computeApiMayBuy),
+		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
+		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
+		route(http.MethodPost, "/compute/request", computeApiUntaggedMemberDevice),
+		route(http.MethodGet, "/compute/paygo", computeApiPaygoRead),
+		route(http.MethodPost, "/compute/paygo", computeApiPaygoSetup),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
 		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month"),
 		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),

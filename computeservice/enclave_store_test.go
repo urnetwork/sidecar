@@ -233,6 +233,7 @@ func TestEnclaveRunWindowStopReplayAndNewIncarnation(t *testing.T) {
 	nextRef.Incarnation++
 	nextRequest := *request
 	nextRequest.Authorization = nil
+	nextRequest.ApprovedAction = nil
 	nextRequest.PricePerHourNanoUsd *= 2
 	nextRequest.Spec = testEnclaveLaunchSpec(t, nextRef, nextRequest.SidecarId, nextRequest.Role, orchestrator.settings.Enclave.Formats)
 	next, err := orchestrator.Start(t.Context(), &nextRequest)

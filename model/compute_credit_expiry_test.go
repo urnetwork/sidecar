@@ -109,14 +109,14 @@ func TestComputeLotKindsThatRestartTheYear(t *testing.T) {
 	}
 }
 
-// compute_account's date is BAL's last step, nullable, a column of its own after compute_paygo, and the account's
+// compute_account's date is the step before the top-up index, nullable, a column of its own after compute_paygo, and the account's
 // columns read it.
-func TestComputeCreditExpireColumnIsBalsLastStep(t *testing.T) {
+func TestComputeCreditExpireColumnPrecedesTopupIndex(t *testing.T) {
 	steps := ComputeLedgerMigrations()
-	last := steps[len(steps)-1]
+	last := steps[len(steps)-len(computePaygoMigrations())-2]
 	if last.Id != "compute_account_credit_expire" ||
 		strings.TrimSpace(last.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
-		t.Errorf("the last step is %s: %q", last.Id, last.Sql)
+		t.Errorf("the step before the top-up index is %s: %q", last.Id, last.Sql)
 	}
 	if !strings.HasSuffix(strings.TrimSpace(computeAccountColumns), "credit_expire_time") {
 		t.Errorf("the account's columns do not end with its date: %q", computeAccountColumns)
