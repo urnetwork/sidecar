@@ -40,6 +40,7 @@ const urRedactionsUsage = "  ur redactions [--network=<net>]\n" +
 	"  ur redactions (redact | keep) <entry>... [--network=<net>]\n" +
 	"  ur redactions drop <ask> [--network=<net>]"
 
+// Register both terminal actions with their matching local daemon methods.
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "redact",

@@ -23,11 +23,13 @@ type threadTestLog struct {
 	bodies [][]byte
 }
 
+// Share a writer and clock across the store and its encoded backing log.
 func newThreadTestStore(clock Clock) (*ThreadStore, *threadTestLog) {
 	log := &threadTestLog{writer: NewId(), clock: clockOrReal(clock), versions: map[Id]*ThreadVersion{}}
 	return newThreadStoreOn(log, nil, clock), log
 }
 
+// Clone each version so a projected read cannot alter an earlier entry.
 func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -40,6 +42,7 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 	return versions, nil, nil
 }
 
+// Round-trip the wire body before assigning this version a fresh entry id.
 func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
 	encoded, err := proto.Marshal(threadBodyOf(thread, replaces))
 	if err != nil {
