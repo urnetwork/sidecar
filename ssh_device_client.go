@@ -1,0 +1,155 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The calling end of a native device attach. Dial the selected device
+// through the overlay, check its registered key before sending a signed
+// origin, and bind the channel to its exact target and exchange hash.
+
+package sidecar
+
+import (
+	"context"
+	"net"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Dial only the overlay address of this network and device.
+type SshDeviceDial func(ctx context.Context, networkId Id, deviceId Id) (net.Conn, error)
+
+// Install the native device transport beside the host's separately
+// verified enclave operations and its local reach observations.
+func (self *Sidecar) InstallSshDeviceHarnesses(host RemoteHarnessHost, dial SshDeviceDial) (func(), error) {
+	if dial == nil || host.Observe == nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	otherOpen, otherManage := host.Open, host.Manage
+	host.Open = func(ctx context.Context, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSessionArgs, error) {
+		if sessionId == (Id{}) {
+			return nil, ErrHarnessRpcRefused
+		}
+		if target.DeviceId == (Id{}) && otherOpen != nil {
+			return otherOpen(ctx, target, sessionId)
+		}
+		return self.openSshDeviceHarness(ctx, target, sessionId, dial)
+	}
+	host.Manage = func(ctx context.Context, target RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+		if target.DeviceId == (Id{}) && otherManage != nil {
+			return otherManage(ctx, target)
+		}
+		return self.openSshDeviceHarness(ctx, target, Id{}, dial)
+	}
+	return self.InstallRemoteHarnessHost(host)
+}
+
+// Use the same caller, member and network observed during the listing.
+func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarnessTarget, sessionId Id, dial SshDeviceDial) (*HarnessRemoteSessionArgs, error) {
+	if target.scope == nil || !target.scope.Current() || target.DeviceId == (Id{}) ||
+		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
+		return nil, ErrHarnessRpcRefused
+	}
+	local, err := self.sshAttachIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if target.NetworkId != local.network || target.CallerId != local.device || target.DeviceId == local.device {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	conn, err := dial(ctx, local.network, target.DeviceId)
+	if err != nil {
+		return nil, err
+	}
+	return local.openSession(ctx, conn, target.DeviceId, sessionId, self.SignHarnessAttachOrigin)
+}
+
+// Sign only the carried person's origin for this authenticated channel.
+func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) (*HarnessRemoteSessionArgs, error) {
+	if conn == nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	keep := false
+	defer func() {
+		if !keep {
+			stop()
+			conn.Close()
+		}
+	}()
+	idle := self.settings.SessionIdleTimeout
+	if idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(time.Now().Add(idle)) != nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	grant := &sshDeviceGrant{
+		local: self, source: AclSidecarSubject(self.device), target: deviceId, sourceKey: self.signer.PublicKey(),
+	}
+	var hostKey ssh.PublicKey
+	config := &ssh.ClientConfig{
+		User: "agent", Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
+				return err
+			}
+			hostKey = key
+			return nil
+		},
+	}
+	client, channels, requests, err := ssh.NewClientConn(conn, "device:"+deviceId.String(), config)
+	if err != nil {
+		return nil, err
+	}
+	grant.targetKey = hostKey
+	if err := grant.verify(); err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(requests)
+	go func() {
+		for channel := range channels {
+			channel.Reject(ssh.Prohibited, "a device accepts no reverse channels")
+		}
+	}()
+	channel, requests, err := client.OpenChannel("session", nil)
+	if err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(requests)
+	statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
+		NetworkId: self.network, SidecarId: self.device, DeviceSidecarId: deviceId, ExchangeHash: client.SessionID(),
+		Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	signed, err := sign(statement)
+	if err != nil {
+		return nil, err
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+	if err != nil {
+		return nil, err
+	}
+	if accepted, err := channel.SendRequest("origin@ur.io", true, body); err != nil || !accepted {
+		return nil, ErrHarnessAttachOriginRefused
+	}
+	command := "ur harness rpc --manage"
+	if sessionId != (Id{}) {
+		command = "ur harness rpc --session " + sessionId.String()
+	}
+	if accepted, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{Command: command})); err != nil || !accepted {
+		return nil, ErrHarnessRpcRefused
+	}
+	if err := grant.verify(); err != nil {
+		return nil, err
+	}
+	link := &sshDeviceLink{
+		channel: channel, conn: conn, stop: stop, idle: idle,
+		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()},
+	}
+	keep = true
+	return link.sessionArgs(grant), nil
+}
