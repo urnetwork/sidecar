@@ -32,6 +32,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -118,6 +119,9 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			return nil, nil, err
 		}
 		paused := self.paused
+		if paused.foreground != nil {
+			close(paused.foreground)
+		}
 		self.paused = nil
 		return runCtx, paused, nil
 	}()
@@ -369,22 +373,28 @@ type harnessStreamBlock struct {
 	text     strings.Builder
 	toolCall *HarnessPiToolCall
 	closed   bool
+	deferred bool
 }
 
 // The response as it streams: its blocks, its usage and its charge.
 type harnessStream struct {
-	agent       *harnessAgent
-	receipt     *harnessTurnReceipt
-	model       string
-	provider    string
-	label       ComputeLabel
-	maxOutput   int64
-	blocks      []*harnessStreamBlock
-	toolIndexes map[string]int
-	usage       *HarnessPiUsage
-	actualUsage *InferUsage
-	started     bool
-	silent      bool
+	responseEnd  chan struct{}
+	waitingCalls sync.WaitGroup
+	nextRead     int
+	prefixClosed bool
+	earlyReads   []*harnessEarlyRead
+	agent        *harnessAgent
+	receipt      *harnessTurnReceipt
+	model        string
+	provider     string
+	label        ComputeLabel
+	maxOutput    int64
+	blocks       []*harnessStreamBlock
+	toolIndexes  map[string]int
+	usage        *HarnessPiUsage
+	actualUsage  *InferUsage
+	started      bool
+	silent       bool
 }
 
 // The assistant message the blocks make so far, with stopReason.
@@ -491,6 +501,9 @@ func (self *harnessStream) take(event *InferEvent) {
 	case InferEventReasoning:
 		self.delta(HarnessPiBlockThinking, event.Text)
 	case InferEventToolCallStart:
+		if _, seen := self.toolIndexes[event.ToolCall.Id]; seen {
+			return
+		}
 		self.closeOpen()
 		toolCall := &HarnessPiToolCall{Id: event.ToolCall.Id, Name: event.ToolCall.Name}
 		self.blocks = append(self.blocks, &harnessStreamBlock{kind: HarnessPiBlockToolCall, toolCall: toolCall})
@@ -504,6 +517,9 @@ func (self *harnessStream) take(event *InferEvent) {
 			return
 		}
 		block := self.blocks[index]
+		if block.closed {
+			return
+		}
 		block.text.WriteString(event.ToolCall.Arguments)
 		self.update(&HarnessAssistantMessageEvent{Type: HarnessAssistantEventToolCallDelta, ContentIndex: index,
 			Delta: event.ToolCall.Arguments, workPayload: block.toolCall.Name == "" || harnessWorkToolName(block.toolCall.Name)})
@@ -517,6 +533,9 @@ func (self *harnessStream) take(event *InferEvent) {
 			self.toolIndexes[event.ToolCall.Id] = index
 		}
 		block := self.blocks[index]
+		if block.closed {
+			return
+		}
 		if event.ToolCall.Name != "" {
 			block.toolCall.Name = event.ToolCall.Name
 		}
@@ -678,10 +697,18 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	}
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
+	// Until ownership passes to runTools, failed calls must join and record reads they started.
+	defer func() {
+		for _, read := range stream.earlyReads {
+			if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
+				self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)
+			}
+		}
+	}()
 	var failure *InferError
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
-	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", func(event *InferEvent) {
+	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {
@@ -697,8 +724,16 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 				receipt.attestation = event.Attest
 			}
 			stream.take(event)
+			if event.Kind == InferEventToolCallEnd && failure == nil {
+				stream.startReadyReads(ctx, toolAdmission)
+				stream.waitForResponseEnd(ctx)
+			}
 		}
 	}, observed)
+	if stream.responseEnd != nil {
+		close(stream.responseEnd)
+		stream.waitingCalls.Wait()
+	}
 	if err != nil {
 		hold.release()
 		return nil, inferErrorOf(err), nil
@@ -761,6 +796,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		message.object.set(harnessQuestionTurnIdMember, entry.Id())
 	}
 	message.toolAdmission = toolAdmission
+	message.earlyReads, stream.earlyReads = stream.earlyReads, nil
 	return message, nil, nil
 }
 
