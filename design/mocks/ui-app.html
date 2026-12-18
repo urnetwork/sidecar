@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -5564,6 +5564,496 @@ Open URnetwork</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T72 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-settings-title">Folders and digest</strong>Only the person adds a folder. The optional weekly digest skips fresh threads and work waiting on others. Each repository’s standing approval can be revoked.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="privacy">
+<header>
+<h2>Private input and history</h2>
+<p>Use these examples to compare a local history preview with a confirmed result. The masked strings are illustrations. No form in this gallery accepts or stores a secret.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Private input and history">
+<a href="#privacy-run-one"><b>T38</b>In a run · one</a>
+<a href="#privacy-list-one"><b>T38</b>Waiting on you · one</a>
+<a href="#privacy-run-two"><b>T38</b>In a run · two</a>
+<a href="#privacy-list-two"><b>T38</b>Waiting on you · two</a>
+<a href="#privacy-count"><b>T39</b>Preview a short match</a>
+<a href="#privacy-local"><b>T39</b>Only this device</a>
+<a href="#privacy-pending"><b>T39</b>Waiting for a holder</a>
+<a href="#privacy-sent"><b>T39</b>A provider already saw it</a>
+<a href="#privacy-private"><b>T39</b>Only your devices</a>
+<a href="#privacy-history"><b>T40</b>Redacted</a>
+<a href="#privacy-saved"><b>T41</b>Saved names and destinations</a>
+<a href="#privacy-phone-new"><b>T42</b>Phone · new input</a>
+<a href="#privacy-phone-tainted"><b>T42</b>Phone · outside content</a>
+<a href="#privacy-phone-saved"><b>T42</b>Phone · saved input</a>
+<a href="#privacy-desktop-new"><b>T42</b>Desktop · new input</a>
+<a href="#privacy-desktop-tainted"><b>T42</b>Desktop · outside content</a>
+<a href="#privacy-desktop-saved"><b>T42</b>Desktop · saved input</a>
+<a href="#privacy-address"><b>T42</b>Inspect the destination</a>
+<a href="#privacy-terminal"><b>CN10</b>Redact in the console</a>
+<a href="#privacy-terminal-pending"><b>CN10</b>Pending in the console</a>
+<a href="#privacy-terminal-result"><b>CN10</b>After confirmation</a>
+<a href="#privacy-presence"><b>CN11</b>Input on the terminal</a>
+<a href="#privacy-ssh"><b>CN11</b>SSH without a presence check</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="privacy-run-one" aria-labelledby="privacy-run-one-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>fix-login</h3>
+<h4>1 new secret in run fix-login: redact it from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-run-one-title">In a run · one</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-list-one" aria-labelledby="privacy-list-one-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting on you</h3>
+<h4>1 new secret in run fix-login: redact it from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-list-one-title">Waiting on you · one</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-run-two" aria-labelledby="privacy-run-two-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>fix-login</h3>
+<h4>2 new secrets in run fix-login: redact them from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Possible password</h4>
+<code>password = [masked]</code>
+<small>Found in the run on this device.</small>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#privacy-count">Redact all</a></div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-run-two-title">In a run · two</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-list-two" aria-labelledby="privacy-list-two-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting on you</h3>
+<h4>2 new secrets in run fix-login: redact them from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Possible password</h4>
+<code>password = [masked]</code>
+<small>Found in the run on this device.</small>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#privacy-count">Redact all</a></div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-list-two-title">Waiting on you · two</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-count" aria-labelledby="privacy-count-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Redact from history?</h3>
+<div class="ex-chunk ex-selected">
+<h4>Found in 14 places</h4>
+<p>9 runs, 2 memory entries, 1 thread, 2 exports</p>
+</div>
+<h4>Sample · short match</h4>
+<code>1   login response   [masked]
+2   export note      [masked]</code>
+<p>Check these matches before removing anything. The text might also occur in ordinary words.</p>
+<div class="ex-ops"><a class="ex-main" href="#privacy-pending">Redact</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-count-title">Preview a short match</strong>Show a sample under eight characters or above 100 matches. The original string stays masked.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-local" aria-labelledby="privacy-local-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Local preview</h3>
+<div class="ex-chunk ex-warn">
+<h4>This device only</h4>
+<p>The preview masks matching values on this device. Earlier records and other devices may still contain them.</p>
+</div>
+<div class="ex-ops"><span class="ex-link">Review local matches</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-local-title">Only this device</strong>Retain this limitation until an authorized history rewrite and all holder confirmations are available. Never report an earlier purge from a local preview.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-pending" aria-labelledby="privacy-pending-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Redacting</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="held"></i></div>
+<p>3 of 4 confirmed</p>
+<div class="ex-chunk ex-warn">
+<h4>Waiting for dana-laptop</h4>
+<p>History there may still contain this value. Check when the laptop comes online.</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-pending-title">Waiting for a holder</strong>Only authorized, verified holder responses count. A missing response leaves the operation pending.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-sent" aria-labelledby="privacy-sent-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>History updated</h3>
+<span class="ex-tag ex-ok">All holders confirmed</span>
+<div class="ex-chunk ex-warn">
+<p>Sent to SayGM (no TEE) on Dec 5: redaction can’t remove it from that provider’s logs. Rotate it.</p>
+</div>
+<div class="ex-row"><span>Claude Code · dana-laptop<small>Separate harness history</small></span><b>Redact there too</b></div>
+<div class="ex-row"><span>Check separately<small>notes.md · two earlier exports</small></span></div>
+<div class="ex-row"><span>Encrypted reasoning<small>Dropped with the affected turns</small></span></div>
+<small>Text printed on the main screen, terminal or multiplexer history, logs, notifications and screenshots can remain.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-sent-title">A provider already saw it</strong>These are planned completion states after verified publication and read-back. Report a destination only from confirmed evidence. A local mask alone cannot make this claim.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-private" aria-labelledby="privacy-private-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>History updated</h3>
+<span class="ex-tag ex-ok">All holders confirmed</span>
+<div class="ex-chunk ex-ok">
+<p>It never left your devices in the clear.</p>
+</div>
+<div class="ex-row"><span>Harness history<small>No separate copies found</small></span></div>
+<div class="ex-row"><span>Check separately<small>notes.md · two earlier exports</small></span></div>
+<div class="ex-row"><span>Encrypted reasoning<small>Dropped with the affected turns</small></span></div>
+<small>Text printed on the main screen, terminal or multiplexer history, logs, notifications and screenshots can remain.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-private-title">Only your devices</strong>These are planned completion states after verified publication and read-back. Report a destination only from confirmed evidence. A local mask alone cannot make this claim.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-history" aria-labelledby="privacy-history-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Privacy</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Redacted</h3>
+<h4>Open questions</h4>
+<div class="ex-row"><span>Possible password<small>First seen today · fix-login</small></span><b>Review</b></div>
+<h4>Decisions</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<small>Dec 5 · Kept by you</small>
+<p>Sent to SayGM without a TEE, Dec 5.</p>
+<div class="ex-ops"><a href="#privacy-count">Redact instead</a></div>
+</div>
+<div class="ex-row"><span>Private key<small>Dec 3 · Redacted by you</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T40 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-history-title">Redacted</strong>Keep pending questions first and decisions newest first. These details belong to the owner’s private list only.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-saved" aria-labelledby="privacy-saved-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Privacy</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Saved secrets</h3>
+<div class="ex-chunk">
+<h4>Registry login</h4>
+<small>https · registry.example.test · 443</small>
+<div class="ex-row"><span>Saved<small>Dec 4</small></span></div>
+<div class="ex-row"><span>Last used<small>Dec 7</small></span></div>
+<div class="ex-ops"><span class="ex-delete">Erase</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T41 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-saved-title">Saved names and destinations</strong>Show only the label, bound destination and dates. Never provide a reveal action.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-phone-new" aria-labelledby="privacy-phone-new-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<h4>Your agent build-helper asks for: Registry password</h4>
+<p>Task · confirm package ownership</p>
+<code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code>
+<div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div>
+<div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div>
+<small>Submit confirms this call with your device’s presence check.</small>
+<div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-phone-new-title">Phone · new input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-phone-tainted" aria-labelledby="privacy-phone-tainted-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-chunk ex-warn">
+<h4>This run read outside content. Check where this goes.</h4>
+</div>
+<h4>Your agent build-helper asks for: Registry password</h4>
+<p>Task · confirm package ownership</p>
+<code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code>
+<div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div>
+<div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div>
+<small>Submit confirms this call with your device’s presence check.</small>
+<div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-phone-tainted-title">Phone · outside content</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-phone-saved" aria-labelledby="privacy-phone-saved-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<h4>Your agent build-helper asks for: Registry password</h4>
+<p>Task · confirm package ownership</p>
+<code>service_call POST https://registry.example.test:443/login
+password = ⟦secret:Registry login⟧</code>
+<div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div>
+<div class="ex-chunk">
+<h4>Use Registry login for this run?</h4>
+<small>Saved for this destination</small>
+</div>
+<small>Submit confirms this call with your device’s presence check.</small>
+<div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-phone-saved-title">Phone · saved input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-desktop-new" aria-labelledby="privacy-desktop-new-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-split">
+<div><h4>Your agent build-helper asks for: Registry password</h4><p>Task · confirm package ownership</p><code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code><div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div></div>
+<div><div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div><small>Submit confirms this call with your device’s presence check.</small><div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div></div>
+</div>
+</div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-desktop-new-title">Desktop · new input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-desktop-tainted" aria-labelledby="privacy-desktop-tainted-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-split">
+<div><div class="ex-chunk ex-warn">
+<h4>This run read outside content. Check where this goes.</h4>
+</div><h4>Your agent build-helper asks for: Registry password</h4><p>Task · confirm package ownership</p><code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code><div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div></div>
+<div><div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div><small>Submit confirms this call with your device’s presence check.</small><div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div></div>
+</div>
+</div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-desktop-tainted-title">Desktop · outside content</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-desktop-saved" aria-labelledby="privacy-desktop-saved-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-split">
+<div><h4>Your agent build-helper asks for: Registry password</h4><p>Task · confirm package ownership</p><code>service_call POST https://registry.example.test:443/login
+password = ⟦secret:Registry login⟧</code><div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div></div>
+<div><div class="ex-chunk">
+<h4>Use Registry login for this run?</h4>
+<small>Saved for this destination</small>
+</div><small>Submit confirms this call with your device’s presence check.</small><div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div></div>
+</div>
+</div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-desktop-saved-title">Desktop · saved input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-address" aria-labelledby="privacy-address-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-chunk ex-issue">
+<h4>Check where this goes</h4>
+<p>Plain HTTP and a numeric address. Traffic could be read in transit.</p>
+</div>
+<p>Task · confirm package ownership</p>
+<code>service_call POST http://192.0.2.9:80/login
+password = ⟦ask:password:Registry⟧</code>
+<div class="ex-row"><span>HTTP<small>192.0.2.9</small></span><b>80</b></div>
+<div class="ex-ops"><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-address-title">Inspect the destination</strong>Flag plain HTTP, numeric addresses, lookalikes and Punycode in the destination. A saved value bound to another destination cannot be used.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-terminal" aria-labelledby="privacy-terminal-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Redact</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">/redact
+
+Text to redact · ••••••••
+Found in 14 places · 9 runs, 2 memory entries, 1 thread, 2 exports
+› Redact   Cancel
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN10 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-terminal-title">Redact in the console</strong>Enter opens the history preview. Short or very common matches include a masked sample.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-terminal-pending" aria-labelledby="privacy-terminal-pending-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Redact</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Redacting · waiting for dana-laptop
+3 of 4 holders confirmed
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN10 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-terminal-pending-title">Pending in the console</strong>Keep earlier output visible only within its existing privacy scope. Escape never implies success.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-terminal-result" aria-labelledby="privacy-terminal-result-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Redact</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Redacted · all holders confirmed
+Sent to SayGM (no TEE) on Dec 5. Rotate it.
+The provider’s logs, main screen, multiplexer history, terminal logs,
+notifications, screenshots and external exports can still contain it.
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN10 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-terminal-result-title">After confirmation</strong>Redraw the alternate screen from confirmed, redacted history. Never send ESC[3J.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-presence" aria-labelledby="privacy-presence-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Private input</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">This run read outside content. Check where this goes.
+build-helper asks for a Registry password · confirm package ownership
+service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧
+HTTPS · registry.example.test · 443
+
+Password  ••••••••
+Use for this run [ ]    Save to my vault [ ]
+Submit    Cancel
+
+Enter submit after device check    Esc prompt, leave this in Needs you</pre>
+</div>
+</div>
+<figcaption><small>CN11 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-presence-title">Input on the terminal</strong>Escape leaves the call parked. Submit requires local presence. No input appears in output history.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-ssh" aria-labelledby="privacy-ssh-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Private input</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">This terminal can’t check your presence.
+Open ur on dana-laptop to answer build-helper.
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN11 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-ssh-title">SSH without a presence check</strong>Do not offer a field or code on a remote terminal without presence verification.</figcaption>
 </figure>
 </div>
 </div>
