@@ -23217,6 +23217,17 @@ func (self *SidecarMail) Send(draft *SidecarDraft, callback SidecarResultCallbac
 	// GetSendResult, so desktop apps on `ur daemon` get all three (owner decision 288); the core's
 	// MailClient.CheckSend and SendResult serve them, SendResult reading or/'s outcomes by the send_id the record
 	// carries, so every device of the member answers alike, a daemon following its phone's sends (owner decision 651)
+type SidecarMailApprovalListener interface {
+	OnMailApproval(approvalId string) // called once for a supported, waiting local action, before its result
+}
+// These two calls opt in to §16.6's one-use version 3 request (QD-2011, QD-2025). Approval sends this exact
+// message or creates this personal address. The app shows that consequence before the person approves.
+// A paired or remote call, an older host or a nil listener keeps the ordinary result and any second press.
+// The app keeps the listener until the result callback. An edit must withdraw the waiting action first.
+// A late answer, reconnect or restart cannot initiate another send or create another address.
+func (self *SidecarMail) SendOnApproval(draft *SidecarDraft, listener SidecarMailApprovalListener, callback SidecarResultCallback)
+func (self *SidecarMail) CreateAddressOnApproval(localPart string, listener SidecarMailApprovalListener, callback SidecarResultCallback)
+func (self *SidecarMail) WithdrawApproval(approvalId string) bool // true only if withdrawn before claim. Otherwise await the result.
 func (self *SidecarMail) CheckSend(draft *SidecarDraft, callback SidecarSendCheckCallback) // for the composer, per recipient
 	// domain: mode (bdat|data|unknown), encoded bytes, the DATA cap, expected delay and ok|too_large|unknown (§14.5)
 func (self *SidecarMail) GetSendResult(sendId *Id, callback SidecarSendResultCallback) // per recipient domain:
