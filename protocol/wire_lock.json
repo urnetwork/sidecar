@@ -259,6 +259,14 @@
         {"number":6,"name":"act_index","kind":"uint32"},
         {"number":7,"name":"act_path","kind":"repeated bytes"}
       ]
+    },
+    {
+      "name": "urnetwork.sidecar.ProgramAgentBody",
+      "fields": [
+        {"number":1,"name":"spec_json","kind":"bytes"},
+        {"number":2,"name":"role","kind":"string"},
+        {"number":3,"name":"plan_model_picked","kind":"bool"}
+      ]
     }
   ],
   "enums": [
