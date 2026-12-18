@@ -241,6 +241,12 @@ type RedactionListView struct {
 	Asks         []*RedactionAsk   `json:"asks"`
 	// whether the list holds only on this device (NewRedactionListLocalStore), not every device's
 	DeviceOnly bool `json:"device_only"`
+	// Reloading a list never implies other holders have purged their copies.
+	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
+	// The current detector applies even while older private history awaits a complete scan.
+	RescanPending bool `json:"rescan_pending,omitempty"`
+	// No recipients, private fields or member ids cross with this notice.
+	TeamDeliveryPending bool `json:"team_delivery_pending,omitempty"`
 }
 
 // Where the list is kept.
@@ -309,11 +315,13 @@ type redactionEpoch struct {
 
 // The list file.
 type redactionListFile struct {
-	Version      int               `json:"version"`
-	RulesVersion int               `json:"rules_version"`
-	Epochs       []*redactionEpoch `json:"epochs"`
-	Entries      []*RedactionEntry `json:"entries"`
-	Asks         []*RedactionAsk   `json:"asks"`
+	// A new mandatory rule can mask history despite an earlier Keep.
+	MandatoryHistory bool              `json:"mandatory_history,omitempty"`
+	Version          int               `json:"version"`
+	RulesVersion     int               `json:"rules_version"`
+	Epochs           []*redactionEpoch `json:"epochs"`
+	Entries          []*RedactionEntry `json:"entries"`
+	Asks             []*RedactionAsk   `json:"asks"`
 }
 
 // A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the newest
@@ -347,8 +355,11 @@ type RedactionList struct {
 	loaded    bool
 	// An answered question invalidates open history reads, including their counts.
 	historyRevision uint64
-	historyRedacted bool
-	file            *redactionListFile
+	// A wake after a durable change. It carries no private list data.
+	historyWake         chan<- struct{}
+	teamDeliveryPending bool
+	historyRedacted     bool
+	file                *redactionListFile
 	// by id, every entry of every epoch
 	entries map[string]*RedactionEntry
 	// by epoch, length and fingerprint: the entries a window finds
@@ -402,7 +413,9 @@ func (self *RedactionList) loadWithLock() error {
 			if int64(len(data)) > self.settings.ListByteCount {
 				return fmt.Errorf("%w: the list file is past its cap", ErrRedactionListUnavailable)
 			}
-			if err := json.Unmarshal(data, file); err != nil || file.Version != redactionListVersion || len(file.Epochs) == 0 {
+			file.RulesVersion = 0
+			if err := json.Unmarshal(data, file); err != nil || file.Version != redactionListVersion ||
+				file.RulesVersion < 0 || file.RulesVersion > ScrubRulesVersion || len(file.Epochs) == 0 {
 				return fmt.Errorf("%w: the list file does not read", ErrRedactionListUnavailable)
 			}
 			fresh = false
@@ -454,6 +467,7 @@ func (self *RedactionList) loadWithLock() error {
 	if self.variables == nil {
 		self.variables = map[int]map[uint64][]*redactionVariable{}
 	}
+	self.historyRedacted = self.historyRedacted || file.MandatoryHistory
 	self.loaded = true
 	self.dirty = fresh
 	return self.flushWithLock()
@@ -525,6 +539,10 @@ func (self *RedactionList) flushWithLock() error {
 		}
 	}
 	self.dirty = false
+	select {
+	case self.historyWake <- struct{}{}:
+	default:
+	}
 	if self.asksDirty {
 		self.asksDirty = false
 		select {
@@ -770,7 +788,8 @@ func (self *RedactionList) List() (*RedactionListView, error) {
 		return nil, err
 	}
 	view := &RedactionListView{RulesVersion: ScrubRulesVersion, Entries: []*RedactionEntry{}, Asks: []*RedactionAsk{},
-		DeviceOnly: self.store == nil || self.store.DeviceOnly()}
+		DeviceOnly: self.store == nil || self.store.DeviceOnly(), RescanPending: self.file.RulesVersion < ScrubRulesVersion,
+		HistoryRewritePending: self.historyRedacted, TeamDeliveryPending: self.teamDeliveryPending}
 	for _, entry := range self.entries {
 		copied := *entry
 		copied.Fingerprint = ""

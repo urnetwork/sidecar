@@ -60,7 +60,7 @@ func (self *Sidecar) historyView(record *SidecarRecord, repo Id, kind protocol.R
 	if err := list.loadWithLock(); err != nil {
 		return &memberHistoryView{unavailable: true}
 	}
-	return &memberHistoryView{running: self, record: record, repo: repo, author: author, list: list, revision: list.historyRevision, filter: list.historyRedacted}
+	return &memberHistoryView{running: self, record: record, repo: repo, author: author, list: list, revision: list.historyRevision, filter: list.historyRedacted || list.file.RulesVersion < ScrubRulesVersion}
 }
 
 // Only an unchanged, readable list may continue paging or serving hits.

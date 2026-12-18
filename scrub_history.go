@@ -41,11 +41,18 @@ type scrubHistory struct {
 	preview bool
 	// Only a local owner preview collects affected repository identifiers.
 	fileNames map[Id]bool
+	// An authorized background pass inspects these same decoded fields
+	// without materializing or exporting changed openings.
+	inspect func(string, []byte) error
+	field   string
 }
 
 // Applies the list to an earlier body without opening questions, adding
 // model destinations, creating fills, or treating an export as a new sighting.
 func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
+	if self.inspect != nil {
+		return text, 0, self.inspect(self.field, text)
+	}
 	if len(text) == 0 || self.RedactionList == nil {
 		return text, 0, nil
 	}
@@ -289,6 +296,7 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 		return value
 	}
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		self.field = string(field.FullName())
 		switch {
 		case field.IsMap():
 			values := value.Map()
@@ -303,7 +311,7 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 				values.Set(key, project(field.MapValue(), item))
 				return failed == nil
 			})
-		case field.IsList() && field.Message() != nil && field.Message().FullName() == (&protocol.FileLink{}).ProtoReflect().Descriptor().FullName():
+		case self.inspect == nil && field.IsList() && field.Message() != nil && field.Message().FullName() == (&protocol.FileLink{}).ProtoReflect().Descriptor().FullName():
 			values := value.List()
 			keep := 0
 			for i := 0; i < values.Len(); i++ {

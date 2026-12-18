@@ -249,6 +249,15 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	if open == 0 {
 		cli.printf("no open questions\n")
 	}
+	if view.HistoryRewritePending {
+		cli.printf("Earlier history has not been rewritten.\n")
+	}
+	if view.RescanPending {
+		cli.printf("Checking older history on this device for new matches.\n")
+	}
+	if view.TeamDeliveryPending {
+		cli.printf("Team notices are pending. No notice has been sent.\n")
+	}
 	cli.printf("%d entries (rules version %d)", len(view.Entries), view.RulesVersion)
 	if view.DeviceOnly {
 		cli.printf(", kept on this device alone")
