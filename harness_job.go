@@ -28,12 +28,14 @@ type harnessJobs struct {
 
 // A single execution, still tied to its originating tool call after promotion.
 type harnessJob struct {
+	early      *harnessEarlyRead
 	agent      *harnessAgent
 	call       *HarnessPiToolCall
 	cancel     context.CancelFunc
 	background bool
 	ready      chan struct{}
 	foreground chan *harnessCallResult
+	done       chan struct{}
 	// All following fields are protected by agent.jobs.stateLock.
 	id           string
 	slot         bool
@@ -103,10 +105,8 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	event := self.eventWithLock()
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-self.ready:
+	if err := self.agent.harness.Wait(ctx, &HarnessWait{Row: "K-23", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "an active job slot", AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id}, self.ready, nil); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -117,17 +117,20 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
 	if timed {
-		stop := self.agent.harness.clock.AfterFunc(settings.JobForegroundLimit, func() {
-			jobs.stateLock.Lock()
-			if self.result == nil && !self.stopped && ctx.Err() == nil {
-				self.why = "foreground_limit"
-				self.publishWithLock()
-			}
-			event := self.eventWithLock()
-			jobs.stateLock.Unlock()
-			self.emitUpdate(event)
+		deadline := self.started.Add(settings.JobForegroundLimit)
+		jobs.workers.Go(func() {
+			_ = self.agent.harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
+				jobs.stateLock.Lock()
+				if self.result == nil && !self.stopped && ctx.Err() == nil {
+					self.why = "foreground_limit"
+					self.publishWithLock()
+				}
+				event := self.eventWithLock()
+				jobs.stateLock.Unlock()
+				self.emitUpdate(event)
+				return nil
+			})
 		})
-		context.AfterFunc(ctx, func() { stop() })
 	}
 	return nil
 }
@@ -248,6 +251,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 			self.snapshot = nil
 		}
 		self.result = result
+		close(self.done)
 		self.finished = self.agent.harness.clock.Now()
 		if self.slot {
 			self.slot = false
@@ -266,6 +270,16 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 	if !visible {
 		return
 	}
+	if self.early != nil {
+		self.early.routeJob(self, 0)
+		return
+	}
+	self.deliverCompletion()
+}
+
+// The tool and the response both permit the completion to reach the model.
+func (self *harnessJob) deliverCompletion() {
+	jobs := &self.agent.jobs
 	jobs.stateLock.Lock()
 	view, untrusted := self.viewWithLock()
 	event := self.eventWithLock()
@@ -290,8 +304,9 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCall, background bool,
 	execute func(context.Context, *harnessJob) *harnessCallResult) *harnessCallResult {
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	job := &harnessJob{agent: self, call: call, cancel: cancel, background: background, ready: make(chan struct{}),
-		foreground: make(chan *harnessCallResult, 1)}
+	early, _ := ctx.Value(harnessEarlyJobKey{}).(*harnessEarlyRead)
+	job := &harnessJob{early: early, agent: self, call: call, cancel: cancel, background: background, ready: make(chan struct{}),
+		done: make(chan struct{}), foreground: make(chan *harnessCallResult, 1)}
 	stopLife := context.AfterFunc(self.lifeCtx, cancel)
 	stopTurn := context.AfterFunc(ctx, func() {
 		self.jobs.stateLock.Lock()

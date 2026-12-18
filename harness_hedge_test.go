@@ -95,6 +95,13 @@ func (self *testHedgeClock) After(delay time.Duration) <-chan time.Time {
 	return due
 }
 
+// K-5 observes an immediate fake timer, as the standalone route clock does.
+func (self *testHedgeClock) AfterFunc(delay time.Duration, f func()) func() bool {
+	self.delay = delay
+	f()
+	return func() bool { return false }
+}
+
 // Bind the two fake entries to one test policy, just as native catalog
 // construction binds each model in a verified snapshot.
 func testHedgeRoute(t *testing.T, world *testInferCheckWorld, mode HarnessHedge) *harnessTurnRoute {
@@ -109,7 +116,7 @@ func testHedgeRoute(t *testing.T, world *testInferCheckWorld, mode HarnessHedge)
 	}
 	world.key.read.Key.Alternates = map[string][]string{testAlternatePrimary: {testAlternateOther}}
 	world.acks.acknowledge("inference:saygm", 1)
-	agent := &harnessAgent{harness: &Harness{router: world.router, settings: DefaultHarnessSettings(), clock: &testHedgeClock{},
+	agent := &harnessAgent{id: NewId(), harness: &Harness{router: world.router, settings: DefaultHarnessSettings(), clock: &testHedgeClock{},
 		ui: NewHarnessUiBroker(&HarnessUiBrokerArgs{})}, run: &HarnessRun{runId: NewId()}, spec: &HarnessAgentSpec{Hedge: mode}}
 	primary, err := agent.harness.turnModelEntry(context.Background(), testAlternatePrimary)
 	if err != nil {

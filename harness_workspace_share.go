@@ -10,6 +10,7 @@ import "sync"
 
 // Shared storage outlives each individual agent using it.
 type harnessWorkspaceRef struct {
+	keyQueue  harnessKeyQueue
 	stateLock sync.Mutex
 	workspace *harnessWorkspace
 	owners    int

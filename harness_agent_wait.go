@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,7 +45,7 @@ func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *Harn
 		target.stateLock.Unlock()
 	}
 	caller.yieldWorkSlot(ctx, func() {
-		harnessAwaitTargets(ctx, tool.harness, targets, in.Mode, timeout)
+		harnessAwaitTargets(ctx, caller, call.ToolCallId(), targets, in.Mode, timeout)
 	})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -72,8 +73,8 @@ func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *Harn
 // Exactly the captured runs can satisfy this wait. A prompt started on a
 // target afterward gets a different idle channel. Cancel remaining watches
 // on the first result for any and on timeout for either mode.
-func harnessAwaitTargets(ctx context.Context, harness *Harness, targets []harnessAgentWaitTarget, mode string, timeout time.Duration) {
-	deadline := harness.clock.Now().Add(timeout)
+func harnessAwaitTargets(ctx context.Context, caller *harnessAgent, callId string, targets []harnessAgentWaitTarget, mode string, timeout time.Duration) {
+	deadline := caller.harness.clock.Now().Add(timeout)
 	pending := []harnessAgentWaitTarget{}
 	for _, target := range targets {
 		select {
@@ -92,30 +93,24 @@ func harnessAwaitTargets(ctx context.Context, harness *Harness, targets []harnes
 	var group sync.WaitGroup
 	defer group.Wait()
 	defer cancel()
-	signal := make(chan struct{}, len(pending))
+	ready := make(chan struct{})
+	var remaining atomic.Int64
+	remaining.Store(int64(len(pending)))
+	if mode == "any" {
+		remaining.Store(1)
+	}
 	for _, target := range pending {
 		group.Go(func() {
 			select {
 			case <-watches.Done():
 			case <-target.idle:
-				signal <- struct{}{}
+				if remaining.Add(-1) == 0 {
+					close(ready)
+				}
 			}
 		})
 	}
-	count := len(pending)
-	if mode == "any" {
-		count = 1
-	}
-	alarm := ClockAfterAt(harness.clock, deadline)
-	for range count {
-		select {
-		case <-signal:
-		case <-alarm:
-			return
-		case <-ctx.Done():
-			return
-		}
-	}
+	_ = caller.harness.Wait(ctx, &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, On: "requested agents", AgentId: caller.id, RunId: caller.run.Id(), CallId: callId, Deadline: deadline}, ready, nil)
 }
 
 // Copy a settled answer and install all of its marks before the parent may read it.

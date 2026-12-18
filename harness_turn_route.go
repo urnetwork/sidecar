@@ -187,9 +187,15 @@ func (self *harnessTurnRoute) startHedge(ctx context.Context) (<-chan *harnessTu
 func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttempt) (*harnessTurnAttempt, *InferEvent, error) {
 	harness := self.agent.harness
 	delay := self.router.tokenTimes.delay(first.key, first.selection.Entry, harness.settings)
-	var alarm <-chan time.Time
+	var alarm <-chan struct{}
 	if 0 < delay && self.agent.spec.Hedge != HarnessHedgeOff {
-		alarm = ClockAfterAt(harness.clock, first.started.Add(delay))
+		fired, answered := make(chan struct{}), make(chan struct{})
+		alarm = fired
+		defer close(answered)
+		w := &HarnessWait{Row: "K-5", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent, On: first.selection.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), Deadline: first.started.Add(delay)}
+		go func() {
+			_ = harness.Wait(ctx, w, answered, func() error { close(fired); return nil })
+		}()
 	}
 	var second *harnessTurnAttempt
 	var pending <-chan *harnessTurnAttempt
@@ -286,7 +292,7 @@ func (self *harnessAgent) turnRoute(ctx context.Context, request *InferRequest, 
 }
 
 // Replay only the winner's preamble before joining its ordinary stream.
-func (self *harnessTurnAttempt) relay(agent *harnessAgent, first *InferEvent, receive func(*InferEvent)) {
+func (self *harnessTurnAttempt) relay(ctx context.Context, agent *harnessAgent, first *InferEvent, receive func(*InferEvent)) {
 	if self.start != nil {
 		work := agent.beginWorkOperation("working on a turn", false)
 		defer work.finish()
@@ -296,7 +302,7 @@ func (self *harnessTurnAttempt) relay(agent *harnessAgent, first *InferEvent, re
 			receive(event)
 		}
 	}
-	agent.relayInferenceWork(self.events, "working on a turn", receive)
+	agent.relayInferenceWork(ctx, self.events, "working on a turn", "K-6", receive)
 }
 
 // Count dispatches independently of the charge that can arrive after cancellation.

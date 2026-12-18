@@ -152,7 +152,7 @@ func harnessJobWaitCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	var result *HarnessToolResult
 	var err error
 	caller.yieldWorkSlot(ctx, func() {
-		result, err = caller.jobs.wait(ctx, tool.harness.clock, in, timeout)
+		result, err = caller.jobs.wait(ctx, caller, call.ToolCallId(), in, timeout)
 	})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -187,9 +187,8 @@ func (self *harnessJobs) snapshot(ids []string) (*harnessJobWaitResult, bool, <-
 }
 
 // Recheck the ordered set after each completion or deadline.
-func (self *harnessJobs) wait(ctx context.Context, clock Clock, in *harnessJobWaitArgs, timeout time.Duration) (*HarnessToolResult, error) {
-	deadline := clock.Now().Add(timeout)
-	var alarm <-chan time.Time
+func (self *harnessJobs) wait(ctx context.Context, caller *harnessAgent, callId string, in *harnessJobWaitArgs, timeout time.Duration) (*HarnessToolResult, error) {
+	deadline := caller.harness.clock.Now().Add(timeout)
 	expired := timeout <= 0
 	for {
 		result, untrusted, changed, err := self.snapshot(in.Ids)
@@ -205,15 +204,9 @@ func (self *harnessJobs) wait(ctx context.Context, clock Clock, in *harnessJobWa
 			}
 			return answer, err
 		}
-		if alarm == nil {
-			alarm = ClockAfterAt(clock, deadline)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-changed:
-		case <-alarm:
-			expired = true
+		err = caller.harness.Wait(ctx, &HarnessWait{Row: "K-24", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, On: "requested jobs", AgentId: caller.id, RunId: caller.run.Id(), CallId: callId, Deadline: deadline}, changed, func() error { expired = true; return nil })
+		if err != nil {
+			return nil, err
 		}
 	}
 }

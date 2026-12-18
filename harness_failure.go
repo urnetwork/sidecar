@@ -56,7 +56,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 	for {
-		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{
+		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17",
 			Method:  HarnessUiSelect,
 			Title:   fmt.Sprintf("%s failed: %s", failure.Model, failure.Code),
 			Message: message,
@@ -128,7 +128,7 @@ func (self *harnessAgent) pickModel(ctx context.Context, failure *InferError) (b
 	if len(names) == 0 {
 		return false, nil
 	}
-	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect,
+	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17", Method: HarnessUiSelect,
 		Title: "Another model", Options: names})
 	if err != nil || response.Cancelled || response.Value == nil {
 		if ctx.Err() != nil {

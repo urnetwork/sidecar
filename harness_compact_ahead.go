@@ -91,11 +91,9 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 	reason := HarnessCompactionThreshold
 	if overflow {
 		reason = HarnessCompactionOverflow
-		select {
-		case <-ctx.Done():
+		if err := self.harness.Wait(ctx, &HarnessWait{Row: "K-25", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent, On: "the prepared summary", AgentId: self.id, RunId: self.run.Id()}, pending.done, nil); err != nil {
 			self.cancelAhead()
-			return ctx.Err()
-		case <-pending.done:
+			return err
 		}
 	} else {
 		select {
