@@ -1,0 +1,151 @@
+//go:build !ios_extension && !sidecar_http
+
+// Mutation results are compared by identity on covered, changed lines. A
+// surviving mutant can be a note without becoming a passing test (§41.16).
+package sidecar
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// The same normal form for the pinned mutation-report and PIT readers.
+type templateMutant struct {
+	File   string
+	Line   int
+	Id     string
+	Status string
+}
+
+// Read a complete mutation report. Missing fields and unknown outcomes cannot
+// become a clean run. PIT emits XML, the mutation testing report uses JSON.
+func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
+	var mutants []templateMutant
+	switch reader {
+	case "pit":
+		var report struct {
+			XMLName   xml.Name `xml:"mutations"`
+			Mutations []struct {
+				Status  string `xml:"status,attr"`
+				File    string `xml:"sourceFile"`
+				Line    int    `xml:"lineNumber"`
+				Mutator string `xml:"mutator"`
+			} `xml:"mutation"`
+		}
+		decoder := xml.NewDecoder(bytes.NewReader(data))
+		if decoder.Decode(&report) != nil {
+			return nil, errTemplateReport
+		}
+		for {
+			token, err := decoder.Token()
+			if err == io.EOF {
+				break
+			}
+			if text, ok := token.(xml.CharData); err != nil || !ok || len(bytes.TrimSpace(text)) != 0 {
+				return nil, errTemplateReport
+			}
+		}
+		for _, item := range report.Mutations {
+			mutants = append(mutants, templateMutant{File: item.File, Line: item.Line, Id: item.Mutator, Status: item.Status})
+		}
+	case "mutation":
+		var report struct {
+			SchemaVersion string
+			Files         map[string]struct {
+				Mutants []struct {
+					Id       string
+					Status   string
+					Location struct{ Start struct{ Line int } }
+				}
+			}
+		}
+		if json.Unmarshal(data, &report) != nil || report.SchemaVersion == "" || len(report.Files) == 0 {
+			return nil, errTemplateReport
+		}
+		for _, file := range slices.Sorted(maps.Keys(report.Files)) {
+			if report.Files[file].Mutants == nil {
+				return nil, errTemplateReport
+			}
+			for _, item := range report.Files[file].Mutants {
+				mutants = append(mutants, templateMutant{File: file, Line: item.Location.Start.Line, Id: item.Id, Status: item.Status})
+			}
+		}
+	default:
+		return nil, errTemplateReport
+	}
+	seen := map[string]bool{}
+	for i, mutant := range mutants {
+		if !templatePath(mutant.File) || mutant.Line <= 0 || mutant.Id == "" || !programPlainText(mutant.Id, false) {
+			return nil, errTemplateReport
+		}
+		key := fmt.Sprintf("%s:%d", mutant.File, mutant.Line)
+		if seen[key] {
+			return nil, errTemplateReport
+		}
+		seen[key] = true
+		switch strings.ToLower(mutant.Status) {
+		case "killed":
+			mutants[i].Status = "killed"
+		case "survived":
+			mutants[i].Status = "survived"
+		case "no_coverage", "nocoverage":
+			mutants[i].Status = "uncovered"
+		default:
+			return nil, errTemplateReport
+		}
+	}
+	if len(mutants) == 0 {
+		return nil, errTemplateReport
+	}
+	return mutants, nil
+}
+
+// Uncovered lines cannot count as surviving covered mutants or as kills.
+func templateMutantFindings(reader string, data []byte) ([]string, error) {
+	mutants, err := templateReadMutants(reader, data)
+	if err != nil {
+		return nil, err
+	}
+	var findings []string
+	for _, mutant := range mutants {
+		if mutant.Status == "survived" {
+			findings = append(findings, fmt.Sprintf("%s:%d %s", mutant.File, mutant.Line, mutant.Id))
+		}
+	}
+	return findings, nil
+}
+
+// An independently executed candidate regression test. Coverage change is
+// reported even when it is zero. No equivalent mutant may acquire a test.
+type templateMutantTest struct {
+	Built          bool
+	Passes         [5]bool
+	FailedOnMutant bool
+	Asserts        bool
+	Duplicate      bool
+	Equivalent     bool
+	CoverageDelta  int
+}
+
+// All five unchanged runs must pass, not merely the last one.
+func (self templateMutantTest) accepted() bool {
+	return self.Built && !slices.Contains(self.Passes[:], false) && self.FailedOnMutant && self.Asserts && !self.Duplicate && !self.Equivalent
+}
+
+// Keep the exact weekly score as counts to avoid rounding down a regression.
+type templateMutationScore struct {
+	Killed  uint32
+	Covered uint32
+}
+
+// A comparison requires at least one covered mutant in each run.
+func (self templateMutationScore) keeps(previous templateMutationScore) bool {
+	return self.Covered != 0 && previous.Covered != 0 && self.Killed <= self.Covered && previous.Killed <= previous.Covered &&
+		uint64(self.Killed)*uint64(previous.Covered) >= uint64(previous.Killed)*uint64(self.Covered)
+}
