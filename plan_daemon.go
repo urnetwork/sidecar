@@ -83,7 +83,10 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall) (any
 	if method == DaemonMethodPlanList {
 		return call.Sidecar.PlanViews(ctx)
 	}
-	if !call.Confirmed || !planLoginIdKnown(args.Id) {
+	if call.Confirmed && args.Id == PlanIdGoogle {
+		return call.Sidecar.GooglePlanControl(ctx, SidecarActConfirmed, method, &args)
+	}
+	if !call.Confirmed || !planLoginIdKnown(args.Id) || args.Code != "" || args.Host != "" {
 		return nil, ErrPlanSigninRefused
 	}
 	switch method {

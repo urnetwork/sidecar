@@ -20,6 +20,8 @@ type PlanGatewayReport struct {
 
 // One standing personal login, without a provider identifier or raw reply.
 type PlanView struct {
+	// A managed offer, scoped to this machine alone.
+	Managed     *GooglePlanOffer    `json:"managed,omitempty"`
 	Id          string              `json:"id"`
 	Account     string              `json:"account"`
 	State       ConnectionState     `json:"state"`
@@ -64,7 +66,7 @@ func (self *Sidecar) PlanViews(ctx context.Context) ([]*PlanView, error) {
 		view := planViewOf(entry.Connection, me.SidecarId, grants)
 		views = append(views, view)
 	}
-	return views, nil
+	return append(views, self.googlePlanViews(ctx)...), nil
 }
 
 // Project a login only through named fields. A missing seal is a waiting
@@ -210,6 +212,9 @@ const (
 // A plan action names the service alone. The person chooses an exit in
 // Models. A sign-in cannot override that selection with an arbitrary route.
 type DaemonPlanParams struct {
+	// Only for a managed sign-in relay. Never persisted or logged.
+	Host           string `json:"host,omitempty"`
+	Code           string `json:"code,omitempty"`
 	Confirmation   string `json:"confirmation,omitempty"`
 	Replace        bool   `json:"replace,omitempty"`
 	Network        string `json:"network,omitempty"`
@@ -225,7 +230,7 @@ func PlanControlError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, safe := range []error{ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, safe := range []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, safe) {
 			return safe
 		}
@@ -256,6 +261,9 @@ type DaemonPlanGatewayParams struct {
 
 // The warning presented to the person by both CLI and desktop UI.
 func PlanGatewayWarning(planId, harness string) (string, error) {
+	if planId == PlanIdGoogle {
+		return "", ErrGooglePlanGateway
+	}
 	app := map[string]string{HarnessModelsCodex: "Codex", HarnessModelsClaudeCode: "Claude Code"}[harness]
 	plan := map[string]string{PlanIdChatGpt: "ChatGPT", PlanIdGrok: "Grok"}[planId]
 	issuer := map[string]string{PlanIdChatGpt: "OpenAI", PlanIdGrok: "xAI"}[planId]

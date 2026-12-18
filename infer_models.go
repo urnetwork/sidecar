@@ -49,6 +49,10 @@ type InferModelsLocal struct {
 
 // One model, as the person's lists show it.
 type InferModelsEntry struct {
+	// A managed task's destination, never a route for a model turn.
+	ManagedHost      string `json:"managed_host,omitempty"`
+	ManagedMachineId string `json:"managed_machine_id,omitempty"`
+	ManagedNotice    string `json:"managed_notice,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
@@ -291,6 +295,7 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	}
 	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
+	self.appendGooglePlanModels(ctx, filter, listing)
 	return listing, nil
 }
 

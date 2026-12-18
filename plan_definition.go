@@ -27,21 +27,26 @@ var ErrPlanDefinitionRefused = errors.New("plan definition refused")
 const (
 	PlanIdChatGpt        = "chatgpt"
 	PlanIdGrok           = "grok"
+	PlanIdGoogle         = "google"
 	PlanSignInBrowser    = "browser"
 	PlanSignInDeviceCode = "device_code"
 )
 
 // One provider plan. On is explicitly present even when false.
 type PlanDefinition struct {
-	Id         string         `json:"id"`
-	Name       string         `json:"name"`
-	On         *bool          `json:"on"`
-	SignIn     PlanSignIn     `json:"signin"`
-	Hosts      PlanHosts      `json:"hosts"`
-	Api        PlanApi        `json:"api"`
-	Renewal    PlanRenewal    `json:"renewal"`
-	Errors     PlanErrorCodes `json:"errors"`
-	Disclosure string         `json:"disclosure"`
+	// Managed tasks have no HTTP, sign-in client or refresh-token path.
+	Runtime      string         `json:"runtime,omitempty"`
+	LeastVersion string         `json:"least_version,omitempty"`
+	Text         string         `json:"text,omitempty"`
+	Id           string         `json:"id"`
+	Name         string         `json:"name"`
+	On           *bool          `json:"on"`
+	SignIn       PlanSignIn     `json:"signin"`
+	Hosts        PlanHosts      `json:"hosts"`
+	Api          PlanApi        `json:"api"`
+	Renewal      PlanRenewal    `json:"renewal"`
+	Errors       PlanErrorCodes `json:"errors"`
+	Disclosure   string         `json:"disclosure"`
 }
 
 // The public inputs for sign-in. Browser registration uses S256 and a name hint.
@@ -135,7 +140,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 // Whether a request URL has one of the plan's signed origins. The caller checks each outbound request
 // and uses a transport that refuses redirects carrying credentials.
 func (self *PlanDefinition) AllowsUrl(target string) bool {
-	if self == nil || self.On == nil || !*self.On {
+	if self == nil || self.Id == PlanIdGoogle || self.On == nil || !*self.On {
 		return false
 	}
 	parsed, err := url.Parse(target)
@@ -179,6 +184,9 @@ func parsePlanDefinitions(raw []byte, policyVersion uint64, settings *PlanSettin
 	}
 	seenPlanIds := map[string]bool{}
 	for index, definition := range definitions {
+		if definition == nil {
+			return nil, SupportLogPlanDefinitionsRefusalDefinition, ErrPlanDefinitionRefused
+		}
 		if refusal, err := definition.check(settings); err != nil {
 			return nil, refusal, fmt.Errorf("%w: plans[%d]: %s", ErrPlanDefinitionRefused, index, err)
 		}
@@ -195,7 +203,13 @@ func parsePlanDefinitions(raw []byte, policyVersion uint64, settings *PlanSettin
 
 // Checks the closed plan ids, sign-in modes, credential origins and response contracts. A refusal names its class.
 func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinitionsRefusal, error) {
-	if self.On == nil || self.Disclosure != "plan:"+self.Id || !serviceClientPattern.MatchString(self.SignIn.ClientId) {
+	if self != nil && self.Id == PlanIdGoogle {
+		if !googlePlanDefinition(self) {
+			return SupportLogPlanDefinitionsRefusalDefinition, errors.New("a managed Google plan requires agy, a least release and its own disclosure")
+		}
+		return 0, nil
+	}
+	if self == nil || self.On == nil || self.Disclosure != "plan:"+self.Id || !serviceClientPattern.MatchString(self.SignIn.ClientId) || self.Runtime != "" && self.Runtime != "direct" || self.LeastVersion != "" || self.Text != "" {
 		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("enablement, public client id or disclosure is invalid")
 	}
 	for _, origin := range []string{self.Hosts.Issuer, self.Hosts.Api} {

@@ -252,6 +252,9 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 		return self.local(ctx)
 	}
 	provider, _, _ := strings.Cut(model, "-")
+	if provider == PlanIdGoogle {
+		return self.local(ctx)
+	}
 	if model != "" && !planLoginIdKnown(provider) {
 		return self.brokerCatalog(ctx)
 	}
