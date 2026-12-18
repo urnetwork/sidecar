@@ -60,6 +60,7 @@ type testSshDevices struct {
 	desktop  testConfigDevice
 	server   *SshDeviceEndpoint
 	receipts []*protocol.ReachReceipt
+	actions  [][]byte
 	refuse   bool
 	editor   testHarnessFileReceiver
 	agent    *harnessAgent
@@ -73,6 +74,7 @@ func (self *testSshDevices) Append(draft *RecordDraft) ([]*RecordEntryRef, error
 	if err := RecordBodyValidate(draft.Kind, draft.Body); err != nil {
 		return nil, err
 	}
+	self.actions = append(self.actions, bytes.Clone(draft.ActionId))
 	self.receipts = append(self.receipts, draft.Body.(*protocol.ReachReceipt))
 	return nil, nil
 }
@@ -176,7 +178,7 @@ func TestSshDeviceEndpointJoinsHarnessRpc(t *testing.T) {
 		if manage && len(world.editor.grants) != 0 || !manage && (len(world.editor.grants) != 1 || world.editor.grants[0] != world.agent.id) {
 			t.Fatalf("management %t editor grants = %v", manage, world.editor.grants)
 		}
-		if len(world.receipts) != 2 {
+		if len(world.receipts) != 2 || len(world.actions[0]) != 32 || !bytes.Equal(world.actions[0], world.actions[1]) {
 			t.Fatalf("receipt count = %d", len(world.receipts))
 		}
 		open, close := world.receipts[0], world.receipts[1]
