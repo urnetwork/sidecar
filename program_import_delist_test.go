@@ -172,4 +172,5 @@ func TestProgramFeaturedLocalWithdrawal(t *testing.T) {
 	if err != nil || warning == nil || warning.Reason != "Unsafe script" || warning.Advice != "Remove this version." {
 		t.Fatalf("warning lost %v", err)
 	}
+	testFeaturedLocalKeep(t, gate)
 }
