@@ -15,7 +15,7 @@ import (
 // invoked directly rather than through the daemon's mode dispatch.
 func TestPlanMethodsNotForMcpOrSocket(t *testing.T) {
 	methods := DaemonPlanMethods()
-	if len(methods) != 7 {
+	if len(methods) != 8 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {
@@ -73,5 +73,19 @@ func TestPlanSecondAccountDecisionIsBoundAndSingleUse(t *testing.T) {
 	}, func(context.Context, SidecarActOrigin) (*PlanSigninResult, error) { confirmed = true; return nil, nil })
 	if !errors.Is(err, ErrConnectDeclined) || confirmed {
 		t.Fatalf("unexpected replacement, %v", err)
+	}
+}
+
+// No control mode of the container exposes a plan or stream method.
+func TestPlanEnclaveContainerSeesNoToken(t *testing.T) {
+	for _, mode := range []string{DaemonModeMcp, DaemonModeControl, DaemonModeHook} {
+		for _, method := range DaemonPlanMethods() {
+			if enclaveContainerSocketMethodAllowed(mode, method.Name) {
+				t.Fatalf("%s accepted %s", mode, method.Name)
+			}
+		}
+		if enclaveContainerSocketMethodAllowed(mode, enclaveModelTarget) {
+			t.Fatal("container accepted relay")
+		}
 	}
 }

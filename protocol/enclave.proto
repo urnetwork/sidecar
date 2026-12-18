@@ -188,6 +188,12 @@ message EnclaveSettingsResult {
   bytes sealed_bundle_sha256 = 1;       // SHA-256 of the sealed bytes it took
 }
 
+// ENCLAVE_MODEL_OPEN (0x140A, QD-2023): one data-class stream from a person's device to that person's agents'
+// enclave. The enclave resolves this signed-policy host and connects to port 443. The device terminates TLS.
+message EnclaveModelOpen {
+  string host = 1;
+}
+
 // POST …/{id}/evidence's body (§14.3): what the VM's init posts under its per-VM token, the answer to the last nonce it
 // took, and nothing on its first post, each post then waiting for the broker's next (EnclaveVmEvidencePoll). The
 // nonce rides beside its answer, so the broker relays each answer to the device that put that nonce without reading

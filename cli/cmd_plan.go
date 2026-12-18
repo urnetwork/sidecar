@@ -21,10 +21,14 @@ import (
 const urPlanUsage = "  ur plan ls [--json] [--network=<net>]\n" +
 	"  ur plan connect (chatgpt | grok) [--network=<net>]\n" +
 	"  ur plan disconnect <id> [--network=<net>]\n" +
-	"  ur plan replace <id> [--network=<net>]\n" + urPlanGatewayUsage
+	"  ur plan replace <id> [--network=<net>]\n" +
+	"  ur plan enclave <enclave-id> (on | off) [--network=<net>]\n" + urPlanGatewayUsage
 
 // The daemon and UI share one account projection.
 func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if urOptionBool(options, "enclave") {
+		return runUrPlanEnclave(ctx, cli, options)
+	}
 	if urOptionBool(options, "gateway") {
 		return runUrPlanGateway(ctx, cli, options)
 	}
@@ -166,4 +170,27 @@ func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParam
 	}
 	cli.printf("Connected %s.\n", args.Id)
 	return nil
+}
+
+// Establish the person’s choice for one existing Cathedral enclave. Require
+// its stable id and a fresh controlling-terminal decision in either direction.
+func runUrPlanEnclave(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	id, err := sidecar.ParseId(urOptionString(options, "<enclave-id>"))
+	if err != nil {
+		return errors.New("choose one enclave by id")
+	}
+	args := &sidecar.DaemonPlanEnclaveParams{Network: urOptionString(options, "--network"), Id: id.String(), On: urOptionBool(options, "on")}
+	question := fmt.Sprintf("Stop copying personal plan logins to enclave %s?", args.Id)
+	if args.On {
+		args.Warning = sidecar.PlanCathedralWarning
+		question = fmt.Sprintf("%s Copy your personal plan logins to enclave %s?", args.Warning, args.Id)
+	}
+	yes, err := confirmOnTty(cli, question)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errors.New("plan access is unchanged")
+	}
+	return cli.callDaemon(ctx, sidecar.DaemonMethodPlanEnclave, args, true, &struct{}{})
 }

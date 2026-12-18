@@ -154,7 +154,9 @@ type EnclaveSettingsFile struct {
 	// "agents" or "indexer" (§11.10).
 	Role     string `json:"role"`
 	Provider string `json:"provider"`
-	Label    string `json:"label"`
+	// QD-1769. Only a person can enable copies for this Cathedral agents' enclave.
+	CathedralPlanLogins bool   `json:"cathedral_plan_logins,omitempty"`
+	Label               string `json:"label"`
 	// §11.8's mode: auto, exits, none or direct.
 	Egress string `json:"egress"`
 	// The enclave's Harness settings, one JSON object, HARN's to read; empty for none.
@@ -204,6 +206,8 @@ func (self *EnclaveSettingsFile) check(enclaveId Id, settings *EnclaveSettings) 
 		return fmt.Errorf("%w: another enclave's", ErrEnclaveSettingsInvalid)
 	case !known:
 		return fmt.Errorf("%w: role", ErrEnclaveSettingsInvalid)
+	case self.CathedralPlanLogins && (self.Provider != "cathedral" || self.Role != "agents"):
+		return fmt.Errorf("%w: plan login copy", ErrEnclaveSettingsInvalid)
 	case settings.SettingsIncarnationMaxCount < len(self.Incarnations):
 		return fmt.Errorf("%w: %d incarnations", ErrEnclaveSettingsInvalid, len(self.Incarnations))
 	case settings.SettingsChipIdMaxCount < len(self.ChipIds):

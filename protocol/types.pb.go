@@ -66,6 +66,7 @@ const (
 	MessageType_ENCLAVE_SETTINGS_RESULT MessageType = 5129 // DESIGN-COMPUTE §11.7's steps in the person's own
 	// cloud; peer RPC, the device that made B sending the admitted
 	// incarnation its settings sealed to P (QD-1543)
+	MessageType_ENCLAVE_MODEL_OPEN     MessageType = 5130 // DESIGN-COMPUTE §30.8, StreamOpen metadata (QD-2023)
 	MessageType_TLS_EDGE_OPEN          MessageType = 5377
 	MessageType_TLS_HINT               MessageType = 5378 // §13; StreamOpen metadata; push tls
 	MessageType_TLS_CHARGE_BIND        MessageType = 5379
@@ -130,6 +131,7 @@ var (
 		5127: "EVIDENCE_RESULT",
 		5128: "ENCLAVE_SETTINGS",
 		5129: "ENCLAVE_SETTINGS_RESULT",
+		5130: "ENCLAVE_MODEL_OPEN",
 		5377: "TLS_EDGE_OPEN",
 		5378: "TLS_HINT",
 		5379: "TLS_CHARGE_BIND",
@@ -187,6 +189,7 @@ var (
 		"EVIDENCE_RESULT":          5127,
 		"ENCLAVE_SETTINGS":         5128,
 		"ENCLAVE_SETTINGS_RESULT":  5129,
+		"ENCLAVE_MODEL_OPEN":       5130,
 		"TLS_EDGE_OPEN":            5377,
 		"TLS_HINT":                 5378,
 		"TLS_CHARGE_BIND":          5379,
@@ -244,7 +247,7 @@ var File_protocol_types_proto protoreflect.FileDescriptor
 
 const file_protocol_types_proto_rawDesc = "" +
 	"\n" +
-	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\x85\t\n" +
+	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\x9e\t\n" +
 	"\vMessageType\x12\x15\n" +
 	"\x11MESSAGE_TYPE_NONE\x10\x00\x12\t\n" +
 	"\x05HELLO\x10\x01\x12\x10\n" +
@@ -281,7 +284,8 @@ const file_protocol_types_proto_rawDesc = "" +
 	"\bEVIDENCE\x10\x86(\x12\x14\n" +
 	"\x0fEVIDENCE_RESULT\x10\x87(\x12\x15\n" +
 	"\x10ENCLAVE_SETTINGS\x10\x88(\x12\x1c\n" +
-	"\x17ENCLAVE_SETTINGS_RESULT\x10\x89(\x12\x12\n" +
+	"\x17ENCLAVE_SETTINGS_RESULT\x10\x89(\x12\x17\n" +
+	"\x12ENCLAVE_MODEL_OPEN\x10\x8a(\x12\x12\n" +
 	"\rTLS_EDGE_OPEN\x10\x81*\x12\r\n" +
 	"\bTLS_HINT\x10\x82*\x12\x14\n" +
 	"\x0fTLS_CHARGE_BIND\x10\x83*\x12\x1b\n" +
