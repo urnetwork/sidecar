@@ -111,3 +111,29 @@ func TestHarnessUrSuggestsAnAvailableCommand(t *testing.T) {
 		t.Fatalf("unsafe or missing hint: %v", err)
 	}
 }
+
+// A terminal caller with exactly one verified ancestor can use its mentor. An asserted identity
+// never lends a different run the pairing or increases the tool ceiling.
+func TestHarnessUrTerminalReviewerUsesOnlyTheBoundRun(t *testing.T) {
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	current := world.agent(t, harnessStrengthTestWeakModel)
+	other := world.agent(t, harnessStrengthTestWeakModel)
+	mentor := &harnessTestTool{name: "mentor_ask", tier: HarnessToolTierRead, schema: []byte(`{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}`)}
+	current.toolSet.add(mentor.name, mentor, &HarnessToolSpec{Name: mentor.name, BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal}})
+	params := &HarnessCommandParams{Words: []string{"reviewer", "ask", "Is this complete?"}}
+	bound := &RunFile{RunId: current.run.Id()}
+	otherRun := &RunFile{RunId: other.run.Id()}
+	claim := &SidecarAgent{Label: current.name, Id: &current.id}
+	if reply, err := world.harness.terminalCommand(t.Context(), params, []*RunFile{bound}, nil); err != nil || reply.Text != "ok" {
+		t.Fatalf("paired terminal got %+v, %v", reply, err)
+	}
+	for _, runs := range [][]*RunFile{{otherRun}, {bound, otherRun}, nil} {
+		if _, err := world.harness.terminalCommand(t.Context(), params, runs, claim); err == nil {
+			t.Fatal("pairing crossed a run boundary")
+		}
+	}
+	current.spec.Tools = []string{harnessToolUr}
+	if _, err := world.harness.terminalCommand(t.Context(), params, []*RunFile{bound}, nil); err == nil {
+		t.Fatal("terminal bypassed the paired agent's tool ceiling")
+	}
+}
