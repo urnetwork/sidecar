@@ -190,9 +190,13 @@ func computeBookBatch(env operator.Env, ctx context.Context, settings *model.Com
 		if err := model.ComputeOpApplyInTx(env, ctx, tx, opKeys); err != nil {
 			return err
 		}
-		// the hour's storage charges draw each network's retention reserve, which is then recomputed on the balance
-		// the batch left, its rows applied (compute_storage_reserve.go)
+		// each enclave's booked intervals draw its month (compute_enclave_reserve.go); the hour's storage charges draw
+		// each network's retention reserve, which is then recomputed on the balance the batch left, its rows applied
+		// (compute_storage_reserve.go)
 		for _, networkId := range networkIds {
+			if err := computeEnclaveReserveBookInTx(env, ctx, tx, networkId, networkIdBooked[networkId]); err != nil {
+				return err
+			}
 			if err := computeStorageReserveBookInTx(env, ctx, tx, settings, networkId, networkIdBooked[networkId], now); err != nil {
 				return err
 			}
