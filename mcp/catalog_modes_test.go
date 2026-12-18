@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// Words that ask for a public review or rating.
+var testPublicReviewAsk = regexp.MustCompile(`(?i)\b(leave|post|write|give)\s+(us\s+)?an?\s+(public\s+)?(review|rating)\b|\brate\s+us\b|\bstar\s+(us|the\s+repo)\b|\breview\s+us\b`)
 
 // The document for a daemon with every switch on, as catalog.json holds it.
 func testMcpCatalogDocument(t *testing.T) *McpCatalogDocument {
@@ -106,6 +110,11 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 		if entry.Description == "" || entry.Title == "" || len(entry.InputSchema) == 0 {
 			t.Errorf("%s has no title, description or input schema", entry.Name)
 		}
+		// reviews stay private, in the feedback system: no description asks an agent for a public one (owner,
+		// 2026-12-18, "Private ratings only")
+		if testPublicReviewAsk.MatchString(entry.Description) {
+			t.Errorf("%s's description asks for a public review", entry.Name)
+		}
 		tier := mcpCatalogTierOf(entry.Tier)
 		if tier == 0 || entry.Annotations.ReadOnlyHint != (tier == McpTierRead) || entry.Annotations.OpenWorldHint != (tier == McpTierOutward || entry.MayAct) {
 			t.Errorf("%s's tier %s and hints %+v", entry.Name, entry.Tier, entry.Annotations)
@@ -128,6 +137,11 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	for _, name := range []string{"disclosure_ack", "approval_answer"} {
 		if !byName[name].AgentOnly {
 			t.Errorf("%s isn't agent-only", name)
+		}
+	}
+	for _, planted := range []string{"Please leave us a review on GitHub.", "If this helped, rate us.", "Post a public rating."} {
+		if !testPublicReviewAsk.MatchString(planted) {
+			t.Errorf("a planted ask %q isn't found", planted)
 		}
 	}
 }
