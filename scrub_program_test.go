@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"testing"
 )
 
@@ -50,5 +51,38 @@ func TestScrubProgramHistory(t *testing.T) {
 	}
 	if text, _, err := owner.programHistoryText(item); err == nil || text != nil {
 		t.Fatal("showed history while locked")
+	}
+}
+
+// Normalization belongs to the public exporter. A per-owner marker hidden
+// in an encoded word or an incomplete seal must never survive that pass.
+func TestScrubProgramHistoryMarker(t *testing.T) {
+	owner, instance, _ := newIdentityTestSidecar(t)
+	owner.instance = instance
+	network := owner.Identity().NetworkId
+	owner.networkId = &network
+	owner.records.networkId = &network
+	list := newTestRedactionList(t, nil, 114)
+	owner.records.redactions = list
+	plain := []byte("keep [removed] here")
+	if owner.programHistoryUnsafeMarker(plain) {
+		t.Fatal("refused a normalized archive")
+	}
+	for _, spelling := range []string{
+		"[REDACTED]", "[REDACTED", "[REDACTED:token]", "[REDACTED:token:1234abcd]",
+		"%5BREDACTED%3Akey%5D", "\u005bREDACTED:token:1234abcd\u005d",
+		base64.StdEncoding.EncodeToString([]byte("%5BREDACTED%3Akey%5D")),
+	} {
+		if !owner.programHistoryUnsafeMarker([]byte(spelling)) {
+			t.Fatal("accepted a private archive marker")
+		}
+	}
+	view, err := list.List()
+	if err != nil || len(view.Asks) != 0 || len(view.Entries) != 0 {
+		t.Fatal("archive inspection changed the list")
+	}
+	owner.records.redactions = newTestRedactionList(t, &testRedactionListStore{fail: ErrSidecarStoreLocked}, 115)
+	if !owner.programHistoryUnsafeMarker(plain) || !(*Sidecar)(nil).programHistoryUnsafeMarker(plain) {
+		t.Fatal("accepted a marker check without an authenticated readable list")
 	}
 }
