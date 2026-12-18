@@ -913,7 +913,8 @@ func (self *testTlsLeaseService) registrations(ctx context.Context, args *Socket
 			PublicKey:        testAdmissionKey.Public().(ed25519.PublicKey),
 			ExpireTimeMillis: uint64(testSocketNow.Add(24 * time.Hour).UnixMilli()),
 		}},
-		UrnetworkEdge: &urnetworkEdge,
+		LeaseTicketKeys: testSocketLeaseKeys(args.Registrations, statuses),
+		UrnetworkEdge:   &urnetworkEdge,
 	}, nil
 }
 

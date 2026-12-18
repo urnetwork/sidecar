@@ -4,8 +4,9 @@
 // imports no go-redis (§4.5), so what a key holds is the store's to encode.
 //
 // A group is one name of one network, (network_id, name key), and holds that name's listeners, each a
-// lease that a page renews. Its keys share one hash tag, so a Find is one script on one slot, and a page
-// crosses slots only between groups, the client's set and the network's listing.
+// lease that a page renews. Its keys share one hash tag. Each Find's pick runs as one script on one slot.
+// QD-2052 permits one prior read on that slot for all eligible failed tickets together. A page crosses
+// slots only between groups, the client's set and the network's listing.
 //
 // Time is the store's own clock, injected, and randomness arrives on Pick's request, so a fake and a Lua
 // script given the same clock and draws agree pick for pick. A store keeps a listener's lease by that
@@ -31,6 +32,14 @@
 // pair written below x for TombstoneTtl (S4). A tombstone is written only where a lease was removed, and a put at or
 // above both its numbers clears it. Positions and set versions are compared as numbers, never through a float.
 // Fences only refuse writes: no ticket is ever signed on a stored position, only on the signer's own state (X3).
+//
+// Lease keys (owner decision 821, D-SOCK-23). Every lease keeps a ticket_key, 32 random bytes the engine draws and a
+// page carries for each allowed entry. A put keeps the key the live lease already holds when that lease is of the same
+// listen_id, and otherwise takes the page's fresh one, so a heartbeat gives the listener the same key again, while a
+// new listen of the name and a lease the store lost or let expire take a fresh one. A Find's tickets are MACed under
+// the picked leases' keys, and its failed tickets are checked against the keys their leases hold now (LeaseTicketKeys).
+// A lease written before keys were kept reads as holding none, which signs no ticket until its next heartbeat writes
+// one.
 //
 // An error means the store did not answer, so the caller does not know what a write did: the engine
 // answers unavailable, and the next call heals it. Safe for concurrent use.
@@ -92,6 +101,10 @@ type SocketStorePage struct {
 	KeyEnd   []byte
 	// The entries the engine allows: sorted by name key, each inside the range, at most one per name key.
 	Registrations []*sidecar.SocketRegistration
+	// One fresh ticket_key per Registrations, in its order, sidecar.SocketTicketKeyByteCount random bytes each, which a
+	// put takes unless the live lease of the same listen_id holds one already (D-SOCK-23). A put with none here, past
+	// the list's end, keeps what the lease holds or writes none.
+	TicketKeys [][]byte
 	// The name keys of the entries the engine refused: sorted, each inside the range, none also in
 	// Registrations. Each lease of one is removed for cause at PolicyVersion, unless a newer page or a newer
 	// position wrote it. Whatever else the client's set holds in the range is unlistened.
@@ -119,6 +132,9 @@ type SocketStoreEntryOutcome struct {
 	// The position the lease stood at before the call, 0 when it held none. Above the page's
 	// PolicyVersion, a fresher process admitted it.
 	PriorPolicyVersion uint64
+	// The ticket_key the written lease holds once the call is done: the one it held for the same listen_id, or the
+	// page's fresh one (D-SOCK-23). Empty with Fenced, Stale or Taken.
+	TicketKey []byte
 }
 
 // What a removal for cause did to one lease. Neither Removed nor Kept: there was no live lease.
@@ -182,6 +198,16 @@ type SocketStoreListener struct {
 	SidecarId     *connect.Id
 	PolicyVersion uint64
 	SetVersion    uint64
+	// The lease's ticket_key, which a Find MACs this listener's ticket under (§9.6, D-SOCK-23). Empty for a lease
+	// written before keys were kept, which takes no ticket until its next heartbeat writes one.
+	TicketKey []byte
+}
+
+// What a lease's ticket_key is, for a failed ticket's check (§9.6's dialer paragraph, D-SOCK-23): the listen the live
+// lease is of, and its key.
+type SocketStoreLeaseKey struct {
+	ListenId  connect.Id
+	TicketKey []byte
 }
 
 // A network's revocation sweep claim (DESIGN-DETAILS 13.2.3): the position swept and when the claim lapses,
@@ -197,6 +223,9 @@ type SocketStoreReport struct {
 	ListenerClientId connect.Id
 	// The listen the ticket named. A report for an earlier listen of the same client is ignored.
 	ListenId connect.Id
+	// The live key that verified this report. Even the same listen_id gets a fresh key if the lease
+	// was lost and restored between LeaseTicketKeys and Pick. Pick checks both again (QD-2052).
+	TicketKey []byte
 }
 
 // One Find's call (§9.6's step 4).
@@ -228,8 +257,8 @@ type SocketStorePickRequest struct {
 	// What a group above SampleCount listeners draws its sample with, where the store samples in
 	// process. A Redis store samples with ZRANDMEMBER inside the script and ignores this.
 	SampleSeed uint32
-	// Failed tickets this dialer's last Find returned, applied before the pick so that a Find stays one
-	// call (§9.6).
+	// Reports verified against this dialer's failed tickets. The pick applies them atomically with
+	// its choice of listeners (§9.6, QD-2052).
 	Reports []*SocketStoreReport
 }
 
@@ -264,6 +293,10 @@ type SocketStore interface {
 	Pick(ctx context.Context, request *SocketStorePickRequest) (*SocketStorePickResult, error)
 	// A group's live listeners, in listener client id order: the revocation sweep's read (§9.8).
 	ListListeners(ctx context.Context, networkId connect.Id, nameKey []byte) ([]*SocketStoreListener, error)
+	// The ticket_keys of the named listeners' live leases in one group, which a Find's failed tickets are held to (§9.6,
+	// D-SOCK-23): one answer per id, in order, nil where the listener holds no live lease, a lease the store lost among
+	// them, whose failed tickets then go unverified. Writes nothing.
+	LeaseTicketKeys(ctx context.Context, networkId connect.Id, nameKey []byte, listenerClientIds []connect.Id) ([]*SocketStoreLeaseKey, error)
 	// One page of a network's listing, {sn_<network_id>}names (§2.8's sock-4), from cursor, "" first.
 	// The next cursor comes back, "" once done. A name may come back on two pages, and a lister keeps
 	// one. count bounds what one call examines, so a page may come back short or empty with a cursor.
