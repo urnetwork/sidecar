@@ -35,6 +35,8 @@ var (
 
 // The providers' tunables and switches.
 type ComputeProviderSettings struct {
+	// Chutes' confirmed adapter facts. Leaving this nil keeps the invocation header unconfirmed.
+	Chutes *ComputeChutesProviderSettings
 	// The env this engine or job serves, as WARP_ENV names it, which its host sets. Empty names no env, and so reads
 	// as production and enables no adapter.
 	Environment string

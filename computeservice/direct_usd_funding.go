@@ -23,8 +23,8 @@
 //	gamma    no gamma is minted or spent for the provider: a gamma payment recorded for it pages, once
 //
 // What stays open (K-108, and the provider's written commitment): the provider is withheld until it commits in
-// writing, so this build names no provider, adapter, rail, lead time or account for it, and no durable store holds the
-// account's holds and served cost. The settings' defaults configure no account, so the job reads nothing and the
+// writing, so this build names no provider, adapter, rail, lead time or account for it. The defaults configure no
+// account and never reach the store. Without a deployment's approved provider the job reads nothing and the
 // broker's admission refuses every call (direct_usd_balance.go).
 
 package computeservice
@@ -83,6 +83,10 @@ type ComputeDirectUsdSettings struct {
 	// The most recorded payments a run reads, every provider's, the uncredited first: 1000. A run whose read is all
 	// uncredited payments and full refuses, pausing the provider's calls.
 	PaymentReadMaxCount int
+	// Terminal receipts live as long as compute-1's charge rows, 90 days.
+	ReceiptRetention time.Duration
+	// Bound one prune transaction to the ledger's recovery batch size.
+	PruneBatchRowCount int
 	// A charged call whose usage the provider has no finished record of this long after it started pages: a day.
 	UsageMissingPageAfter time.Duration
 	// How many days before compute_reconcile's day the direct reconciliation reads: 1, so every call of the day it
@@ -104,7 +108,10 @@ type ComputeDirectUsdSettings struct {
 
 // The defaults, a new value each call: no provider or account configured.
 func DefaultComputeDirectUsdSettings() *ComputeDirectUsdSettings {
+	ledger := model.DefaultComputeLedgerSettings()
 	return &ComputeDirectUsdSettings{
+		ReceiptRetention:       ledger.ChargeRetention,
+		PruneBatchRowCount:     ledger.RecoverBatchRowCount,
 		AlertUnderPastLead:     36 * time.Hour,
 		TargetPastLead:         72 * time.Hour,
 		UncreditedPastLead:     48 * time.Hour,
@@ -127,6 +134,8 @@ func DefaultComputeDirectUsdSettings() *ComputeDirectUsdSettings {
 // call.
 func (self *ComputeDirectUsdSettings) Validate() error {
 	switch {
+	case self.ReceiptRetention <= 0 || self.PruneBatchRowCount <= 0:
+		return errors.New("compute direct usd: receipt retention and prune batch size must be positive")
 	case self.RailLead < 0 || self.ServedReflectedAfter < 0:
 		return errors.New("compute direct usd: the rail's lead time and the served cost's reflection are not negative")
 	case self.AlertUnderPastLead <= 0 || self.TargetPastLead <= self.AlertUnderPastLead:
@@ -314,8 +323,7 @@ type ComputeDirectUsdTopUpJobArgs struct {
 	// nil discards.
 	Log sidecar.Logger
 
-	// The account's durable records, which the broker's admission reads (direct_usd_balance.go). No durable store
-	// exists yet, so nil: a configured run fails and pages.
+	// The in-memory fixture's account, in place of the Env's primary.
 	store computeDirectUsdStore
 	// A test's treasury rows, in place of the Env's.
 	testTreasury computeDirectUsdTreasury
@@ -375,6 +383,9 @@ func NewComputeDirectUsdTopUpJob(args *ComputeDirectUsdTopUpJobArgs) (*ComputeDi
 		clock:    clock,
 		log:      log,
 	}
+	if self.store == nil && args.testTreasury == nil && settings.account().valid() {
+		self.store = &computeDirectUsdPostgresStore{env: env, now: clock.Now}
+	}
 	metrics := args.Metrics
 	if metrics == nil {
 		if envMetrics, err := env.Metrics(); err == nil {
@@ -406,8 +417,20 @@ type ComputeDirectUsdTopUpRun struct {
 
 // One run: see the file header.
 func (self *ComputeDirectUsdTopUpJob) Run(ctx context.Context) error {
-	_, err := self.run(ctx)
-	return err
+	result, err := self.run(ctx)
+	if err != nil || !result.Configured {
+		return err
+	}
+	if store, ok := self.store.(*computeDirectUsdPostgresStore); ok {
+		before := self.clock.Now().Add(-self.settings.ReceiptRetention)
+		for {
+			deleted, err := model.ComputeDirectUsdPrune(store.env, ctx, before, self.settings.PruneBatchRowCount)
+			if err != nil || deleted < int64(self.settings.PruneBatchRowCount) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // One run, and what it came to.
@@ -598,4 +621,9 @@ func computeDirectUsdDollars(nanoUsd int64) string {
 		grouped.WriteRune(digit)
 	}
 	return fmt.Sprintf("%s%s.%02d", sign, grouped.String(), cents)
+}
+
+// The worker uses the same interval that payment freshness is judged against.
+func (self *ComputeDirectUsdTopUpJob) BalanceReadInterval() time.Duration {
+	return self.settings.BalanceReadInterval
 }
