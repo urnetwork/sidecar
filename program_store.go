@@ -135,7 +135,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.hasReviewerChoice() {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -987,6 +987,9 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	if err != nil {
 		return nil, err
 	}
+	if source == RecordSourceObserved && program.hasReviewerChoice() {
+		return nil, ErrProgramInvalid
+	}
 	version := &ProgramVersion{
 		Program: program, EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()),
 		Seq: header.GetSeq(), PushTimeMillis: entry.PushTimeMillis, Source: source,
@@ -1044,7 +1047,7 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		}
 		spec := HarnessAgentSpec{
 			Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
-			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
+			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions, Reviewer: definition.Reviewer, ReviewerDisclosure: definition.ReviewerDisclosure,
 		}
 		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole()})
 	}

@@ -532,11 +532,12 @@ type agentxGraph struct {
 
 // The spec file carries the definition fields other than name and instructions.
 type agentxAgentSpec struct {
-	Model   string         `json:"model"`
-	Profile HarnessProfile `json:"profile"`
-	Tools   []string       `json:"tools"`
-	Budget  *HarnessBudget `json:"budget"`
-	Role    string         `json:"role"`
+	Reviewer *HarnessReviewer `json:"reviewer,omitzero"`
+	Model    string           `json:"model"`
+	Profile  HarnessProfile   `json:"profile"`
+	Tools    []string         `json:"tools"`
+	Budget   *HarnessBudget   `json:"budget"`
+	Role     string           `json:"role"`
 }
 
 // Lets the native decoder read exact integers after checking supplied budget amounts and observations are numbers.
@@ -691,7 +692,7 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
 			Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
-			Budget: spec.Budget, Instructions: instructions,
+			Budget: spec.Budget, Instructions: instructions, Reviewer: spec.Reviewer,
 		}, Role: spec.Role})
 	}
 	for _, member := range members {

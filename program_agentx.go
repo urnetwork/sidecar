@@ -308,6 +308,11 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 		if err := agentxCountQuotedText(&remaining, spec.Name, spec.Model, string(spec.Profile), agent.Role); err != nil {
 			return 0, 0, err
 		}
+		if spec.Reviewer != nil {
+			if err := agentxCountQuotedText(&remaining, spec.Reviewer.Model); err != nil {
+				return 0, 0, err
+			}
+		}
 		if err := agentxCountQuotedText(&remaining, spec.Tools...); err != nil {
 			return 0, 0, err
 		}
@@ -420,7 +425,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		path := "agents/" + spec.Name
 		specMember, err := writer.jsonMember(path+".json", agentxAgentSpec{
 			Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
-			Budget: spec.Budget, Role: agent.Role,
+			Budget: spec.Budget, Role: agent.Role, Reviewer: spec.Reviewer,
 		})
 		if err != nil {
 			return err

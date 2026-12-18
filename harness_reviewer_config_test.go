@@ -1,0 +1,93 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"errors"
+	"testing"
+)
+
+// Old manifests retain their original digest. Both the switch and the
+// exact disclosure are covered when a person adds them. A shared file can
+// transport a choice, but cannot opt the importer in or out.
+func TestHarnessReviewProgram(t *testing.T) {
+	program := testProgramDefinition()
+	before, err := ProgramManifestSha256(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &program.Agents[0].Spec
+	spec.Reviewer = &HarnessReviewer{On: true, Model: "auto"}
+	after, err := ProgramManifestSha256(program)
+	if err != nil || after == before {
+		t.Fatalf("reviewer missing from signed manifest: %v", err)
+	}
+	copy := program.clone()
+	copy.Agents[0].Spec.Reviewer.On = false
+	off, err := ProgramManifestSha256(copy)
+	if err != nil || off == before || off == after || !spec.Reviewer.On {
+		t.Fatalf("switch did not bind separately: %v", err)
+	}
+	spec.Reviewer.Model = "example-helper-high"
+	spec.ReviewerDisclosure = &HarnessReviewDisclosure{Model: spec.Reviewer.Model, Id: "inference:example", Version: 3, Label: "none"}
+	body, err := programBodyOf(program, nil, DefaultProgramSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := programFromBody(body, DefaultProgramSettings())
+	if err != nil || !reopened.hasReviewerChoice() || *reopened.Agents[0].Spec.ReviewerDisclosure != *spec.ReviewerDisclosure {
+		t.Fatalf("stored reviewer lost: %v", err)
+	}
+	spec.ReviewerDisclosure.Version++
+	changed, err := ProgramManifestSha256(program)
+	if err != nil || changed == [32]byte(body.ManifestSha256) {
+		t.Fatalf("stale acknowledgment survived: %v", err)
+	}
+	spec.ReviewerDisclosure.Model = "other-provider-high"
+	if _, err := ProgramManifestSha256(program); !errors.Is(err, ErrProgramInvalid) {
+		t.Fatal("accepted another provider's approval")
+	}
+	if _, err := (&ProgramStore{}).Put(t.Context(), &ProgramPutArgs{Program: program, Source: RecordSourceObserved}); !errors.Is(err, ErrProgramConfirmationRequired) {
+		t.Fatal("agent authored a review preference")
+	}
+}
+
+// A template's author may not speak for the person installing it.
+func TestHarnessReviewArchive(t *testing.T) {
+	world := newTestProgramImportWorld(t, nil)
+	program := testImportProgram()
+	program.Agents[0].Spec.Reviewer = &HarnessReviewer{Model: "auto", On: false}
+	sheet := world.review(t, testImportFile(t, program, nil))
+	result, err := world.importer.Import(t.Context(), sheet.ReviewId, testImportChoices(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if world.store.program(result.ProgramId).hasReviewerChoice() {
+		t.Fatal("an imported program changed the member's review choice")
+	}
+}
+
+// The verified member config is the only source of default settings.
+func TestHarnessReviewMemberConfig(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	read := func(raw string) (*harnessReviewSettings, error) {
+		world.vault.put(world.phone, []byte(raw))
+		config, err := world.store.Read(t.Context())
+		if err != nil {
+			return nil, err
+		}
+		return harnessReviewersFromConfig(config)
+	}
+	settings, err := read(`{"version":1,"default_reviewer":{"reviewer":{"model":"auto","on":false}},"agent_reviewers":{"lead":{"reviewer":{"model":"auto","on":true}}}}`)
+	if err != nil || settings.defaultChoice.Reviewer.On || !settings.agents["lead"].Reviewer.On {
+		t.Fatalf("member switches: %+v %v", settings, err)
+	}
+	for _, raw := range []string{`{"version":1,"default_reviewer":null}`, `{"version":1,"default_reviewer":{"reviewer":{"model":"auto"}}}`, `{"version":1,"agent_reviewers":{"lead":{"reviewer":{"model":"auto","on":false,"tools":["mail.send"]}}}}`} {
+		if _, err := read(raw); err == nil {
+			t.Fatalf("silent switch from %q", raw)
+		}
+	}
+	if err := (&Sidecar{}).SetHarnessReviewer(t.Context(), &HarnessReviewerParams{Model: "none"}, false); !errors.Is(err, ErrHarnessReviewPersonOnly) {
+		t.Fatal("unconfirmed switch")
+	}
+}

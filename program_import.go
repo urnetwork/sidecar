@@ -384,6 +384,8 @@ func (self *Program) clone() *Program {
 	for i, agent := range self.Agents {
 		copied.Agents[i] = agent
 		copied.Agents[i].Spec.Tools = slices.Clone(agent.Spec.Tools)
+		copied.Agents[i].Spec.Reviewer = agent.Spec.Reviewer.clone()
+		copied.Agents[i].Spec.ReviewerDisclosure = agent.Spec.ReviewerDisclosure.clone()
 		if agent.Spec.Budget != nil {
 			budget := *agent.Spec.Budget
 			copied.Agents[i].Spec.Budget = &budget

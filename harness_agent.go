@@ -38,6 +38,11 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// A person's explicit delivery check. Nil inherits the member default
+	// for a program or unattended run, and leaves an attended agent off.
+	Reviewer *HarnessReviewer
+	// A person's acknowledgment of the exact named reviewer's disclosure.
+	ReviewerDisclosure *HarnessReviewDisclosure
 	// Registered at start (§20.5); empty takes the harness config's default.
 	Name string
 	// A canonical name (§6.3), or an alias.
