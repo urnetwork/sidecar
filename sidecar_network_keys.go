@@ -29,6 +29,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
 	}
 	return &GkmGroupClientArgs{
+		SupportLog:             self.settings.SupportLog,
 		SidecarId:              identity.SidecarId,
 		NetworkId:              *networkId,
 		Api:                    api,

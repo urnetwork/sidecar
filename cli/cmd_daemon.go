@@ -76,6 +76,7 @@ type urStatusParams struct {
 
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
 type urStatusReply struct {
+	Version    string `json:"version,omitempty"`
 	Instance   string `json:"instance"`
 	State      string `json:"state,omitempty"`
 	Reason     string `json:"reason,omitempty"`
@@ -478,6 +479,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				decodeUrParams(call, params)
 				status, noSidecar := target.status()
 				reply := &urStatusReply{
+					Version:    sidecar.Version,
 					Instance:   instance,
 					State:      string(status.State),
 					Reason:     string(status.Reason),
@@ -800,7 +802,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]no git found, so this daemon serves no local git tier: %s", err)
 		}
-		if executable, err := os.Executable(); err == nil {
+		if executable, err := urHarnessExecutable(); err == nil {
 			urDaemonClients.HookCommand, urDaemonClients.HookEnvironment = urDaemonGitHookCommand(executable, cli.instance)
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
