@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Wait for every dependency of at least one named item using the same rules as dispatch."""
+import argparse
+import json
+import runpy
+import sys
+import time
+from pathlib import Path
+
+
+def main():
+    """Unknown names, holds and empty dependency lists never count as delivered."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--minutes", type=float, default=0)
+    args = parser.parse_args()
+    request = json.load(sys.stdin)
+    deadline = time.monotonic() + args.minutes * 60
+    tool = Path(__file__).resolve()
+    board = runpy.run_path(str(tool.with_name("board-progress")))["Board"]
+    while True:
+        snapshot = board(tool.parents[4])
+        ready = [track for track, deps in request.items() if deps and all(snapshot.ready(d) for d in deps)]
+        if ready:
+            print("\n".join(ready))
+            return
+        left = deadline - time.monotonic()
+        if left <= 0:
+            print("none ready")
+            sys.exit(1)
+        time.sleep(min(30, left))
+
+
+if __name__ == "__main__":
+    main()

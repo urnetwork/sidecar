@@ -96,19 +96,24 @@ type codexGatewayRootValue struct {
 }
 
 // The root keys' values, in order.
-func codexGatewayRoot(home string, gateway *HarnessGateway) []*codexGatewayRootValue {
+func codexGatewayRoot(home string, template *harnessTemplate) []*codexGatewayRootValue {
+	gateway := template.gateway
+	directory := template.locations.ConfigDirectory
+	if directory == "" {
+		directory = filepath.Join(home, ".codex")
+	}
 	return []*codexGatewayRootValue{
 		{key: codexGatewayKeyModelProvider, value: codexGatewayProviderId},
 		{key: codexGatewayKeyModel, value: gateway.Tiers[sidecar.HarnessModelsTierModel]},
-		{key: codexGatewayKeyModelCatalog, value: filepath.Join(home, ".codex", codexGatewayModelsFileName)},
+		{key: codexGatewayKeyModelCatalog, value: filepath.Join(directory, codexGatewayModelsFileName)},
 		{key: codexGatewayKeyWebSearch, value: codexGatewayWebSearchDisabled},
 	}
 }
 
 // The root keys' statements, each ending in a newline.
-func codexGatewayRootText(home string, gateway *HarnessGateway) string {
+func codexGatewayRootText(home string, template *harnessTemplate) string {
 	text := strings.Builder{}
-	for _, root := range codexGatewayRoot(home, gateway) {
+	for _, root := range codexGatewayRoot(home, template) {
 		text.WriteString(root.key + " = " + harnessTomlString(root.value) + "\n")
 	}
 	return text.String()
@@ -175,7 +180,7 @@ func codexGatewayProfile(home string, template *harnessTemplate) ([]byte, error)
 	}
 	text := "# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install codex --gateway: run codex --profile " +
 		CodexGatewayProfileName + "\n"
-	text += codexGatewayRootText(home, template.gateway) + "\n" + codexGatewayProviderBlock(template)
+	text += codexGatewayRootText(home, template) + "\n" + codexGatewayProviderBlock(template)
 	return []byte(text), nil
 }
 
@@ -323,7 +328,7 @@ func codexGatewayDefaultEdit(content []byte, document *harnessTomlDocument, home
 	}
 	values := codexRootValues(document)
 	inserted := strings.Builder{}
-	for _, root := range codexGatewayRoot(home, template.gateway) {
+	for _, root := range codexGatewayRoot(home, template) {
 		value, ok := values[root.key]
 		if !ok {
 			inserted.WriteString(root.key + " = " + harnessTomlString(root.value) + "\n")
@@ -357,7 +362,7 @@ func codexGatewayDefaultFound(document *harnessTomlDocument, home string, templa
 	}
 	values := codexRootValues(document)
 	root := map[string]any{}
-	for _, wanted := range codexGatewayRoot(home, template.gateway) {
+	for _, wanted := range codexGatewayRoot(home, template) {
 		if value, ok := values[wanted.key]; ok {
 			root[wanted.key] = value.value
 		}
@@ -368,7 +373,7 @@ func codexGatewayDefaultFound(document *harnessTomlDocument, home string, templa
 // The default's entries as the template renders them.
 func codexGatewayDefaultEntries(home string, template *harnessTemplate) map[string]any {
 	root := map[string]any{}
-	for _, wanted := range codexGatewayRoot(home, template.gateway) {
+	for _, wanted := range codexGatewayRoot(home, template) {
 		root[wanted.key] = wanted.value
 	}
 	return map[string]any{"root": root, "provider": codexGatewayProvider(template)}
@@ -402,7 +407,7 @@ func (self *codexInstallAdapter) gatewayReplaced(path string, content []byte, ex
 		TablesPrefix: codexTablesPrefix(content),
 	}
 	values := codexRootValues(document)
-	for _, root := range codexGatewayRoot("", template.gateway) {
+	for _, root := range codexGatewayRoot("", template) {
 		value, ok := values[root.key]
 		if !ok {
 			replaced.Keys = append(replaced.Keys, &harnessGatewayReplacedKey{Key: root.key, Absent: true})

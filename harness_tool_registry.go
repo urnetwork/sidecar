@@ -6,9 +6,9 @@
 // enclave_*, SSH's ssh_exec, LSTN's listeners_list, INFER's models_list, BAL's compute_*, and the Harness's own.
 //
 // A registration names the tool, the profiles it serves (§7.5's local and enclave columns), whether it is built in
-// (only a built-in may mark keep: false, §24.9), the skill it comes with, if any, and a constructor taking the Harness,
-// which builds the tool once per Harness, or answers ErrHarnessToolOff where its feature is off on that host. A second
-// registration of a name panics at start. The local profile is §7.5's local column: no bash, no host
+// (only a built-in may mark keep: false, §24.9), the system section it comes with, if any, and a constructor taking
+// the Harness, which builds the tool once per Harness, or answers ErrHarnessToolOff where its feature is off on that
+// host. A second registration of a name panics at start. The local profile is §7.5's local column: no bash, no host
 // path and no process (CO-6, IC-7); the enclave profile its enclave column, wired by HARN-M14-05.
 //
 // HarnessToolRegistry is one Harness's tools, built from the registrations; safe for concurrent use once built.
@@ -26,11 +26,18 @@ import (
 // leaves the support tools out (§28.21): the tool is left out quietly, as a failing constructor is not.
 var ErrHarnessToolOff = errors.New("the tool's feature is off on this host")
 
-// A skill a tool comes with (§28.4's support): its SKILL.md, which the system message of an agent whose tools hold any
-// of its tools lists after the sidecar skill's, once, and which the tool budget counts once.
+// A system section a tool comes with (§20.9's list of the area skills, skill_read's): its name and text, which the
+// system message of an agent whose tools hold any of its tools lists after the sidecar skill's, once, and which the
+// tool budget counts once.
 type HarnessToolSkill struct {
 	Name string
 	Text string
+}
+
+// A built tool whose section depends on its Harness, as skill_read's list of the Harness's skill set does: the registry
+// takes its section in place of the registration's Skill.
+type harnessToolSkillSource interface {
+	toolSkill() *HarnessToolSkill
 }
 
 // A tool profile (§7.5).
@@ -50,7 +57,8 @@ type HarnessToolSpec struct {
 	Profiles []HarnessProfile
 	// Whether it is built into sidecar, the only kind whose keep: false details are honored (§24.9).
 	BuiltIn bool
-	// The skill it comes with, nil for none; the tools of one skill share one.
+	// The section it comes with, nil for none; the tools of one section share one. A built tool may name its own
+	// (harnessToolSkillSource).
 	Skill *HarnessToolSkill
 	// Whether only a lean agent declares it (§7.4's tools_load and context_edit): a guided set leaves it out, whether
 	// the spec names it or the profile's whole set is taken.
@@ -112,6 +120,11 @@ func newHarnessToolRegistry(harness *Harness, specs map[string]*HarnessToolSpec)
 				harness.log.Warningf("[harness]tool %s is left out: %v", name, err)
 			}
 			continue
+		}
+		if source, ok := tool.(harnessToolSkillSource); ok {
+			built := *spec
+			built.Skill = source.toolSkill()
+			spec = &built
 		}
 		registry.nameTools[name] = &harnessRegisteredTool{spec: spec, tool: tool}
 	}

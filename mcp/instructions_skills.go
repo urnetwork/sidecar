@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -15,11 +16,12 @@ import (
 
 const (
 	mcpPublishedSkillInstructions    = "The published integration skills are in urnetwork/skill."
-	mcpCodexSkillPresentInstructions = "Read sidecar first. The release skill is present in the Codex user directory ~/.agents/skills/. " + mcpPublishedSkillInstructions
+	mcpCodexSkillHead                = "Read sidecar first. The release skill is present in the Codex user directory ~/.agents/skills/. "
+	mcpCodexSkillPresentInstructions = mcpCodexSkillHead + mcpPublishedSkillInstructions
 	mcpCodexInstallSkillInstructions = "Run ur install codex to add integration skills. " + mcpPublishedSkillInstructions
 )
 
-// Adds the fixed installed-skill paragraph before the existing claims text, using the daemon's own installation scope.
+// Adds the installed-skill paragraph before the existing claims text, using the daemon's own installation scope.
 func (self *McpServer) instructionsWithSkills(ctx context.Context, claims string) string {
 	daemon, ok := self.daemon.(*daemonMcpDaemon)
 	if !ok || ctx.Err() != nil {
@@ -45,7 +47,7 @@ func (self *McpServer) instructionsWithSkills(ctx context.Context, claims string
 	}
 	home, stateDirectory, instance := daemon.daemon.McpSkillScope()
 	if executable, err := executableOf(); err == nil {
-		head = mcpCodexUserSkillInstructions(ctx, home, stateDirectory, instance, executable, self.settings.Ingest)
+		head = mcpCodexUserSkillInstructions(ctx, home, stateDirectory, instance, executable, self.settings, available)
 	}
 	if len(head) > available {
 		return claims
@@ -54,7 +56,8 @@ func (self *McpServer) instructionsWithSkills(ctx context.Context, claims string
 }
 
 // Selects instructions from this instance's Codex user configuration and adapter-owned release skill.
-func mcpCodexUserSkillInstructions(ctx context.Context, home, stateDirectory, instance, executable string, ingest *sidecar.SidecarIngestSettings) string {
+func mcpCodexUserSkillInstructions(ctx context.Context, home, stateDirectory, instance, executable string, settings *McpServerSettings, available int) string {
+	ingest := settings.Ingest
 	if ctx.Err() != nil || !filepath.IsAbs(home) || executable == "" || ingest == nil || ingest.HarnessConfigByteCount <= 0 {
 		return mcpCodexInstallSkillInstructions
 	}
@@ -92,6 +95,15 @@ func mcpCodexUserSkillInstructions(ctx context.Context, home, stateDirectory, in
 		if !mcpCodexProtectedScopeMatches(root, home, location, adapter, seal, template, ingest) {
 			return mcpCodexInstallSkillInstructions
 		}
+		if record := readHarnessSkillStatusRecord(stateDirectory, seal, ingest.HarnessConfigByteCount); record != nil {
+			// The release core lists the areas in the recorded set. Reproduce that rendering for comparison.
+			if record.Pending != nil || ctx.Err() != nil {
+				return mcpCodexInstallSkillInstructions
+			}
+			status := inspectHarnessSkillDirectory(root, home, location, HarnessSkillStatus{}, seal, record, ingest.HarnessConfigByteCount)
+			return mcpInstalledSkillInstructions(status, mcpSkillSet(settings), available)
+		}
+		// Before the skill record the installed core had no area list.
 		core := &harnessSkillFile{skill: sidecar.SkillName}
 		path := filepath.Join(location, harnessSkillsDirectoryName, core.skill, harnessSkillFileName)
 		relative, err := filepath.Rel(home, path)
@@ -106,6 +118,31 @@ func mcpCodexUserSkillInstructions(ctx context.Context, home, stateDirectory, in
 		break
 	}
 	return mcpCodexInstallSkillInstructions
+}
+
+// Names only skills available through skill_read whose installed bytes match the release. Drop whole names
+// from the end to leave the claims intact. The names and sentences are ASCII.
+func mcpInstalledSkillInstructions(status HarnessSkillStatus, set []*sidecar.SidecarSkill, available int) string {
+	present := func(name string) bool {
+		return slices.Contains(status.Installed, name) && !slices.Contains(status.Changed, name)
+	}
+	if !present(sidecar.SkillName) {
+		return mcpCodexInstallSkillInstructions
+	}
+	names := []string{}
+	for _, skill := range set {
+		if skill.Name != sidecar.SkillName && present(skill.Name) {
+			names = append(names, skill.Name)
+		}
+	}
+	for len(names) > 0 {
+		head := mcpCodexSkillHead + "Installed area skills include " + strings.Join(names, ", ") + ". " + mcpPublishedSkillInstructions
+		if len(head) <= available {
+			return head
+		}
+		names = names[:len(names)-1]
+	}
+	return mcpCodexSkillPresentInstructions
 }
 
 // Matches the protected installation files with or without the historical block of skill hashes.

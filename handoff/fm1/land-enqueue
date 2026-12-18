@@ -1,0 +1,68 @@
+#!/usr/bin/env -S python3 -I
+"""Submit a verified handoff once, even if the caller retries after a lost response."""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+
+
+def submit(stack, track, lane, line):
+    """Serialize with batch claims and keep the first entry's contents and order."""
+    state = stack / "state/fm1"
+    queue = state / "landq"
+    handoff = stack / "scratch" / track / "LAND-HANDOFF.md"
+    filename = track + ".json"
+    with (queue / ".batch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        receipt = state / "status" / filename
+        if receipt.exists():
+            result = json.loads(receipt.read_text())
+            if result.get("track") != track:
+                raise ValueError(f"wrong track in {receipt}")
+            if result["status"] in {"landed", "verified"}:
+                return f"{track} already {result['status']}"
+        for path in (queue / filename, queue / "claimed" / filename):
+            if path.exists():
+                if json.loads(path.read_text())["track"] != track:
+                    raise ValueError(f"wrong track in {path}")
+                return f"{track} already queued or being landed"
+        if not (stack.parent / ".tracks" / track).is_dir():
+            raise ValueError(f"missing worktree for {track}")
+        if not line.strip() or not handoff.is_file() or not handoff.read_text().strip():
+            raise ValueError(f"provide a summary and write {handoff}")
+        entry = dict(track=track, lane=lane, line=line, handoff=str(handoff),
+                     queued_at=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+        with tempfile.NamedTemporaryFile(dir=queue, mode="w", delete=False) as output:
+            json.dump(entry, output, indent=1)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(output.name, queue / filename)
+        return "queued " + track
+
+
+def main():
+    """Keep the manual and automated lane interfaces identical."""
+    tool = Path(__file__).resolve()
+    stack = tool.parents[3]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("track")
+    parser.add_argument("lane")
+    parser.add_argument("summary")
+    args = parser.parse_args()
+    if stack.name != ".stack":
+        parser.error("run the installed command from .stack/scratch/lanes/fm1")
+    name = runpy.run_path(str(tool.with_name("board-progress")))["name"]
+    print(submit(stack, name(args.track), args.lane, args.summary))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        print(f"land-enqueue: {error}", file=sys.stderr)
+        sys.exit(65)
