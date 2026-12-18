@@ -210,6 +210,7 @@ func sessionResponsesItems(request map[string]any) (*sessionGatewayItems, error)
 			return nil, err
 		}
 		for _, object := range objects {
+			delete(object, inferCacheBreakpointMember)
 			items.input = append(items.input, sessionResponsesNormalize(object))
 		}
 	}

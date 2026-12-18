@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-// The native reader offers the embedded Connections skill only to an eligible, explicitly selected Harness.
+// The native reader offers the embedded Connections skill to an eligible Harness whose set holds it, as the default set
+// does (QD-1869).
 func TestHarnessReadsSelectedConnectionsSkill(t *testing.T) {
 	const request = `{"name":"sidecar-connections"}`
 	want := testSkillReadFixture(t, "testdata/skill/sidecar-connections.md")
@@ -30,8 +31,8 @@ func TestHarnessReadsSelectedConnectionsSkill(t *testing.T) {
 		settings  *SkillSettings
 		available bool
 	}{
-		{name: "default selection", profile: HarnessProfileLocal},
-		{name: "settings predating selection", profile: HarnessProfileLocal, settings: legacy},
+		{name: "default selection", profile: HarnessProfileLocal, available: true},
+		{name: "settings predating selection", profile: HarnessProfileLocal, settings: legacy, available: true},
 		{name: "explicit local selection", profile: HarnessProfileLocal, settings: selected, available: true},
 		{name: "explicit enclave selection", profile: HarnessProfileEnclave, settings: selected, available: true},
 		{name: "tier withholds", profile: HarnessProfileEnclave, settings: withheld},

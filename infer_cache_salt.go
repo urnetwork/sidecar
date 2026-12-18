@@ -4,8 +4,10 @@
 // remote call's system text starts with, [ur:<64 hex>], the hex of 32 random bytes. A provider's shared cache matches
 // only identical prefixes, so a prompt that starts with one run's salt never matches another caller's, whatever text the
 // two share. Each run has one salt, the same on the TEE path and the direct path: a run's own calls keep their cache
-// hits, and no two runs share any. A salt is drawn, never derived: no key, member id or run id goes into it, so nothing
-// another sidecar holds gives it.
+// hits, and no two independent runs share any. A run's children take their root run's salt, which the head they share
+// with it needs (DESIGN-SECOND-PASS.md entry 25 §50.4 rule 8 and §50.6, D-CACHE-9; harness_agent.go's
+// harnessCacheSaltLine), so a provider sees a root run and its children together, as it would anyway. A salt is drawn,
+// never derived: no key, member id or run id goes into it, so nothing another sidecar holds gives it.
 //
 //	Harness run  its salt is drawn as it starts and kept as the first line of its recorded system text, before the
 //	             sidecar skill (harness_agent.go). Every request of the run is rendered from the record, so each call
@@ -20,6 +22,8 @@
 //
 // The line is the system text's first, never appended (§6.6). A remote path takes a call's salt by SaltRequest, which
 // gives the line apart from the request, since a provider's half writes it first (InferProviderRequestArgs).
+//
+// A provider that routes on a key is sent one derived from the salt (infer_cache_routing_key.go); this file only draws.
 //
 // Functions here are safe for concurrent use, and so is an InferRunSalts. testHookSecret sees every salt drawn.
 

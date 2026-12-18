@@ -1,0 +1,318 @@
+// File-only harness discovery. The release list gates even the probes for each row.
+package main
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
+)
+
+// Per invocation so fixtures can supply a system prefix without searching the host.
+type urInstallSettings struct {
+	// Fixed program and app roots outside the home. Empty disables system probes.
+	programDirs, appDirs []string
+	// Bounds package metadata and npm config reads in bytes. Nonpositive disables them.
+	metadataByteCount int64
+	// Allows a split arrow sequence to arrive after escape. Nonpositive decides immediately.
+	escapeDelay time.Duration
+	// Enabled by the release after Grok's native surface passes conformance.
+	grokTui bool
+}
+
+// No recursive search or subprocesses, even to learn npm's prefix.
+func defaultUrInstallSettings() *urInstallSettings {
+	settings := &urInstallSettings{metadataByteCount: 1024 * 1024, escapeDelay: 50 * time.Millisecond}
+	if runtime.GOOS != "windows" {
+		settings.programDirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}
+	}
+	if runtime.GOOS == "darwin" {
+		settings.appDirs = []string{"/Applications"}
+	}
+	return settings
+}
+
+// The table follows the order used for both questions and writes.
+type urHarnessLocation struct {
+	binary, config, variable, app string
+	markers                       []string
+}
+
+// A fresh table keeps each release's discovery independent.
+func urHarnessLocations() []urHarnessLocation {
+	return []urHarnessLocation{
+		{binary: "claude", config: ".claude", variable: "CLAUDE_CONFIG_DIR"},
+		{binary: "codex", config: ".codex", variable: "CODEX_HOME", app: "ChatGPT"},
+		{binary: "grok", config: ".cursor", variable: "CURSOR_CONFIG_DIR", app: "Cursor"},
+		{binary: "agy", config: ".gemini", app: "Antigravity", markers: []string{"antigravity-cli", "antigravity", "antigravity-ide"}},
+		{binary: "gemini", config: ".gemini", variable: "GEMINI_CLI_HOME", markers: []string{"settings.json"}},
+		{binary: "copilot", config: ".copilot", variable: "COPILOT_HOME"},
+	}
+}
+
+// Only explicit environment overrides and conformance-gated entries alter the default layout.
+func (self *urCli) installLocations(harness, home string) mcp.HarnessInstallLocations {
+	locations := mcp.HarnessInstallLocations{}
+	for _, row := range urHarnessLocations() {
+		if row.binary == harness && row.variable != "" {
+			if dir := self.getenv(row.variable); dir != "" {
+				if harness == "gemini" {
+					dir = filepath.Join(dir, ".gemini")
+				}
+				locations.ConfigDirectory = filepath.Clean(dir)
+			}
+		}
+	}
+	if harness == "grok" && self.installSettings.grokTui {
+		locations.GrokDirectory = self.getenv("GROK_HOME")
+		if locations.GrokDirectory == "" {
+			locations.GrokDirectory = filepath.Join(home, ".grok")
+		}
+	}
+	return locations
+}
+
+// Reject pipes, large files and read failures. No contents enter the display other than the version.
+func (self *urInstallSettings) metadata(path string) []byte {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > self.metadataByteCount {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, self.metadataByteCount+1))
+	if err != nil || int64(len(data)) > self.metadataByteCount {
+		return nil
+	}
+	return data
+}
+
+// PATH wins where several installers own the same binary name. Also probe locations GUI launches omit.
+func (self *urCli) installProgramDirs(home string) []string {
+	dirs := filepath.SplitList(self.getenv("PATH"))
+	for _, suffix := range []string{".local/bin", ".volta/bin", ".asdf/shims", ".nodenv/shims", ".local/share/mise/shims", ".npm-global/bin"} {
+		dirs = append(dirs, filepath.Join(home, suffix))
+	}
+	dirs = append(dirs, self.installSettings.programDirs...)
+	for _, line := range strings.Split(string(self.installSettings.metadata(filepath.Join(home, ".npmrc"))), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(key) == "prefix" {
+			prefix := strings.Trim(strings.TrimSpace(value), "'\"")
+			prefix = strings.ReplaceAll(prefix, "${HOME}", home)
+			if strings.HasPrefix(prefix, "~/") {
+				prefix = filepath.Join(home, prefix[2:])
+			}
+			if filepath.IsAbs(prefix) {
+				dirs = append(dirs, filepath.Join(prefix, "bin"))
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		dirs = append(dirs, filepath.Join(self.getenv("APPDATA"), "npm"), filepath.Join(self.getenv("LOCALAPPDATA"), "Microsoft", "WinGet", "Links"))
+	}
+	return dirs
+}
+
+// One path per distinct program, following links for status and version only.
+func (self *urCli) installPrograms(home string, dirs []string, binary string) []string {
+	names := []string{binary}
+	dirs = slices.Clone(dirs)
+	switch binary {
+	case "claude":
+		dirs = append(dirs, filepath.Join(home, ".claude/local"))
+	case "codex":
+		dirs = append(dirs, self.getenv("CODEX_INSTALL_DIR"), filepath.Join(self.getenv("LOCALAPPDATA"), "Programs/OpenAI/Codex/bin"))
+	case "grok":
+		names = append(names, "cursor-agent")
+		dir := self.getenv("GROK_HOME")
+		if dir == "" {
+			dir = filepath.Join(home, ".grok")
+		}
+		dirs = append(dirs, filepath.Join(dir, "bin"))
+	case "agy":
+		dirs = append(dirs, filepath.Join(self.getenv("LOCALAPPDATA"), "agy/bin"))
+	}
+	extensions := []string{""}
+	if runtime.GOOS == "windows" {
+		extensions = []string{".exe", ".cmd", ".bat", ".com"}
+	}
+	seen := map[string]bool{}
+	var programs []string
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		for _, name := range names {
+			for _, extension := range extensions {
+				path := filepath.Join(dir, name+extension)
+				info, err := os.Stat(path)
+				if err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+					continue
+				}
+				target, err := filepath.EvalSymlinks(path)
+				if err != nil || seen[target] {
+					continue
+				}
+				seen[target] = true
+				programs = append(programs, path)
+			}
+		}
+	}
+	return programs
+}
+
+// A numeric version in the native installer link or a package's own metadata.
+func (self *urInstallSettings) version(path string) string {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return ""
+	}
+	for part := target; filepath.Dir(part) != part; part = filepath.Dir(part) {
+		if filepath.Base(filepath.Dir(part)) == "versions" {
+			value := filepath.Base(part)
+			if value != "" && '0' <= value[0] && value[0] <= '9' {
+				return value
+			}
+		}
+	}
+	for _, dir := range []string{filepath.Dir(target), filepath.Dir(filepath.Dir(target))} {
+		var manifest struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(self.metadata(filepath.Join(dir, "package.json")), &manifest) == nil && manifest.Version != "" {
+			return manifest.Version
+		}
+	}
+	return ""
+}
+
+// Only version strings explicitly associated with the bundle version key count.
+func (self *urInstallSettings) bundleVersion(path string) string {
+	reader := xml.NewDecoder(strings.NewReader(string(self.metadata(filepath.Join(path, "Contents/Info.plist")))))
+	version := false
+	for {
+		token, err := reader.Token()
+		if err != nil {
+			return ""
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if start.Name.Local == "key" || version && start.Name.Local == "string" {
+			var value string
+			if reader.DecodeElement(&value, &start) != nil {
+				return ""
+			}
+			if version && start.Name.Local == "string" {
+				return value
+			}
+			version = value == "CFBundleShortVersionString"
+		}
+	}
+}
+
+// Collapse the home prefix only on a component boundary.
+func urInstallPath(home, path string) string {
+	if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
+		return filepath.Join("~", rel)
+	}
+	return path
+}
+
+// The strong evidence checks a row. A marker or shared configuration alone never opts a person in.
+func (self *urCli) findHarnesses(home string) ([]urHarnessChoice, string) {
+	dirs := self.installProgramDirs(home)
+	var rows []urHarnessChoice
+	for _, location := range urHarnessLocations() {
+		binary := location.binary
+		if mcp.HarnessReleased(binary, self.ingest) != nil {
+			continue
+		}
+		paths := self.installPrograms(home, dirs, binary)
+		evidence, version := "", ""
+		if len(paths) > 0 {
+			evidence = urInstallPath(home, paths[0])
+			version = self.installSettings.version(paths[0])
+			for _, path := range paths[1:] {
+				evidence += ", also at " + urInstallPath(home, path)
+			}
+		} else if location.app != "" {
+			for _, dir := range append(slices.Clone(self.installSettings.appDirs), filepath.Join(home, "Applications")) {
+				path := filepath.Join(dir, location.app+".app")
+				if info, err := os.Stat(path); err == nil && info.IsDir() {
+					evidence = urInstallPath(home, path)
+					version = self.installSettings.bundleVersion(path)
+					break
+				}
+			}
+		}
+		strong := evidence != ""
+		if !strong {
+			dir := self.installLocations(binary, home).ConfigDirectory
+			if dir == "" {
+				dir = filepath.Join(home, location.config)
+			}
+			markers := []string{dir}
+			if len(location.markers) > 0 {
+				markers = nil
+				for _, name := range location.markers {
+					markers = append(markers, filepath.Join(dir, name))
+				}
+			}
+			if binary == "claude" {
+				markers = append(markers, dir+".json", filepath.Join(dir, ".claude.json"))
+			}
+			if binary == "grok" {
+				grok := self.getenv("GROK_HOME")
+				if grok == "" {
+					grok = filepath.Join(home, ".grok")
+				}
+				markers = append(markers, grok)
+			}
+			if !slices.ContainsFunc(markers, func(path string) bool {
+				if !filepath.IsAbs(path) {
+					return false
+				}
+				_, err := os.Stat(path)
+				return err == nil
+			}) {
+				continue
+			}
+			evidence = "config only: no " + binary + " found"
+		}
+		if version != "" {
+			evidence += " · " + version
+		}
+		name, _ := mcp.HarnessOwnModels(binary)
+		rows = append(rows, urHarnessChoice{binary: binary, label: sidecar.HarnessSanitizeLine(fmt.Sprintf("%-8s %s · %s", binary, name, evidence)), checked: strong})
+	}
+	var others, commands []string
+	for _, binary := range []string{"opencode", "goose", "aider", "zed", "continue", "cline", "roo", "pi"} {
+		if len(self.installPrograms(home, dirs, binary)) == 0 {
+			continue
+		}
+		others = append(others, binary)
+		command := "ur gateway config " + binary
+		if binary == "aider" || binary == "pi" {
+			command = "ur gateway run " + binary + " -- " + binary
+		}
+		commands = append(commands, command)
+	}
+	if len(others) == 0 {
+		return rows, ""
+	}
+	return rows, "Also found: " + strings.Join(others, ", ") + ". ur install doesn't set them up. To use ur's models in them:\n" + strings.Join(commands, ", ") + "\n"
+}
