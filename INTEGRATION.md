@@ -3746,6 +3746,17 @@ A person without hosted storage receives mail on one computer and reads and send
   sam-laptop" and offers pairing.
 - A deposit from another of sam's sidecars waits for the holder. Mail from another URnetwork network arrives as
   internet mail.
+- In v1, close the paired app before another deposit. A wake carries no message details. Repeated arrivals
+  coalesce. A live hint stream, a recent successful poll or an unpairing before dispatch prevents the wake.
+  The app polls once and notifies only on a fresh count. A cached count followed by an online status and an
+  older daemon's reply without freshness publish nothing. Ordinary offline reads and the next fresh wake
+  still work (QD-1684, QD-1995).
+- With the phone receiving, a paired desktop proves its own sends and the phone files the copies. No outbox
+  waits for the phone. A paired device can join an existing group but cannot create one (QD-1683, QD-1891).
+- With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
+  Change the sent copy's segment from another device before delivery. The conflicting push commits neither
+  the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
