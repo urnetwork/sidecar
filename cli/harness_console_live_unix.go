@@ -64,6 +64,9 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if args.agentName == "" && args.modelName == "" && args.task == "" {
 		params.Agent = resume.Agent
 	}
+	if params.Agent == "" && params.Task == "" && resume.Task.Label() != "" {
+		params.Task = string(resume.Task)
+	}
 	shortGuide := resume.ShortGuide
 	for {
 		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}

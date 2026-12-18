@@ -11,6 +11,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/picker"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Exercise the real foreground dispatcher, keyboard decoder, paint and control socket.
@@ -153,6 +154,16 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 // Exercise the caller that gets a missing-default refusal from the daemon,
 // displays the pick before creating a session, and resumes only on a new gesture.
 func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
+	t.Run("remembered", func(t *testing.T) {
+		testUrHarnessPickerMissingDefault(t, picker.Files, "")
+	})
+	t.Run("explicit", func(t *testing.T) {
+		testUrHarnessPickerMissingDefault(t, picker.Ops, picker.Files)
+	})
+}
+
+func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit picker.Task) {
+	t.Helper()
 	catalog := testUrModelsListing()
 	var err error
 	catalog.Picker, err = sidecar.BuildInferPicker(catalog, nil, picker.Files, false, "")
@@ -191,7 +202,7 @@ func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
 		}, &sidecar.DaemonMethod{
 			Name: urHarnessConsoleSessionMethod, Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return &urHarnessConsoleSession{}, nil
+				return &urHarnessConsoleSession{Task: remembered}, nil
 			},
 		})
 		for _, method := range methods {
@@ -211,7 +222,7 @@ func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
 	input <- []byte("\rdiscarded follow-on\r")
 	input <- []byte("\x04")
 	close(input)
-	if err := cli.runHarnessConsole(t.Context(), terminal, urHarnessConsoleSize{columns: 132, rows: 24}, urHarnessConsoleArgs{task: string(picker.Files)}, input); err != nil {
+	if err := cli.runHarnessConsole(t.Context(), terminal, urHarnessConsoleSize{columns: 132, rows: 24}, urHarnessConsoleArgs{task: string(explicit)}, input); err != nil {
 		t.Fatal(err)
 	}
 	calls, confirmed, _ := stand.recorded()
@@ -220,8 +231,55 @@ func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
 		t.Fatalf("missing or bypassed initial pick %v %v %q", calls, confirmed, display.String())
 	}
 	opened := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
-	var retry sidecar.HarnessAgentParams
-	if len(opened) != 2 || json.Unmarshal(opened[1].params, &retry) != nil || retry.Task != string(picker.Files) || retry.Model != "" || retry.Agent != "" || !retry.Watch || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
+	var initial, retry sidecar.HarnessAgentParams
+	if len(opened) != 2 || json.Unmarshal(opened[0].params, &initial) != nil || initial.Task != string(picker.Files) ||
+		json.Unmarshal(opened[1].params, &retry) != nil || retry.Task != string(picker.Files) || retry.Model != "" || retry.Agent != "" || !retry.Watch || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
 		t.Fatal("the initial pick did not open a fresh, idle task session")
+	}
+}
+
+// The encrypted local preference survives a lost draft. A peer on the same network has its own task.
+func TestUrHarnessConsolePickerDeviceTask(t *testing.T) {
+	world := sidecartest.NewNet(t.Context(), nil)
+	t.Cleanup(world.Close)
+	device := func(name string) *sidecar.Sidecar {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.UserRoot = "picker.example"
+		d, err := world.AddSidecarIn(name, sidecar.Id{0x42}, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Sidecar()
+	}
+	first, second := device("first"), device("second")
+	if urHarnessConsoleTask(first) != "" {
+		t.Fatal("new device has a saved task")
+	}
+	if err := saveUrHarnessConsoleTask(first, picker.Research); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveUrHarnessConsoleTask(first, "prompt"); err == nil {
+		t.Fatal("accepted a value outside the task list")
+	}
+	if urHarnessConsoleTask(first) != picker.Research || urHarnessConsoleTask(second) != "" {
+		t.Fatal("the choice did not stay on the device")
+	}
+	store, err := first.LocalStore().Directory("console", "console")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create("task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("research-extra")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if urHarnessConsoleTask(first) != "" {
+		t.Fatal("a malformed task must use the default")
 	}
 }
