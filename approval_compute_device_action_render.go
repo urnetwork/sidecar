@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -71,6 +72,8 @@ type ProgramActionSettings struct {
 	ListMaxCount int
 	// The most characters a share id may hold: 64, past QD-1514's 26.
 	ShareIdMaxCharCount int
+	// The lowercase base32 characters after the share label's programs- prefix (§29.11).
+	HostHashCharCount int
 	// The fewest whole hours an "every" trigger may name: §29.10's 1. A runner can narrow the range in
 	// ProgramSettings, never widen it.
 	TriggerEveryMinHours int
@@ -84,6 +87,7 @@ func DefaultProgramActionSettings() *ProgramActionSettings {
 		TextMaxByteCount:     4 * 1024,
 		ListMaxCount:         256,
 		ShareIdMaxCharCount:  64,
+		HostHashCharCount:    8,
 		TriggerEveryMinHours: 1,
 		TriggerEveryMaxHours: 24,
 	}
@@ -575,6 +579,10 @@ func (self *ProgramStandingApproval) Lines() []string {
 		fmt.Sprintf("Runs %s in time zone %s, schedule %s", schedule.Trigger, schedule.Zone, schedule.ScheduleId),
 		fmt.Sprintf("Runner %s (%s)", schedule.RunnerName, schedule.RunnerSidecarId),
 		fmt.Sprintf("Catch-up window %d minutes, pause limit %d minutes", schedule.CatchUpMinutes, schedule.PauseLimitMinutes),
+	}
+	settings := DefaultProgramActionSettings()
+	if trigger, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours); err == nil && trigger.window > 0 {
+		lines = append(lines, fmt.Sprintf("Each run is due %d minutes after it starts", trigger.window/time.Minute))
 	}
 	for _, agent := range self.Agents {
 		line := fmt.Sprintf("Agent %s: model %s, label %s", agent.Name, agent.Model, agent.Label)

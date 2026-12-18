@@ -123,6 +123,10 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	}
 	if recordProgramKind(header.Kind()) {
 		vaultId, ok := recordProgramVault(judged, writerId)
+		if !ok && recordProgramRunnerHeader(header) {
+			_, vaultId, ok = recordProgramRunnerVault(judged, writerId)
+			header.programRunner = ok
+		}
 		if !ok || vaultId != logId || arrival.StreamSidecarId != writerId {
 			return nil, fmt.Errorf("%w: a program record outside its member's own vault stream", ErrRecordEntryRefused)
 		}

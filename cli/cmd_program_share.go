@@ -121,6 +121,10 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 		}
 		switch result.State {
 		case sidecar.ProgramShareStateShared:
+			if result.Warning == sidecar.ProgramCommunityServingProofRequired {
+				cli.printf("Saved the share for program %s. The link is unavailable until its host can be verified.\n%s\n", id, sidecar.HarnessSanitizeLine(result.Link))
+				return nil
+			}
 			cli.printf("Shared program %s: %s\n", id, sidecar.HarnessSanitizeLine(result.Link))
 			return nil
 		case sidecar.ProgramShareStatePending:
@@ -226,6 +230,8 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 		fmt.Fprintf(&text, "Served by: %s\n", strings.Join(servers, ", "))
 	}
 	switch sheet.Warning {
+	case sidecar.ProgramCommunityServingProofRequired:
+		text.WriteString("The share will be saved. The link is unavailable until its host can be verified.\n")
 	case sidecar.ProgramCommunityServingNoneAlwaysOn:
 		text.WriteString("Warning: no device that is always on serves this share, so the link answers only while one of these is online\n")
 	case sidecar.ProgramCommunityServingNone:

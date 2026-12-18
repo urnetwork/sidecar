@@ -309,6 +309,14 @@ type SidecarEffectHolder interface {
 	HolderAway() error
 }
 
+// The signed fields a run needs for the note on an immediate device
+// decision. A receipt grants no authority and never crosses a transport.
+type approvalAutoReceipt struct {
+	approvalId Id
+	reason     uint32
+	score      uint32
+}
+
 // What a use's effect came to (§16.6's Outcome).
 type SidecarOutcome struct {
 	// done, not_done or uncertain.
@@ -318,6 +326,8 @@ type SidecarOutcome struct {
 	// The reserved use that returned this outcome, supplied in memory by the gate. A component can recover a
 	// receipt under this key when an older ledger entry recorded an incomplete reference.
 	effectKey []byte
+	// Only the caller making the first use announces the device decision.
+	automatic *approvalAutoReceipt
 	// The effect's error in this call; nil on a retry that found a recorded outcome. Never stored.
 	Err error
 }

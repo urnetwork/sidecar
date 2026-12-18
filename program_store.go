@@ -94,6 +94,9 @@ type ProgramPutArgs struct {
 
 // The member's program view over their verified vault record.
 type ProgramStore struct {
+	// Only a schedule reader may resolve the daemon's verified agents'
+	// incarnation. Personal views and every program edit omit this id.
+	scheduleReader    Id
 	record            *SidecarRecord
 	settings          ProgramSettings
 	definitionStoreId Id
@@ -420,6 +423,11 @@ func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 	writer := self.record.writer
 	auth := writer.auth()
 	memberId, member := auth.Member(writer.sidecarId)
+	if !member && self.scheduleReader != (Id{}) && self.scheduleReader == writer.sidecarId {
+		if owner, vault, ok := recordProgramRunnerVault(auth, self.scheduleReader); ok {
+			return programVaultScope{memberId: owner, vaultId: vault}, nil
+		}
+	}
 	if member {
 		vaultId, ok := auth.Vault(memberId)
 		if ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, writer.sidecarId) && auth.Reads(vaultId, writer.sidecarId) {

@@ -226,6 +226,11 @@ func (self *ComputeDisclosureCheck) checkCoveredBy(
 		}
 		return nil, &DisclosureRequiredError{Id: id, cause: err}
 	}
+	if scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); scheduled != nil {
+		if verdict, applies := scheduled.disclosure(ctx, disclosure); applies {
+			return verdict, nil
+		}
+	}
 	verdict := &ComputeDisclosureVerdict{Id: disclosure.Id.String(), Version: disclosure.Version(), Asks: disclosure.Asks}
 	scope, versions, readErr := covering(ctx)
 	if readErr == nil {

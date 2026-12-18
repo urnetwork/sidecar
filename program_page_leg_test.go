@@ -48,7 +48,12 @@ func testProgramPageDecode(t *testing.T, encoded []byte) *testProgramPageReply {
 
 // A config row of the member's, or of another member where memberId differs.
 func testProgramPageRow(sidecarId Id, memberId Id, capabilities bridge.SidecarCapability) *bridge.SidecarRow {
-	return &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), MemberId: memberId.Bytes(), Capabilities: uint32(capabilities)}
+	row := &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), MemberId: memberId.Bytes(), Capabilities: uint32(capabilities)}
+	if capabilities == bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE {
+		row.TagIds = [][]byte{EnclaveTagAtom().Bytes(), EnclaveIdTagAtom(sidecarId).Bytes()}
+		row.Sponsor = memberId.Bytes()
+	}
+	return row
 }
 
 // The page's devices: this page Worker, another browser's read-only page, the member's enclave and desktop, a revoked
@@ -79,7 +84,9 @@ func newTestProgramPageDevices() *testProgramPageDevices {
 		testProgramPageRow(fixture.other, Id{4}, bridge.SidecarCapability_SIDECAR_CAPABILITY_NONE),
 	}
 	fixture.devices = &ProgramPageDevices{
-		Devices:   &ProgramCommunityDevices{Ref: StorageStoreRef{Mode: StorageModeHosted}, MemberId: fixture.member, Rows: rows},
+		Devices: &ProgramCommunityDevices{Ref: StorageStoreRef{Mode: StorageModeHosted}, MemberId: fixture.member, Rows: rows, EnclaveVault: func(id Id, member Id) bool {
+			return id == fixture.enclave && member == fixture.member
+		}},
 		SidecarId: fixture.page,
 	}
 	return fixture

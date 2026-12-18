@@ -132,7 +132,7 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
 	root := &HarnessJournalNode{names: node.names, RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
 		Marks: node.Marks, Untrusted: node.Untrusted, Sender: node.Sender, Tool: node.Tool,
-		ProgramId: node.ProgramId}
+		ProgramId: node.ProgramId, scheduleId: node.scheduleId}
 	run, sessionNode, err := SessionNodeOfHarness(root, tool)
 	if err != nil {
 		return nil, nil, err

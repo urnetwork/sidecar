@@ -61,9 +61,6 @@ var (
 	ErrProgramCommunityNotReader = errors.New("this device does not read the program's store")
 )
 
-// The share host label's prefix, reserved in host grammar (§29.11; second pass entry 27 item 16).
-const programCommunityHostPrefix = "programs-"
-
 // What kind of reader a device is.
 type ProgramCommunityReaderKind int
 
@@ -96,6 +93,9 @@ type ProgramCommunityDevices struct {
 	// Whether a device runs `ur daemon`. The config's rows do not say, so the caller does: a device's own leg for
 	// itself, the roster of its daemons for the others. Nil names none, so no device but an enclave reads.
 	Daemon func(sidecarId Id) bool
+	// Prove the active incarnation's sponsor consent and read and write
+	// rights to this vault. No proof admits no enclave.
+	EnclaveVault func(sidecarId Id, memberId Id) bool
 }
 
 // The share host label for memberId's shares made in the store ref names: programs-<h> (see the file's comment). An
@@ -147,6 +147,11 @@ func ProgramCommunityReaders(devices *ProgramCommunityDevices) []*ProgramCommuni
 		holder := ref.HolderId != nil && *ref.HolderId == sidecarId
 		reader := &ProgramCommunityReader{SidecarId: sidecarId, Holder: holder}
 		if configRowEnclave(row) {
+			admission, ok := ConfigRowEnclaveAdmission(row)
+			if !ok || !admission.Agents || admission.MemberId != memberId || row.GetCapabilities() != configCapabilityEnclave ||
+				!bytes.Equal(row.GetSponsor(), memberId[:]) || devices.EnclaveVault == nil || !devices.EnclaveVault(sidecarId, memberId) {
+				continue
+			}
 			// an agents' enclave reads where its sponsor's devices do; on an island, only one the island's device
 			// admitted
 			if island && !slices.ContainsFunc(row.GetAdmissionSigners(), func(signer []byte) bool {
@@ -171,14 +176,14 @@ func ProgramCommunityReaders(devices *ProgramCommunityDevices) []*ProgramCommuni
 	})
 }
 
-// A row that may read the store for programs: standing, untagged, not ur.io's read-only page and not a paired device
-// of another island.
+// A standing, untagged device or a candidate agents' enclave. Pages
+// and paired devices are never eligible.
 func programCommunityRowStands(row *bridge.SidecarRow) bool {
 	capabilities := row.GetCapabilities()
 	switch {
 	case row.GetRevokedAt() != 0 || row.GetParkedAt() != 0:
 		return false
-	case len(row.GetTagIds()) != 0:
+	case len(row.GetTagIds()) != 0 && !configRowEnclave(row):
 		return false
 	case capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0:
 		return false
@@ -208,6 +213,9 @@ const (
 	// No device serves it: on an island with no `ur daemon` device and no enclave, such as a phone's, until a store
 	// indexer gathers it; elsewhere until one of the member's daemons or enclaves reads the store.
 	ProgramCommunityServingNone ProgramCommunityServingWarning = "none"
+	// The share stays in the vault. The edge cannot verify this member's
+	// binding to the original link yet (QD-1984).
+	ProgramCommunityServingProofRequired ProgramCommunityServingWarning = "host_verification_required"
 )
 
 // The share sheet's serving devices and its warning (§29.11's On Community paragraph; PROG-M13-15's sheet warning).

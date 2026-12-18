@@ -145,8 +145,10 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 // One call as the component sees it: who makes it, its run's taint and marks, the run's gate, and the person where one
 // can answer.
 type ServiceToolEnv struct {
-	AgentId Id
-	RunId   Id
+	// A lost tool context must not drop a native run's scheduled restriction.
+	scheduled bool
+	AgentId   Id
+	RunId     Id
 	// Whether the run reads tainted now. Required.
 	Tainted func() bool
 	// The run's taint reasons, field 48's; nil for none read.
