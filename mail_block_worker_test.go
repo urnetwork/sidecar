@@ -484,6 +484,13 @@ func TestMailBlockSenderOutsideBatch(t *testing.T) {
 			if err != nil || len(batch.Cards) != 0 {
 				t.Fatalf("outside message offered in batch %+v %v", batch, err)
 			}
+			preview, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "preview_sender", MessageId: &ref.Id})
+			if err != nil || preview.Batch == nil || len(preview.Batch.Cards) != 1 {
+				t.Fatalf("preview failed %v", err)
+			}
+			if book, err := client.blockBook(ctx); err != nil || len(book.decisions) != 0 || list.dialCount() != 0 {
+				t.Fatalf("cancelling the preview left a choice or contacted the list %v", err)
+			}
 			selected, err := client.BlockSender(ctx, ref.Id)
 			if err != nil || len(selected.Cards) != 1 {
 				t.Fatalf("explicit sender %+v %v", selected, err)

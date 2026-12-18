@@ -24,7 +24,7 @@ type MailBlockResult struct {
 
 // Rejects mixed or incomplete arguments before dispatching an owner operation.
 func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequest) (*MailBlockResult, error) {
-	if request == nil || (request.MessageId != nil) != (request.Action == "sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") {
+	if request == nil || (request.MessageId != nil) != (request.Action == "sender" || request.Action == "preview_sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") {
 		return nil, ErrMailBlockChoice
 	}
 	result := &MailBlockResult{}
@@ -48,6 +48,11 @@ func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequ
 		result.History, err = self.GetBlockHistory(ctx)
 	case "unblock":
 		err = self.Unblock(ctx, request.Key)
+	case "preview_sender":
+		if *request.MessageId == (Id{}) {
+			return nil, ErrMailBlockChoice
+		}
+		result.Batch, err = self.beginBlockBatch(ctx, *request.MessageId, false, true)
 	case "sender":
 		result.Batch, err = self.BlockSender(ctx, *request.MessageId)
 	default:
