@@ -181,6 +181,7 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	}
 }
 
+// Check that a previous reader retains field 18 byte for byte when it rewrites the message.
 func TestProgramStartingPromptPreviousReader(t *testing.T) {
 	current := &ProgramBody{ProgramId: bytes.Repeat([]byte{1}, 16), ManifestSha256: bytes.Repeat([]byte{2}, 32)}
 	field := current.ProtoReflect().Descriptor().Fields().ByNumber(18)

@@ -427,6 +427,7 @@ func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
 	}
 }
 
+// Bind every byte of the prompt to approval, including whitespace, while keeping it out of the public view.
 func TestProgramStartingPromptBindsExactDefinition(t *testing.T) {
 	settings := DefaultProgramSettings()
 	program := testProgramDefinition()

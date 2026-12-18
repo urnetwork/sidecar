@@ -382,6 +382,7 @@ func ComputeEnclaveReserveInsertInTx(env operator.Env, ctx context.Context, tx o
 	return err
 }
 
+// Keep an absent end time unset and normalize a supplied timestamp to UTC.
 func computeReserveTimeArg(value *time.Time) *time.Time {
 	if value == nil {
 		return nil
@@ -420,6 +421,7 @@ func ComputeEnclaveReserveReturnInTx(env operator.Env, ctx context.Context, tx o
 	return computeEnclaveReserveReturnInTx(ctx, tx, reserveId, nil, returnedNanoUsd)
 }
 
+// Guard the cumulative return and any first end time in the same database update.
 func computeEnclaveReserveReturnInTx(ctx context.Context, tx operator.DbTx, reserveId operator.Id, endTime *time.Time, returnedNanoUsd int64) (bool, error) {
 	if returnedNanoUsd < 0 {
 		return false, fmt.Errorf("%w: a return of %d", ErrComputeReserveArgs, returnedNanoUsd)

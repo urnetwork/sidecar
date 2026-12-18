@@ -802,6 +802,7 @@ func SetComputeReserveDrawRecorder(recorder ComputeReserveDrawRecorder) {
 	computeReserveDrawRecorder.Store(&recorder)
 }
 
+// Forward the draw to the current observer when one is installed.
 func computeReserveDrawRecorded(reserve *model.ComputeReserve, charge *model.ComputeCharge, draw int64) {
 	if recorder := computeReserveDrawRecorder.Load(); recorder != nil {
 		(*recorder)(reserve, charge, draw)

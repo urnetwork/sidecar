@@ -1,6 +1,5 @@
-package handler
-
 // A missing choice must never release the enclave's current month. Exercise the same frame used by the route.
+package handler
 
 import (
 	"net/http"

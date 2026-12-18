@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Check the mailbox threshold for a larger indexer and the fallback when that shape is unavailable.
 package sidecar
 
 import (
