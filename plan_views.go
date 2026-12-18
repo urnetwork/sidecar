@@ -200,6 +200,9 @@ func confirmPlanAccount(ctx context.Context, id string, err error, present PlanP
 
 // The desktop control wire and the app's remote backend share these names.
 const (
+	DaemonMethodPlanMachines   = "plan.google.machines"
+	DaemonMethodPlanSetup      = "plan.google.setup"
+	DaemonMethodPlanSandbox    = "plan.google.sandbox"
 	DaemonMethodPlanList       = "plan.ls"
 	DaemonMethodPlanConnect    = "plan.connect"
 	DaemonMethodPlanReplace    = "plan.replace"
@@ -213,6 +216,7 @@ const (
 // Models. A sign-in cannot override that selection with an arbitrary route.
 type DaemonPlanParams struct {
 	// Only for a managed sign-in relay. Never persisted or logged.
+	SandboxEnabled *bool  `json:"sandbox_enabled,omitempty"`
 	Host           string `json:"host,omitempty"`
 	Code           string `json:"code,omitempty"`
 	Confirmation   string `json:"confirmation,omitempty"`

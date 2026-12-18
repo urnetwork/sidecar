@@ -347,3 +347,91 @@ func TestGooglePlanPickerMachines(t *testing.T) {
 		t.Fatal("converted an inference entry into a managed destination")
 	}
 }
+
+// Pre-login reads do not start the binary or create a container. A
+// stopped and then restarted enclave must ask for a fresh login.
+func TestGooglePlanMachineDiscovery(t *testing.T) {
+	world := newTestGoogleWorld(t, true)
+	world.discovery = GooglePlanDiscovery{CanSetup: true}
+	view, err := world.machine.MachineView(t.Context(), world.phone)
+	if err != nil || !view.Valid() || view.State != "not_found" || view.Incarnation == "" || !view.SandboxEnabled ||
+		!view.CanSetup || world.installed || world.starts != 0 {
+		t.Fatalf("unexpected unconnected state %v", err)
+	}
+	world.discovery = GooglePlanDiscovery{Installed: true, CanSetup: true, Version: "1.5.2"}
+	view, err = world.machine.MachineView(t.Context(), world.phone)
+	if err != nil || view.State != "too_old" || !view.CanSetup || world.installed {
+		t.Fatalf("wrong update state %v", err)
+	}
+	world.connect()
+	view, err = world.machine.MachineView(t.Context(), world.phone)
+	if err != nil || view.State != "signed_in" || view.Account != testGoogleAccount().Account || view.CanSetup {
+		t.Fatalf("missing active offer %v", err)
+	}
+	if err := world.machine.StopEnclave(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view, err = world.machine.MachineView(t.Context(), world.phone)
+	if err != nil || view.State != "stopped" || view.Account != "" {
+		t.Fatal("stopped enclave kept its login")
+	}
+	world.machine.MarkRestarted()
+	world.discovery = GooglePlanDiscovery{Installed: true}
+	view, err = world.machine.MachineView(t.Context(), world.phone)
+	if err != nil || !view.Restarted || view.State != "signed_out" || view.Account != "" {
+		t.Fatal("restart did not require a fresh login")
+	}
+}
+
+// A sandbox change is tied to the machine and authenticated person.
+// The next task cannot reuse a process created under the old setting.
+func TestGooglePlanSandboxControls(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("first")); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.machine.SetSandbox(t.Context(), NewId(), false); !errors.Is(err, ErrGooglePlanOwner) {
+		t.Fatal("accepted a different device")
+	}
+	world.grant.Agent = true
+	if err := world.machine.SetSandbox(t.Context(), world.phone, false); !errors.Is(err, ErrGooglePlanOwner) {
+		t.Fatal("an agent changed its sandbox")
+	}
+	world.grant.Agent = false
+	if len(world.sandboxWrites) != 0 {
+		t.Fatal("unconfirmed write")
+	}
+	if err := world.machine.SetSandbox(t.Context(), world.phone, false); err != nil {
+		t.Fatal(err)
+	}
+	view, err := world.machine.MachineView(t.Context(), world.phone)
+	if err != nil || view.SandboxEnabled || len(world.sandboxWrites) != 1 || world.sandboxWrites[0] {
+		t.Fatal("confirmed machine setting missing")
+	}
+	if err := world.machine.SetSandbox(t.Context(), world.phone, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("next")); err != nil || world.starts != 2 {
+		t.Fatal("an old process survived the setting change", err)
+	}
+}
+
+// The machine label and sign-in URL cannot redirect a relay code.
+func TestGooglePlanChallengeIdentity(t *testing.T) {
+	host := NewId().String()
+	page := &GooglePlanChallenge{Host: host, Url: "https://accounts.google.com/fixture", NeedsCode: true}
+	if !page.ValidFor(host) || page.ValidFor(NewId().String()) || page.ValidFor("laptop") {
+		t.Fatal("unbound challenge")
+	}
+	page.Url = "https://other.example/redirect"
+	if page.ValidFor(host) {
+		t.Fatal("unverified provider")
+	}
+	page.Url = ""
+	page.NeedsCode = false
+	page.Install = "unexpected shell text"
+	if page.ValidFor(host) {
+		t.Fatal("unverified install command")
+	}
+}

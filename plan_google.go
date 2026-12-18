@@ -124,29 +124,51 @@ type GooglePlanLimit struct {
 	Resets time.Time `json:"resets"`
 }
 
+// A device on the relevant member's signed configuration. This also lets
+// an admitted agents' enclave act for its sponsor, never an indexer or
+// an unrelated tagged runner.
+func GooglePlanOwnDevice(state *ConfigState, device, member Id, now time.Time) bool {
+	if state == nil || device == (Id{}) || member == (Id{}) || state.Suspended(device) {
+		return false
+	}
+	row, standing := state.standingSidecar(device, now.UnixMilli())
+	if !standing || configRowReadOnly(row) {
+		return false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false
+	}
+	if admission, ok := ConfigRowEnclaveAdmission(row); ok {
+		return admission.Agents && admission.MemberId == member && acl.EvsMember(device, member, now)
+	}
+	return configRowMemberDevice(row) && acl.ConsentedFor(device, member)
+}
+
 // One signed personal-vault offer. Its machine id and time come from the
 // verified writer, never from the ACP transport. ManagedHost is a label.
 type GooglePlanOffer struct {
-	Session     string            `json:"session"`
-	Harness     string            `json:"harness"`
-	Kind        string            `json:"kind"`
-	Label       string            `json:"label"`
-	MachineId   Id                `json:"machine_id"`
-	ManagedHost string            `json:"host"`
-	Enclave     bool              `json:"enclave,omitempty"`
-	Incarnation Id                `json:"incarnation,omitempty"`
-	UpdatedAtMs int64             `json:"updated_at_ms"`
-	Version     string            `json:"version"`
-	Account     string            `json:"account"`
-	Plan        string            `json:"plan,omitempty"`
-	Workspace   bool              `json:"workspace,omitempty"`
-	Credits     bool              `json:"credits,omitempty"`
-	Models      []GooglePlanModel `json:"models"`
-	Limits      []GooglePlanLimit `json:"limits,omitempty"`
-	Queued      int               `json:"queued"`
-	Running     int               `json:"running"`
-	Unavailable string            `json:"unavailable,omitempty"`
-	ReadOnly    bool              `json:"read_only,omitempty"`
+	Session        string            `json:"session"`
+	Harness        string            `json:"harness"`
+	Kind           string            `json:"kind"`
+	Label          string            `json:"label"`
+	MachineId      Id                `json:"machine_id"`
+	ManagedHost    string            `json:"host"`
+	Enclave        bool              `json:"enclave,omitempty"`
+	Incarnation    Id                `json:"incarnation,omitempty"`
+	UpdatedAtMs    int64             `json:"updated_at_ms"`
+	Version        string            `json:"version"`
+	Account        string            `json:"account"`
+	Plan           string            `json:"plan,omitempty"`
+	Workspace      bool              `json:"workspace,omitempty"`
+	Credits        bool              `json:"credits,omitempty"`
+	Models         []GooglePlanModel `json:"models"`
+	Limits         []GooglePlanLimit `json:"limits,omitempty"`
+	Queued         int               `json:"queued"`
+	Running        int               `json:"running"`
+	Unavailable    string            `json:"unavailable,omitempty"`
+	ReadOnly       bool              `json:"read_only,omitempty"`
+	SandboxEnabled bool              `json:"sandbox_enabled"`
 }
 
 // The plan's own machine is its only possible network exit.

@@ -45,7 +45,8 @@ func googlePlanCode(text string) bool {
 // after a signed policy has turned off new runs.
 func (self *Sidecar) GooglePlanControl(ctx context.Context, origin SidecarActOrigin, method string, args *DaemonPlanParams) (*GooglePlanChallenge, error) {
 	if origin != SidecarActConfirmed || args == nil || args.Id != PlanIdGoogle || strings.ContainsAny(args.Host, "\r\n\t") ||
-		method != DaemonMethodPlanConnect && method != DaemonMethodPlanDisconnect {
+		method != DaemonMethodPlanConnect && method != DaemonMethodPlanDisconnect && method != DaemonMethodPlanSetup && method != DaemonMethodPlanSandbox ||
+		method != DaemonMethodPlanSandbox && args.SandboxEnabled != nil {
 		return nil, ErrPlanSigninRefused
 	}
 	link := self.googlePlanLink()
@@ -68,8 +69,11 @@ func (self *Sidecar) GooglePlanControl(ctx context.Context, origin SidecarActOri
 	if _, err := self.googlePlanPolicy(ctx); err != nil {
 		return nil, err
 	}
+	if method == DaemonMethodPlanSetup || method == DaemonMethodPlanSandbox {
+		return self.changeGoogleMachine(ctx, link, method, args)
+	}
 	if args.Code != "" {
-		if args.Host == "" || !googlePlanCode(args.Code) {
+		if _, ok := googlePlanMachineId(args.Host); !ok || !googlePlanCode(args.Code) {
 			return nil, ErrPlanSigninRefused
 		}
 		return &GooglePlanChallenge{Host: args.Host}, link.SendCode(ctx, args.Host, args.Code)
@@ -78,8 +82,12 @@ func (self *Sidecar) GooglePlanControl(ctx context.Context, origin SidecarActOri
 	if err != nil {
 		return nil, err
 	}
-	if challenge == nil || challenge.Host == "" || challenge.NeedsCode && !googlePlanSignInUrl(challenge.Url) ||
-		!challenge.NeedsCode && challenge.Url != "" || challenge.NeedsCode && challenge.Install != "" {
+	// A CLI label is resolved by the authenticated host. For the SDK,
+	// the requested machine id and the reply must already match.
+	if challenge == nil || !challenge.ValidFor(challenge.Host) {
+		return nil, ErrPlanSigninRefused
+	}
+	if _, exact := googlePlanMachineId(args.Host); exact && args.Host != challenge.Host {
 		return nil, ErrPlanSigninRefused
 	}
 	return challenge, nil

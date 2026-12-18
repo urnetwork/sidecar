@@ -189,6 +189,8 @@ type testGoogleWorld struct {
 	last                  *GooglePlanOffer
 	starts                int
 	installed, deleted    bool
+	sandboxWrites         []bool
+	discovery             GooglePlanDiscovery
 }
 
 // Three connected identities: a computer and phone of one member and
@@ -201,6 +203,11 @@ func newTestGoogleWorld(t *testing.T, enclave bool) *testGoogleWorld {
 	world.grant = GooglePlanGrant{Owner: world.owner, Device: world.phone, Origin: SidecarActConfirmed, OriginLine: "from your phone, asked by you",
 		Disclosure: true, Policy: &PlanDefinition{Id: PlanIdGoogle, Text: GooglePlanSession, Runtime: "agy", On: &on, LeastVersion: "1.5.22"}}
 	args := &GooglePlanMachineArgs{MachineId: world.desktop, Host: "laptop", Owner: world.owner, Clock: world.clock, Runtime: world, Enclave: enclave,
+		StoreSandbox: func(ctx context.Context, enabled bool) error {
+			world.sandboxWrites = append(world.sandboxWrites, enabled)
+			return nil
+		},
+		Discovery: func(ctx context.Context) (GooglePlanDiscovery, error) { return world.discovery, nil },
 		Admit: func(ctx context.Context, device, run Id) (*GooglePlanGrant, error) {
 			if device != world.phone && device != world.desktop {
 				return nil, ErrGooglePlanOwner

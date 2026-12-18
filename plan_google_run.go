@@ -102,7 +102,7 @@ func (self *GooglePlanMachine) reserve(turn *googlePlanTurn, agent bool) error {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed || self.stopped || self.offer == nil || self.turns[turn.task.RunId] != nil {
+	if self.closed || self.stopped || self.settingSandbox || self.offer == nil || self.turns[turn.task.RunId] != nil {
 		return ErrGooglePlanMachine
 	}
 	if thread := self.threads[turn.task.RunId]; thread != nil && thread.device != turn.device {
@@ -198,9 +198,10 @@ func (self *GooglePlanMachine) acquire(turn *googlePlanTurn) (*googleAcp, error)
 		}
 		ready := make(chan struct{})
 		self.starting = ready
+		sandbox := !self.args.SandboxOff
 		self.stateLock.Unlock()
 		args := []string{"acp"}
-		if !self.args.SandboxOff {
+		if sandbox {
 			args = append(args, "--sandbox")
 		}
 		stream, err := self.args.Runtime.Start(self.ctx, args)

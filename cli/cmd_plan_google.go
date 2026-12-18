@@ -34,8 +34,11 @@ func runUrPlanGoogle(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanPa
 		return err
 	}
 	if challenge.Install != "" {
-		cli.printf("Install or update Antigravity on %s with Google's command %s.\n", sidecar.HarnessSanitizeLine(challenge.Host), sidecar.HarnessSanitizeLine(challenge.Install))
+		// The daemon has no signed command pin to give a terminal.
 		return sidecar.ErrGooglePlanVersion
+	}
+	if challenge.NeedsCode && !challenge.ValidFor(challenge.Host) {
+		return sidecar.ErrPlanSigninRefused
 	}
 	if !challenge.NeedsCode {
 		return nil

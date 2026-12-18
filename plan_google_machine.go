@@ -15,27 +15,6 @@ import (
 	"time"
 )
 
-// A device on the relevant member's signed configuration. This also lets
-// an admitted agents' enclave act for its sponsor, never an indexer or
-// an unrelated tagged runner.
-func GooglePlanOwnDevice(state *ConfigState, device, member Id, now time.Time) bool {
-	if state == nil || device == (Id{}) || member == (Id{}) || state.Suspended(device) {
-		return false
-	}
-	row, standing := state.standingSidecar(device, now.UnixMilli())
-	if !standing || configRowReadOnly(row) {
-		return false
-	}
-	acl, err := state.Acl()
-	if err != nil {
-		return false
-	}
-	if admission, ok := ConfigRowEnclaveAdmission(row); ok {
-		return admission.Agents && admission.MemberId == member && acl.EvsMember(device, member, now)
-	}
-	return configRowMemberDevice(row) && acl.ConsentedFor(device, member)
-}
-
 // The machine's view of the verified request. No task JSON may be
 // decoded into this type. A scheduled choice names its exact signed model.
 type GooglePlanGrant struct {
@@ -109,15 +88,19 @@ type GooglePlanMachineArgs struct {
 	Incarnation Id
 	Enclave     bool
 	SandboxOff  bool
-	Settings    *GooglePlanSettings
-	Clock       Clock
-	Runtime     GooglePlanRuntime
-	Admit       func(context.Context, Id, Id) (*GooglePlanGrant, error)
-	Publish     func(context.Context, *GooglePlanOffer) error
-	Redact      func(string) string
-	Record      func(context.Context, Id, *GooglePlanEvent) error
-	Notify      func(Id, *GooglePlanEvent)
-	Ask         func(context.Context, Id, *GooglePlanEvent) (SidecarActOrigin, bool, error)
+	// Store the explicit terminal sandbox setting on this host alone.
+	StoreSandbox func(context.Context, bool) error
+	// Last local file-discovery result. This never launches a version probe.
+	Discovery func(context.Context) (GooglePlanDiscovery, error)
+	Settings  *GooglePlanSettings
+	Clock     Clock
+	Runtime   GooglePlanRuntime
+	Admit     func(context.Context, Id, Id) (*GooglePlanGrant, error)
+	Publish   func(context.Context, *GooglePlanOffer) error
+	Redact    func(string) string
+	Record    func(context.Context, Id, *GooglePlanEvent) error
+	Notify    func(Id, *GooglePlanEvent)
+	Ask       func(context.Context, Id, *GooglePlanEvent) (SidecarActOrigin, bool, error)
 }
 
 // One sign-in relay. It is discarded on every completion or withdrawal.
@@ -143,22 +126,23 @@ type GooglePlanMachine struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 
-	stateLock  sync.Mutex
-	closed     bool
-	stopped    bool
-	restarted  bool
-	opening    bool
-	generation uint64
-	login      *googlePlanRelay
-	offer      *GooglePlanOffer
-	turns      map[Id]*googlePlanTurn
-	threads    map[Id]*googlePlanThread
-	queue      []*googlePlanTurn
-	running    int
-	wakes      []time.Time
-	process    *googleAcp
-	starting   chan struct{}
-	idle       uint64
+	stateLock      sync.Mutex
+	closed         bool
+	stopped        bool
+	restarted      bool
+	opening        bool
+	settingSandbox bool
+	generation     uint64
+	login          *googlePlanRelay
+	offer          *GooglePlanOffer
+	turns          map[Id]*googlePlanTurn
+	threads        map[Id]*googlePlanThread
+	queue          []*googlePlanTurn
+	running        int
+	wakes          []time.Time
+	process        *googleAcp
+	starting       chan struct{}
+	idle           uint64
 }
 
 // No release opens an ungated live route. AU81 installs this only behind
@@ -246,7 +230,7 @@ func (self *GooglePlanMachine) Begin(ctx context.Context, device Id, setup bool)
 		return nil, err
 	}
 	self.stateLock.Lock()
-	if self.opening || self.login != nil || self.offer != nil || self.closed || self.stopped {
+	if self.opening || self.settingSandbox || self.login != nil || self.offer != nil || self.closed || self.stopped {
 		self.stateLock.Unlock()
 		return nil, ErrGooglePlanMachine
 	}
@@ -359,6 +343,7 @@ func (self *GooglePlanMachine) connected(ctx context.Context, device Id, generat
 		self.stateLock.Unlock()
 		return ErrGooglePlanMachine
 	}
+	offer.SandboxEnabled = !self.args.SandboxOff
 	self.offer = offer
 	self.restarted = false
 	self.stateLock.Unlock()
@@ -506,4 +491,111 @@ func (self *GooglePlanMachine) Close() {
 	self.stateLock.Unlock()
 	self.cancel()
 	self.reset(false, false)
+}
+
+// Local file and setup information. Version is blank until a previous
+// approved Connect has learned it. Discovery never executes a command.
+type GooglePlanDiscovery struct {
+	Installed bool
+	CanSetup  bool
+	Version   string
+}
+
+// Read a machine even before the first login. Only the checked runtime
+// host can supply its local discovery state and trusted display label.
+func (self *GooglePlanMachine) MachineView(ctx context.Context, device Id) (*GooglePlanMachineView, error) {
+	if _, err := self.admit(ctx, device, Id{}, true); err != nil {
+		return nil, err
+	}
+	view := &GooglePlanMachineView{MachineId: self.args.MachineId.String(), ManagedHost: self.args.Host,
+		Local: device == self.args.MachineId && !self.args.Enclave, Enclave: self.args.Enclave, State: "unavailable"}
+	if view.Enclave {
+		view.Incarnation = self.args.Incarnation.String()
+	}
+	var discovery GooglePlanDiscovery
+	var discovered bool
+	if self.args.Discovery != nil {
+		var err error
+		discovery, err = self.args.Discovery(ctx)
+		discovered = err == nil
+	}
+	grant, err := self.admit(ctx, device, Id{}, true)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	view.SandboxEnabled = !self.args.SandboxOff
+	view.Restarted = self.restarted
+	switch {
+	case self.stopped || self.closed:
+		view.State = "stopped"
+	case self.offer != nil:
+		view.State, view.Version = "signed_in", self.offer.Version
+		view.Account, view.Plan = self.offer.Account, self.offer.Plan
+	case discovered:
+		view.Version = discovery.Version
+		switch {
+		case !discovery.Installed:
+			view.State = "not_found"
+		case discovery.Version != "" && grant.Policy != nil && !googlePlanAtLeast(discovery.Version, grant.Policy.LeastVersion):
+			view.State = "too_old"
+		default:
+			view.State = "signed_out"
+		}
+		view.CanSetup = view.Enclave && discovery.CanSetup && (view.State == "not_found" || view.State == "too_old")
+	}
+	self.stateLock.Unlock()
+	if !view.Valid() {
+		return nil, ErrGooglePlanMachine
+	}
+	return view, nil
+}
+
+// Only the machine owner can change its terminal sandbox. A process
+// created under an earlier setting cannot take a new task afterwards.
+func (self *GooglePlanMachine) SetSandbox(ctx context.Context, device Id, enabled bool) error {
+	if _, err := self.authorize(ctx, device, Id{}, true); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	if self.closed || self.stopped || self.opening || self.login != nil || self.settingSandbox ||
+		len(self.turns) != 0 || self.starting != nil || self.args.StoreSandbox == nil {
+		self.stateLock.Unlock()
+		return ErrGooglePlanMachine
+	}
+	if enabled == !self.args.SandboxOff {
+		self.stateLock.Unlock()
+		return nil
+	}
+	self.settingSandbox = true
+	generation := self.generation
+	self.stateLock.Unlock()
+	defer func() {
+		self.stateLock.Lock()
+		self.settingSandbox = false
+		self.stateLock.Unlock()
+	}()
+	if err := self.args.StoreSandbox(ctx, enabled); err != nil {
+		return ErrGooglePlanMachine
+	}
+	self.stateLock.Lock()
+	if generation != self.generation || self.closed || self.stopped {
+		self.stateLock.Unlock()
+		return ErrGooglePlanMachine
+	}
+	self.args.SandboxOff = !enabled
+	process := self.process
+	self.process = nil
+	if self.offer != nil {
+		self.offer.SandboxEnabled = enabled
+	}
+	connected := self.offer != nil
+	self.stateLock.Unlock()
+	if process != nil {
+		process.close()
+	}
+	if connected {
+		return self.publish(ctx)
+	}
+	return nil
 }
