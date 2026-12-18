@@ -28,7 +28,17 @@ func (self *sidecarSessionLiveness) sessionLink() SessionEnclaveLink {
 // Do not let a second file with the same name redirect a continuation.
 func (self *harnessContinueLink) LocalTarget(ctx context.Context, name string) (SessionEnclaveTarget, error) {
 	var none SessionEnclaveTarget
-	if _, run := HarnessCallFromContext(ctx); run || self == nil || self.owner == nil || ctx.Err() != nil || name == "" || strings.TrimSpace(name) != name {
+	if _, run := HarnessCallFromContext(ctx); run {
+		return none, ErrSessionContinueEnclave
+	}
+	return self.resolve(ctx, name, nil)
+}
+
+// Local-only inspection during a native preflight. Do not dial or
+// acquire a management session on behalf of an unconfirmed run.
+func (self *harnessContinueLink) resolve(ctx context.Context, name string, captured **harnessCrossingView) (SessionEnclaveTarget, error) {
+	var none SessionEnclaveTarget
+	if self == nil || self.owner == nil || ctx.Err() != nil || name == "" || strings.TrimSpace(name) != name {
 		return none, ErrSessionContinueEnclave
 	}
 	core := self.owner
@@ -77,6 +87,9 @@ func (self *harnessContinueLink) LocalTarget(ctx context.Context, name string) (
 	view, err := core.childReach(ctx, target)
 	if err != nil || !view.valid() || view.read == nil || view.read.Version != read.Version || grant.verify() != nil || !scope.Current() {
 		return none, ErrSessionContinueEnclave
+	}
+	if captured != nil {
+		*captured = view
 	}
 	return harnessContinuationTarget(view, instance)
 }
@@ -190,10 +203,49 @@ func harnessContinuationSpec(cmd *HarnessRpcCommand) (*SessionContinueSpec, Id, 
 	return spec, confirmation, nil
 }
 
+// A gated invocation names the very same confirmation and review,
+// with a second, independently consumed identifier (QD-2092).
+func harnessContinuationVersion(stamp string, key []byte) (string, error) {
+	if key == nil {
+		return stamp, nil
+	}
+	suffix, ok := strings.CutPrefix(stamp, "ur:continue:1:")
+	if !ok || !validContinuationEffectKey(key) {
+		return "", ErrSessionEnclaveConfirm
+	}
+	return "ur:continue:2:" + suffix + ":" + hex.EncodeToString(key), nil
+}
+
+// Split the key without ever interpreting an invalid v2 as v1.
+func harnessContinuationFrame(cmd *HarnessRpcCommand) (*SessionContinueSpec, Id, []byte, error) {
+	if cmd == nil {
+		return nil, Id{}, nil, ErrSessionEnclaveConfirm
+	}
+	inner := *cmd
+	var key []byte
+	if frame, ok := strings.CutPrefix(cmd.Id, "ur:continue:2:"); ok {
+		last := strings.LastIndexByte(frame, ':')
+		if last <= 0 || len(frame)-last-1 != 2*sha256.Size {
+			return nil, Id{}, nil, ErrSessionEnclaveConfirm
+		}
+		value, err := hex.DecodeString(frame[last+1:])
+		if err != nil || !validContinuationEffectKey(value) || hex.EncodeToString(value) != frame[last+1:] {
+			return nil, Id{}, nil, ErrSessionEnclaveConfirm
+		}
+		key = value
+		inner.Id = "ur:continue:1:" + frame[:last]
+	}
+	spec, confirmation, err := harnessContinuationSpec(&inner)
+	if err != nil {
+		return nil, Id{}, nil, err
+	}
+	return spec, confirmation, key, nil
+}
+
 // The guest checks admission before reading its own vault. Recompute the
 // review from that vault, then recheck it at the durable spend and start.
 func (self *HarnessRpcServer) continueHere(ctx context.Context, link HarnessAttachLink, peer Id, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
-	spec, confirmation, err := harnessContinuationSpec(command)
+	spec, confirmation, key, err := harnessContinuationFrame(command)
 	if err != nil || !self.mayListAgents(ctx, link, peer) {
 		return nil, ErrSessionContinueEnclave
 	}
@@ -211,10 +263,14 @@ func (self *HarnessRpcServer) continueHere(ctx context.Context, link HarnessAtta
 	}
 	work.plan.Enclave = &SessionEnclaveReview{Target: current, ConfirmationId: confirmation, AgentName: spec.Name}
 	stamp, err := harnessContinuationStamp(*work.plan)
+	if err != nil {
+		return nil, err
+	}
+	stamp, err = harnessContinuationVersion(stamp, key)
 	if err != nil || stamp != command.Id || !self.mayListAgents(ctx, link, peer) {
 		return nil, ErrSessionEnclaveConfirm
 	}
-	started, err := receiver.Receive(ctx, peer, SidecarActConfirmed, *work.plan)
+	started, err := receiver.receive(ctx, peer, SidecarActConfirmed, *work.plan, key)
 	if err != nil || !self.mayListAgents(ctx, link, peer) {
 		return nil, ErrSessionContinueRefused
 	}
@@ -224,7 +280,17 @@ func (self *HarnessRpcServer) continueHere(ctx context.Context, link HarnessAtta
 // Use exactly one verified management link and one send. A lost reply can
 // never justify replay, local execution or transfer to another incarnation.
 func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan SessionContinuePlan) (*SessionContinued, error) {
+	return self.sendConfirmed(ctx, plan, nil, nil)
+}
+
+// Only a successful gate can supply the effect key. The optional guard
+// revalidates a tool's exact decision immediately before the signed send.
+func (self *harnessContinueLink) sendConfirmed(ctx context.Context, plan SessionContinuePlan, key []byte, currentCall func() bool) (*SessionContinued, error) {
 	cmd, err := harnessContinuationCommand(plan)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Id, err = harnessContinuationVersion(cmd.Id, key)
 	if err != nil {
 		return nil, err
 	}
@@ -251,6 +317,9 @@ func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan Sess
 	if fresh, err := self.LocalTarget(ctx, target.Name); err != nil || fresh != target {
 		return nil, ErrSessionContinueEnclave
 	}
+	if currentCall != nil && !currentCall() {
+		return nil, ErrSessionEnclaveConfirm
+	}
 	reply, err := session.call(ctx, cmd, HarnessRpcContinue)
 	if err != nil {
 		return nil, err
@@ -260,7 +329,11 @@ func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan Sess
 		started.Name == "" || started.AgentId == (Id{}) || started.NewRunId == (Id{}) || started.NewRunId == plan.RunId {
 		return nil, ErrSessionContinueRefused
 	}
-	if stamp, err := harnessContinuationStamp(*started.Plan); err != nil || stamp != cmd.Id {
+	stamp, err := harnessContinuationStamp(*started.Plan)
+	if err != nil {
+		return nil, err
+	}
+	if stamp, err := harnessContinuationVersion(stamp, key); err != nil || stamp != cmd.Id {
 		return nil, ErrSessionEnclaveConfirm
 	}
 	started.Plan = &plan

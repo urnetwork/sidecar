@@ -330,6 +330,19 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err != nil {
 		return nil, err
 	}
+	// A native continuation determines outward reach and source trust
+	// from the live local records, before the gate or a confirmation.
+	if native, ok := tool.(interface {
+		continuationTier(context.Context, *HarnessCall, []byte) (string, error)
+	}); ok {
+		tier, err = native.continuationTier(ctx, call, args)
+		if err != nil {
+			return nil, err
+		}
+		if tier != HarnessToolTierWrite && tier != HarnessToolTierOutward {
+			return nil, ErrHarnessToolTierInvalid
+		}
+	}
 	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
 		return nil, ErrHarnessToolTierInvalid
 	}

@@ -61,8 +61,11 @@ type HarnessUiRequest struct {
 	waitRow      string
 	waitCall     string
 	waitDeadline time.Time
-	Id           string
-	Method       HarnessUiKind
+	// A continuation can only be confirmed by this device's native view.
+	// The digest is local. It is never serialized or supplied by a model.
+	continuationReview string
+	Id                 string
+	Method             HarnessUiKind
 	// A dialog's title, a confirm's message, a select's options, an input's placeholder.
 	Title       string
 	Message     string
@@ -140,11 +143,13 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 // An answer: Pi's extension_ui_response members. Acknowledged is set by the broker alone, once a disclosure's
 // acknowledgment landed in CTRUST's store; a view never sets it.
 type HarnessUiResponse struct {
-	Id           string
-	Value        *string
-	Confirmed    *bool
-	Cancelled    bool
-	Acknowledged bool
+	// Set only by the native broker on the approved pending request.
+	continuationReview string
+	Id                 string
+	Value              *string
+	Confirmed          *bool
+	Cancelled          bool
+	Acknowledged       bool
 }
 
 // The answer in Pi's member order.
@@ -514,6 +519,20 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 // acknowledgment or acceptance of a disclosure (only the person's acknowledgment in CTRUST's store answers one), an
 // answer to a connect, an unknown id, an option not offered.
 func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
+	return self.respond(response, Id{})
+}
+
+// A continuation requires a native app choice or the confirmed terminal
+// on this device. A management or session UI response is insufficient.
+func (self *HarnessUiBroker) RespondConfirmed(agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed || agent == (Id{}) {
+		return ErrHarnessUiAnswerRefused
+	}
+	return self.respond(response, agent)
+}
+
+// Bind the native answer to the pending agent and its exact review.
+func (self *HarnessUiBroker) respond(response *HarnessUiResponse, local Id) error {
 	if response == nil || response.Id == "" {
 		return ErrHarnessUiAnswerInvalid
 	}
@@ -529,6 +548,12 @@ func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
 		return fmt.Errorf("%w: only the person's acknowledgment answers a disclosure", ErrHarnessUiAnswerRefused)
 	}
 	answer := &HarnessUiResponse{Id: response.Id}
+	if pending.request.continuationReview != "" {
+		if local == (Id{}) || local != pending.agentId || pending.request.Method != HarnessUiConfirm {
+			return ErrHarnessUiAnswerRefused
+		}
+		answer.continuationReview = pending.request.continuationReview
+	}
 	switch pending.request.Method {
 	case HarnessUiDisclosure:
 		declined := response.Cancelled || (response.Value != nil && *response.Value == HarnessUiDisclosureDecline)

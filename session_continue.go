@@ -298,7 +298,9 @@ type sessionContinueNode struct {
 
 // What planning a continuation found.
 type sessionContinueWork struct {
-	plan *SessionContinuePlan
+	// Populated only after an admitted kind 24 continuation consumes the key.
+	effect []byte
+	plan   *SessionContinuePlan
 	// The program on the selected run's own verified root, never an earlier run or an argument.
 	program *Id
 	// root first
@@ -803,6 +805,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 		return nil, err
 	}
 	continuation := &HarnessContinuation{
+		effect:      work.effect,
 		ParentRunId: work.tip.runId, ParentNodeId: work.tip.key, PreviousModel: plan.PreviousModel,
 	}
 	for _, node := range work.context {
