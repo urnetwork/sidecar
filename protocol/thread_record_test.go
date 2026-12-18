@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// Pin every field number so older devices can still decode the record.
 func TestThreadBodyFieldsKeepTheirNumbers(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "ThreadBody", 1, protowire.MaxValidNumber, []string{
 		"1 thread_id bytes", "2 replaces bytes", "3 kind uint32", "4 what uint32", "5 source ThreadSource",

@@ -1,9 +1,8 @@
-package computetest
-
 // The fake seller bill's tests (INTEGRATION-SECOND-PASS.md §4, CACHE-20's fake): computeservice's cached-price check
 // reads it as a seller's monthly export, a month billed at a tenth of input for one model and half for another
 // confirming each at its billed price, and an unclosed, failing or never-offered bill confirming nothing; the fake
 // answers the bill alone and records each read.
+package computetest
 
 import (
 	"context"
