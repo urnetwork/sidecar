@@ -23,6 +23,7 @@
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
+//	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
 // Every name and label printed comes from a signed source, the release manifest for a local model and the newest
@@ -54,12 +55,12 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
 	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --egress or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
 
 // The daemon could not identify the network to show and use for an egress change.
 var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
@@ -450,6 +451,9 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		mcpMail = "on"
 	}
 	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
+		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
+	}
 	for _, provider := range slices.Sorted(maps.Keys(settings.Egress)) {
 		lines = append(lines, fmt.Sprintf("egress %s: %s", sidecar.HarnessSanitizeLine(provider),
 			sidecar.HarnessSanitizeLine(string(settings.Egress[provider]))))
@@ -568,6 +572,20 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		allow := slices.Clone(globs)
 		params.Allow = &allow
 	}
+	if value, err := options.String("--alternate"); err == nil {
+		model, entries, found := strings.Cut(value, "=")
+		if !found || model == "" {
+			return nil, errors.New("--alternate takes model=entry[,entry...] or model= to remove the list")
+		}
+		names := []string{}
+		if entries != "" {
+			names = strings.Split(entries, ",")
+			if slices.Contains(names, "") {
+				return nil, errors.New("--alternate names an empty entry")
+			}
+		}
+		params.Alternates = map[string][]string{model: names}
+	}
 	if harness, _ := options.String("--harness"); harness != "" {
 		params.Harness = harness
 		params.Tier, _ = options.String("--tier")
@@ -603,6 +621,9 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	}
 	if params.Default != nil {
 		change("default", now.Default, *params.Default)
+	}
+	for _, name := range slices.Sorted(maps.Keys(params.Alternates)) {
+		change("alternates "+sidecar.HarnessSanitizeLine(name), strings.Join(now.Alternates[name], ", "), strings.Join(params.Alternates[name], ", "))
 	}
 	if params.TeeOnly != nil {
 		change("tee_only", onOff(now.TeeOnly), onOff(*params.TeeOnly))

@@ -162,6 +162,9 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
 	}
 	capture := newHarnessEnclaveProcess(self.settings)
+	if call.job != nil {
+		call.job.watch(capture.snapshot)
+	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
 		Argv:   []string{harnessBashShellPath, harnessBashShellFlag, *in.Command},

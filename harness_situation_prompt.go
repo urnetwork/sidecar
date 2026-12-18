@@ -288,3 +288,9 @@ func harnessSituationRequestTokens(settings *HarnessSettings, countRequest func(
 	}
 	return harnessEstimateTokens(settings, len(encoded))
 }
+
+// Use the model's tokenizer for prompt-size bands as well as budgeting.
+func (self *Harness) hedgePromptTokens(ctx context.Context, entry *InferCatalogEntry, request *InferRequest) int64 {
+	count, _ := self.situationTokenizer(ctx, entry)
+	return harnessSituationRequestTokens(self.settings, count, request)
+}
