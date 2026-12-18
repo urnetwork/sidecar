@@ -263,3 +263,25 @@ func TestEdgeAnswersDelegatedZonesUnsignedOnlyWhenEnabled(t *testing.T) {
 		}
 	}
 }
+
+// A legacy delegation and a new domain can live in the same journal row.
+// Only the legacy domain gives the network its whole selector namespace.
+func TestMailDnsDelegationPreservesAnExistingApex(t *testing.T) {
+	settings := edgeTestSettings(t)
+	row, err := dnsservice.NewDnsMailDelegatedRow(settings, edgeTestRoot, "net1."+edgeTestRoot,
+		[]string{"corp.example", "shop.example"}, []string{"_domainkey.corp.example."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := append(delegatedTestRows(t, settings), *row)
+	view := edgeTestView(t, settings, 10, rows)
+	for _, name := range []string{"s1._domainkey.corp.example.", "s1.ur._domainkey.shop.example."} {
+		reply := delegatedTestAnswer(t, view, name, dns.TypeTXT, false)
+		if !reply.Authoritative || reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 1 {
+			t.Fatalf("selector %s %v", name, reply)
+		}
+	}
+	if _, _, ok := view.Delegated().Lookup("s1._domainkey.shop.example."); ok {
+		t.Fatal("new delegation intercepted an unrelated selector")
+	}
+}

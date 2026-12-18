@@ -469,6 +469,13 @@ func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpRe
 	return counts, nil
 }
 
+// Only the token's owner can opt a verified domain into aggregate source
+// retention. The store checks ownership again in the report transaction.
+type SmtpManagedReportStore interface {
+	ManagedDmarcDomains(ctx context.Context, networkId sidecar.Id) ([]string, error)
+	InsertManagedAggregate(ctx context.Context, report *SmtpAggregateReport, networkId sidecar.Id, sources []SmtpDmarcSource) (bool, error)
+}
+
 // An aggregate: verified, counted once, and at a token sealed when the network has a key.
 func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpReportRoute, message *SmtpReportMessage, parts *SmtpReportParts, rows *SmtpAggregateRows) (SmtpReportOutcome, error) {
 	bodyHash, err := self.verifier.NewBodyHash(parts.HeaderBlock)
@@ -499,6 +506,36 @@ func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpRe
 	if err != nil {
 		return "", err
 	}
+	var sources []SmtpDmarcSource
+	managed, available := self.store.(SmtpManagedReportStore)
+	if available && route.kind == smtpReportRouteToken && len(rows.sources) > 0 {
+		readCtx, done := self.storeContext(ctx)
+		domains, err := managed.ManagedDmarcDomains(readCtx, route.networkId)
+		done()
+		if err != nil {
+			return "", err
+		}
+		owned := map[string]bool{}
+		for _, domain := range domains {
+			owned[domain] = true
+		}
+		counted := map[string]bool{}
+		for _, count := range counts {
+			counted[count.Domain] = true
+		}
+		for _, source := range rows.sources {
+			if !owned[source.Domain] {
+				continue
+			}
+			sources = append(sources, source)
+			// An all-external report still needs a deduplication row. Its
+			// contribution to the platform sending counters is zero.
+			if !counted[source.Domain] {
+				counts = append(counts, &SmtpAggregateCount{NetworkId: route.networkId, Domain: source.Domain})
+				counted[source.Domain] = true
+			}
+		}
+	}
 	if len(counts) == 0 {
 		return SmtpReportOutcomeEmpty, nil
 	}
@@ -519,6 +556,9 @@ func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpRe
 		defer done()
 		testHookBarrier("smtpedge.report_insert.before", "")
 		defer testHookBarrier("smtpedge.report_insert.after", "")
+		if len(sources) != 0 {
+			return managed.InsertManagedAggregate(ctx, report, route.networkId, sources)
+		}
 		return self.store.InsertAggregate(ctx, report)
 	}()
 	if err != nil {

@@ -441,7 +441,7 @@ func TestMailEnumNumbersStable(t *testing.T) {
 		{
 			name: "MailHintKind",
 			got:  MailHintKind_value,
-			want: map[string]int32{"MAIL_HINT_KIND_UNSPECIFIED": 0, "MAIL_HINT_DEPOSIT": 1, "MAIL_HINT_RECEIVER_NEEDED": 2},
+			want: map[string]int32{"MAIL_HINT_KIND_UNSPECIFIED": 0, "MAIL_HINT_DEPOSIT": 1, "MAIL_HINT_RECEIVER_NEEDED": 2, "MAIL_HINT_RECORDS": 3},
 		},
 		{
 			name: "MailAddressKind",
