@@ -56,6 +56,10 @@ type HarnessHostSettings struct {
 	EngineSlowdown float64
 	// Number of list schedules compared. At least one is run.
 	FitPassCount int
+	// Maximum bytes of read-ahead per admitted build. Zero disables.
+	PrefetchBytes int64
+	// Maximum directory entries examined per admitted build. Zero disables.
+	PrefetchEntries int
 }
 
 // A workspace volume is identified within one host. No path travels on the link.

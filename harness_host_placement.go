@@ -49,6 +49,7 @@ type harnessHostWork struct {
 	bytes       int64
 	bandwidth   int64
 	threads     int
+	readAhead   int64
 	on          HarnessWait
 }
 
@@ -185,6 +186,10 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	settings := self.settings
 	sample := host.sample
 	memory, cpu := self.demandWithLock(host, work.kind, now)
+	if work.readAhead > 0 {
+		// Cache hints have a known bound even before the first measured run.
+		memory, cpu = max(memory, work.readAhead), max(cpu, float64(work.threads))
+	}
 	fit := harnessHostFit{host: host, memory: memory, cpu: cpu, transfer: target.transfer, lowered: sample.target(settings) < settings.CpuTarget}
 	volume := sample.Volumes[0]
 	if target.volume != "" {
@@ -224,6 +229,10 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	firstModel, awaitingToken, otherWork := false, false, false
 	for lease := range host.active {
 		held := lease.request.work
+		if work.readAhead > 0 && held.readAhead > 0 {
+			fit.resource = "cache already warming"
+			return fit
+		}
 		if !lease.retained && (lease.memory == 0 || memory == 0) {
 			fit.resource = "memory"
 			return fit
@@ -417,6 +426,12 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 				return nil, errors.New("host access ended")
 			}
 			return lease, nil
+		}
+		if work.readAhead > 0 {
+			// This optional optimization never queues a wait or displaces
+			// work. The active command can proceed with a cold cache.
+			pool.stateLock.Unlock()
+			return nil, errors.New("no spare capacity for cache hints")
 		}
 		on := work.on
 		on.On = fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource)
