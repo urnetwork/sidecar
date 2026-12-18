@@ -6,27 +6,6 @@ package sidecar
 
 import "context"
 
-const (
-	DaemonMethodPackFeatured = "import.featured"
-	DaemonMethodPackChanges  = "import.changes"
-	DaemonMethodPackUpdate   = "import.update"
-	DaemonMethodPackRemoval  = "import.removal"
-	DaemonMethodPackRemove   = "import.remove"
-	DaemonMethodPackWarning  = "import.warning"
-	DaemonMethodPackKeep     = "import.keep"
-)
-
-// The caller never chooses the origin, licence or approval-capable device.
-type ProgramPackChange struct {
-	Network         string        `json:"network,omitempty"`
-	Input           string        `json:"input,omitempty"`
-	Category        string        `json:"category,omitempty"`
-	Keep            []string      `json:"keep,omitempty"`
-	Reviewed        ProgramSha256 `json:"reviewed"`
-	LicenceReviewed bool          `json:"licence_reviewed,omitempty"`
-	Reason          string        `json:"reason,omitempty"`
-}
-
 // Read and write share the program control channel's ancestor check.
 func programPackChangeMethods(underHarness func(context.Context, *DaemonCall) bool, open func(*DaemonCall, string) (*ProgramSettings, error)) []*DaemonMethod {
 	var methods []*DaemonMethod

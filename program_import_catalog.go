@@ -9,6 +9,27 @@ import (
 	"slices"
 )
 
+const (
+	DaemonMethodPackFeatured = "import.featured"
+	DaemonMethodPackChanges  = "import.changes"
+	DaemonMethodPackUpdate   = "import.update"
+	DaemonMethodPackRemoval  = "import.removal"
+	DaemonMethodPackRemove   = "import.remove"
+	DaemonMethodPackWarning  = "import.warning"
+	DaemonMethodPackKeep     = "import.keep"
+)
+
+// The caller never chooses the origin, licence or approval-capable device.
+type ProgramPackChange struct {
+	Network         string        `json:"network,omitempty"`
+	Input           string        `json:"input,omitempty"`
+	Category        string        `json:"category,omitempty"`
+	Keep            []string      `json:"keep,omitempty"`
+	Reviewed        ProgramSha256 `json:"reviewed"`
+	LicenceReviewed bool          `json:"licence_reviewed,omitempty"`
+	Reason          string        `json:"reason,omitempty"`
+}
+
 // Every price is obtained in the same enrolled scope as a subsequent Get.
 type ProgramImportCard struct {
 	Skill        ProgramFeaturedSkill `json:"skill"`
