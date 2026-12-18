@@ -1,0 +1,303 @@
+// One console view owns all input gestures, daemon events and display state.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// One attended view, its active run and the terminal's current input focus.
+type urHarnessLiveScreen struct {
+	settings   urHarnessConsoleSettings
+	view       *urHarnessView
+	input      urHarnessConsoleInputView
+	transcript *urHarnessConsoleTranscript
+	scrollback urHarnessConsoleScrollback
+	direction  int
+	pending    string
+	nextAgent  string
+	title      string
+	shortGuide bool
+	answer     urHarnessConsoleFrame
+}
+
+// A row must match the live request or agent as well as the action. Its displayed text is never a command.
+func urHarnessLiveChoice(subject, choice, text string) urHarnessConsoleChoice {
+	return urHarnessConsoleChoice{id: urHarnessConsoleChoiceId{subject: subject, choice: choice}, text: text}
+}
+
+// Keep focus only while its subject is present. Reopening a question after Escape requires a new gesture.
+func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
+	view := self.view
+	input := &self.input
+	pending := ""
+	input.frame.needsYouCount = 0
+	if dialog := view.renderer.Dialog(); dialog != nil {
+		pending = "dialog:" + dialog.Id
+		input.frame.needsYouCount++
+	}
+	if request := view.questions.request; request != nil {
+		pending = fmt.Sprintf("question:%s:%d", request.Id, len(view.questions.answers))
+		input.frame.needsYouCount++
+	}
+	input.frame.running = view.running
+	input.pills = nil
+	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
+		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, name, name))
+	}
+	if pending != "" {
+		input.pills = append(input.pills, urHarnessLiveChoice(pending, "Needs you", "Needs you"))
+	}
+	if view.running {
+		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))
+	}
+	if input.focus == urHarnessFocusTakeover && input.activeTakeoverRows() == nil ||
+		input.focus == urHarnessFocusPills && urHarnessConsoleChoiceIndex(input.pills, input.selection) < 0 {
+		input.prompt()
+	}
+	if pending != self.pending {
+		self.pending = pending
+		if pending != "" {
+			self.open(ctx, urHarnessConsoleChoiceId{subject: pending, choice: "Needs you"})
+		}
+	}
+}
+
+// A text response has its own blank field, never initialized from the person's prompt.
+func (self *urHarnessLiveScreen) answering() bool {
+	input := &self.input
+	return input.focus == urHarnessFocusTakeover && input.activePill.choice == "Needs you" &&
+		(input.selection.choice == "input" || input.selection.choice == "ack")
+}
+
+// Gives every displayed control exactly one owner. A declined dialog never consumes a normal prompt.
+func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessConsoleInputEvent) {
+	input := &self.input
+	if event == nil || input.lifetime == nil || input.lifetime != event.lifetime || input.lifetime.delivery != event || input.lifetime.closed {
+		return
+	}
+	if self.answering() {
+		switch event.key {
+		case urHarnessKeyText, urHarnessKeyPaste, urHarnessKeyLeft, urHarnessKeyRight, urHarnessKeyBackspace, urHarnessKeyDelete, urHarnessKeyNewline:
+			field := urHarnessConsoleInputView{lifetime: input.lifetime, frame: self.answer}
+			field.apply(event)
+			if len(field.frame.draft) <= max(0, self.settings.draftBytes) {
+				self.answer = field.frame
+			}
+			return
+		}
+	}
+	if event.key == urHarnessKeySearch || event.key == urHarnessKeyUp && input.focus == urHarnessFocusPrompt {
+		self.readHistory(ctx)
+	}
+	frame := input.frame
+	if input.focus == urHarnessFocusHistory && event.key == urHarnessKeyEnter {
+		input.apply(event)
+		if i := urHarnessConsoleChoiceIndex(input.history, input.selection); i >= 0 {
+			input.frame.draft = ""
+			input.frame.draftCursor = 0
+			input.frame.insertPaste(input.history[i].text)
+			input.prompt()
+		}
+		return
+	}
+	intent := input.apply(event)
+	switch intent.kind {
+	case urHarnessIntentPrompt:
+		if err := self.submit(ctx, intent.text); err != nil {
+			input.frame.hint = err.Error()
+		} else {
+			input.frame.draft = ""
+			input.frame.draftCursor = 0
+			self.scrollback = urHarnessConsoleScrollback{}
+		}
+	case urHarnessIntentOpenPill:
+		self.open(ctx, intent.target)
+	case urHarnessIntentChoose:
+		if err := self.choose(ctx, intent.target); err != nil {
+			input.frame.hint = err.Error()
+		}
+	case urHarnessIntentScroll:
+		self.direction = intent.direction
+	case urHarnessIntentSearch:
+		input.search = urHarnessConsoleSearchResults{query: intent.text}
+		for _, row := range input.history {
+			if strings.Contains(strings.ToLower(row.text), strings.ToLower(intent.text)) {
+				input.search.rows = append(input.search.rows, row)
+			}
+		}
+		input.moveChoice(input.search.rows, 1)
+	case urHarnessIntentComplete:
+		self.complete(ctx)
+	}
+	if len(input.frame.draft) > max(0, self.settings.draftBytes) {
+		input.frame = frame
+		input.frame.hint = "That draft is too long."
+	}
+}
+
+// Send an explicit prompt or steer. Only the Stop takeover may send abort.
+func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error {
+	view := self.view
+	line := strings.TrimSpace(text)
+	mode := sidecar.HarnessPromptModePrompt
+	switch {
+	case line == "":
+		return nil
+	case line == "/guide":
+		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
+		return err
+	case line == "/help":
+		view.notice("/guide · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
+		return nil
+	case line == "/read":
+		return view.markRead(ctx)
+	case strings.HasPrefix(line, "/model "):
+		return view.switchModel(ctx, view.agent.Agent, strings.TrimSpace(strings.TrimPrefix(line, "/model ")))
+	case strings.HasPrefix(line, "/follow "):
+		mode = sidecar.HarnessPromptModeFollowUp
+		text = strings.TrimSpace(strings.TrimPrefix(line, "/follow "))
+	case strings.HasPrefix(line, "/"):
+		return fmt.Errorf("Use /help for commands, Stop to stop a turn, or Ctrl-D to leave.")
+	case view.running:
+		mode = sidecar.HarnessPromptModeSteer
+	}
+	params := &sidecar.HarnessPromptParams{Network: view.network, Agent: view.agent.Agent, Mode: mode, Text: text}
+	var reply sidecar.HarnessPromptReply
+	err := view.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &reply)
+	if err != nil && mode == sidecar.HarnessPromptModePrompt && strings.Contains(err.Error(), sidecar.ErrHarnessAgentRunning.Error()) {
+		params.Mode = sidecar.HarnessPromptModeSteer
+		err = view.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &reply)
+	}
+	if err == nil {
+		self.input.frame.hint = ""
+		if params.Mode == sidecar.HarnessPromptModeSteer {
+			self.input.frame.hint = "Steer queued"
+		}
+	}
+	return err
+}
+
+// History is refreshed on entry and cannot fall back to another member's view or a local file.
+func (self *urHarnessLiveScreen) readHistory(ctx context.Context) {
+	self.input.history = nil
+	params := &urHarnessConsoleSessionParams{Network: self.view.network, History: true}
+	var reply urHarnessConsoleSession
+	if err := self.view.call(ctx, urHarnessConsoleSessionMethod, params, &reply); err != nil {
+		self.input.frame.hint = "Prompt history unavailable"
+		return
+	}
+	for index, text := range reply.Prompts {
+		self.input.history = append(self.input.history, urHarnessLiveChoice("prompt", strconv.Itoa(index), text))
+	}
+}
+
+// Complete only a unique local path, registered agent name or command. Never interpret shell syntax.
+func (self *urHarnessLiveScreen) complete(ctx context.Context) {
+	frame := &self.input.frame
+	before := string([]rune(frame.draft)[:frame.draftCursor])
+	token := before[strings.LastIndexAny(before, " \t\n")+1:]
+	if token == "" {
+		return
+	}
+	var candidates []string
+	switch {
+	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/read"}
+	case strings.HasPrefix(token, "@"):
+		var list sidecar.AgentList
+		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {
+			return
+		}
+		for _, agent := range list.Agents {
+			if agent.Stub == nil {
+				candidates = append(candidates, "@"+agent.Name)
+			}
+		}
+	default:
+		dir, _ := filepath.Split(token)
+		entries, err := os.ReadDir(filepath.Clean(dir))
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			candidate := dir + entry.Name()
+			if entry.IsDir() {
+				candidate += string(os.PathSeparator)
+			}
+			candidates = append(candidates, candidate)
+		}
+	}
+	var matches []string
+	for _, candidate := range candidates {
+		if strings.HasPrefix(candidate, token) {
+			matches = append(matches, candidate)
+		}
+	}
+	if len(matches) == 1 {
+		frame.insertPaste(strings.TrimPrefix(matches[0], token))
+	} else {
+		frame.hint = fmt.Sprintf("%d completions", len(matches))
+	}
+}
+
+// Paint a bounded transcript or just the selected slice of an open takeover.
+func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
+	input := &self.input
+	frame := input.frame
+	direction := self.direction
+	self.direction = 0
+	var rows []urHarnessConsoleChoice
+	var title string
+	switch input.focus {
+	case urHarnessFocusPills:
+		frame.focusedPill = input.selection.choice
+	case urHarnessFocusTakeover:
+		if self.answering() {
+			frame.draft = self.answer.draft
+			frame.draftCursor = self.answer.draftCursor
+			frame.hint = "Enter answer · Esc leave unanswered"
+		} else {
+			frame.focusedPill = input.activePill.choice
+		}
+		rows = input.activeTakeoverRows()
+		title = self.title
+	case urHarnessFocusHistory:
+		rows = input.history
+		title = "Prompt history"
+	case urHarnessFocusSearch:
+		rows = input.search.rows
+		title = "Search prompts · " + input.query
+	case urHarnessFocusEditor:
+		frame.hint = "Editing prompt · Alt-Enter new line · Esc prompt"
+		return frame.layout(size, "")
+	}
+	if title == "" {
+		guide := "Get more from your AI · /guide\n"
+		if !self.shortGuide {
+			guide = urHarnessConsoleGuideDocument(size.columns)
+		}
+		return frame.layoutViewport(size, guide+string(self.transcript.data), &self.scrollback, direction)
+	}
+	layout := frame.layoutRegions(size)
+	if layout.transcriptRows == 0 {
+		return layout
+	}
+	layout.rows[0] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(title), size.columns)
+	selected := urHarnessConsoleChoiceIndex(rows, input.selection)
+	first := max(0, selected-layout.transcriptRows+2)
+	for i := first; i < len(rows) && i-first+1 < layout.transcriptRows; i++ {
+		marker := "  "
+		if i == selected {
+			marker = "› "
+		}
+		layout.rows[i-first+1] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
+	}
+	return layout
+}

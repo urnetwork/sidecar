@@ -70,12 +70,16 @@ type connectionStrictNote struct {
 }
 
 // One strict refresh attempt of this device's: the record's refresh it names, and what it refreshes (see the file
-// header). Not safe for concurrent use: the client's slot for the connection is held.
+// header). Not safe for concurrent use: the client's slot for the connection is held. A plan's renewal (plan_renew.go)
+// keeps its attempt and note here too, with no client or service definition: the seam the plan's record takes, which
+// changes nothing for a service.
 type ConnectionRefreshAttempt struct {
-	client     *ConnectionClient
-	store      *ConnectionStore
-	notes      SidecarStore
-	repoId     Id
+	// nil for a plan's
+	client *ConnectionClient
+	store  *ConnectionStore
+	notes  SidecarStore
+	repoId Id
+	// nil for a plan's, which has no grace
 	definition *ServiceDefinition
 	// The attempt as the record holds it.
 	Refresh *ConnectionRefresh
@@ -136,9 +140,10 @@ func (self *ConnectionRefreshAttempt) writeNote(note *connectionStrictNote) erro
 	return nil
 }
 
-// Removes the note, the attempt resolved.
+// Removes the note, the attempt resolved. A plan's renewal (plan_renew.go) keeps its attempts here with no
+// ConnectionClient: its note's removal is then logged nowhere, and the next attempt's note has its own name.
 func (self *ConnectionRefreshAttempt) forget() {
-	if err := self.notes.Remove(self.noteName()); err != nil && self.client.log.V(1).Enabled() {
+	if err := self.notes.Remove(self.noteName()); err != nil && self.client != nil && self.client.log.V(1).Enabled() {
 		self.client.log.Infof("[connections]a resolved attempt's note of %s stays: %v", self.repoId, err)
 	}
 }

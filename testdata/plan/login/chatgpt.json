@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "label": "chatgpt",
+  "service": {"id": "chatgpt", "policy_version": 9},
+  "issuer": {
+    "iss": "https://issuer.browser.example",
+    "endpoints": {
+      "authorization": "https://issuer.browser.example/authorize",
+      "token": "https://issuer.browser.example/token",
+      "revocation": "https://issuer.browser.example/revoke"
+    }
+  },
+  "account": {"name": "person@example.com"},
+  "subject": "synthetic-subject-0001",
+  "features": [],
+  "scopes": ["openid", "offline_access"],
+  "api_hosts": ["api.browser.example"],
+  "tokens": [
+    {
+      "platform": "any",
+      "client_id": "synthetic-browser-registration",
+      "refresh_token": {"purpose": "connection/refresh_token/synthetic-browser-registration", "platform": "any", "entries": []},
+      "issued_ms": 1790000000000,
+      "generation": 2,
+      "scopes": ["openid", "offline_access"]
+    }
+  ],
+  "egress": "",
+  "generic": false,
+  "state": "active",
+  "saved": {
+    "connected_by": "0198a1b2-0000-7000-8000-000000000001",
+    "connected_at_ms": 1789990000000,
+    "written_by": "0198a1b2-0000-7000-8000-000000000002",
+    "written_at_ms": 1790000000000
+  },
+  "kind": "plan",
+  "plan": {
+    "id": "chatgpt",
+    "access_token": {"purpose": "connection/access_token/synthetic-browser-registration", "platform": "any", "entries": []},
+    "access_generation": 2,
+    "access_expires_ms": 1790003600000,
+    "hosts": [
+      {"sidecar_id": "0198a1b2-0000-7000-8000-000000000001", "host_id": "00112233445566778899aabbccddeeff"},
+      {"sidecar_id": "0198a1b2-0000-7000-8000-000000000002", "host_id": "ffeeddccbbaa99887766554433221100"}
+    ],
+    "egress": "device"
+  }
+}
