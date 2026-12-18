@@ -2852,6 +2852,8 @@ and say what you produced and where.
 
 ### 7.5 Tools
 
+**Area skills (QD-1869).** Keep the core’s web search, mail and calendar lines until the Harness registers `skill_read` by default, its system message lists the available areas, MCP offers `skill_read`, and `SkillSettings.Installed` defaults to the built set (§20.9). Then move the lines for T26, connections (T28) and enclaves (T29) together, preserving each rule in its area skill. Update the five core goldens and the installation diffs in the same change.
+
 ```go
 type HarnessTool interface {
 	Name() string
@@ -3135,6 +3137,8 @@ record     each command enters the receiving run's record with its origin, and e
 ### 7.11 The console
 
 **The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
+
+**A run budget (QD-1805).** `ur harness --run-budget=<usd>` sends `run_budget_usd` to `harness.agent` for a new agent, as a positive amount in whole cents. With this option the CLI uses the line view unless asked for JSON. A request for an open agent with the same budget attaches. Refuse attachment if the amount differs. Changing its budget requires kind 21 (§9.11).
 
 From top to bottom it shows the session's text, the run rendered as the line renderer renders it; the prompt, with a hint line under it; and the pills. A key does one thing, whatever has focus (CO-63):
 
@@ -3616,7 +3620,7 @@ From [Rpt:bb] (gateway_harness_compat.md, which read openai/codex at 5f645d73 an
 | Harness | API it speaks | What the gateway must do |
 |---|---|---|
 | Codex | OpenAI Responses only (`wire_api = "chat"` removed in February 2026) | one streaming `POST /responses`; stateless full-history requests with `store: false` and `include: ["reasoning.encrypted_content"]`; item ids it never issued; complete items in `response.output_item.done`; a terminal `response.completed` with `id` and integer `usage.input_tokens`, `output_tokens`, `total_tokens`; `insufficient_quota` ends a turn without retry; its hosted `web_search` tool, which `ur install` turns off and the gateway drops (§21.7) |
-| Claude Code | Anthropic Messages | `POST /v1/messages` (inference posts to `?beta=true`), SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks; carry `cache_control` and `defer_loading` as §50.10 says, untouched to a Messages upstream, mapped or dropped elsewhere; accept and ignore the other fields it sends for unknown model ids (`thinking.type=adaptive`, `output_config`, `context_management`, `strict`, `role: "system"` mid-conversation); `count_tokens` optional; WebSearch's side request with the server tool `web_search_20250305`, which the gateway answers `unavailable` (§21.7) |
+| Claude Code | Anthropic Messages | `POST /v1/messages` (inference posts to `?beta=true`), SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks; carry `cache_control` and `defer_loading` as §50.10 says, untouched to a Messages upstream, mapped or dropped elsewhere; accept and ignore the other fields it sends for unknown model ids (`thinking.type=adaptive`, `output_config`, `context_management`, `strict`, `role: "system"` mid-conversation, QD-1802); `count_tokens` optional; WebSearch's side request with the server tool `web_search_20250305`, which the gateway answers `unavailable` (§21.7) |
 | OpenCode, Goose, Aider, Cline, Roo, Continue, Zed, Copilot CLI (or Messages, through `providers.json`), pi | Chat Completions by default; some also Responses or Messages | `POST /v1/chat/completions` with streaming tool calls |
 | Gemini CLI | the Gemini API only (`GOOGLE_GEMINI_BASE_URL`) | a fourth API; Later (Q-GW-3) |
 | Antigravity CLI, which replaced Gemini CLI for individuals on 2026-06-18 | the Gemini API (`GOOGLE_GEMINI_BASE_URL`); its enterprise gateway setting also takes Chat Completions (`AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`) | the Chat Completions front through that setting, once it passes the conformance run with no Google sign-in; else a fourth API, Later (Q-GW-3, §43.10) |
@@ -3654,6 +3658,8 @@ GET  /v1/ur/listener               a nonce's MAC under a key the daemon gives `u
 Every request passes, in order: the listener check (8.7), the token (8.6) and the run it binds (8.9), the token's model list and budget (§16.4), the router (§6.4), which verifies or refuses (§5), and the hold (§9.7). The gateway adds no plaintext path: a remote call goes out through §6.6's TEE or direct path, a local one to the device's engine (§6.5). A call whose model needs a disclosure the person has not acknowledged, one labeled `none` (§2.8), answers 403 with the code `disclosure_required` in each API's error shape (a `permission_error` in Messages) before any provider is called, its message naming the disclosure, its summary line and the fix, `ur disclosures ack <id>` or the app's settings, which Codex and Claude Code show the person; their web search goes through MCP's `web_search` (§21.7), which answers the same way until search's disclosure is acknowledged. The gateway never prompts, since no person is attached to a harness's call. `ur install <h> --gateway` asks on /dev/tty, once, for the disclosures of the models it writes into the harness's settings, and for `search:parallel`, since the harness searches through MCP's `web_search` (§21.7), so neither a first call nor a first search fails. On a tagged or cloud sidecar, a CI runner say, the gateway takes the network's acknowledgments (§2.8, CO-41), its `disclosure_required` naming `ur disclosures ack <id> --network` for an Owner or Admin, and `ur install --gateway` asks no one: it names each disclosure of the models it writes that the network has not acknowledged, for an Owner or Admin to acknowledge.
 
 ### 8.5 Translation
+
+The Messages endpoint accepts a mid-conversation message with `role: "system"` from Claude Code and ignores it (§8.3, QD-1802). No part of its text reaches the routed request. Keep top-level system instructions distinct. An upstream provider’s own in-band settings (§50, D-CACHE-27) do not change this input rule.
 
 All three APIs map to one internal request, `InferRequest` (§6.4): messages with roles, content parts (text, image), tool definitions and `tool_choice`, a JSON schema for structured output, a reasoning effort, the token maxima, sampling and stops. The router answers one internal event stream, mapped back to the caller's API:
 
@@ -4195,7 +4201,7 @@ Overruns are visible through `GET api/compute/overruns` (§14.3) to the same rol
 
 ### 9.11 Limits and fraud
 
-**Community (QD-1544).** The device’s compute block still applies. The broker reads no Community budgets and refuses a kind 21 raise even with an approved decision.
+**Community (QD-1544).** The device’s compute block still applies. The broker reads no Community budgets and refuses a kind 21 raise even with an approved decision. The initial `harness.agent` run budget (§7.11, QD-1805) gives no authority to raise an existing cap.
 
 | Limit | Value | Why |
 |---|---|---|
@@ -6095,6 +6101,8 @@ kind  effect                                                    Lookup(effect_ke
 
 ### 16.4 Budgets, models and the floor
 
+**Sharing programs (QD-1521, QD-1849).** The signed compute block’s `programs.share` projects to `AclComputeRows.programs_share` at field 8 (DESIGN §8.8). It joins `compute_policy` before that feature’s first release, with no new bit. A later addition after that release needs its own authorization feature (§16.6). An older full reader stops on the first base with that key because compilation fails. An older rows-only reader preserves the bytes and has no share path. Deploy hosted sockets and DNS enforcement before releasing any client that serves a share (§29.12).
+
 In the ACL document (DESIGN §8.5), a `compute` block the config's writers sign:
 
 ```json
@@ -7008,6 +7016,10 @@ Two writes, for two questions:
 | When | each turn's start and end, each tool call that takes over 10 s, at most once a minute | every 15 minutes of active work (`skill.summary_minutes`, 5-60), at a task's end, at session end, on request |
 | Content | `{"state": "working\|waiting\|idle\|blocked\|offline", "activity": "<= 200 chars", "task": "<= 120 chars", "updated": "…", "run_id": "…", "deadline": "…", "first_pass": "3/5\|ready\|overdue"}`, the last two once its run has a deadline (§35.5) | sections Completed, In progress, Blocked, Next; at most 8 KiB |
 | History | versionless (DESIGN §11.7): only the latest | versioned: each summary is a version |
+
+**Work and waits (QD-1862, QD-2082).** With a valid bounded plan, the status’s optional `work` projection carries `needs_you`, the count of waits for the person, and `oldest`, the oldest wait’s `kind` and time `at`. If there is no `work` and the count is positive, put those two members in `work_waits`. Omit `work_waits` in every other case. Never write both projections. A refresh with no wait clears the signal. Seal the status under the existing 2 KiB writer limit, reader bound and once-a-minute gate. Older readers ignore unknown members. Accept older status without a wait count.
+
+Never include target identifiers or wait contents. Status confers no action rights. Resolve any requested action from its existing authorized source (§29.6).
 
 When a summary is due the Harness puts a reminder into the agent's next turn; an agent that has not written one after two reminders gets a mechanical one written for it (files touched, commands run, the last user request), marked `"source": "harness"`. A model in a weak harness (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33), and its skill's status line says so (20.9, §42.17). A status older than 15 minutes whose sidecar holds no live client reads `offline`. An external harness's status comes from its hooks: `ur hook` writes the status line at SessionStart, PreToolUse and Stop (DESIGN §16.7), and the skill's text asks the agent to call `agent_summary`.
 
@@ -10666,7 +10678,7 @@ The owner answered this section's five owner questions the same day, one at a ti
 | R-PROG-8 | A program may also start on a schedule | CO-51 |
 | R-PROG-9 | A scheduled run proceeds inside what the person approved ahead; anything outside it, and any outward action after untrusted input, pauses until the person decides and notifies them, the rest of the run going on with what doesn't need it | CO-51; I-8, I-9; CO-67, CO-68 |
 | R-PROG-10 | No URnetwork server reads a program, its history or a share's content; servers see a share's host, its connections and who signed in to it | the directive; DESIGN §2.8, §13.7 |
-| R-PROG-11 | An imported program and any history that came with it are untrusted until the person says otherwise, and nothing an import brings runs before the person starts it | I-9 |
+| R-PROG-11 | An imported program is untrusted until the person trusts it. Any history stays untrusted in the file. Nothing runs before the person starts it | I-9, QD-1645 |
 | R-PROG-12 | On Community a program, its schedules and its shares live in the network's current store, and share pages stay served by the person's own devices through the TLS edge | [owner decision 816](DESIGN.md#od-816); CO-51 |
 | R-PROG-13 | People start new programs from templates: ready programs that install checks as code in their repository and fix what the checks find through their own pull requests | CO-93, CO-94 |
 | R-PROG-14 | People import any skill repo in use today as a program, from the CLI and the apps, without copying files by hand, each into an enclave of its own | CO-98, CO-100 |
@@ -10689,12 +10701,13 @@ Missing: a unit above the agent, a file to carry it, a way to share it, schedule
 ```go
 // program.go; every leg but the VPN component's
 type Program struct {
+	startingPrompt string      // redacted first prompt, absent from ordinary views and JSON copies
 	Id          Id             // 16 random bytes
 	Kind        string         // "prompt" | "imported" | "derived" | "template" (§41.5) | "import" (§43.5)
 	Name        string         // the person's, else the first prompt's first line; at most 80 characters
 	Description string         // plain text, at most 2,000 characters; a share shows it to anyone (29.11)
 	Parent      *Id            // a derived program's source (29.7)
-	Source      string         // an import's: the file's SHA-256, or the share URL it came from (29.9)
+	Source      string         // an import's: the file's SHA-256, including a file from a share page (29.9)
 	Entry       string         // the agent a run starts with
 	Agents      []ProgramAgent
 	Edges       []ProgramEdge  // declared, and for a verbatim export also those seen in its runs
@@ -10763,6 +10776,10 @@ type ProgramStep struct {
 
 **Kinds.** A prompt typed into a new session (the bot tab's composer, `ur harness`) starts a program of kind `prompt`: its entry agent is the prompted one, its manifest the specs of the agents its run launched, and its first run's sessions its history. Every later prompt, steer and follow-up in that session stays in it; New session starts another program. An import is kind `imported` (29.9). Export for a goal writes kind `derived`, naming its parent (29.7). Install from a template writes kind `template`, naming the template, its version and its hash (§41.5). An import writes kind `import`, holding a reference to a pack and its values, never the pack's files (§43.5). `Task` is the task type entry 12's picker reads (§40.6, §40.14), and `Goal`, `Why`, `Done`, `Repos` and `Checks` are a template's, which any program may also carry.
 
+**First prompt (QD-1841, QD-2047).** The first version of a prompt program records `string starting_prompt = 18` on `ProgramBody` (kind 58). Take the exact UTF-8 result of whole-prompt `RecordKindProgram` redaction of the first admitted prompt. Limit it to `ProgramSettings.RunInputMaxByteCount`. Refuse invalid text, duplicate tags, explicitly empty encodings and values over that limit. A failed redaction or unusable prompt cannot be replaced by a later turn or a task from history. Never store the raw prompt or recover it from a session. Keep the recorded text in the member’s vault and out of support events, server metadata and display projections, even sealed.
+
+Include `starting_prompt` as a string in RFC 8785 format 1 only when present. Exclude it with declared inputs and for kinds `imported`, `derived`, `template` and `import`. Preserve an otherwise valid older manifest without it byte for byte. A prompt program with no starting prompt, instructions or inputs refuses `nothing_to_run`. The observed first version keeps its existing authority (§29.13). Only an approver may edit it and a change requires fresh standing approval. Run again sends the recorded prompt to the actual entry agent under the person’s or schedule’s origin. An untrusted start stays tainted.
+
 **Runs.** A run is one execution of a program: the entry agent starts with the run's inputs, or for a prompt program with its first prompt, and launches the others as its instructions direct, each recorded as any run is (§7.7). Run again starts a new run from the manifest, never from the history; where the manifest keeps the plan's graph, each step whose needs are met launches at once (§34.8). Each run has its deadline (§35.12) and is planned to it (§35.11, D-DUE-14): its first pass first, delivered as soon as its checks pass, and what is left for later the plan the next run may continue. A program has at most one scheduled run at a time (29.10) and any number the person starts.
 
 **Loops.** The person no longer drives loops: a program gathers every agent its prompt or import started, and its list shows them together (29.6). The loop stays the engine inside each agent: prompt, tools, steer, follow-up (§7.4).
@@ -10772,6 +10789,8 @@ type ProgramStep struct {
 `HarnessAgentSpec` gains `Program *Id` (§7.4). A new session's first agent takes a new program's id; a child launched by `agent_launch` takes its parent's, in this Harness or an enclave's, over the attach link's management mode (§7.9, §7.10), so a program's agents list together wherever they run; a run of an imported or scheduled program gives its entry agent that program's id. The id rides each agent's first session entry (§24.4), so the record, the agents' feed (§20) and the list group by it, and a continuation or fork of a node keeps its program (§24.7). Agents of external harnesses through the gateway or MCP (§8, §15.2, §24.8) belong to no program; the list shows them under External.
 
 ### 29.6 The program list
+
+For “Needs you”, count each writer and run pair once. Prefer live local observations, count a paused schedule once when reading the list and retain the last authenticated wait when the agent is offline. Show only the count and the oldest wait’s kind and time (§20.6, QD-1862, QD-2082). Keep the flat `ProgramStatus` v1 keys unchanged. The run view may include `ProgramPageRun.oldest`.
 
 The Harness screen gains a program list, built from the person's program records (29.13) and the live state of each of their harnesses (§7.10, CO-48):
 
@@ -10808,7 +10827,7 @@ Import the manifest’s agents and instructions. Keep history in the file. Requi
                           "source", "entry", "inputs", "deadline", "item_deadline", "goal", "why", "done",
                           "task", "repos", "checks", "template", "import", "files": {path: sha256 hex}}
   agents/<agent>.json    {"model", "profile", "tools", "budget", "role"}: the spec without instructions
-  agents/<agent>.md      the agent's instructions, verbatim
+  agents/<agent>.md      the agent's instructions, with the entry's recorded starting prompt where present
   graph.json             {"nodes": [agent], "edges": [{"from", "to", "kind", "seen"}]}
   plan.json              optional: the plan's graph, {"steps": [{"id", "title", "after", "makes", "agent", "pass",
                          "estimate", "skeleton"}]} (§34.8, §35.6)
@@ -10821,23 +10840,25 @@ Import the manifest’s agents and instructions. Keep history in the file. Requi
                          checksum or signature and its licence, and the CI job (§41.7, §41.21)
   install/<lang>/…       a template's: those files
   evals/report.json      a template's: the bench's measurement of each line it adds to AGENTS.md, by model (§41.20)
-  SIGNATURE              optional: a §6 Signed (purpose program-export) over agentx.json's SHA-256 by the
-                         exporting device, with its sidecar_id
 ```
 
 A reader takes only regular files and directories under these names; it refuses an absolute path, a `..` component, a symbolic or hard link, a device or FIFO, a duplicate name, a name over 255 bytes or not NFC UTF-8, a file `agentx.json` does not list or whose SHA-256 differs, an archive over 64 MiB compressed, 512 MiB expanded or 10,000 entries, and a `format` it does not know. It extracts into memory or a fresh directory of its own, never the workspace, and writes nothing until every check passes.
 
-A template is read the same way. It comes in its release's signed manifest (§6.3), so it carries no `SIGNATURE` of its own; a person's export of a program made from one carries the template's id, version and hash in `template` (§41.5).
+The file’s SHA-256 names the source. The archive has no signature (QD-1642). For the entry’s Markdown, write its instructions followed by a blank line and the recorded starting prompt, or just the prompt if the instructions are empty (QD-2047). Keep the same scanner, review and share checks. On import this is ordinary untrusted instruction text.
 
-An import's archive holds `agentx.json` alone, of kind `import`, its `import` object holding the reference and the values, with a `SIGNATURE` for a featured skill's. A reader refuses one that holds `agents/`, `graph.json`, `sessions/` or `files/`, and checks that the source is one of §43.6's five forms, `https` only; the commit 40 or 64 hexadecimal digits, or an `sha256:` digest; the tree digest 64 hexadecimal digits; and each value within §43.13's limits (§43.5).
+A template is read the same way. It comes in its release's signed manifest (§6.3), which authenticates the template; a person's export of a program made from one carries the template's id, version and hash in `template` (§41.5).
+
+An import's archive holds `agentx.json` alone, of kind `import`, its `import` object holding the reference and the values (QD-1642). A reader refuses one that holds `agents/`, `graph.json`, `sessions/` or `files/`, and checks that the source is one of §43.6's five forms, `https` only; the commit 40 or 64 hexadecimal digits, or an `sha256:` digest; the tree digest 64 hexadecimal digits; and each value within §43.13's limits (§43.5).
 
 ### 29.9 Import
 
 **From where.** A file: the apps' file picker and share sheet, which open `.agentx` files, a drop onto ur.io's Harness, and `ur program import <file>`. Or a share page's Import, which downloads the file for the app to open (29.11). An import of kind `import` also comes from a link, `owner/repo`, a site, an archive or Featured skills, as a reference whose commit and tree digest its review checks (§43.6).
 
-**Checks and the review sheet.** The reader's checks (29.8); a `SIGNATURE` verified against the signer's identity key (DESIGN §5's `GET /sidecar/identity/<sidecar_id>`) and shown with the signing network's id and current name, a name being a display value that can change hands (DESIGN-NAMES.md); then the sheet: each agent's role, model and tools, each model checked as the router will check it (§6.4), a refused one shown so the person picks another before it can run; tools beyond the profile the program would run in dropped and listed; each budget capped by the person's own ceilings (§16.4); the schedule, which arrives off; and the history's size, marked untrusted.
+**Checks and the review sheet.** After the file passes §29.8’s checks, show its SHA-256. The review covers each agent's role, model and tools, each model checked as the router will check it (§6.4), a refused one shown so the person picks another before it can run; tools beyond the profile the program would run in dropped and listed; each budget capped by the person's own ceilings (§16.4); the schedule, which arrives off; and the size of any history left in the file, marked untrusted.
 
-**Trust.** An imported program is untrusted: its runs start tainted (I-9), so every outward action asks as a tainted run's does (§7.8), until the person, having read its instructions on the program's page, taps Trust, a choice the record keeps (29.13). The history an import brings is untrusted whatever the person trusts: an agent that reads it is tainted, as a continuation of an untrusted node is (§24.7). Nothing an import brings runs before the person starts it, and an untrusted program cannot be scheduled. An imported program made from a template reads "Guardrails 1.0, unchanged" only where every file matches this release's copy of that version, and "changed from Guardrails 1.0" otherwise; either is untrusted until trusted (§41.5). An import of kind `import` is never trusted: its page offers no Trust, since its container taints every call whatever a person taps, so its runs are tainted for its whole life, and the person's choices are Get, each Update and Remove (§43.16).
+**Trust.** An imported program is untrusted: its runs start tainted (I-9), so every outward action asks as a tainted run's does (§7.8), until the person, having read its instructions on the program's page, taps Trust, a choice the record keeps (29.13). Import only the manifest’s agents and instructions. History stays untrusted in the file even after Trust. It creates no session, vault entry or run. Entry 28 item 10 (QD-1645) supersedes the import run proposed in QD-1513. Nothing an import brings runs before the person starts it, and an untrusted program cannot be scheduled. An imported program made from a template reads "Guardrails 1.0, unchanged" only where every file matches this release's copy of that version, and "changed from Guardrails 1.0" otherwise; either is untrusted until trusted (§41.5). An import of kind `import` is never trusted: its page offers no Trust, since its container taints every call whatever a person taps, so its runs are tainted for its whole life, and the person's choices are Get, each Update and Remove (§43.16).
+
+For an explicit app review in the verified member context, `Programs().ReviewTrust` shows the source and every agent’s instructions as inert, untrusted text on the review screen alone. `TrustVersion` confirms only the displayed program and immutable version. Review again after an edit, a mismatch, a sign-in change, a loss of authority or a refusal. Exclude the instructions from generic Show, logs, model context and persisted Android state. Keep the existing Trust authorization. Trust, scheduling and starting a run remain separate choices (QD-2056).
 
 ### 29.10 Schedules
 
@@ -10877,7 +10898,7 @@ Preserve entry 27’s per-member TLS page, its full audience and host choices in
 
 **Favorites** are a field of the member's program record (29.13), so a star follows them to every device; favorites list after running and scheduled programs.
 
-**Teams.** A member's programs are their own, owner-bound records (owner decision 126): no other member sees one unless it is shared. A Team's Owner or Admin sets `programs.share` in the team's signed policy: `anyone`, the default, as above; `team`, where the share page's signed-in routes take `members`, so only the team's members see the graph and import; or `off`, where kind 28 is refused and active shares stop.
+**Teams.** A member's programs are their own, owner-bound records (owner decision 126): no other member sees one unless it is shared. A Team's Owner or Admin sets `programs.share` in the team's signed policy: `anyone`, the default, as above; `team`, where the share page's signed-in routes take `members`, so only the team's members see the graph and import; or `off`, where kind 28 is refused and active shares stop. In the compiled projection, 0 and 1 mean `anyone`, 2 means `team`, and 3 or an unknown value means `off`. With no policy compiled at the verified pin, including a held or forked log, the device refuses kind 28 and serves no share. Sockets refuses registration under `off`, and DNS leaves the wildcard to grants alone (§16.4, QD-1849).
 
 **Tagged sidecars**, CI runners and servers, run programs a person starts there and list them, but export, share, schedule and trust nothing, those being a person's acts (29.6); a schedule's runner is one of the person's own devices or their agents' enclave.
 
@@ -10917,7 +10938,7 @@ A run names its program in its first session entry (29.5); a scheduled run's ent
 
 **D-PROG-3 (proposed).** Export verbatim writes the manifest, every agent's sessions as Pi's JSONL v3 and the files they name, after a review sheet, the secret scan's and redaction patterns' matches removed; export for a goal writes a `derived` program by a Harness agent under the person's model rules, previewed before it is saved, with no history unless added (29.7). *Why:* CO-50; §7.7, §21.6, §28.6.
 
-**D-PROG-4 (proposed).** `.agentx` is a gzip-compressed POSIX tar of `agentx.json`, `agents/`, `graph.json` and, optionally, `schedule.json`, `sessions/`, `files/` and `SIGNATURE`, under fixed limits, and a reader refuses anything else (29.8). *Why:* CO-50; an archive's paths, links and size are the usual ways an import attacks its reader.
+**D-PROG-4 (proposed).** `.agentx` is a gzip-compressed POSIX tar of `agentx.json`, `agents/`, `graph.json` and, optionally, `schedule.json`, `sessions/` and `files/`, under fixed limits (QD-1642), and a reader refuses anything else (29.8). *Why:* CO-50; an archive's paths, links and size are the usual ways an import attacks its reader.
 
 **D-PROG-5 (proposed).** An import, and a derived program a tainted run wrote, is untrusted until the person trusts it after reading it: its runs start tainted, its history is untrusted always, its schedule arrives off, it cannot be scheduled, and nothing runs before the person starts it (29.7, 29.9). *Why:* I-9; Q-PROG-6.
 
@@ -15285,6 +15306,8 @@ Step 2 of 2: ur install
 
 ### 38.13 `ur uninstall`
 
+Before making any change, check ownership for every seal in the uninstall. If any seal lacks its ownership record, refuse the whole operation. Name the seal file and the reason and write nothing. The person may remove `ur`’s entries by hand or leave them in place (QD-1810).
+
 `ur uninstall` with no name takes the same shape as `ur install`, from the seals the instance holds (R-INST-4; D-INST-9):
 
 ```text
@@ -18295,7 +18318,7 @@ featured   for a featured skill, its name, release and the SHA-256 of its entry 
 
 The commit is always the full SHA, never a branch. With the tree digest it is the import's lockfile, since no harness checks a pack's signature and only the `.well-known` index carries a digest of its own (43.4). `Program.Import` carries these in the record (§29.13), record kind 58 as every program is. An import has one agent, its harness agent (43.11), and no instructions of its own: what it does is the pack's.
 
-**Its file.** An import's `.agentx` (29.8) holds `agentx.json` alone, with `"kind": "import"` and an `import` object holding the reference and the values, and a `SIGNATURE` for a featured skill's. A reader refuses an import archive that holds `agents/`, `graph.json`, `sessions/` or `files/`. 29.8's limits and path rules apply as to any archive, and the reader adds its own checks: the source parses as one of the five forms, `https` only; the commit is 40 or 64 hexadecimal digits, or an `sha256:` digest; the tree digest is 64 hexadecimal digits; and each value is within 43.13's limits.
+**Its file.** An import's `.agentx` (29.8) holds `agentx.json` alone, with `"kind": "import"` and an `import` object holding the reference and the values (QD-1642). A reader refuses an import archive that holds `agents/`, `graph.json`, `sessions/` or `files/`. 29.8's limits and path rules apply as to any archive, and the reader adds its own checks: the source parses as one of the five forms, `https` only; the commit is 40 or 64 hexadecimal digits, or an `sha256:` digest; the tree digest is 64 hexadecimal digits; and each value is within 43.13's limits.
 
 **Sharing.** Sharing an import shares its reference (29.11). The receiver's review fetches the same commit and checks the tree digest before it shows anything; a mismatch refuses it: "The files at this commit don't match what was shared." The receiver then sees the same review, with the values the sharer chose, and makes their own Get. An import carries no history.
 
@@ -21835,7 +21858,7 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-PROG-1 | §29 | A program is the unit above agents: a manifest of agents with roles, edges, an entry agent and inputs, of kind `prompt`, `imported` or `derived`; every agent carries its program's id, a new session's prompt starts a program, and a child takes its parent's (29.4, 29.5). |
 | D-PROG-2 | §29 | The Harness screen's program list, `ur program` and the sdk's `Programs()`; export, import, trust, share and schedule are the person's actions on their own devices, and no Harness or MCP tool takes them (29.6). |
 | D-PROG-3 | §29 | Export verbatim writes the manifest, every agent's sessions as Pi's JSONL v3 and the files they name, after a review sheet, the secret scan's and redaction patterns' matches removed; export for a goal writes a `derived` program by a Harness agent under the person's model rules, previewed before it is saved, with no history unless added (29.7). |
-| D-PROG-4 | §29 | `.agentx` is a gzip-compressed POSIX tar of `agentx.json`, `agents/`, `graph.json` and, optionally, `schedule.json`, `sessions/`, `files/` and `SIGNATURE`, under fixed limits, and a reader refuses anything else (29.8). |
+| D-PROG-4 | §29 | `.agentx` is a gzip-compressed POSIX tar of `agentx.json`, `agents/`, `graph.json` and, optionally, `schedule.json`, `sessions/` and `files/`, under fixed limits (QD-1642), and a reader refuses anything else (29.8). |
 | D-PROG-5 | §29 | An import, and a derived program a tainted run wrote, is untrusted until the person trusts it after reading it: its runs start tainted, its history is untrusted always, its schedule arrives off, it cannot be scheduled, and nothing runs before the person starts it (29.7, 29.9). |
 | D-PROG-6 | §29 | Schedules run daily, weekly, every N hours or once, on a runner among the person's desktops, servers and agents' enclave, with a catch-up window, one run at a time (29.10). |
 | D-PROG-7 | §29 | A schedule takes a standing approval, kind 29, naming the manifest's hash, tools, outward scope, budgets and providers' disclosures; a scheduled run proceeds inside it, and anything outside it, any action a person decides for another reason and any outward action after untrusted input are parked until the person decides or the pause limit expires them, the run going on with what doesn't need them (§34.6); the safety classifier decides nothing there (29.10). |
@@ -23007,7 +23030,7 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 | Term | Meaning |
 |---|---|
 | A1, A2, AP, none | labels (§4.3): verified TEE; verified TEE on a custodian's machine (§4.3.1); TEE with the provider's platform inside the boundary (Chutes' inference, and Partner P's while its evidence proves only its base image; Hippius', Lium's and Cathedral's enclaves); no TEE, by the person's choice (CO-18) |
-| `.agentx` | a program's file: a gzip-compressed POSIX tar of its manifest, agents, graph and, optionally, schedule, sessions, files and signature (§29.8) |
+| `.agentx` | a program's file: a gzip-compressed POSIX tar of its manifest, agents, graph and, optionally, schedule, sessions and files (§29.8) |
 | Amplifier | a Harness feature that gets more from a model: the mentor, outcome checks, retries with evidence, parallel attempts, memory, teacher packs and the guardrails (§31; CO-60) |
 | Anonymous holder | whoever holds a TEE's machine where no custody evidence names a custodian: Bittensor's miners today; shown in the label, "AP · anonymous holder" (§4.3.1) |
 | Any verified seller | the person's choice, per TEE model, to let each run start at the cheapest seller of the same weights that passes §5 and the bench (§6.6.1) |
@@ -23369,7 +23392,7 @@ For a design-records track to fold, each with the section of this document that 
 | §23.4 | M0-M10 | M11-M16 | §19 |
 | §5.4 `SidecarActionKind` | this document's 19-27 | also 28 `program_share` and 29 `program_schedule` | §16.3, §29.10, §29.11 |
 | §5.4 `SidecarActionKind` | this document's 19-29 | also 30 `threads_finish` | §16.3, §36.12 |
-| §6.11's `SignedType` registry | — | a type for purpose `program-export`, an `.agentx` file's signature | §29.8 |
+| §6.11's `SignedType` registry | — | no program export type, the file’s SHA-256 names its source (QD-1642) | §29.8 |
 | §9.4's host grammar, §13.9's `ValidateListen` | `mta-sts` reserved for its system publish | also every `programs-` label, a member's program share host, registered only by the member's own devices and agents' enclave | §29.11 |
 | §13.9 system publish | MTA-STS alone | also a member's program share host, `tls/443/programs-<h>`: AppMode `http`, the sidecar's fixed program page, `accounts` on its signed-in routes, or `members` under a Team's `team`; no `tls_endpoints` unit or time box on any plan; `network_verified` required; the kill switch and §21.6's published-names check applying; registered while the member holds an active share (owner decision 811's routes) | §29.11 |
 | §20.7 counters | `tls_endpoints` counts active publish grants | the program share host counts as none | §29.11 |
@@ -23751,7 +23774,7 @@ Each row is a position the owner took or confirmed before, in DESIGN.md's number
 | A weak harness keeps the typed tools: "Short prompt, tools on demand (Recommended)" | CO-57 (Q-HARN-31) | a weak harness gives `bash` in an enclave and `ur` on devices, typed tools only at boundaries; the local profile still has no shell | CO-96 (Q-HSTR-5) | §7.4, §7.5, §42.7 |
 | A skill "is rendered from the release's own template, never from a repo, a message, a page or a model's output" | owner decision 819; D-SKILL-15 | stands for sidecar's own skills; an imported pack's skills are the person's import, run only in that import's enclave by its own harness, never on a device, in a Harness's prompt or as one of sidecar's skills | CO-98, CO-100 | §20.9, §20.12, §43.5 |
 | A program is imported from a file or a share page: "A file: the apps' file picker and share sheet, which open `.agentx` files, a drop onto ur.io's Harness, and `ur program import <file>`. Or a share page's Import" | CO-50; §29.9 (D-PROG-4, D-PROG-5) | an import of kind `import` also comes from `owner/repo`, a git URL, a site, an archive or the featured list, as a reference whose commit and digest the review checks | CO-100 | §29.9, §43.6 |
-| "An imported program and any history that came with it are untrusted until the person says otherwise" | R-PROG-11 | stands; an import of kind `import` is never trusted: its runs are tainted for its whole life, and Trust isn't offered | CO-98, as the designer reads it | §29.9, §43.16 |
+| "An imported program and any history that came with it are untrusted until the person says otherwise" | R-PROG-11 | any history stays untrusted in the file (QD-1645). An import of kind `import` is never trusted: its runs are tainted for its whole life, and Trust isn't offered | CO-98, as the designer reads it | §29.9, §43.16 |
 | Every model's name names its provider, and a run goes to another provider only as an alternate the person named; an `any` provider is Later | CO-18; Q-INFER-6 | a person may open a TEE model to Any verified seller: each of its runs then starts at the cheapest equivalent verified seller, the same pinned weights within the bench's margin, never below the person's label, holder or residency, named on every message; names keep their provider, and nothing opens a model but the person | CO-116, the owner's answer to Q-TEE-2: "Opt-in per model (Recommended)" | §6.6.1, §6.4, §6.11, §16.4 |
 | Chutes is used under its public terms, with no signed agreement | CO-83 (Q-TEEP-13) | a TEE provider with anonymous holders, Chutes among them, commits in writing to keep its hosts out of the places sidecar never pays for and to screen its hosts' places continuously, asked after launch and renewed at each 90-day check of G-PROV-any; no agreement on anything else | CO-116, the owner's answers to Q-TEE-13, "Never pay, screen (Recommended)", and Q-TEE-5, "After launch" | §4.3.1, §4.7 |
 | PiG in enclaves, one flag away: "in an enclave, a person who wants Pi's extensions and TUI attaches PiG in place of the `ur` Harness" | CO-1, which names PiG, as §19.7 reads it; Q-HARN-4 (CO-44), as QD-1318 records it | enclaves ship no PiG: the image carries none, attach and its management mode reach the `ur` Harness alone, and `ur harness rpc` takes no `--harness` | CO-117, the owner's answer to Q-HIMP-7 | §3.2, §7.3, §7.10, §11.5, §11.10, §15.1, §19.7, §31.14.1 |
