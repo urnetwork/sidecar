@@ -288,7 +288,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	}
 	evidence, err = NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
-		Quote: self.args.Quote, Readiness: self.Readiness,
+		Quote: self.args.Quote, Readiness: self.Readiness, room: self.args.Joined.room,
 		Authorize: func(peerId Id) bool {
 			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
 		},
@@ -932,7 +932,7 @@ func newEnclaveIncarnationLifecycle(bootstrap *protocol.EnclaveBootstrap, client
 		Formats: enclaveSettings.Formats, Settings: enclaveSettings.Client,
 	})
 	return func(ctx context.Context) (protocol.EnclaveState, error) {
-		view, err := enclaveClient.Get(ctx, enclaveId)
+		view, err := enclaveClient.incarnationState(ctx, enclaveId)
 		if err != nil {
 			return protocol.EnclaveState_ENCLAVE_STATE_UNSPECIFIED, err
 		}

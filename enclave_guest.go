@@ -477,6 +477,8 @@ func (self *enclaveGuestKeys) erase() {
 
 // What the boot hands its caller's join, all of it in memory.
 type EnclaveGuestJoined struct {
+	// Only a deliberately selected room quoter admits a key-only health response.
+	room bool
 	// B's bytes as read, and B parsed.
 	BootstrapBytes []byte
 	Bootstrap      *protocol.EnclaveBootstrap
@@ -670,7 +672,12 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	if self.args.Join == nil {
 		return fmt.Errorf("%w: nothing joins the network after enrollment (ENC-M14-15's enclave mode)", ErrEnclaveBootFailed)
 	}
+	_, room := self.args.Quoter.(EnclaveGuestUnattested)
+	if _, ok := self.args.Quoter.(*EnclaveGuestUnattested); ok {
+		room = true
+	}
 	joined := &EnclaveGuestJoined{
+		room:            room && bootstrap.GetCloud() == "",
 		BootstrapBytes:  bytes.Clone(bootstrapBytes),
 		Bootstrap:       proto.Clone(bootstrap).(*protocol.EnclaveBootstrap),
 		SidecarId:       sidecarId,
