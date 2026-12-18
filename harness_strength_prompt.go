@@ -24,7 +24,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // The same delegation guidance for both profiles and the launch tool (§42.14).
@@ -36,7 +35,8 @@ const harnessParallelGuidance = "Give the child what it needs. While something w
 // The strong prompt's limits paragraph (§42.11) and the delegation guidance.
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or the environment is broken, say so with report_problem.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance
+the run's to use. If the task or environment is broken, use report_problem when available.
+Otherwise explain it in your result.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
@@ -52,9 +52,9 @@ work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
-what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
-environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
-and say what you produced and where.`
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
+environment is broken, use report_problem when available. Otherwise explain it in your result.
+When the task is done, reply without calling a tool, and say what you produced and where.`
 
 // The tools weak harness declares beside the small set, each where the agent's profile serves it (§7.4): bash only in
 // an enclave's profile, context_edit and tools_load once their tracks register them.
@@ -64,20 +64,13 @@ const (
 	harnessToolToolsLoad   = "tools_load"
 )
 
-// The skill section's text after the salt line for strength: the sidecar skill for strong, the weak prompt and the
-// skill's core for weak.
-func harnessStrengthSkillText(strength HarnessStrength, skillText string, ceiling ...string) string {
-	// A restricted run cannot claim to have filed a thread it was not allowed to create.
-	// Rewrite only the Harness's own words. Preserve user, program and integration text.
-	weak, strong := harnessWeakPrompt, harnessStrongLimits
-	if len(ceiling) > 0 && !slices.Contains(ceiling, HarnessToolReportProblem) {
-		weak = strings.Replace(weak, "say so with report_problem.", "say so in your result.", 1)
-		strong = strings.Replace(strong, "say so with report_problem.", "say so in your result.", 1)
-	}
+// Keep the same guidance in a parent and a restricted child. The tool set
+// enforces the ceiling. The prompt explains the fallback when reporting is unavailable.
+func harnessStrengthSkillText(strength HarnessStrength, skillText string) string {
 	if strength.effective() == HarnessStrengthWeak {
-		return weak + "\n\n" + harnessWeakSkill(skillText)
+		return harnessWeakPrompt + "\n\n" + harnessWeakSkill(skillText)
 	}
-	return skillText + "\n\n" + strong
+	return skillText + "\n\n" + harnessStrongLimits
 }
 
 // The profile's initial primitives. A measured typed-tool override restores the profile's small
@@ -133,7 +126,7 @@ func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 		}
 		set.add(name, tool, spec)
 	}
-	if tokens := set.tokens(settings, harnessStrengthSkillText(HarnessStrengthWeak, skillText, ceiling...)); budget < tokens {
+	if tokens := set.tokens(settings, harnessStrengthSkillText(HarnessStrengthWeak, skillText)); budget < tokens {
 		return nil, fmt.Errorf("%w: %d tokens for a budget of %d", ErrHarnessToolBudget, tokens, budget)
 	}
 	return set, nil
@@ -144,7 +137,7 @@ func newHarnessStrengthToolSet(settings *HarnessSettings, registry *HarnessToolR
 	if strength.effective() == HarnessStrengthWeak {
 		return newHarnessWeakToolSet(settings, registry, profile, typed, ceiling, skillText, budget)
 	}
-	return newHarnessToolSet(settings, registry, profile, ceiling, harnessStrengthSkillText(strength, skillText, ceiling...), budget)
+	return newHarnessToolSet(settings, registry, profile, ceiling, harnessStrengthSkillText(strength, skillText), budget)
 }
 
 // The first system message's sections for strength: the skill section with its salt line, the skills the tools come with,
@@ -154,8 +147,8 @@ func newHarnessStrengthToolSet(settings *HarnessSettings, registry *HarnessToolR
 // 4): the spec's instructions open the first message instead (harness_prefix.go). A continuation also writes the
 // instructions section empty, so a run recorded before they moved, whose system text still ends with them, sends them
 // only where its opening now puts them.
-func harnessStrengthSections(strength HarnessStrength, saltLine string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool, ceiling ...string) []*HarnessPiSection {
-	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessStrengthSkillText(strength, skillText, ceiling...))}}
+func harnessStrengthSections(strength HarnessStrength, saltLine string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool) []*HarnessPiSection {
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessStrengthSkillText(strength, skillText))}}
 	for _, skill := range toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
 	}
