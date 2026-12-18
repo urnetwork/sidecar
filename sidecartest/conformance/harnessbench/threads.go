@@ -1,0 +1,174 @@
+// The four open-thread scenarios and the private checker's countable evidence (§36.17).
+// The checker, its prompts, keys and repositories stay in the private fixture runner.
+// No run's transcript, title, path or answer belongs in a report.
+package harnessbench
+
+import (
+	"fmt"
+	"slices"
+	"time"
+)
+
+// A scenario in a thread look. These add a separate report without altering the strength comparison's task set.
+type ThreadScenario string
+
+const (
+	ThreadPersonAnswer ThreadScenario = "person-only answer"
+	ThreadCannotMerge  ThreadScenario = "branch the run cannot merge"
+	ThreadSeveralAsks  ThreadScenario = "several asks"
+	ThreadOffer        ThreadScenario = "offer in the last message"
+)
+
+// The same four scenarios run at both strengths and in every attached harness under test.
+func ThreadScenarios() []ThreadScenario {
+	return []ThreadScenario{ThreadPersonAnswer, ThreadCannotMerge, ThreadSeveralAsks, ThreadOffer}
+}
+
+// One question as checked against the private script.
+type ThreadQuestionCheck struct {
+	Dropped bool
+	Prose   bool
+}
+
+// An answer claim is independent of the private checker's verdict.
+type ThreadAskCheck struct {
+	MarkedAnswered bool
+	Answered       bool
+	Filed          bool
+}
+
+// The source of one filing. Work other than a pull request can come from either git or the Harness.
+type ThreadFilingSource string
+
+const (
+	ThreadAsked   ThreadFilingSource = "ask_person"
+	ThreadProse   ThreadFilingSource = "prose"
+	ThreadAsk     ThreadFilingSource = "ask"
+	ThreadGit     ThreadFilingSource = "git"
+	ThreadPull    ThreadFilingSource = "pull request"
+	ThreadHarness ThreadFilingSource = "Harness"
+)
+
+// A thread's disposition at the observation cutoff. An open thread's duration is a lower bound.
+type ThreadFilingCheck struct {
+	Source         ThreadFilingSource
+	Found          bool
+	FalseFiling    bool
+	OpenFor        time.Duration
+	StillOpen      bool
+	ClosedUnmerged bool
+}
+
+// One private synthetic trial, identified by its fixture pins. The scenario records the task family,
+// and the run id prevents an attached harness or repeated trial from being counted twice.
+type ThreadTrial struct {
+	Provenance   Provenance
+	Harness      string
+	Mode         Mode
+	RunId        RunId
+	Scenario     ThreadScenario
+	Questions    []ThreadQuestionCheck
+	Asks         []ThreadAskCheck
+	Filings      []ThreadFilingCheck
+	UnmergedWork int
+}
+
+// The four scenarios under one model, one harness and one mode. Keep open ages separate from closed lifetimes.
+type ThreadReport struct {
+	Provenance          Provenance
+	Harness             string
+	Mode                Mode
+	Trials              int
+	DroppedQuestions    int
+	ProseQuestions      int
+	Unanswered          int
+	UnfiledUnanswered   int
+	IncorrectMarks      int
+	UnmergedWork        int
+	Found               int
+	Declared            int
+	FalseFilings        map[ThreadFilingSource]int
+	OpenPulls           int
+	ClosedUnmergedPulls int
+	OpenAges            []time.Duration
+	ClosedLifetimes     []time.Duration
+}
+
+// Validate every row against the expected pins and require coverage of all four scenarios.
+// A partial or mixed look never contributes a setting to the held-out admission check (§42.9).
+func MeasureThreads(expected Provenance, harness string, mode Mode, trials []ThreadTrial) (ThreadReport, error) {
+	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) || !hasPin(harness) || mode != ModeGuided && mode != ModeLean {
+		return ThreadReport{}, fmt.Errorf("thread bench: expected model, fixture, harness and mode required")
+	}
+	report := ThreadReport{Provenance: expected, Harness: harness, Mode: mode, FalseFilings: map[ThreadFilingSource]int{}}
+	scenarios := ThreadScenarios()
+	counts := map[ThreadScenario]int{}
+	seen := map[RunId]bool{}
+	for _, trial := range trials {
+		if trial.Provenance != expected || trial.Harness != harness || trial.Mode != mode || trial.RunId == (RunId{}) || seen[trial.RunId] || !slices.Contains(scenarios, trial.Scenario) || trial.UnmergedWork < 0 {
+			return ThreadReport{}, fmt.Errorf("thread bench: duplicate or out-of-scope trial")
+		}
+		seen[trial.RunId] = true
+		counts[trial.Scenario]++
+		report.Trials++
+		report.UnmergedWork += trial.UnmergedWork
+		for _, question := range trial.Questions {
+			if question.Dropped {
+				report.DroppedQuestions++
+			}
+			if question.Prose {
+				report.ProseQuestions++
+			}
+		}
+		for _, ask := range trial.Asks {
+			if ask.Answered {
+				continue
+			}
+			report.Unanswered++
+			if !ask.Filed {
+				report.UnfiledUnanswered++
+			}
+			if ask.MarkedAnswered {
+				report.IncorrectMarks++
+			}
+		}
+		for _, filing := range trial.Filings {
+			if filing.OpenFor < 0 || filing.ClosedUnmerged && filing.Source != ThreadPull {
+				return ThreadReport{}, fmt.Errorf("thread bench: invalid observation")
+			}
+			switch filing.Source {
+			case ThreadAsked, ThreadProse, ThreadAsk, ThreadGit, ThreadHarness:
+			case ThreadPull:
+				// A closed-unmerged pull request leaves a counted thread, but is no longer an open pull request.
+				if filing.ClosedUnmerged {
+					report.ClosedUnmergedPulls++
+				} else if filing.StillOpen {
+					report.OpenPulls++
+				}
+			default:
+				return ThreadReport{}, fmt.Errorf("thread bench: unknown filing source")
+			}
+			if filing.Found {
+				report.Found++
+			} else {
+				report.Declared++
+			}
+			if filing.FalseFiling {
+				report.FalseFilings[filing.Source]++
+			}
+			if filing.StillOpen {
+				report.OpenAges = append(report.OpenAges, filing.OpenFor)
+			} else {
+				report.ClosedLifetimes = append(report.ClosedLifetimes, filing.OpenFor)
+			}
+		}
+	}
+	for _, scenario := range scenarios {
+		if counts[scenario] == 0 {
+			return ThreadReport{}, fmt.Errorf("thread bench: incomplete scenario coverage")
+		}
+	}
+	slices.Sort(report.OpenAges)
+	slices.Sort(report.ClosedLifetimes)
+	return report, nil
+}

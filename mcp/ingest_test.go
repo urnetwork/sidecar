@@ -489,7 +489,7 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	}
 }
 
-// Instruction files reach the context entry by base name, hash and size, never by text.
+// The initial context keeps each instruction file's base name, scope and the hash and size of its redacted bytes (QD-1925).
 func TestInstructionFilesByHashOnly(t *testing.T) {
 	env := newIngestTestEnv(t)
 	instructions := "Always run the tests. The deploy key is " + ingestTestSecret + ".\n"
@@ -513,8 +513,11 @@ func TestInstructionFilesByHashOnly(t *testing.T) {
 	for _, file := range body.InstructionFiles {
 		names[file.Name] = file
 	}
-	sum := sha256.Sum256([]byte(instructions))
-	if file := names["CLAUDE.md"]; file == nil || !bytes.Equal(file.Sha256, sum[:]) || file.Size != uint64(len(instructions)) || file.Scope != ingestInstructionScopeProject {
+	redacted, _ := env.redactor.Redact([]byte(instructions))
+	sealedHash := sha256.Sum256(redacted)
+	rawHash := sha256.Sum256([]byte(instructions))
+	if file := names["CLAUDE.md"]; file == nil || file.Scope != ingestInstructionScopeProject ||
+		!bytes.Equal(file.Sha256, sealedHash[:]) || bytes.Equal(file.Sha256, rawHash[:]) || file.Size != uint64(len(redacted)) {
 		t.Errorf("CLAUDE.md: %+v", file)
 	}
 	if file := names["go.mdc"]; file == nil {

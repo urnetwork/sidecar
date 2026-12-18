@@ -297,6 +297,9 @@ type ingestRun struct {
 	// network's served set; built at the run's first need, and again while it has no served set
 	stubber       *sidecar.SessionStubber
 	stubberServed bool
+
+	// The last assistant answer, only after sealing the redacted transcript.
+	threadAssistant string
 }
 
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and
@@ -306,6 +309,8 @@ type ingestRunState struct {
 	Harness   string `json:"harness"`
 	SessionId string `json:"session_id"`
 	Cwd       string `json:"cwd"`
+	// The session's own recorded starting folder. A later tool's cwd cannot widen the scan.
+	ThreadFolder string `json:"thread_folder,omitempty"`
 	// the transcript and how far it was read: a byte offset and the next line's number, from 1
 	TranscriptPath string `json:"transcript_path"`
 	TranscriptAt   int64  `json:"transcript_at"`
@@ -589,12 +594,16 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		}
 		state.Bypass = true
 	}
+	var threadReply string
+	if event.Kind == HookEventUserPrompt {
+		run.threadAssistant = ""
+	}
 	self.captureContextWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventPostToolUse:
 		self.captureToolCallWithLock(ctx, run, redactor, event, payload)
 	default:
-		captured.EventLeaf = self.captureHookEventWithLock(ctx, run, redactor, event, payload)
+		captured.EventLeaf, threadReply = self.captureHookEventWithLock(ctx, run, redactor, event, payload)
 	}
 	self.captureHookModelCallWithLock(ctx, run, redactor, event, payload)
 	if event.Kind == HookEventPermissionRequest {
@@ -607,6 +616,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	switch event.Kind {
 	case HookEventStop, HookEventCompact, HookEventSessionEnd:
 		self.tailTranscriptWithLock(ctx, run, redactor)
+	}
+	if !event.Unknown && !event.Drifted {
+		self.reportSessionWithLock(run, event.Kind, threadReply)
 	}
 	if self.lifecycle != nil && state.Started && event.Kind != HookEventSessionStart && event.Kind != HookEventSessionEnd {
 		self.lifecycle.RunMoved(ctx, run.networkId, run.runId)
