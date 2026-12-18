@@ -120,6 +120,13 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
 	}
+	if command.Type == HarnessRpcContinue {
+		response, err := self.continueHere(ctx, codec.link, peer, command)
+		if err != nil || response == nil {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
+	}
 	if sshRequestedManagement(codec.link) && command.Type != HarnessRpcListAgents && command.Field("agent") == nil {
 		return refuse(harnessRpcManageRefusal)
 	}

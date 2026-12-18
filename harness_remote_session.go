@@ -175,7 +175,12 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents) {
 		return nil, ErrHarnessRpcRefused
 	}
-	if cmd.Field("agent") != nil {
+	if cmd.Type == HarnessRpcContinue {
+		if self.codec.Mode() != HarnessRpcModeManage || commandType != HarnessRpcContinue ||
+			!self.enclaveEntry || self.runList || self.runLaunch || !harnessSponsorPerson(self.codec.link) {
+			return nil, ErrHarnessRpcRefused
+		}
+	} else if cmd.Field("agent") != nil {
 		if self.codec.Mode() != HarnessRpcModeManage || !sshAgentManagement(self.codec.link) {
 			return nil, ErrHarnessRpcRefused
 		}
