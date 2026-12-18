@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -8641,6 +8641,236 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 </div>
 </div>
 <figcaption><small>CN12 · UI-51 · CO-98 to CO-102</small><strong id="imports-approval-title">One combined preview</strong>Display the complete plan and disclosures before the single decision. An empty answer declines both.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="block-wizard">
+<header>
+<h2>Block Wizard</h2>
+<p>Step through a personal inbox cleanup without sending mail. Review one sender at a time and change your choices before Done. A single message’s Block sender opens a separate confirmation.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Block Wizard">
+<a href="#block-wizard-tools"><b>B18</b>Start from Mail tools</a>
+<a href="#block-wizard-spam"><b>B20</b>Start from Spam</a>
+<a href="#block-wizard-list"><b>B23</b>A verified list</a>
+<a href="#block-wizard-block"><b>B23</b>Spam · block only</a>
+<a href="#block-wizard-resume"><b>B23</b>Resume a cleanup</a>
+<a href="#block-wizard-empty"><b>B23</b>No candidates</a>
+<a href="#block-wizard-review"><b>B24</b>Before Done</a>
+<a href="#block-wizard-done"><b>B24</b>After Done</a>
+<a href="#block-wizard-history"><b>B25</b>Every decision</a>
+<a href="#block-wizard-unblock"><b>B25</b>Unblock a list</a>
+<a href="#block-wizard-one"><b>B26</b>One list</a>
+<a href="#block-wizard-person"><b>B26</b>A person</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="block-wizard-tools" aria-labelledby="block-wizard-tools-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Mail tools</h3>
+<small>My inbox</small>
+<div class="ex-chunk">
+<h4>Block Wizard</h4>
+<p>12 senders to review</p>
+<div class="ex-ops"><a class="ex-main" href="#block-wizard-list">Review senders</a></div>
+</div>
+<div class="ex-row"><span>Blocked senders<small>214 blocked of 5,000</small></span><b>View</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B18 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-tools-title">Start from Mail tools</strong>The wizard opens only when requested for a personal inbox. Keep group mail and categories out of this action.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-spam" aria-labelledby="block-wizard-spam-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Spam</h3>
+<div class="ex-row"><span>Weekend prizes<small>Failed sender check · reported</small></span><b>Yesterday</b></div>
+<div class="ex-row"><span>Gift offer<small>Unsure · not reported</small></span><b>Not spam</b></div>
+<div class="ex-ops"><a href="#block-wizard-block">Review senders</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B20 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-spam-title">Start from Spam</strong>Review only senders from Spam here. Keep Not spam available separately on an unsure result.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-list" aria-labelledby="block-wizard-list-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Block Wizard</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review senders</h3>
+<div class="ex-row"><span>3 of 12</span><b>Close</b></div>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div>
+<div class="ex-chunk">
+<h4>Shop Daily</h4>
+<small>offers@shop.example</small>
+<span class="ex-tag ex-selected">List</span><span class="ex-tag ex-ok">Verified</span>
+<p>38 emails in 60 days · you opened 2</p>
+<div class="ex-row"><span>Newest<small>A sale for Friday</small></span></div>
+<div class="ex-row"><span>Yesterday<small>The weekend edit</small></span></div>
+<div class="ex-row"><span>Monday<small>New this week</small></span></div>
+<p>You haven’t opened one since August.</p>
+<p>In Spam 12 times.</p>
+<h4>Unsubscribes, then blocks</h4>
+<small>This verified list supports one-click unsubscribe.</small>
+</div>
+<div class="ex-ops"><span>Keep</span><span class="ex-main">Unsubscribe and block</span><span class="ex-link">Later</span><span class="ex-link">Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-list-title">A verified list</strong>A swipe right keeps. Left matches the main action. Keep all choices available without swiping. Exclude contacts, correspondents, codes, receipts and bills.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-block" aria-labelledby="block-wizard-block-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Block Wizard</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review senders</h3>
+<div class="ex-row"><span>3 of 12</span><b>Close</b></div>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div>
+<div class="ex-chunk">
+<h4>Weekend prizes</h4>
+<small>win@prizes.example</small>
+<span class="ex-tag ex-selected">Spam</span>
+<p>38 emails in 60 days · you opened 2</p>
+<div class="ex-row"><span>Newest<small>A sale for Friday</small></span></div>
+<div class="ex-row"><span>Yesterday<small>The weekend edit</small></span></div>
+<div class="ex-row"><span>Monday<small>New this week</small></span></div>
+<p>You haven’t opened one since August.</p>
+<p>In Spam 12 times.</p>
+<h4>Blocks only</h4>
+<small>No verified one-click unsubscribe method.</small>
+</div>
+<div class="ex-ops"><span>Keep</span><span class="ex-main">Block</span><span class="ex-link">Later</span><span class="ex-link">Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-block-title">Spam · block only</strong>A swipe right keeps. Left matches the main action. Keep all choices available without swiping. Exclude contacts, correspondents, codes, receipts and bills.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-resume" aria-labelledby="block-wizard-resume-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Finish your last cleanup</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div>
+<p>You reviewed 3 of 12 senders. Your choices are waiting.</p>
+<div class="ex-ops"><a class="ex-main" href="#block-wizard-list">Continue</a><span>Close</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-resume-title">Resume a cleanup</strong>Restore the same pending batch. Nothing is blocked or sent before Done.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-empty" aria-labelledby="block-wizard-empty-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Nothing to clean up</h3>
+<p>No senders need a review in this inbox.</p>
+<div class="ex-ops"><span>Close</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-empty-title">No candidates</strong>Do not substitute ineligible messages to fill a batch.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-review" aria-labelledby="block-wizard-review-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Review senders</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>7 blocked, 3 kept, 2 later</h3>
+<p>Unsubscribing from 5 in the background after Done.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Blocked<small>Shop Daily and 6 others</small></span><b>Review</b></div>
+<div class="ex-row"><span>Kept<small>Travel Offers and 2 others</small></span><b>Review</b></div>
+<div class="ex-row"><span>Later<small>Weekend recipe and 1 other</small></span><b>Review</b></div>
+</div>
+<p>Blocked senders’ mail will be refused, and they’ll be told it wasn’t delivered.</p>
+<div class="ex-ops"><a class="ex-main" href="#block-wizard-done">Done</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B24 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-review-title">Before Done</strong>Each sender can be changed. Only Done commits the reviewed decisions.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-done" aria-labelledby="block-wizard-done-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Cleaned up 7 senders</h3>
+<span class="ex-tag">5 background requests</span>
+<p>There are more senders ready for review.</p>
+<div class="ex-ops"><a class="ex-main" href="#block-wizard-list">More to review</a><a class="ex-link" href="#block-wizard-history">Blocked senders</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B24 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-done-title">After Done</strong>Keep dismissal and history available after the batch has committed.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-history" aria-labelledby="block-wizard-history-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Blocked senders</h3>
+<div class="ex-row"><span>Shop Daily<small>Unsubscribed</small></span><b>Unblock</b></div>
+<div class="ex-row"><span>Travel Offers<small>Unsubscribe sent</small></span><b>Unblock</b></div>
+<div class="ex-row"><span>Cooking Weekly<small>Couldn’t unsubscribe · request timed out</small></span><b>Unblock</b></div>
+<div class="ex-row"><span>Weekend prizes<small>Blocked</small></span><b>Unblock</b></div>
+<div class="ex-row"><span>Book notes<small>Kept</small></span><b>Change</b></div>
+<p>214 blocked of 5,000</p>
+<div class="ex-ops"><a class="ex-link" href="#block-wizard-unblock">Unblock a list</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B25 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-history-title">Every decision</strong>Order by decision time, newest first. Keep failure reasons next to the affected senders.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-unblock" aria-labelledby="block-wizard-unblock-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Blocked senders</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Unblock Shop Daily?</h3>
+<p>Lists often stop mailing an address that bounced. If you want this list again, you may need to subscribe again.</p>
+<div class="ex-ops"><span>Subscribe again</span><span class="ex-main">Unblock</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B25 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-unblock-title">Unblock a list</strong>Subscribe again appears only when the list provided a subscription link.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-one" aria-labelledby="block-wizard-one-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Message</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Block Shop Daily?</h3>
+<small>offers@shop.example</small>
+<p>Their mail will be refused, and they’ll be told it wasn’t delivered.</p>
+<div class="ex-ops"><span class="ex-delete">Unsubscribe and block</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B26 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-one-title">One list</strong>The message action is limited to this sender. A person is blocked by their address alone.</figcaption>
+</figure>
+<figure class="ex-sheet" id="block-wizard-person" aria-labelledby="block-wizard-person-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Message</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Block Sam Lee?</h3>
+<small>sam@work.example</small>
+<p>Their mail will be refused, and they’ll be told it wasn’t delivered.</p>
+<div class="ex-ops"><span class="ex-delete">Block</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B26 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-person-title">A person</strong>The message action is limited to this sender. A person is blocked by their address alone.</figcaption>
 </figure>
 </div>
 </div>
