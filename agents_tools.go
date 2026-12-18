@@ -1946,6 +1946,12 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	parent := ""
 	if registration.Parent != nil {
 		parent = string(self.name(*registration.Parent))
+		if registration.remoteParent != "" {
+			if parent != "" {
+				return "", ErrAgentToolsUnavailable
+			}
+			parent = string(registration.remoteParent)
+		}
 	}
 	model := AgentCardFieldText(registration.Model, client.settings)
 	var program Id

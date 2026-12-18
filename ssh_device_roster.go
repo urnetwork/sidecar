@@ -29,7 +29,7 @@ func sshDeviceOriginAllowed(origin *HarnessOrigin, session Id) bool {
 // links and person sessions cannot become agent channels.
 func sshDeviceRunList(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	device, ok := link.(*sshDeviceLink)
-	if !ok || device == nil || !sshDeviceOriginAllowed(origin, Id{}) || origin.Kind != HarnessOriginRun {
+	if !ok || device == nil || device.launchOnly || !sshDeviceOriginAllowed(origin, Id{}) || origin.Kind != HarnessOriginRun {
 		return false
 	}
 	header := device.Header()
@@ -174,6 +174,9 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 	settings := self.settings.Ssh
 	probes := &sshDeviceProbes{}
 	host := RemoteHarnessHost{Watch: watch}
+	host.launch = func(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget) (*HarnessRemoteSession, error) {
+		return self.launchChannel(ctx, parent, target, dial, dialEnclave)
+	}
 	if dialEnclave != nil {
 		host.Enclaves = self.sshEnclaveRoster
 		host.Open = func(ctx context.Context, target RemoteHarnessTarget, session Id) (*HarnessRemoteSessionArgs, error) {

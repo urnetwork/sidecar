@@ -213,7 +213,9 @@ type harnessAgent struct {
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
-	promptProgram *harnessPromptProgram
+	remoteChildren map[Id]harnessRemoteReference
+	ordinaryPrompt bool
+	promptProgram  *harnessPromptProgram
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -265,6 +267,8 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	remoteParent AgentName
+	remoteGroup  *Id
 	continuation *HarnessContinuation
 	parent       *harnessAgent
 	depth        int
@@ -353,7 +357,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		runId = scheduled.root
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program}
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent}
 	name, err := self.skill.Register(ctx, registration)
 	if err != nil {
 		return nil, err
@@ -407,6 +411,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		}
 	}
 	if newPromptProgram {
+		agent.ordinaryPrompt = true
 		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)
@@ -902,6 +907,9 @@ func (self *harnessAgent) takeFollowUps() []*harnessQueued {
 func (self *harnessAgent) Abort() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	for _, child := range self.remoteChildren {
+		child.Cancel()
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 	}

@@ -38,6 +38,7 @@ type HarnessRemoteSession struct {
 	authorize    func(context.Context, HarnessAttachLink, Id) error
 	peer         Id
 	runList      bool
+	runLaunch    bool
 	busy         chan struct{}
 	closed       chan struct{}
 
@@ -52,7 +53,7 @@ func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
 	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
 		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
 		harnessOriginCheck(header.Origin) == nil &&
-		(header.Origin.Kind == HarnessOriginPerson || self.runList && sshDeviceRunList(self.codec.link, header.Origin)) &&
+		(header.Origin.Kind == HarnessOriginPerson || self.runList && sshDeviceRunList(self.codec.link, header.Origin) || self.runLaunch && sshDeviceRunLaunch(self.codec.link, header.Origin)) &&
 		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
 }
 
@@ -65,6 +66,7 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	session := &HarnessRemoteSession{
 		codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
 		enclaveEntry: args.enclaveEntry && mode == HarnessRpcModeManage && codec.Header().Origin != nil && codec.Header().Origin.Kind == HarnessOriginPerson,
+		runLaunch:    mode == HarnessRpcModeManage && sshDeviceRunLaunch(args.Link, codec.Header().Origin),
 		runList:      mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
 		busy:         make(chan struct{}, 1), closed: make(chan struct{}),
 	}
@@ -151,7 +153,7 @@ func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcComma
 
 // Internal management operations name just their own command. A restricted run can list only.
 func (self *HarnessRemoteSession) call(ctx context.Context, cmd *HarnessRpcCommand, commandType string) (*HarnessRpcResponse, error) {
-	if cmd == nil || cmd.Origin != nil || cmd.Field("agent") != nil ||
+	if self.runLaunch && (commandType != HarnessRpcLaunchAgent && commandType != HarnessRpcManageSubscribe) || cmd == nil || cmd.Origin != nil || cmd.Field("agent") != nil ||
 		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents) {
 		return nil, ErrHarnessRpcRefused
 	}

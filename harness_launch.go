@@ -38,9 +38,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Where a child runs: this Harness. enclave:<name> is HARN-M14-04's.
@@ -98,8 +100,15 @@ var (
 	ErrHarnessNoWorkSlots = errors.New("this Harness starts no agent's work")
 )
 
+// Parent stop applies immediately to every linked child.
+type harnessRemoteReference interface{ Cancel() }
+
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	// Absolute cap for a remote child. The live parent's earlier bounds still apply.
+	Deadline time.Time
+	// A closed answer schema requires the typed reader on both hosts.
+	AnswerSchema json.RawMessage
 	// Registered at start (§20.5).
 	Name string
 	// A canonical name, or an alias, from models_list.

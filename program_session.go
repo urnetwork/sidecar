@@ -160,8 +160,14 @@ func (self *ProgramStore) programRunBinding(ctx context.Context, runId Id) (*pro
 // Views the first entry and the other session entries of this locally written run under the reader's locks.
 func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId Id,
 	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
+	return self.viewProgramWriter(ctx, vaultId, self.record.writer.sidecarId, runId, view)
+}
+
+// QD-2074 also checks a remote parent in this member's authenticated
+// vault. Only that private verifier can select another writer.
+func (self *ProgramStore) viewProgramWriter(ctx context.Context, vaultId, writer, runId Id,
+	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
 	result := ErrProgramRunUnavailable
-	writer := self.record.writer.sidecarId
 	if err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete || log.pins == nil {
 			return
@@ -678,6 +684,11 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return nil, false, fmt.Errorf("%w: the zero program", ErrHarnessSpecInvalid)
 	}
 	switch {
+	case start.remoteParent != "":
+		if start.parent != nil || spec.Parent == nil || spec.Program != start.remoteGroup || start.continuation != nil {
+			return nil, false, ErrHarnessSpecInvalid
+		}
+		return harnessProgramCopy(start.remoteGroup), false, nil
 	case start.parent != nil:
 		parentProgram := start.parent.spec.Program
 		if (spec.Program == nil) != (parentProgram == nil) || (spec.Program != nil && *spec.Program != *parentProgram) {
@@ -729,7 +740,7 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 	self.stateLock.Unlock()
 	start, err := self.harness.programs.CapturePromptProgram(text, entry.Name)
 	if err != nil || start == nil || start.startingPrompt == "" {
-		self.finishPromptProgram()
+		self.finishPromptProgram(false)
 		return nil
 	}
 	start.ProgramId, start.RunId, start.Entry = *self.spec.Program, self.run.Id(), entry
@@ -741,8 +752,9 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 }
 
 // Clears the in-memory and sealed marks after the first version lands or a terminal refusal.
-func (self *harnessAgent) finishPromptProgram() {
+func (self *harnessAgent) finishPromptProgram(recorded bool) {
 	self.stateLock.Lock()
+	self.ordinaryPrompt = self.ordinaryPrompt && recorded
 	self.promptProgram = nil
 	self.stateLock.Unlock()
 	self.harness.openRunPromptUpdate(self, nil)
@@ -759,7 +771,7 @@ func (self *harnessAgent) recordPromptProgram(ctx context.Context, start *Progra
 		self.harness.log.Warningf("[harness]a session's program was not recorded, its next prompt tries again")
 		return
 	}
-	self.finishPromptProgram()
+	self.finishPromptProgram(err == nil && start.Trusted && self.spec.Program != nil && *self.spec.Program == start.ProgramId && self.run.Id() == start.RunId)
 }
 
 // The Program of each agent of a Sidecar's Harness: the session's records in the member's vault, through its

@@ -96,7 +96,7 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHarnessTarget, session Id,
 	origin *HarnessOrigin, probe bool, dial SshDeviceDial) (*HarnessRemoteSessionArgs, error) {
 	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.scope.Current() ||
-		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshDeviceOriginAllowed(origin, session) {
+		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshLaunchAllowed(ctx, target.writer, session, origin, probe) {
 		return nil, ErrHarnessRpcRefused
 	}
 	local, err := self.sshAttachIdentity()

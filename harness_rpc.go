@@ -225,8 +225,8 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 	if command.Type == "" {
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
-	if command.Type == HarnessRpcLaunchAgent && command.Field("program") != nil {
-		// A program entry cannot inherit Pi's last-value rule for repeated fields.
+	if command.Type == HarnessRpcLaunchAgent {
+		// A launch cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed
 		}

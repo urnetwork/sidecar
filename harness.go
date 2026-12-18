@@ -56,8 +56,9 @@ type HarnessSkill interface {
 
 // What an agent registers with.
 type HarnessAgentRegistration struct {
-	AgentId Id
-	RunId   Id
+	remoteParent AgentName
+	AgentId      Id
+	RunId        Id
 	// The name asked for; empty to take the harness config's default or one from the task.
 	Name    string
 	Model   string

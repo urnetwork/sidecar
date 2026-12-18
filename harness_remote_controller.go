@@ -22,6 +22,7 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
+	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -33,7 +34,7 @@ type RemoteHarnessHost struct {
 
 // A read or a session must be admitted by the current observation.
 func (self *RemoteHarnessHost) valid() bool {
-	return self.Observe != nil || self.Open == nil && self.Manage == nil && self.ListAgents == nil
+	return self.Observe != nil || self.Open == nil && self.Manage == nil && self.ListAgents == nil && self.launch == nil
 }
 
 // Restrict the opening request to a known target and an existing session.

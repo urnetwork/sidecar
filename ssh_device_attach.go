@@ -157,14 +157,16 @@ func sshDeviceSession(command string) (Id, bool) {
 // One SSH channel carries one duplex codec. Closing interrupts the
 // underlying connection, including a caller blocked on a pending write.
 type sshDeviceLink struct {
-	channel ssh.Channel
-	conn    net.Conn
-	header  HarnessAttachHeader
-	once    sync.Once
-	stop    func() bool
-	idle    time.Duration
-	read    atomic.Uint64
-	written atomic.Uint64
+	launchOnly bool
+	grant      *sshDeviceGrant
+	channel    ssh.Channel
+	conn       net.Conn
+	header     HarnessAttachHeader
+	once       sync.Once
+	stop       func() bool
+	idle       time.Duration
+	read       atomic.Uint64
+	written    atomic.Uint64
 }
 
 // Keep the carried origin private from the consumer.

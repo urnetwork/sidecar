@@ -203,7 +203,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		expect.DeviceSidecarId, expect.EnclaveId, expect.Incarnation = Id{}, self.enclave.id, self.enclave.incarnation
 	}
 	header, err := VerifyHarnessAttachOrigin(signed, grant.identity, expect)
-	if err != nil || header.Mode != HarnessAttachModeCarried || !sshDeviceOriginAllowed(header.Origin, Id{}) ||
+	if err != nil || header.Mode != HarnessAttachModeCarried || (!sshDeviceOriginAllowed(header.Origin, Id{}) && !sshLaunchRun(header.Origin)) ||
 		self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
@@ -217,13 +217,27 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		// A reachability probe closes here, with no exec or session.
 		return nil
 	}
+	if request.Type == sshLaunchRequest {
+		if !request.WantReply || !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) || self.checkFlow(ctx, link.conn, grant) != nil {
+			request.Reply(false, nil)
+			return ErrHarnessAttachOriginRefused
+		}
+		link.launchOnly = true
+		if err := request.Reply(true, nil); err != nil {
+			return err
+		}
+		request, ok = <-requests
+		if !ok {
+			return ErrHarnessRpcRefused
+		}
+	}
 	var exec struct{ Command string }
 	if request.Type != "exec" || !request.WantReply || ssh.Unmarshal(request.Payload, &exec) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
 	}
-	sessionId, allowed := sshDeviceSession(exec.Command)
-	if !allowed || !sshDeviceOriginAllowed(header.Origin, sessionId) || self.checkFlow(ctx, link.conn, grant) != nil {
+	sessionId, allowed := sshLaunchSession(exec.Command, link.launchOnly)
+	if !allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
 	}

@@ -49,6 +49,9 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 	}
 	defer args.Link.Close()
 	header := args.Link.Header()
+	if self != nil && header != nil && sessionId == (Id{}) && sshDeviceRunLaunch(args.Link, header.Origin) {
+		return self.serveRemoteChild(ctx, args)
+	}
 	if self == nil || header == nil || header.Mode != HarnessAttachModeCarried || header.SidecarId == (Id{}) ||
 		harnessOriginCheck(header.Origin) != nil ||
 		(header.Origin.Kind != HarnessOriginPerson && (sessionId != (Id{}) || !sshDeviceRunList(args.Link, header.Origin))) ||
