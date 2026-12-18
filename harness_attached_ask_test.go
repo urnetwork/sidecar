@@ -93,7 +93,14 @@ func TestAttachedAnswerStaysWithPrompt(t *testing.T) {
 	text := "Allow?"
 	prompt := &AgentAttachedRun{Op: "prompt", Text: &text, Tool: "build", At: "relay"}
 	previous := reply(prompt)
+	before, err := reader.current(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	latest := reply(prompt)
+	if _, err := reader.postPerson(ctx, "", before, &AgentAttachedRun{Op: "answer", Prompt: previous, Decision: "allow"}); !errors.Is(err, errAttachedStale) {
+		t.Fatal("accepted stale snapshot", err)
+	}
 	if _, err := host.current(ctx, id); !errors.Is(err, errAttachedStale) {
 		t.Fatal("host took sender controls", err)
 	}

@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"errors"
 	"strings"
 )
 
@@ -55,7 +54,7 @@ func (self *attachedVault) current(ctx context.Context, id string) (*attachedCar
 	if err != nil {
 		return nil, err
 	}
-	card, err := self.card(thread, nil)
+	card, err := self.card(ctx, thread, nil)
 	if err != nil || card.opening.SignerSidecarId != self.place.sidecarId || card.finished() {
 		return nil, errAttachedStale
 	}
@@ -79,13 +78,22 @@ func (self *attachedVault) postPerson(ctx context.Context, agent AgentName, card
 		!prepared.place.attachedWriter(self.place.sidecarId, false) {
 		return nil, ErrAgentsNotWriter
 	}
-	if card != nil && *prepared.message.To != *card.opening.Message.To {
-		return nil, errAttachedStale
+	if card != nil {
+		current, err := self.current(ctx, card.Id)
+		if err != nil || prepared.message.Seq != current.latest+1 || current.opening.Message.Id != card.opening.Message.Id ||
+			current.withdrawing || *prepared.message.To != *current.opening.Message.To || current.hostId != card.hostId ||
+			run.Op == "stop" && (!current.Stoppable || card.started != current.started) || run.Op == "steer" && current.Steer == "" {
+			return nil, errAttachedStale
+		}
+		card = current
 	}
 	prepared.message.Run = run
 	id, err := agentSendMessageId(args)
 	if err != nil {
 		return nil, err
+	}
+	if run.Op == "stop" && card != nil && !card.started {
+		id = attachedWithdrawalId(card.opening)
 	}
 	if run.Op == "answer" {
 		// Two racing taps, including contradictory decisions, target one
@@ -170,7 +178,7 @@ func (self *Sidecar) steerAttachedPerson(ctx context.Context, vault *attachedVau
 		return errAttachedStale
 	}
 	if input.WhenBusy != "" {
-		return errors.New("switch_unavailable")
+		return self.switchAttached(ctx, vault, card, input)
 	}
 	if card.Steer == "" || strings.TrimSpace(input.Text) == "" {
 		return errAttachedInput

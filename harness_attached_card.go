@@ -49,6 +49,9 @@ type attachedCard struct {
 	hostId       Id
 	started      bool
 	withdrawing  bool
+	stopId       AgentMessageId
+	receipt      AgentMessageId
+	latest       uint64
 }
 
 // Any terminal response removes every interactive control.
@@ -66,19 +69,26 @@ func (self *attachedCard) answerable(prompt string, now time.Time) bool {
 // A duplicate request, message gap, conflicting actor or delivery after the end
 // makes the thread unsafe to resume. The UI cannot turn a forged inbox file
 // into an authorization.
-func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer) (*attachedCard, error) {
+func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, offers []*attachedOffer) (*attachedCard, error) {
 	if thread.Withheld != 0 || len(thread.Messages) == 0 || !self.place.authority.MemberAgentRepo(self.place.memberId, thread.RepoId) {
 		return nil, errAttachedStale
 	}
 	opening := thread.Messages[0]
 	msg := opening.Message
-	if msg.Kind != AgentMessageKindRun || msg.Run == nil || msg.Run.Op != "request" || msg.Seq != 1 || msg.To == nil ||
+	if msg.Thread != thread.Thread || msg.Kind != AgentMessageKindRun || msg.Run == nil || msg.Run.Op != "request" || msg.Seq != 1 || msg.To == nil ||
 		msg.To.MemberId != self.place.memberId || msg.To.RepoId != thread.RepoId || !self.place.attachedSender(opening, false) {
 		return nil, errAttachedStale
 	}
 	device, session, _ := strings.Cut(msg.Run.Offer, "/")
 	hostId, err := parseAgentCardId(device, "offer", false)
 	if err != nil || !self.place.attachedWriter(hostId, false) {
+		return nil, errAttachedStale
+	}
+	recipient := AgentAddress{MemberId: msg.From.MemberId, Name: msg.From.Name, RepoId: msg.From.RepoId}
+	if msg.From.Person {
+		recipient.Name, recipient.RepoId = self.agents.personRepo(ctx, self.place)
+	}
+	if recipient.Name == "" || recipient.RepoId == (Id{}) {
 		return nil, errAttachedStale
 	}
 	label := device
@@ -94,7 +104,7 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 	}
 	local := opening.SignerSidecarId == self.place.sidecarId
 	card := &attachedCard{opening: opening, Id: thread.Thread.String(), Device: label, Harness: attachedDisplayName(binary),
-		Session: session, State: "queued", SentMs: msg.Created.UnixMilli(), Stoppable: local, hostId: hostId}
+		Session: session, State: "queued", SentMs: msg.Created.UnixMilli(), Stoppable: local, hostId: hostId, latest: 1}
 	for _, offer := range offers {
 		if offer.name() == msg.Run.Offer && offer.session.Agent == msg.To.Name && offer.session.Harness == binary {
 			card.Device, card.Project = offer.device, offer.session.Label
@@ -103,6 +113,10 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 	now := self.agents.clock.Now()
 	for _, read := range thread.Messages[1:] {
 		message := read.Message
+		if message.Seq > card.latest+1 || message.Seq <= 1 {
+			return nil, errAttachedStale
+		}
+		card.latest = message.Seq
 		if card.finished() || message.Kind != AgentMessageKindRun || message.Run == nil || message.Thread != msg.Thread ||
 			message.To == nil || message.To.MemberId != self.place.memberId || !self.place.attachedSender(read, false) {
 			return nil, errAttachedStale
@@ -110,7 +124,7 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 		run := message.Run
 		switch run.Op {
 		case "answer", "stop", "steer":
-			if read.SignerSidecarId != opening.SignerSidecarId || *msg.To != *message.To {
+			if card.withdrawing || read.SignerSidecarId != opening.SignerSidecarId || *msg.To != *message.To {
 				return nil, errAttachedStale
 			}
 			if run.Op == "answer" {
@@ -128,11 +142,12 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 					card.Steer = ""
 					card.Prompt = nil
 					card.withdrawing = true
+					card.stopId = message.Id
 				}
 			}
 			continue
 		}
-		if read.SignerSidecarId != hostId || message.From.Person || message.From.Name != msg.To.Name ||
+		if *message.To != recipient || read.SignerSidecarId != hostId || message.From.Person || message.From.Name != msg.To.Name ||
 			message.From.RepoId != thread.RepoId {
 			return nil, errAttachedStale
 		}
@@ -149,7 +164,7 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 				return nil, errAttachedStale
 			}
 			card.State, card.started, card.Reason = "started", true, run.Path
-			card.Stoppable = local && !card.withdrawing && (binary == "claude" || binary == "codex" && run.Path == "app-server")
+			card.Stoppable = local && !card.withdrawing && (binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
 			if local && !card.withdrawing {
 				card.Steer = "after_turn"
 				if run.Path == "app-server" || run.Path == "mod" {
@@ -190,7 +205,12 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 				Relayed: run.At == "relay" && !card.withdrawing, DeadlineMs: deadline.UnixMilli(),
 			}
 		case "result":
-			if !card.started && run.StopReason != "withdrawn" {
+			if run.StopReason == "withdrawn" {
+				if card.started || !card.withdrawing {
+					return nil, errAttachedStale
+				}
+				card.receipt = message.Id
+			} else if !card.started {
 				return nil, errAttachedStale
 			}
 			card.State, card.Result, card.Stopped, card.Reason = "finished", *run.Text, run.StopReason, run.Limit
@@ -201,6 +221,12 @@ func (self *attachedVault) card(thread *AgentThreadRead, offers []*attachedOffer
 			card.State, card.Reason = "failed", run.Code+": "+run.Reason
 		default:
 			return nil, errAttachedStale
+		}
+	}
+	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() {
+		card.SwitchTo = "new_session"
+		if msg.Run.WhenBusy == "new_session" {
+			card.SwitchTo = "queue"
 		}
 	}
 	if card.finished() {
@@ -232,7 +258,7 @@ func (self *attachedVault) cards(ctx context.Context, offers []*attachedOffer) (
 			if err != nil {
 				return nil, err
 			}
-			card, err := self.card(thread, offers)
+			card, err := self.card(ctx, thread, offers)
 			if err == nil {
 				cards = append(cards, card)
 			}

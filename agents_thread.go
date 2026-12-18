@@ -716,7 +716,11 @@ func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, re
 	})
 	for _, message := range read.Messages {
 		read.HighestSeq = max(read.HighestSeq, message.Message.Seq)
-		read.Closed = read.Closed || message.Message.Kind == AgentMessageKindClose
+		read.Closed = read.Closed || message.Message.Kind == AgentMessageKindClose ||
+			message.Message.Kind == AgentMessageKindRun && message.Message.Run != nil && (message.Message.Run.Op == "result" || message.Message.Run.Op == "refused") &&
+				len(read.Messages) > 0 && read.Messages[0].Message.Kind == AgentMessageKindRun &&
+				read.Messages[0].Message.To != nil && read.Messages[0].Message.To.Name == message.Message.From.Name &&
+				!message.Message.From.Person && place.attachedSender(message, false)
 	}
 	return read, nil
 }
