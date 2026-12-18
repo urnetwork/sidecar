@@ -14,7 +14,7 @@ Two answers are why this is built now:
 - Q-CACHE-16, "Core before the merge (Recommended)";
 - Q-CACHE-18, "Pin before the merge (Recommended)".
 
-The decisions are D-CACHE-1 to D-CACHE-32 ([§50.16](DESIGN-SECOND-PASS.md#5016-decisions)), all decided. The ones built now, in short:
+The decisions are D-CACHE-1 to D-CACHE-32 ([§50.16](DESIGN-COMPUTE.md#5016-decisions)), all decided. The ones built now, in short:
 
 - **The TEE pin** (D-CACHE-20, D-CACHE-21). A TEE run keeps the instance its first call takes, through idle gaps. It moves only on a failed check, a refusal, a changed key or a delisting. The device fetches the kept instance's one-use nonces as each response ends. On Chutes, pinning took one prefix's hit rate from 43% to 100%.
 - **One hit rate, shown and guarded** (D-CACHE-1 to D-CACHE-3, D-CACHE-23, D-CACHE-24).
@@ -44,9 +44,9 @@ The decisions are D-CACHE-1 to D-CACHE-32 ([§50.16](DESIGN-SECOND-PASS.md#5016-
 ## Read first
 
 1. Entry 25's Summary and "When it lands".
-2. [§50.4](DESIGN-SECOND-PASS.md#504-the-prefix-contract) to [§50.6](DESIGN-SECOND-PASS.md#506-affinity-every-call-where-its-prefix-is-warm): the prefix contract, measuring the hit rate, and affinity with the TEE pin.
-3. [§50.10](DESIGN-SECOND-PASS.md#5010-markers-provider-forms-and-the-gateway) to [§50.14](DESIGN-SECOND-PASS.md#5014-who-sees-what): markers, provider forms and the gateway; prices and charges; the mentor, the reviewer and other calls; the surfaces; who sees what.
-4. [§50.16](DESIGN-SECOND-PASS.md#5016-decisions) and [§50.17](DESIGN-SECOND-PASS.md#5017-questions): D-CACHE-1 to D-CACHE-32, and Q-CACHE-1 to Q-CACHE-18 with the owner's labels.
+2. [§50.4](DESIGN-COMPUTE.md#504-the-prefix-contract) to [§50.6](DESIGN-COMPUTE.md#506-affinity-every-call-where-its-prefix-is-warm): the prefix contract, measuring the hit rate, and affinity with the TEE pin.
+3. [§50.10](DESIGN-COMPUTE.md#5010-markers-provider-forms-and-the-gateway) to [§50.14](DESIGN-COMPUTE.md#5014-who-sees-what): markers, provider forms and the gateway; prices and charges; the mentor, the reviewer and other calls; the surfaces; who sees what.
+4. [§50.16](DESIGN-COMPUTE.md#5016-decisions) and [§50.17](DESIGN-COMPUTE.md#5017-questions): D-CACHE-1 to D-CACHE-32, and Q-CACHE-1 to Q-CACHE-18 with the owner's labels.
 5. The entry's change items:
    - 6 to 14: §4's D-TEE-8, §6.3, §6.4, §6.6, §6.6.1;
    - 15 to 26: §7.4, §8.3, §9.4, §9.6, §15.1, §31.6, §31.11, §48.12;
