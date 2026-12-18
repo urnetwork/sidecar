@@ -89,18 +89,24 @@ type harnessCrossingEffect struct {
 // The gate already validated signatures, expiry, rule and action. The
 // effect additionally requires a device or presence grant by the person.
 func (self *harnessCrossingEffect) approved(spend *ApprovalSpend) bool {
+	return harnessPersonSpend(spend, self.action.Bytes, self.view.guest, self.view.sponsor)
+}
+
+// Both a private crossing and a release require a real person on
+// the exact current sponsor and requester, for just one use.
+func harnessPersonSpend(spend *ApprovalSpend, canonical []byte, requester, sponsor Id) bool {
 	if spend == nil || spend.ApprovalId == (Id{}) || len(spend.Decisions) == 0 ||
-		!bytes.Equal(spend.Action, self.action.Bytes) {
+		!bytes.Equal(spend.Action, canonical) {
 		return false
 	}
-	hash := sha256.Sum256(self.action.Bytes)
+	hash := sha256.Sum256(canonical)
 	person := false
 	for _, stored := range spend.Decisions {
 		signed := &bridge.Signed{}
 		decision := &protocol.ApprovalDecision{}
 		if proto.Unmarshal(stored, signed) != nil || proto.Unmarshal(signed.GetBody(), decision) != nil ||
 			!bytes.Equal(decision.GetApprovalId(), spend.ApprovalId.Bytes()) ||
-			!bytes.Equal(decision.GetRequesterSidecarId(), self.view.guest.Bytes()) ||
+			!bytes.Equal(decision.GetRequesterSidecarId(), requester.Bytes()) ||
 			!bytes.Equal(decision.GetPayloadSha256(), hash[:]) || decision.GetUses() != 1 ||
 			protocol.ApprovalVerdict(decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 			return false
@@ -110,7 +116,7 @@ func (self *harnessCrossingEffect) approved(spend *ApprovalSpend) bool {
 		default:
 			return false
 		}
-		if bytes.Equal(decision.GetApproverMemberId(), self.view.sponsor.Bytes()) {
+		if bytes.Equal(decision.GetApproverMemberId(), sponsor.Bytes()) {
 			person = true
 		}
 	}
