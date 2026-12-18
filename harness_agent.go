@@ -880,6 +880,9 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
 func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) error {
+	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
+		self.harness.hosts.personActive()
+	}
 	if origin.Trusted() {
 		return nil
 	}

@@ -32,6 +32,7 @@ var harnessWaitExceptions = map[string]string{
 	"harness_turn_route.go:race:<-first.events":                                "Relay first-provider stream events into the K-5 decision.",
 	"harness_turn_route.go:race:<-competing":                                   "Relay second-provider stream events into the K-5 decision.",
 	"harness_hosts_run.go:close:self.workers.Wait()":                           "Join scheduled host samples after cancelling the prompt and stopping its timer.",
+	"harness_priority.go:harnessPriorityWorker:worker.Wait()":                  "Join the disposable priority thread within the existing tool or inference invocation. K-97 admission has already completed.",
 	"harness_pressure.go:close:self.workers.Wait()":                            "Join the interrupted local memory monitor before releasing its operating system handles.",
 	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",

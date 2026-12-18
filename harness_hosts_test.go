@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -403,5 +404,62 @@ func TestHarnessHostsPressureSubscription(t *testing.T) {
 	pool.watchPressure()()
 	if starts != 2 || stops != 2 || joins != 2 {
 		t.Fatalf("restart: starts=%d stops=%d joins=%d", starts, stops, joins)
+	}
+}
+
+// DUE-22. Desktop attendance is local scheduling input. Only a harmless
+// invocation is retried and lowered when the person comes back.
+func TestHarnessHostsPersonReturns(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.LastInput = clock.Now().Add(-time.Hour)
+	h := testHarnessHostPool(t, clock, &sample)
+	pool := h.hosts
+	host := pool.hosts[sample.SidecarId]
+	host.source.Enclave = false
+	if err := pool.measure(sample.SidecarId, "read", 1<<20, .01, false); err != nil {
+		t.Fatal(err)
+	}
+	work := testHarnessHostWork(sample.SidecarId, "read")
+	work.restartable = true
+	first, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.close()
+	if first.priority() != harnessFullSpeed {
+		t.Fatal("an idle host was held back")
+	}
+	work.restartable = false
+	held, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.close()
+	pool.personActive()
+	if !first.interrupted() || first.ctx.Err() == nil || held.interrupted() || held.priority() != harnessUtility {
+		t.Fatal("person's input failed to lower only restartable work")
+	}
+	work.rank = harnessHostLater
+	later, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer later.close()
+	if later.priority() != harnessBackground {
+		t.Fatal("later work has first-pass priority")
+	}
+	clock.Advance(pool.settings.PersonIdle)
+	if held.priority() != harnessFullSpeed {
+		t.Fatal("idle interval did not expire")
+	}
+	sample.Screen = true
+	sample.At = clock.Now()
+	if _, err := pool.refresh(t.Context(), pool.sources[sample.SidecarId], false); err != nil || held.priority() != harnessUtility {
+		t.Fatalf("active display did not yield: %v", err)
+	}
+	data, err := json.Marshal(host.sample)
+	if err != nil || strings.Contains(string(data), "last_input") || strings.Contains(string(data), "screen") {
+		t.Fatalf("attendance leaked into the private report: %s", data)
 	}
 }
