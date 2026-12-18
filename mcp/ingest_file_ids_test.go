@@ -57,10 +57,17 @@ func TestFileLinkIngestLargeRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prior := *run.state
+	prior.FileIdsSha256 = nil
 	legacy := struct {
 		*ingestRunState
 		FileIds map[string]sidecar.Id `json:"file_ids"`
-	}{run.state, run.fileIds}
+	}{&prior, run.fileIds}
+	encoded, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("paths %d, manifest %d bytes, prior inline checkpoint %d bytes, reader limit %d bytes", len(run.fileIds), len(manifest), len(encoded), settings.IngestStateByteCount)
 	if err := writeRestoreJson(store, "legacy", legacy); err != nil {
 		t.Fatal(err)
 	}
