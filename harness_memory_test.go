@@ -1,0 +1,155 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The fake vault checks path isolation, consent, redaction, stale edits
+// and the effect of disabling memory before a run settles.
+package sidecar
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+)
+
+// Map the separate memory file into a fresh single-file test backend.
+type harnessMemoryVault struct{ data *testMemberConfigVault }
+
+// Only the designated memory file may be read.
+func (self *harnessMemoryVault) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if args.Path != harnessMemoryPath {
+		return nil, errHarnessMemoryInvalid
+	}
+	held := *args
+	held.Path = MemberHarnessConfigPath
+	return self.data.History(ctx, &held)
+}
+
+// Preserve the selected version while translating its path.
+func (self *harnessMemoryVault) ReadHead(ctx context.Context, args *EvsReadArgs, w io.Writer) (*EvsFileInfo, error) {
+	if args.Path != harnessMemoryPath {
+		return nil, errHarnessMemoryInvalid
+	}
+	held := *args
+	held.Path = MemberHarnessConfigPath
+	return self.data.ReadHead(ctx, &held, w)
+}
+
+// Match the vault's compare-and-swap behavior.
+func (self *harnessMemoryVault) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	if len(args.Writes) != 1 || args.Writes[0].Path != harnessMemoryPath {
+		return nil, errHarnessMemoryInvalid
+	}
+	write := *args.Writes[0]
+	write.Path = MemberHarnessConfigPath
+	return self.data.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{&write}})
+}
+
+// A stale edit never deletes an entry added by another writer, and a
+// pending note cannot resurrect storage that the person has disabled.
+func TestHarnessMemoryVaultVersions(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	place, _, err := world.store.place()
+	if err != nil || place == nil {
+		t.Fatal(err)
+	}
+	place.vault = &harnessMemoryVault{data: world.vault}
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+		},
+	}
+	text, start, end := expandRedactTestText(t, "use «ghp_{alnum:36}»", 3)
+	note := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: text, Why: "as requested", How: "repeat"}
+	settings := DefaultHarnessSettings()
+	if err := store.append(t.Context(), place.vaultId, []HarnessMemoryEntry{note}, settings); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *HarnessMemory {
+		raw, err := world.store.readFileAt(t.Context(), place, harnessMemoryPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw.Bytes()), text[start:end]) {
+			t.Fatal("secret reached the vault")
+		}
+		memory, err := harnessReadMemory(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return memory
+	}
+	first := read()
+	if len(first.Entries) != 1 || first.Entries[0].Run != note.Run {
+		t.Fatalf("read %+v", first)
+	}
+	edited := "Use the sample file."
+	updated, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: place.vaultId, Version: first.Version, Entry: note.Id, Text: &edited}, settings)
+	if err != nil || updated.Entries[0].Text != edited {
+		t.Fatalf("edited %+v: %v", updated, err)
+	}
+	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: place.vaultId, Version: first.Version, RemoveAll: true}, settings); !errors.Is(err, errHarnessMemoryInvalid) {
+		t.Fatalf("stale edit: %v", err)
+	}
+	disabled := true
+	off, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: place.vaultId, Version: updated.Version, Disable: &disabled}, settings)
+	if err != nil || !off.Disabled {
+		t.Fatalf("disabled %+v: %v", off, err)
+	}
+	if err := store.append(t.Context(), place.vaultId, []HarnessMemoryEntry{note}, settings); !errors.Is(err, ErrHarnessConfigRefused) {
+		t.Fatalf("stored after disable: %v", err)
+	}
+	erased, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: place.vaultId, Version: off.Version, Entry: note.Id}, settings)
+	if err != nil || len(erased.Entries) != 0 {
+		t.Fatalf("undo %+v: %v", erased, err)
+	}
+}
+
+// The three closest checked tasks win. Preferences are separate, and
+// weak models without a measured override receive preferences alone.
+func TestHarnessMemoryRecall(t *testing.T) {
+	memory := &HarnessMemory{}
+	for i, task := range []string{"paint", "write Go tests", "tests", "write", "write Go"} {
+		memory.Entries = append(memory.Entries, HarnessMemoryEntry{Id: NewId(), Text: task, Why: "evidence " + task, TimeMillis: int64(i), Kind: harnessMemorySuccess})
+	}
+	memory.Entries = append(memory.Entries, HarnessMemoryEntry{Id: NewId(), Kind: harnessMemoryPreference, Text: "short answers"})
+	settings := DefaultHarnessSettings()
+	text := harnessMemoryContext(memory, "Write Go tests", settings, 4096, true)
+	if strings.Count(text, "evidence") != 3 || strings.Contains(text, "paint") || !strings.Contains(text, "evidence write Go tests") || !strings.Contains(text, "short answers") {
+		t.Fatalf("recall %q", text)
+	}
+	weak := harnessMemoryContext(memory, "Write Go tests", settings, 4096, false)
+	if strings.Contains(weak, "evidence") || !strings.Contains(weak, "short answers") {
+		t.Fatalf("weak recall %q", weak)
+	}
+	memory.Disabled = true
+	if harnessMemoryContext(memory, "write", settings, 4096, true) != "" {
+		t.Fatal("disabled memory was recalled")
+	}
+}
+
+// A length cap through the middle of a credential cannot preserve a fragment
+// by preventing recognition. Check the task, the failure and the repair.
+func TestHarnessMemoryRedactsBeforeClipping(t *testing.T) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &harnessMemoryStore{redactor: redactor}
+	text, start, end := expandRedactTestText(t, "stored «ghp_{alnum:36}»", 7)
+	limit := end - 4
+	note, err := store.checkedEntry(HarnessMemoryEntry{Text: text, Why: text, How: text}, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{note.Text, note.Why, note.How} {
+		if len(field) > limit || strings.Contains(field, text[start:limit]) || !strings.HasPrefix(field, "stored ") {
+			t.Fatal("memory preserved part of the credential or lost its prefix")
+		}
+	}
+}

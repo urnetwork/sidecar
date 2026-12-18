@@ -30,6 +30,7 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
+	readback harnessReadback
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -139,6 +140,10 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		Workspace: self.workspace,
 	})
 	strong := !self.weakHarness()
+	call.planFirst = self.planning.required
+	call.enclaveDir = self.enclaveDir
+	call.guidance = &self.guidance
+	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.approvalWait = func(waiting bool) {
@@ -171,6 +176,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		result.isError = true
 		return result
 	}
+	result.readback = call.readback
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -311,6 +317,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			result := results[i]
+			if self.planning.required && toolCall.Name == AgentToolWorkItems && result == nil {
+				result = &harnessCallResult{toolCall: toolCall, isError: true, text: errHarnessPlanning.Error(), keep: true}
+			}
 			if work, ok := tool.(*harnessWorkTool); ok && result == nil {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
@@ -430,6 +439,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
+	self.amplifier.readback.add(result.readback)
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

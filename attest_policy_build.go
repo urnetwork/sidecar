@@ -213,6 +213,7 @@ type ComputePolicyModelChange struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	Amplifiers      InferAmplifiers       `json:"amplifiers,omitzero"`
 	Measured        bool                  `json:"measured,omitempty"`
 	MeasuredOn      string                `json:"measured_on,omitempty"`
 	Frontier        bool                  `json:"frontier,omitempty"`
@@ -705,7 +706,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
 		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
-			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone()}
+			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), Amplifiers: change.Amplifiers}
 		if entry.HarnessSettings != nil {
 			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
 		}

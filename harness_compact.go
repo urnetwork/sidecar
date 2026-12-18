@@ -66,7 +66,7 @@ func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEn
 		return entry != nil && entry.Type() == HarnessPiEntryCustomMessage && entry.object.str("customType") == harnessCompactionCustomType
 	}
 	return isRequest(entry) || (sessionHarnessIsSystem(entry) && isRequest(parent())) ||
-		(entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind)
+		(entry.Type() == HarnessPiEntryUsage && (entry.object.str("kind") == harnessCompactionUsageKind || entry.object.str("kind") == "mentor"))
 }
 
 // No message can be compacted: the context is all kept.
@@ -93,6 +93,16 @@ func harnessCompactionThresholds(settings *HarnessSettings, window int64) (int64
 	return window - reserve, keep
 }
 
+// A measured working budget replaces the threshold. Never keep a tail
+// larger than the new target when the bench picked a smaller context.
+func harnessWorkingBudget(settings *HarnessSettings, entry *InferCatalogEntry) (int64, int64) {
+	threshold, keep := harnessCompactionThresholds(settings, entry.ContextWindow)
+	if budget := entry.Amplifiers.WorkingBudget; budget > 0 {
+		return budget, min(keep, harnessWindowShare(budget, settings.CompactionKeepTokenCount, settings.CompactionKeepFraction))
+	}
+	return threshold, keep
+}
+
 // The tokens the context takes now: the system message's and every node's after it.
 func (self *harnessAgent) contextTokens() int64 {
 	self.stateLock.Lock()
@@ -110,8 +120,14 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 	if err != nil || resolution.Entry.ContextWindow <= 0 {
 		return nil
 	}
-	threshold, _ := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+	threshold, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
 	if self.contextTokens() <= threshold {
+		return nil
+	}
+	if err := self.clearOlderResults(ctx, threshold); err != nil {
+		return err
+	}
+	if self.contextTokens() <= threshold || resolution.Entry.Amplifiers.Compaction == "clear" {
 		return nil
 	}
 	err = self.compactWithSelection(ctx, HarnessCompactionThreshold, "", resolution)
@@ -164,7 +180,7 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 
 // Threshold compaction keeps the selection that supplied its window through admission of the summary.
 func (self *harnessAgent) compactWithSelection(ctx context.Context, reason string, instructions string, resolution *InferCatalogResolution) error {
-	threshold, keep := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+	threshold, keep := harnessWorkingBudget(self.harness.settings, resolution.Entry)
 	if reason == HarnessCompactionManual {
 		keep = 0
 	}
@@ -188,6 +204,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
+	summary += self.boundedIntentSections(threshold)
 	firstKept := ""
 	if branchable {
 		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
@@ -204,6 +221,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 			return err
 		}
 	}
+	self.amplifier.rotation.compactions++
 	tokensAfter := self.contextTokens()
 	self.emit(NewHarnessCompactionEndEvent(reason, &HarnessCompactionResult{Summary: summary, FirstKeptEntryId: firstKept,
 		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter}, false, false, ""))
@@ -254,11 +272,21 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 // branch of its own, and the call renders with the system in force, the tools and the params the agent's next call
 // would take.
 func (self *harnessAgent) summarize(ctx context.Context, instruction string, selection *InferCatalogResolution) (string, error) {
+	return self.advisoryCall(ctx, instruction, selection, harnessAdvisorySummary)
+}
+
+// A detached, journaled call on the run budget. A mentor gets no tool
+// declarations and a conversation of its own under the run's root.
+func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode) (string, error) {
+	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
 	leaf, systemNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
+	if mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
+		leaf = systemNodeId
+	}
 	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(),
 		harnessCompactionCustomType, instruction, false)
 	marks, err := self.run.Marks()
@@ -290,6 +318,20 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 	// on the agent's own affinity, so the fork goes where the agent's calls went and reads their prefix
 	// (harness_cache_affinity.go, D-CACHE-22)
 	self.bindRequest(rendered)
+	activity := "compacting context"
+	usageKind := harnessCompactionUsageKind
+	if mode != harnessAdvisorySummary {
+		rendered.Tools = nil
+		rendered.allowedTools = nil
+		rendered.ToolChoice = "none"
+		rendered.affinity.Conversation = model
+		activity = "consulting the mentor"
+		usageKind = "mentor"
+		if !mentor {
+			usageKind = "judge"
+			activity = "checking the result"
+		}
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
@@ -300,7 +342,7 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 	var failure *InferError
 	var usage *InferUsage
 	started := false
-	err = self.inferWithWork(ctx, rendered, selection, "compacting context", func(event *InferEvent) {
+	err = self.inferWithWork(ctx, rendered, selection, activity, func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -319,9 +361,17 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 		hold.end(usage, failure, started)
 	}
 	if usage != nil {
-		self.countUsage(usage, false)
+		total := self.countUsage(usage, false)
+		if mentor {
+			self.stateLock.Lock()
+			self.mentor.chargeNanoUsd += usage.ChargeNanoUsd
+			self.stateLock.Unlock()
+		}
+		if mode != harnessAdvisorySummary {
+			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, nil)
+		}
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
-			harnessCompactionUsageKind, "", model, harnessPiUsageOf(usage))
+			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
 		if journalErr := journal(ent); journalErr != nil {
 			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
@@ -334,7 +384,67 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 		return "", failure
 	}
 	if text.Len() == 0 {
-		return "", errors.New("the compaction call answered no summary")
+		return "", errors.New("the advisory call returned no answer")
 	}
 	return text.String(), nil
+}
+
+// Clear a batch only when enough old, ordinary, retained results can be
+// replaced by record pointers. Journal evidence protects approval and human
+// responses. Never clear the last exchange or an already substituted result.
+func (self *harnessAgent) clearOlderResults(ctx context.Context, threshold int64) error {
+	journal, ok := self.harness.journal.(harnessContextEditJournal)
+	if !ok {
+		return nil
+	}
+	point := self.turnPoint()
+	nodes, err := journal.branchPath(self.run.Id(), point.leaf)
+	if err != nil {
+		return nil
+	}
+	path, byId := self.contextEditPath(nodes)
+	settings := self.harness.settings
+	args := &harnessContextEditArgs{Op: "drop", clearing: true}
+	var current string
+	var saved int64
+	count := 0
+	for i := len(path) - 1; i >= 0; i-- {
+		node := path[i]
+		if node.entry.Type() == HarnessPiEntryCompaction {
+			break
+		}
+		message := node.entry.Message()
+		if message == nil {
+			continue
+		}
+		if message.Role() == HarnessPiRoleAssistant && current == "" {
+			current = node.entry.Id()
+		}
+		if message.Role() != HarnessPiRoleToolResult {
+			continue
+		}
+		count++
+		if current == "" || count <= settings.ClearingKeepCount || node.authority != harnessContextEditOrdinary || node.tool == nil || node.tool.KeepFalse || sessionMailTool(message.ToolName()) {
+			continue
+		}
+		text := message.Text()
+		if message.IsError() && len(text) < settings.ClearingErrorByteCount {
+			continue
+		}
+		size := len(text)
+		if cap := harnessResultCapRead(message); cap != nil {
+			size = min(size, cap.HeadByteCount+cap.TailByteCount)
+		}
+		stub := fmt.Sprintf("[%s result, %d bytes. Use result_read with id %q]", message.ToolName(), len(text), node.entry.Id())
+		if size <= len(stub) {
+			continue
+		}
+		saved += harnessEstimateTokens(settings, size-len(stub))
+		args.Ids = append(args.Ids, node.entry.Id())
+	}
+	if len(args.Ids) == 0 || float64(saved) < float64(threshold)*settings.ClearingMinimumFraction {
+		return nil
+	}
+	pending := &harnessContextEditPending{turnId: current, args: args}
+	return self.commitContextEdit(ctx, journal, pending, path, byId, point.leaf, point.system)
 }

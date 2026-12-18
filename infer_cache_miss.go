@@ -209,7 +209,7 @@ var errInferCachePrefixBody = errors.New("the request's body does not read as a 
 // model, tool_choice, the effort and thinking, the service tier, the output schema and its text format, verbosity and
 // parallel tool calls. A format's member names.
 var inferCachePrefixSettingMembers = []string{
-	"model", "tool_choice", "reasoning_effort", "reasoning", "thinking", "service_tier", "response_format", "text",
+	"model", "tool_choice", "reasoning_effort", "reasoning", "thinking", "service_tier", "response_format", "output_config", "text",
 	"verbosity", "parallel_tool_calls",
 }
 
@@ -256,6 +256,16 @@ func InferCachePrefixOfBody(body []byte) (*InferCachePrefix, error) {
 	settings := []byte{}
 	for _, name := range inferCachePrefixSettingMembers {
 		if raw, ok := members[name]; ok {
+			if name == "tool_choice" && inferCachePrefixPresent(parsed.Input) {
+				// Responses can narrow the callable set in-band while
+				// keeping the whole declared tools prefix (D-CACHE-27).
+				choice := struct {
+					Type string `json:"type"`
+				}{}
+				if json.Unmarshal(raw, &choice) == nil && choice.Type == "allowed_tools" {
+					continue
+				}
+			}
 			settings = append(settings, name...)
 			settings = append(settings, '=')
 			settings = append(settings, raw...)
@@ -274,7 +284,9 @@ func InferCachePrefixOfBody(body []byte) (*InferCachePrefix, error) {
 			// input as one string
 			items = []json.RawMessage{parsed.Input}
 		}
-		blocks = inferCacheAppendBlocks(blocks, items)
+		for _, item := range items {
+			blocks = append(blocks, inferCacheWithoutMember(item, inferCacheBreakpointMember))
+		}
 	case inferCachePrefixPresent(parsed.System):
 		for _, tool := range parsed.Tools {
 			blocks = append(blocks, inferCacheWithoutMember(tool, inferCacheMarkerMember))

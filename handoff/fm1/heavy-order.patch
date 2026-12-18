@@ -1,0 +1,43 @@
+--- heavy-slot
++++ heavy-slot
+@@ -22,18 +22,29 @@
+ trap 'release; exit 143' TERM
+ trap 'release; exit 130' INT
+ start=$(date +%s)
+-while [ -z "$held" ]; do
+-  n=$(slots)
+-  for i in $(seq 1 "$n"); do
+-    d=$LOCKS/slot$i
+-    if mkdir "$d" 2>/dev/null; then
+-      echo $$ > "$d/pid"; printf '%s\n%s\n' "$PWD" "$*" > "$d/cmd"; held=$d; break
+-    fi
+-    owner=$(cat "$d/pid" 2>/dev/null || true)
+-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$d"; fi
++# Queue the callers of the existing slot loop, one queue per pool. Drop
++# the admission descriptor before the pressure wait and the build.
++order=$ROOT/.stack/scratch/heavy-order$pool
++mkdir -p "$order/archive" || exit 1
++ticket=$(mktemp "$order/arrival.$$.XXXXXXXX") || exit 1
++reserve() {
++  python3 -I "$ROOT/.stack/tools/heavy-order.py" "$ticket" "$$" &
++  wait "$!" || return 1
++  while [ -z "$held" ]; do
++    n=$(slots)
++    for i in $(seq 1 "$n"); do
++      d=$LOCKS/slot$i
++      if mkdir "$d" 2>/dev/null; then
++        echo $$ > "$d/pid"; printf '%s\n%s\n' "$PWD" "$*" > "$d/cmd"; held=$d; break
++      fi
++      owner=$(cat "$d/pid" 2>/dev/null || true)
++      if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$d"; fi
++    done
++    [ -n "$held" ] || sleep 20
+   done
+-  [ -n "$held" ] || sleep 20
+-done
++}
++reserve "$@" 9<>"$ticket" || exit 1
++mv "$order/waiting.${ticket##*/}" "$order/archive/" || exit 1
+ got=$(date +%s)
+ while [ "$(pressure)" -gt 1 ] && [ $(( $(date +%s) - got )) -lt 2700 ]; do sleep 30; done
+ echo "heavy-slot: $(basename "$held") after $(( $(date +%s) - start ))s, memory pressure level $(pressure): $*" >&2

@@ -280,6 +280,8 @@ type ComputePolicyModel struct {
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -385,6 +387,8 @@ type ComputePolicyDirectModel struct {
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -667,6 +671,9 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	}
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
+	}
+	if target == reflect.TypeFor[HarnessTeacherPack]() {
+		target = reflect.TypeFor[HarnessTeacherContent]()
 	}
 	if target == reflect.TypeFor[HarnessSwitch]() {
 		target = reflect.TypeFor[bool]()

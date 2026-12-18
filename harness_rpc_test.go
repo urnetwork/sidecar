@@ -207,7 +207,8 @@ func TestHarnessManageCommandWithoutAgentRefused(t *testing.T) {
 }
 
 // A handshake whose version, Pi, mode or harness differs is refused and ends the session, as is a first line that is no
-// hello; the calling end refuses a receiver whose answer differs.
+// hello; the calling end refuses a receiver whose answer differs. The harness case names pig, which no receiver answers
+// (HIMP-12).
 func TestHarnessRpcHandshakeVersionMismatchRefused(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -216,7 +217,7 @@ func TestHarnessRpcHandshakeVersionMismatchRefused(t *testing.T) {
 		{name: "version", caller: &HarnessRpcHelloArgs{Version: HarnessRpcProtocolVersion + 1, Pi: HarnessRpcPiVersion, Mode: HarnessRpcModeSession, Harness: HarnessRpcHarnessUr}},
 		{name: "pi", caller: &HarnessRpcHelloArgs{Version: HarnessRpcProtocolVersion, Pi: "1.6.0", Mode: HarnessRpcModeSession, Harness: HarnessRpcHarnessUr}},
 		{name: "mode", caller: NewHarnessRpcHelloArgs(HarnessRpcModeManage, HarnessRpcHarnessUr)},
-		{name: "harness", caller: NewHarnessRpcHelloArgs(HarnessRpcModeSession, HarnessRpcHarnessPig)},
+		{name: "harness", caller: NewHarnessRpcHelloArgs(HarnessRpcModeSession, "pig")},
 	}
 	for _, c := range cases {
 		callerLink, receiverLink := NewHarnessAttachPipe(testHarnessPersonHeader(), nil)

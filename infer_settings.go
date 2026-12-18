@@ -18,6 +18,14 @@ import (
 
 // DESIGN-COMPUTE §6, inference: the catalog, the router, the local engine and the remote path.
 type InferSettings struct {
+	// Worked examples required in an admitted pack. Non-positive permits none.
+	TeacherMinimumExamples int
+	// Maximum worked examples. Non-positive admits none.
+	TeacherMaximumExamples int
+	// Curated skills per pack. Zero permits no skills.
+	TeacherMaximumSkills int
+	// Maximum signed teaching text, in bytes. Non-positive disables.
+	TeacherByteCount int
 	// §6.3's names. The longest canonical name, alias or search id a parse reads, in bytes: 96, the bound §7.5's
 	// models_list and §9.13's labels put on a name, and twice the longest any provider's catalog gave on 2026-11-23. A
 	// longer one is refused before any other work, so the parser is bounded, and a model part whose names would pass
@@ -326,6 +334,8 @@ type InferSettings struct {
 	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
 	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
 	CacheShare *InferCacheShareSettings
+	// The provider limits and Gemini write transition, nil for the provider defaults.
+	CacheForm *InferCacheFormSettings
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -343,6 +353,10 @@ type InferLocalDefault struct {
 // The component's defaults, the only place one is set.
 func DefaultInferSettings() *InferSettings {
 	return &InferSettings{
+		TeacherMinimumExamples:      2,
+		TeacherMaximumExamples:      3,
+		TeacherMaximumSkills:        3,
+		TeacherByteCount:            32 * 1024,
 		NameMaxByteCount:            96,
 		ProviderModelIdMaxByteCount: 256,
 		ProviderModelIdMaxCount:     4096,
@@ -435,6 +449,7 @@ func DefaultInferSettings() *InferSettings {
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
 		CacheShare:                     DefaultInferCacheShareSettings(),
+		CacheForm:                      DefaultInferCacheFormSettings(),
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

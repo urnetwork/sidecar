@@ -151,3 +151,55 @@ func TestHarnessUrJobsWaitArguments(t *testing.T) {
 		}
 	}
 }
+
+// A job read carries a one-based window. It never borrows a wait's array or timeout.
+func TestHarnessUrJobsReadWindow(t *testing.T) {
+	var read harnessUrCommand
+	for _, command := range harnessUrCommands() {
+		if command.name == "jobs read" {
+			read = command
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON([]byte(`{"type":"object","properties":{"id":{"type":"string"},"from":{"type":"integer","minimum":1},"lines":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}`))
+	if !ok {
+		t.Fatal("invalid job read fixture")
+	}
+	schema := compileHarnessToolSchema(shape)
+	args, err := read.arguments(t.Context(), nil, []string{"job-a", "--from", "19", "--lines=3"}, nil, schema, 256)
+	if err != nil || string(args) != `{"from":19,"id":"job-a","lines":3}` {
+		t.Fatalf("jobs read %s, %v", args, err)
+	}
+	for _, words := range [][]string{
+		{"job-a", "--from", "0"},
+		{"job-a", "--lines", "-1"},
+		{"job-a", "--lines", "1", "--lines", "2"},
+		{"job-a", "job-b"},
+		{"job-a", "--timeout-ms", "5"},
+	} {
+		if _, err := read.arguments(t.Context(), nil, words, nil, schema, 256); err == nil {
+			t.Errorf("accepted %q", words)
+		}
+	}
+}
+
+// The list handler, never the command string, decides when the untrusted view can be read.
+func TestHarnessUrHarnessListTrust(t *testing.T) {
+	var list harnessUrCommand
+	for _, command := range harnessUrCommands() {
+		if command.name == "harness ls" {
+			list = command
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON([]byte(`{"type":"object","properties":{"enclave":{"type":"string"},"live":{"type":"boolean"},"untrusted":{"type":"string","enum":["withhold","include"]}},"additionalProperties":false}`))
+	if !ok {
+		t.Fatal("invalid harness list fixture")
+	}
+	schema := compileHarnessToolSchema(shape)
+	args, err := list.arguments(t.Context(), nil, []string{"--enclave", "build1", "--live", "--untrusted=include"}, nil, schema, 256)
+	if err != nil || string(args) != `{"enclave":"build1","live":true,"untrusted":"include"}` {
+		t.Fatalf("harness list %s, %v", args, err)
+	}
+	if _, err := list.arguments(t.Context(), nil, []string{"--untrusted", "trusted"}, nil, schema, 256); err == nil {
+		t.Fatal("unknown trust option was accepted")
+	}
+}

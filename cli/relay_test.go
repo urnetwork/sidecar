@@ -336,6 +336,17 @@ func TestNoReplayFor20260728(t *testing.T) {
 // `ur mcp` end to end: the harness's lines reach the daemon's real MCP server through the relay and its hello, and
 // its answers come back on stdout, a call on a daemon with no network naming ur login.
 func TestUrMcpEndToEnd(t *testing.T) {
+	testUrMcpPipe(t, []string{"ur", "mcp", "--harness=claude", "--agent=builder"})
+}
+
+// A bare invocation on a pipe must complete the same MCP handshake without printing a screen.
+func TestBareUrInitializesMcp(t *testing.T) {
+	testUrMcpPipe(t, []string{"ur"})
+}
+
+// Exercise initialize and discovery over the real relay and the daemon's MCP mode.
+func testUrMcpPipe(t *testing.T, args []string) {
+	t.Helper()
 	directory := shortTestDirectory(t)
 	startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
 		settings := sidecar.DefaultSidecarSettings()
@@ -349,7 +360,7 @@ func TestUrMcpEndToEnd(t *testing.T) {
 	cli.stdin = stdinReader
 	finished := make(chan int, 1)
 	go func() {
-		finished <- cli.main(context.Background(), []string{"ur", "mcp", "--harness=claude", "--agent=builder"})
+		finished <- cli.main(context.Background(), args)
 	}()
 	send := func(line string) {
 		if _, err := io.WriteString(stdinWriter, line+"\n"); err != nil {

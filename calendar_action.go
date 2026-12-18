@@ -300,25 +300,7 @@ func CalendarWriteAction(args *CalendarWriteActionArgs) (*StoredCanonicalAction,
 		if event == nil || event.Event == nil {
 			return nil, fmt.Errorf("%w: a calendar write's event missing", ErrCanonicalActionInvalid)
 		}
-		written := event.Event
-		eventAction := &protocol.CalendarEventAction{
-			Operation:   event.Operation,
-			Uid:         written.Uid,
-			Occurrence:  calendarActionTime(event.Occurrence, event.SeriesAllDay),
-			Expected:    event.Expected,
-			Title:       written.Title,
-			Start:       calendarActionTime(written.Start, written.AllDay),
-			End:         calendarActionTime(written.End, written.AllDay),
-			Zone:        written.Zone,
-			AllDay:      written.AllDay,
-			Recurrence:  written.Recurrence,
-			Location:    written.Location,
-			Reminders:   calendarActionReminders(written.Reminders),
-			Attendees:   calendarActionAttendees(written),
-			Mails:       calendarActionMails(event),
-			Description: written.Description,
-			Source:      event.Source,
-		}
+		eventAction := calendarEventAction(event)
 		if event.Operation == approvalComputeEventOperationChange {
 			if event.Before == nil {
 				return nil, fmt.Errorf("%w: a change without its prior values", ErrCanonicalActionInvalid)
@@ -335,6 +317,29 @@ func CalendarWriteAction(args *CalendarWriteActionArgs) (*StoredCanonicalAction,
 		Secrets:         args.Secrets,
 	}, args.Safety)
 	return NewCanonicalAction(action)
+}
+
+// The same normalized event fields bind the approval and the readback.
+func calendarEventAction(event *CalendarActionEvent) *protocol.CalendarEventAction {
+	written := event.Event
+	return &protocol.CalendarEventAction{
+		Operation:   event.Operation,
+		Uid:         written.Uid,
+		Occurrence:  calendarActionTime(event.Occurrence, event.SeriesAllDay),
+		Expected:    event.Expected,
+		Title:       written.Title,
+		Start:       calendarActionTime(written.Start, written.AllDay),
+		End:         calendarActionTime(written.End, written.AllDay),
+		Zone:        written.Zone,
+		AllDay:      written.AllDay,
+		Recurrence:  written.Recurrence,
+		Location:    written.Location,
+		Reminders:   calendarActionReminders(written.Reminders),
+		Attendees:   calendarActionAttendees(written),
+		Mails:       calendarActionMails(event),
+		Description: written.Description,
+		Source:      event.Source,
+	}
 }
 
 // What decides whether a run may name a URL (§22.5's listed-URL rule): WebSearchRunUrls, or nil, under which every URL

@@ -47,7 +47,7 @@ import (
 )
 
 // ur harness's own forms.
-const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
+const urHarnessUsage = "  ur harness [--plan] [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
 	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
@@ -147,17 +147,18 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
 	runBudget, _ := options.String("--run-budget")
+	planFirst, _ := options.Bool("--plan")
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
-	if !plain && !jsonOut && runBudget == "" {
+	if !planFirst && !plain && !jsonOut && runBudget == "" {
 		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
 			return err
 		}
 	}
 
 	// the person's input comes from /dev/tty; with none, lines come from stdin, an unknown run's
-	view := &urHarnessView{cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}
+	view := &urHarnessView{planFirst: planFirst, cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}
 	tty, err := cli.openTty()
 	if err == nil {
 		defer tty.Close()
@@ -207,10 +208,11 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 
 // One view of an agent: its input, its renderer or raw output, and what it tracks of the run.
 type urHarnessView struct {
-	cli     *urCli
-	network string
-	agent   *sidecar.HarnessAgentReply
-	json    bool
+	planFirst bool
+	cli       *urCli
+	network   string
+	agent     *sidecar.HarnessAgentReply
+	json      bool
 	// input read from /dev/tty, so its calls carry the person's confirmation
 	person bool
 	input  func() (string, error)
@@ -392,36 +394,41 @@ func (self *urHarnessView) events(ctx context.Context, client *sidecar.DaemonCli
 			}
 			return err
 		}
-		if self.work != nil {
-			self.work.setActivity(reply.Activity, reply.Closed)
-		}
-		if reply.Gap {
-			self.notice("(some of the run's events are no longer kept, so they are not shown)")
-			self.questions.clear(sidecar.Id{})
-		}
-		for _, raw := range reply.Events {
-			self.show(ctx, raw)
-		}
-		for _, question := range reply.Questions {
-			self.showQuestion(ctx, sidecar.NewHarnessQuestionEvent(question))
-		}
-		if self.work != nil {
-			if after == 0 || reply.Gap {
-				self.work.accept(reply.Work, self.notice)
-			}
-			self.work.sampleEstimate(reply.WorkEstimate, self.notice)
-			self.work.showStatus(self.notice)
-		}
-		if self.renderer != nil && (after == 0 || reply.Gap) {
-			// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
-			// and one answered meanwhile is not raised again
-			for _, request := range reply.Pending {
-				self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
-			}
-		}
+		self.presentEvents(ctx, reply, after)
 		after = reply.Next
 		if reply.Closed {
 			return errUrHarnessRunClosed
+		}
+	}
+}
+
+// Applies one poll to the line or console renderer on its owning goroutine.
+func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.HarnessEventsReply, after uint64) {
+	if self.work != nil {
+		self.work.setActivity(reply.Activity, reply.Closed)
+	}
+	if reply.Gap {
+		self.notice("(some of the run's events are no longer kept, so they are not shown)")
+		self.questions.clear(sidecar.Id{})
+	}
+	for _, raw := range reply.Events {
+		self.show(ctx, raw)
+	}
+	for _, question := range reply.Questions {
+		self.showQuestion(ctx, sidecar.NewHarnessQuestionEvent(question))
+	}
+	if self.work != nil {
+		if after == 0 || reply.Gap {
+			self.work.accept(reply.Work, self.notice)
+		}
+		self.work.sampleEstimate(reply.WorkEstimate, self.notice)
+		self.work.showStatus(self.notice)
+	}
+	if self.renderer != nil && (after == 0 || reply.Gap) {
+		// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
+		// and one answered meanwhile is not raised again
+		for _, request := range reply.Pending {
+			self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
 		}
 	}
 }
@@ -535,6 +542,9 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	}
 	trimmed := strings.TrimSpace(line)
 	prompt := func(mode string, text string) error {
+		if self.planFirst && mode == sidecar.HarnessPromptModePrompt && !strings.HasPrefix(text, "/plan ") {
+			text = "/plan " + text
+		}
 		params := &sidecar.HarnessPromptParams{Network: self.network, Agent: agentId, Text: text, Mode: mode}
 		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &sidecar.HarnessPromptReply{})
 	}

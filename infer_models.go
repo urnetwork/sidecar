@@ -68,7 +68,9 @@ type InferModelsEntry struct {
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
-	Frontier         bool            `json:"frontier,omitempty"`
+	Frontier bool `json:"frontier,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers       InferAmplifiers `json:"amplifiers,omitzero"`
 	StructuredOutput bool            `json:"structured_output"`
 	Modalities       []InferModality `json:"modalities"`
 	License          string          `json:"license,omitempty"`
@@ -168,6 +170,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			MaxOutput:       entry.MaxOutput,
 			Tools:           entry.Tools,
 			HarnessSettings: entry.HarnessSettings.clone(), HarnessStrength: entry.HarnessStrength, Measured: entry.Measured, MeasuredOn: entry.MeasuredOn, Frontier: entry.Frontier,
+			Amplifiers:       entry.Amplifiers,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
@@ -181,6 +184,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			listed.HarnessSettings = nil
 			listed.HarnessStrength = HarnessStrengthStrong
 			listed.Measured, listed.MeasuredOn, listed.Frontier = false, "", false
+			listed.Amplifiers = InferAmplifiers{}
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}

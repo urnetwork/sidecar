@@ -539,8 +539,12 @@ func TestServiceCallRequestHeaders(t *testing.T) {
 	calls.must("{\"connection\":\"work\",\"method\":\"POST\",\"path\":\"/v1.0/me/notes\",\"body\":{\"z\":1e2,\"a\":\"\\u003cb\\u003e\\u202e\", \"n\":12345678901234567890}}")
 	calls.must(`{"connection":"work","method":"DELETE","path":"/v1.0/me/notes","body":null}`)
 	taken := calls.api.taken()
-	if len(taken) != 2 {
+	if len(taken) != 3 {
 		t.Fatalf("%d requests", len(taken))
+	}
+	if check := taken[2]; check.method != http.MethodGet || check.path != taken[1].path || check.host != taken[1].host || check.query != taken[1].query ||
+		check.body != "" || check.header.Get("Cookie") != "" || check.header.Get("Content-Type") != "" {
+		t.Fatal("the delete check must issue just one bodyless read on the same resource")
 	}
 	post := taken[0]
 	token, _ := strings.CutPrefix(post.header.Get("Authorization"), "Bearer ")

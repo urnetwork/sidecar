@@ -259,9 +259,17 @@ func TestRefreshFollowsSwitchInStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// the release's Installed names support already, behind its switch
 	supportOn := sidecar.DefaultSidecarSettings()
-	supportOn.Skill.Installed = append(supportOn.Skill.Installed, sidecar.SupportSkillName)
 	supportOn.Support.ServiceEnabled = true
+	switchedOff := testUrSkillNames(sidecar.SkillSet(sidecar.DefaultSidecarSettings()))
+	switchedOn := testUrSkillNames(sidecar.SkillSet(supportOn))
+	if slices.Contains(switchedOff, sidecar.SupportSkillName) || !slices.Contains(switchedOn, sidecar.SupportSkillName) {
+		t.Fatalf("the switch does not decide support: off %v, on %v", switchedOff, switchedOn)
+	}
+	installedLine := func(where string, names []string) string {
+		return fmt.Sprintf("skills:     codex in %s, %d installed (%s)", where, len(names), strings.Join(names, ", "))
+	}
 	settings := supportOn
 	urHarnessSkillSettings = func() *sidecar.SidecarSettings { return settings }
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
@@ -284,8 +292,8 @@ func TestRefreshFollowsSwitchInStatus(t *testing.T) {
 	}
 	out := status()
 	for _, line := range []string{
-		"skills:     codex in your own files, 3 installed (sidecar, sidecar-git, sidecar-support)\n",
-		"skills:     codex in project \"example\", 2 installed (sidecar, sidecar-git), lacks this release's (sidecar-support)\n",
+		installedLine("your own files", switchedOn) + "\n",
+		installedLine("project \"example\"", switchedOff) + ", lacks this release's (sidecar-support)\n",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("status with the switch on lacks %q: %s", line, out)
@@ -305,7 +313,7 @@ func TestRefreshFollowsSwitchInStatus(t *testing.T) {
 		t.Fatalf("Support's skill stayed once switched off: %v", err)
 	}
 	out = status()
-	if line := "skills:     codex in your own files, 2 installed (sidecar, sidecar-git)\n"; !strings.Contains(out, line) || strings.Contains(out, "lacks") {
+	if line := installedLine("your own files", switchedOff) + "\n"; !strings.Contains(out, line) || strings.Contains(out, "lacks") {
 		t.Errorf("status with the switch off lacks %q: %s", line, out)
 	}
 	if infos, warnings := log.counts(); infos != 2 || warnings != 0 {
