@@ -622,7 +622,10 @@ func urServiceUrlsFromHostTable(settings *sidecar.SidecarSettings) error {
 // Install both §16.5 registrations before enabling an optional agreement.
 // This completes before the first session can start.
 func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string) error {
-	mcp.NewDaemonMcpCatalog(server, sink).Install(server)
+	catalog := mcp.NewDaemonMcpCatalog(server, sink)
+	catalog.Install(server)
+	// every other row of the one catalog, listed and answering what it needs (DESIGN-MCP.md §51.4; D-AG-1)
+	mcp.InstallMcpCatalogPlaceholders(catalog, server)
 	mcp.NewDaemonMcpResources(ctx, server).Install()
 	if name != "" {
 		return server.EnableEvsReadExtension(name)
