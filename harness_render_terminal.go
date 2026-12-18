@@ -233,6 +233,19 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	switch event.Type {
 	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd:
 	case HarnessEventAgentEnd:
+		var views []*HarnessThreadView
+		if event.Decode(harnessThreadsLeftOpenMember, &views) {
+			for _, view := range views {
+				if view == nil || view.Kind != "problem" {
+					continue
+				}
+				mark := ""
+				if view.Untrusted {
+					mark = " (untrusted text)"
+				}
+				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
+			}
+		}
 		var waits []HarnessWaitRecord
 		if event.Decode("longWaits", &waits) {
 			for _, wait := range waits {

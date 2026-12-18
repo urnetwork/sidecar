@@ -260,6 +260,7 @@ type harnessAgentOut struct {
 	StopReason string               `json:"stop_reason,omitempty"`
 	Branches   []harnessChildReport `json:"branches,omitempty"`
 	Message    string               `json:"message,omitempty"`
+	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
 }
 
 // agent_launch: a child of the caller in this Harness.

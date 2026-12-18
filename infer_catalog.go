@@ -279,6 +279,7 @@ type inferCatalogPolicyModel struct {
 	measured        bool
 	measuredOn      string
 	frontier        bool
+	benchCache      []InferBenchCache
 }
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
@@ -313,6 +314,8 @@ type InferCatalogEntry struct {
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
 	Frontier bool `json:"frontier,omitempty"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -334,6 +337,7 @@ type InferCatalogEntry struct {
 // A copy with its own model fields. The signed selection, when present, is immutable and shared.
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
+	clone.BenchCache = slices.Clone(self.BenchCache)
 	clone.Efforts = slices.Clone(self.Efforts)
 	clone.HarnessSettings = self.HarnessSettings.clone()
 	clone.Modalities = slices.Clone(self.Modalities)
@@ -356,7 +360,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
 		self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
-		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort
+		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && slices.Equal(self.BenchCache, signed.benchCache)
 }
 
 // Discard every unverified claim, including the source of the strength.
@@ -369,6 +373,7 @@ func (self *InferCatalogEntry) clearHarnessStrength() {
 		self.DefaultEffort = self.policyModel.providerEffort
 	}
 	self.HarnessSettings = nil
+	self.BenchCache = nil
 	self.policyModel = nil
 }
 

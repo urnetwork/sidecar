@@ -205,6 +205,8 @@ type ProgramListShare struct {
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
 type ProgramListSources struct {
+	// The member's verified threads. Only the owner sees the issue count or its text.
+	Threads func(ctx context.Context) ([]*ThreadVersion, error)
 	// The member's newest verified definitions, from their own vault alone (ProgramStore.List).
 	Definitions func(ctx context.Context) ([]*ProgramVersion, error)
 	// Every card of the member's agents repo with its status, retired ones too.
@@ -240,9 +242,11 @@ type ProgramListPlace struct {
 
 // One program as T13's row shows it.
 type ProgramListRow struct {
-	Id   Id          `json:"id"`
-	Name string      `json:"name"`
-	Kind ProgramKind `json:"kind"`
+	// Open reports grouped by this program and the normalized description.
+	ProblemCount int         `json:"problem_count,omitempty"`
+	Id           Id          `json:"id"`
+	Name         string      `json:"name"`
+	Kind         ProgramKind `json:"kind"`
 	// An import's source; a derived program's parent.
 	Source   string `json:"source,omitempty"`
 	Parent   *Id    `json:"parent,omitempty"`
@@ -323,10 +327,12 @@ type ProgramPageRun struct {
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
-	Program     *ProgramListRow    `json:"program"`
-	Description string             `json:"description"`
-	Entry       string             `json:"entry"`
-	Nodes       []*ProgramPageNode `json:"nodes"`
+	// One row per open problem of this program, including unattended runs.
+	Problems    []*HarnessThreadView `json:"problems,omitempty"`
+	Program     *ProgramListRow      `json:"program"`
+	Description string               `json:"description"`
+	Entry       string               `json:"entry"`
+	Nodes       []*ProgramPageNode   `json:"nodes"`
 	// The manifest's edges, then the launches its runs' cards show.
 	Edges  []ProgramEdge  `json:"edges"`
 	Inputs []ProgramInput `json:"inputs"`
@@ -378,15 +384,17 @@ func NewProgramList(sources *ProgramListSources, settings *ProgramSettings) (*Pr
 
 // What one call read from the sources.
 type programListRead struct {
-	now         time.Time
-	versions    []*ProgramVersion
-	agents      []*ProgramListAgent
-	local       []*ProgramLocalAgent
-	localFailed bool
-	spend       map[Id]ProgramAgentSpend
-	schedules   map[Id]*ProgramListSchedule
-	shares      []*ProgramListShare
-	unavailable []ProgramListUnavailable
+	problems      []*ThreadVersion
+	problemCounts map[string]int
+	now           time.Time
+	versions      []*ProgramVersion
+	agents        []*ProgramListAgent
+	local         []*ProgramLocalAgent
+	localFailed   bool
+	spend         map[Id]ProgramAgentSpend
+	schedules     map[Id]*ProgramListSchedule
+	shares        []*ProgramListShare
+	unavailable   []ProgramListUnavailable
 }
 
 // Notes a source that is unbuilt, with no error, or that failed.
@@ -418,6 +426,20 @@ func (self *ProgramList) read(ctx context.Context, withShares bool) (*programLis
 		return nil, err
 	}
 	read := &programListRead{now: self.now(), versions: versions, unavailable: []ProgramListUnavailable{}}
+	if self.sources.Threads != nil && !self.tagged() {
+		versions, err := self.sources.Threads(ctx)
+		if err != nil {
+			read.missing("threads", err)
+		} else {
+			read.problemCounts = map[string]int{}
+			for _, version := range versions {
+				if version != nil && version.Thread != nil && version.Thread.Kind == ThreadKindProblem && version.Thread.State.Counted() {
+					read.problems = append(read.problems, version)
+					read.problemCounts[version.Thread.Where.Message]++
+				}
+			}
+		}
+	}
 	if self.sources.Agents == nil {
 		read.missing(programListSourceAgents, nil)
 	} else if read.agents, err = self.sources.Agents(ctx); err != nil {
@@ -563,7 +585,7 @@ func (self *ProgramList) row(read *programListRead, version *ProgramVersion, age
 	row := &ProgramListRow{
 		Id: program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
-		Schedule: read.schedules[program.Id],
+		Schedule: read.schedules[program.Id], ProblemCount: read.problemCounts[program.Id.String()],
 	}
 	standing := 0
 	var spend *int64
@@ -790,6 +812,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
 	}
+	page.Problems = harnessProgramProblems(read.problems, id)
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)
 	for _, share := range read.shares {
@@ -1020,6 +1043,16 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		return nil, ErrProgramVaultUnavailable
 	}
 	sources := &ProgramListSources{
+		Threads: func(ctx context.Context) ([]*ThreadVersion, error) {
+			harness, err := self.Harness()
+			if err != nil {
+				return nil, err
+			}
+			if harness.threads == nil {
+				return nil, ErrHarnessThreadsUnavailable
+			}
+			return harness.threads.store.List(ctx)
+		},
 		Definitions: store.List,
 		Agents:      self.programListAgents,
 		LocalAgents: self.programLocalAgents,

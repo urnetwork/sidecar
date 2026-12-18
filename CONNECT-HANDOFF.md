@@ -4,6 +4,8 @@
 
 ## The short version
 
+**2026-12-17 update (QD-1928).** Connect now uses field 19 for `Ack.nothing_delivered`. Field 17 is `connected_race_reset_predecessors`, and field 18 is `queued_opening_cancellation`. `CreateContract.window_delegation` is field 11. The contract copies those bytes unchanged into `StoredContract.window_delegation` at 16. Connect’s `TunnelLocalIpv4` chooses host 150 of the first free 10.a.b.0/24 in numerical order, avoiding the device’s real local subnets. If all /24s overlap, it falls back to 10.0.0.150. The field 18 assignment below describes the earlier merge.
+
 - connect's `sidecar` branch moved to `df4de243` on 2026-12-02: connect's `main` merged in, `Ack.nothing_delivered` at field 18, and golang-jwt v5.4.0.
 - sidecar's `main` now builds beside it. It didn't before, because connect requires URnetwork's quic-go since `73e1b2d6` and sidecar had no replace for it.
 - 12 sidecar tests fail beside it. They need sidecar's half of QD-1462 and QD-1523, which the owner asked the build to write (2026-12-02: "Land now, build fits").
@@ -59,7 +61,7 @@ All 12 pass on sidecar's `main` before this (`0cb7a398`) beside connect `50fe68f
 
 ## Design text to fold
 
-connect's commits change what DESIGN.md says of C3, C5, C6a, C8, C15, C18, C20 and C21 (their messages list each: `73e1b2d6`, `2befc056`, `db1282f0`, `3b15a8c9`). DESIGN.md still has C6a's shadow release carry overlay flows (§4.6, §17.6, and §22.7's public-exits row). Put the QD records in DESIGN-AMENDMENTS.md with your change, or send them, and the design side folds them.
+connect's commits change what DESIGN.md says of C3, C5, C6a, C8, C15, C18, C20 and C21 (their messages list each: `73e1b2d6`, `2befc056`, `db1282f0`, `3b15a8c9`). Before entry 27, DESIGN.md still had C6a's shadow release carry overlay flows (§4.6, §17.6, and §22.7's public-exits row). Put the QD records in DESIGN-AMENDMENTS.md with your change, or send them, and the design side folds them.
 
 ## Outside this repo
 
