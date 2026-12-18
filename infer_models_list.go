@@ -61,7 +61,7 @@ func newInferModelsListTool(harness *Harness) (HarnessTool, error) {
 		return nil, errors.New("models_list needs the Harness's router")
 	}
 	tool := &inferModelsListTool{router: harness.router, settings: DefaultInferSettings()}
-	if skill, ok := harness.skill.(*AgentsHarnessSkill); ok && skill != nil && skill.tools != nil {
+	if skill, ok := harness.skill.(*AgentsHarnessSkill); ok && skill != nil && skill.tools != nil && skill.tools.args != nil {
 		tool.source = skill.tools.args.attached
 	}
 	return tool, nil
