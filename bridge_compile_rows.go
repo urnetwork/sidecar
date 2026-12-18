@@ -266,6 +266,9 @@ func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 
 // Step 7: the rules.
 func (self *bridgeCompiler) build() *bridge.BridgeRules {
+	if self.local.modelExitOnly {
+		return &bridge.BridgeRules{ComputeExits: self.computeExits()}
+	}
 	rules := &bridge.BridgeRules{}
 	if 0 < len(self.blocks) {
 		rules.Block = bridgeCompileWire(self.blocks[0])
@@ -993,13 +996,19 @@ func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 // a denied S.
 func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 	computeExits := []*bridge.BridgeRuleComputeExit{}
-	if !self.local.LinkComputeExits || self.selfDenied || self.aclLocal == nil || self.aclLocal.Compute == nil {
+	if !self.local.LinkComputeExits || self.selfDenied || self.aclLocal == nil {
 		return computeExits
 	}
 	block := self.aclLocal.Compute
+	if block == nil {
+		block = &AclComputeBlock{}
+	}
 	routes := []*AclComputeRoute{block.Fetch, block.Calendar}
 	if block.Connect != nil {
 		routes = append(routes, &block.Connect.AclComputeRoute)
+	}
+	if self.local.modelExitOnly {
+		routes = nil
 	}
 	selectors := []AclSelector{}
 	for _, route := range routes {
@@ -1008,6 +1017,18 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 		}
 		if !slices.Contains(selectors, *route.Exit) {
 			selectors = append(selectors, *route.Exit)
+		}
+	}
+	if block.ModelEgress == "" || block.ModelEgress == AclComputeModelEgressAny || block.ModelEgress == AclComputeModelEgressExits {
+		for _, id := range self.local.ModelExitIds {
+			reach := self.reachOf(id)
+			if reach == nil || !slices.ContainsFunc(reach.viaExit, func(rule AclReachRule) bool { return rule.Internet }) {
+				continue
+			}
+			selector := AclSelector{Kind: AclSelectorSidecar, Id: id}
+			if !slices.Contains(selectors, selector) {
+				selectors = append(selectors, selector)
+			}
 		}
 	}
 	slices.SortFunc(selectors, func(a AclSelector, b AclSelector) int { return cmp.Compare(a.String(), b.String()) })

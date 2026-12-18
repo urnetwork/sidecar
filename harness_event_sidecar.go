@@ -26,6 +26,7 @@ const (
 	HarnessEventApprovalResolved HarnessEventType = "approval_resolved"
 	HarnessEventAttestation      HarnessEventType = "attestation"
 	HarnessEventUsage            HarnessEventType = "usage"
+	HarnessEventPlanLimit        HarnessEventType = "plan_limit"
 	HarnessEventAgentSpawned     HarnessEventType = "agent_spawned"
 	HarnessEventAgentExited      HarnessEventType = "agent_exited"
 	HarnessEventAttachStatus     HarnessEventType = "attach_status"
@@ -368,4 +369,9 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 		return nil
 	}
 	return request
+}
+
+// A plan's reset time and the available choices, delivered to every view.
+func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
 }

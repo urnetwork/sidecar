@@ -25,6 +25,12 @@ const (
 	InferErrorTeeUnverified InferErrorCode = "tee_unverified"
 	// The provider is at capacity, or its account cannot cover the hold, with a retry time where one is known.
 	InferErrorCapacity InferErrorCode = "capacity"
+	// An explicitly selected model exit could not open before its wait expired.
+	InferErrorEgressUnavailable InferErrorCode = "egress_unavailable"
+	// A login or the person's tier cannot serve this model.
+	InferErrorPlanNotAllowed InferErrorCode = "plan_not_allowed"
+	// The company gave the time at which the subscription's limit resets.
+	InferErrorPlanLimit InferErrorCode = "plan_limit"
 	// The balance, a budget or open holds stand in the way: Reason says which (§6.6).
 	InferErrorInsufficientQuota InferErrorCode = "insufficient_quota"
 	// The request is too large for the model, or for the direct path's window.
@@ -63,7 +69,9 @@ const (
 
 // One error of the router or of a call (§6.4).
 type InferError struct {
-	Code InferErrorCode `json:"code"`
+	// Only the checked device's plan path can supply a standing wait.
+	planWait bool
+	Code     InferErrorCode `json:"code"`
 	// Why, in the router's or the path's own words.
 	Message string `json:"message"`
 	// The canonical name the call ran under, or the name asked where none resolved.

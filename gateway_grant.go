@@ -81,10 +81,12 @@ var (
 
 // A grant: see the file header. Nothing in it is secret.
 type GatewayGrant struct {
-	GrantId    Id     `json:"grant_id"`
-	Harness    string `json:"harness"`
-	AgentLabel string `json:"agent_label"`
-	AgentId    Id     `json:"agent_id"`
+	// Device-only switches. Grant creation cannot supply these.
+	Plans      []string `json:"plans,omitempty"`
+	GrantId    Id       `json:"grant_id"`
+	Harness    string   `json:"harness"`
+	AgentLabel string   `json:"agent_label"`
+	AgentId    Id       `json:"agent_id"`
 	// §16.4's globs; empty for every model the person's models key allows.
 	Models []string `json:"models,omitempty"`
 	// Nil for the agent's default (§16.4).
@@ -110,6 +112,7 @@ type GatewayGrantRaise struct {
 // A deep copy.
 func (self *GatewayGrant) clone() *GatewayGrant {
 	cloned := *self
+	cloned.Plans = slices.Clone(self.Plans)
 	cloned.Models = slices.Clone(self.Models)
 	if self.DayNanoUsd != nil {
 		day := *self.DayNanoUsd
@@ -192,10 +195,13 @@ type GatewayGrantStoreArgs struct {
 
 // One network's grants and live token hashes: see the file header.
 type GatewayGrantStore struct {
-	store    func() (SidecarStore, error)
-	settings *GatewaySettings
-	clock    Clock
-	random   io.Reader
+	planDevice  func() bool
+	planCallMax int
+	planCounts  map[gatewayPlanKey]int
+	store       func() (SidecarStore, error)
+	settings    *GatewaySettings
+	clock       Clock
+	random      io.Reader
 
 	writeLock sync.Mutex
 
@@ -211,7 +217,7 @@ func NewGatewayGrantStore(args *GatewayGrantStoreArgs) *GatewayGrantStore {
 	if settings == nil {
 		settings = DefaultGatewaySettings()
 	}
-	return &GatewayGrantStore{
+	return &GatewayGrantStore{planCallMax: DefaultPlanSettings().GatewayCallMaxCount,
 		store:      args.Store,
 		settings:   settings,
 		clock:      clockOrReal(args.Clock),
@@ -228,13 +234,15 @@ func init() {
 		if settings == nil {
 			settings = DefaultGatewaySettings()
 		}
-		return NewGatewayGrantStore(&GatewayGrantStoreArgs{
+		grants := NewGatewayGrantStore(&GatewayGrantStoreArgs{
 			Store: func() (SidecarStore, error) {
 				return sidecar.LocalStore().Directory(gatewayGrantDirectoryName, gatewayGrantClass)
 			},
 			Settings: settings,
 			Clock:    sidecar.settings.Clock,
-		}), nil
+		})
+		grants.planDevice = sidecar.gatewayPlanDevice
+		return grants, nil
 	}, nil)
 }
 
@@ -434,6 +442,9 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 			isNew = true
 		} else {
 			grant = grants[index]
+			if !grant.standsAt(now) || grant.AgentId != args.AgentId {
+				grant.Plans = nil
+			}
 		}
 		grant.Harness, grant.AgentLabel, grant.AgentId = args.Harness, args.AgentLabel, args.AgentId
 		grant.Models = slices.Clone(args.Models)
