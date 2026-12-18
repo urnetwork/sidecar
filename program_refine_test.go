@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A review applies only to the pinned choice and the same version in the same owner's vault.
@@ -226,5 +227,29 @@ func TestProgramRefineOwnerPage(t *testing.T) {
 	page, err = list.Show(t.Context(), program.Id)
 	if err != nil || page.Refinement != nil {
 		t.Fatalf("tagged view: %+v %v", page, err)
+	}
+}
+
+// A late prompt must deliver with the current worker, without opening detached
+// trials, asking to raise a budget or extending the deadline.
+func TestProgramRefineLeavesTimeForDelivery(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	worker, err := world.harness.modelEntry(t.Context(), harnessTestModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.refinement = worker
+	start := world.clock.Now()
+	agent.startDeadline(&harnessInput{requested: start, text: "Finish in 20 minutes", origin: HarnessPersonOrigin()})
+	if !agent.refinementTimeAvailable() {
+		t.Fatal("no time at the beginning")
+	}
+	world.clock.Advance(15 * time.Minute)
+	if agent.refinementTimeAvailable() {
+		t.Fatal("a new probe can start during finalize")
+	}
+	if err := agent.programAttempts(t.Context(), "Finish", nil); err != nil || len(world.router.made()) != 0 || agent.Run().Tainted() {
+		t.Fatalf("opened a refinement while finalizing: %v", err)
 	}
 }

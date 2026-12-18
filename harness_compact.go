@@ -394,6 +394,9 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			}
 		}
 	}
+	if trial != nil && !self.refinementTimeAvailable() {
+		return "", errHarnessRefineDelivery
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)

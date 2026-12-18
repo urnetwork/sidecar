@@ -263,6 +263,23 @@ func (self *harnessAgent) refinementFits(worker *InferCatalogResolution) bool {
 	return known && min(room, cap-min(cap, self.runCharge())) >= required
 }
 
+var errHarnessRefineDelivery = errors.New("the run has reached its delivery phase")
+
+// Optional copies may not consume the time reserved for delivery. The main loop
+// remains responsible for the ordinary stop, wrap-up and grace decisions.
+func (self *harnessAgent) refinementTimeAvailable() bool {
+	reading := self.deadlineSnapshot(self.harness.clock.Now())
+	if reading.Revision == 0 {
+		return true
+	}
+	switch reading.Phase {
+	case "first pass", "later":
+		return true
+	default:
+		return false
+	}
+}
+
 // A refined run replaces parallel attempts. A refusal to fund it or the absence of a valid
 // draft leaves the original worker's instructions alone.
 func (self *harnessAgent) programAttempts(ctx context.Context, task string, messages *[]*HarnessPiMessage) error {
@@ -273,6 +290,18 @@ func (self *harnessAgent) programAttempts(ctx context.Context, task string, mess
 		return nil
 	}
 	self.refinementStarted = true
+	if !self.refinementTimeAvailable() {
+		return nil
+	}
+	err := self.refineProgramRun(ctx, task)
+	if errors.Is(err, errHarnessRefineDelivery) {
+		return nil
+	}
+	return err
+}
+
+// Start on the approved model only while both time and funding permit a refinement.
+func (self *harnessAgent) refineProgramRun(ctx context.Context, task string) error {
 	worker, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {
 		return err
