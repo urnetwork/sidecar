@@ -118,8 +118,15 @@ func TestPlanGatewayOffEndsNextCall(t *testing.T) {
 	testPlanSwitch(t, world.caller, false)
 	body := strings.ReplaceAll(testGatewayCodexBody(true), "chutes-kimi-k3-tee-high", "grok-plain-high")
 	result := world.serve(gatewayResponsesFront{}, body, nil)
-	if result.Code != http.StatusForbidden || len(world.router.inferred()) != 0 {
-		t.Fatalf("disabled switch: %d", result.Code)
+	var refusal struct {
+		Error struct {
+			Code  string `json:"code"`
+			Param string `json:"param"`
+		} `json:"error"`
+	}
+	if result.Code != http.StatusForbidden || len(world.router.inferred()) != 0 || json.Unmarshal(result.Body.Bytes(), &refusal) != nil ||
+		refusal.Error.Code != string(InferErrorModelRefused) || refusal.Error.Param != "model" {
+		t.Fatalf("disabled switch exposed an account or admitted a call: %d", result.Code)
 	}
 }
 
