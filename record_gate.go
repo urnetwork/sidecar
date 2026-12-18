@@ -224,6 +224,9 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		if err != nil {
 			return err
 		}
+		if self.inbox.completionOnly(approvalId) {
+			return ErrApprovalRefused
+		}
 		found = true
 	} else {
 		approvalId, found, err = self.candidate(stored, action, tainted, now)

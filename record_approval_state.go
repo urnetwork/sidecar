@@ -533,6 +533,14 @@ func (self *ApprovalInbox) markDecided(approvalId Id) bool {
 	return true
 }
 
+// A private decision cannot join the active spend through a second caller's explicit presentation.
+func (self *ApprovalInbox) completionOnly(approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	indexed := self.approvalIdRequests[approvalId]
+	return indexed != nil && indexed.request.Request.GetVersion() == approvalRequestVersion3
+}
+
 // Notes that a Cancel row is kept for the request.
 func (self *ApprovalInbox) markCancelled(approvalId Id) {
 	self.stateLock.Lock()

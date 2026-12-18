@@ -551,3 +551,36 @@ func TestMailCompletionNativeAddress(t *testing.T) {
 		})
 	}
 }
+
+// Once the use is claimed, withdrawal cannot undo it. A copied action presented with the same signed decision
+// must not join the active spend or learn the first caller's result.
+func TestMailCompletionClaim(t *testing.T) {
+	host := newTestMailCompletionHost(t)
+	client, world := host.mail.client, host.world
+	probed := false
+	address, err := client.CreateAddressOnApproval(t.Context(), "letters", func(id Id) {
+		request := host.request(id, "Approving creates this address.")
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(host.approve(request), signed); err != nil {
+			t.Fatal(err)
+		}
+		var copied SidecarAction
+		for completion := range client.completions {
+			copied = *completion.action
+		}
+		host.mail.configRepo.beforeWrite = func() {
+			probed = true
+			if client.WithdrawApproval(id) {
+				t.Fatal("claimed use withdrawn")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := world.gate.Authorize(ctx, &copied, signed); !errors.Is(err, ErrApprovalRefused) || copied.Outcome != nil {
+				t.Error("copied presentation joined the live spend", err)
+			}
+		}
+	})
+	if !probed || err != nil || address == nil || !address.Known {
+		t.Fatal("missing claimed address or probe", err)
+	}
+}
