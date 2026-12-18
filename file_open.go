@@ -223,9 +223,11 @@ type fileOpenSession struct {
 	// Held only during an in-place editor. Guarded by session.begin.
 	external bool
 	// Immutable key and one changed channel protected by fileEditors.stateLock.
-	holdKey  fileHoldKey
-	released chan struct{}
-	store    *fileOpenStore
+	holdKey   fileHoldKey
+	released  chan struct{}
+	watchPath string
+	observed  *fileObservedWrite
+	store     *fileOpenStore
 }
 
 // Lazily install the registry for this device generation.

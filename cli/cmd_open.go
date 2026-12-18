@@ -251,16 +251,60 @@ func urReadEditorCopy(dir, name string, limit int) (string, error) {
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), nil
 }
 
+// A workspace is opened under an agent id with a relative file name.
+// The daemon must supply a canonical absolute path for that exact name.
+func (self *urFileEditor) inPlace(name string) bool {
+	if self.host != "" || self.selection.Host != "" || self.opened.State != "opened" {
+		return false
+	}
+	local := filepath.FromSlash(self.opened.Path)
+	if self.selection.AgentId == "" {
+		return filepath.IsAbs(local) && (name == "" || name == self.opened.Path)
+	}
+	if !filepath.IsLocal(local) || filepath.Clean(local) != local || local == "." || strings.ContainsAny(local, ":") {
+		return false
+	}
+	if name == "" {
+		return true
+	}
+	absolute := filepath.FromSlash(name)
+	return filepath.IsAbs(absolute) && filepath.Clean(absolute) == absolute && strings.HasSuffix(filepath.ToSlash(absolute), "/"+filepath.ToSlash(local))
+}
+
+// The saved file stays on disk. Review starts a normal edit against that
+// version. A draft, if requested, goes to the person's own sealed store.
+func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEditorResult) error {
+	fmt.Fprintln(self.tty, "Changed while you edited. Your save replaced a write from an attached session.")
+	if result.ReadOnly != "" {
+		fmt.Fprintln(self.tty, "Check file history. This version cannot be recovered here.")
+		return nil
+	}
+	fmt.Fprint(self.tty, "Review their version (r), keep it as a draft (d), or keep the current file (Enter) ")
+	line, err := self.tty.readLine()
+	if err != nil {
+		return err
+	}
+	switch line {
+	case "r":
+		self.opened.State, self.opened.Version = result.State, result.Version
+		return self.builtin(ctx, result.Text, "")
+	case "d":
+		_, err := self.call(ctx, "files.draft", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: result.Text})
+		return err
+	}
+	return nil
+}
+
 // Give the terminal to a waiting editor, using a copy for EVS, an
 // attached host or a draft that must never overwrite the base on open.
 func (self *urFileEditor) external(ctx context.Context, command string) error {
 	id := self.opened.SessionId
-	if self.host == "" && self.opened.State == "opened" && filepath.IsAbs(filepath.FromSlash(self.opened.Path)) {
+	if self.inPlace("") {
 		answer, err := self.call(ctx, "files.external", &sidecar.FileEditorCall{SessionId: id})
 		if err != nil {
 			return err
 		}
-		if answer.Editor == nil || answer.Editor.Path != self.opened.Path {
+		if answer.Editor == nil || answer.Editor.State != "external" || answer.Editor.SessionId != id || answer.Editor.Version != self.opened.Version || answer.Editor.Path == "" || !self.inPlace(answer.Editor.Path) {
 			return sidecar.ErrFileVersionChanged
 		}
 		started := time.Now()
@@ -269,8 +313,11 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		if err != nil {
 			return err
 		}
-		if finished.Editor == nil {
+		if finished.Editor == nil || finished.Editor.SessionId != id || finished.Editor.Path != answer.Editor.Path {
 			return sidecar.ErrFileVersionChanged
+		}
+		if finished.Editor.State == "external_conflict" {
+			return errors.Join(editErr, self.displaced(ctx, finished.Editor))
 		}
 		self.report(finished.Editor.State, time.Since(started))
 		return editErr
