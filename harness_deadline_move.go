@@ -225,11 +225,11 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 		state.scope = scope
 		if move.MoveBack {
 			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool { return cut.Step == move.Step })
-			reading := state.current
-			reading.FirstCount = len(scope.FirstPass)
-			reading.LaterCount = len(scope.Later)
-			self.setDeadlineWithLock(reading, at)
 		}
+		reading := state.current
+		reading.FirstCount = len(scope.FirstPass)
+		reading.LaterCount = len(scope.Later)
+		self.setDeadlineWithLock(reading, at)
 		state.reviewNeeded = true
 	}
 	state.lock.Unlock()

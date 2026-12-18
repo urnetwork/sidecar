@@ -116,6 +116,16 @@ type HarnessDeadlineChange struct {
 	Stop     bool          `json:"stop,omitempty"`
 }
 
+// The private journal preserves the admitted plan alongside its clock.
+// Only the clock is sent in the event, including on replays. The plan
+// can restrict later work but it can never confer a new permission.
+type harnessRecordedDeadline struct {
+	HarnessDeadline
+	Scope    *agentWorkIntent `json:"admitted_scope,omitempty"`
+	Limit    time.Time        `json:"parent_limit,omitzero"`
+	Skeleton bool             `json:"skeleton_working,omitempty"`
+}
+
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
@@ -139,7 +149,7 @@ type harnessDeadlineState struct {
 	events       []HarnessDeadline
 	lock         sync.Mutex
 	current      HarnessDeadline
-	pending      []HarnessDeadline
+	pending      []harnessRecordedDeadline
 	lastPhase    string
 	reminded     bool
 	drift        int
@@ -281,7 +291,11 @@ func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.T
 	for action := range state.actions {
 		action.armWithLock(reading)
 	}
-	state.pending = append(state.pending, reading)
+	record := harnessRecordedDeadline{HarnessDeadline: reading, Limit: state.limit, Skeleton: state.skeleton}
+	if scope := state.scope; scope != nil {
+		record.Scope = (&agentWorkIntent{Done: scope.Done, FirstPass: scope.FirstPass, Later: scope.Later}).clone()
+	}
+	state.pending = append(state.pending, record)
 }
 
 // Recompute phase from absolute times, including the interval spent asleep.
@@ -441,7 +455,7 @@ func (self *harnessAgent) journalDeadline(ctx context.Context) (bool, error) {
 	}
 	state.lock.Lock()
 	state.pending = state.pending[1:]
-	state.events = append(state.events, reading)
+	state.events = append(state.events, reading.HarnessDeadline)
 	state.lock.Unlock()
 	return true, nil
 }
@@ -508,18 +522,26 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			}
 			continue
 		}
+		if kind == harnessReviewEntry {
+			if err := self.restoreFirstReview(node); err != nil {
+				return err
+			}
+			continue
+		}
 		if kind != harnessDeadlineEntry {
 			continue
 		}
-		var reading HarnessDeadline
+		var reading harnessRecordedDeadline
 		if node.Untrusted || node.untrustedAccounting || json.Unmarshal(entry.Field("data"), &reading) != nil || reading.Revision <= self.deadline.current.Revision ||
-			reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
+			reading.Run != self.run.Id() || reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}
 		if !self.deadline.current.Requested.Equal(reading.Requested) {
 			self.delivery.results = nil
+			self.deadline.reviewed = false
 		}
-		self.deadline.current = reading
+		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
+		self.deadline.current = reading.HarnessDeadline
 		if !reading.FirstReady.IsZero() {
 			self.delivery.notified = true
 		}

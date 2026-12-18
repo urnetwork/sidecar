@@ -51,12 +51,51 @@ func TestHarnessDeadlineCardReviewOnce(t *testing.T) {
 	ready.Results[0].Checks = "changed by viewer"
 	review.ReviewRevision = ready.Clock.Revision
 	world.clock.Advance(3 * time.Minute)
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(*HarnessJournalNode) error { return errors.New("unavailable") }
+	world.journal.stateLock.Unlock()
+	if _, err := h.RunCardAction(ctx, value, review); err == nil {
+		t.Fatal("review ignored journal refusal")
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
 	reviewed, err := h.RunCardAction(ctx, value, review)
 	if err != nil || !reviewed.Reviewed || reviewed.Results[0] != result {
 		t.Fatalf("review %+v, %v", reviewed, err)
 	}
 	if _, err := h.RunCardAction(ctx, value, review); err == nil {
 		t.Fatal("duplicate review")
+	}
+	reader := &harnessTestRunReader{journal: world.journal}
+	nodes, err := reader.Nodes(ctx, agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := &harnessAgent{id: agent.id, harness: h, run: &HarnessRun{runId: agent.run.Id(), agentId: agent.id}}
+	if err := reopened.restoreDeadline(nodes); err != nil || !reopened.deadline.reviewed || len(reopened.delivery.results) != 1 {
+		t.Fatalf("review lost on replay: %v", err)
+	}
+	found := false
+	for i, node := range nodes {
+		var kind string
+		if node.Entry.object.decode("customType", &kind) && kind == harnessReviewEntry {
+			found = true
+			if err := reopened.restoreFirstReview(node); !errors.Is(err, ErrHarnessReopenUnread) {
+				t.Fatalf("duplicate journal entry accepted: %v", err)
+			}
+			altered := *node
+			altered.Untrusted = true
+			deniedNodes := append([]*HarnessJournalNode(nil), nodes...)
+			deniedNodes[i] = &altered
+			denied := &harnessAgent{id: agent.id, harness: h, run: &HarnessRun{runId: agent.run.Id(), agentId: agent.id}}
+			if err := denied.restoreDeadline(deniedNodes); !errors.Is(err, ErrHarnessReopenUnread) || denied.deadline.reviewed {
+				t.Fatalf("accepted an untrusted review: %v", err)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no review in journal")
 	}
 	review.Change = &HarnessDeadlineChange{Stop: true, Revision: review.ReviewRevision}
 	if _, err := h.RunCardAction(ctx, value, review); err == nil {

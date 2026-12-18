@@ -7,7 +7,6 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -135,24 +134,26 @@ func (self *harnessDurationHistory) allowances(settings HarnessDeadlineSettings,
 
 // A person's review is tied to a real, delivered run and accepted once.
 func (self *Harness) ReviewedFirstPass(agentId, runId Id) error {
-	return self.reviewedFirstPass(agentId, runId, 0)
-}
-
-// A display acquired before a new prompt cannot confirm the next delivery.
-func (self *Harness) reviewedFirstPass(agentId, runId Id, revision uint64) error {
 	agent, err := self.workAgent(agentId, runId)
 	if err != nil {
 		return err
 	}
-	state := &agent.deadline
-	state.lock.Lock()
-	reading := state.current
-	if reading.FirstReady.IsZero() || state.reviewed || revision != 0 && revision != reading.Revision {
-		state.lock.Unlock()
-		return errors.New("no delivered first pass awaiting review")
+	return self.reviewedFirstPass(agent.lifeCtx, agentId, runId, 0)
+}
+
+// A display acquired before a new prompt cannot confirm the next delivery.
+func (self *Harness) reviewedFirstPass(ctx context.Context, agentId, runId Id, revision uint64) error {
+	agent, err := self.workAgent(agentId, runId)
+	if err != nil {
+		return err
 	}
-	state.reviewed = true
-	state.lock.Unlock()
+	if err := agent.journalDeadlines(ctx); err != nil {
+		return err
+	}
+	reading, err := agent.recordFirstReview(ctx, revision)
+	if err != nil {
+		return err
+	}
 	count := self.settings.Deadline.HistoryCount
 	history := &self.durations
 	elapsed := self.clock.Now().Sub(reading.FirstReady)

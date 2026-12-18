@@ -96,6 +96,9 @@ type harnessRecordedPass struct {
 
 // Record evidence before publishing the result or sending the wake.
 func (self *harnessAgent) recordPass(ctx context.Context, result HarnessPassResult) error {
+	if err := self.journalDeadlines(ctx); err != nil {
+		return err
+	}
 	state := &self.deadline
 	state.writeLock.Lock()
 	defer state.writeLock.Unlock()
@@ -235,7 +238,7 @@ func (self *Harness) RunCardAction(ctx context.Context, agent HarnessAgent, para
 		if params.Run == (Id{}) {
 			return nil, errors.New("review needs the displayed run")
 		}
-		if err := self.reviewedFirstPass(agent.Id(), params.Run, params.ReviewRevision); err != nil {
+		if err := self.reviewedFirstPass(ctx, agent.Id(), params.Run, params.ReviewRevision); err != nil {
 			return nil, err
 		}
 	}

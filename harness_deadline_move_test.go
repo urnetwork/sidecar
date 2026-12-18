@@ -60,6 +60,14 @@ func TestHarnessDeadlineMoveLater(t *testing.T) {
 	if _, err := replayed.replayWork(ctx, nodes, 1, world.harness.workSettings()); err != nil {
 		t.Fatal(err)
 	}
+	reopened := &harnessAgent{id: agent.id, harness: world.harness, run: replayed}
+	if err := reopened.restoreDeadline(nodes); err != nil {
+		t.Fatal(err)
+	}
+	recovered := reopened.deadline.scope
+	if recovered == nil || len(recovered.Later) != 2 || recovered.Later[0].Text != "Archive" || recovered.Later[0].Kind != agentWorkIntentOffer || recovered.Done != "The report parses" {
+		t.Fatalf("clock lost admitted scope: %+v", recovered)
+	}
 	for _, run := range []*HarnessRun{agent.run, replayed} {
 		work, intent := run.work.deadlinePlan()
 		if work.Steps[1].Id != "archive" || intent.Later[0].Text != "Archive" || intent.Later[0].Kind != agentWorkIntentOffer {
@@ -93,6 +101,13 @@ func TestHarnessDeadlineMoveBack(t *testing.T) {
 	reading := state.current
 	state.lock.Unlock()
 	move := &HarnessPlanMove{Revision: reading.Revision, WorkRevision: 3, Step: "index", MoveBack: true}
+	blocked := cut
+	blocked.step.After = []string{"prerequisite"}
+	prerequisite := agentWorkStepState{step: AgentWorkStep{Id: "prerequisite", Title: "Import", State: AgentWorkTodo, Pass: AgentWorkLater}}
+	staged := &agentWorkRun{revision: 3, current: &agentWorkGoal{goal: "Report", revision: 1, intent: intent.clone(), steps: []agentWorkStepState{core, prerequisite, blocked}}}
+	if err := staged.applyPlanMove(*move, now, intent.clone()); !errors.Is(err, errHarnessPlanMove) || staged.revision != 3 || staged.current.steps[2].cut == nil {
+		t.Fatalf("restored a dependent cut: %v", err)
+	}
 	params := &HarnessDeadlineParams{Agent: agent.id.String(), Run: agent.run.Id(), Card: true, Move: move}
 	changed, err := world.harness.RunCardAction(t.Context(), value, params)
 	if err != nil || len(changed.Fit.Cuts) != 0 || changed.Steps[1].Later || changed.Clock.FirstCount != 2 || changed.Clock.Due.Sub(now) != 20*time.Minute {

@@ -207,6 +207,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 		state.reviewNeeded = true
 	}
 	if state.scope != nil && len(state.cuts) > 0 {
+		state.scope = state.scope.clone()
 		for _, cut := range state.cuts {
 			state.scope.FirstPass = slices.DeleteFunc(state.scope.FirstPass, func(name string) bool { return name == cut.Step })
 		}
