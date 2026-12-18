@@ -244,7 +244,7 @@ func harnessMeterBilling(entry *InferCatalogEntry) string {
 	switch entry.Kind {
 	case InferCatalogKindLocal:
 		return harnessMeterLocal
-	case "plan":
+	case InferCatalogKindPlan:
 		return harnessMeterPlan
 	default:
 		return harnessMeterCompute
@@ -254,6 +254,8 @@ func harnessMeterBilling(entry *InferCatalogEntry) string {
 // A finished response's exact call usage and model properties. The assistant
 // message keeps them before tools start, independently of the batch's outcome.
 type harnessResponseUsage struct {
+	Plan          string      `json:"plan,omitempty"`
+	Exit          ModelEgress `json:"exit,omitempty"`
 	Call          *InferUsage `json:"call,omitempty"`
 	ContextWindow uint64      `json:"contextWindow"`
 	Billing       string      `json:"billing"`

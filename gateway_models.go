@@ -82,7 +82,12 @@ func (self *GatewayFronts) callerCatalog(ctx context.Context, caller *GatewayCal
 	if err != nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the catalog does not read now")
 	}
-	return catalog, nil
+	return catalog.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
+		if entry.Kind == InferCatalogKindPlan {
+			return nil
+		}
+		return entry
+	}), nil
 }
 
 // Writes value as a 200 JSON answer.
