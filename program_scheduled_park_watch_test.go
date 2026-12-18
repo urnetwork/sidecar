@@ -24,6 +24,10 @@ func TestScheduledPauseSettlesAfterPark(t *testing.T) {
 	start, _, _ := testScheduledExecution(t)
 	start.Approval.Agents[0].Model = harnessTestModel
 	start.Approval.Tools = []string{spec.Name}
+	// Admit the initial tool turn and the waiting reply against the
+	// real test ledger. No unpriced fixture bypasses a scheduled budget.
+	start.Approval.RunBudget.Amount = 2 * harnessRunBudgetTestWorstCase
+	start.Approval.MonthBudget.Amount = start.Approval.RunBudget.Amount
 	origin := start.origin()
 	origin.clock = world.clock
 	if err := origin.begin(start, DefaultProgramSettings()); err != nil {
@@ -41,12 +45,21 @@ func TestScheduledPauseSettlesAfterPark(t *testing.T) {
 	if err := agent.PromptAs(ctx, &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: origin}, "post this", nil); err != nil {
 		t.Fatal(err)
 	}
-	events := log.until(t, HarnessEventCallParked)
-	view := events[len(events)-1].ParkedCall()
-	if view == nil || view.Row != "K-86" || !view.Expires.Equal(world.clock.Now().Add(origin.pauseLimit)) {
+	events := log.until(t, HarnessEventAgentSettled)
+	var view *HarnessParkedCall
+	for _, event := range events {
+		if event.Type == HarnessEventCallParked {
+			view = event.ParkedCall()
+		}
+	}
+	if view == nil {
+		var message string
+		events[len(events)-1].Decode("errorMessage", &message)
+		t.Fatalf("scheduled run never parked: %v, %s", harnessEventTypesOf(events), message)
+	}
+	if view.Row != "K-86" || !view.Expires.Equal(world.clock.Now().Add(origin.pauseLimit)) {
 		t.Fatalf("schedule %+v", view)
 	}
-	log.until(t, HarnessEventAgentSettled)
 	if err := agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}

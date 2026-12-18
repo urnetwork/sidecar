@@ -118,6 +118,25 @@ type testProgramRunnerAuth struct {
 	missing string
 }
 
+// Resolve the real signed pin while keeping the withdrawn right at
+// that pin. VerifyRecordEntry asks this method for the writer's proof.
+func (self *testProgramRunnerAuth) At(pin *bridge.AuthPin) (RecordAuthView, error) {
+	view, err := self.RecordAuthView.At(pin)
+	if err != nil {
+		return nil, err
+	}
+	return &testProgramRunnerAuth{RecordAuthView: view, missing: self.missing}, nil
+}
+
+// An entry from an ingester is judged at its policy version.
+func (self *testProgramRunnerAuth) AtPosition(version uint64) (RecordAuthView, error) {
+	view, err := self.RecordAuthView.AtPosition(version)
+	if err != nil {
+		return nil, err
+	}
+	return &testProgramRunnerAuth{RecordAuthView: view, missing: self.missing}, nil
+}
+
 // Preserve the original historical role for these negative cases.
 func (self *testProgramRunnerAuth) programRunnerVault(runner Id) (Id, Id, bool) {
 	return self.RecordAuthView.(*configRecordAuth).programRunnerVault(runner)

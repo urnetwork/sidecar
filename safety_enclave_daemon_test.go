@@ -11,6 +11,7 @@ import (
 
 // A change of authority withdraws the same store the classifier uses.
 func TestSafetyEnclaveDaemonStore(t *testing.T) {
+	registerTestConfigAclCompiler(t)
 	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1}`)
 	store, err := world.core.EnclaveSettingsStore()
 	if err != nil || store == nil {

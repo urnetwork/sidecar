@@ -63,7 +63,12 @@ func TestScheduledAgentKeepsModelAndTools(t *testing.T) {
 	if len(empty) != 0 {
 		t.Fatal("expanded empty selection")
 	}
-	set, err := run.toolSet(DefaultHarnessSettings(), nil, HarnessModeLean, HarnessProfileLocal, empty, "", 100)
+	settings := DefaultHarnessSettings()
+	budget := harnessEstimateTokens(settings, len(harnessModeSkillText(HarnessModeLean, "")))
+	if _, err := run.toolSet(settings, nil, HarnessModeLean, HarnessProfileLocal, empty, "", budget-1); !errors.Is(err, ErrHarnessToolBudget) {
+		t.Fatalf("empty selection skipped the prompt budget: %v", err)
+	}
+	set, err := run.toolSet(settings, nil, HarnessModeLean, HarnessProfileLocal, empty, "", budget)
 	if err != nil || len(set.names) != 0 {
 		t.Fatalf("empty approval gave default tools %+v, %v", set, err)
 	}
