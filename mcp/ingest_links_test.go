@@ -4,6 +4,8 @@
 package mcp
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -16,7 +18,8 @@ import (
 // introduce another path outside the verified snapshot.
 func TestFileLinkIngestSnapshot(t *testing.T) {
 	root := t.TempDir()
-	file := &RestoreFileState{Kind: RestoreKindFile}
+	sum := sha256.Sum256([]byte("verified"))
+	file := &RestoreFileState{Kind: RestoreKindFile, Sha256: sum[:]}
 	point := &RestorePoint{root: root, cwd: filepath.Join(root, "work"), ledger: newRestoreLedgerState(), manifest: &restoreManifest{
 		Files: map[string]*RestoreBaseFile{"work/keep.md": {State: file}, "work/gone.md": {State: file}, "other/name.md": {State: file}, "work/.git/config": {State: file}},
 	}}
@@ -29,13 +32,23 @@ func TestFileLinkIngestSnapshot(t *testing.T) {
 		t.Fatalf("verified links %q", got)
 	}
 	watched := map[string]sidecar.Id{"clean.md": sidecar.NewId(), "gone.md": sidecar.NewId(), "../outside": sidecar.NewId(), ".git/secret": sidecar.NewId(), "unknown.md": {}}
-	got = point.linkPathsWithWatch(watched)
+	digests := map[string][]byte{}
+	got = point.linkPathsWithWatch(watched, digests)
+	if len(digests) != 2 || !bytes.Equal(digests["keep.md"], sum[:]) || !bytes.Equal(digests["new.md"], sum[:]) {
+		t.Fatalf("verified digests %v", digests)
+	}
+	point.ledger.Paths["work/keep.md"] = []*RestoreObservation{{Kind: RestoreObservationEdit, After: file}}
+	digests = map[string][]byte{}
+	point.linkPathsWithWatch(watched, digests)
+	if len(digests) != 1 || !bytes.Equal(digests["new.md"], sum[:]) {
+		t.Fatal("pending edit retained stale digest")
+	}
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"clean.md", "keep.md", "new.md"}) {
 		t.Fatalf("clean or removed watched file %q", got)
 	}
 	point.cwd = filepath.Dir(root)
-	if len(point.linkPathsWithWatch(watched)) != 0 {
+	if len(point.linkPathsWithWatch(watched, nil)) != 0 {
 		t.Fatal("watched path escaped the restore root")
 	}
 	if got := point.linkPaths(); len(got) != 0 {

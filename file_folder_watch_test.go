@@ -288,3 +288,54 @@ func TestFileFindFolderAdmissionPin(t *testing.T) {
 		t.Fatalf("verified spelling did not share the existing watch: %v", err)
 	}
 }
+
+// The regular file is eligible while this device's watch is current.
+// A directory or a symbolic link never supplies a file identity.
+func TestFileFindFolderIdsOnlyFiles(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(filepath.Join(work, "docs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(work, "docs", "read.md")
+	if err := os.WriteFile(name, []byte("note"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(name, filepath.Join(work, "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	workspace := &harnessWorkspace{root: root}
+	if err := workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestRemoteHarnessRoster(t)
+	canonical, anchor, err := fileFolderAnchor(work, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := &fileFolder{root: canonical, anchor: anchor, deviceId: core.Identity().SidecarId, names: &workspace.names, ready: true}
+	if _, err := core.folderSet().register(canonical, held); err != nil {
+		t.Fatal(err)
+	}
+	got := core.FileFolderIds(work)
+	if len(got) != 1 || got["docs/read.md"] == (Id{}) {
+		t.Fatalf("verified files %v", got)
+	}
+	held.status(false, "lost coverage")
+	if core.FileFolderIds(work) != nil {
+		t.Fatal("lost coverage supplied file identities")
+	}
+	held.status(true, "")
+	held.deviceId = NewId()
+	if core.FileFolderIds(work) != nil {
+		t.Fatal("switched device supplied file identities")
+	}
+}

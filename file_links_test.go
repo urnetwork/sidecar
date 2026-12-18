@@ -125,3 +125,43 @@ func TestFileLinkTranscriptTurns(t *testing.T) {
 		t.Fatal("erased entry gained a turn")
 	}
 }
+
+// Identical line-local offsets and repeated calls belong to separate turns.
+func TestFileLinkTranscriptTurnsRepeated(t *testing.T) {
+	device, run, entryId := NewId(), NewId(), NewId()
+	index := &FileLinkIndex{}
+	index.AddFolderFile(device, &FileName{Path: "notes.md", FileId: NewId(), Kind: "file"})
+	body := &protocol.TranscriptBody{FirstLine: 1, LineCount: 4, Lines: []byte(`{"role":"user","content":"review notes.md"}
+{"role":"assistant","content":[{"type":"tool_use","name":"Read","input":{"file_path":"notes.md"}}]}
+{"role":"user","content":"update notes.md"}
+{"role":"assistant","content":[{"type":"tool_use","name":"Read","input":{"file_path":"notes.md"}}]}
+`)}
+	index.LinkTranscript(body)
+	if len(body.Links) != 4 {
+		t.Fatalf("links %v", body.Links)
+	}
+	encoded, err := proto.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &indexRecordEntry{entryId: entryId, header: &protocol.RecordHeader{RunId: run.Bytes(), Kind: uint32(RecordKindTranscript), TimeMillis: 1000}, body: encoded, version: 1}
+	args := &indexRunCardArgs{logKind: protocol.RepoKind_REPO_KIND_VAULT, runId: run, entries: []*indexRecordEntry{entry}, erasedAtEpoch: func(*indexRecordEntry) bool { return false }, settings: DefaultIndexRecordSettings(), format: DefaultIndexFormatSettings()}
+	turns := indexFileTurns(args)
+	if len(turns) != 2 {
+		t.Fatalf("turns %v", turns)
+	}
+	for i, turn := range turns {
+		if len(turn.links) != 2 || !proto.Equal(turn.links[0], body.Links[2*i]) || !proto.Equal(turn.links[1], body.Links[2*i+1]) {
+			t.Errorf("turn %d links %v", i, turn.links)
+		}
+	}
+	docs, err := indexTurnDocuments(args, &IndexDocument{Version: 1})
+	if err != nil || len(docs) != 2 {
+		t.Fatalf("turns %v, %v", docs, err)
+	}
+	for i, word := range []string{"review", "update"} {
+		if !bytes.Contains(docs[i].Fields[indexFieldTitle], []byte(word)) || bytes.Count(docs[i].Fields[indexFieldFirstRegistered+6], []byte("notes.md")) != 2 {
+			t.Errorf("turn %s fields %q", word, docs[i].Fields[indexFieldFirstRegistered+6])
+		}
+	}
+}

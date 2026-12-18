@@ -257,7 +257,7 @@ func (self *Sidecar) FileFolderIds(folder string) map[string]Id {
 	}
 	ids := map[string]Id{}
 	for name, row := range index.names.snapshot().paths {
-		if row.file.Kind == "file" {
+		if row.file.Kind == "file" && (row.info == nil || row.info.Mode().IsRegular()) {
 			ids[name] = row.file.FileId
 		}
 	}

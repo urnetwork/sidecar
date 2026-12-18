@@ -111,7 +111,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 	if event.ToolServer == "" && event.ToolName == "Read" && len(paths) == 0 {
 		if file := hookObjectString(input, "file_path"); file != "" && filepath.Clean(file) == file {
 			held := self.cardPathWithLock(ctx, run, redactor, file)
-			if filepath.IsLocal(filepath.FromSlash(held)) {
+			if len(held) <= sidecar.DefaultRecordBodySettings().FileLinkPathByteCount && filepath.IsLocal(filepath.FromSlash(held)) {
 				paths = append(paths, held)
 				self.touchWithLock(run, held)
 			}
