@@ -345,8 +345,30 @@ func (self *Sidecar) pickerTable() (*picker.Table, error) {
 	return manifest.pickerTable(inferProjectionsJson, nil)
 }
 
+// Check the entire batch before reading a catalog. A blank task would
+// request a plain list, which cannot establish the availability of a pick.
+func (self *InferModelsChange) checkPicks() error {
+	for name, id := range self.Picks {
+		task := picker.Task(name)
+		if task.Label() == "" {
+			return ErrModelsKeyInvalid
+		}
+		if id == "" {
+			continue
+		}
+		pair, ok := picker.ParseCombination(id)
+		if !ok || task == picker.Chat && pair.Mentor != "" {
+			return ErrModelsKeyInvalid
+		}
+	}
+	return nil
+}
+
 // Check a person's picks against current eligibility before changing the authenticated config.
 func (self *Sidecar) validateModelPicks(ctx context.Context, change *InferModelsChange) error {
+	if err := change.checkPicks(); err != nil {
+		return err
+	}
 	for task, id := range change.Picks {
 		if id == "" {
 			continue

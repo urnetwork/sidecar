@@ -38,6 +38,27 @@ func TestInferPickerModelPicks(t *testing.T) {
 	}
 }
 
+// A malformed task or pair fails before reading the catalog or editing a
+// valid sibling preference. Emptying a known task preserves alternates.
+func TestInferPickerBatchPreflight(t *testing.T) {
+	const id = "local-gemma-4-e4b-off"
+	for task, choice := range map[string]string{"": id, "unknown": "", "chat": id + "+review:engy-worker-high", "files": "worker+"} {
+		change := &InferModelsChange{Picks: map[string]string{"ops": id, task: choice}}
+		if _, err := (&Sidecar{}).InferSetModels(t.Context(), change); !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Fatalf("task %q preflight: %v", task, err)
+		}
+		key := &HarnessModelsKey{}
+		if err := change.Apply(key); !errors.Is(err, ErrModelsKeyInvalid) || len(key.Picks) != 0 {
+			t.Fatalf("task %q mutated another preference: %+v, %v", task, key.Picks, err)
+		}
+	}
+	key := &HarnessModelsKey{Picks: map[string]string{"files": id}, Alternates: map[string][]string{"engy-worker-high": {"chutes-worker-high"}}}
+	change := &InferModelsChange{Picks: map[string]string{"files": ""}}
+	if err := change.Apply(key); err != nil || len(key.Picks) != 0 || len(key.Alternates["engy-worker-high"]) != 1 {
+		t.Fatalf("clearing a task changed the provider policy: %+v, %v", key, err)
+	}
+}
+
 // The host's own local model stays visible and a lost choice cannot silently become another model.
 func TestInferPickerHostAvailability(t *testing.T) {
 	local := &InferModelsEntry{Name: "local-gemma-4-e4b-off", Kind: InferCatalogKindLocal, Label: ComputeLabelLocal, Signed: true, Unavailable: "team policy"}

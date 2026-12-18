@@ -514,10 +514,10 @@ func (self *InferModelsChange) Empty() bool {
 
 // Applies the change to key; CACL's writer checks the key whole after.
 func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
+	if err := self.checkPicks(); err != nil {
+		return err
+	}
 	for task, id := range self.Picks {
-		if picker.Task(task).Label() == "" {
-			return ErrModelsKeyInvalid
-		}
 		if id == "" {
 			delete(key.Picks, task)
 			continue
