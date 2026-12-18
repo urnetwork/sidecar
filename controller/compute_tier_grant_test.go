@@ -1,9 +1,9 @@
-package controller
-
 // A compute tier's month's grant (DESIGN-COMPUTE §48.5; D-TIER-12; Q-TIER-1, Q-TIER-2; TIER-11's grant part, TIER-2's
 // upgrade): the mail enclave's month on the cheapest verified cpu-1 for 730 hours plus the tier's compute credits, read
 // from a fixture catalog; the lookup failing closed to the credits alone with no source or no verified seller; a
 // source's error failing the grant; and an upgrade granting the new tier's grant less the old tier's unused part.
+
+package controller
 
 import (
 	"context"
@@ -25,6 +25,7 @@ type testTierEnclavePrice struct {
 	asked       []string
 }
 
+// Record the requested shape before looking up its fixture price.
 func (self *testTierEnclavePrice) EnclaveHourNanoUsd(env operator.Env, ctx context.Context, shapeId string) (int64, bool, error) {
 	self.asked = append(self.asked, shapeId)
 	if self.err != nil {
@@ -34,6 +35,7 @@ func (self *testTierEnclavePrice) EnclaveHourNanoUsd(env operator.Env, ctx conte
 	return hour, ok, nil
 }
 
+// Use the cheapest eligible cpu-1 offer for the monthly enclave grant.
 func TestComputeTierGrantFollowsTheCheapestCpu1(t *testing.T) {
 	env := newTestLedgerEnv()
 	ctx := context.Background()
@@ -74,6 +76,7 @@ func TestComputeTierGrantFollowsTheCheapestCpu1(t *testing.T) {
 	}
 }
 
+// Refuse a grant when no eligible cpu-1 price can be established.
 func TestComputeTierGrantFailsClosedWithoutAPricedCpu1(t *testing.T) {
 	env := newTestLedgerEnv()
 	ctx := context.Background()
@@ -154,6 +157,7 @@ func TestComputeTierGrantReadsTheLedgersTierPlans(t *testing.T) {
 	}
 }
 
+// A repeated plan change must award the difference only once.
 func TestComputeTierPlanChangeGrantsTheDifferenceOnce(t *testing.T) {
 	const day = int64(24 * 60 * 60)
 	mini, pro, ultra := int64(9_380_000_000), int64(19_380_000_000), int64(74_380_000_000)

@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Check that the gateway quotes and accounts for a top-up before it sends payment.
 package sidecar
 
 import (

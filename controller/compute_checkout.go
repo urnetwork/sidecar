@@ -219,6 +219,7 @@ func computeRegisteredAutoRenewCards() ComputeAutoRenewCards {
 	return computeAutoRenewCards
 }
 
+// Read the current tier checkout provider under the registration lock.
 func computeRegisteredTierCheckout() ComputeTierCheckout {
 	computeCheckoutLock.Lock()
 	defer computeCheckoutLock.Unlock()

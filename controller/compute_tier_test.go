@@ -1,9 +1,9 @@
-package controller
-
 // A network's compute tier row (DESIGN-COMPUTE §48.5, §48.17; TIER-2's upgrade, TIER-7's store periods): what each
 // period and change of state does to it, a period only moving forward within one subscription, the same period keeping
 // its first start and the higher tier, an ended period staying ended, and another subscription taking the row only
 // with a paid period; and the refusals of a change that names too little, which reach no database.
+
+package controller
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Keep a late store update from rolling the tier back.
 func TestComputeTierRowMovesOnlyForward(t *testing.T) {
 	networkId := sidecar.NewId()
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)

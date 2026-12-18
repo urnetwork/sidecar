@@ -1,3 +1,4 @@
+// Exercise transfers, confirmations and reorganization through a local wallet client.
 package computetest
 
 import (
@@ -86,6 +87,7 @@ func (self *testCryptoRailClient) call(method string, params any, result any) in
 	return 0
 }
 
+// Decode incoming transfers from the wallet's reply.
 type testCryptoRailTransfers struct {
 	In []struct {
 		TxId          string `json:"txid"`
@@ -194,7 +196,7 @@ func TestFakeCryptoRailScriptsTheChain(t *testing.T) {
 	// a wrong password's digest is challenged again
 	wrong := NewFakeCryptoRail(&FakeCryptoRailSettings{
 		Network: FakeCryptoRailStagenet, User: "synthetic-rail", Password: "another-password", Realm: "monero-rpc",
-		StartBlockCount: 1000, Seed: DefaultFakeCryptoRailSettings().Seed, RequestMaxByteCount: 1 << 20,
+		StartBlockCount: 1000, Seed: DefaultFakeCryptoRailSettings().Seed, RequestMaxByteCount: 1024 * 1024,
 	}, nil)
 	defer wrong.Close()
 	request, _ := http.NewRequest(http.MethodPost, wrong.WalletRpcUrl(), strings.NewReader(`{"jsonrpc":"2.0","id":"0","method":"get_height"}`))

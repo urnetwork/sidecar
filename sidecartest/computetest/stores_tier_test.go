@@ -1,10 +1,10 @@
-package computetest
-
 // FakeStores selling the compute tiers (DESIGN-COMPUTE §48.5, §48.6; D-TIER-1, D-TIER-18; entry 23 of
 // DESIGN-SECOND-PASS.md until its fold; tier-plans-pro-grant): Stripe's Checkout in subscription mode for a tier, its
 // change in place, an upgrade prorated at once and a downgrade from the renewal, a renewal's billing retry and a
 // cancel's proration; the App Store's tiers in Pro's group, an upgrade from Pro and the billing retry; Play's billing
 // retry. The calls a test makes stand in for BAL's server code, on the wire each market documents.
+
+package computetest
 
 import (
 	"encoding/json"

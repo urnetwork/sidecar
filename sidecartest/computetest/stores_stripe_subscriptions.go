@@ -277,6 +277,7 @@ func (self *FakeStripe) subscribeWithLock(session *fakeStripeSession, method *fa
 	return subscription
 }
 
+// Read the requested subscription or report a missing subscription.
 func (self *FakeStripe) serveSubscriptionGet(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -287,6 +288,7 @@ func (self *FakeStripe) serveSubscriptionGet(writer http.ResponseWriter, request
 	return http.StatusOK, self.renderSubscriptionWithLock(subscription)
 }
 
+// Match subscriptions against the search clauses used by the store client.
 func (self *FakeStripe) serveSubscriptionSearch(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	clauses := map[string]string{}
 	for _, clause := range strings.Split(form.Get("query"), " AND ") {
@@ -324,6 +326,7 @@ func fakeStripeProration(oldUnitAmount int64, newUnitAmount int64, start time.Ti
 	return numerator.Quo(numerator, big.NewInt(int64(period))).Int64()
 }
 
+// Apply a price change and invoice any amount due immediately.
 func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	unitAmount, ok := fakeStripeInt(form, "items[0][price_data][unit_amount]")
 	if !ok || form.Get("items[1][id]") != "" || form.Get("items[0][price]") != "" {
@@ -397,6 +400,7 @@ func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, requ
 	return http.StatusOK, rendered
 }
 
+// Cancel a subscription and record how the caller handled proration.
 func (self *FakeStripe) serveSubscriptionCancel(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -421,6 +425,7 @@ func (self *FakeStripe) serveSubscriptionCancel(writer http.ResponseWriter, requ
 	return http.StatusOK, rendered
 }
 
+// Return the invoice identified in the request path.
 func (self *FakeStripe) serveInvoiceGet(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -431,6 +436,7 @@ func (self *FakeStripe) serveInvoiceGet(writer http.ResponseWriter, request *htt
 	return http.StatusOK, self.renderInvoiceWithLock(invoice)
 }
 
+// List payments associated with the requested invoice.
 func (self *FakeStripe) serveInvoicePayments(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -24,6 +24,7 @@ import (
 // compute_tier's columns, in the order computeTierQuery scans them.
 const computeTierColumns = `network_id, tier, market, market_ref, period_start, period_end, state, update_time`
 
+// Read tier rows through the supplied connection or transaction.
 func computeTierQuery(ctx context.Context, querier operator.DbQuerier, sql string, args ...any) ([]*ComputeTier, error) {
 	rows, err := querier.Query(ctx, sql, args...)
 	if err != nil {

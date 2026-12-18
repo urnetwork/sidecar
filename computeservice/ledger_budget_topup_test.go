@@ -1,3 +1,4 @@
+// Bind budget top-ups to the caller and reject payments outside the permitted scope.
 package computeservice
 
 import (

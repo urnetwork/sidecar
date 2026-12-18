@@ -1,5 +1,6 @@
 //go:build !ios_extension
 
+// Give retries of a signed x402 payment one network-scoped budget entry.
 package sidecar
 
 import "crypto/sha256"

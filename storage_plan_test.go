@@ -1,16 +1,17 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
-package sidecar
-
 // Who stores where under entry 23 (DESIGN-SECOND-PASS.md §48.11's "Who stores where" and "Moving to the new rules",
 // D-TIER-11; DESIGN §20.7 as its Appendix D item 50 amends it; storage_limits.go): Community and Pro keep their stores
 // local, a compute plan and a Team hosted. api names a compute plan's network pro, and its `storage` says which: 0 on
 // a local Pro network, none on a compute plan's, absent from an api before entry 23, whose Pro reads hosted as before.
 
+package sidecar
+
 import (
 	"testing"
 )
 
+// Distinguish Pro from a compute plan using the hosted quota.
 func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -21,10 +22,10 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 	}{
 		{name: "no answer", limits: nil, local: false, known: false, tier: ""},
 		{name: "Community", limits: &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: true, known: true, tier: storageTierCommunity},
-		{name: "Community keeping hosted copies on credits", limits: &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}, StoredByteCount: 1 << 30}, local: true, known: true, tier: storageTierCommunity},
+		{name: "Community keeping hosted copies on credits", limits: &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}, StoredByteCount: 1024 * 1024 * 1024}, local: true, known: true, tier: storageTierCommunity},
 		{name: "Pro, no hosted quota", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: true, known: true, tier: storageTierCommunity},
 		{name: "a compute plan", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}}, local: false, known: true, tier: storageTierPro},
-		{name: "a compute plan under a row", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 10 << 30}}, local: false, known: true, tier: storageTierPro},
+		{name: "a compute plan under a row", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 10 * 1024 * 1024 * 1024}}, local: false, known: true, tier: storageTierPro},
 		{name: "Pro from an api before entry 23", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{"dns_entries": 200}}, local: false, known: true, tier: storageTierPro},
 		{name: "Pro with no limits", limits: &QuotaLimits{Tier: storageTierPro}, local: false, known: true, tier: storageTierPro},
 		{name: "Team", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: -1}}, local: false, known: true, tier: storageTierTeam},
@@ -42,6 +43,7 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 	}
 }
 
+// Keep Pro on the local store or its network indexer while compute plans use hosted storage.
 func TestStorageModeKeepsProLocalAndAComputePlanHosted(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId, indexerId := NewId(), NewId()
@@ -69,7 +71,7 @@ func TestStorageModeKeepsProLocalAndAComputePlanHosted(t *testing.T) {
 		t.Fatalf("a compute plan: %+v", state)
 	}
 	// so is an older api's Pro answer, which named Pro's hosted limit
-	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 20 << 30}})
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 20 * 1024 * 1024 * 1024}})
 	if mode := sidecar.StorageMode(); mode != StorageModeHosted {
 		t.Fatalf("an older api's Pro: %s", mode)
 	}
@@ -78,7 +80,7 @@ func TestStorageModeKeepsProLocalAndAComputePlanHosted(t *testing.T) {
 		t.Fatalf("a Team: %s", mode)
 	}
 	// Community keeping hosted copies on credits after a fall stays local: the wizard moves them down
-	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}, StoredByteCount: 1 << 30})
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}, StoredByteCount: 1024 * 1024 * 1024})
 	if mode := sidecar.StorageMode(); mode != StorageModeNetwork {
 		t.Fatalf("Community keeping hosted copies: %s", mode)
 	}

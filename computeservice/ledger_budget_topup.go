@@ -15,6 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Register the authenticated budget top-up handler.
 func init() {
 	registerComputeRoutes(map[string]ComputeHandler{ComputeRouteBudgetTopup: computeBudgetTopupHandler})
 }

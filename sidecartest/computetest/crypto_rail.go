@@ -82,7 +82,7 @@ func DefaultFakeCryptoRailSettings() *FakeCryptoRailSettings {
 		Realm:               "monero-rpc",
 		StartBlockCount:     1000,
 		Seed:                "computetest fake crypto rail",
-		RequestMaxByteCount: 1 << 20,
+		RequestMaxByteCount: 1024 * 1024,
 	}
 }
 
@@ -255,6 +255,7 @@ func (self *FakeCryptoRail) Orphan(txId string) error {
 	return fmt.Errorf("%w: no payment %s", ErrFakeStoreUnknown, txId)
 }
 
+// Find a transfer by transaction ID while the caller holds stateLock.
 func (self *FakeCryptoRail) transferLocked(txId string) *fakeCryptoTransfer {
 	for _, transfer := range self.transfers {
 		if transfer.txId == txId {
@@ -315,6 +316,7 @@ type fakeCryptoRailTransfer struct {
 	Confirmations   uint64                `json:"confirmations"`
 }
 
+// Identify a wallet subaddress by its account and address indices.
 type fakeCryptoRailSubaddr struct {
 	Major uint32 `json:"major"`
 	Minor uint32 `json:"minor"`

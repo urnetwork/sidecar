@@ -1,3 +1,4 @@
+// Enforce the agent's daily budget when applying an x402 top-up.
 package model
 
 import (

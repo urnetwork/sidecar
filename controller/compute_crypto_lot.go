@@ -1,3 +1,4 @@
+// Credit a crypto purchase inside the caller's ledger transaction.
 package controller
 
 import (

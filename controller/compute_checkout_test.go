@@ -1,3 +1,4 @@
+// Exercise the five-dollar purchase increments and reject unsupported quantities.
 package controller
 
 import (

@@ -1,3 +1,4 @@
+// Exercise manual capture of credit purchases in five-dollar increments.
 package computetest
 
 import (
@@ -20,15 +21,15 @@ func TestFakeStripeSellsCreditsInFiveDollarSteps(t *testing.T) {
 	for _, credits := range []int64{5, 35, 10, 500} {
 		cents := strconv.FormatInt(credits*100, 10)
 		status, session := testStripeCall(t, stripe, http.MethodPost, "/v1/checkout/sessions", url.Values{
-			"mode":                                    {"payment"},
-			"automatic_tax[enabled]":                  {"true"},
-			"line_items[0][price_data][currency]":     {"usd"},
-			"line_items[0][price_data][product]":      {"prod_compute"},
-			"line_items[0][price_data][unit_amount]":  {cents},
-			"line_items[0][price_data][tax_behavior]": {"exclusive"},
-			"line_items[0][quantity]":                 {"1"},
-			"payment_method_types[0]":                 {"card"},
-			"payment_intent_data[capture_method]":     {"manual"},
+			"mode":                                                {"payment"},
+			"automatic_tax[enabled]":                              {"true"},
+			"line_items[0][price_data][currency]":                 {"usd"},
+			"line_items[0][price_data][product]":                  {"prod_compute"},
+			"line_items[0][price_data][unit_amount]":              {cents},
+			"line_items[0][price_data][tax_behavior]":             {"exclusive"},
+			"line_items[0][quantity]":                             {"1"},
+			"payment_method_types[0]":                             {"card"},
+			"payment_intent_data[capture_method]":                 {"manual"},
 			"payment_intent_data[metadata][urnetwork_compute]":    {"1"},
 			"payment_intent_data[metadata][compute_pack_credits]": {strconv.FormatInt(credits, 10)},
 			"metadata[urnetwork_compute]":                         {"1"},
