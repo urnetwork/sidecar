@@ -4155,12 +4155,18 @@ visitors can pay for their own traffic.
   unchanged.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
-- After the revoke the session ends and the grant is gone.
+- After Vic revokes, the session ends and remembered consent clears.
+- Change a live publication on its publisher and replay the approved tail. One transition replaces the
+  exact grant without extending it. A stale generation, changed policy, second effective grant or old
+  approver refuses the change. The listener keeps serving while approval waits (QD-1867).
+- Turn Visitors pay off with a bind in flight. Drop the api reply, restart and retry. Off remains pending
+  until all endpoint marks stand. Ask falls back to site payment and Required resets within the revocation
+  bound. The site keeps serving, other endpoints are untouched and Vic’s consent survives (QD-1868).
 
 **Also:** Vic's address changes: the charge binding ends. Two visitors share one address. The route table changes
 while sessions are open.
 
-*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
+*Uses* sdk: `GetApprovals`, `GetSockets`, `TlsSignIn().SetSignIn`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
 
 *In* `user_web_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
 
