@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -6960,6 +6960,328 @@ Theirs   Design and editorial
 </div>
 </div>
 <figcaption><small>CN17 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-terminal-conflict-title">Terminal conflict</strong>Returning to the prompt keeps the unresolved changes as a draft. No writer wins by default.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="picker">
+<header>
+<h2>Choosing a model</h2>
+<p>Compare two task types, a pair and this device’s own model. Prices, measurements and projected tags are illustrative. Selecting a row here cannot send work or change an account.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Choosing a model">
+<a href="#picker-phone-chat"><b>T4</b>Phone · Chat</a>
+<a href="#picker-phone-files"><b>T4</b>Phone · Files and data</a>
+<a href="#picker-wide-chat"><b>T4</b>Desktop · Chat</a>
+<a href="#picker-wide-files"><b>T4</b>Desktop · Files and data</a>
+<a href="#picker-limits"><b>T4</b>Local restrictions</a>
+<a href="#picker-only"><b>T4</b>TEE only and Show all</a>
+<a href="#picker-detail"><b>T4</b>Expand a projected tag</a>
+<a href="#picker-tags"><b>T47</b>How tags work</a>
+<a href="#picker-projected"><b>T48</b>Projected combination</a>
+<a href="#picker-measured"><b>T48</b>Measured combination</a>
+<a href="#picker-defaults"><b>T49</b>Defaults and protections</a>
+<a href="#picker-mentor"><b>T28</b>A projected mentor pair</a>
+<a href="#picker-pill"><b>T1</b>The current task</a>
+<a href="#picker-program"><b>T14</b>A program’s task</a>
+<a href="#picker-terminal"><b>CN18</b>The console picker</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="picker-phone-chat" aria-labelledby="picker-phone-chat-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For</h3>
+<span class="ex-tag ex-selected">Chat</span><span class="ex-tag">Quick fixes</span><span class="ex-tag">Hard bugs</span><span class="ex-tag">Big builds</span><span class="ex-tag">Files and data</span><span class="ex-tag">Operations</span><span class="ex-tag">Research</span>
+<h4>Recommended for Chat</h4><small>Tags compare with Opus 5.5 working alone</small><div class="ex-chunk">
+<h4>Best · Gemma 4 E4B</h4>
+<span class="ex-tag ex-selected">Local · free</span>
+<p>Most work for your money and time</p>
+<small>Stays on this device.</small>
+</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>12×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div>
+<div class="ex-row"><span>TEE only</span><b>Off</b></div>
+<div class="ex-row"><span>Show all</span><b>Off</b></div>
+<div class="ex-ops"><a class="ex-link" href="#picker-tags">How tags work</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-phone-chat-title">Phone · Chat</strong>The device’s local model is first in its group. Avoid repeating the same model in the recommendations. Each remote route needs its own disclosure before use.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-phone-files" aria-labelledby="picker-phone-files-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For</h3>
+<span class="ex-tag">Chat</span><span class="ex-tag">Quick fixes</span><span class="ex-tag">Hard bugs</span><span class="ex-tag">Big builds</span><span class="ex-tag ex-selected">Files and data</span><span class="ex-tag">Operations</span><span class="ex-tag">Research</span>
+<h4>Recommended for Files and data</h4><small>Tags compare with Opus 5.5 working alone</small><div class="ex-chunk">
+<h4>Best · Qwen3.8 27B</h4>
+<span class="ex-tag ex-selected">36× · measured</span>
+<p>Most work for your money and time</p>
+</div><div class="ex-chunk">
+<h4>Most private · Gemma 4 E4B</h4>
+<span class="ex-tag ex-selected">Local · free</span>
+<p>Stays on this device.</p>
+<small>2nd for Files and data · Best 36×</small>
+</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>36×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div>
+<div class="ex-row"><span>TEE only</span><b>Off</b></div>
+<div class="ex-row"><span>Show all</span><b>Off</b></div>
+<div class="ex-ops"><a class="ex-link" href="#picker-tags">How tags work</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-phone-files-title">Phone · Files and data</strong>The device’s local model is first in its group. Avoid repeating the same model in the recommendations. Each remote route needs its own disclosure before use.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="picker-wide-chat" aria-labelledby="picker-wide-chat-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For</h3>
+<span class="ex-tag ex-selected">Chat</span><span class="ex-tag">Quick fixes</span><span class="ex-tag">Hard bugs</span><span class="ex-tag">Big builds</span><span class="ex-tag">Files and data</span><span class="ex-tag">Operations</span><span class="ex-tag">Research</span>
+<div class="ex-split">
+<div><h4>Recommended for Chat</h4><small>Tags compare with Opus 5.5 working alone</small><div class="ex-chunk">
+<h4>Best · Gemma 4 E4B</h4>
+<span class="ex-tag ex-selected">Local · free</span>
+<p>Most work for your money and time</p>
+<small>Stays on this device.</small>
+</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div></div>
+<div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>12×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div></div>
+</div>
+<div class="ex-row"><span>TEE only</span><b>Off</b></div>
+<div class="ex-row"><span>Show all</span><b>Off</b></div>
+<div class="ex-ops"><a class="ex-link" href="#picker-tags">How tags work</a></div>
+</div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-wide-chat-title">Desktop · Chat</strong>The device’s local model is first in its group. Avoid repeating the same model in the recommendations. Each remote route needs its own disclosure before use.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="picker-wide-files" aria-labelledby="picker-wide-files-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For</h3>
+<span class="ex-tag">Chat</span><span class="ex-tag">Quick fixes</span><span class="ex-tag">Hard bugs</span><span class="ex-tag">Big builds</span><span class="ex-tag ex-selected">Files and data</span><span class="ex-tag">Operations</span><span class="ex-tag">Research</span>
+<div class="ex-split">
+<div><h4>Recommended for Files and data</h4><small>Tags compare with Opus 5.5 working alone</small><div class="ex-chunk">
+<h4>Best · Qwen3.8 27B</h4>
+<span class="ex-tag ex-selected">36× · measured</span>
+<p>Most work for your money and time</p>
+</div><div class="ex-chunk">
+<h4>Most private · Gemma 4 E4B</h4>
+<span class="ex-tag ex-selected">Local · free</span>
+<p>Stays on this device.</p>
+<small>2nd for Files and data · Best 36×</small>
+</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div></div>
+<div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>36×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div></div>
+</div>
+<div class="ex-row"><span>TEE only</span><b>Off</b></div>
+<div class="ex-row"><span>Show all</span><b>Off</b></div>
+<div class="ex-ops"><a class="ex-link" href="#picker-tags">How tags work</a></div>
+</div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-wide-files-title">Desktop · Files and data</strong>The device’s local model is first in its group. Avoid repeating the same model in the recommendations. Each remote route needs its own disclosure before use.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-limits" aria-labelledby="picker-limits-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For Big builds</h3>
+<div class="ex-row ex-dim"><span>Gemma 4 E4B<small>Local · free · Can’t do big builds</small></span><b>Unavailable</b></div>
+<div class="ex-row ex-dim"><span>Qwen3.8 27B<small>Below the quality gate</small></span><b>Not recommended for big builds</b></div>
+<div class="ex-row"><span>On another device<small>Local · free · size and speed pending</small></span><b>No tag yet</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-limits-title">Local restrictions</strong>A failed gate has no multiplier. Keep the device’s own model visible with a reason even when it cannot run.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-only" aria-labelledby="picker-only-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For Files and data</h3>
+<div class="ex-row"><span>TEE only</span><b>On</b></div>
+<p>Only models on your devices and in verified hardware read your work through sidecar. Your plans aren’t used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support.</p>
+<div class="ex-row"><span>Show all</span><b>On</b></div>
+<div class="ex-row ex-selected"><span>Gemma 4 E4B<small>On this device</small></span><b>Local · free</b></div>
+<div class="ex-row"><span>Verified model<small>Verified hardware · Chutes · AP</small></span><b>36×</b></div>
+<div class="ex-row ex-dim"><span>ChatGPT<small>TEE only excludes plan routes</small></span><b>Unavailable</b></div>
+<div class="ex-row ex-dim"><span>Claude Code<small>No task to your own harnesses</small></span><b>Unavailable</b></div>
+<div class="ex-row ex-dim"><span>Atlas<small>Needs 48 GiB of memory. This phone has 8.</small></span><b>Unavailable</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-only-title">TEE only and Show all</strong>Keep the cause of each refusal visible. A disabled choice cannot bypass a policy or hardware requirement.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-detail" aria-labelledby="picker-detail-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Files and data</h3>
+<div class="ex-chunk">
+<h4>Qwen3.8 27B, reviewed by grok-4.7</h4>
+<span class="ex-tag ex-selected">20× · projected</span>
+<p>Mostly price: about 1/17 the cost per finished task. Finishes fewer, 83% against 91%, and takes about twice as long.</p>
+<div class="ex-ops"><a class="ex-link" href="#picker-projected">Compare</a></div>
+</div>
+<small>The worker runs at Chutes. The reviewer sends its review to xAI.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-50 · CO-89 to CO-92</small><strong id="picker-detail-title">Expand a projected tag</strong>A tag expands under its own row. Choosing the combination is a separate action.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-tags" aria-labelledby="picker-tags-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>How tags are made</h3>
+<h4>What N× means</h4>
+<p>How much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar.</p>
+<div class="ex-row"><span>Projected<small>From published results and this release’s prices, until our tests measure it.</small></span></div>
+<div class="ex-row"><span>Measured<small>From our tests · eight tasks of the kind, three times each.</small></span></div>
+<small>Prices of Dec 8</small>
+<div class="ex-row"><span>Chat<small>Conversation and writing</small></span></div>
+<div class="ex-row"><span>Quick fixes<small>Small changes</small></span></div>
+<div class="ex-row"><span>Hard bugs<small>Diagnosis and repairs</small></span></div>
+<div class="ex-row"><span>Big builds<small>Large projects</small></span></div>
+<div class="ex-row"><span>Files and data<small>Reading and transforming files</small></span></div>
+<div class="ex-row"><span>Operations<small>Running services</small></span></div>
+<div class="ex-row"><span>Research<small>Finding and checking evidence</small></span></div>
+<p>Mostly price means the cost advantage drives the score. Time counts at the reference speed. A slower model scores lower.</p>
+<p>Local · free means no per-token charge. The work stays on this device.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T47 · UI-50 · CO-89 to CO-92</small><strong id="picker-tags-title">How tags work</strong>Keep the reference, date and evidence adjacent to the comparison. This sample explains the tags without claiming a measured release result.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="picker-projected" aria-labelledby="picker-projected-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Qwen3.8 27B, reviewed by grok-4.7</h3>
+<span class="ex-tag ex-selected">Projected</span>
+<p>Per token · prices of Dec 8</p>
+<div class="ex-split">
+<div><div class="ex-row"><span>Chat</span><b>12× projected</b></div><div class="ex-row"><span>Quick fixes</span><b>18× projected</b></div><div class="ex-row"><span>Hard bugs</span><b>Not recommended</b></div><div class="ex-row"><span>Big builds</span><b>Can’t do</b></div><div class="ex-row"><span>Files and data</span><b>20× projected</b></div><div class="ex-row"><span>Operations</span><b>11× projected</b></div><div class="ex-row"><span>Research</span><b>8× projected</b></div></div>
+<div><h4>Files and data · pair / Opus 5.5</h4><div class="ex-row"><span>Cost per solved task</span><b>$0.02 / $0.34</b></div><div class="ex-row"><span>Finished</span><b>83% / 91%</b></div><div class="ex-row"><span>Time</span><b>34 s / 17 s</b></div></div>
+</div>
+<p>Projected from published results. No measured run yet.</p>
+<div class="ex-row"><span>Qwen3.8 27B<small>Chutes · AP · anonymous holder · TEE</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>grok-4.7<small>xAI reads the review · per token</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>Gemma 4 E4B<small>Stays on this device</small></span><b>Local · free</b></div>
+</div>
+</div>
+<figcaption><small>T48 · UI-50 · CO-89 to CO-92</small><strong id="picker-projected-title">Projected combination</strong>Only a measured combination cites a test run. Compare a pair against the same reference and show every reader of its work.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="picker-measured" aria-labelledby="picker-measured-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Qwen3.8 27B, reviewed by grok-4.7</h3>
+<span class="ex-tag ex-selected">Measured</span>
+<p>Per token · prices of Dec 8</p>
+<div class="ex-split">
+<div><div class="ex-row"><span>Chat</span><b>12×</b></div><div class="ex-row"><span>Quick fixes</span><b>18×</b></div><div class="ex-row"><span>Hard bugs</span><b>Not recommended</b></div><div class="ex-row"><span>Big builds</span><b>Can’t do</b></div><div class="ex-row"><span>Files and data</span><b>20×</b></div><div class="ex-row"><span>Operations</span><b>11×</b></div><div class="ex-row"><span>Research</span><b>8×</b></div></div>
+<div><h4>Files and data · pair / Opus 5.5</h4><div class="ex-row"><span>Cost per solved task</span><b>$0.02 / $0.34</b></div><div class="ex-row"><span>Finished</span><b>83% / 91%</b></div><div class="ex-row"><span>Time</span><b>34 s / 17 s</b></div></div>
+</div>
+<p>Dec 10 · 8 tasks × 3 rounds · results/files.json</p>
+<div class="ex-row"><span>Qwen3.8 27B<small>Chutes · AP · anonymous holder · TEE</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>grok-4.7<small>xAI reads the review · per token</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>Gemma 4 E4B<small>Stays on this device</small></span><b>Local · free</b></div>
+</div>
+</div>
+<figcaption><small>T48 · UI-50 · CO-89 to CO-92</small><strong id="picker-measured-title">Measured combination</strong>Only a measured combination cites a test run. Compare a pair against the same reference and show every reader of its work.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-defaults" aria-labelledby="picker-defaults-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Models</h3>
+<div class="ex-row"><span>Chat<small>Uses Gemma 4 E4B, Local · free</small></span><b>Change</b></div>
+<div class="ex-row"><span>Quick fixes<small>Choose for this task</small></span><b>Change</b></div>
+<div class="ex-row"><span>Hard bugs<small>Choose for this task</small></span><b>Change</b></div>
+<div class="ex-row"><span>Big builds<small>Choose for this task</small></span><b>Change</b></div>
+<div class="ex-row"><span>Files and data<small>Choose for this task</small></span><b>Change</b></div>
+<div class="ex-row"><span>Operations<small>Choose for this task</small></span><b>Change</b></div>
+<div class="ex-row"><span>Research<small>Choose for this task</small></span><b>Change</b></div>
+<div class="ex-row"><span>TEE only</span><b>Off</b></div>
+<p>Only models on your devices and in verified hardware read your work through sidecar. Your plans aren’t used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support.</p>
+<div class="ex-row"><span>Leaves from<small>This device</small></span><b>Change</b></div>
+<div class="ex-row"><span>Where models may run<small>Anywhere</small></span><b>Change</b></div>
+<div class="ex-row"><span>Independent review<small>Unattended runs · Auto</small></span><b>On</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T49 · UI-50 · CO-89 to CO-92</small><strong id="picker-defaults-title">Defaults and protections</strong>Change opens the picker on that task. The active Team floor always applies.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-mentor" aria-labelledby="picker-mentor-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Add a mentor</h3>
+<div class="ex-chunk">
+<h4>Qwen3.8 27B, reviewed by grok-4.7</h4>
+<span class="ex-tag">20× · projected</span>
+<p>Review adds about $0.02 per task. xAI receives the review.</p>
+<div class="ex-ops"><span class="ex-main">Use this pair</span><span>Cancel</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T28 · UI-50 · CO-89 to CO-92</small><strong id="picker-mentor-title">A projected mentor pair</strong>Keep the extra cost and review destination visible. A mentor and an independent reviewer have different jobs.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-pill" aria-labelledby="picker-pill-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Session</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Bot</h3>
+<span class="ex-tag">Guide · 21%</span><span class="ex-tag ex-selected">Gemma 4 E4B · Chat</span><span class="ex-tag">Local · free</span>
+<p>What would you like to write?</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · UI-50 · CO-89 to CO-92</small><strong id="picker-pill-title">The current task</strong>The model pill opens Chat immediately. Choosing a model does not run it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="picker-program" aria-labelledby="picker-program-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Daily workbook</h3>
+<div class="ex-row"><span>For<small>Files and data</small></span><b>Change</b></div>
+<div class="ex-row"><span>Qwen3.8 27B<small>In verified hardware</small></span><b>36×</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-50 · CO-89 to CO-92</small><strong id="picker-program-title">A program’s task</strong>Keep the program’s chosen type and its tag together.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="picker-terminal" aria-labelledby="picker-terminal-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Model</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">For  ‹  Files and data  ›
+
+On this device
+› Gemma 4 E4B                     Local · free
+In verified hardware
+  Qwen3.8 27B                     36×
+Providers that see your work
+  Qwen3.8 27B + grok-4.7          20× projected
+  Show all                         off
+
+Stays on this device · 4.8 GiB · 18 tokens/s · Weak harness by default
+← → Task   ↑ ↓ Highlight   Enter Pick   Esc Prompt</pre>
+</div>
+</div>
+<figcaption><small>CN18 · UI-50 · CO-89 to CO-92</small><strong id="picker-terminal-title">The console picker</strong>The highlighted row supplies the detail line automatically. Changing the highlight alone cannot select or run a model.</figcaption>
 </figure>
 </div>
 </div>
