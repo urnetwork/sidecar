@@ -346,6 +346,9 @@ func recordBodyLength(value []byte, length int, optional bool) bool {
 // of what it opened. body must be kind's one message (record_kind.go); a Signed kind's body is checked by its own
 // parser (record_hash.go), and a kind without rules here passes.
 func RecordBodyValidate(kind RecordKind, body proto.Message) error {
+	if kind.reservedRedaction() {
+		return recordBodyRule(false, "private redaction publication is unavailable")
+	}
 	settings := DefaultRecordBodySettings()
 	if body == nil {
 		return recordBodyRule(false, "no body")
@@ -828,6 +831,9 @@ func recordReachSshValidate(settings *RecordBodySettings, body *protocol.ReachRe
 // Parses stored as kind's body and holds it to RecordBodyValidate: the reader's check of an opened body. A Signed kind
 // is parsed and checked by its own parser instead, and passes here.
 func RecordBodyValidateStored(kind RecordKind, stored []byte) error {
+	if kind.reservedRedaction() {
+		return recordBodyRule(false, "private redaction publication is unavailable")
+	}
 	if _, _, signed := kind.NewSignedBody(); signed {
 		return nil
 	}

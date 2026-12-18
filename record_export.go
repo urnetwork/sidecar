@@ -270,6 +270,9 @@ func (self *RecordExportArgs) check() error {
 
 // Whether the request takes entry.
 func (self *RecordExportArgs) takes(entry *RecordReadEntry) bool {
+	if entry.Kind().reservedRedaction() {
+		return false
+	}
 	header := entry.Header.Header
 	if header.GetTimeMillis() < self.SinceMillis || (0 < self.UntilMillis && self.UntilMillis <= header.GetTimeMillis()) {
 		return false
