@@ -7,7 +7,9 @@
 //	client     the owner's laptop's MailClient bound as M8World binds one, with what sending binds besides: the device's
 //	           identity key signing its o/ entries (Sidecar.Sign), the network's standing as GET /abuse/status answers
 //	           a verified standard network, and the laptop's SmtpDkimKeys as the burner selectors a burn retires
-//	           (MAIL-M9-03). Policy lets every member send as and listen on every alias (M9PolicySend)
+//	           (MAIL-M9-03), and with ClientProves the laptop's sender as the client's own (MailBinding.Sender), a
+//	           host that proves (FS-148's send case, paired_send.go). Policy lets every member send as and listen on
+//	           every alias (M9PolicySend)
 //	prover     the same laptop as the member's prover host (D-SMTP-18; §15.10's step 4): its SmtpProverHost writes its
 //	           p/, its SmtpOutboxRunner takes the member's o/ entries and its SmtpSender sends them, each over the member's
 //	           own mailbox as MAIL serves it (MailClient.SmtpMailbox, mailSmtpMailbox over o/, or/, p/ and DSN deposits),
@@ -73,6 +75,10 @@ type M9WorldSettings struct {
 	Sender func(settings *sidecar.SmtpSenderSettings)
 	// Runs the client's component (the file header's component row).
 	Component bool
+	// Binds the laptop's sender as its client's MailBinding.Sender, so the client is a host that proves: its CheckSend
+	// prices at the laptop's own cap, and a paired device's internet sends queue in its outbox (FS-148's send case,
+	// paired_send.go). False binds none.
+	ClientProves bool
 }
 
 func DefaultM9WorldSettings() *M9WorldSettings {
@@ -154,7 +160,7 @@ func NewM9World(t testing.TB, net *sidecartest.Net, settings *M9WorldSettings) *
 	if settings.Mail != nil {
 		settings.Mail(mailSettings)
 	}
-	self.Owner = m8.sendingClient(owner, self.OwnerEngine, mailSettings, &m8SendingParts{
+	parts := &m8SendingParts{
 		sign:      self.sign,
 		standing:  m9WorldStanding,
 		selectors: self.Dkim,
@@ -163,12 +169,32 @@ func NewM9World(t testing.TB, net *sidecartest.Net, settings *M9WorldSettings) *
 			defer self.stateLock.Unlock()
 			self.componentEvents = append(self.componentEvents, event)
 		},
-	})
+	}
+	if settings.ClientProves {
+		// the sender is built below over the client's own mailbox, before anything can check a send
+		parts.sender = &m9WorldSenderChecker{world: self}
+	}
+	self.Owner = m8.sendingClient(owner, self.OwnerEngine, mailSettings, parts)
 	self.buildProver(settings)
 	if settings.Component {
 		self.attach()
 	}
 	return self
+}
+
+// The laptop's sender as its client's MailBinding.Sender (M9WorldSettings.ClientProves), read at each check, since it
+// is built over the client's mailbox after the client.
+type m9WorldSenderChecker struct {
+	world *M9World
+}
+
+// See sidecar.MailSendChecker.
+func (self *m9WorldSenderChecker) Check(ctx context.Context, message *sidecar.SmtpOutboundMessage) (*sidecar.SmtpSendCheck, error) {
+	sender := self.world.Sender
+	if sender == nil {
+		return nil, errors.New("the laptop's sender is not built yet")
+	}
+	return sender.Check(ctx, message)
 }
 
 // The laptop's Sidecar.Sign: §6.9's Signed by the owner's identity key.
@@ -554,6 +580,8 @@ type m8SendingParts struct {
 	standing  func(ctx context.Context) (*sidecar.AbuseStatus, error)
 	selectors sidecar.MailBurnerSelectors
 	event     func(event sidecar.SidecarEvent)
+	// the client's MailBinding.Sender; nil binds none
+	sender sidecar.MailSendChecker
 }
 
 // A client of device bound as M8World.MailClient binds one, on engine and settings, with parts' sending binding.
@@ -589,6 +617,7 @@ func (self *M8World) sendingClient(device *sidecartest.AdmissionDevice, engine *
 		Standing:        parts.standing,
 		BurnerSelectors: parts.selectors,
 		Event:           parts.event,
+		Sender:          parts.sender,
 	})
 	return client
 }

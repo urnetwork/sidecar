@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
-// The programs' area skill (DESIGN-COMPUTE §20.9's sidecar-programs row, §29): selected only where the settings carry
-// it and a tier allows it, listed in the core's inventory only then, its rendering its SKILL.md and golden for every
-// profile, and its words §29's rules: what a program, a run and a schedule are, the person's actions no agent takes
-// (D-PROG-2), and what a scheduled run leaves waiting for the person.
+// The programs' area skill (DESIGN-COMPUTE §20.9's sidecar-programs row, §29): selected by default and where the
+// settings carry it, while a tier allows it, listed in the core's inventory only then, its rendering its SKILL.md and
+// golden for every profile, and its words §29's rules: what a program, a run and a schedule are, the person's actions
+// no agent takes (D-PROG-2), and what a scheduled run leaves waiting for the person.
 
 package sidecar
 
@@ -17,7 +17,8 @@ import (
 const testSkillProgramsInventoryLine = "- Read `sidecar-programs` " +
 	"for the program list and pages, and the actions that are the person's.\n"
 
-// The release carries the area only where the settings name it, and a network's tiers can withhold it.
+// The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
+// withhold it.
 func TestSkillProgramsSelection(t *testing.T) {
 	legacy := DefaultSidecarSettings()
 	legacy.Skill.Installed, legacy.Skill.Tiers = nil, nil
@@ -43,9 +44,9 @@ func TestSkillProgramsSelection(t *testing.T) {
 		settings *SidecarSettings
 		selected bool
 	}{
-		{name: "no settings"},
-		{name: "default settings", settings: DefaultSidecarSettings()},
-		{name: "settings predating the set", settings: legacy},
+		{name: "no settings", selected: true},
+		{name: "default settings", settings: DefaultSidecarSettings(), selected: true},
+		{name: "settings predating the set", settings: legacy, selected: true},
 		{name: "explicit selection", settings: selected, selected: true},
 		{name: "explicit selection with no known tier", settings: everyTier, selected: true},
 		{name: "a tier that withholds it", settings: withheld},
