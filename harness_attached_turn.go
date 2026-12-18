@@ -108,7 +108,7 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 	return err
 }
 
-// Complete exactly the active task. An adapter reports only its final
+// Only the active task can finish. An adapter reports only its final
 // message and stop reason. No later event can reopen this turn.
 func (self *AttachedHarnessHost) Complete(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
 	self.stateLock.Lock()
