@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -163,28 +164,41 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	world := newGitTestToolWorld(t, nil)
 	world.workspace.names.setDevice(NewId())
 	tools := harnessTestFileTools(t)
-	call := func(t *testing.T, id, name, args string) *fileCallActivity {
-		t.Helper()
+	ctx := t.Context()
+	execute := func(id, name, args string) (*fileCallActivity, error) {
 		held := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: id, ToolName: name, Workspace: world.workspace})
-		if _, err := tools[name].Execute(harnessCallContext(t.Context(), held), id, []byte(args), nil); err != nil {
-			t.Fatal(err)
+		if _, err := tools[name].Execute(harnessCallContext(ctx, held), id, []byte(args), nil); err != nil {
+			return nil, err
 		}
-		return held.files.Swap(nil)
+		return held.files.Swap(nil), nil
 	}
-	var writes [2]*fileCallActivity
-	// Join both parallel writers before either result is consumed.
-	t.Run("writers", func(t *testing.T) {
-		for i, text := range []string{"first", "second"} {
-			t.Run(text, func(t *testing.T) {
-				t.Parallel()
-				writes[i] = call(t, text, "write", `{"path":"same.md","content":"`+text+`"}`)
-			})
+	// Both writers reach the start gate before either runs. Join them
+	// before the test reads any result or reports a worker's error.
+	var ready, writers sync.WaitGroup
+	start := make(chan struct{})
+	texts := [...]string{"first", "second"}
+	var writes [len(texts)]*fileCallActivity
+	var writeErrors [len(texts)]error
+	ready.Add(len(texts))
+	for i, text := range texts {
+		writers.Go(func() {
+			ready.Done()
+			<-start
+			writes[i], writeErrors[i] = execute(text, "write", `{"path":"same.md","content":"`+text+`"}`)
+		})
+	}
+	ready.Wait()
+	close(start)
+	writers.Wait()
+	for i, err := range writeErrors {
+		if err != nil {
+			t.Fatalf("%s write failed: %v", texts[i], err)
 		}
-	})
+	}
 	created := 0
 	var file Id
 	var latest string
-	for i, text := range []string{"first", "second"} {
+	for i, text := range texts {
 		links := writes[i].take(&world.workspace.names, world.fileKey(text))
 		sum := sha256.Sum256([]byte(text))
 		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) {
@@ -206,10 +220,18 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	if created != 1 || latest == "" {
 		t.Fatal("expected one created file and one overwrite")
 	}
+	call := func(id, name, args string) *fileCallActivity {
+		t.Helper()
+		activity, err := execute(id, name, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return activity
+	}
 	results := map[string]*fileCallActivity{}
-	results["read"] = call(t, "read", "read", `{"path":"same.md"}`)
-	results["edit"] = call(t, "edit", "edit", `{"path":"same.md","edits":[{"oldText":"`+latest+`","newText":"edited"}]}`)
-	results["overwrite"] = call(t, "overwrite", "write", `{"path":"same.md","content":"next"}`)
+	results["read"] = call("read", "read", `{"path":"same.md"}`)
+	results["edit"] = call("edit", "edit", `{"path":"same.md","edits":[{"oldText":"`+latest+`","newText":"edited"}]}`)
+	results["overwrite"] = call("overwrite", "write", `{"path":"same.md","content":"next"}`)
 	for id, content := range map[string]string{"read": latest, "edit": "edited", "overwrite": "next"} {
 		links := results[id].take(&world.workspace.names, world.fileKey(id))
 		sum := sha256.Sum256([]byte(content))
