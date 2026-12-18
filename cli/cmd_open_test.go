@@ -223,3 +223,81 @@ func TestUrOpenImmediateHold(t *testing.T) {
 		}
 	})
 }
+
+// Script only the prompt for an independent attached version.
+type testUrDisplacedTty struct {
+	urTty
+	output  strings.Builder
+	choice  string
+	prompts int
+}
+
+// Capture terminal output without executing an editor.
+func (self *testUrDisplacedTty) Write(data []byte) (int, error) {
+	return self.output.Write(data)
+}
+
+// Count each explicit consent request.
+func (self *testUrDisplacedTty) readLine() (string, error) {
+	self.prompts++
+	return self.choice, nil
+}
+
+// Absolute mounted files and relative agent workspaces are eligible in
+// place. A draft, remote host or changed path must never launch there.
+func TestUrOpenInPlace(t *testing.T) {
+	name := filepath.ToSlash(filepath.Join(t.TempDir(), "notes", "one.md"))
+	editor := &urFileEditor{opened: &sidecar.FileEditorResult{State: "opened", Path: name}}
+	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") {
+		t.Fatal("mounted path selection")
+	}
+	editor.opened.Path = "notes/one.md"
+	if editor.inPlace("") {
+		t.Fatal("unscoped relative path")
+	}
+	editor.selection.AgentId = "writer"
+	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") || editor.inPlace("notes/one.md") {
+		t.Fatal("workspace path selection")
+	}
+	editor.host = "remote"
+	if editor.inPlace(name) {
+		t.Fatal("remote selected in place")
+	}
+	editor.host = ""
+	editor.opened.State = "draft"
+	if editor.inPlace(name) {
+		t.Fatal("draft selected in place")
+	}
+	editor.opened.State = "opened"
+	editor.opened.Path = "notes/../one.md"
+	if editor.inPlace("") {
+		t.Fatal("unclean path")
+	}
+}
+
+// The default leaves the saved file alone. Only the explicit draft
+// gesture dispatches a command, never for an incomplete version.
+func TestUrOpenDisplaced(t *testing.T) {
+	tty := &testUrDisplacedTty{}
+	editor := &urFileEditor{tty: tty, opened: &sidecar.FileEditorResult{SessionId: "one"}}
+	calls := 0
+	editor.call = func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		calls++
+		if method != "files.draft" || args.SessionId != "one" || args.Text != "attached" {
+			t.Fatal("unexpected recovery action")
+		}
+		return &sidecar.FileEditorAnswer{}, nil
+	}
+	result := &sidecar.FileEditorResult{State: "external_conflict", Text: "attached"}
+	if err := editor.displaced(t.Context(), result); err != nil || calls != 0 || tty.prompts != 1 {
+		t.Fatal("default made a draft")
+	}
+	tty.choice = "d"
+	if err := editor.displaced(t.Context(), result); err != nil || calls != 1 || tty.prompts != 2 {
+		t.Fatal("explicit draft was lost")
+	}
+	result.ReadOnly, result.Text = "See file history", "withheld"
+	if err := editor.displaced(t.Context(), result); err != nil || calls != 1 || tty.prompts != 2 || strings.Contains(tty.output.String(), "withheld") {
+		t.Fatal("unsafe recovery")
+	}
+}

@@ -4,7 +4,13 @@
 // resident on this device and the same version the editor opened.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"crypto/sha256"
+	"path/filepath"
+
+	"google.golang.org/protobuf/proto"
+)
 
 // Scope is the workspace or repository. Default-branch Harness tools
 // never wait on an unrelated branch or another agent's workspace.
@@ -62,6 +68,79 @@ type fileInPlace interface {
 	external(ctx context.Context, base *fileEditorVersion, finished bool) (*fileEditorVersion, error)
 }
 
+// The restore point holds all attached versions. An active editor only
+// needs the latest independently attributed write to the exact path.
+// A nil payload permits a history notice only (QD-2026).
+type fileObservedWrite struct {
+	digest  [sha256.Size]byte
+	content []byte
+}
+
+// Observe only the interval during which the terminal owns the file.
+// Consume its one pending observation even on an unsuccessful refresh.
+func (self *fileEditors) watchExternal(editor *fileOpenSession, name string) *fileObservedWrite {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	previous := editor.observed
+	editor.watchPath, editor.observed = name, nil
+	return previous
+}
+
+// The attached-session scanner supplies the file's own hash and at
+// most the bytes already sealed without redaction. No file reads here.
+func (self *Sidecar) FileObservedWrite(name string, digest, sealed []byte) {
+	identity := self.Identity()
+	if identity == nil || !filepath.IsAbs(name) || len(digest) != sha256.Size {
+		return
+	}
+	active, ok := self.fileEditors.Load().(*fileEditors)
+	if !ok {
+		return
+	}
+	name = filepath.ToSlash(filepath.Clean(name))
+	digestOnly := &fileObservedWrite{digest: [sha256.Size]byte(digest)}
+	var verified *fileObservedWrite
+	active.stateLock.Lock()
+	defer active.stateLock.Unlock()
+	for _, editor := range active.sessions {
+		if editor.device != identity.SidecarId || editor.watchPath != name {
+			continue
+		}
+		editor.observed = digestOnly
+		if sealed != nil && len(sealed) <= editor.session.settings.EditByteCount {
+			if verified == nil {
+				if sha256.Sum256(sealed) != digestOnly.digest {
+					sealed = nil
+					continue
+				}
+				verified = &fileObservedWrite{digest: digestOnly.digest, content: append([]byte{}, sealed...)}
+			}
+			editor.observed = verified
+		}
+	}
+}
+
+// Check the active redactor again at exit. Content made sensitive since
+// the scan must never enter a terminal's recovery prompt.
+func fileExternalOffer(redactor *Redactor, result *FileEditorResult, observed *fileObservedWrite, current *fileEditorVersion, settings *FileEditorSettings) {
+	result.State = "external_conflict"
+	result.Text = ""
+	result.ReadOnly = "See file history"
+	if observed.content == nil || current.viewOnly != "" || fileEditorDecode(current.data, settings).reason != "" {
+		return
+	}
+	if redactor == nil {
+		return
+	}
+	if _, matches := redactor.Redact(observed.content); len(matches) != 0 {
+		return
+	}
+	text := fileEditorDecode(observed.content, settings)
+	if text.reason == "" {
+		result.Text, result.ReadOnly = text.text, ""
+	}
+}
+
 // An external editor has already saved in place. Record what changed
 // without replaying a write over anything that arrived since it closed.
 func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool) (*FileEditorResult, error) {
@@ -85,6 +164,10 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 		editor.external = false
 	}
 	revision, err := target.external(ctx, session.base, finished)
+	var observed *fileObservedWrite
+	if finished {
+		observed = self.editors().watchExternal(editor, "")
+	}
 	if err != nil || revision == nil || revision.token == "" || (!finished && revision.token != session.base.token) {
 		session.setHold(false)
 		if err != nil {
@@ -92,20 +175,43 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 		}
 		return nil, ErrFileVersionChanged
 	}
-	state := "unchanged"
+	name := revision.path
+	if workspace, ok := editor.store.fileOpenTarget.(*fileWorkspaceTarget); ok {
+		name = filepath.ToSlash(filepath.Join(workspace.agent.workspace.HostPath(), name))
+	}
+	result := &FileEditorResult{State: "unchanged", Path: name, SessionId: id, Version: revision.token}
 	if !finished {
 		editor.external = true
-		state = "external"
-	} else if revision.token != session.base.token {
-		if err := self.recordFileChange(ctx, session.base, revision); err != nil {
+		self.editors().watchExternal(editor, name)
+		result.State = "external"
+		return result, nil
+	}
+	if observed != nil && observed.digest == sha256.Sum256(revision.data) {
+		// The attached writer's version is still on disk. Never claim it.
+		session.base = revision
+		result.State = "changed"
+		return result, nil
+	}
+	if revision.token != session.base.token || observed != nil {
+		before := session.base
+		if observed != nil {
+			before = &fileEditorVersion{path: session.base.path}
+			if observed.content != nil {
+				before.data = observed.content
+				before.link = proto.CloneOf(session.base.link)
+				before.link.Sha256 = observed.digest[:]
+				before.token = fileVersionToken(before.link)
+			}
+		}
+		if err := self.recordFileChange(ctx, before, revision); err != nil {
 			return nil, err
 		}
 		session.base = revision
-		state = "saved"
+		result.State = "saved"
 	}
-	name := revision.path
-	if workspace, ok := editor.store.fileOpenTarget.(*fileWorkspaceTarget); ok {
-		name = workspace.agent.workspace.HostPath() + "/" + name
+	if observed != nil {
+		_, redactor, _, _ := self.fileRecorder()
+		fileExternalOffer(redactor, result, observed, revision, session.settings)
 	}
-	return &FileEditorResult{State: state, Path: name, SessionId: id, Version: revision.token}, nil
+	return result, nil
 }

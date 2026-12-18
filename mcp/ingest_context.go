@@ -412,6 +412,28 @@ func (self *Ingest) captureScanWithLock(ctx context.Context, run *ingestRun, red
 	self.captureScanResultWithLock(ctx, run, redactor, scan)
 }
 
+// A local editor may offer the last independently attributed version
+// an in-place save displaced. The restore point owns the full history.
+type ingestFileObserver interface {
+	FileObservedWrite(name string, digest, sealed []byte)
+}
+
+// Only a named edit or shell write from a verified scan may be offered.
+// Pass a hash alone for the history notice if any bytes were withheld.
+func ingestObserveFile(observer ingestFileObserver, point *RestorePoint, change *RestoreChange, sealed []byte) {
+	if observer == nil || point == nil || !filepath.IsAbs(point.root) || change.After == nil || change.After.Kind != RestoreKindFile {
+		return
+	}
+	if change.Attribution != RestoreAttributionEdit && change.Attribution != RestoreAttributionShell {
+		return
+	}
+	name := filepath.FromSlash(change.Path)
+	if !filepath.IsLocal(name) || filepath.Clean(name) != name || name == "." {
+		return
+	}
+	observer.FileObservedWrite(filepath.Join(point.root, name), change.After.Sha256, sealed)
+}
+
 // A scan's change entry and blobs: nothing for a scan that found no change and no commit. Answers each changed path's
 // after hash as sealed (ingest_sealed_hash.go), by the scan's path, for the file event that ran the scan.
 func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, scan *RestoreScan) map[string][]byte {
@@ -441,6 +463,7 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		PathCount:  uint32(scan.PathCount),
 		Capture:    ingestChangeCaptureHooks | ingestChangeCaptureScan,
 	}
+	observer, _ := run.network.(ingestFileObserver)
 	for _, change := range scan.Changes {
 		// the path a card reads, redacted once for the row, its blob and the run's touched paths (ingest_runcard.go)
 		path := self.cardPathWithLock(ctx, run, redactor, change.Path)
@@ -474,6 +497,16 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 				self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapOversize)
 			} else if entryId := self.captureBlobWithLock(ctx, run, change, path, afterSha256, redacted, matches); entryId != nil {
 				row.BlobEntryId = entryId
+			}
+			if observer != nil {
+				var sealed []byte
+				if change.AfterBytes != nil && path == change.Path && len(matches) == 0 && slices.Contains(run.state.BlobHashes, hex.EncodeToString(afterSha256)) {
+					sealed = redacted
+					if len(redacted) == 0 {
+						sealed = []byte{}
+					}
+				}
+				ingestObserveFile(observer, point, change, sealed)
 			}
 		}
 		body.Paths = append(body.Paths, row)
