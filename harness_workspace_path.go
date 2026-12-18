@@ -25,6 +25,7 @@ var (
 
 // What a workspace is made with.
 type harnessWorkspaceArgs struct {
+	volume harnessVolumeObserver
 	// The directory the workspace is made in: the OS temp directory on desktops, the app's cache directory on phones;
 	// unread in the browser, whose workspace is memory.
 	Parent string

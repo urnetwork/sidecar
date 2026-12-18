@@ -121,8 +121,14 @@ func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool {
 			return nil, err
 		}
 		sample := &HarnessHostSample{SidecarId: id, At: harness.clock.Now(), Foreground: harness.inForeground(), Model: runtime.GOARCH}
-		if err := sampler.read(sample, harness.workspaceArgs().Parent); err != nil {
+		parent := harness.workspaceArgs().Parent
+		if err := sampler.read(sample, parent); err != nil {
 			return nil, err
+		}
+		for i := range sample.Volumes {
+			if sample.Volumes[i].Name == "workspace" {
+				sample.Volumes[i].BytesPerSecond = harness.workspaceRate.sample(parent)
+			}
 		}
 		return sample, nil
 	}
