@@ -214,6 +214,15 @@ func (self *chutesProvider) teeRoute(modelId string) (computeTeeRoute, error) {
 	return route, nil
 }
 
+// The service document, account key and signer can each block after the broker's last admission check.
+func (self *chutesProvider) canInvoke(ctx context.Context) bool {
+	if self.args.paymentStopped == nil {
+		return false
+	}
+	stopped, err := self.args.paymentStopped(ctx)
+	return !stopped && err == nil && ctx.Err() == nil
+}
+
 // The broker half bound to route, over this provider's key, transport and clock: what the broker's TEE path sends a
 // call through under its operation (broker_tee_settle.go). It does no I/O.
 func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTeeAdapter, error) {
@@ -230,6 +239,7 @@ func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTee
 		route:     route,
 		apiKey:    self.apiKey,
 		authorize: self.authorizeGammaRequest(payment),
+		canInvoke: self.canInvoke,
 		transport: transport,
 		now:       self.args.Clock.Now,
 	})

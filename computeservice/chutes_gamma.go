@@ -149,6 +149,10 @@ func (self *chutesProvider) authorizeGammaRequest(payment ComputeProviderPayment
 		if err != nil {
 			return err
 		}
+		// Account and instance reads carry no spend and remain available for reconciliation.
+		if request.Method == http.MethodPost && !self.canInvoke(ctx) {
+			return errComputeTeeRefused
+		}
 		signature, err := signer.SignBtauth(ctx, self.Id(), message)
 		if err != nil {
 			return errors.New("chutes: btauth signature refused")

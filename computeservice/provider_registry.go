@@ -55,6 +55,8 @@ var ErrComputeProviderDisabled = errors.New("compute provider disabled")
 // What an adapter's constructor takes. Nothing is read at construction: the policy, the credentials and the network
 // are reached at each call, so a constructor does no I/O.
 type ComputeProviderArgs struct {
+	// The latest platform stop for a billable relay. A missing reader refuses paid work.
+	paymentStopped func(context.Context) (bool, error)
 	// Authenticated TEE billing lookups, where installed.
 	TeeAuthority ComputeTeeAuthority
 	// The provider being built.
@@ -134,6 +136,18 @@ type ComputeProviderRegistryArgs struct {
 	testRegistrations []*computeProviderRegistration
 	// A test's status source, in place of the store over Db.
 	testStatuses computeProviderStatusSource
+}
+
+// Provider status can be cached. An authorization to spend must read the primary each time.
+func (self *ComputeProviderRegistryArgs) paymentStopped(ctx context.Context) (bool, error) {
+	if self.Db == nil {
+		return true, nil
+	}
+	db, err := self.Db()
+	if err != nil {
+		return true, err
+	}
+	return NewComputeChainStop(db).Standing(ctx)
 }
 
 // The adapters a deployment enables and their gating. See the file header.
@@ -217,10 +231,11 @@ func NewComputeProviderRegistry(args *ComputeProviderRegistryArgs) (*ComputeProv
 			authority = args.Tee.Authority
 		}
 		adapter, err := registration.construct(&ComputeProviderArgs{
-			TeeAuthority: authority,
-			Id:           id,
-			Settings:     settings,
-			Policy:       policy,
+			paymentStopped: args.paymentStopped,
+			TeeAuthority:   authority,
+			Id:             id,
+			Settings:       settings,
+			Policy:         policy,
 			Credentials: func() ([]byte, error) {
 				return computeProviderCredentials(args.SecretFile, settings, id)
 			},

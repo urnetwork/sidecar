@@ -143,11 +143,13 @@ func (self *testChutesGamma) RoundTrip(request *http.Request) (*http.Response, e
 // Construct the actual registry adapter over the signed fixture policy.
 func (self *testChutesGamma) provider(t *testing.T, w *testTeeRelay) *chutesProvider {
 	t.Helper()
+	pinTestChutesTeeRoute(w)
 	settings := DefaultComputeChutesProviderSettings()
 	settings.Tee = testChutesTeeSettings()
 	settings.Gamma = self.config
 	args := &ComputeProviderArgs{
-		Settings: DefaultComputeProviderSettings(), Policy: func() *sidecar.ComputePolicy { return w.policy },
+		paymentStopped: func(context.Context) (bool, error) { return false, nil },
+		Settings:       DefaultComputeProviderSettings(), Policy: func() *sidecar.ComputePolicy { return w.policy },
 		HttpClient: &http.Client{Transport: self}, HotkeySigner: self, Clock: sidecartest.NewFakeClock(w.now),
 		Credentials: func() ([]byte, error) { t.Fatal("gamma read USDC credentials"); return nil, nil },
 	}

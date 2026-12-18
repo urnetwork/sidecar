@@ -291,6 +291,11 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 	}
 	dispatch := op.dispatch()
 	reply, submitted, err := self.adapter.invoke(ctx, dispatch, deadline, call)
+	// An explicit refusal before submission leaves both holds with the broker. A transport
+	// error or an inconsistent dispatch receipt always requires reconciliation.
+	if err == errComputeTeeRefused && submitted == (computeTeeDispatch{}) && reply == nil {
+		return nil, self.beforeSend(ctx, op, true)
+	}
 	if err != nil || submitted != dispatch || !request.owns(stream) || reply == nil || reply.Body == nil ||
 		!computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {
 		if reply != nil && reply.Body != nil {

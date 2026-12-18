@@ -58,7 +58,8 @@ func SetComputeTeeFixture(deps *ComputeEngineDeps, args *ComputeTeeFixtureArgs) 
 	settings.UsdcFallback = true
 	policy := func() *sidecar.ComputePolicy { return args.Policy }
 	chutes, err := newChutesProvider(&ComputeProviderArgs{
-		Settings: DefaultComputeProviderSettings(), Policy: policy, Clock: args.Clock, HttpClient: &http.Client{Transport: args.Transport},
+		paymentStopped: func(context.Context) (bool, error) { return false, nil },
+		Settings:       DefaultComputeProviderSettings(), Policy: policy, Clock: args.Clock, HttpClient: &http.Client{Transport: args.Transport},
 		Credentials: func() ([]byte, error) { return []byte("api_key: fixture-key\n"), nil },
 	}, settings)
 	if err != nil {

@@ -31,12 +31,13 @@ func newTestChutesProvider(t *testing.T, w *testTeeRelay, api *testChutesTeeApi,
 	settings.Tee = testChutesTeeSettings()
 	settings.UsdcFallback = true
 	provider, err := newChutesProvider(&ComputeProviderArgs{
-		Id:          ComputeProviderIdChutes,
-		Settings:    DefaultComputeProviderSettings(),
-		Policy:      func() *sidecar.ComputePolicy { return w.policy },
-		Credentials: func() ([]byte, error) { return []byte(credentials), nil },
-		HttpClient:  &http.Client{Transport: api.transport()},
-		Clock:       sidecartest.NewFakeClock(w.now),
+		paymentStopped: func(context.Context) (bool, error) { return false, nil },
+		Id:             ComputeProviderIdChutes,
+		Settings:       DefaultComputeProviderSettings(),
+		Policy:         func() *sidecar.ComputePolicy { return w.policy },
+		Credentials:    func() ([]byte, error) { return []byte(credentials), nil },
+		HttpClient:     &http.Client{Transport: api.transport()},
+		Clock:          sidecartest.NewFakeClock(w.now),
 	}, settings)
 	if err != nil {
 		t.Fatal(err)

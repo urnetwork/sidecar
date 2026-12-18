@@ -101,6 +101,7 @@ type computeChutesTeeArgs struct {
 	// URnetwork's Chutes API key, read at each request from the deployment's vault.
 	apiKey    func(ctx context.Context) (string, error)
 	authorize func(context.Context, *http.Request, []byte) error
+	canInvoke func(context.Context) bool
 	// The HTTPS transport to Chutes' API; the adapter's client follows no redirect over it.
 	transport http.RoundTripper
 	// The broker's clock.
@@ -113,6 +114,7 @@ type computeChutesTeeAdapter struct {
 	pinned    computeTeeRoute
 	apiKey    func(ctx context.Context) (string, error)
 	authorize func(context.Context, *http.Request, []byte) error
+	canInvoke func(context.Context) bool
 	client    *http.Client
 	now       func() time.Time
 }
@@ -121,8 +123,8 @@ var _ computeTeeAdapter = (*computeChutesTeeAdapter)(nil)
 
 // An adapter over args, refused where a member is missing, the settings do not validate or the route is not whole.
 func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAdapter, error) {
-	if args == nil || args.apiKey == nil || args.transport == nil || args.now == nil {
-		return nil, errors.New("chutes TEE adapter: settings, a route, an API key, a transport and a clock")
+	if args == nil || args.apiKey == nil || args.canInvoke == nil || args.transport == nil || args.now == nil {
+		return nil, errors.New("chutes TEE adapter: settings, a route, an API key, a stop check, a transport and a clock")
 	}
 	if err := args.settings.Validate(); err != nil {
 		return nil, err
@@ -137,6 +139,7 @@ func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAd
 		pinned:    route,
 		apiKey:    args.apiKey,
 		authorize: args.authorize,
+		canInvoke: args.canInvoke,
 		client: &http.Client{
 			Transport: args.transport,
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -239,6 +242,10 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 	request.Header.Set(computeChutesHeaderInstanceId, call.InstanceId)
 	request.Header.Set(computeChutesHeaderNonce, call.E2eNonce)
 	request.Header.Set(computeChutesHeaderStream, strconv.FormatBool(call.Stream))
+	// Recheck after waiting for either the gamma signature or the approved fallback's key.
+	if !self.canInvoke(ctx) {
+		return nil, none, errComputeTeeRefused
+	}
 	// the exclusive deadline, at the send
 	if now := self.now(); now.IsZero() || !now.Before(until) {
 		return nil, none, errComputeChutesRefused
