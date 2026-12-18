@@ -12,7 +12,7 @@
 // It is a Harness tool only, on both profiles: §15.2 lists no MCP models_list, and registerMcpTools would serve it to
 // every external session (compute-plan-inference-small-readings, QD-1247). Like the files and grep tools, it is not on
 // the js leg, which holds none of the compute labels it gives. It reads nothing outside the device and
-// taints nothing: every name it gives is a canonical name the release manifest or the signed policy carries, since the
+// taints nothing for inference models: every name it gives is a canonical name the release manifest or the signed policy carries, since the
 // checks refuse any remote model the policy does not cover; a name that were not would be given only within §6.3's
 // grammar and InferSettings.NameMaxByteCount, between the untrusted-data markers. Safe for concurrent use.
 
@@ -60,17 +60,24 @@ func newInferModelsListTool(harness *Harness) (HarnessTool, error) {
 	if harness == nil || harness.router == nil {
 		return nil, errors.New("models_list needs the Harness's router")
 	}
-	return &inferModelsListTool{router: harness.router, settings: DefaultInferSettings()}, nil
+	tool := &inferModelsListTool{router: harness.router, settings: DefaultInferSettings()}
+	if skill, ok := harness.skill.(*AgentsHarnessSkill); ok && skill != nil && skill.tools != nil {
+		tool.source = skill.tools.args.attached
+	}
+	return tool, nil
 }
 
 // models_list over a router.
 type inferModelsListTool struct {
+	source   *Sidecar
 	router   InferRouter
 	settings *InferSettings
 }
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
+	// Session display names are marked and taint the read. Use harness_run for these rows.
+	Session string `json:"session,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`
@@ -225,9 +232,33 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		}
 		return 0
 	})
+	trust := HarnessToolTrusted
+	if self.source != nil && read.Filter != inferModelsListFilterLocal && read.Filter != inferModelsListFilterTee {
+		if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil && !call.Run().LimitedUse() {
+			rows := &InferModelsListing{}
+			self.source.appendAttachedModels(ctx, &InferModelsFilter{Provider: read.Filter}, rows)
+			for _, row := range rows.Entries {
+				if row.Attached == nil || row.Unavailable != "" {
+					continue
+				}
+				if trust != HarnessToolUntrusted {
+					if err := call.Run().Taint(ctx, RunTaintUntrustedData); err != nil {
+						return nil, err
+					}
+					trust = HarnessToolUntrusted
+				}
+				answer.Models = append(answer.Models, &inferModelsListEntry{
+					Name:    HarnessUntrustedText("session model", row.Name),
+					Session: HarnessUntrustedText("attached session", row.Attached.Display()),
+					Label:   row.Label, Provider: row.Provider, Efforts: row.Efforts,
+					DisclosureAcknowledged: row.Attached.Disclosure != nil && row.Attached.Disclosure.Acknowledged,
+				})
+			}
+		}
+	}
 	encoded, err := json.Marshal(answer)
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: string(encoded), Details: encoded, Trust: HarnessToolTrusted}, nil
+	return &HarnessToolResult{Text: string(encoded), Details: encoded, Trust: trust}, nil
 }
