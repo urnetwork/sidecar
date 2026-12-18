@@ -258,8 +258,13 @@ func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSetti
 	span := max(0, self.Due.Sub(self.Requested))
 	left := self.Due.Sub(at)
 	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
+	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
+		if estimated := self.Requested.Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
+			target = estimated
+		}
+	}
 	if self.FirstReady.IsZero() && target.Before(at) {
-		self.BehindMinutes = int(at.Sub(target) / time.Minute)
+		self.BehindMinutes = harnessDueMinutes(at.Sub(target))
 	}
 	switch {
 	case left <= 0:

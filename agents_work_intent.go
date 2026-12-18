@@ -119,7 +119,7 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 	}
 	intent := &agentWorkIntent{Ask: ask, Done: done}
 	if len(self.FirstPass) != 0 {
-		intent.FirstPass, err = decodeAgentWorkArray[string](self.FirstPass, "first_pass", settings.FirstPassCount)
+		intent.FirstPass, err = decodeAgentWorkArray[string](self.FirstPass, settings.FirstPassCount, "first_pass")
 		if err != nil {
 			return nil, err
 		}
@@ -130,7 +130,7 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 		}
 	}
 	if len(self.Later) != 0 {
-		intent.Later, err = decodeAgentWorkArray[agentWorkLaterItem](self.Later, "later", settings.LaterCount)
+		intent.Later, err = decodeAgentWorkArray[agentWorkLaterItem](self.Later, settings.LaterCount, "later")
 		if err != nil {
 			return nil, err
 		}

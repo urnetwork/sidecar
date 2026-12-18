@@ -89,7 +89,11 @@ func (self *harnessAgent) canStartStep(step AgentWorkStep, reading HarnessDeadli
 	if reading.Phase == "Overdue" || reading.Phase == "finalize" {
 		return errors.New("leave later work for the next run")
 	}
-	if reading.FirstReady.IsZero() && (!self.weakHarness() || self.controls.RefuseLater.enabled(false) || reading.BehindMinutes > 0) {
+	weak := self.weakHarness()
+	if reading.FirstReady.IsZero() && weak && reading.BehindMinutes > 0 {
+		return errors.New("the first pass is due: deliver it before later work")
+	}
+	if reading.FirstReady.IsZero() && (!weak || self.controls.RefuseLater.enabled(false)) {
 		open := self.remainingPass()
 		ids := make([]string, 0, len(open.Steps))
 		for _, pending := range open.Steps {
