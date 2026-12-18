@@ -99,7 +99,7 @@ var urHarnessExecutable = func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Abs(executable)
+	return urStableCommandPath(executable)
 }
 
 // The person's home, under which a user install's files go. A test replaces it.

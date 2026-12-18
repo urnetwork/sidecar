@@ -800,7 +800,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]no git found, so this daemon serves no local git tier: %s", err)
 		}
-		if executable, err := os.Executable(); err == nil {
+		if executable, err := urHarnessExecutable(); err == nil {
 			urDaemonClients.HookCommand, urDaemonClients.HookEnvironment = urDaemonGitHookCommand(executable, cli.instance)
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
