@@ -226,7 +226,8 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 	child := step.Agent
 	specification := &HarnessLaunchSpec{
 		Name: "step-" + receipt.Launch, Model: child.Model, Instructions: child.Instructions,
-		Tools: slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
+		AnswerSchema: slices.Clone(child.AnswerSchema),
+		Tools:        slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
 	}
 	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
 		return err

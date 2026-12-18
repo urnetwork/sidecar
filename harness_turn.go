@@ -228,9 +228,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.stopReason == HarnessStopEnded && 0 < len(self.branches) {
 		branches = self.publishBranches(ctx)
 	}
+	typed := self.settledTypedAnswer(newMessages, end)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.lastTypedPassed = typed
 		self.lastStopReason = end.stopReason
 		self.lastCheckPassed = self.amplifier.checks.status == "passed"
 		self.lastBranches = branches

@@ -152,21 +152,30 @@ func (self *harnessAgent) readerAnswer(ctx context.Context, caller *harnessAgent
 		return "", err
 	}
 	if self.run.Tainted() {
-		hashes := make([][sha256.Size]byte, 0, len(values))
-		for _, text := range values {
-			hashes = append(hashes, safetyTargetHash(text))
-		}
-		raw, err := json.Marshal(hashes)
-		if err != nil {
+		if err := caller.rememberReaderTargets(ctx, values); err != nil {
 			return "", err
 		}
-		entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), caller.turnPoint().leaf, caller.harness.clock.Now(), harnessReaderMarker, raw)
-		if err := caller.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
-			return "", err
-		}
-		caller.run.readerTargets.record(hashes, caller.harness.settings.ReaderTargetCount)
 	}
 	return answer, nil
+}
+
+// Local and attached readers install the same durable target safeguards
+// before a tainted answer reaches the person's agent.
+func (self *harnessAgent) rememberReaderTargets(ctx context.Context, values []string) error {
+	hashes := make([][sha256.Size]byte, 0, len(values))
+	for _, text := range values {
+		hashes = append(hashes, safetyTargetHash(text))
+	}
+	raw, err := json.Marshal(hashes)
+	if err != nil {
+		return err
+	}
+	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), self.turnPoint().leaf, self.harness.clock.Now(), harnessReaderMarker, raw)
+	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
+		return err
+	}
+	self.run.readerTargets.record(hashes, self.harness.settings.ReaderTargetCount)
+	return nil
 }
 
 // Check the target, not arbitrary data from the reader used as content.

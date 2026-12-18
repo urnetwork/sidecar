@@ -32,7 +32,8 @@ type harnessStepLauncher func(context.Context, *harnessAgent, *HarnessLaunchSpec
 // tool-less declaration inherits an unknown default set, so it stays too.
 func (self *harnessAgent) portableStep(step AgentWorkStep) bool {
 	if step.Agent == nil || step.Agent.Workspace != "" || len(step.After) > 0 || len(step.Makes) > 0 ||
-		len(step.Agent.Tools) == 0 || self.run.Tainted() || self.restrictedProgram {
+		len(step.Agent.Tools) == 0 || self.run.Tainted() || self.restrictedProgram || self.spec == nil || self.spec.Program != nil ||
+		len(step.Agent.AnswerSchema) == 0 {
 		return false
 	}
 	if marks, err := self.run.Marks(); err != nil || marks != 0 {
@@ -91,6 +92,10 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) (bool, error) {
 	if self.harness.hosts == nil || self.lifeCtx == nil || !self.portableStep(step) {
 		return false, nil
+	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.harness.settings.ReaderValueCount)
+	if err != nil || reader == nil {
+		return true, errHarnessReaderSchema
 	}
 	targets := self.stepTargets(ctx, step)
 	if len(targets) < 2 {
@@ -152,14 +157,14 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 	child.onDone(sync.OnceFunc(func() {
 		defer release()
 		stopCancel()
-		self.receiveHostStep(receipt, source, child, lease.ctx, limit)
+		self.receiveHostStep(receipt, source, child, lease.ctx, limit, reader)
 	}))
 	return true, nil
 }
 
 // Failed checks or lost authorization must never pass an authored answer
 // to the parent. Its ordinary step journal rejects late or duplicate results.
-func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source HarnessHostSource, child harnessPlacedChild, ctx context.Context, limit *harnessTimedAction) {
+func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source HarnessHostSource, child harnessPlacedChild, ctx context.Context, limit *harnessTimedAction, reader *harnessReaderSchema) {
 	if self.lifeCtx.Err() != nil {
 		return
 	}
@@ -168,12 +173,14 @@ func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source Ha
 	text := "A plan child did not return a usable answer."
 	if child.Checked() && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 		caller, answer, err := child.parentAnswer(ctx)
-		if err == nil && caller != nil && caller.Kind == HarnessOriginRun &&
+		canonical, values, check := reader.answer(answer)
+		if err == nil && check == nil && caller != nil && caller.Tainted && caller.Kind == HarnessOriginRun &&
 			caller.RunId != nil && *caller.RunId != (Id{}) && caller.AgentId != nil && *caller.AgentId != (Id{}) &&
-			answer != "" && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
+			answer != "" && limit.available() && source.Allowed(ctx) && ctx.Err() == nil &&
+			self.rememberReaderTargets(ctx, values) == nil && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 			origin = caller
 			state = AgentWorkDone
-			text = "Child answer\n" + answer
+			text = "Child answer\n" + canonical
 		}
 	}
 	if err := self.deliverStepMessage(self.lifeCtx, origin, text, receipt.finish(state)); err != nil && self.harness.log != nil {

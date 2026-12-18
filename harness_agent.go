@@ -273,6 +273,7 @@ type harnessAgent struct {
 	lastStopReason string
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
+	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
 }
