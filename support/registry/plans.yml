@@ -1,5 +1,5 @@
 # plans owns identifiers 38000–38999. Bump version when adding definitions.
-version: 1
+version: 2
 
 enums:
   # a plan by its id in §30.4's closed set, any other id the caller named as other
@@ -67,3 +67,8 @@ codes:
   - {code: disclosure_in_grace, number: 38011, severity: info, fields: [plan]}
   # connecting a plan refused, by the class of why, with no one asked
   - {code: disclosure_refused, number: 38012, severity: degraded, fields: [plan, plan_disclosure_refusal]}
+  # outcomes of the person's sign-in and end, never an account, a host or an issuer's response
+  - {code: signed_in, number: 38020, severity: info, fields: [plan]}
+  - {code: sign_in_refused, number: 38021, severity: degraded, fields: [plan]}
+  - {code: disconnected, number: 38022, severity: info, fields: [plan]}
+  - {code: revoke_failed, number: 38023, severity: degraded, fields: [plan]}
