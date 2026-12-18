@@ -36,7 +36,7 @@ const harnessParallelGuidance = "Give the child what it needs. While something w
 // The strong prompt's limits paragraph (§42.11) and the delegation guidance.
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or the environment is broken, say so with report_problem.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance
+the run's to use. If the task or the environment is broken, say so with report_problem.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessDeadlineGuidance
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.

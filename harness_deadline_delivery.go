@@ -147,6 +147,7 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 		}
 	}
 	if changed {
+		self.checkSkeleton(steps, self.harness.clock.Now())
 		state := &self.deadline
 		state.lock.Lock()
 		state.current.FirstChecked = min(state.current.FirstCount, len(d.passed))
@@ -247,6 +248,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	reading.FirstReady, reading.FirstChecked, reading.RemainingMinutes = at, reading.FirstCount, 0
 	self.setDeadlineWithLock(reading, at)
 	state.lock.Unlock()
+	self.recordDeliveryTime(reading)
 	if err := self.journalDeadlines(ctx); err != nil {
 		return err
 	}

@@ -53,10 +53,14 @@ func (self *harnessAgent) remainingPass() *AgentWorkPlan {
 
 // Saturate when a declaration names more minutes than a duration can hold.
 func (self *harnessAgent) correctedDuration(minutes int) time.Duration {
+	return harnessCorrectedMinutes(minutes, self.controls.DeadlineEstimatePercent)
+}
+
+// Apply a measured percentage with saturation for untrusted minute counts.
+func harnessCorrectedMinutes(minutes, percent int) time.Duration {
 	if minutes <= 0 {
 		return 0
 	}
-	percent := self.controls.DeadlineEstimatePercent
 	if percent == 0 {
 		percent = 100
 	}
@@ -124,8 +128,14 @@ func (self *harnessAgent) checkDeadlinePlan(next *agentWorkRun) error {
 	state.lock.Lock()
 	scope := state.scope
 	state.lock.Unlock()
-	if scope != nil && (plan == nil || intent != nil && (len(intent.FirstPass) > 0 && !slices.Equal(scope.FirstPass, intent.FirstPass) ||
-		intent.Done != "" && intent.Done != scope.Done)) {
+	cuts := self.permittedCuts(current, plan, now)
+	if scope != nil && intent != nil && len(intent.FirstPass) > 0 {
+		items := slices.DeleteFunc(slices.Clone(scope.FirstPass), func(id string) bool { return cuts[id] })
+		if !slices.Equal(scope.FirstPass, intent.FirstPass) && !slices.Equal(items, intent.FirstPass) {
+			return errors.New("keep the agreed first-pass order")
+		}
+	}
+	if scope != nil && (plan == nil || intent != nil && intent.Done != "" && intent.Done != scope.Done) {
 		return errors.New("keep the agreed first pass and checks, or ask to change them")
 	}
 	if plan == nil {
@@ -145,7 +155,7 @@ func (self *harnessAgent) checkDeadlinePlan(next *agentWorkRun) error {
 			}
 		}
 		if scope != nil && old.Id != "" && old.Pass != AgentWorkLater &&
-			(step.Pass == AgentWorkLater || step.State == AgentWorkSkipped || !slices.Equal(step.Makes, old.Makes)) {
+			(step.Pass == AgentWorkLater && !cuts[step.Id] || step.State == AgentWorkSkipped || !slices.Equal(step.Makes, old.Makes)) {
 			return errors.New("keep the agreed first-pass outputs")
 		}
 		delete(previous, step.Id)
@@ -172,7 +182,8 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	if err != nil {
 		return
 	}
-	minutes := harnessDueMinutes(self.correctedDuration(graph.Estimate))
+	pathEstimate := self.correctedPath(remaining)
+	minutes := harnessDueMinutes(pathEstimate)
 	settings := self.harness.settings.Deadline
 	state := &self.deadline
 	state.lock.Lock()
@@ -186,11 +197,21 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 		reading.FirstCount = len(intent.FirstPass)
 		reading.LaterCount = len(intent.Later)
 	}
+	if reading.RemainingMinutes != minutes {
+		state.reviewNeeded = true
+	}
+	if state.scope != nil && len(state.cuts) > 0 {
+		for _, cut := range state.cuts {
+			state.scope.FirstPass = slices.DeleteFunc(state.scope.FirstPass, func(name string) bool { return name == cut.Step })
+		}
+		reading.FirstCount = len(state.scope.FirstPass)
+		reading.FirstChecked = min(reading.FirstChecked, reading.FirstCount)
+	}
 	reading.RemainingMinutes = minutes
 	if reading.EstimateMinutes == 0 && intent != nil && (intent.Estimate > 0 || minutes > 0) {
-		estimate := self.correctedDuration(intent.Estimate)
-		if estimate <= 0 {
-			estimate = self.correctedDuration(graph.Estimate)
+		estimate := pathEstimate
+		if estimate <= 0 || intent.Estimate > 0 && graph.Estimate < intent.Estimate {
+			estimate = self.correctedDuration(intent.Estimate)
 		}
 		reading.EstimateMinutes = harnessDueMinutes(estimate)
 		if reading.RemainingMinutes == 0 && len(remaining.Steps) > 0 {

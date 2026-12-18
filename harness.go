@@ -440,6 +440,7 @@ func (self *harnessSubscribers) close() {
 // One sidecar host's Harness.
 type Harness struct {
 	firstPassWake   func()
+	durations       harnessDurationHistory
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger
@@ -627,7 +628,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 // The harness alone owns questions, wait records and the state of a parked action.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventWait ||
-		event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
+		event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
 		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
 }
 
