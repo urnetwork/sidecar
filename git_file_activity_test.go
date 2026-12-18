@@ -17,7 +17,7 @@ import (
 func (self *gitTestToolWorld) recordFiles(id string, redactor func() (*Redactor, error)) *protocol.ToolCallBody {
 	self.t.Helper()
 	log := newHarnessTestRecordLog()
-	recorder := newHarnessRecorder(&harnessRecorderArgs{Writer: func() (RecordWriter, error) { return log, nil }, Redactor: redactor}, nil)
+	recorder := newHarnessRecorder(&harnessRecorderArgs{Writer: func() (RecordWriter, error) { return log, nil }, Redactor: redactor}, &harnessSessionJournal{})
 	node := &HarnessJournalNode{RunId: self.run.Id(), names: &self.workspace.names}
 	message := NewHarnessPiToolResultMessage(id, HarnessToolGit, nil, nil, false, 0)
 	recorder.writeToolCallWithLock(self.t.Context(), node, &harnessRecordRun{agentId: self.run.AgentId()}, message, &SessionJournaled{})
