@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Local and page worktrees share the editor’s cap, lifetime and names.
 package sidecar
 
 import (
@@ -9,13 +10,14 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Worktree files and metadata consume the editor's existing shared cap.
 // A different file created after opening the worktree must count too.
 func TestGitWorktreeCountsTowardPageCap(t *testing.T) {
 	const capBytes = 64 * 1024
-	workspace := newHarnessMemoryWorkspace(capBytes)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: capBytes})
 	tree, err := newGitMemoryWorkspace(workspace, "repo")
 	if err != nil {
 		t.Fatal(err)
@@ -39,8 +41,14 @@ func TestGitWorktreeCountsTowardPageCap(t *testing.T) {
 	if _, err := tree.Create("more", 0o600, false); !errors.Is(err, ErrGitWorkspaceFull) {
 		t.Fatal(err)
 	}
-	if err := tree.Rename("document.txt", "longer-document.txt"); !errors.Is(err, ErrGitWorkspaceFull) {
+	activity := &gitFileActivity{agentId: NewId()}
+	original := workspace.names.snapshot().paths["repo/document.txt"]
+	if err := tree.rename("document.txt", "longer-document.txt", activity); !errors.Is(err, ErrGitWorkspaceFull) {
 		t.Fatal(err)
+	}
+	current := workspace.names.snapshot()
+	if len(activity.links) != 0 || original == nil || current.paths["repo/document.txt"] != original || current.paths["repo/longer-document.txt"] != nil {
+		t.Fatal("over-limit rename leaked activity or changed the original")
 	}
 	if used, err := workspace.Usage(); err != nil || used != capBytes {
 		t.Fatal(used, err)
@@ -56,7 +64,7 @@ func TestGitWorktreeCountsTowardPageCap(t *testing.T) {
 // Run the ordinary bundled porcelain locally, using the same in-memory
 // workspace the page's file tools see. No remote or system git is used.
 func TestGitPageWorkspaceCommitAndRestore(t *testing.T) {
-	workspace := newHarnessMemoryWorkspace(DefaultHarnessSettings().WorkspaceBrowserByteCount)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: DefaultHarnessSettings().WorkspaceBrowserByteCount})
 	tree, err := newGitMemoryWorkspace(workspace, "work")
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +108,7 @@ func TestGitPageWorkspaceCommitAndRestore(t *testing.T) {
 // A stale writer cannot replace an editor update. Existing readers keep
 // their original snapshot. Deleting the workspace invalidates all handles.
 func TestGitPageWorkspaceHandleLifetime(t *testing.T) {
-	workspace := newHarnessMemoryWorkspace(1024)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024})
 	tree, err := newGitMemoryWorkspace(workspace, "repo")
 	if err != nil {
 		t.Fatal(err)
@@ -138,5 +146,48 @@ func TestGitPageWorkspaceHandleLifetime(t *testing.T) {
 	}
 	if _, err := tree.Open("note"); !errors.Is(err, ErrHarnessWorkspaceRemoved) {
 		t.Fatal(err)
+	}
+}
+
+// A directory move publishes the known files together and in deterministic
+// path order. A stale digest cannot be turned into a deletion receipt.
+func TestGitPageWorkspaceDirectoryActivity(t *testing.T) {
+	clock := newHarnessTestClock()
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{Clock: clock, CapByteCount: 64 * 1024})
+	defer workspace.Remove()
+	workspace.names.setDevice(NewId())
+	tree, err := newGitMemoryWorkspace(workspace, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"b.md", "a.md"} {
+		if _, err := workspace.WriteFile("repo/src/"+name, []byte(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := workspace.names.snapshot()
+	clock.Advance(time.Minute)
+	activity := &gitFileActivity{agentId: NewId()}
+	if err := tree.rename("src", "dst", activity); err != nil {
+		t.Fatal(err)
+	}
+	after := workspace.names.snapshot()
+	if len(activity.links) != 2 || after.paths["repo/src"] != nil {
+		t.Fatal("move was not published", activity.links)
+	}
+	for i, name := range []string{"a.md", "b.md"} {
+		source, target := "repo/src/"+name, "repo/dst/"+name
+		previous, moved := original.paths[source], after.paths[target]
+		if previous == nil || moved == nil || after.paths[source] != nil || moved.file.ChangedSeconds != clock.Now().Unix() || previous.file.FileId != moved.file.FileId {
+			t.Fatal("stale movement metadata", name)
+		}
+		link := activity.links[i]
+		if link.Kind != 5 || link.Written != source || link.Path != target || !bytes.Equal(link.FileId, previous.file.FileId.Bytes()) || !bytes.Equal(link.Sha256, previous.digest) {
+			t.Fatal("incorrect pre-move proof", name)
+		}
+	}
+	workspace.names.put("repo/dst/a.md", []byte("b.md"), clock.Now())
+	if err := tree.remove("dst/a.md", activity); err != nil || len(activity.links) != 2 || workspace.names.snapshot().paths["repo/dst/a.md"] != nil {
+		t.Fatal("unproven digest released a link", err)
 	}
 }

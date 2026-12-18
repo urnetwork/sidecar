@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -117,6 +118,9 @@ func (self *gitMemoryWorkspace) MkdirAll(name string, perm fs.FileMode) error {
 	}
 	for _, dir := range missing {
 		workspace.entries[dir] = &harnessMemoryEntry{directory: true}
+		if path.Base(dir) == ".git" {
+			workspace.names.memoryGitRoot(path.Dir(dir), true)
+		}
 	}
 	workspace.heldByteCount += added
 	return nil
@@ -207,6 +211,9 @@ func (self *gitMemoryWriter) Sync() error {
 func (self *gitMemoryWriter) Close() error {
 	self.workspace.stateLock.Lock()
 	defer self.workspace.stateLock.Unlock()
+	if !self.workspace.removed && self.entry != nil && self.workspace.entries[self.held] == self.entry && indexNameAllowed(self.held) {
+		self.workspace.names.put(self.held, self.entry.data, self.workspace.clock.Now())
+	}
 	self.entry = nil
 	return nil
 }
@@ -224,6 +231,12 @@ func (self *gitMemoryWorkspace) populated(held string) bool {
 // Replace a file or move a directory subtree. Calculate every path's
 // charge first, leaving both source and destination intact on refusal.
 func (self *gitMemoryWorkspace) Rename(oldName, newName string) error {
+	return self.rename(oldName, newName, nil)
+}
+
+// The command sees the actual old entries only after the complete
+// replacement has passed the cap and path checks.
+func (self *gitMemoryWorkspace) rename(oldName, newName string, activity *gitFileActivity) error {
 	oldPath, err := self.held(oldName)
 	if err != nil {
 		return err
@@ -271,6 +284,8 @@ func (self *gitMemoryWorkspace) Rename(oldName, newName string) error {
 	if added > workspace.capByteCount-workspace.heldByteCount {
 		return ErrGitWorkspaceFull
 	}
+	slices.Sort(moved)
+	self.moved(moved, oldPath, newPath, activity)
 	for _, held := range moved {
 		workspace.entries[newPath+held[len(oldPath):]] = workspace.entries[held]
 		delete(workspace.entries, held)
@@ -281,6 +296,12 @@ func (self *gitMemoryWorkspace) Rename(oldName, newName string) error {
 
 // Release the data and path bytes together.
 func (self *gitMemoryWorkspace) Remove(name string) error {
+	return self.remove(name, nil)
+}
+
+// An empty directory and a regular file can be removed. The previous
+// entry stays available to the observer until success is certain.
+func (self *gitMemoryWorkspace) remove(name string, activity *gitFileActivity) error {
 	held, err := self.held(name)
 	if err != nil {
 		return err
@@ -298,6 +319,7 @@ func (self *gitMemoryWorkspace) Remove(name string) error {
 	if held == self.root || entry.directory && self.populated(held) {
 		return fs.ErrInvalid
 	}
+	self.moved([]string{held}, held, "", activity)
 	workspace.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
 	delete(workspace.entries, held)
 	return nil

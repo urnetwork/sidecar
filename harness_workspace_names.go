@@ -40,12 +40,25 @@ func (self *workspaceNames) publishFile(name string, data []byte, now time.Time,
 	if !indexNameAllowed(name) {
 		return
 	}
+	candidate := workspaceFileCandidate(name, data, now, info)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.installFileWithLock(candidate, data, Id{})
+}
+
+// Compute the immutable content evidence before taking a shared names lock.
+func workspaceFileCandidate(name string, data []byte, now time.Time, info fs.FileInfo) *fileCandidate {
 	_, text := indexSniff(data, DefaultIndexFormatSettings())
 	sum := sha256.Sum256(data)
 	file := &FileName{Path: name, Kind: "file", Size: uint64(len(data)), ChangedSeconds: now.Unix(), Binary: !text, Hidden: strings.Contains("/"+name, "/.")}
-	candidate := &fileCandidate{file: file, folded: fileFoldName(name), digest: sum[:], info: info}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	return &fileCandidate{file: file, folded: fileFoldName(name), digest: sum[:], info: info}
+}
+
+// A move within the same workspace supplies the verified source id.
+// Ordinary writes retain the identity at this name.
+func (self *workspaceNames) installFileWithLock(candidate *fileCandidate, data []byte, moved Id) {
+	file := candidate.file
+	name := file.Path
 	if self.paths == nil {
 		self.paths = map[string]*fileCandidate{}
 		self.ignores = map[string][]byte{}
@@ -53,14 +66,16 @@ func (self *workspaceNames) publishFile(name string, data []byte, now time.Time,
 			self.deviceId = newFileIdentity()
 		}
 	}
-	if old := self.paths[name]; old != nil {
+	if moved != (Id{}) {
+		file.FileId = moved
+	} else if old := self.paths[name]; old != nil {
 		file.FileId = old.file.FileId
 	} else {
 		file.FileId = newFileIdentity()
 	}
 	self.paths[name] = candidate
 	for parent := path.Dir(name); parent != "." && self.paths[parent] == nil; parent = path.Dir(parent) {
-		self.paths[parent] = &fileCandidate{file: &FileName{Path: parent, Kind: "folder", FileId: newFileIdentity(), ChangedSeconds: now.Unix(), Hidden: strings.Contains("/"+parent, "/.")}, folded: fileFoldName(parent)}
+		self.paths[parent] = &fileCandidate{file: &FileName{Path: parent, Kind: "folder", FileId: newFileIdentity(), ChangedSeconds: file.ChangedSeconds, Hidden: strings.Contains("/"+parent, "/.")}, folded: fileFoldName(parent)}
 	}
 	switch path.Base(name) {
 	case ".ignore", ".rgignore", ".gitignore":
