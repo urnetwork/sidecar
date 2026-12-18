@@ -310,15 +310,16 @@ func TestDisclosureChangedMarks(t *testing.T) {
 		t.Fatal("the first listed version, is marked changed")
 	}
 	// a new version of a disclosure that asks nothing, and of one that asks
+	chutesVersion := world.source.policy.Disclosure("inference:chutes").Version + 1
 	world.source.policy = testDisclosurePolicy(t)
 	world.source.policy.Version = 4
-	world.source.policy.Disclosure("inference:chutes").Version = 3
+	world.source.policy.Disclosure("inference:chutes").Version = chutesVersion
 	world.source.policy.Disclosure("inference:engy").Version = 2
 	if !changed("inference:chutes") || !changed("inference:engy") || changed("inference:local") {
 		t.Fatal("a new version is not marked changed")
 	}
 	// opening the text ends the mark, for that id alone
-	if err := world.marks.opened("inference:chutes", 3, nil); err != nil {
+	if err := world.marks.opened("inference:chutes", chutesVersion, nil); err != nil {
 		t.Fatal(err)
 	}
 	if changed("inference:chutes") || !changed("inference:engy") {
@@ -327,7 +328,7 @@ func TestDisclosureChangedMarks(t *testing.T) {
 	// a revision marks nothing
 	world.source.policy = testDisclosurePolicy(t)
 	world.source.policy.Version = 5
-	world.source.policy.Disclosure("inference:chutes").Version = 3
+	world.source.policy.Disclosure("inference:chutes").Version = chutesVersion
 	world.source.policy.Disclosure("inference:chutes").Revision = 1
 	world.source.policy.Disclosure("inference:engy").Version = 2
 	if changed("inference:chutes") {
