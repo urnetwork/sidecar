@@ -17,24 +17,25 @@ import (
 // The bounded, immutable proposal displayed in the private review. The
 // branch is staged in EVS before a review can begin. No credentials enter it.
 type programPullProposal struct {
-	ImportEntry string        `json:"import_entry,omitempty"`
-	ImportName  string        `json:"import_name,omitempty"`
-	Request     Id            `json:"request"`
-	Program     Id            `json:"program"`
-	Run         Id            `json:"run"`
-	Connection  Id            `json:"connection"`
-	Repository  string        `json:"repository"`
-	Target      string        `json:"target"`
-	Base        string        `json:"base"`
-	Branch      string        `json:"branch"`
-	OldHead     string        `json:"old_head,omitempty"`
-	NewHead     string        `json:"new_head"`
-	Pull        string        `json:"pull,omitempty"`
-	Commits     []string      `json:"commits"`
-	Files       []string      `json:"files"`
-	Title       string        `json:"title"`
-	Body        string        `json:"body"`
-	Action      ProgramSha256 `json:"action"`
+	CommitMessages []string      `json:"commit_messages,omitempty"`
+	ImportEntry    string        `json:"import_entry,omitempty"`
+	ImportName     string        `json:"import_name,omitempty"`
+	Request        Id            `json:"request"`
+	Program        Id            `json:"program"`
+	Run            Id            `json:"run"`
+	Connection     Id            `json:"connection"`
+	Repository     string        `json:"repository"`
+	Target         string        `json:"target"`
+	Base           string        `json:"base"`
+	Branch         string        `json:"branch"`
+	OldHead        string        `json:"old_head,omitempty"`
+	NewHead        string        `json:"new_head"`
+	Pull           string        `json:"pull,omitempty"`
+	Commits        []string      `json:"commits"`
+	Files          []string      `json:"files"`
+	Title          string        `json:"title"`
+	Body           string        `json:"body"`
+	Action         ProgramSha256 `json:"action"`
 }
 
 // The signed host reader supplies the current admission, private ownership of
@@ -97,6 +98,7 @@ var errProgramPullParked = errors.New("branch kept in EVS pending a verified per
 // Copy all repeated fields at every trust boundary.
 func (self programPullProposal) clone() programPullProposal {
 	self.Commits = slices.Clone(self.Commits)
+	self.CommitMessages = slices.Clone(self.CommitMessages)
 	self.Files = slices.Clone(self.Files)
 	return self
 }
@@ -113,7 +115,7 @@ func (self programPullProposal) covers(view *programPullView) bool {
 	}
 	if self.ImportName != "" {
 		entry, err := ParseId(self.ImportEntry)
-		if err != nil || entry == (Id{}) || entry.String() != self.ImportEntry || !view.ImportCurrent || self.Pull != "" ||
+		if err != nil || entry == (Id{}) || entry.String() != self.ImportEntry || !view.ImportCurrent || len(self.Commits) != len(self.CommitMessages) || self.Pull != "" ||
 			!isDnsLowerLdhLabel(self.ImportName) || view.Prefix != "ur/"+self.ImportName+"/" {
 			return false
 		}
