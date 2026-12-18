@@ -47,6 +47,7 @@ const (
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldResidency  = "residency"
+	harnessModelsFieldAnySeller  = "any_seller"
 	harnessModelsFieldSignInMail = "sign_in_mail"
 	harnessModelsFieldMcpMail    = "mcp_mail"
 	harnessModelsFieldHarness    = "harness"
@@ -102,6 +103,8 @@ type HarnessModelsKey struct {
 	TeeOnly bool
 	// This member's additional restriction on where work may run.
 	Residency ComputeResidency
+	// Exact names of the TEE models open to another equivalent seller.
+	AnySeller []string
 	// withhold or allow; empty reads as withhold.
 	SignInMail HarnessSignInMail
 	// Whether MCP sessions may read mail and calendars (QD-1658); nil reads as true, the default.
@@ -130,6 +133,7 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.AnySeller = slices.Clone(self.AnySeller)
 	clone.Egress = maps.Clone(self.Egress)
 	if self.McpMail != nil {
 		on := *self.McpMail
@@ -200,6 +204,10 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 		case harnessModelsFieldAllow:
 			if key.Allow, err = limits.allow(value(member)); err != nil {
 				return nil, nil, err
+			}
+		case harnessModelsFieldAnySeller:
+			if err := harnessModelsDecode(value(member), &key.AnySeller, "any_seller"); err != nil || key.AnySeller == nil || limits.checkAnySeller(key.AnySeller) != nil {
+				return nil, nil, fmt.Errorf("%w: invalid any_seller", ErrModelsKeyInvalid)
 			}
 		case harnessModelsFieldResidency:
 			if key.Residency, err = readComputeResidency(value(member)); err != nil {
@@ -420,6 +428,12 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 			return err
 		}
 	}
+	if err := limits.checkAnySeller(key.AnySeller); err != nil {
+		return err
+	}
+	if _, err := ParseComputeResidencyProjection(string(key.Residency)); err != nil {
+		return ErrModelsKeyInvalid
+	}
 	switch key.SignInMail {
 	case "", HarnessSignInMailWithhold, HarnessSignInMailAllow:
 	default:
@@ -490,6 +504,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
 	add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	if len(key.AnySeller) > 0 {
+		add(harnessModelsFieldAnySeller, harnessModelsJson(key.AnySeller))
+	}
 	if key.Residency != "" {
 		add(harnessModelsFieldResidency, []byte(key.Residency))
 	}
@@ -539,6 +556,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldAllow)
 		} else {
 			set(harnessModelsJson(now.Allow), harnessModelsFieldAllow)
+		}
+	}
+	if !slices.Equal(was.AnySeller, now.AnySeller) {
+		if len(now.AnySeller) == 0 {
+			set(nil, harnessModelsFieldAnySeller)
+		} else {
+			set(harnessModelsJson(now.AnySeller), harnessModelsFieldAnySeller)
 		}
 	}
 	if was.Residency != now.Residency {

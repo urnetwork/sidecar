@@ -86,6 +86,12 @@ type InferTeeSettings struct {
 	// The most other instances of its selection a call moves to when the instance it sent to answers at capacity
 	// (§6.6's 429), before it ends capacity.
 	CapacityMoveCount int
+	// Same-task score margin below the picked model, in percentage points.
+	BenchMarginPoints int
+	// The saving required before a price can move a run, as a whole percent.
+	MinimumSavingPercent int
+	// The latency margin over the fastest offer while a person waits.
+	AttendedLatencyMargin time.Duration
 	// Longest retention of the device's own first-token measurement per instance.
 	SampleLifetime time.Duration
 	// Maximum target, model and prompt band measurements kept in memory.
@@ -112,7 +118,10 @@ func DefaultInferTeeSettings() *InferTeeSettings {
 	return &InferTeeSettings{
 		BodyMaxByteCount:        32 * 1024 * 1024,
 		AnswerTrailMaxByteCount: 64 * 1024,
-		CapacityMoveCount:       3,
+		CapacityMoveCount:       2,
+		BenchMarginPoints:       3,
+		MinimumSavingPercent:    10,
+		AttendedLatencyMargin:   100 * time.Millisecond,
 		SampleCount:             4096,
 		SampleLifetime:          24 * time.Hour,
 		PromptBandTokens:        [3]int64{8192, 32768, 131073},
@@ -343,7 +352,7 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 	}
 	pinKey, pinned := inferTeePinKeyOf(call, plan.scope)
 	var invocation *inferTeeVerifiedInvocation
-	if pinned {
+	if pinned && call.Request.teeHedge == nil {
 		if err := self.pins.waitAhead(ctx, pinKey); err != nil {
 			return inferErrorOf(err)
 		}
@@ -361,9 +370,13 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 	remaining := append([]*inferTeeVerifiedInvocation{invocation}, invocation.alternates...)
 	// A warm pin cannot substitute for the current private mark. Filter
 	// before drawing, then check again at each actual send.
+	current, err := call.placementNow(ctx)
+	if err != nil {
+		return inferTeeRefuse(SupportLogTeeRefusalSelection, err)
+	}
 	var refusal error
 	remaining = slices.DeleteFunc(remaining, func(inv *inferTeeVerifiedInvocation) bool {
-		if err := call.placementAllows(ctx, inv, plan.verifier.clock.Now()); err != nil {
+		if err := call.allowsVerifiedPlacement(current, inv, plan.verifier.clock.Now()); err != nil {
 			refusal = err
 			return true
 		}
@@ -372,17 +385,35 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 	if len(remaining) == 0 {
 		return inferTeeRefuse(SupportLogTeeRefusalSelection, refusal)
 	}
+	for _, candidate := range remaining {
+		candidate.firstToken = call.Request.teeFirstToken
+	}
 	timing := self.pins.timing(call)
 	sent := 0
 	limit := min(len(remaining), 1+max(self.teeSettings.CapacityMoveCount, 0))
 	for sent < limit {
-		pair, err := self.pins.draw(pinKey, pinned, timing, plan.verifier.clock.Now(), remaining, self.random)
+		var pair inferTeePair
+		if hedge := call.Request.teeHedge; hedge != nil {
+			if !pinned || call.Request.teeRace != nil {
+				return newInferError(InferErrorTeeUnverified, "a TEE hedge requires the current run's pair")
+			}
+			pair.first = hedge.resolve(self.pins, pinKey, remaining)
+			if pair.first == nil {
+				return newInferError(InferErrorTeeUnverified, "the run's second TEE instance is no longer verified")
+			}
+			limit = 1
+		} else {
+			pair, err = self.pins.draw(pinKey, pinned, timing, plan.verifier.clock.Now(), remaining, self.random)
+		}
 		if err != nil {
 			return inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance"))
 		}
 		for _, attempt := range []*inferTeeVerifiedInvocation{pair.first, pair.second} {
 			if attempt == nil || sent >= limit {
 				break
+			}
+			if !call.Request.teeRace.sending(pinKey, pair, attempt) {
+				return newInferError(InferErrorCapacity, "the other instance already has this turn's hedge")
 			}
 			sent++
 			start := plan.verifier.clock.Now()
@@ -393,8 +424,9 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 				}
 				emit(event)
 			})
+			claimed := call.Request.teeRace.ended()
 			if !errors.Is(err, errInferTeeInstanceBusy) {
-				if pinned && err == nil {
+				if pinned && err == nil && call.Request.teeHedge == nil {
 					self.fetchAhead(pinKey, call)
 				}
 				if pinned && inferTeeInstanceRefused(err) {
@@ -408,7 +440,13 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 				if pair.first == attempt && sent < limit {
 					next = pair.second
 				}
+				if claimed && pair.first == attempt {
+					next = pair.second
+				}
 				self.pins.refused(pinKey, attempt, next)
+			}
+			if claimed {
+				return newInferError(InferErrorCapacity, "the other instance already has this turn's hedge")
 			}
 			if sent < limit {
 				self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)

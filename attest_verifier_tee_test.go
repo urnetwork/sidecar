@@ -467,7 +467,7 @@ func (self *testVerifierSnpWorld) verify(expected *AttestExpected) (*AttestPass,
 // scheme gives no meaning, report data for another nonce or other keys, and firmware under the family's minimum with a
 // VCEK genuinely at that TCB.
 func TestVerifierSnpEnclaveVectors(t *testing.T) {
-	world := newTestVerifierSnpWorld(t, newTestSnpWorld(t))
+	world := newTestVerifierSnpWorld(t, newTestSnpKeyHoldingWorld(t))
 	pass, err := world.verify(world.expected())
 	if err != nil {
 		t.Fatal(err)
@@ -496,7 +496,7 @@ func TestVerifierSnpEnclaveVectors(t *testing.T) {
 		}},
 	}
 	for _, vector := range edits {
-		world := newTestVerifierSnpWorld(t, newTestSnpWorld(t))
+		world := newTestVerifierSnpWorld(t, newTestSnpKeyHoldingWorld(t))
 		expected := world.expected()
 		vector.edit(world, expected)
 		_, err := world.verify(expected)

@@ -91,14 +91,17 @@ func InferHolderLine(label ComputeLabel, attestation *protocol.AttestationResult
 // A custody verifier's local result. No raw chip identifier, owner proof
 // or member restriction is sent to the seller or put into a model record.
 type inferTeeCustody struct {
-	name     string
-	place    string
-	country  string
-	eea      bool
-	chipKind string
-	chipId   string
-	policy   *ComputePolicy
-	expires  time.Time
+	licenseRequired  bool
+	licenseVerified  bool
+	prohibitedEntity bool
+	name             string
+	place            string
+	country          string
+	eea              bool
+	chipKind         string
+	chipId           string
+	policy           *ComputePolicy
+	expires          time.Time
 }
 
 // Current proof, under the same verified policy and for this physical
@@ -137,6 +140,9 @@ func inferTeePlacementOf(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 // The intersection can only narrow the network's choice. The region
 // claim does not enter this decision, including for a negative list.
 func (self inferTeePlacement) refusal(custody *inferTeeCustody) string {
+	if reason := custody.refusal(); reason != "" {
+		return reason
+	}
 	if custody != nil {
 		if !self.network.AllowsCustodian(custody.country, custody.eea) || !self.member.AllowsCustodian(custody.country, custody.eea) {
 			return "residency excludes the verified place"
@@ -179,23 +185,48 @@ func (self *inferSourceChecker) currentPlacement(ctx context.Context, call *Infe
 // A warm admission, a move at capacity and a new call all re-evaluate
 // which instances they may use. Failure is decided before sealing.
 func (self *InferCall) placementAllows(ctx context.Context, inv *inferTeeVerifiedInvocation, now time.Time) error {
-	placement := self.placement
+	current, err := self.placementNow(ctx)
+	if err != nil {
+		return err
+	}
+	return self.allowsVerifiedPlacement(current, inv, now)
+}
+
+// Read one snapshot for a draw, and a new one at each actual send.
+// Never read a person's vault once per candidate on an untrusted list.
+func (self *InferCall) placementNow(ctx context.Context) (inferTeePlacement, error) {
 	if self.placementSource != nil {
 		current, err := self.placementSource.currentPlacement(ctx, self)
 		if err != nil {
-			return newInferError(InferErrorTeeUnverified, "the current placement rules do not read")
+			return inferTeePlacement{}, newInferError(InferErrorTeeUnverified, "the current placement rules do not read")
 		}
-		if cause := current.refusal(inv.currentCustody(now)); cause != "" {
-			return newInferError(InferErrorTeeUnverified, "%s", cause)
+		return current, nil
+	}
+	return self.placement, nil
+}
+
+// Both the initial and the current restrictions apply, including
+// positive proof for an A2 floor and denials for known host regions.
+func (self *InferCall) allowsVerifiedPlacement(current inferTeePlacement, inv *inferTeeVerifiedInvocation, now time.Time) error {
+	if inv == nil {
+		return newInferError(InferErrorTeeUnverified, "missing verified instance")
+	}
+	if self.Entry != nil && self.Entry.Remote != nil {
+		if reason := inferTeePlaceRefusal(self.Entry.Remote.RegionClaim); reason != "" {
+			return newInferError(InferErrorTeeUnverified, "%s", reason)
 		}
 	}
-	if cause := placement.refusal(inv.currentCustody(now)); cause != "" {
+	proof := inv.currentCustody(now)
+	if cause := current.refusal(proof); cause != "" {
 		return newInferError(InferErrorTeeUnverified, "%s", cause)
 	}
-	if inv.custody != nil && inv.currentCustody(now) == nil {
+	if cause := self.placement.refusal(proof); cause != "" {
+		return newInferError(InferErrorTeeUnverified, "%s", cause)
+	}
+	if inv.custody != nil && proof == nil {
 		return newInferError(InferErrorTeeUnverified, "custody evidence expired")
 	}
-	if self.Floor == ComputeLabelA2 && inv.currentCustody(now) == nil {
+	if self.Floor == ComputeLabelA2 && proof == nil {
 		return newInferError(InferErrorTeeUnverified, "the A2 floor requires custody evidence")
 	}
 	return nil
@@ -207,4 +238,14 @@ func (self *inferTeeVerifiedInvocation) currentCustody(now time.Time) *inferTeeC
 		return self.custody
 	}
 	return nil
+}
+
+// No catalog can certify a holder. Show a region as what the seller
+// says, and replace this line at call time only with the verified receipt.
+func InferCatalogHolderLine(label ComputeLabel, remote *InferRemoteModel) string {
+	claim := ""
+	if remote != nil {
+		claim = remote.RegionClaim
+	}
+	return InferHolderLine(label, &protocol.AttestationResult{Label: string(label), Holder: inferTeeAnonymous, RegionClaim: claim})
 }

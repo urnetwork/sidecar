@@ -464,6 +464,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		}
 	case ComputePolicyCpuSnp:
 		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
+			Enclave:          binding.oneUse,
 			Report:           evidence.Quote,
 			CertificateTable: evidence.CertificateTable,
 			Policy:           policy,
@@ -547,6 +548,10 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			pass.Result.Custodian = proof.name + ", " + proof.place
 			pass.Expires = attestEarlier(pass.Expires, proof.expires)
 		}
+	}
+	if pass.Snp != nil && pass.Snp.Family == ComputePolicyAmdMilan && pass.custody == nil {
+		refusal.add(AttestTeeCheckPolicy, errors.New("Milan requires verified custody"))
+		return nil, refusal
 	}
 	self.passes.Put(pass)
 	return pass, nil

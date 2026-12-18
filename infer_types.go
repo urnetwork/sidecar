@@ -16,6 +16,7 @@ package sidecar
 import (
 	"encoding/json"
 	"math/bits"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -174,6 +175,10 @@ type InferRequest struct {
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
 	cacheOneShot bool
+	// A local observation only. The hedge gets fresh evidence and a new invocation.
+	teeRace       *inferTeeRace
+	teeHedge      *inferTeeHedge
+	teeFirstToken time.Duration
 }
 
 // Marks a final call for the provider's write policy. This dispatch hint never enters the journal.

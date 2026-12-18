@@ -27,7 +27,7 @@
 //	firmware       the certified SNP security patch level, TCB[SNP], at or above the policy's minimum for the family
 //	debug          the guest policy's DEBUG 0
 //	guest_policy   MIGRATE_MA 0; PAGE_SWAP_DISABLE set (Heracles); every bit the policy requires set or clear
-//	platform_info  ALIAS_CHECK_COMPLETE set (BadRAM); SMT reported in the claims and never refused (StackWarp)
+//	platform_info  ALIAS_CHECK_COMPLETE set (BadRAM); SMT refused on guests holding keys (StackWarp)
 //	vmpl           VMPL 0
 //	chip_revoked   CHIP_ID not in the policy's revocations
 //	measurement    MEASUREMENT equal to one of the provider's snp profiles
@@ -269,6 +269,9 @@ func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims
 		return nil, refuse(AttestTeeCheckFirmware, "SNP firmware level 0x%02X, under the policy's 0x%02X for %s", certified.SnpSpl, minimum.Build, family)
 	}
 
+	if err := attestSnpFloor(minimum, certified.SnpSpl, certified.UcodeSpl, report.GetCurrentMitVector(), report.GetLaunchMitVector(), args.Enclave); err != nil {
+		return nil, refuse(AttestTeeCheckFirmware, "%s", err)
+	}
 	// the guest policy, the platform and the body
 	guestPolicy, err := sevabi.ParseSnpPolicy(report.GetPolicy())
 	if err != nil {
@@ -277,7 +280,7 @@ func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims
 	if guestPolicy.Debug {
 		return nil, refuse(AttestTeeCheckDebug, "the guest policy allows debugging")
 	}
-	if guestPolicy.MigrateMA {
+	if guestPolicy.MigrateMA || !attestNoMigrationAgent(report.GetReportIdMa()) {
 		return nil, refuse(AttestTeeCheckGuestPolicy, "the guest policy allows a migration agent")
 	}
 	if !guestPolicy.PageSwapDisable {
@@ -292,6 +295,12 @@ func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims
 	platformInfo, err := sevabi.ParseSnpPlatformInfo(report.GetPlatformInfo())
 	if err != nil {
 		return nil, refuse(AttestTeeCheckPlatformInfo, "%w", err)
+	}
+	if args.Enclave && (guestPolicy.SMT || platformInfo.SMTEnabled) {
+		return nil, refuse(AttestTeeCheckPlatformInfo, "a guest holding keys cannot enable SMT")
+	}
+	if args.Enclave && family == ComputePolicyAmdTurin && (!platformInfo.CiphertextHidingDRAMEnabled || report.GetPolicy()&(uint64(1)<<24) == 0) {
+		return nil, refuse(AttestTeeCheckPlatformInfo, "the guest lacks ciphertext hiding")
 	}
 	if !platformInfo.AliasCheckComplete {
 		return nil, refuse(AttestTeeCheckPlatformInfo, "ALIAS_CHECK_COMPLETE is unset")

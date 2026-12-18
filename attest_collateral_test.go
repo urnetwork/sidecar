@@ -317,7 +317,7 @@ func (self *testCollateralWorld) tcbInfo(issued time.Time, nextUpdate time.Time,
 // The cache's and the vendor's path and query of the TCB info for testCollateralFmspc.
 const (
 	testCollateralCacheTcbInfo  = "/v1/collateral/intel/tdx-tcb-info?fmspc=" + testCollateralFmspc
-	testCollateralVendorTcbInfo = "/tdx/certification/v4/tcb?fmspc=" + testCollateralFmspc
+	testCollateralVendorTcbInfo = "/tdx/certification/v4/tcb?fmspc=" + testCollateralFmspc + "&update=early"
 )
 
 // The TCB info's ref.

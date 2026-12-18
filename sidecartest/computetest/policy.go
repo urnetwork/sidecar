@@ -470,8 +470,8 @@ func (self *FakeComputePolicy) NewPolicy(version uint64) *sidecar.ComputePolicy 
 			},
 			Snp: sidecar.ComputePolicySnpTcb{
 				MinFirmware: []*sidecar.ComputePolicySnpFirmware{
-					{Family: sidecar.ComputePolicyAmdMilan, Build: 0x1f},
-					{Family: sidecar.ComputePolicyAmdGenoa, Build: 0x1e},
+					{Family: sidecar.ComputePolicyAmdMilan, Build: 0x1f, Microcode: 0xd5},
+					{Family: sidecar.ComputePolicyAmdGenoa, Build: 0x1e, Microcode: 0x54},
 					{Family: sidecar.ComputePolicyAmdTurin, Build: 0x08},
 				},
 				// DEBUG, bit 19, and MIGRATE_MA, bit 18, of the guest policy

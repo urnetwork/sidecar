@@ -540,6 +540,11 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 			return refused
 		}
 	}
+	if call.Entry.Kind == InferCatalogKindTee && call.Entry.Remote != nil {
+		if reason := inferTeePlaceRefusal(call.Entry.Remote.RegionClaim); reason != "" {
+			return inferRefused(call, InferRefusedRulePolicy, "%s", reason)
+		}
+	}
 	if err := self.sources.Budgets.Admit(ctx, call); err != nil {
 		var inferError *InferError
 		if errors.As(err, &inferError) {

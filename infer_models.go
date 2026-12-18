@@ -49,6 +49,10 @@ type InferModelsLocal struct {
 
 // One model, as the person's lists show it.
 type InferModelsEntry struct {
+	// A conservative catalog description. A completed call uses its own receipt.
+	HolderLine string `json:"holder_line,omitempty"`
+	// Offer the switch only for several sellers pinned to the same weights.
+	SellerEligible bool `json:"seller_eligible,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
@@ -158,6 +162,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			continue
 		}
 		listed := &InferModelsEntry{
+			HolderLine:       InferCatalogHolderLine(entry.Label, entry.Remote),
 			Name:             entry.Name(entry.DefaultEffort),
 			Names:            entry.Names(),
 			Alias:            entry.Alias(),
@@ -188,6 +193,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			listed.Signed = entry.matchesPolicyModel()
 			if listed.Signed {
 				listed.BenchCache = slices.Clone(entry.BenchCache)
+				listed.SellerEligible = inferTeeMultipleSellers(entry, policy)
 			}
 		}
 		if entry.Kind == InferCatalogKindLocal && entry.Local != nil {
@@ -383,7 +389,14 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
-	Default string `json:"default,omitempty"`
+	// An older daemon cannot confirm even an empty restriction.
+	Placement bool `json:"placement,omitempty"`
+	// Show a verified network floor apart from the member's own choices.
+	NetworkResidency json.RawMessage `json:"network_residency,omitempty"`
+	// Exact model names and this member's residency restriction, if any.
+	AnySeller []string        `json:"any_seller,omitempty"`
+	Residency json.RawMessage `json:"residency,omitempty"`
+	Default   string          `json:"default,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
@@ -406,6 +419,9 @@ type InferModelsSettings struct {
 // The settings key holds, with read's verdict where it was read.
 func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *InferModelsSettings {
 	settings := &InferModelsSettings{
+		Placement:  read == nil || !read.Unreadable,
+		AnySeller:  slices.Clone(key.AnySeller),
+		Residency:  json.RawMessage(key.Residency),
 		Default:    key.Default,
 		Allow:      key.Allow,
 		TeeOnly:    key.TeeOnly,
@@ -443,6 +459,12 @@ func (self *InferModelEgressChange) Check() error {
 // A change to the person's models key (§16.4), ur models set's and an app's Models().SetSettings: each set field
 // changes, each nil or empty one stays.
 type InferModelsChange struct {
+	// Replace the exact set from the app, or enable a single model in ur.
+	AnySeller    *[]string `json:"any_seller,omitempty"`
+	AddSeller    string    `json:"add_seller,omitempty"`
+	RemoveSeller string    `json:"remove_seller,omitempty"`
+	// A country list or a named mode, including anywhere to remove the narrowing.
+	Residency json.RawMessage `json:"residency,omitempty"`
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
 	TeeOnly *bool   `json:"tee_only,omitempty"`
@@ -462,12 +484,36 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+	return self.AnySeller == nil && self.RemoveSeller == "" && self.AddSeller == "" && self.Residency == nil && self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
 // Applies the change to key; CACL's writer checks the key whole after.
 func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
+	if self.RemoveSeller != "" {
+		if self.AddSeller != "" || self.AnySeller != nil {
+			return ErrModelsKeyInvalid
+		}
+		key.AnySeller = slices.DeleteFunc(slices.Clone(key.AnySeller), func(name string) bool {
+			return name == self.RemoveSeller
+		})
+	}
+	if self.AnySeller != nil {
+		if self.AddSeller != "" {
+			return ErrModelsKeyInvalid
+		}
+		key.AnySeller = slices.Clone(*self.AnySeller)
+	}
+	if self.AddSeller != "" && !slices.Contains(key.AnySeller, self.AddSeller) {
+		key.AnySeller = append(slices.Clone(key.AnySeller), self.AddSeller)
+	}
+	if self.Residency != nil {
+		value, err := readComputeResidency(self.Residency)
+		if err != nil {
+			return ErrModelsKeyInvalid
+		}
+		key.Residency = value
+	}
 	if egress := self.Egress; egress != nil {
 		if err := egress.Check(); err != nil {
 			return err
@@ -509,13 +555,40 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 	return nil
 }
 
+// A placement edit requires affirmative support and the exact written
+// choice. Neither an empty response nor an ignored field is success.
+func (self *InferModelsChange) CheckPlacementReply(reply *InferModelsSettings) error {
+	if self.Residency == nil && self.RemoveSeller == "" && self.AddSeller == "" && self.AnySeller == nil {
+		return nil
+	}
+	if reply == nil || !reply.Placement || reply.Unreadable {
+		return ErrModelsKeyInvalid
+	}
+	if self.Residency != nil {
+		choice, err := readComputeResidency(self.Residency)
+		if err != nil || string(choice) != string(reply.Residency) {
+			return ErrComputeResidency
+		}
+	}
+	if self.RemoveSeller != "" && slices.Contains(reply.AnySeller, self.RemoveSeller) ||
+		self.AddSeller != "" && !slices.Contains(reply.AnySeller, self.AddSeller) ||
+		self.AnySeller != nil && !slices.Equal(reply.AnySeller, *self.AnySeller) {
+		return ErrModelsKeyInvalid
+	}
+	return nil
+}
+
 // The person's models key as this device reads it now (§16.4).
 func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSettings, error) {
 	read, err := self.ModelsKey(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return InferModelsSettingsOf(read.Key, read), nil
+	settings := InferModelsSettingsOf(read.Key, read)
+	if view, err := self.ComputePolicy(); err == nil {
+		settings.NetworkResidency = json.RawMessage(view.NetworkModels().Residency)
+	}
+	return settings, nil
 }
 
 // Changes the person's models key by change: their own act, confirmed on /dev/tty or in an app's UI, which the

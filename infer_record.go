@@ -113,6 +113,16 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 	case route != RecordModelCallRouteTee && args.Attestation != nil:
 		return nil, fmt.Errorf("%w: an attestation on a %s call", ErrInferModelCallInvalid, route)
 	case route == RecordModelCallRouteTee:
+		body.SellerChoice = "picked"
+		if call.anySeller {
+			body.SellerChoice = "any_verified"
+		}
+		if call.offer != nil {
+			if call.offer.name != call.Name || call.offer.provider != call.Entry.Provider || !call.offer.verified || !call.offer.allowed || call.offer.excluded || (call.offer.tier.Name != inferTierBatch && call.offer.tier.Name != inferTierInteractive) {
+				return nil, ErrInferModelCallInvalid
+			}
+			body.Tier = call.offer.tier.Name
+		}
 		body.Attestation = proto.Clone(args.Attestation).(*protocol.AttestationResult)
 		// the platform the policy profile names, attested; the model stays as the provider names it
 		body.Platform = &protocol.ModelField{Value: args.Attestation.GetProfileId(), Evidence: RecordModelEvidenceAttested}

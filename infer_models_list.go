@@ -71,6 +71,8 @@ type inferModelsListTool struct {
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
+	// No seller-supplied text is put into a model context.
+	Holder string `json:"holder,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`
@@ -175,6 +177,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			ContextWindow:          entry.ContextWindow,
 			Tools:                  entry.Tools,
 			DisclosureAcknowledged: true,
+		}
+		if entry.Kind == InferCatalogKindTee {
+			listed.Holder = inferTeeAnonymous
 		}
 		for _, effort := range entry.Efforts {
 			check := request
