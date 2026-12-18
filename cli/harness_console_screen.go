@@ -25,6 +25,7 @@ type urHarnessLiveScreen struct {
 	title      string
 	shortGuide bool
 	answer     urHarnessConsoleFrame
+	threadPage urHarnessThreadPage
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -57,6 +58,8 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	if view.running {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))
 	}
+	input.frame.threadShown = true
+	input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, urHarnessThreadsPill, urHarnessThreadsPill))
 	if input.focus == urHarnessFocusTakeover && input.activeTakeoverRows() == nil ||
 		input.focus == urHarnessFocusPills && urHarnessConsoleChoiceIndex(input.pills, input.selection) < 0 {
 		input.prompt()
@@ -72,6 +75,9 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 // A text response has its own blank field, never initialized from the person's prompt.
 func (self *urHarnessLiveScreen) answering() bool {
 	input := &self.input
+	if input.focus == urHarnessFocusTakeover && input.activePill.choice == urHarnessThreadsPill {
+		return self.threadPage.actions[input.selection.choice].input
+	}
 	return input.focus == urHarnessFocusTakeover && input.activePill.choice == "Needs you" &&
 		(input.selection.choice == "input" || input.selection.choice == "ack")
 }
@@ -150,11 +156,13 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	switch {
 	case line == "":
 		return nil
+	case line == "/threads":
+		return self.threadOpen(ctx)
 	case line == "/guide":
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /threads · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -251,6 +259,13 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
 	input := &self.input
 	frame := input.frame
+	if self.threadPage.columns != 0 && self.threadPage.columns != size.columns && input.activePill.choice == urHarnessThreadsPill {
+		input.prompt()
+		self.threadPage.actions = nil
+		input.frame.hint = "The terminal width changed. Open /threads again."
+		frame = input.frame
+	}
+	self.threadPage.columns = size.columns
 	direction := self.direction
 	self.direction = 0
 	var rows []urHarnessConsoleChoice
@@ -297,7 +312,17 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 		if i == selected {
 			marker = "› "
 		}
-		layout.rows[i-first+1] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
+		at := i - first + 1
+		layout.rows[at] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
+		if input.activePill.choice == urHarnessThreadsPill {
+			row := self.threadPage.actions[rows[i].id.choice].row
+			if row != nil && row.Amber {
+				if layout.amberAges == nil {
+					layout.amberAges = map[int]string{}
+				}
+				layout.amberAges[at] = urHarnessThreadAge(row)
+			}
+		}
 	}
 	return layout
 }

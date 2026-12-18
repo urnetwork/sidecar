@@ -19,6 +19,8 @@ const urHarnessConsoleSessionMethod = "harness.console_session"
 type urHarnessConsoleSettings struct {
 	// The solitary Escape decision. A nonpositive value resolves it immediately.
 	escapeTimeout time.Duration
+	// A failed review cannot be displayed as zero. Space reconnect attempts while a daemon restarts.
+	threadRetry time.Duration
 	// Maximum UTF-8 bytes per draft, including pasted text. Nonpositive disables editing.
 	draftBytes int
 	// Newest runs scanned and total prompt bytes returned. Nonpositive disables history.
@@ -30,6 +32,7 @@ type urHarnessConsoleSettings struct {
 func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 	return urHarnessConsoleSettings{
 		escapeTimeout: 40 * time.Millisecond,
+		threadRetry:   5 * time.Second,
 		draftBytes:    64 * 1024,
 		historyRuns:   32,
 		historyBytes:  256 * 1024,

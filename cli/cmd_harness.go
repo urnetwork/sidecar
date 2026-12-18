@@ -284,6 +284,14 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	self.questions.ready = make(chan struct{}, 1)
+	// Print the first status with the welcome before any run events. Even an immediate
+	// result followed by /quit gets the same transcript on every line-renderer route.
+	threadFeed := self.threadFeed(ctx)
+	if threadFeed != nil {
+		if review, ok := <-threadFeed; ok {
+			self.notice(urHarnessThreadBadge(review, false))
+		}
+	}
 	eventsDone := make(chan error, 1)
 	go func() {
 		eventsDone <- self.events(ctx, client)
@@ -315,6 +323,12 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 	for {
 		select {
+		case review, ok := <-threadFeed:
+			if !ok {
+				threadFeed = nil
+				continue
+			}
+			self.notice(urHarnessThreadBadge(review, false))
 		case err := <-eventsDone:
 			return ended(err)
 		case <-inputDone:
@@ -546,6 +560,15 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	switch {
 	case trimmed == "":
 		return urHarnessContinue, nil
+	case trimmed == "/threads":
+		review, err := self.threadRead(ctx, "")
+		if err != nil {
+			return urHarnessContinue, err
+		}
+		for _, text := range urThreadsLines(review) {
+			self.notice(text)
+		}
+		return urHarnessContinue, nil
 	case trimmed == "/quit":
 		return urHarnessLeave, nil
 	case trimmed == "/help":
@@ -556,7 +579,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 			help += "\n/work earlier [before] shows earlier goals"
 		}
 		if self.person {
-			help += "\n/read marks the last mail summary's messages read"
+			help += "\n/threads shows open work and questions\n/read marks the last mail summary's messages read"
 		}
 		self.notice(help)
 		return urHarnessContinue, nil

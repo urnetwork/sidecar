@@ -117,6 +117,7 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 	defer decoder.close()
 	self.input.lifetime = decoder.lifetime
 	self.refreshPills(ctx)
+	threadFeed := self.view.threadFeed(ctx)
 	var escape <-chan time.Time
 	var decision *urHarnessConsoleEscapeDecision
 	resizes := terminal.resizes
@@ -148,6 +149,12 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return err
 			}
 			*size = next
+		case review, ok := <-threadFeed:
+			if !ok {
+				threadFeed = nil
+				continue
+			}
+			self.threadSnapshot(review)
 		case poll, ok := <-polls:
 			if !ok {
 				return ctx.Err()
