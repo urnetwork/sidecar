@@ -15,6 +15,8 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -29,6 +31,9 @@ var (
 	ErrEnclaveRoomUnknown = errors.New("the provider may have created an unidentified room")
 	ErrEnclaveTimeout     = errors.New("enclave provisioning timed out")
 	ErrEnclavePaused      = errors.New("paused")
+	// available could not set the start's month aside: the device opens the upsell sheet, and the start goes on
+	// without a month only if the person turns it off (DESIGN-SECOND-PASS.md §48.13).
+	ErrEnclaveReserveUnfunded = errors.New("enclave month reserve unfunded")
 )
 
 const (
@@ -58,6 +63,17 @@ const (
 	EnclaveCauseFirstHold
 )
 
+// An enclave's month reserve (DESIGN-SECOND-PASS.md §48.13; enclave_reserve.go), which a start reserves before its
+// first interval, so that interval is held from it, and which a stop, a failure or a removal ends. Both are idempotent:
+// a start finds the enclave's open month and keeps it, an incarnation that ends with none open ends nothing.
+type EnclaveMonthReserve interface {
+	// Reserves record's enclave's month at its pinned price where none is open; ErrEnclaveReserveUnfunded where
+	// available can't cover it.
+	Reserve(ctx context.Context, record *EnclaveRecord) error
+	// The incarnation record ended, or began to: its enclave's open month ends where the enclave won't run on.
+	Ended(ctx context.Context, record *EnclaveRecord) error
+}
+
 // The first interval from requested. Both operations are idempotent for the record's incarnation
 // and requested time. Release closes the key even if its hold never completed. A late hold for a
 // closed key cannot reopen it.
@@ -86,6 +102,10 @@ type EnclaveLaunchRequest struct {
 	Tier                string
 	// Zero means the bank's new-account CPU cap no longer applies.
 	AccountCpuMaxCount int
+	// A keeper will restart this enclave.
+	Kept bool
+	// The person's choice on the start's approval (kind 19). A nil choice takes the default for the role and keeper.
+	ReserveMonth *bool
 }
 
 // The broker's granted stores, clock and resolved Cathedral adapter.
@@ -95,8 +115,10 @@ type EnclaveOrchestratorArgs struct {
 	Provider  ComputeProvider
 	FirstHold EnclaveFirstHold
 	ChainStop EnclaveChainStop
-	Clock     sidecar.Clock
-	Settings  *EnclaveOrchestratorSettings
+	// Optional override for the month ledger. By default it shares the broker’s granted Env.
+	MonthReserve EnclaveMonthReserve
+	Clock        sidecar.Clock
+	Settings     *EnclaveOrchestratorSettings
 }
 
 // The store checks its lease on each mutation. change never retries its callback.
@@ -116,6 +138,7 @@ type EnclaveOrchestrator struct {
 	provider    ComputeProvider
 	firstHold   EnclaveFirstHold
 	chainStop   EnclaveChainStop
+	monthly     EnclaveMonthReserve
 	clock       sidecar.Clock
 	settings    *EnclaveOrchestratorSettings
 }
@@ -141,11 +164,19 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
+	monthly := args.MonthReserve
+	if monthly == nil {
+		ledger, err := NewEnclaveMonthReserveAccounting(args.Env, model.DefaultComputeLedgerSettings())
+		if err != nil {
+			return nil, err
+		}
+		monthly = ledger
+	}
 	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		redis: args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, chainStop: args.ChainStop, clock: clock, settings: settings,
+		firstHold: args.FirstHold, chainStop: args.ChainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil
 }
 
@@ -181,6 +212,15 @@ func (self *EnclaveOrchestrator) paused(ctx context.Context) bool {
 // the requested row and its hold stand.
 func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLaunchRequest, start bool) (*EnclaveRecord, error) {
 	if request == nil || request.Spec == nil || request.Shape == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	reserveMonth := controller.ComputeEnclaveReserveDefault(controller.ComputeEnclaveReserveDefaultArgs{
+		Indexer: request.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, Kept: request.Kept,
+	})
+	if request.ReserveMonth != nil {
+		reserveMonth = *request.ReserveMonth
+	}
+	if reserveMonth && self.monthly == nil {
 		return nil, ErrEnclaveInvalid
 	}
 	spec := *request.Spec
@@ -272,16 +312,37 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		if self.paused(ctx) {
 			return nil, ErrEnclavePaused
 		}
-		if err := self.firstHold.Hold(ctx, current); err != nil {
+		// the month first, so the first interval is held from it (§48.13)
+		var reserveErr error
+		if reserveMonth {
+			reserveErr = self.monthly.Reserve(ctx, current)
+		}
+		holdErr := reserveErr
+		if reserveMonth && reserveErr == nil && self.paused(ctx) {
+			holdErr = ErrEnclavePaused
+		}
+		if holdErr == nil {
+			holdErr = self.firstHold.Hold(ctx, current)
+		}
+		if holdErr != nil {
 			failed, failErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 				if record.State != enclaveRequested {
 					return ErrEnclaveConflict
 				}
 				record.VmGone = true
+				if errors.Is(holdErr, ErrEnclavePaused) {
+					return self.move(record, enclaveFailed, EnclaveCauseProvisioningRefused)
+				}
 				return self.move(record, enclaveFailed, EnclaveCauseFirstHold)
 			})
 			if failErr == nil {
-				failErr = self.firstHold.Release(ctx, failed)
+				failed, failErr = self.cleanup(ctx, lease, failed)
+			}
+			if errors.Is(holdErr, ErrEnclavePaused) {
+				return failed, errors.Join(ErrEnclavePaused, failErr)
+			}
+			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
+				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
 			}
 			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
 		}
