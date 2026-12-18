@@ -144,6 +144,7 @@ func TestUrProgramRunInputs(t *testing.T) {
 		message string
 		daemon  bool
 	}{
+		{args: []string{"--deadline=2030-05-02T14:00:00-05:00", "--enclave=build-box"}, message: "--deadline cannot be sent to an enclave"},
 		{args: []string{"--input=goal=Sales", "--input=notes=" + notes}, message: "input week is missing (Which week?)"},
 		{args: []string{"--input=goal", "--input=week=2026-12-07", "--input=notes=" + notes}, message: "--input takes <name>=<value>"},
 		{args: []string{"--input=goal=a", "--input=goal=b", "--input=week=2026-12-07", "--input=notes=" + notes}, message: "given twice"},

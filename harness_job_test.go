@@ -345,3 +345,32 @@ func TestHarnessJobFirstRequest(t *testing.T) {
 		t.Fatalf("advertised background %v, waiter unchanged %v, native schema %s", found, waiter, tool.Schema())
 	}
 }
+
+// A background write sends two different receipts. Only the later native
+// result lets the new turn verify a claim about the file.
+func TestHarnessJobWriteReceipt(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"]}, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessTextCall("Wrote answer.json (2 bytes)"))
+	call := &HarnessPiToolCall{Id: "save", Name: "write", Arguments: json.RawMessage(`{"path":"answer.json","content":"{}","background":true}`)}
+	launch := agent.runCall(t.Context(), agent.run, call)
+	var job harnessJobView
+	if launch.isError || json.Unmarshal(launch.details, &job) != nil || job.Job == "" || launch.writtenPath != "" || launch.executed != nil {
+		t.Fatalf("expected a pending job, got %q", launch.text)
+	}
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var status, detail string
+	for _, event := range events {
+		if event.Type == HarnessEventAgentEnd {
+			event.Decode("check", &status)
+			event.Decode("checkDetail", &detail)
+		}
+	}
+	if status != "passed" || !strings.Contains(detail, "confirmed answer.json") || len(world.router.made()) != 1 {
+		t.Fatalf("completed job check %q, %q", status, detail)
+	}
+}
