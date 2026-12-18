@@ -924,6 +924,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store,
 	}
 	clientArgs := &ConfigClientArgs{
+		SupportLog:   self.sidecar.settings.SupportLog,
 		NetworkId:    networkId,
 		GenesisChain: genesisChain,
 		Projection:   projection,

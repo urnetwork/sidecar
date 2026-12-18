@@ -62,11 +62,12 @@ func TestMcpMailToolsRemoteAndOnReceiver(t *testing.T) {
 	response := env.callTool(conn, "2025-11-25", "mail_list", map[string]any{})
 	wantMcpError(t, response, McpCodeFailedPrecondition, sidecar.MailOnReceiverCode)
 
-	// paired: the client refuses an internet send, and a send that needs this device's gate, before anything leaves
+	// paired: the client refuses an internet send neither end proves, and one asking a template's uses, before
+	// anything leaves
 	env.mail.readErr = nil
 	env.mail.sendErr = sidecar.ErrMailRemoteSendInternet
 	send := map[string]any{"from_alias": testMailAddress("ana"), "to": []string{"someone@example.com"}, "subject": "hi", "text": "hello"}
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_send", send), McpCodeFailedPrecondition, "members alone")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_send", send), McpCodeFailedPrecondition, "neither can send internet mail")
 	env.mail.sendErr = sidecar.ErrMailRemoteSendGated
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_send", send), McpCodeRefused, "approval")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_send", send), McpCodeRefused, "approval for several mails")
 }
