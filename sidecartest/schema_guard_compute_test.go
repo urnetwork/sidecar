@@ -60,6 +60,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_gamma_op"}, {Kind: MetadataFamilyTable, Name: "compute_payout"},
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_account"},
 		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_account"},
+		{Kind: MetadataFamilyTable, Name: "compute_chain_stop"},
 	},
 	"compute-8": {{Kind: MetadataFamilyTable, Name: "compute_dispute"}},
 	"compute-9": {{Kind: MetadataFamilyRedis, Name: "{cmpc_}"}},

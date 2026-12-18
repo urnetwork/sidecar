@@ -286,9 +286,19 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "compute_payout, compute_usdc_account and compute_direct_usd_account (MG-C2)",
 	},
 	{
+		question: "plans30-stop-flag-home", // QD-1738
+		block:    "compute_usdc_account and compute_direct_usd_account (MG-C2)",
+		list:     "compute_usdc_account, compute_direct_usd_account and compute_chain_stop (MG-C2)",
+	},
+	{
 		question: "teep-m12b-direct-usd-durable-store", // QD-1797
 		block:    "with its account and unit ids; per provider",
 		list:     "with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; per provider",
+	},
+	{
+		question: "plans30-two-operators", // QD-1738, QD-1739
+		block:    "whether its calls are paused, with its account id; per provider",
+		list:     "whether its calls are paused, with its account id; the latest payment stop, its id, revision, reason, operator and time, its clearing operators, key fingerprint and signature times, and the revision acknowledged by the search signer; per provider",
 	},
 	{
 		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
