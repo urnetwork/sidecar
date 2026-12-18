@@ -53,7 +53,7 @@ func (self *RestorePoint) linkPaths() []string {
 	return names
 }
 
-// Keep ids with the sealed run state. An absent path loses its mapping,
+// Keep ids in the run's sealed map. An absent path loses its mapping,
 // so a later creation under the same name cannot inherit a deleted file.
 func (self *Ingest) linkEntryWithLock(run *ingestRun, body proto.Message) {
 	switch body.(type) {
@@ -91,21 +91,21 @@ func (self *Ingest) linkEntryWithLock(run *ingestRun, body proto.Message) {
 		if _, matches := redactor.Redact([]byte(name)); len(matches) != 0 {
 			continue
 		}
-		id, ok := run.state.FileIds[name]
+		id, ok := run.fileIds[name]
 		if held, exists := watched[name]; exists && (!ok || held != id) {
 			id = held
-			run.dirty = true
+			run.dirty, run.fileIdsDirty = true, true
 		} else if !ok {
 			rand.Read(id[:])
-			run.dirty = true
+			run.dirty, run.fileIdsDirty = true, true
 		}
 		current[name] = id
 		index.AddFolderFile(identity.SidecarId, &sidecar.FileName{Path: name, FileId: id, Kind: "file"})
 	}
-	if len(current) != len(run.state.FileIds) {
-		run.dirty = true
+	if len(current) != len(run.fileIds) {
+		run.dirty, run.fileIdsDirty = true, true
 	}
-	run.state.FileIds = current
+	run.fileIds = current
 	switch held := body.(type) {
 	case *protocol.TranscriptBody:
 		index.LinkTranscript(held)
