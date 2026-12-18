@@ -137,7 +137,7 @@ func testComputeActions(t testing.TB) map[SidecarActionKind]*protocol.CanonicalA
 // What a test's kind-19 and kind-21 actions seal.
 func testComputeDetails() map[SidecarActionKind]*protocol.CanonicalActionDetail5 {
 	return map[SidecarActionKind]*protocol.CanonicalActionDetail5{
-		SidecarActionEnclaveCreate:      {Name: "builder", Role: approvalComputeDetailRoleAgents, Harness: "pig"},
+		SidecarActionEnclaveCreate:      {Name: "builder", Role: approvalComputeDetailRoleAgents, Harness: "ur"},
 		SidecarActionComputeBudgetRaise: {},
 	}
 }

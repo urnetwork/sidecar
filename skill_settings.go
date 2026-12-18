@@ -55,7 +55,10 @@ type SkillSettings struct {
 	AncestorWalkMaxCount int
 
 	// The integration skills (§20.9).
-	// Names carried by this release. Nil takes the release defaults. An empty list carries none.
+	// Names carried by this release, read in the release table's order. Nil takes the release defaults: every skill
+	// whose text the release holds, each area's since its feature is built (HARNESS-818 T25; QD-1869), sidecar-support
+	// still behind SupportSettings.ServiceEnabled. A release trims the list for a feature it does not ship. An empty
+	// list carries none.
 	Installed []string
 	// Allowed QuotaLimits.Tier values by skill name. Nil takes the release defaults. A missing row withholds the skill.
 	Tiers map[string][]string
@@ -67,8 +70,6 @@ type SkillSettings struct {
 	DescriptionCharCount int `settings:"zero"`
 	// The maximum number of bytes in a skill's body. Zero permits settings supplied before this limit.
 	TextBodyByteCount int `settings:"zero"`
-	// Transitional word bound for the core's Harness and installed-enclave profiles until their area lines move out.
-	TextWordCount int
 	// The least time between two of the daemon's refreshes of the skills ur install wrote into a person's own files
 	// (§16.7's "ur rewrites the set ... when it updates and when a feature turns on or off"; cli's
 	// cmd_install_refresh.go): 10 minutes. A refresh runs at the daemon's start and is woken by each config check, so
@@ -264,12 +265,14 @@ func DefaultSkillSettings() *SkillSettings {
 		CardWriteAttemptCount: 3,
 		AncestorWalkMaxCount:  16,
 
-		Installed:            []string{SkillName, SkillGitName},
+		Installed: []string{
+			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
+			SkillSearchName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
+		},
 		Tiers:                tiers,
 		WordCounts:           wordCounts,
 		DescriptionCharCount: 300,
 		TextBodyByteCount:    8000,
-		TextWordCount:        1500,
 
 		InstalledRefreshInterval: 10 * time.Minute,
 
