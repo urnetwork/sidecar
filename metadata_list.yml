@@ -524,6 +524,13 @@ api-15:
   why: propagation targets and drift alarms (§8.9)
   ttl: 7 d
   owner: §8.9
+api-17:
+  service: api
+  store: account_preferences
+  sees: the existing network_id and nullable UTC team_launch_notice_time for the account administrator's first explicit request for this one Team launch notice, with no address, IP or request body
+  why: remember that single request independently of marketing consent (QD-2107)
+  ttl: clear on withdrawal even during a hold, with account deletion, or at launch or cancellation through the hourly account cleanup. The separate network action budget expires after 48 h.
+  owner: QD-2107
 sock-1:
   service: sockets
   store: Redis {sg_<network_id>_<h16(name)>} (listener fields m, r, i and e, and x, a removal's tombstone; version v) and its lease-ordered ZSET (suffix ix)
