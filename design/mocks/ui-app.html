@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3193,6 +3193,9 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
 <section class="tab" id="console">
 <header><h2>Console &amp; terminal</h2>
 <p>Open <code>ur</code> in a terminal to return to your session. Run <code>ur update</code> at the shell prompt to review a release. These examples use sample files and accounts.</p></header>
+<nav class="toc" aria-label="More terminal examples">
+  <a href="#overruns-console">CN6 · The console question</a>
+</nav>
 
 <article class="cn-example" id="cn1">
 <h3><small>CN1</small>Opening a session</h3>
@@ -4187,6 +4190,1312 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
 })();
 </script>
 
+
+<!-- State comparisons, shared by the app and console drawings. -->
+<style>
+.examples{container-type:inline-size}
+.examples .ex-shell{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(210px,280px) minmax(0,1fr);gap:32px;align-items:start}
+.examples .ex-choices{display:grid;gap:6px;max-height:min(660px,78vh);overflow:auto;padding:4px;border-radius:12px;overscroll-behavior:contain}
+.examples .ex-choices a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;min-height:48px;color:var(--ink-2);font:500 14px/1.4 var(--f-text)}
+.examples .ex-choices a:hover{background:var(--card)}
+.examples .ex-choices a[aria-current]{background:var(--pink-soft);color:var(--ink)}
+.examples .ex-choices b{font:600 12px var(--f-mono);width:46px;flex-shrink:0;color:var(--pink)}
+.examples :focus-visible{outline:3px solid var(--pink);outline-offset:1px}
+.examples .ex-choices a:focus-visible{outline-offset:-3px}
+.examples .ex-sheet{margin:0 0 32px;scroll-margin-top:24px;display:grid;gap:25px;align-items:start;grid-template-columns:minmax(0,405px) minmax(0,1fr)}
+.examples .ex-sheet[hidden]{display:none}
+.examples .ex-sheet.ex-wide:not([hidden]){display:block}
+.examples .ex-sheet figcaption{color:var(--ink-2);font:400 15px/1.6 var(--f-text);max-width:540px;overflow-wrap:anywhere}
+.examples .ex-wide figcaption{margin-top:22px;max-width:760px}
+.examples .ex-sheet figcaption strong{display:block;font:700 20px/1.35 var(--f-title);color:var(--ink);margin:6px 0 11px}
+.examples .ex-sheet figcaption small{display:block;font:600 12px/1.4 var(--f-mono);color:var(--pink)}
+.examples .ex-sheet figcaption a{display:inline-block;margin-top:14px;padding:8px 0;color:var(--pink);text-decoration:underline}
+.examples .ex-art{min-width:0;max-width:405px;background:var(--bg);border-radius:38px;border:7px solid #020202;box-shadow:0 0 0 1px #3e3d41,0 24px 46px #0006;overflow:hidden;overflow-wrap:anywhere}
+.examples .ex-wide .ex-art{max-width:none;border-radius:20px;border:1px solid #44454c}
+.examples .ex-bar,.examples .ex-rail{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:45px;font:600 14px var(--f-text);padding:10px 22px}
+.examples .ex-rail{min-height:50px;color:#d6dbde;border-bottom:1px solid var(--rule)}
+.examples .ex-rail span:first-child{color:var(--pink)}
+.examples .ex-bar i{display:block;background:#f0f2f4;border:1px solid white;box-shadow:inset 0 0 0 2px var(--bg);border-radius:4px;width:23px;height:12px}
+.examples .ex-view{padding:20px;min-height:560px;line-height:1.45;font-size:15px}
+.examples .ex-home{height:4px;width:108px;background:#ccc;margin:14px auto;border-radius:8px}
+.examples .ex-wide .ex-view{min-height:280px;padding:28px}
+.examples .ex-view h3{font:800 28px/1.15 var(--f-title);letter-spacing:-.02em;margin:0 0 16px}
+.examples .ex-view h4{font:700 17px/1.35 var(--f-text);margin:2px 0 10px}
+.examples .ex-view p{margin:8px 0;color:#d7dce2;line-height:1.5}
+.examples .ex-view small{display:block;color:#b5bac1;font-size:13px;line-height:1.45}
+.examples .ex-view code,.examples .ex-view pre{display:block;border:1px solid var(--rule-2);background:#111;border-radius:9px;color:#e3e5ee;font:400 13px/1.5 var(--f-mono);padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:10px 0}
+.examples .ex-view .ex-chunk{border:1px solid var(--rule);background:var(--card);border-radius:18px;padding:14px;margin:14px 0}
+.examples .ex-view .ex-tag{display:inline-block;padding:5px 10px;font-size:13px;line-height:1.3;background:var(--card-2);color:var(--ink-2);border-radius:16px;margin:4px 6px 4px 0}
+.examples .ex-view .ex-warn{background:#2a2211;border-color:#5b471d;color:var(--amber)}
+.examples .ex-view .ex-issue{background:#2b1918;border-color:#663832;color:#ff9384}
+.examples .ex-view .ex-ok{background:#1c2819;border-color:#30492a;color:var(--green)}
+.examples .ex-view .ex-selected{background:#291c2a;border-color:#67466a;color:var(--pink)}
+.examples .ex-view .ex-dim{color:#bbb;opacity:.8}
+.examples .ex-view .ex-row{display:flex;align-items:center;gap:10px;justify-content:space-between;min-height:50px;padding:11px 0;line-height:1.45}
+.examples .ex-view .ex-row+.ex-row{border-top:1px solid var(--rule-2)}
+.examples .ex-row>span:first-child{min-width:0;flex:1}
+.examples .ex-row>b{max-width:45%;text-align:right;font-size:13px;font-weight:600}
+.examples .ex-row small{margin-top:4px}
+.examples .ex-view .ex-ops{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px}
+.examples .ex-ops span,.examples .ex-ops a{display:flex;align-items:center;justify-content:center;min-height:44px;background:var(--card-3);border-radius:24px;padding:10px 16px;font-weight:600;font-size:14px;color:var(--ink)}
+.examples .ex-ops .ex-main{background:var(--pink);color:#140d17;flex:1 1 auto}
+.examples .ex-ops .ex-link{color:var(--pink);background:none}
+.examples .ex-ops .ex-delete{background:#3c1b17;color:#ffa197}
+.examples .ex-ops .ex-off{background:#282828;color:#a8a8a8}
+.examples .ex-ops a:hover{outline:1px solid var(--pink)}
+.examples .ex-view .ex-term{background:#0e1011;font-size:14px;border:0;padding:0;line-height:1.65}
+.examples .ex-view .ex-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:24px}
+.examples .ex-view .ex-track{display:flex;gap:3px;min-height:9px;margin:10px 0;border-radius:6px;overflow:hidden}
+.examples .ex-view .ex-track i{flex:1;background:var(--card-3)}
+.examples .ex-track i.done{background:var(--green)}
+.examples .ex-track i.active{background:var(--pink)}
+.examples .ex-track i.held{background:var(--amber)}
+.examples .ex-track i.failed{background:var(--coral)}
+@container (max-width:1010px){
+  .examples .ex-shell{grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:22px}
+  .examples .ex-sheet{display:block}
+  .examples .ex-sheet figcaption{margin-top:20px}
+}
+@container (max-width:650px){
+  .examples .ex-shell{display:block}
+  .examples .ex-choices{display:flex;align-items:stretch;margin-bottom:18px}
+  .examples .ex-choices a{flex:none;max-width:220px;padding:12px;gap:7px;border:1px solid var(--rule-2)}
+  .examples .ex-choices b{width:auto}
+  .examples .ex-sheet{max-width:405px;margin-inline:auto}
+  .examples .ex-sheet.ex-wide{max-width:none}
+  .examples .ex-view,.examples .ex-wide .ex-view{padding:14px}
+  .examples .ex-view h3{font-size:24px}
+  .examples .ex-view .ex-chunk{padding:12px}
+}
+@media(max-width:480px){section.examples{padding-inline:13px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+<script>
+document.addEventListener("DOMContentLoaded",()=>{
+  const groups=document.querySelectorAll(".examples");
+  function show(group, link) {
+    const id=link.hash.slice(1);
+    group.querySelectorAll(".ex-sheet").forEach(figure=>figure.hidden=figure.id!==id);
+    group.querySelectorAll(".ex-choices a").forEach(item=>{
+      if(item===link) item.setAttribute("aria-current","true");
+      else item.removeAttribute("aria-current");
+    });
+  }
+  function findExample() {
+    const target=document.getElementById(location.hash.slice(1));
+    const group=target?.closest(".examples");
+    if(!group || !target.matches(".ex-sheet")) return;
+    const link=group.querySelector('.ex-choices a[href="#'+target.id+'"]');
+    if(!link) return;
+    show(group,link);
+    link.scrollIntoView({block:"nearest",inline:"nearest"});
+    target.scrollIntoView({block:"nearest"});
+  }
+  for (const group of groups) {
+    const menu=group.querySelector(".ex-choices");
+    show(group,menu.querySelector("a"));
+    menu.addEventListener("click",event=>{
+      const link=event.target.closest("a");
+      if(!link || event.button!==0 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      event.preventDefault();
+      show(group,link);
+      history.replaceState(null,"",link.hash);
+      link.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+      if (matchMedia("(max-width:700px)").matches)
+        menu.scrollIntoView({block:"start",behavior:"instant"});
+    });
+  }
+  addEventListener("hashchange",findExample);
+  findExample();
+});
+</script>
+
+<section class="tab examples" id="mail-records">
+<header>
+<h2>Mail records</h2>
+<p>Choose a view of Burner or a Team’s mail setup. Follow Fix, the DNS host’s consent or a manual change. These are examples on reserved domains. Nothing writes to DNS.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Mail records">
+<a href="#mail-records-home"><b>B1</b>A record needs attention</a>
+<a href="#mail-records-fix"><b>B21</b>Fix on this device</a>
+<a href="#mail-records-away"><b>B21</b>Another device holds the key</a>
+<a href="#mail-records-member"><b>B21</b>A member’s view</a>
+<a href="#mail-records-checking"><b>B21</b>A check is running</a>
+<a href="#mail-records-operator"><b>B21</b>A service issue</a>
+<a href="#mail-records-unknown"><b>B21</b>Status unavailable</a>
+<a href="#mail-records-off"><b>B21</b>Mail off</a>
+<a href="#mail-records-ready"><b>B21</b>Every record is set</a>
+<a href="#mail-records-post"><b>B22</b>Post the missing key</a>
+<a href="#mail-records-replace"><b>B22</b>Replace a different key</a>
+<a href="#mail-records-unavailable"><b>TM9</b>Verified, mail unavailable</a>
+<a href="#mail-records-connect"><b>TM10</b>Domain Connect</a>
+<a href="#mail-records-manual"><b>TM10</b>Manual setup</a>
+<a href="#mail-records-consent"><b>TM10</b>At the DNS host</a>
+<a href="#mail-records-copy"><b>TM11</b>Checking the records</a>
+<a href="#mail-records-own"><b>TM10</b>Records the Team keeps</a>
+<a href="#mail-records-policy"><b>TM10</b>Choose a DMARC policy</a>
+<a href="#mail-records-review"><b>TM10</b>Approve strict alignment</a>
+<a href="#mail-records-manage"><b>TM11</b>Delegate DMARC</a>
+<a href="#mail-records-history"><b>TM10</b>Managed status and history</a>
+<a href="#mail-records-stop"><b>TM11</b>Stop managing</a>
+<a href="#mail-records-departed"><b>TM10</b>After a domain leaves</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="mail-records-home" aria-labelledby="mail-records-home-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Work</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<span class="ex-tag ex-ok">Indexer online</span><span class="ex-tag ex-warn">1 mail record needs a fix</span>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-fix">Review records</a></div>
+<div class="ex-chunk">
+<div class="ex-row"><span>Search mail</span><b>⌕</b></div>
+<div class="ex-row"><span>All inboxes</span><b>14</b></div>
+<div class="ex-row"><span>main@work.ur.example</span><b>12</b></div>
+<div class="ex-row"><span>admin@work.ur.example</span><b>2</b></div>
+</div>
+<h4>Categories</h4>
+<div class="ex-row"><span>Travel<small>Train tickets · 2 sites</small></span><b>3</b></div>
+<div class="ex-row"><span>Receipts<small>Shopping · 5 sites</small></span><b>9</b></div>
+<small>Up to date</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-home-title">A record needs attention</strong>The prompt sits beside indexer status. Only the person who can fix the record sees it here. A waiting outbox gets its own line when present.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-fix" aria-labelledby="mail-records-fix-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk ex-warn">
+<h4>1 mail record needs a fix</h4>
+<p>This device can post its signing key again.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-post">Fix</a></div>
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-fix-title">Fix on this device</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-away" aria-labelledby="mail-records-away-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk ex-warn">
+<h4>Open sidecar on sam-laptop</h4>
+<p>Its signing key is missing, and only sam-laptop holds it. Your mail still arrives.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-away-title">Another device holds the key</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-member" aria-labelledby="mail-records-member-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>Ana or Ben can fix this</h4>
+<p>Your mail still arrives.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-member-title">A member’s view</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-checking" aria-labelledby="mail-records-checking-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>Checking your mail records…</h4>
+<p>The latest result will appear here.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-checking-title">A check is running</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-operator" aria-labelledby="mail-records-operator-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>We’re fixing a problem on our side.</h4>
+<p>Nothing for you to do.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-operator-title">A service issue</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-unknown" aria-labelledby="mail-records-unknown-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk ex-warn">
+<h4>Couldn’t check mail records</h4>
+<p>Your mail setting hasn’t changed.</p>
+<div class="ex-ops"><span class="ex-link">Retry</span></div>
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-unknown-title">Status unavailable</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-off" aria-labelledby="mail-records-off-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>Off</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>Mail is off</h4>
+<p>This domain doesn’t receive mail.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-off-title">Mail off</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-ready" aria-labelledby="mail-records-ready-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Mail records</h3>
+<small>work.ur.example · Mail on</small>
+<div class="ex-chunk ex-ok">
+<h4>Your mail records are set</h4>
+<p>Checked 2 hours ago</p>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-checking">Check now</a></div>
+</div>
+<div class="ex-row"><span>Delivery<small>MX · 10 mx.work.ur.example.</small></span><b>Set</b></div>
+<div class="ex-row"><span>Encrypted delivery<small>TLSA · receiver keys</small></span><b>Set</b></div>
+<div class="ex-row"><span>Sender checks<small>SPF · forged mail fails</small></span><b>Set</b></div>
+<div class="ex-row"><span>Signing<small>sam-laptop’s key</small></span><b>Set</b></div>
+<div class="ex-row"><span>Policy<small>Mail that fakes your addresses is rejected</small></span><b>Set</b></div>
+<div class="ex-row"><span>Secure delivery<small>MTA-STS · for verified networks</small></span><b>Set</b></div>
+<div class="ex-row"><span>TLS reports<small>Failures come to the network</small></span><b>Set</b></div>
+<h4>History · 30 days</h4>
+<p>Fixed by URnetwork today · TLS reports record</p>
+<p>sam-laptop posted its key again</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-ready-title">Every record is set</strong>Open a record for its actual name, value and purpose. A network awaiting verification can open Verify from Secure delivery.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-post" aria-labelledby="mail-records-post-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fix 1 mail record</h3>
+<small>work.ur.example · sam-laptop</small>
+<div class="ex-chunk">
+<h4>Post your signing key again</h4>
+<p>This lets other mail services verify mail from sam-laptop.</p>
+</div>
+<small>selector7._domainkey · TXT</small>
+<div class="ex-row"><span>Before<small>No record</small></span></div>
+<div class="ex-row"><span>After<small>sam-laptop’s public key · 77AA…C019</small></span></div>
+<p>Only this signing record changes. Approve on sam-laptop.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-checking">Fix</a><a href="#mail-records-fix">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B22 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-post-title">Post the missing key</strong>Review each conflicting key separately. The fingerprints stand in for public records in this example. The app can expand the full before and after values.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-replace" aria-labelledby="mail-records-replace-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fix 1 mail record</h3>
+<small>work.ur.example · sam-laptop</small>
+<div class="ex-chunk ex-warn">
+<h4>Replace signing key</h4>
+<p>A key that isn’t sam-laptop’s is in your network’s DNS. Fixing puts sam-laptop’s back.</p>
+</div>
+<small>selector7._domainkey · TXT</small>
+<div class="ex-row"><span>Before<small>Different key · 9415…3817</small></span></div>
+<div class="ex-row"><span>After<small>sam-laptop’s public key · 77AA…C019</small></span></div>
+<p>Only this signing record changes. Approve on sam-laptop.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-checking">Fix</a><a href="#mail-records-fix">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B22 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-replace-title">Replace a different key</strong>Review each conflicting key separately. The fingerprints stand in for public records in this example. The app can expand the full before and after values.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-unavailable" aria-labelledby="mail-records-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Custom domain</h3>
+<h4>acme.example</h4>
+<span class="ex-tag ex-ok">Verified</span>
+<div class="ex-row"><span>Ownership<small>TXT · verified</small></span></div>
+<div class="ex-row"><span>Certificate challenge</span><b>Unknown</b></div>
+<div class="ex-row"><span>Signing keys</span><b>Unknown</b></div>
+<p>Couldn’t check mail setup. You can still use the domain.</p>
+<div class="ex-ops"><span class="ex-link">Retry</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM9 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-unavailable-title">Verified, mail unavailable</strong>Domain ownership and mail readiness are separate reads. Missing observations stay unknown.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-connect" aria-labelledby="mail-records-connect-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Set up mail for acme.example</h3>
+<span class="ex-tag">Owner</span>
+<p>One step at your DNS host, Example DNS. After that we keep your DKIM, MTA-STS and TLS reports right. Your MX and DMARC stay yours.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Your DNS host<small>Example DNS</small></span><b>Confirmed</b></div>
+<p>Review the changes at your host before applying them.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-consent">Set up with Example DNS</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-connect-title">Domain Connect</strong>Only a verified, signed Domain Connect response opens host consent.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-manual" aria-labelledby="mail-records-manual-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Set up mail for acme.example</h3>
+<span class="ex-tag">Owner</span>
+<p>One step at your DNS host, Example DNS. After that we keep your DKIM, MTA-STS and TLS reports right. Your MX and DMARC stay yours.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Your DNS host<small>Example DNS</small></span><b>Confirmed</b></div>
+<p>Copy each record to your host, then check it here.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-copy">Copy records</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-manual-title">Manual setup</strong>Use hosted DNS instructions only when the name servers identify the host. Otherwise direct the admin to their own DNS provider.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="mail-records-consent" aria-labelledby="mail-records-consent-title">
+<div class="ex-art">
+<div class="ex-rail"><span>System browser</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review access</h3>
+<span class="ex-tag">Example DNS · browser</span>
+<p>Allow URnetwork to manage these records for acme.example?</p>
+<div class="ex-row"><span>ur._domainkey · NS</span><b>Copy</b></div><code>ns1.ur.example.
+ns2.ur.example.</code>
+<div class="ex-row"><span>_mta-sts · CNAME</span><b>Copy</b></div><code>_mta-sts.work.ur.example.</code>
+<div class="ex-row"><span>mta-sts · CNAME</span><b>Copy</b></div><code>mta-sts.work.ur.example.</code>
+<div class="ex-row"><span>_acme-challenge.mta-sts · CNAME</span><b>Copy</b></div><code>team7.acme.ur.example.</code>
+<div class="ex-row"><span>_smtp._tls · CNAME</span><b>Copy</b></div><code>_smtp._tls.work.ur.example.</code>
+<p>Your MX and DMARC records stay as they are.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-copy">Allow</a><a href="#mail-records-connect">Cancel</a></div>
+</div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-consent-title">At the DNS host</strong>The admin reviews the actual record set in a one-time consent screen. No DNS credential is saved. Return to the app to verify the change.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="mail-records-copy" aria-labelledby="mail-records-copy-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Custom domain mail</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Records to copy</h3>
+<span class="ex-tag">Checking · 2 of 5</span>
+<p>Your DNS is at Example DNS.</p>
+<p>Checking every 30 seconds for up to 10 minutes. A record can take up to an hour to show everywhere.</p>
+<h4>Found at your DNS host</h4>
+<div class="ex-row"><span>ur._domainkey · NS</span><b>Copy</b></div><code>ns1.ur.example.
+ns2.ur.example.</code>
+<div class="ex-row"><span>_mta-sts · CNAME</span><b>Copy</b></div><code>_mta-sts.work.ur.example.</code>
+<h4>Still waiting</h4>
+<div class="ex-row"><span>mta-sts · CNAME</span><b>Copy</b></div><code>mta-sts.work.ur.example.</code>
+<div class="ex-row"><span>_acme-challenge.mta-sts · CNAME</span><b>Copy</b></div><code>team7.acme.ur.example.</code>
+<div class="ex-row"><span>_smtp._tls · CNAME</span><b>Copy</b></div><code>_smtp._tls.work.ur.example.</code>
+<div class="ex-ops"><span class="ex-off">Check now · running</span></div>
+</div>
+</div>
+<figcaption><small>TM11 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-copy-title">Checking the records</strong>Check the authoritative servers. Mark each arrival separately, then show the result. Keep Copy available while checking.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-own" aria-labelledby="mail-records-own-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>acme.example</h3>
+<span class="ex-tag">Strict mode</span>
+<div class="ex-row"><span>MX · acme.example</span><b>Copy</b></div><code>10 mx.acme.example.</code>
+<small>Where other services deliver your mail.</small>
+<div class="ex-row"><span>mx · A</span><b>Copy</b></div><code>192.0.2.8</code>
+<div class="ex-row"><span>mx · AAAA</span><b>Copy</b></div><code>2001:db8::8</code>
+<small>These addresses lead to your signed receiver.</small>
+<div class="ex-row"><span>Encrypted delivery<small>One TLSA record per receiver key</small></span><b>View</b></div>
+<div class="ex-row"><span>Return address<small>b.acme.example · MX and SPF</small></span><b>View</b></div>
+<div class="ex-row"><span>Policy<small>DMARC · quarantine</small></span><b>Review</b></div>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-policy">Review policy</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-own-title">Records the Team keeps</strong>Show each record the Team keeps, including strict-mode hosts. Keep the Team’s choices separate from URnetwork’s delegated records.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-policy" aria-labelledby="mail-records-policy-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Protect acme.example from spoofing</h3>
+<div class="ex-chunk ex-selected">
+<h4>◉  Step up with my approval</h4>
+<p>We only add adkim=s. Your policy stays as it is.</p>
+</div>
+<div class="ex-chunk">
+<h4>○  Manage for me</h4>
+<p>We point your DMARC at URnetwork once, then step it up as your reports show only signed mail. It never goes below where it is now, and you can stop any time.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-review">Continue</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-policy-title">Choose a DMARC policy</strong>Approval starts selected. Without an existing record, first show the exact record to add. A later increase requires its own approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-review" aria-labelledby="mail-records-review-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review DMARC</h3>
+<h4>acme.example</h4>
+<small>Before</small>
+<code>v=DMARC1; p=quarantine</code>
+<small>After</small>
+<code>v=DMARC1; p=quarantine; adkim=s</code>
+<p>Keep your current policy. Only matching sending domains count for DKIM.</p>
+<div class="ex-ops"><span class="ex-main">Continue</span><a href="#mail-records-policy">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-review-title">Approve strict alignment</strong>Retain all existing tags, including the Team’s report destinations.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-manage" aria-labelledby="mail-records-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Manage for me</h3>
+<small>acme.example · Example DNS</small>
+<p>Your current policy is ready at its new address. Replace the TXT record at _dmarc with this CNAME.</p>
+<div class="ex-row"><span>_dmarc · CNAME</span><b>Copy</b></div><code>team7._dmarc.work.ur.example.</code>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-history">Check now</a></div>
+<p>A record can take up to an hour to show everywhere.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM11 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-manage-title">Delegate DMARC</strong>Write and verify the managed policy before asking for delegation. Check the alias at the authoritative server.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-history" aria-labelledby="mail-records-history-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>acme.example</h3>
+<span class="ex-tag">Owner</span>
+<div class="ex-chunk ex-selected">
+<h4>DMARC · managed by URnetwork</h4>
+<p>At quarantine since Jan 7</p>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-stop">Stop managing</a></div>
+</div>
+<h4>Policy history</h4>
+<div class="ex-row"><span>Holding at quarantine<small>210 unsigned messages last month from 203.0.113.0/24</small></span><b>Feb 7</b></div>
+<div class="ex-row"><span>Stepped up to quarantine<small>30 days of reports, all signed</small></span><b>Jan 7</b></div>
+<div class="ex-row"><span>Waiting for enough reports<small>The current policy stays in place.</small></span><b>Dec 10</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-history-title">Managed status and history</strong>Keep the strictest policy already reached. Only Owners and Admins see policy history and controls. Members see the state and who can change it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-stop" aria-labelledby="mail-records-stop-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Keep your current policy</h3>
+<p>Your DNS is at Example DNS. Replace the CNAME at _dmarc with this record.</p>
+<div class="ex-row"><span>_dmarc · TXT</span><b>Copy</b></div><code>v=DMARC1; p=quarantine; adkim=s</code>
+<p>We keep answering at quarantine while you make the change.</p>
+<div class="ex-ops"><span class="ex-main">Check now</span></div>
+<p>A record can take up to an hour to show everywhere.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM11 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-stop-title">Stop managing</strong>The Team’s record keeps its tags and the step reached. After the new TXT record appears, the prior answer remains for one more day for caches.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-departed" aria-labelledby="mail-records-departed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove these records from Example DNS</h3>
+<small>acme.example · left 6 days ago</small>
+<p>These remaining entries still point to your former mail setup.</p>
+<div class="ex-row"><span>ur._domainkey<small>NS · ns1.ur.example. and ns2.ur.example.</small></span></div>
+<div class="ex-row"><span>_smtp._tls<small>CNAME · _smtp._tls.work.ur.example.</small></span></div>
+<div class="ex-row"><span>_dmarc<small>CNAME · team7._dmarc.work.ur.example.</small></span></div>
+<p>Keep your last policy in a TXT record at _dmarc. The managed answer lasts 90 days after departure.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-departed-title">After a domain leaves</strong>Show cleanup only, until these records are gone or 90 days pass. No setup, repair or management action is available.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="overruns">
+<header>
+<h2>Provider overruns</h2>
+<p>Compare an Owner’s and a member’s view of the same charge. Open Model providers to see the effect of a signed stop and the separate, automatic pause after an unanswered question.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Provider overruns">
+<a href="#overruns-owner"><b>T7</b>An Owner can answer</a>
+<a href="#overruns-member"><b>T7</b>The affected member</a>
+<a href="#overruns-paused"><b>T7</b>Two unanswered overruns</a>
+<a href="#overruns-charge"><b>T7</b>The call’s charge</a>
+<a href="#overruns-status"><b>T60</b>An Owner’s controls</a>
+<a href="#overruns-member-list"><b>T60</b>A member’s list</a>
+<a href="#overruns-preview"><b>T60</b>Before a signed stop</a>
+<a href="#overruns-picker"><b>T4</b>Unavailable providers</a>
+<a href="#overruns-lock"><b>T7</b>A phone notification</a>
+<a href="#overruns-repeat"><b>T7</b>After Keep using</a>
+<a href="#overruns-console"><b>CN6</b>The console question</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="overruns-owner" aria-labelledby="overruns-owner-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<span class="ex-tag">Team · Owner</span>
+<div class="ex-chunk ex-warn">
+<h4>SayGM charged past a budget</h4>
+<p>It served deepseek-r2, not deepseek-v4.1-flash, and charged $2.00. build-helper’s daily budget is $1.95 over.</p>
+<h4>Keep using SayGM?</h4>
+<div class="ex-ops"><span>Keep using</span><a href="#overruns-preview">Stop using</a></div>
+<small>Stop using moves your network’s calls off SayGM. Its models go to the other providers you set, or stop.</small>
+</div>
+<div class="ex-chunk">
+<small>Available balance</small>
+<h4>8.16 credits</h4>
+<div class="ex-row"><span>Compute Pro<small>15 compute credits each month</small></span><b>Jan 14</b></div>
+<div class="ex-row"><span>Model providers<small>Direct and verified routes</small></span><b>›</b></div>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-status">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-owner-title">An Owner can answer</strong>Also shown under Needs you. An Owner, Admin or Network admin answers from their own untagged device. Both actions carry equal weight. The charge stands.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-member" aria-labelledby="overruns-member-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<span class="ex-tag">Team · Member</span>
+<div class="ex-chunk ex-warn">
+<h4>SayGM charged past your budget</h4>
+<p>It served deepseek-r2, not deepseek-v4.1-flash, and charged $2.00. build-helper’s daily budget is $1.95 over.</p>
+<p>Your network’s admins were asked whether to keep using SayGM.</p>
+</div>
+<div class="ex-row"><span>Your usage<small>Last 30 days</small></span><b>3.24 credits</b></div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-member-list">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-member-title">The affected member</strong>Members see only their own calls and the question state. A billing role alone cannot answer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-paused" aria-labelledby="overruns-paused-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<div class="ex-chunk ex-warn">
+<h4>SayGM is paused for your network</h4>
+<p>It charged past a budget again before anyone answered. Keep using SayGM?</p>
+<div class="ex-ops"><span>Keep using</span><a href="#overruns-preview">Stop using</a></div>
+<small>Stop using moves your network’s calls off SayGM. Its models go to the other providers you set, or stop.</small>
+</div>
+<div class="ex-chunk">
+<small>Available balance</small>
+<h4>8.16 credits</h4>
+<div class="ex-row"><span>Compute Pro<small>15 compute credits each month</small></span><b>Jan 14</b></div>
+<div class="ex-row"><span>Model providers<small>Direct and verified routes</small></span><b>›</b></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-paused-title">Two unanswered overruns</strong>A second overrun within 30 days of the unanswered first pauses direct calls until someone answers. An open question by itself allows calls to continue.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-charge" aria-labelledby="overruns-charge-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute balance</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Call details</h3>
+<span class="ex-tag">build-helper</span>
+<div class="ex-row"><span>Declared<small>deepseek-v4.1-flash</small></span></div>
+<div class="ex-row"><span>Served<small>deepseek-r2</small></span></div>
+<div class="ex-row"><span>Budget remaining</span><b>$0.05</b></div>
+<div class="ex-row"><span>Charge</span><b>$2.00</b></div>
+<div class="ex-chunk ex-warn">
+<p>SayGM charged $2.00: $1.95 past build-helper’s daily budget. It served deepseek-r2, not deepseek-v4.1-flash.</p>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-status">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-charge-title">The call’s charge</strong>Show the declared and served models even when the reservation covers the cost. A mismatch within the reservation opens no question.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-status" aria-labelledby="overruns-status-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute balance</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Model providers</h3>
+<span class="ex-tag">Owner</span>
+<p>Direct calls · overruns in the last 30 days</p>
+<div class="ex-chunk">
+<h4>North</h4>
+<p>In use</p>
+<small>0 · $0.00 past budget</small>
+<div class="ex-ops"><span>Stop using</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Sky</h4>
+<p>Kept after an overrun · Dana, Dec 9</p>
+<small>1 · $1.11 past budget</small>
+<div class="ex-ops"><span>Stop using</span></div>
+</div>
+<div class="ex-chunk">
+<h4>SayGM</h4>
+<p>Paused · it charged past a budget twice before anyone answered</p>
+<small>2 · $3.15 past budget</small>
+<div class="ex-ops"><span>Keep using</span><a href="#overruns-preview">Stop using</a></div>
+</div>
+<div class="ex-chunk">
+<h4>West</h4>
+<p>Stopped · Dana, Dec 9</p>
+<small>1 · $0.42 past budget</small>
+<div class="ex-ops"><span>Use again</span></div>
+</div>
+<h4>Verified hardware</h4>
+<p>Never charged past a budget</p>
+<div class="ex-row"><span>Verified models<small>Private route</small></span><b>In use</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T60 · UI-52 · CO-103, CO-104</small><strong id="overruns-status-title">An Owner’s controls</strong>Only a direct provider can be stopped here. The other providers and verified hardware are unaffected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-member-list" aria-labelledby="overruns-member-list-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute balance</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Model providers</h3>
+<span class="ex-tag">Member</span>
+<p>Your network’s admins decide</p>
+<div class="ex-chunk">
+<h4>North</h4>
+<p>In use</p>
+
+
+</div>
+<div class="ex-chunk">
+<h4>Sky</h4>
+<p>Kept after an overrun · Dana, Dec 9</p>
+
+
+</div>
+<div class="ex-chunk">
+<h4>SayGM</h4>
+<p>Paused · it charged past a budget twice before anyone answered</p>
+
+
+</div>
+<div class="ex-chunk">
+<h4>West</h4>
+<p>Stopped · Dana, Dec 9</p>
+
+
+</div>
+<h4>Verified hardware</h4>
+<p>Never charged past a budget</p>
+<div class="ex-row"><span>Verified models<small>Private route</small></span><b>In use</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T60 · UI-52 · CO-103, CO-104</small><strong id="overruns-member-list-title">A member’s list</strong>This view shows state only. The choices to change network policy stay with its administrators.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-preview" aria-labelledby="overruns-preview-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Model providers</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Stop using SayGM?</h3>
+<p>deepseek-r2 moves to engy · 2 models stop</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>deepseek-r2<small>Changes to engy</small></span><b>Moves</b></div>
+<div class="ex-row"><span>Atlas<small>No other allowed provider</small></span><b>Stops</b></div>
+<div class="ex-row"><span>Pine<small>No other allowed provider</small></span><b>Stops</b></div>
+</div>
+<p>Changes your network’s direct calls. Your past charges stay the same.</p>
+<div class="ex-ops"><span class="ex-delete">Stop using</span><a href="#overruns-status">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T60 · UI-52 · CO-103, CO-104</small><strong id="overruns-preview-title">Before a signed stop</strong>Preview every affected model before the person signs the provider-specific stop. Use again removes that stop.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-picker" aria-labelledby="overruns-picker-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a model</h3>
+<span class="ex-tag">For · Files and data</span>
+<span class="ex-tag ex-selected">Show all · on</span>
+<div class="ex-row"><span>Gemma<small>On this device</small></span><b>Local</b></div>
+<div class="ex-row ex-dim"><span>deepseek-r2<small>SayGM is paused for your network</small></span><b>Paused</b></div>
+<div class="ex-row ex-dim"><span>Atlas<small>Your network stopped using West</small></span><b>Stopped</b></div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-status">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-52 · CO-103, CO-104</small><strong id="overruns-picker-title">Unavailable providers</strong>Disabled rows explain both refusals. Show the policy link to people who can answer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-lock" aria-labelledby="overruns-lock-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Locked</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>9:41</h3>
+<small>Tuesday, December 9</small>
+<div class="ex-chunk">
+<small>URnetwork · now</small>
+<h4>SayGM charged past a budget</h4>
+<p>$2.00 for a call build-helper’s budget had $0.05 left for. Keep using SayGM?</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-lock-title">A phone notification</strong>A content-free wake prompts the device to compose this message locally. Open the app and unlock before answering.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-repeat" aria-labelledby="overruns-repeat-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<div class="ex-chunk ex-warn">
+<h4>SayGM charged past a budget again</h4>
+<p>2 overruns since you chose Keep using.</p>
+<div class="ex-ops"><a href="#overruns-preview">Stop using</a></div>
+</div>
+<div class="ex-chunk">
+<small>Available balance</small>
+<h4>8.16 credits</h4>
+<div class="ex-row"><span>Compute Pro<small>15 compute credits each month</small></span><b>Jan 14</b></div>
+<div class="ex-row"><span>Model providers<small>Direct and verified routes</small></span><b>›</b></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-repeat-title">After Keep using</strong>At most one reminder a day per kept provider. No repeat question.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="overruns-console" aria-labelledby="overruns-console-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Needs you</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Needs you</h3>
+<pre class="ex-term">Work · Owner                                      /dev/tty
+
+SayGM charged past a budget: $2.00, $1.95 past build-helper’s daily budget.
+Keep using SayGM?
+
+  › Keep using
+    Stop using
+
+↑ ↓ Choose  ·  Enter Review  ·  Esc Return to prompt</pre>
+</div>
+</div>
+<figcaption><small>CN6 · UI-52 · CO-103, CO-104</small><strong id="overruns-console-title">The console question</strong>The arrow marks keyboard focus only. Stop using opens the model preview before any policy change. Only the person can reply on the controlling terminal.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="google-plan">
+<header>
+<h2>Google AI plans</h2>
+<p>Compare a personal computer with another computer and an enclave. These examples show the planned connection alongside its unavailable state. The release and setup checks must pass before a connection can start.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Google AI plans">
+<a href="#google-plan-disclosure"><b>T61</b>Before connecting</a>
+<a href="#google-plan-unavailable"><b>T61</b>Before release</a>
+<a href="#google-plan-where"><b>T61</b>Choose a machine</a>
+<a href="#google-plan-install"><b>T61</b>Install or update</a>
+<a href="#google-plan-local"><b>T61</b>Sign in on this computer</a>
+<a href="#google-plan-relay"><b>T61</b>Relay · open the address</a>
+<a href="#google-plan-code"><b>T61</b>Relay · enter the code</a>
+<a href="#google-plan-enclave"><b>T61</b>Set up the enclave</a>
+<a href="#google-plan-relay-enclave"><b>T61</b>Sign in to the enclave</a>
+<a href="#google-plan-code-enclave"><b>T61</b>Relay · enclave code</a>
+<a href="#google-plan-restart"><b>T61</b>After an enclave restart</a>
+<a href="#google-plan-ready"><b>T61</b>A connected computer</a>
+<a href="#google-plan-disconnect"><b>T61</b>Disconnect a computer</a>
+<a href="#google-plan-plans"><b>A6</b>Two connections</a>
+<a href="#google-plan-pick"><b>T4</b>Pick a Google model</a>
+<a href="#google-plan-show"><b>T4</b>Show all · Connect</a>
+<a href="#google-plan-run"><b>T19</b>A managed task</a>
+<a href="#google-plan-prompt"><b>T21</b>A permission prompt</a>
+<a href="#google-plan-limit"><b>T23</b>Plan limit reached</a>
+<a href="#google-plan-exit"><b>T24</b>Choose the origin</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet ex-wide" id="google-plan-disclosure" aria-labelledby="google-plan-disclosure-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Plans</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Connect Google AI</h3>
+<code>plan:google · version 1 · none: not in a TEE · asks before connecting
+Summary: Runs tasks on your own Google AI plan, in Google&#x27;s own Antigravity on your computer or in your
+enclave. Google reads everything in these tasks.
+
+Could be exposed
+- Each task, and everything Antigravity reads, writes and runs for it, your files, the tools&#x27; results
+  and the mail and calendar items it reads through sidecar, goes in plaintext to Google, under your
+  account. Unless you turn off Enable Telemetry in Antigravity&#x27;s settings, Google uses these
+  conversations to improve its models, and its staff and contractors may read them.
+- For a Claude model in Antigravity, Anthropic reads them too, under its terms.
+- Your plan&#x27;s limits and terms apply, and following them is up to you. Google&#x27;s terms allow running
+  its own Antigravity from another app, as this does. If Google&#x27;s systems still flag your account,
+  Google suspends your Antigravity access alone, and you can appeal.
+- Antigravity edits files and runs commands on the computer or in the enclave where it runs, each
+  after your OK, unless you choose Accept edits for a run.
+- Anyone who can use that computer unlocked can use your plan there, and so can an agent you run.
+- Google sees the address of the computer or enclave that runs it.
+
+Private
+- sidecar never holds your Google login: Antigravity keeps it where you signed in.
+- URnetwork&#x27;s servers never see your tasks, the results or which model you use.
+- Only your own devices can send it a task. No other member of your network can use your plan.</code>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-where">Continue</a><span>Cancel</span></div>
+</div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-disclosure-title">Before connecting</strong>Read the complete version 1 draft before the first connection. Only the person can start it. Production use waits for the release checks.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-unavailable" aria-labelledby="google-plan-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Plans</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Google AI</h3>
+<div class="ex-chunk ex-warn">
+<h4>Setup unavailable</h4>
+<p>You can connect when this version of ur supports your Google AI plan.</p>
+</div>
+<div class="ex-ops"><span class="ex-off">Connect</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-unavailable-title">Before release</strong>Never start an installation or a sign-in without the required release, verified setup source and eligible host.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-where" aria-labelledby="google-plan-where-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Plans</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Where Antigravity runs</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>This computer<small>Antigravity not found</small></span><b>Install guide</b></div>
+<div class="ex-row"><span>Studio desktop<small>Antigravity 1.5.2 is too old</small></span><b>Update</b></div>
+<div class="ex-row"><span>dana-laptop<small>Not signed in</small></span><b>Sign in</b></div>
+<div class="ex-row"><span>Your enclave<small>No setup yet</small></span><b>Set up</b></div>
+</div>
+<p>Google AI runs in Google’s own Antigravity. sidecar never sees your Google login.</p>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-install">Setup instructions</a><a class="ex-link" href="#google-plan-relay">Sign in</a><a class="ex-link" href="#google-plan-enclave">Enclave</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-where-title">Choose a machine</strong>List computers belonging to this person and their own enclave. Each connection belongs to one machine. A phone can ask a connected computer to run a task.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-install" aria-labelledby="google-plan-install-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>On your computer</h3>
+<div class="ex-chunk">
+<h4>Antigravity not found</h4>
+<p>Install Google’s Antigravity on this computer.</p>
+<div class="ex-ops"><span>Google’s install guide</span><span class="ex-off">Copy install command</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Antigravity 1.5.2 is too old</h4>
+<p>Update Antigravity on Studio desktop.</p>
+<div class="ex-ops"><span>Google’s update guide</span><span class="ex-off">Copy update command</span></div>
+</div>
+<p>Verified commands unavailable. Open Google’s instructions on the computer you want to use.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-install-title">Install or update</strong>The command slots stay disabled until the actual instructions for that platform are verified. The person installs and updates Google’s application on a computer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-local" aria-labelledby="google-plan-local-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>This computer</h3>
+<span class="ex-tag ex-ok">Antigravity 1.5.24</span>
+<h4>Not signed in</h4>
+<p>Open Google’s page in your browser. Antigravity keeps the login here.</p>
+<div class="ex-ops"><span class="ex-main">Sign in</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-local-title">Sign in on this computer</strong>Open the company’s page in the system browser. The app receives no Google password or login token.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-relay" aria-labelledby="google-plan-relay-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on dana-laptop</h3>
+<span class="ex-tag ex-selected">1 of 2</span>
+<h4>Open this address and sign in</h4>
+<code>https://accounts.example.test/sign-in</code>
+<div class="ex-ops"><span>Copy</span><a class="ex-main" href="#google-plan-code">Open</a></div>
+<p>Use Google’s page in your browser. Return here with the code.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-relay-title">Relay · open the address</strong>Only the address supplied by the selected Antigravity instance is relayed to the person. This drawing uses an inert address. Never store it with the session.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-code" aria-labelledby="google-plan-code-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on dana-laptop</h3>
+<span class="ex-tag ex-selected">2 of 2</span>
+<h4>Paste the code Google shows</h4>
+<div class="ex-chunk">
+<small>One-time code</small>
+<p>•••• ••••</p>
+</div>
+<p>Sent only to dana-laptop through your encrypted connection.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-ready">Done</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-code-title">Relay · enter the code</strong>Pass the code straight to the waiting sign-in process. Clear the field when it closes, succeeds or fails. Never put it in a transcript, log or prompt.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-enclave" aria-labelledby="google-plan-enclave-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your enclave</h3>
+<span class="ex-tag">Agent enclave</span>
+<div class="ex-chunk">
+<h4>Set up Antigravity</h4>
+<p>Runs Google’s install command in your enclave.</p>
+<p>Sign in again after a restart.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-relay-enclave">Set up</a><span>Cancel</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-enclave-title">Set up the enclave</strong>Only an explicit tap starts the approved setup in the plan container on the selected, verified machine.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-relay-enclave" aria-labelledby="google-plan-relay-enclave-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on your enclave</h3>
+<span class="ex-tag ex-selected">1 of 2</span>
+<p>Open this address and sign in</p>
+<code>https://accounts.example.test/sign-in</code>
+<div class="ex-ops"><span>Copy</span><a class="ex-main" href="#google-plan-code-enclave">Open</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-relay-enclave-title">Sign in to the enclave</strong>Keep the destination in view through both steps. The address in this example never opens a real site.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-code-enclave" aria-labelledby="google-plan-code-enclave-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on your enclave</h3>
+<span class="ex-tag ex-selected">2 of 2</span>
+<h4>Paste the code Google shows</h4>
+<div class="ex-chunk">
+<small>One-time code</small>
+<p>•••• ••••</p>
+</div>
+<p>Sent only to your enclave.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-plans">Done</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-code-enclave-title">Relay · enclave code</strong>A restart cancels the old exchange. A new sign-in requires the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-restart" aria-labelledby="google-plan-restart-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your enclave</h3>
+<div class="ex-chunk ex-warn">
+<h4>Sign in again: your enclave restarted</h4>
+<p>The previous sign-in is gone.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-relay-enclave">Sign in</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-restart-title">After an enclave restart</strong>An enclave restart keeps no copy of the login in the vault. No silent sign-in is possible.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-ready" aria-labelledby="google-plan-ready-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>dana-laptop</h3>
+<span class="ex-tag ex-ok">Antigravity 1.5.24</span>
+<p>Signed in as dana@example.test · Google AI Ultra</p>
+<div class="ex-row"><span>Gemini<small>20% of this 5-hour window</small></span><b>Resets 14:00</b></div>
+<div class="ex-row"><span>AI credits<small>Enabled in Antigravity</small></span><b>On</b></div>
+<div class="ex-row"><span>Sandbox<small>This computer</small></span><b>On</b></div>
+<div class="ex-ops"><a href="#google-plan-disconnect">Disconnect</a></div>
+<p>Google AI runs in Google’s own Antigravity. sidecar never sees your Google login.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-ready-title">A connected computer</strong>Show the models, reset and effective settings supplied by this machine. Omit the optional credits line unless the person enabled it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-disconnect" aria-labelledby="google-plan-disconnect-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Disconnect dana-laptop?</h3>
+<p>Your devices can no longer send tasks to Antigravity here. You’ll stay signed in on dana-laptop. To sign out there, open Antigravity on that computer.</p>
+<div class="ex-ops"><span class="ex-delete">Disconnect</span><a href="#google-plan-ready">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-disconnect-title">Disconnect a computer</strong>Remove this offer only. The person may still use the same login directly on that computer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-plans" aria-labelledby="google-plan-plans-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Plans</h3>
+<div class="ex-row"><span>ChatGPT</span><b>Connect</b></div>
+<div class="ex-row"><span>Grok</span><b>Connect</b></div>
+<h4>Google AI</h4>
+<div class="ex-chunk">
+<div class="ex-row"><span>dana-laptop<small>dana@example.test · 1.5.24</small></span><b>Ultra</b></div>
+<p>Gemini · 20% left · resets 14:00</p>
+<div class="ex-ops"><a href="#google-plan-disconnect">Disconnect</a></div>
+</div>
+<div class="ex-chunk">
+<div class="ex-row"><span>Agent enclave<small>work@example.test · 1.5.24</small></span><b>Pro</b></div>
+<p>Gemini · 63% left · resets 16:30</p>
+<div class="ex-ops"><span>Disconnect</span></div>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-where">Connect another machine</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A6 · CO-108 · COMPUTE §46</small><strong id="google-plan-plans-title">Two connections</strong>Each machine keeps an independent login and allowance. Google AI provides no gateway or harness grant.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-pick" aria-labelledby="google-plan-pick-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a model</h3>
+<span class="ex-tag">For · Chat</span>
+<div class="ex-row"><span>Gemini<small>Your Google AI plan · Antigravity</small></span><b>Selected</b></div>
+<div class="ex-row"><span>Runs on<small>dana-laptop</small></span><b>Change</b></div>
+<div class="ex-row"><span>Gemini<small>Your Google AI plan · Agent enclave</small></span><b>63% left</b></div>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-exit">Runs on</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · CO-108 · COMPUTE §46</small><strong id="google-plan-pick-title">Pick a Google model</strong>A managed task runs in Antigravity. There is no mentor, projected tag or per-call price beside these rows.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-show" aria-labelledby="google-plan-show-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a model</h3>
+<span class="ex-tag ex-selected">Show all · on</span>
+<div class="ex-row"><span>Gemini<small>Connect your Google AI plan</small></span><b>Connect</b></div>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-disclosure">Connect</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · CO-108 · COMPUTE §46</small><strong id="google-plan-show-title">Show all · Connect</strong>Before a connection, the first action opens the full disclosure.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-run" aria-labelledby="google-plan-run-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the guide</h3>
+<div class="ex-chunk">
+<span class="ex-tag ex-ok">Working</span>
+<p>running on dana-laptop · Antigravity · your Google AI plan</p>
+<div class="ex-row"><span>Folder<small>docs/guide</small></span></div>
+<div class="ex-row"><span>Read<small>intro.md</small></span></div>
+<p>Checking links in the installation steps…</p>
+<div class="ex-ops"><span>Steer</span><span>Stop</span></div>
+</div>
+<small>From your phone, asked by you · partial context</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-108 · COMPUTE §46</small><strong id="google-plan-run-title">A managed task</strong>Only the task folder is shared. The sealed history is partial and the result is treated as outside content.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-prompt" aria-labelledby="google-plan-prompt-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Needs you</h3>
+<p>Antigravity · dana-laptop · Review the guide</p>
+<div class="ex-chunk">
+<h4>Edit docs/guide/intro.md?</h4>
+<code>− Installation
++ Install and verify</code>
+<div class="ex-ops"><span>Allow once</span><span>Deny</span></div>
+</div>
+<p>This run waits here until you answer or stop it.</p>
+<div class="ex-ops"><span class="ex-link">Stop run</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · CO-108 · COMPUTE §46</small><strong id="google-plan-prompt-title">A permission prompt</strong>Only the sending device takes the answer. Other devices receive a notification. No standing grant is offered.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-limit" aria-labelledby="google-plan-limit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Review the guide</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Google AI is waiting</h3>
+<p>Gemini · 0% of this 5-hour window left · resets at 14:00</p>
+<p>Your other agents can keep working.</p>
+<div class="ex-row"><span>Wait<small>Until 14:00</small></span><b>Always wait · off</b></div>
+<div class="ex-row"><span>Local model<small>Gemma · this device</small></span><b>Free</b></div>
+<div class="ex-row"><span>Paid model<small>Qwen · estimate</small></span><b>$0.04</b></div>
+<small>Pick a choice to continue.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T23 · CO-108 · COMPUTE §46</small><strong id="google-plan-limit-title">Plan limit reached</strong>The reset comes from Antigravity. No substitution or charge happens automatically.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-exit" aria-labelledby="google-plan-exit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI plan</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Runs on</h3>
+<p>Antigravity calls Google from the computer it runs on.</p>
+<div class="ex-row"><span>dana-laptop<small>Google sees the computer’s address</small></span><b>Selected</b></div>
+<div class="ex-row"><span>Agent enclave<small>Google sees the enclave’s address</small></span><b>Available</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T24 · CO-108 · COMPUTE §46</small><strong id="google-plan-exit-title">Choose the origin</strong>Show only the machines that run this person’s Antigravity. The origin is the machine that makes the call.</figcaption>
+</figure>
+</div>
+</div>
+</section>
 
 <section class="qs" id="questions">
 <header>
