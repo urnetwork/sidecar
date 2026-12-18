@@ -5,9 +5,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -84,9 +86,17 @@ func TestMailRecordsAuthorityAgreement(t *testing.T) {
 	if _, err := reader.lookup(t.Context(), owner, dns.TypeTXT); err == nil {
 		t.Fatal("test transport escaped")
 	}
-	for _, mode := range []string{"ok", "gone", "split", "refused", "recursive", "other", "truncated", "cname"} {
-		reader.exchange = func(ctx context.Context, endpoint string, question *dns.Msg) (*dns.Msg, error) {
-			if question.RecursionDesired || question.Question[0].Name != owner+"." {
+	for _, mode := range []string{"ok", "gone", "split", "refused", "recursive", "other", "truncated", "cname", "retry", "large", "wrong-id", "wrong-question", "bad-frame", "tlsa", "short-tlsa"} {
+		rrtype := uint16(dns.TypeTXT)
+		if mode == "tlsa" || mode == "short-tlsa" {
+			rrtype = dns.TypeTLSA
+		}
+		var transports []string
+		reader.exchange = func(ctx context.Context, network, endpoint string, query []byte) ([]byte, error) {
+			transports = append(transports, network)
+			question := &dns.Msg{}
+			if question.Unpack(query) != nil || len(question.Question) != 1 || question.Question[0].Qtype != rrtype ||
+				question.RecursionDesired || question.Question[0].Name != owner+"." {
 				t.Fatal("wrong authority question")
 			}
 			reply := new(dns.Msg).SetReply(question)
@@ -109,15 +119,55 @@ func TestMailRecordsAuthorityAgreement(t *testing.T) {
 				reply.Answer[0].Header().Name = "another.example."
 			case "truncated":
 				reply.Truncated = true
+			case "wrong-id":
+				reply.Id++
+			case "wrong-question":
+				reply.Question[0].Name = "another.example."
+			case "bad-frame":
+				return []byte{1}, nil
+			case "retry":
+				reply.Truncated = network == "udp"
+			case "large":
+				if network == "udp" {
+					wire, err := reply.Pack()
+					return append(wire, make([]byte, dns.MinMsgSize)...), err
+				}
+			case "tlsa", "short-tlsa":
+				header.Rrtype = dns.TypeTLSA
+				cert := strings.Repeat("ab", 32)
+				if mode == "short-tlsa" {
+					cert = ""
+				}
+				reply.Answer = []dns.RR{&dns.TLSA{Hdr: header, Usage: 3, Selector: 1, MatchingType: 1, Certificate: cert}}
 			case "cname":
 				header.Rrtype = dns.TypeCNAME
 				reply.Answer = []dns.RR{&dns.CNAME{Hdr: header, Target: "elsewhere.example."}}
 			}
-			return reply, nil
+			return reply.Pack()
 		}
-		got, err := reader.lookup(t.Context(), owner, dns.TypeTXT)
-		if mode == "ok" && (err != nil || !slices.Equal(got, []string{"onetwo"})) || mode == "gone" && (err != nil || len(got) != 0) || mode != "ok" && mode != "gone" && err == nil {
-			t.Fatalf("%s: %v %v", mode, got, err)
+		got, err := reader.lookup(t.Context(), owner, rrtype)
+		switch mode {
+		case "retry", "large":
+			if !slices.Equal(transports, []string{"udp", "tcp", "udp", "tcp"}) {
+				t.Fatalf("authority fallback used %v", transports)
+			}
+			fallthrough
+		case "ok":
+			if err != nil || !slices.Equal(got, []string{"onetwo"}) {
+				t.Fatalf("%s returned %v, %v", mode, got, err)
+			}
+		case "tlsa":
+			if err != nil || !slices.Equal(got, []string{"3 1 1 " + strings.Repeat("AB", 32)}) {
+				t.Fatalf("TLSA returned %v, %v", got, err)
+			}
+		case "gone":
+			if err != nil || len(got) != 0 {
+				t.Fatal("a confirmed absence was not reported")
+			}
+		default:
+			if err == nil {
+				t.Fatalf("trusted the %s reply", mode)
+			}
 		}
 	}
 	if _, err := reader.lookup(t.Context(), "outside.example", dns.TypeTXT); err == nil {
@@ -473,5 +523,30 @@ func TestMailRecordsHistoryDoesNotAcceptUnattributedData(t *testing.T) {
 	zone.Departed = 100
 	if zone.validHistory() {
 		t.Fatal("departed domain accepted management")
+	}
+}
+
+// Exercise the production framing with byte streams, without opening a network socket.
+func TestMailRecordsAuthorityFrames(t *testing.T) {
+	for _, test := range []struct {
+		network string
+		sent    []byte
+		receive []byte
+		bad     bool
+	}{
+		{network: "udp", sent: []byte{1, 2}, receive: []byte{3, 4}},
+		{network: "tcp", sent: []byte{0, 2, 1, 2}, receive: []byte{0, 2, 3, 4}},
+		{network: "tcp", sent: []byte{0, 2, 1, 2}, receive: []byte{0}, bad: true},
+		{network: "tcp", sent: []byte{0, 2, 1, 2}, receive: []byte{0, 2, 3}, bad: true},
+	} {
+		var sent bytes.Buffer
+		stream := struct {
+			io.Reader
+			io.Writer
+		}{Reader: bytes.NewReader(test.receive), Writer: &sent}
+		got, err := mailAuthorityFrame(stream, test.network, []byte{1, 2})
+		if !bytes.Equal(sent.Bytes(), test.sent) || (err != nil) != test.bad || !test.bad && !bytes.Equal(got, []byte{3, 4}) {
+			t.Fatalf("%s frame %x returned %x, %v", test.network, test.receive, got, err)
+		}
 	}
 }
