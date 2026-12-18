@@ -22,9 +22,24 @@ type PlanSettings struct {
 	// Maximum byte count of a DNS host without its scheme or port.
 	HostMaxByteCount int
 
-	// The longest a device-code sign-in waits for the company's answer once it shows the code: §30.5's 15 minutes.
-	// Read by the device-code sign-in (PLAN-M12-06), which is not built yet.
+	// Whether this build starts a plan's sign-in at all (plan_signin.go). False, the default, until the owner's check of
+	// both companies' sign-in pages and terms is recorded (QD-1772, plans30-live-check): every sign-in and every Replace
+	// is then refused before anything is read or sent, and the logins a device holds stay as they are. Tests on
+	// computetest's fakes turn it on.
+	SignInOn bool
+	// Tries to save a login, allowing one new read after a concurrent sign-in.
+	SignInSaveAttempts int
+	// The longest a device-code sign-in waits for the company's answer once it shows the code: §30.5's 15 minutes, or
+	// the code's own life where the company's is shorter (plan_signin_grok.go).
 	DeviceCodeWaitMax time.Duration
+	// How long a device-code sign-in waits between its asks where the company's answer names no pace: RFC 8628 section
+	// 3.2's 5 seconds.
+	DeviceCodeIntervalDefault time.Duration
+	// How much longer a device-code sign-in waits between its asks after each slow_down, for that ask and all later ones:
+	// RFC 8628 section 3.5's 5 seconds.
+	DeviceCodeSlowDownStep time.Duration
+	// The largest answer a company's discovery, registration or device-code request may return, in bytes.
+	SignInResponseMaxByteCount int
 	// How long a plan's call waits for the exit the person chose before it fails egress_unavailable: §30.8's 20 s.
 	// Zero permits a single attempt without waiting for the route to return.
 	EgressWaitMax time.Duration
@@ -56,8 +71,13 @@ func DefaultPlanSettings() *PlanSettings {
 		DefinitionMaxListCount:       32,
 		DefinitionMaxStringByteCount: 1024,
 		HostMaxByteCount:             253,
+		SignInOn:                     false,
+		SignInSaveAttempts:           2,
 		DeviceCodeWaitMax:            15 * time.Minute,
 		EgressRetryInterval:          time.Second,
+		DeviceCodeIntervalDefault:    5 * time.Second,
+		DeviceCodeSlowDownStep:       5 * time.Second,
+		SignInResponseMaxByteCount:   64 * 1024,
 		EgressWaitMax:                20 * time.Second,
 		GatewayCallMaxCount:          2,
 		ModelListInterval:            24 * time.Hour,
