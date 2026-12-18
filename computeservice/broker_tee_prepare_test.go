@@ -355,13 +355,26 @@ func newTestTeeRelay(t *testing.T) *testTeeRelay {
 // Exercise the actual private orchestration, including the bounded downstream writer and SSE relay.
 func (self *testTeeRelay) run(t *testing.T) (*computeTeeCharge, error) {
 	t.Helper()
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), self.broker.settings.InvokeTimeout)
+	defer cancel()
 	recorder := httptest.NewRecorder()
+	writer := &computeInferRelayTestWriter{ResponseRecorder: recorder}
+	guarded := newComputeInferRelayTestRequest(ctx, &computeInferTestDeadlineWriter{ResponseWriter: writer})
+	guarded.Caller = self.caller
+	guarded.engine.deps = &ComputeEngineDeps{testPaymentStopped: func(context.Context) (bool, error) { return false, nil }}
+	_, downstream := readComputeInferRequest(guarded)
+	if downstream == nil {
+		t.Fatal("could not read the sealed request")
+	}
+	admitted, _, err := self.broker.admitInvocation(ctx, self.terms.request, self.header, []byte{255, 0, 1}, guarded)
+	if err != nil {
+		return nil, err
+	}
 	var result *computeTeeCharge
-	var err error
-	withComputeInferRelayTestStream(t, ctx, recorder, func(stream *ComputeStream) {
-		stream.request.Caller = self.caller
-		result, err = self.broker.invoke(ctx, self.terms.request, self.header, []byte{255, 0, 1}, stream)
+	err = downstream.serve(func(stream *ComputeStream) error {
+		var err error
+		result, err = self.broker.invoke(ctx, admitted, stream)
+		return err
 	})
 	if err == nil && recorder.Body.String() != self.body {
 		t.Fatal("the bounded relay changed a successful response")
