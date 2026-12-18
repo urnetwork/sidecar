@@ -328,7 +328,7 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 	}
 	self.float = newSearchSignerFloat(self, host, metrics)
 
-	if _, err := self.readOperatorRevision(ctx, nil); err != nil {
+	if _, _, err := self.readOperatorRevision(ctx, nil); err != nil {
 		cancel()
 		return nil, fmt.Errorf("searchsigner: operator stop unavailable: %w", err)
 	}

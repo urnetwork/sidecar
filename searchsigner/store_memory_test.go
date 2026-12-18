@@ -430,14 +430,14 @@ func (self *memorySearchSignerStore) screenRows(source string) ([]sidecar.WebSea
 }
 
 // The same ordering as the shared signer database, with fault injection at the durable boundary.
-func (self *memorySearchSignerStore) operatorRevision(ctx context.Context, revision *int64) (int64, error) {
+func (self *memorySearchSignerStore) operatorRevision(ctx context.Context, revision *int64) (int64, bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.callWithLock("operatorRevision"); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if revision != nil && self.operator < *revision {
 		self.operator = *revision
 	}
-	return self.operator, nil
+	return self.operator, self.cursors[searchSignerCursorStop] != nil, nil
 }

@@ -71,3 +71,29 @@ func TestStopRacesASignatureAlreadyMade(t *testing.T) {
 		t.Fatalf("lost an independent stop %v %v", answer, err)
 	}
 }
+
+// A watcher can run on another live host between broker polls. Its durable decision must block a new
+// signature and refill on every replica, including after an operator clear reaches that replica.
+func TestSearchSignerWatcherStopsLiveReplica(t *testing.T) {
+	watcher := newTestSearchSignerWorld(t, nil)
+	other := newTestSearchSignerWorld(t, &testSearchSignerWorldOptions{sharedWith: watcher})
+	if other.signer.Stopped() {
+		t.Fatal("the second host started stopped")
+	}
+	watcher.signer.raiseStop(watcher.ctx, searchSignerStopForeignTransfer, &searchSignerPosition{blockNumber: 2, blockTime: watcher.clock.Now()})
+	for _, label := range []string{"before delivery", "after clear"} {
+		sealed, _ := other.seal(testSearchSignerAddress("payee"), testSearchSignerNonce(label), 10_000)
+		answer, err := other.sign(testSearchSignerTicket(label), 10_000, sealed)
+		requireSearchSignRefusal(t, answer, err, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED)
+		if !other.signer.Stopped() || watcher.store.NonceCount() != 0 {
+			t.Fatalf("%s allowed a refill or issued a nonce", label)
+		}
+		status, err := other.signer.OperatorStop(other.ctx, 2)
+		if err != nil || !status.GetAutomaticStop() || status.GetRevision() != 2 {
+			t.Fatalf("watcher incident lost in delivery, status %v, error %v", status, err)
+		}
+	}
+	if err := watcher.signer.Restart(watcher.ctx); err != nil || other.signer.Stopped() {
+		t.Fatalf("the watcher's authorized restart did not clear its incident: %v", err)
+	}
+}

@@ -142,26 +142,26 @@ func (self *SearchSigner) Restart(ctx context.Context) error {
 
 // Synchronize the operator decision across hosts from the isolated primary. An earlier response arriving late
 // cannot replace a newer one in the process. Every new payment still reads the database.
-func (self *SearchSigner) readOperatorRevision(ctx context.Context, revision *int64) (int64, error) {
-	current, err := self.store.operatorRevision(ctx, revision)
+func (self *SearchSigner) readOperatorRevision(ctx context.Context, revision *int64) (int64, bool, error) {
+	current, automatic, err := self.store.operatorRevision(ctx, revision)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	for {
 		observed := self.operatorRevision.Load()
 		if current < observed {
-			return 0, ErrSearchSignerRequest
+			return 0, false, ErrSearchSignerRequest
 		}
 		if self.operatorRevision.CompareAndSwap(observed, current) {
-			return current, nil
+			return current, automatic || self.halt.stopReason() != searchSignerStopNone, nil
 		}
 	}
 }
 
 // Both stops govern payments. An operator clear leaves the watcher's stop in full force.
 func (self *SearchSigner) paymentStopped(ctx context.Context) (bool, error) {
-	revision, err := self.readOperatorRevision(ctx, nil)
-	return err != nil || revision%2 != 0 || self.halt.stopReason() != searchSignerStopNone, err
+	revision, automatic, err := self.readOperatorRevision(ctx, nil)
+	return err != nil || revision%2 != 0 || automatic, err
 }
 
 // The authenticated broker supplies one platform revision. The signer returns what its own primary committed.
@@ -170,14 +170,9 @@ func (self *SearchSigner) OperatorStop(ctx context.Context, revision int64) (*pr
 	if revision < 0 {
 		return nil, ErrSearchSignerRequest
 	}
-	current, err := self.readOperatorRevision(ctx, &revision)
+	current, automatic, err := self.readOperatorRevision(ctx, &revision)
 	if err != nil {
 		return nil, err
 	}
-	watcher, err := self.store.position(ctx, searchSignerCursorStop)
-	if err != nil {
-		return nil, err
-	}
-	automatic := watcher != nil || self.halt.stopReason() != searchSignerStopNone
 	return &protocol.SearchSignerOperatorAnswer{Revision: &current, AutomaticStop: automatic}, nil
 }
