@@ -646,6 +646,9 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			ownAsk = read
 			continue
 		}
+		if read.ask.Platform == DeviceSealPlatformPage && !pageCanAsk(record) {
+			continue
+		}
 		if !read.own() {
 			// another device's push in this one's name: removed below, never answered
 			continue

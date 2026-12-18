@@ -1,0 +1,25 @@
+//go:build !ios_extension && !sidecar_http
+
+// Only a member Worker's enrolled device can open a purpose-specific page
+// sealer (QD-2038). Neither a bare JavaScript build nor a value valid on
+// several platforms implies page eligibility.
+package sidecar
+
+// The platform is an ask, never the platform assigned to a secret.
+const DeviceSealPlatformPage DeviceSealPlatform = "page"
+
+// A keeper checks a Worker request against the parsed record before asking
+// gkm for its key. An unrelated secret record is never sent to a Worker.
+func pageCanAsk(record DeviceSealRecord) bool {
+	connection, ok := record.(*Connection)
+	return ok && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
+}
+
+// Narrower than a platform grant. A page caller needs a scoped sealer as
+// well as a secret whose purpose can be used on this particular surface.
+func (self *DeviceSealer) serves(secret *DeviceSealedSecret, device DeviceSealPlatform) bool {
+	if device == DeviceSealPlatformPage {
+		return self.pagePurpose != nil && secret != nil && self.pagePurpose(secret)
+	}
+	return secret.Platform.Serves(device)
+}
