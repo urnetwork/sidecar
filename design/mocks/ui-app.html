@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -5161,6 +5161,409 @@ CPU 96% on 3 hosts | 1 waiting on you | 3 running | hedges 2 ($0.03)
 </div>
 </div>
 <figcaption><small>CN1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-meter-title">Clock and CPU</strong>Wrap the full meter, keeping CPU with its host count. With a phase-only model, the model sees the phase alone. The person still sees the clock.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="threads">
+<header>
+<h2>Left open</h2>
+<p>Review unsent work, questions and changes by folder. Inspect the full Finish or Drop preview before deciding. Every branch, user and file here is a sample.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Left open">
+<a href="#threads-zero"><b>T1</b>No open work</a>
+<a href="#threads-amber"><b>T1</b>A question aged eight days</a>
+<a href="#threads-today"><b>T35</b>Waiting on you</a>
+<a href="#threads-folder"><b>T35</b>A repository and its branches</a>
+<a href="#threads-backlog"><b>T35</b>First scan</a>
+<a href="#threads-others"><b>T35</b>Waiting on others</a>
+<a href="#threads-answer"><b>T36</b>Send an answer</a>
+<a href="#threads-finish"><b>T36</b>Finish a branch</a>
+<a href="#threads-batch"><b>T36</b>Finish all</a>
+<a href="#threads-conflict"><b>T36</b>Conflicts and availability</a>
+<a href="#threads-drop"><b>T37</b>Inspect everything at risk</a>
+<a href="#threads-question"><b>T37</b>Drop a question</a>
+<a href="#threads-result"><b>T29</b>Checked result</a>
+<a href="#threads-attached"><b>T19</b>Attached session</a>
+<a href="#threads-pill"><b>CN1</b>The indicator pill</a>
+<a href="#threads-takeover"><b>CN9</b>The console review</a>
+<a href="#threads-actions"><b>CN9</b>Choose before preview</a>
+<a href="#threads-desktop"><b>D1</b>Desktop menu</a>
+<a href="#threads-settings"><b>T72</b>Folders and digest</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="threads-zero" aria-labelledby="threads-zero-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Bot</h3>
+<span class="ex-tag">Session 23%</span><span class="ex-tag">Model</span><span class="ex-tag">Harness</span><span class="ex-tag">Agents 3</span><span class="ex-tag">8.16 credits</span><span class="ex-tag">Nothing left behind</span>
+<h4>Release guide</h4>
+<p>All changes merged. No questions are waiting.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-zero-title">No open work</strong>Keep the zero state in the same position after the balance.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-amber" aria-labelledby="threads-amber-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Bot</h3>
+<span class="ex-tag">Session 23%</span><span class="ex-tag">Model</span><span class="ex-tag">Harness</span><span class="ex-tag">Agents 3</span><span class="ex-tag">8.16 credits</span><span class="ex-tag ex-warn">2 questions · 3 unmerged</span>
+<div class="ex-ops"><a class="ex-link" href="#threads-folder">2 open threads here</a></div>
+<div class="ex-chunk">
+<h4>Guide review</h4>
+<p>Which version should the examples use?</p>
+<small>Waiting on you · 8 days</small>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-amber-title">A question aged eight days</strong>The narrow version reads 5 open. Amber highlights work older than seven days that needs this person. The folder line opens the matching group.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-today" aria-labelledby="threads-today-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Left open</h3>
+<h4>Waiting on you</h4>
+<div class="ex-chunk">
+<span class="ex-tag ex-warn">8 days</span>
+<h4>Which version?</h4>
+<p>Confirm the guide uses the latest release.</p>
+<small>Guide review · docs/guide · dana-laptop</small>
+<div class="ex-ops"><a href="#threads-answer">Finish</a><a href="#threads-question">Drop</a></div>
+</div>
+<div class="ex-chunk">
+<h4>Redact a token?</h4>
+<p>Check the affected run.</p>
+<small>Build checks · studio · 1 hour</small>
+<div class="ex-ops"><span class="ex-link">Review</span></div>
+</div>
+<div class="ex-row"><span>Problem · checks can’t run<small>Missing Go toolchain · agent enclave · 2 runs</small></span><b>Fixed / Drop</b></div>
+<div class="ex-ops"><a class="ex-link" href="#threads-batch">Finish all</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T35 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-today-title">Waiting on you</strong>Keep the open questions ahead of unfinished work. Each item names where it started, its next step and its age.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-folder" aria-labelledby="threads-folder-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>acme/docs</h3>
+<small>dana-laptop · docs/guide</small>
+<div class="ex-chunk">
+<h4>Which version?</h4>
+<p>Confirm the target release.</p>
+<span class="ex-tag ex-warn">8 days</span>
+<div class="ex-ops"><a href="#threads-answer">Finish</a><a href="#threads-question">Drop</a></div>
+</div>
+<div class="ex-chunk">
+<h4>New screenshots</h4>
+<p>Merge guide-images into main.</p>
+<small>Guide review · 2 days · session 4</small>
+<div class="ex-ops"><a href="#threads-finish">Finish</a><a href="#threads-drop">Drop</a></div>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#threads-batch">Finish all in this group</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T35 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-folder-title">A repository and its branches</strong>Inside each folder put questions first, then the oldest work. Opening an item shows its diff or full answer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-backlog" aria-labelledby="threads-backlog-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Left open</h3>
+<h4>acme/docs</h4>
+<div class="ex-chunk">
+<h4>14 found from before today</h4>
+<p>8 branches · 4 stashes · 2 worktrees</p>
+<div class="ex-row"><span>Review older work</span><b>›</b></div>
+<div class="ex-ops"><a href="#threads-batch">Finish all</a><span>Drop group</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T35 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-backlog-title">First scan</strong>Represent the first scan’s entire backlog as one group. No per-thread messages. Group Drop shows all losses and archives before removal.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-others" aria-labelledby="threads-others-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Left open</h3>
+<h4>Waiting on others</h4>
+<div class="ex-row"><span>Review #82<small>acme/docs · reviewer · 11 days</small></span><b>View</b></div>
+<div class="ex-row"><span>Release checks<small>CI · guide branch · 1 hour</small></span><b>View</b></div>
+<h4>Recently closed · 7 days</h4>
+<div class="ex-row"><span>Footer update<small>Merged by Maya · 2 days ago</small></span><b>View</b></div>
+<h4>Dropped · 30 days</h4>
+<div class="ex-row"><span>Old layout<small>Dropped 4 days ago · 26 days left</small></span><b>Restore</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T35 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-others-title">Waiting on others</strong>Waiting on someone else never turns amber. Closed rows show how they ended. Drop offers Restore until the archive expires.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-answer" aria-labelledby="threads-answer-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Finish one question</h3>
+<small>Guide review · 8 days</small>
+<h4>Which version should the examples use?</h4>
+<div class="ex-chunk">
+<small>Recommended answer</small>
+<p>Use the latest stable release and keep the previous version in the migration notes.</p>
+</div>
+<p>This continues the run.</p>
+<div class="ex-ops"><span class="ex-main">Use the recommended answer</span><a href="#threads-today">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T36 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-answer-title">Send an answer</strong>Show the complete answer first. A recommendation is never accepted by silence.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-finish" aria-labelledby="threads-finish-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review before Finish</h3>
+<div class="ex-chunk">
+<h4>acme/docs · guide-images</h4>
+<p>Claude Code on dana-laptop</p>
+<div class="ex-row"><span>Commit<small>3 images and 1 caption</small></span></div>
+<div class="ex-row"><span>Current main<small>No conflicts · up to date</small></span><b>Checked</b></div>
+<div class="ex-row"><span>Checks first<small>Image sizes and links</small></span></div>
+<code>merge --no-ff into main
+push origin main</code>
+</div>
+<div class="ex-row"><span>Always for this repository</span><b>Off</b></div>
+<div class="ex-ops"><span class="ex-main">Approve Finish</span><a href="#threads-folder">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T36 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-finish-title">Finish a branch</strong>Approval covers only the repository, reviewed operations and current branch state. Other prompts still reach the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-batch" aria-labelledby="threads-batch-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review 2 repositories</h3>
+<div class="ex-chunk">
+<h4>1 · acme/docs</h4>
+<p>This device’s Harness</p>
+<div class="ex-row"><span>First · guide-images<small>Commit 4 files · update from main</small></span><b>Clean</b></div>
+<div class="ex-row"><span>Then · links<small>Rerun checks against the first merge</small></span><b>Clean</b></div>
+<p>Run docs checks, merge both into main, push origin main.</p>
+</div>
+<div class="ex-chunk">
+<h4>2 · acme/site</h4>
+<p>Agent enclave</p>
+<div class="ex-row"><span>hero-copy<small>Current main · no conflicts</small></span><b>Clean</b></div>
+<p>Commit the title, test the page, then open a pull request.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Approve this batch</span><a href="#threads-folder">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T36 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-batch-title">Finish all</strong>The batch preview names every step in order. A single approval covers the reviewed batch. A later change requires a new check.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-conflict" aria-labelledby="threads-conflict-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Finish all</h3>
+<div class="ex-chunk ex-warn">
+<h4>acme/docs · guide-images</h4>
+<p>Conflict on the current main branch.</p>
+<code>docs/intro.md · lines 5–7</code>
+<div class="ex-ops"><span>Review conflict</span></div>
+</div>
+<div class="ex-chunk">
+<h4>acme/site · hero-copy</h4>
+<p>No session open to finish this repository.</p>
+<div class="ex-ops"><span>Open a session</span></div>
+</div>
+<div class="ex-ops"><span class="ex-off">Approve this batch</span><a href="#threads-folder">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T36 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-conflict-title">Conflicts and availability</strong>The preview changes no files. Resolve the conflict or restore the missing session, then refresh the preview.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-drop" aria-labelledby="threads-drop-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Drop guide-images?</h3>
+<small>acme/docs · dana-laptop</small>
+<div class="ex-chunk">
+<h4>Archived for 30 days, with Restore</h4>
+<div class="ex-row"><span>Only copy of a commit<small>8cf3d4 · New guide images</small></span><b>248 KiB</b></div>
+<div class="ex-row"><span>Uncommitted changes<small>docs/intro.md · staged and unstaged</small></span><b>8 KiB</b></div>
+<div class="ex-row"><span>Untracked<small>example.md</small></span><b>4 KiB</b></div>
+<div class="ex-row"><span>Stash 0<small>Draft caption</small></span><b>2 KiB</b></div>
+</div>
+<div class="ex-chunk ex-issue">
+<h4>Deleted without Restore</h4>
+<p>Ignored · previews/old.png · 312 KiB</p>
+</div>
+<div class="ex-row"><span>Close the pull request too<small>Requires a separate approval</small></span><b>Off</b></div>
+<div class="ex-ops"><span class="ex-delete">Drop</span><a href="#threads-folder">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T37 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-drop-title">Inspect everything at risk</strong>Only the person can confirm Drop. Archive first. If the work changed, show the new inventory. Keep an offline removal pending until the holding computer returns.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-question" aria-labelledby="threads-question-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Drop this question?</h3>
+<h4>Which version should the examples use?</h4>
+<p>The default stands · keep the current version.</p>
+<p>The run won’t continue.</p>
+<div class="ex-ops"><span class="ex-delete">Drop</span><a href="#threads-today">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T37 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-question-title">Drop a question</strong>Leaving a default in place grants no permission to spend or act externally.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-result" aria-labelledby="threads-result-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Guide review</h3>
+<p>Checks passed · guide and sample links</p>
+<div class="ex-chunk">
+<h4>Left open · 1 question, 1 branch not merged</h4>
+<div class="ex-row"><span>Which version?<small>Confirm the target release</small></span></div>
+<div class="ex-ops"><a href="#threads-answer">Finish</a><a href="#threads-question">Drop</a></div>
+<div class="ex-row"><span>guide-images<small>Open the diff and merge</small></span></div>
+<div class="ex-ops"><a href="#threads-finish">Finish</a><a href="#threads-drop">Drop</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T29 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-result-title">Checked result</strong>Keep the result and unfinished work together. Each action opens its preview.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-attached" aria-labelledby="threads-attached-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Guide review</h3>
+<p>Claude Code · dana-laptop · session 4</p>
+<div class="ex-chunk">
+<h4>Left open · 1 question, 1 branch not merged</h4>
+<div class="ex-row"><span>Which version?<small>Confirm the target release</small></span></div>
+<div class="ex-ops"><a href="#threads-answer">Finish</a><a href="#threads-question">Drop</a></div>
+<div class="ex-row"><span>guide-images<small>Open the diff and merge</small></span></div>
+<div class="ex-ops"><a href="#threads-finish">Finish</a><a href="#threads-drop">Drop</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-attached-title">Attached session</strong>Keep the result and unfinished work together. Each action opens its preview.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="threads-pill" aria-labelledby="threads-pill-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Guide review</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Guide review   Model   Harness   Agents 3   $8.16   [5 open]   Stop
+2 open threads here
+
+› /threads</pre>
+</div>
+</div>
+<figcaption><small>CN1 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-pill-title">The indicator pill</strong>The pill and /threads both open the same takeover. Show the short form when columns are scarce.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="threads-takeover" aria-labelledby="threads-takeover-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Left open</h3>
+<pre class="ex-term">Waiting on you
+  Which version?          8 days  · answer
+acme/docs · dana-laptop
+› guide-images            2 days  · merge into main
+Waiting on others
+  Review #82              11 days · reviewer
+Recently closed           1
+Dropped                   1       · Restore
+
+↑ ↓ Choose   Enter Open   Esc Prompt</pre>
+</div>
+</div>
+<figcaption><small>CN9 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-takeover-title">The console review</strong>The delay label stays readable without color. Enter opens the selected thread.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="threads-actions" aria-labelledby="threads-actions-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>guide-images</h3>
+<pre class="ex-term">acme/docs · dana-laptop
+
+› Finish
+  Drop
+
+↑ ↓ Choose   Enter Preview   Esc Prompt</pre>
+</div>
+</div>
+<figcaption><small>CN9 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-actions-title">Choose before preview</strong>Enter shows the same repository checks or loss inventory as T36 or T37. Only the next explicit confirmation can act.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="threads-desktop" aria-labelledby="threads-desktop-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Desktop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Connected · Work
+────────────────────────────
+This device
+  dana-laptop — macOS
+Devices                    ›
+Listeners                  ›
+Programs                   ›
+Left open   2 questions · 3 unmerged
+────────────────────────────
+Open URnetwork</pre>
+</div>
+</div>
+<figcaption><small>D1 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-desktop-title">Desktop menu</strong>This row opens T35 in the app. A menu action never confirms Finish or Drop.</figcaption>
+</figure>
+<figure class="ex-sheet" id="threads-settings" aria-labelledby="threads-settings-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Agents</h3>
+<h4>Folders</h4>
+<div class="ex-row"><span>docs/guide<small>dana-laptop · 2 open</small></span><b>Remove</b></div>
+<div class="ex-ops"><span class="ex-link">Add folder</span></div>
+<h4>Weekly digest</h4>
+<div class="ex-row"><span>New and newly overdue threads<small>Only changes since the last digest</small></span><b>Off</b></div>
+<div class="ex-row"><span>When enabled<small>Monday · 9:00 am</small></span><b>Change</b></div>
+<h4>Repositories</h4>
+<div class="ex-row"><span>acme/docs<small>Default branch · main</small></span><b>Change</b></div>
+<div class="ex-row"><span>Always finish acme/site<small>Standing approval</small></span><b>Revoke</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T72 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-settings-title">Folders and digest</strong>Only the person adds a folder. The optional weekly digest skips fresh threads and work waiting on others. Each repository’s standing approval can be revoked.</figcaption>
 </figure>
 </div>
 </div>
