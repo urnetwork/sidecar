@@ -425,6 +425,11 @@ func (self *aclCompiler) aclImplicitFeatureRules(rows *protocol.AclRows, ruleIds
 		if self.input.AuthFeatures&registration.feature == 0 || registration.fragment == nil {
 			continue
 		}
+		// No compute resource may appear before compute_policy. An
+		// enclaves-only head retains its original admission semantics.
+		if registration.feature == AuthFeatureEnclaves && self.input.AuthFeatures&AuthFeatureComputePolicy == 0 {
+			continue
+		}
 		policy, err := ParseAclPolicy(registration.fragment)
 		if err != nil {
 			return fmt.Errorf("%w: %s's implicit rules: %w", ErrAclCompile, registration.feature, err)
