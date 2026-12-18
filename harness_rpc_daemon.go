@@ -15,8 +15,9 @@
 // to this uid (§5.8), as every control method is.
 //
 // Only the management mode on the ur Harness is served. The session mode refuses until it is built (HARN-M14-02's
-// remaining part), and pig refuses the management mode (§7.10: PiG runs one session). A session this mode cannot serve
-// is answered in the link's own protocol, a failed response to its first line, naming nothing it sent.
+// remaining part), and any harness but ur is no such harness: no enclave runs PiG (DESIGN-SECOND-PASS entry 22,
+// D-HIMP-7, D-HIMP-20). A session this mode cannot serve is answered in the link's own protocol, a failed response to
+// its first line, naming nothing it sent.
 
 package sidecar
 
@@ -100,8 +101,6 @@ func newHarnessRpcDaemonMode(resolve harnessRpcDaemonResolve) DaemonModeHandler 
 			return refuse("the session mode of ur harness rpc is not built yet: only --manage is served")
 		case HarnessRpcMode(hello.RpcMode) != HarnessRpcModeManage:
 			return refuse("no such link mode")
-		case hello.RpcHarness == HarnessRpcHarnessPig:
-			return refuse("the management mode serves the ur Harness alone: pig runs one session")
 		case hello.RpcHarness != HarnessRpcHarnessUr:
 			return refuse("no such harness")
 		}

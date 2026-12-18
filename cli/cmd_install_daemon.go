@@ -50,7 +50,7 @@ func runUrInstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return err
 	}
-	executable, err := os.Executable()
+	executable, err := urHarnessExecutable()
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
-	executable, err := os.Executable()
+	executable, err := urHarnessExecutable()
 	if err != nil {
 		return err
 	}
@@ -332,7 +332,7 @@ func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	executable, err := os.Executable()
+	executable, err := urHarnessExecutable()
 	if err != nil {
 		return false, err
 	}

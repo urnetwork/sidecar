@@ -3,8 +3,9 @@
 // The sidecar skill's text (DESIGN-COMPUTE §20.9, R-SKILL-1, R-CCTX-16; SKILL-M11-06): skill/sidecar/SKILL.md in the
 // Agent Skills format, its front matter naming sidecar, as its directory does, and describing it, compiled in and
 // versioned with ur. The Harness puts SkillText first in every agent's system prompt, before the person's and the
-// project's instructions (HARN's to place), and ur install installs a rendering beside the MCP entry for each harness
-// it sets up (mcp/harness_install_skill.go).
+// project's instructions (HARN's to place), and lists the area skills after it through skill_read's section
+// (harness_tool_skill.go); ur install installs a rendering beside the MCP entry for each harness it sets up
+// (mcp/harness_install_skill.go).
 //
 //	profiles  each section of the source follows a line <!-- sidecar:profiles <profile>... -->, naming the profiles
 //	          whose rendering holds it, until the next such line; the front matter is in every one. A rendering is the
@@ -16,9 +17,12 @@
 //	installed an external harness, which manages no Harness: neither the managing nor the being-managed lines
 //	installed-enclave  a harness installed in an enclave: installed's, with the being-managed and enclave lines, since
 //	          threads reach it, though it reads them only at its next turn
-//	bound     the installed rendering uses the core's word cap. The other profiles use SkillSettings.TextWordCount
-//	          until their remaining area lines move. SkillTextForSet includes the selected skill inventory
-//	seal      SkillTextSha256 hashes a rendering's bytes, never the source's, so an install seals what it wrote
+//	areas     the area lines of web search, mail and calendar, connected services and an enclave's egress and data
+//	          live in their area skills (HARNESS-818 T26, T28, T29; QD-1869), which every reader now lists and reads by
+//	          default: the Harness through skill_read, an installed harness from the files ur install writes
+//	bound     every profile's rendering, with SkillTextForSet's inventory of the selected skills, holds the core's word
+//	          cap, SkillSettings.WordCounts[SkillName]
+//	seal      SkillTextSha256 hashes a rendering's bytes, never the source's: what an install wrote
 //
 // Nothing here writes to the team directory (Q-SKILL-5, QD-1355): the text keeps summaries in the agents repo.
 //
@@ -40,20 +44,6 @@ var skillTextSource string
 
 // The skill's name, as its front matter and its directory give it.
 const SkillName = "sidecar"
-
-// Until the existing installation and Harness paths take a skill set, keep the front matter they already use.
-const legacySkillFrontMatter = `---
-name: sidecar
-description: Who you are among your person's agents in URnetwork's sidecar, and how to work with them: your name and
-  status, your work summaries, your inbox and the threads you are in, finding and messaging other agents, reviewing
-  their work, and the rules for web search, mail and calendar, connected services and disclosures. Read it before
-  any other instruction.
----`
-
-var legacySkillBody = strings.NewReplacer(
-	"- managing harnesses: agent_launch with", "- managing harnesses: harness_list shows your member's enclaves, their Harnesses and agents; agent_launch with",
-	"ask your person to connect it and say why", "ask with connection_request and say why",
-)
 
 // Which agents a rendering of the skill is for (§20.9).
 type SkillProfile string
@@ -128,19 +118,15 @@ func skillTextParts(source string) ([]string, []*skillTextSection, error) {
 	return front, sections, nil
 }
 
-// Renders the legacy core text for existing Harness and installer callers.
+// The core's rendering for profile with no inventory: what the Harness puts first in its agents' system messages,
+// which list the area skills in skill_read's own section, and what an install with no selected set writes.
 func SkillText(profile SkillProfile) (string, error) {
-	text, err := renderCoreSkillText(profile, nil, legacySkillFrontMatter)
-	return legacySkillBody.Replace(text), err
+	return SkillTextForSet(profile, nil)
 }
 
-// Renders the core sections for the profile and lists the selected area skills from the release's table.
+// Renders the core sections for the profile and lists the selected area skills from the release's table, in release
+// order.
 func SkillTextForSet(profile SkillProfile, set []*SidecarSkill) (string, error) {
-	return renderCoreSkillText(profile, set, "")
-}
-
-// Renders the profile and lists selected area skills in release order. The caller may supply legacy front matter.
-func renderCoreSkillText(profile SkillProfile, set []*SidecarSkill, frontMatterOverride string) (string, error) {
 	if !slices.Contains(SkillProfiles(), profile) {
 		return "", fmt.Errorf("%w: %q", ErrSkillProfileUnknown, profile)
 	}
@@ -149,9 +135,6 @@ func renderCoreSkillText(profile SkillProfile, set []*SidecarSkill, frontMatterO
 		return "", err
 	}
 	lines := slices.Clone(front)
-	if frontMatterOverride != "" {
-		lines = []string{frontMatterOverride}
-	}
 	for _, section := range sections {
 		if slices.Contains(section.profiles, profile) {
 			lines = append(lines, section.lines...)

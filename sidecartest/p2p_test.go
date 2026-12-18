@@ -60,7 +60,9 @@ func TestP2pPairMovesAndBackUnderALiveRpcAndStream(t *testing.T) {
 			t.Fatalf("the call %q: %q, %v", body, answer, err)
 		}
 	}
-	call("on relay")
+	if err := a.Subprotocol().EnsureHello(t.Context(), sidecar.Id(b.ClientId())); err != nil {
+		t.Fatal(err)
+	}
 	peerOfB, ok := a.Subprotocol().PeerIdentity(sidecar.Id(b.ClientId()))
 	if !ok {
 		t.Fatal("no Hello")
@@ -69,6 +71,14 @@ func TestP2pPairMovesAndBackUnderALiveRpcAndStream(t *testing.T) {
 	if !ok {
 		t.Fatal("no Hello at the other side")
 	}
+	// Hello starts on the default lane. The first call starts connect's stream lane and a background rekey.
+	// Let both ends establish that epoch on relay, so the moves below change only the route (FS-126).
+	client := a.Client().Client
+	first := testSessionEpoch(t, client, b.ClientId())
+	call("first call on the stream lane")
+	testAwaitSessionEpochMoved(t, client, b.Client().Client, first)
+	call("on relay")
+	epoch := testSessionEpoch(t, client, b.ClientId())
 	stream, err := a.Subprotocol().OpenStream(t.Context(), sidecar.Id(b.ClientId()), &sidecar.StreamOpenRequest{Target: "p2p-test"})
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +99,9 @@ func TestP2pPairMovesAndBackUnderALiveRpcAndStream(t *testing.T) {
 	relay("before the move")
 	holds := func(when string) {
 		t.Helper()
+		if testSessionEpoch(t, client, b.ClientId()) != epoch {
+			t.Errorf("%s: the session epoch changed with the route", when)
+		}
 		for _, c := range []struct {
 			side *SubprotocolSidecar
 			peer *SubprotocolSidecar
@@ -101,6 +114,8 @@ func TestP2pPairMovesAndBackUnderALiveRpcAndStream(t *testing.T) {
 			}
 		}
 	}
+
+	holds("after the rekey on relay")
 
 	// to P2P, both ways
 	net.SetLink(a.ClientId(), b.ClientId(), &LinkConditions{TransportType: connect.TransportTypeP2p})

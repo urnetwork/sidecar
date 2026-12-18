@@ -92,7 +92,7 @@ type DaemonHello struct {
 	// Hello to before OPEN (§9.9). A share/ address needs it, and only a share/ address takes it.
 	SocketSidecarId *Id `json:"socket_sidecar_id,omitempty"`
 	// harness-rpc: the network whose Harness the session reaches, else §5.8's rule from cwd; the link's mode, manage or
-	// session; its harness, ur or pig; and whether ur relays what the person typed at the terminal.
+	// session; its harness, ur alone; and whether ur relays what the person typed at the terminal.
 	Network    string `json:"network,omitempty"`
 	RpcMode    string `json:"rpc_mode,omitempty"`
 	RpcHarness string `json:"rpc_harness,omitempty"`

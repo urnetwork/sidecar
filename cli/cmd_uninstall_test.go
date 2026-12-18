@@ -21,8 +21,7 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-// Checks both forms' usage, and refuses --project with --gateway, and the plain form's --project while no project
-// uninstall is built, before loading the installation.
+// The gateway-only form must reject project scope before accessing state.
 func TestUninstallGatewayUsage(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -31,9 +30,6 @@ func TestUninstallGatewayUsage(t *testing.T) {
 		want     string
 	}{
 		{name: "help", args: []string{"--help"}, wantExit: urExitOk, want: "ur uninstall <harness> --gateway"},
-		{name: "bare", wantExit: urExitUsage, want: "ur uninstall <harness> --gateway"},
-		{name: "plain project", args: []string{"codex", "--project"}, wantExit: urExitFailed,
-			want: "ur uninstall codex --project is not built yet"},
 		{name: "project", args: []string{"codex", "--gateway", "--project"}, wantExit: urExitUsage,
 			want: "ur uninstall <harness> --gateway"},
 		{name: "project first", args: []string{"codex", "--project", "--gateway"}, wantExit: urExitUsage,
@@ -53,14 +49,12 @@ func TestUninstallGatewayUsage(t *testing.T) {
 	}
 }
 
-// Refuses a harness whose whole uninstall this release lacks, and an unknown one, by name, writing nothing and
-// asking nothing.
+// Refuse an unknown name before any request for consent.
 func TestUninstallRefusesOtherHarnesses(t *testing.T) {
 	for _, test := range []struct {
 		harness string
 		want    string
 	}{
-		{harness: "claude", want: "whole uninstall of claude is unavailable"},
 		{harness: "no-such-harness", want: mcp.ErrHarnessUnknown.Error()},
 	} {
 		fixture := newTestCodexRemoval(t)
@@ -849,8 +843,7 @@ func TestUninstallCodexResumesPartialWrite(t *testing.T) {
 	checkTestCodexAbsent(t, fixture.config, fixture.hooks, fixture.skill, fixture.seal, fixture.record, fixture.proof)
 }
 
-// The ordinary form refuses an installed gateway, naming the gateway form. Only the explicit gateway form restores
-// its settings, and the ordinary form then removes the rest, as its refusal said.
+// A whole dry run leaves the gateway intact. The explicit gateway-only removal still leaves the rest.
 func TestUninstallCodexKeepsGatewaySeparate(t *testing.T) {
 	fixture := newTestGatewayUninstall(t)
 	config := readTestGatewayUninstallFile(t, fixture.configPath)
@@ -865,10 +858,8 @@ func TestUninstallCodexKeepsGatewaySeparate(t *testing.T) {
 		return "", os.ErrNotExist
 	}
 	args := []string{"ur", "--instance=test", "uninstall", "codex"}
-	if code := fixture.cli.main(t.Context(), args); code != urExitFailed || fixture.stdout.Len() != 0 ||
-		!strings.Contains(fixture.stderr.String(), "gateway install is unavailable") ||
-		!strings.Contains(fixture.stderr.String(), "ur --instance=test uninstall codex --gateway, then run this again") {
-		t.Fatalf("plain form returned %d with %s%s", code, fixture.stdout, fixture.stderr)
+	if code := fixture.cli.main(t.Context(), append(args, "--dry-run")); code != urExitOk || !strings.Contains(fixture.stdout.String(), "the gateway's default: restored") {
+		t.Fatalf("gateway preview returned %d with %s%s", code, fixture.stdout, fixture.stderr)
 	}
 	checkTestCodexFiles(t, map[string][]byte{
 		fixture.configPath:  config,
@@ -998,7 +989,7 @@ func TestUninstallCodexKeepsSharedSkill(t *testing.T) {
 }
 
 // A project install in another directory holds the person's committed files: the user uninstall leaves them and the
-// project's seal as they are, and the project form, unbuilt, refuses before it reads either install.
+// project's seal as they are. The project preview must also leave both sets of files intact.
 func TestUninstallCodexLeavesProjectInstall(t *testing.T) {
 	fixture := newTestCodexRemoval(t)
 	fixture.run(t, "test", "install", "yes", urExitOk)
@@ -1021,23 +1012,15 @@ func TestUninstallCodexLeavesProjectInstall(t *testing.T) {
 	}
 	projectFiles[projectSeals[0]] = readTestGatewayUninstallFile(t, projectSeals[0])
 	userFiles := fixture.snapshot(t)
-	stateDirectory := fixture.cli.stateDirectory
-	fixture.cli.stateDirectory = func(string) (string, error) {
-		t.Error("the project form opened the installation")
-		return "", errors.New("unexpected state read")
-	}
-	stderr := &bytes.Buffer{}
-	fixture.cli.stderr = stderr
-	if code := fixture.cli.main(t.Context(), []string{"ur", "--instance=test", "uninstall", "codex", "--project"}); code != urExitFailed ||
-		!strings.Contains(stderr.String(), "ur uninstall codex --project is not built yet") {
-		t.Fatalf("the project form returned %d with %s", code, stderr)
+	output, _ := fixture.run(t, "test", "uninstall", "", urExitOk, "--project", "--dry-run")
+	if !strings.Contains(output, project) {
+		t.Fatal("project preview omitted the project")
 	}
 	checkTestCodexFiles(t, projectFiles)
 	checkTestCodexFiles(t, userFiles)
-	fixture.cli.stateDirectory = stateDirectory
-	output, _ := fixture.run(t, "test", "uninstall", "yes", urExitOk)
-	if strings.Contains(output, project) {
-		t.Fatalf("the user uninstall previewed the project's files: %s", output)
+	output, _ = fixture.run(t, "test", "uninstall", "yes", urExitOk)
+	if !strings.Contains(output, "cd "+project+" && ur uninstall --project") || strings.Contains(output, "--- a"+project) {
+		t.Fatalf("project command or scope was wrong: %s", output)
 	}
 	checkTestCodexFiles(t, projectFiles)
 	checkTestCodexAbsent(t, fixture.config, fixture.hooks, fixture.skill, fixture.seal, fixture.record, fixture.proof)

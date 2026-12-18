@@ -54,7 +54,7 @@ trap 'exit 1' HUP INT TERM
 staged="$work/inputs"
 mkdir -m 0700 "$staged"
 cp "$input/artifacts.sha256" "$staged/artifacts.sha256"
-for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
+for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
     cp "$input/$artifact" "$staged/$artifact"
     test -s "$staged/$artifact"
     if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$staged/artifacts.sha256"; then
@@ -62,7 +62,7 @@ for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packa
         exit 1
     fi
 done
-test "$(wc -l < "$staged/artifacts.sha256")" -eq 6
+test "$(wc -l < "$staged/artifacts.sha256")" -eq 5
 chmod 0400 "$staged"/*
 (cd "$staged" && sha256sum --check --strict artifacts.sha256)
 
@@ -101,7 +101,6 @@ for role in container guest; do
 done
 
 container="$work/container/mkosi.extra"
-install -D -m 0755 "$staged/pig" "$container/usr/bin/pig"
 mkdir -p "$container/opt/rust-toolchain" "$container/usr/local/bin"
 tar --extract --file "$staged/rust-toolchain.tar" --directory "$container/opt/rust-toolchain" --no-same-owner
 for tool in cargo rustc rustdoc; do
