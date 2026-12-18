@@ -415,7 +415,14 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		on.On = fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource)
 		on.Cause = HarnessWaitHost
 		changed := pool.changed
+		var yield []context.CancelFunc
+		if !locality {
+			yield = pool.yieldWithLock(request, fit, now)
+		}
 		pool.stateLock.Unlock()
+		for _, stop := range yield {
+			stop()
+		}
 		if locality {
 			on.Row, on.Deadline = "K-98", request.until
 			err = self.Wait(ctx, &on, changed, func() error { return nil })

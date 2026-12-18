@@ -185,7 +185,7 @@ func (self *harnessAgent) toolsLoadCoreSkill() (string, error) {
 		return "", fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
 	skillText = self.harness.withThreadGuidance(HarnessStrengthWeak, self.controls, skillText)
-	return harnessStrengthSkillText(HarnessStrengthWeak, skillText, self.spec.Tools...), nil
+	return harnessStrengthSkillText(HarnessStrengthWeak, skillText), nil
 }
 
 // toolSet captured strictly under the agent's ceiling, the current registry and selection's tool budget: the set a
