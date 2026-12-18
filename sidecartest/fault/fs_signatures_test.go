@@ -22,6 +22,11 @@ func TestFs150Tokens(t *testing.T) {
 	RunRow(t, "FS-150", "tokens", nil)
 }
 
+// Signature evidence without the listener's MAC grants no admission.
+func TestFs150AdmissionTicket(t *testing.T) {
+	RunRegisteredClause(t, "FS-150", "admission ticket", nil)
+}
+
 // No refused statement can change the tip.
 func TestFs150ConfigStatements(t *testing.T) {
 	RunRegisteredClause(t, "FS-150", "config statements", nil)
@@ -54,6 +59,7 @@ func TestGateFs150NamesTheDispatchersAndReaders(t *testing.T) {
 			"TestTokenPairNeedsBothSignatures", "TestServiceTokenVerifierTakesOnlyServiceKeys", "TestRevocationObjectRefusals",
 		}},
 		{gate: "M2", checks: []string{
+			"TestFs150AdmissionTicket", "TestFs150AdmissionTicketOnT3",
 			"TestFs150ConfigStatements", "TestFs150ConfigStatementsOnT3", "TestFs150ConfigStatementsSequenced",
 			"TestGkmReaderKeyRefusedUnlessTheUploadersOwn", "TestPushRefusesAForeignSignatureBeforeAnyRead",
 			"TestFs102CommunityForged", "TestSocketTicketMacIsWhatAdmits", "TestHygieneCurveUsesAreListed",
