@@ -1,8 +1,12 @@
 # config owns identifiers 7000–7999. Bump version when adding definitions.
-version: 2
+version: 3
 
 codes:
   - {code: member_page_admission_confirmed, number: 7000, severity: info, fields: []}
   - {code: member_page_admission_post_pending, number: 7001, severity: degraded, fields: []}
   - {code: member_page_admission_refused, number: 7002, severity: degraded, fields: []}
   - {code: member_page_admission_failed, number: 7003, severity: failed, fields: []}
+  - {code: base_applied, number: 7004, severity: info, fields: [count]}
+  - {code: withheld, number: 7005, severity: degraded, fields: [count]}
+  - {code: feature_held, number: 7006, severity: degraded}
+  - {code: fork_stopped, number: 7007, severity: failed}

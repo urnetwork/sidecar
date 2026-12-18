@@ -1,7 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // The support skill in the Harness (DESIGN-COMPUTE §28.4, §28.8, §28.9, CO-45, D-SUP-1, D-SUP-6): its three tools,
-// registered for the local and enclave profiles with the skill's text, and its support_update card (§7.6). Every tool
+// registered for the local and enclave profiles, and its support_update card (§7.6). The skill's body is no section of
+// its own: skill_read lists sidecar-support with the other area skills and reads its body (harness_tool_skill.go;
+// second-pass entry 29 item 2). Every tool
 // is answered by the network's support client (support_client.go), which alone holds the feedback service's token and
 // the outbox, so no agent holds either (I-7, R-CTX-9). The Harness reaches the client through HarnessArgs.Support, read
 // at use, which a Sidecar sets only while the release's support switch is on (SupportSettings.ServiceEnabled): until
@@ -93,10 +95,6 @@ var (
 	errHarnessSupportNoAgent = errors.New("support needs the agent's registered name, which this run has none of")
 )
 
-// The skill the support tools come with: §28.4's SKILL.md, sidecar-support, listed after the sidecar skill in the
-// system message of an agent whose tools hold any of them.
-var harnessSupportSkill = &HarnessToolSkill{Name: SupportSkillName, Text: SupportSkillText()}
-
 // Registers the tools and the card.
 func init() {
 	for _, tool := range []struct {
@@ -111,7 +109,6 @@ func init() {
 			Name:     tool.name,
 			Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
 			BuiltIn:  true,
-			Skill:    harnessSupportSkill,
 			New: func(harness *Harness) (HarnessTool, error) {
 				if harness == nil || harness.support == nil {
 					// the release's support switch is off on this host (§28.21)
