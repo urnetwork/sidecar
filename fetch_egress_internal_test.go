@@ -352,3 +352,23 @@ func (self *testEgressConfigHeads) ReadConfigHead(ctx context.Context, configVer
 	}
 	return head, nil
 }
+
+// A location is required on the first choice. The same country on subsequent
+// requests does not relax a login's already pinned provider.
+func TestModelEgressCountryProviderSpec(t *testing.T) {
+	locationId, clientId := NewId(), NewId()
+	args := &SidecarEgressLinkArgs{Country: "ca"}
+	if specs := sidecarEgressProviderSpecs(args); len(specs) != 0 {
+		t.Fatalf("no country id: %v", specs)
+	}
+	args.LocationId = &locationId
+	specs := sidecarEgressProviderSpecs(args)
+	if len(specs) != 1 || specs[0].BestAvailable || specs[0].LocationId == nil || *specs[0].LocationId != connect.Id(locationId) {
+		t.Fatalf("country: %v", specs)
+	}
+	args.ClientId = &clientId
+	specs = sidecarEgressProviderSpecs(args)
+	if len(specs) != 1 || specs[0].BestAvailable || specs[0].LocationId != nil || specs[0].ClientId == nil || *specs[0].ClientId != connect.Id(clientId) {
+		t.Fatalf("pin: %v", specs)
+	}
+}
