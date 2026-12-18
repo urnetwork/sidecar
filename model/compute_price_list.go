@@ -30,7 +30,9 @@
 // The blend is display alone (D-TIER-37, Q-TIER-37 open with its recommendation built): charges stay on the input and
 // cached tokens a call uses, at the model's own prices, as the catalog version it was admitted under lists them. No
 // line here, or anywhere the list is drawn, says cached input costs a tenth of input: each model's cached price is the
-// catalog's, which D-CACHE-25's check later moves to the seller's billed one.
+// catalog's, which D-CACHE-25's monthly check moves to the seller's billed one once the bill confirms it, the row then
+// marked with the month whose bill did (§50.11; §48.12's "Checked against the bill"), so the cached price and the
+// blended input follow the bill at the list's next read; until then the row shows the price the seller's catalog lists.
 //
 // Money is int64 nano-USD (D-BAL-2), never a float, and every product is taken in 128 bits. The plans', credits', pay
 // as you go's and storage's figures are ComputeLedgerSettings' own, the ones the ledger charges and grants by, so the
@@ -214,6 +216,10 @@ type ComputePriceListModel struct {
 	CacheUseMeasured    bool  `json:"cache_use_measured"`
 	// A price that varies by request, its prices then the most it charges (§6.3).
 	PriceVaries bool `json:"price_varies"`
+	// Whether the seller's bill confirmed the cached price (D-CACHE-25), and the first instant of the UTC month whose
+	// bill did, in Unix milliseconds; false and 0 while the cached price is the one the seller's catalog lists.
+	CachedBilled        bool  `json:"cached_billed"`
+	CachedBilledMonthMs int64 `json:"cached_billed_month_ms"`
 }
 
 // One seller's offer of a shape, as the hour's read gave it.
@@ -498,7 +504,10 @@ func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceLi
 		if args.CommunityBuild != nil {
 			communityBuild = args.CommunityBuild(catalogModel.GetProvider(), catalogModel.GetProviderModelId())
 		}
-		models = append(models, &ComputePriceListModel{ContextWindow: catalogModel.GetContextWindow(), MaxOutput: catalogModel.GetMaxOutput(),
+		check := catalogModel.GetCachedPriceCheck()
+		models = append(models, &ComputePriceListModel{
+			ContextWindow:       catalogModel.GetContextWindow(),
+			MaxOutput:           catalogModel.GetMaxOutput(),
 			Provider:            catalogModel.GetProvider(),
 			Model:               catalogModel.GetModel(),
 			ProviderModelId:     catalogModel.GetProviderModelId(),
@@ -510,6 +519,8 @@ func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceLi
 			CacheUseBasisPoints: cacheUse,
 			CacheUseMeasured:    measured,
 			PriceVaries:         catalogModel.GetPriceVaries(),
+			CachedBilled:        check != nil,
+			CachedBilledMonthMs: check.GetMonthMs(),
 		})
 	}
 	sort.SliceStable(models, func(i int, j int) bool {
