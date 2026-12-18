@@ -186,7 +186,7 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 }
 
 // BAL's part of MG-C1 ends with the mismatch record (QD-1476), the overrun column (QD-1713),
-// the tier and cache steps, credit expiry (D-TIER-39) and the x402 top-up lookup.
+// the tier and cache steps, credit expiry (D-TIER-39), the x402 top-up lookup and metered billing.
 // Every database built from the registered groups must have the nine mismatch columns
 // and the index its refusal reads.
 func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
@@ -198,6 +198,7 @@ func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 		Id:  "compute_op_x402_topup",
 		Sql: "CREATE INDEX compute_op_x402_topup ON compute_op (network_id, start_time) WHERE kind = 8",
 	})
+	declared = append(declared, computePaygoMigrations()...)
 	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
 	if overrunIndex < 0 || len(part) < len(declared) {
 		t.Fatalf("BAL's part holds %d steps, expected at least %d", len(part), len(declared))
