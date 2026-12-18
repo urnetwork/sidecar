@@ -2,7 +2,7 @@
 // (sidecartest.Forger) who holds every Ed25519, P-256 and ClientKey private half the test network made and never an
 // ML-DSA-65 one, and its mirror, who holds every ML-DSA-65 half and no Ed25519 one.
 //
-// The clauses built so far run on the admission suite's world (sidecartest.AdmissionNet, fs_team.go's), where every
+// The config clauses run on the admission suite's world (sidecartest.AdmissionNet, fs_team.go's), where every
 // verifier of the authorization log stands: api's check at its tip, the long-running reference reader, a new device
 // and a rows-only gate started at each base (as api, evs and gkm verify), and the writer's own follower. Each forger
 // holds the halves of the owner's identity key and of a Delegation's key and has served their true statements (what
@@ -19,15 +19,9 @@
 //
 // In both refusals the rows after F's attempts are the rows before them, as on the same network with no forger.
 //
-// What the row asks beyond these, not built yet (the item's report lists each): the case's own registered builder,
-// which waits until every clause below exists, so the case reads missing until then and never pass; F's ReaderKey,
-// GenRotate, push, record entry, approval and share against gkm, evs, a device's record and approval readers, sockets
-// and a Community store's holder, with each verifier's alarm and "no reader seals to F, F reads nothing, older
-// generations included"; F between two sidecars and session proofs replayed across session, epoch, pair and direction
-// (the hello case, after sig-session-proof); F's ticket with a true signature and a false MAC (after sig-tickets);
-// F's tokens and rev/ objects (the tokens case); a passkey's signature beside another device's double signature; the
-// X25519- or P-256-only host, relay or middlebox, a chain holding a P-256 key, and old software counted; §2.6's
-// Algorithms against the code's inventory (sig-old-out's check); and every clause's T3 run in server's sidecart3.
+// The other readers run in fs_signatures_readers.go. The session and token cases
+// run in fs_signatures_session.go. The gates also run each component's checks
+// at the point where it consumes the message.
 
 package fault
 
@@ -46,7 +40,7 @@ import (
 )
 
 var (
-	Fs150ConfigStatementsClause          = RegisterClause("FS-150", "", "config statements", Twin(Fs150ConfigStatementsRefused, Fs150ConfigStatementsTrue))
+	Fs150ConfigStatementsClause          = RegisterClause("FS-150", "", "config statements", Twin(Fs150ConfigStatementsRefused, Fs150ConfigStatementsTrue), ClauseOnT3("./sidecart3"))
 	Fs150ConfigStatementsSequencedClause = RegisterClause("FS-150", "", "config statements sequenced", Twin(Fs150ConfigStatementsSequenced, Fs150ConfigStatementsTrue))
 )
 
@@ -71,6 +65,7 @@ type fs150World struct {
 	rows *bridge.ProjectionRows
 }
 
+// Keep configuration rows and keys private to this schedule.
 func newFs150World() *fs150World {
 	return &fs150World{team: newFsTeamWorld()}
 }
@@ -112,7 +107,7 @@ func fs150Start(world *fs150World, forged bool) *Step {
 			for _, made := range []struct {
 				body proto.Message
 				into **bridge.Signed
-			}{{body, &attempt.signed}, {own, &attempt.own}} {
+			}{{body: body, into: &attempt.signed}, {body: own, into: &attempt.own}} {
 				signed := &bridge.Signed{}
 				if err := proto.Unmarshal(net.SignByDelegation(delegation, signedType, made.body), signed); err != nil {
 					return nil, err
@@ -171,10 +166,10 @@ func fs150Start(world *fs150World, forged bool) *Step {
 					signedType bridge.SignedType
 					body       []byte
 				}{
-					{attempt.purpose, bridge.SignedType(attempt.signed.GetType()), attempt.signed.GetBody()},
-					{attempt.purpose, bridge.SignedType(attempt.own.GetType()), append(bytes.Clone(attempt.own.GetBody()), 0x00)},
-					{next.purpose, bridge.SignedType(next.signed.GetType()), attempt.own.GetBody()},
-					{next.purpose, bridge.SignedType(next.signed.GetType()), attempt.signed.GetBody()},
+					{purpose: attempt.purpose, signedType: bridge.SignedType(attempt.signed.GetType()), body: attempt.signed.GetBody()},
+					{purpose: attempt.purpose, signedType: bridge.SignedType(attempt.own.GetType()), body: append(bytes.Clone(attempt.own.GetBody()), 0x00)},
+					{purpose: next.purpose, signedType: bridge.SignedType(next.signed.GetType()), body: attempt.own.GetBody()},
+					{purpose: next.purpose, signedType: bridge.SignedType(next.signed.GetType()), body: attempt.signed.GetBody()},
 				} {
 					if served.signedType == bridge.SignedType(attempt.own.GetType()) && bytes.Equal(served.body, attempt.own.GetBody()) {
 						continue
@@ -206,7 +201,7 @@ func fs150Forged(world *fs150World, ownOnly bool) ([]string, [][]byte, error) {
 					whose  string
 					signed func() (*bridge.Signed, error)
 				}{
-					{"F's own", func() (*bridge.Signed, error) {
+					{whose: "F's own", signed: func() (*bridge.Signed, error) {
 						return forger.ForgeSigned(attempt.own, attempt.purpose, attempt.publicKey, mutation)
 					}},
 				}
@@ -214,7 +209,7 @@ func fs150Forged(world *fs150World, ownOnly bool) ([]string, [][]byte, error) {
 					made = append(made, struct {
 						whose  string
 						signed func() (*bridge.Signed, error)
-					}{"the true", func() (*bridge.Signed, error) {
+					}{whose: "the true", signed: func() (*bridge.Signed, error) {
 						return forger.MutateSigned(attempt.signed, attempt.purpose, attempt.publicKey, mutation)
 					}})
 				}

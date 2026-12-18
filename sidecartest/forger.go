@@ -14,12 +14,8 @@
 // Exported so SAFE-3, the integration developer's end-to-end run, drives against real processes the same forger that
 // FS-150's schedules drive against T2's (sidecartest/fault/fs_signatures.go). It signs half by half with
 // crypto/ed25519 and crypto/mldsa itself, which nothing in the product may: making one half without the other is what
-// a forger is, and bridge has no function for it by design. sig-old-out's inventory of where a 256-bit curve may still
-// appear names this file for that reason. Every key it holds is a test network's fixture.
-//
-// What F does not make yet, each waiting on the track that builds its format: a session proof over another session,
-// epoch, pair or direction, and F between two sidecars (sig-session-proof), and a ticket whose signature is true and
-// whose MAC is not (sig-tickets).
+// a forger is. The release inventory excludes sidecartest fixtures. Every key
+// held here belongs to the synthetic network.
 //
 // Safe for concurrent use.
 

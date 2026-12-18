@@ -23,8 +23,27 @@ var gateFs54Tests = []*GateTest{
 }
 
 var gateM1Sweep = RegisterGateSweep(&GateSweep{
-	Gate:  "M1",
-	Cases: map[string][]*GateTest{"FS-54": gateFs54Tests},
+	Gate: "M1",
+	Cases: map[string][]*GateTest{
+		"FS-54": gateFs54Tests,
+		// Keep the exchange tests and the dispatcher's checks of the carrier,
+		// direction and epoch. Only the dispatcher sees the authenticated epoch.
+		"FS-150's hello": append(gateConventionalTests(DefaultCatalog().Case("FS-150", "hello")),
+			&GateTest{Repo: "sidecar", Package: ".", Names: []string{
+				"TestSessionProofRefusesEachCheckAlone", "TestSessionProofCheckNamesItsReason",
+				"TestSessionProofTwoSessionsJoinedInTheMiddleNeverPass",
+				"TestSessionProofReplayedOnAnotherSessionIsRefused", "TestSessionProofEndsWithItsEpoch",
+			}}),
+		// Include the issuer's service and revocation object consumers alongside
+		// the edge's visitor grant. These verifiers share the token wire format.
+		"FS-150's tokens": append(gateConventionalTests(DefaultCatalog().Case("FS-150", "tokens")),
+			&GateTest{Repo: "sidecar", Package: ".", Names: []string{"TestTokenPairNeedsBothSignatures", "TestTlsChargeGrantRefusesWhatDoesNotVerify"}},
+			&GateTest{Repo: "server", Package: "./oauth", Stores: true, Names: []string{
+				"TestPairTokenNeedsBothSignatures", "TestServiceTokenVerifierTakesOnlyServiceKeys",
+				"TestServiceTokenVerifierChecksEveryClaim", "TestRevocationObjectRefusals",
+				"TestRevocationObjectFromApiWriterVoidsAtEvs",
+			}}),
+	},
 	Items: []*GateItem{
 		{
 			Item: "stage 1 and D-TEAM-14 enforced (§23.4's M1 exit; TEAM-M1-01)",

@@ -1,18 +1,82 @@
-//go:build sidecar_testhooks
-
-// FS-150 on T2: the clauses of fs_signatures.go under every rule §22.8 gives the row. The row's own case has no test
-// yet: its registered builder waits for the clauses the file header lists, so the case reads missing.
-
+// FS-150 on the in-process exchange. Each case runs the same rules as on
+// server's exchange, including its clean twin and interleaving seeds.
 package fault
 
 import (
+	"slices"
 	"testing"
 )
 
+// Exercise the device and service readers before and after each refusal.
+func TestFs150(t *testing.T) {
+	RunRow(t, "FS-150", "", nil)
+}
+
+// Invalid proofs leave both gates closed and permit a retry.
+func TestFs150Hello(t *testing.T) {
+	RunRow(t, "FS-150", "hello", nil)
+}
+
+// An edge charges only on a token with both signatures.
+func TestFs150Tokens(t *testing.T) {
+	RunRow(t, "FS-150", "tokens", nil)
+}
+
+// No refused statement can change the tip.
 func TestFs150ConfigStatements(t *testing.T) {
 	RunRegisteredClause(t, "FS-150", "config statements", nil)
 }
 
+// An independent reader refuses even when the sequencer skipped its check.
 func TestFs150ConfigStatementsSequenced(t *testing.T) {
 	RunRegisteredClause(t, "FS-150", "config statements sequenced", nil)
+}
+
+// Each sweep must keep both tiers and the consuming services' own checks.
+// The server holds its test declarations to their tags in gate_sweep_test.go.
+func TestGateFs150NamesTheDispatchersAndReaders(t *testing.T) {
+	catalog := DefaultCatalog()
+	data, err := GateFile(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := parseGateFileForTest(t, data)
+	rows := []*GateRow{}
+	for _, test := range []struct {
+		gate   string
+		name   string
+		checks []string
+	}{
+		{gate: "M1", name: "hello", checks: []string{
+			"TestSessionProofTwoSessionsJoinedInTheMiddleNeverPass", "TestSessionProofReplayedOnAnotherSessionIsRefused",
+		}},
+		{gate: "M1", name: "tokens", checks: []string{
+			"TestTokenPairNeedsBothSignatures", "TestServiceTokenVerifierTakesOnlyServiceKeys", "TestRevocationObjectRefusals",
+		}},
+		{gate: "M2", checks: []string{
+			"TestFs150ConfigStatements", "TestFs150ConfigStatementsOnT3", "TestFs150ConfigStatementsSequenced",
+			"TestGkmReaderKeyRefusedUnlessTheUploadersOwn", "TestPushRefusesAForeignSignatureBeforeAnyRead",
+			"TestFs102CommunityForged", "TestSocketTicketMacIsWhatAdmits", "TestHygieneCurveUsesAreListed",
+			"TestMailReceiverCountsOlderSenderSessions", "TestTlsFrontCountsOlderVisitorSessions",
+		}},
+	} {
+		row := gateFileRow(file, test.gate, "FS-150", test.name)
+		if row == nil {
+			t.Fatalf("%s lacks FS-150 %q", test.gate, test.name)
+		}
+		rows = append(rows, row)
+		names := []string{}
+		for _, entry := range row.Tests {
+			names = append(names, entry.Names...)
+		}
+		testCase := catalog.Case("FS-150", test.name)
+		for _, name := range append(test.checks, GateT2TestName(testCase), GateT3TestName(testCase)) {
+			if !slices.Contains(names, name) {
+				t.Errorf("%s at %s omits %s", testCase, test.gate, name)
+			}
+		}
+	}
+	for _, name := range gateUndeclaredSidecarTestsForTest(t, catalog, rows) {
+		t.Errorf("FS-150 names %s outside its build tags", name)
+	}
 }
