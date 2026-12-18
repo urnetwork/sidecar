@@ -180,11 +180,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	if chainStop == nil {
 		// Keep cleanup available even when the primary is missing.
 		// An unreadable stop can never authorize paid work.
-		db, err := args.Env.Db()
-		if err != nil {
-			db = nil
-		}
-		chainStop = NewComputeChainStop(db)
+		chainStop = computePaymentStop{env: args.Env}
 	}
 	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{

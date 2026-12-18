@@ -185,7 +185,7 @@ func TestEnclaveCreatePausedOnPrimaryFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reader, ok := broker.chainStop.(*ComputeChainStop); !ok || reader.db != db {
+	if reader, ok := broker.chainStop.(computePaymentStop); !ok || reader.env != args.Env {
 		t.Fatal("missing primary stop reader")
 	}
 	// Keep replay lookup on the synthetic store, independently of stop.
@@ -194,6 +194,10 @@ func TestEnclaveCreatePausedOnPrimaryFailure(t *testing.T) {
 		if record, err := broker.Create(t.Context(), request); record != nil || err != ErrEnclavePaused || db.reads != i || holds.holds != 0 || provider.createCount != 0 {
 			t.Fatal("unchecked launch", i, err)
 		}
+	}
+	args.Env.(*testEnclaveWindowEnv).db = nil
+	if !broker.paused(t.Context()) || db.reads != 2 {
+		t.Fatal("used a stale primary after the grant ended")
 	}
 	args.Env = &testEnclaveStopUnavailable{db: db}
 	unavailable, err := NewEnclaveOrchestrator(args)
