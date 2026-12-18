@@ -138,3 +138,38 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 	}
 	return NewHarnessRpcSuccess(command.Id, command.Type, nil)
 }
+
+// QD-2098. Only the native Join caller supplies this context marker. The
+// SSH client proves the same exact run on the verified target channel.
+type sshJoinTarget struct{}
+
+// Distinguish the permanently restricted channel independently of the
+// current validity of its grant. Invalidating Join cannot promote it.
+func sshJoinedRun(link HarnessAttachLink) Id {
+	if native, ok := link.(*sshDeviceLink); ok && native != nil {
+		return native.joinOnly
+	}
+	return Id{}
+}
+
+// Checks that the transport was admitted for the selected session, never
+// by a management-only grant or an agent launch credential.
+func sshJoinLink(link HarnessAttachLink, runId Id) bool {
+	native, ok := link.(*sshDeviceLink)
+	if !ok || native == nil || native.launchOnly || runId == (Id{}) || native.joinOnly != runId ||
+		native.grant == nil || native.grant.local == nil || len(native.grant.requested) != 0 {
+		return false
+	}
+	header := native.Header()
+	return header.SidecarId == native.grant.source.Id && sshJoinPerson(header.Mode, header.Origin)
+}
+
+// The verified writer of the held run must be the very device addressed
+// by this link. The receiving side never accepts another device's lease.
+func sshJoinHolder(link HarnessAttachLink, agent *harnessAgent, runId Id) bool {
+	if !sshJoinLink(link, runId) || agent == nil || agent.run == nil || agent.run.Id() != runId || agent.lease == nil || agent.lease.claim.RunId != runId {
+		return false
+	}
+	grant := link.(*sshDeviceLink).grant
+	return grant.target != (Id{}) && grant.local.device == grant.target && agent.lease.claim.Holder == grant.target && agent.lease.live() && agent.lease.vault.current(true)
+}

@@ -115,6 +115,18 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		}
 		return authorize(ctx, link, caller)
 	}
+	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining || sshJoinedRun(args.Link) != (Id{}) {
+		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) {
+			args.Link.Close()
+			return nil, ErrHarnessRpcRefused
+		}
+		// No editor, host registration or management channel on Join.
+		options.OnOpen = nil
+		options.fileGuest = Id{}
+		options.enclaveEntry = false
+		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeSession)
+	}
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
 	}

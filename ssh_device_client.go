@@ -177,7 +177,20 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	}
 	command := "ur harness rpc --manage"
 	_, launchOnly := ctx.Value(sshLaunchTarget{}).(Id)
-	if launchOnly {
+	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining {
+		if launchOnly || joinOnly == (Id{}) || joinOnly != sessionId || len(grant.requested) != 0 || grant.verify() != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		proof, err := sshJoinProof(binding, sessionId, sign)
+		if err != nil {
+			return nil, err
+		}
+		if accepted, err := channel.SendRequest(sshJoinRequest, true, proof); err != nil || !accepted || grant.verify() != nil {
+			return nil, ErrHarnessAttachOriginRefused
+		}
+		command = sshJoinCommand(sessionId)
+	} else if launchOnly {
 		if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
 			return nil, ErrHarnessRpcRefused
 		}
@@ -200,7 +213,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		return nil, err
 	}
 	link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...),
-		channel: channel, conn: conn, stop: stop, idle: idle, launchOnly: launchOnly, grant: grant,
+		channel: channel, conn: conn, stop: stop, idle: idle, launchOnly: launchOnly, joinOnly: joinOnly, grant: grant,
 		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
 	}
 	keep = true

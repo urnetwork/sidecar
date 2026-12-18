@@ -173,7 +173,9 @@ type harnessWatchSender struct {
 // The selector carries no rights. Check the actual host, live person
 // link and current enrollment before each release of journal bytes.
 func (self *harnessWatchSender) allowed(ctx context.Context) bool {
-	return ctx.Err() == nil && self.codec.endedErr() == nil && sshAgentManagement(self.codec.link) &&
+	link := self.codec.link
+	session := self.selected != (Id{}) && self.codec.Mode() == HarnessRpcModeSession && sshJoinLink(link, sshJoinedRun(link))
+	return ctx.Err() == nil && self.codec.endedErr() == nil && (sshAgentManagement(link) || session) &&
 		!sshRequestedManagement(self.codec.link) && self.authorize(ctx)
 }
 
@@ -236,7 +238,7 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	// Attach before acknowledging. A prompt sent immediately after
 	// success already has the person's listener on its run.
 	attached := map[Id]func(){}
-	if opts.Level != "status" && self.harness.ui != nil {
+	if sshJoinedRun(self.codec.link) == (Id{}) && opts.Level != "status" && self.harness.ui != nil {
 		for _, row := range rows.Agents {
 			if _, selected := next[row.Id]; selected && attached[row.Run] == nil {
 				attached[row.Run] = self.harness.ui.AttachPerson(row.Run)
@@ -283,7 +285,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 				continue
 			}
 			active[row.Run] = true
-			if self.options.Level != "status" && attached[row.Run] == nil && self.harness.ui != nil {
+			if sshJoinedRun(self.codec.link) == (Id{}) && self.options.Level != "status" && attached[row.Run] == nil && self.harness.ui != nil {
 				attached[row.Run] = self.harness.ui.AttachPerson(row.Run)
 			}
 			if _, known := next[row.Id]; !known {
@@ -312,7 +314,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 					}
 				}
 				send := harnessRemoteEvent(&event, self.options.Level == "status")
-				if send == nil {
+				if send == nil || sshJoinedRun(self.codec.link) != (Id{}) && send.UiRequest() != nil {
 					continue
 				}
 				if !self.allowed(ctx) || self.codec.WriteEvent(send) != nil {

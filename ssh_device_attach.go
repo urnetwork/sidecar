@@ -158,6 +158,7 @@ func sshDeviceSession(command string) (Id, bool) {
 type sshDeviceLink struct {
 	exchange   []byte
 	launchOnly bool
+	joinOnly   Id
 	grant      *sshDeviceGrant
 	channel    ssh.Channel
 	conn       net.Conn
@@ -220,13 +221,13 @@ func (self *sshDeviceLink) Close() error {
 // A link grants only its authenticated caller and its fixed peer.
 func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSessionArgs {
 	var guest Id
-	if grant.enclave != nil && grant.enclave.device == grant.target {
+	if self.joinOnly == (Id{}) && grant.enclave != nil && grant.enclave.device == grant.target {
 		guest = grant.target
 	}
 	return &HarnessRemoteSessionArgs{
 		fileGuest:    guest,
 		Link:         self,
-		enclaveEntry: grant.enclave != nil && len(grant.requested) == 0,
+		enclaveEntry: self.joinOnly == (Id{}) && grant.enclave != nil && len(grant.requested) == 0,
 		Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 			if ctx.Err() != nil || link != self || peer != grant.source.Id {
 				return ErrHarnessRpcRefused

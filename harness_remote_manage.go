@@ -16,7 +16,7 @@ import (
 // read-only grant in a roster, a run or a test transport is insufficient.
 func sshAgentManagement(link HarnessAttachLink) bool {
 	d, ok := link.(*sshDeviceLink)
-	if !ok || d == nil || d.launchOnly || d.grant == nil || d.grant.local == nil {
+	if !ok || d == nil || d.launchOnly || d.joinOnly != (Id{}) || d.grant == nil || d.grant.local == nil {
 		return false
 	}
 	h := d.Header()
