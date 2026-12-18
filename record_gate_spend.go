@@ -94,10 +94,11 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	if err != nil {
 		return nil, err
 	}
+	enclave := self.enclaveSpend(ctx, action, approvalId)
 	plan, err := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
-		return self.planWithHold(hold, action, stored, approvalId, actionId, effectKey, tainted, standing)
+		return self.planWithHold(hold, action, stored, approvalId, actionId, effectKey, tainted, standing, enclave)
 	}()
 	if err != nil {
 		return nil, err
@@ -133,7 +134,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
 // retry path where this action's use is reserved; step 3's refusals; and the Reserve.
 func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
-	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool, standing *programStandingDecision) (*approvalSpendPlan, error) {
+	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool, standing *programStandingDecision, enclave []byte) (*approvalSpendPlan, error) {
 	state, err := hold.State()
 	if err != nil {
 		return nil, err
@@ -190,6 +191,9 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	}
 	input := &SpendInput{Action: request.Action, Spender: self.args.SidecarId, Now: now, Reserved: existing != nil}
 	if standing != nil && (!approvalFiledIn(state) || action.RunId == nil || self.args.Runs.RunTainted(*action.RunId)) {
+		return nil, ErrApprovalRefused
+	}
+	if !approvalEnclaveSpendable(states, self.args.SidecarId, request, kept, now, enclave) {
 		return nil, ErrApprovalRefused
 	}
 	budget, err := spendableLocalSet(decisions, input, states, self.args.spendSettings().decisionSkew(), request, standing)
