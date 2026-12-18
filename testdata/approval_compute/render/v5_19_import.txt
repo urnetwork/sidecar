@@ -1,0 +1,38 @@
+request 22222222-2222-2222-2222-222222222222: enclave_create. Create enclave paper-folding on hippius (label AP), shape cpu-2, at $0.12 an hour, its default egress 1 (auto). The import has a monthly budget of $20.00. Nothing while stopped. Runs in its own enclave, with your network's internet, like your other enclaves. In this version it can read your repos and history through sidecar. It asks before it reads your mail, calendar, services or private files, and before it writes or sends.. The action, as this daemon built it:
+  disclosure enclave:hippius: Hippius's machines run your enclave; the provider sees its traffic's size and timing. (ur disclosures shows its text)
+  egress_mode: 1 (auto)
+  enclave.enclave_id: 51515151515151515151515151515151
+  enclave.shape: cpu-2
+  enclave.provider: hippius
+  enclave.label: AP
+  enclave.price_per_hour: $0.12 (120000000 nano-USD)
+  enclave.incarnation: 1
+  sealed_detail.name: paper-folding
+  sealed_detail.role: 1 (agents)
+  sealed_detail.harness: codex
+  sealed_detail.import.source: https://source.example/skills.git
+  sealed_detail.import.ref: main
+  sealed_detail.import.commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  sealed_detail.import.tree_sha256: 7171717171717171717171717171717171717171717171717171717171717171
+  sealed_detail.import.formats: Agent Skills
+  sealed_detail.import.harness: codex
+  sealed_detail.import.model: fixture-model
+  sealed_detail.import.size: cpu-2
+  sealed_detail.import.setup_hosts: source.example
+  sealed_detail.import.egress: default
+  sealed_detail.import.env[0].name: DISABLE_TELEMETRY
+  sealed_detail.import.env[0].value: 1
+  sealed_detail.import.env[1].name: DO_NOT_TRACK
+  sealed_detail.import.env[1].value: 1
+  sealed_detail.import.repo: ask
+  sealed_detail.import.on: skills/fold
+  sealed_detail.import.off: setup
+  sealed_detail.import.idle_stop: 30
+  sealed_detail.import.budget_month: $20.00 (20000000000 nano-USD)
+  sealed_detail.import.licences[0].path: skills/fold
+  sealed_detail.import.licences[0].spdx: MIT
+  import.disclosure: An import runs skills in your enclave.
+asked by sidecar 55555555-5555-5555-5555-555555555555, run 77777777-7777-7777-7777-777777777777, agent 88888888-8888-8888-8888-888888888888
+expires 2025-11-06T00:00:00Z
+untrusted text the agent wrote, which is not the action:
+  summary: point www at the new host
