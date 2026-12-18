@@ -1,0 +1,159 @@
+//go:build !ios_extension && !sidecar_http
+
+// K-100. Native tools park before filling anything. The only owner of a
+// pending response is the secure host worker until the same checked call
+// takes it. No job result, dialog response or parked event carries a value.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"time"
+)
+
+// Fixed attention text. Labels, destinations and approval ids stay private.
+const harnessHumanWaitingOn = "your private input"
+
+// The native continuation carries no proof, credential, or general reply.
+// An unbuffered handoff lets cancellation win even during a slow replay.
+type harnessHumanPrompt struct {
+	input   *HumanInput
+	run     *humanInputRun
+	request HumanInputRequest
+	ready   chan struct{}
+	answer  chan *HumanInputAnswer
+	// Set before closing ready, read only after it closes.
+	declined bool
+}
+
+// The secure dialog shows the current committed goal, with the capture
+// rules applied. A new goal while the dialog is open invalidates the
+// continuation. A run without a plan shows only its stable run id.
+func (self *HarnessCall) humanTask() string {
+	work := &self.run.work
+	work.stateLock.Lock()
+	goal := ""
+	if work.current != nil {
+		goal = work.current.goal
+	}
+	work.stateLock.Unlock()
+	if goal == "" || self.agent.harness.liveCheck == nil {
+		return self.run.Id().String()
+	}
+	return string(self.agent.harness.liveCheck.redactWithKey([]byte(goal), false, nil))
+}
+
+// Count a refused prompt against only its original run.
+func (self *HumanInput) noteDecline(run *humanInputRun, fields []HumanInputField) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run.ctx.Err() == nil {
+		for _, field := range fields {
+			run.declines[field]++
+		}
+	}
+}
+
+// Defer prompting until the native loop releases its tool claim. No
+// ordinary screen can answer this kind of parked request.
+func (self *HarnessCall) parkHuman(input *HumanInput, run *humanInputRun, request HumanInputRequest) error {
+	if self.agent == nil || self.run == nil || self.run.Id() != request.RunId || self.agentId != request.AgentId ||
+		self.parkedRequest != nil || self.human != nil || !self.agent.harness.parked.reserve(self) {
+		return ErrHumanInputUnavailable
+	}
+	self.human = &harnessHumanPrompt{
+		input: input, run: run, request: request,
+		ready: make(chan struct{}), answer: make(chan *HumanInputAnswer),
+	}
+	self.parkedRequest = &harnessParkedError{HumanId: request.RequestId, NotAfter: time.UnixMilli(request.NotAfterMs)}
+	return self.parkedRequest
+}
+
+// The caller either takes this one answer or cancels the request. A late
+// result is cleared here even if the host disregards cancellation.
+func (self *harnessHumanPrompt) ask(ctx context.Context) {
+	if ctx.Err() != nil || self.run.ctx.Err() != nil {
+		self.declined = true
+		close(self.ready)
+		return
+	}
+	shown := self.request
+	shown.Fields = slices.Clone(shown.Fields)
+	answer, err := self.input.settings.Host.Prompt(ctx, &shown)
+	if err != nil || answer == nil || ctx.Err() != nil {
+		answer.clear()
+		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil {
+			self.input.noteDecline(self.run, self.request.Fields)
+		}
+		self.declined = true
+		close(self.ready)
+		return
+	}
+	close(self.ready)
+	select {
+	case self.answer <- answer:
+	case <-ctx.Done():
+		answer.clear()
+	}
+}
+
+// This is the only consumption point. The tool has reacquired its keys,
+// repeated admission and rebuilt the exact call and current destination.
+// A changed call, owner, run, taint or field set cannot take the answer.
+func (self *harnessHumanPrompt) take(ctx context.Context, input *HumanInput, run *humanInputRun, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	if self.input != input || self.run != run || self.request.NotAfterMs > request.NotAfterMs || run.ctx.Err() != nil {
+		return nil, ErrHumanInputDeclined
+	}
+	request.RequestId = self.request.RequestId
+	request.NotAfterMs = self.request.NotAfterMs
+	if !reflect.DeepEqual(*request, self.request) || input.settings.Clock.Now().UnixMilli() >= request.NotAfterMs {
+		return nil, ErrHumanInputDeclined
+	}
+	select {
+	case answer := <-self.answer:
+		return answer, nil
+	case <-ctx.Done():
+		return nil, ErrHumanInputDeclined
+	case <-run.ctx.Done():
+		return nil, ErrHumanInputDeclined
+	}
+}
+
+// Observe the private wait using the same clock, deadline and attention
+// accounting as native approvals. The watch owns the secure worker's life.
+func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessParkedCall) bool {
+	pending := entry.human
+	// Bind even an earlier scheduling cap into the displayed and signed
+	// transcript. The continuation cannot extend this value on replay.
+	pending.request.NotAfterMs = min(pending.request.NotAfterMs, entry.view.Expires.UnixMilli())
+	life, cancel := context.WithCancel(ctx)
+	defer cancel()
+	end := context.AfterFunc(pending.run.ctx, cancel)
+	defer end()
+	wait := &HarnessWait{
+		Row: "K-100", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall,
+		On: harnessHumanWaitingOn, Deadline: entry.view.Expires, RunId: entry.view.RunId,
+		AgentId: entry.view.AgentId, CallId: entry.view.CallId,
+	}
+	resume := harnessObserveWorkWait(ctx, entry.view.RunId, entry.view.AgentId,
+		harnessHumanWaitingOn, AgentWorkAttentionApproval, pending.request.RequestId.String())
+	entry.agent.parkedWorkers.Go(func() { pending.ask(life) })
+	err := self.harness.Wait(life, wait, pending.ready, func() error {
+		cancel()
+		return ErrHumanInputDeclined
+	})
+	resume()
+	switch {
+	case ctx.Err() != nil:
+		return true
+	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires):
+		self.settle(ctx, entry, HarnessParkedExpired, "declined")
+		return true
+	case pending.declined:
+		self.settle(ctx, entry, HarnessParkedDenied, "declined")
+		return true
+	}
+	return self.remake(life, entry)
+}

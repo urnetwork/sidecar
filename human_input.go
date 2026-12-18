@@ -320,6 +320,29 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err != nil {
 		return nil, err
 	}
+	call, _ := HarnessCallFromContext(ctx)
+	var pending *harnessHumanPrompt
+	if call != nil && call.agent != nil {
+		if call.run == nil || call.run.Id() != request.RunId || call.agentId != request.AgentId {
+			return nil, ErrHumanInputUnavailable
+		}
+		if request.Task == "" {
+			request.Task = call.humanTask()
+		}
+		if call.human != nil {
+			pending = call.human
+			call.human = nil
+			if len(request.Fields) == 0 || pending.request.NotAfterMs > request.NotAfterMs {
+				return nil, ErrHumanInputDeclined
+			}
+			deadline = time.UnixMilli(pending.request.NotAfterMs)
+			if !deadline.After(now) {
+				return nil, ErrHumanInputDeclined
+			}
+		} else if len(request.Fields) != 0 {
+			return nil, call.parkHuman(self, run, request)
+		}
+	}
 	if len(request.Fields) == 0 {
 		ok = true
 		return values, nil
@@ -330,26 +353,20 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	defer endRun()
 	stop := self.settings.Clock.AfterFunc(deadline.Sub(now), cancel)
 	defer stop()
-	prompt := request
-	prompt.Fields = slices.Clone(request.Fields)
-	answer, err := self.settings.Host.Prompt(wait, &prompt)
-	if answer != nil {
-		defer func() {
-			for _, value := range answer.Values {
-				clear(value)
-			}
-			clear(answer.Proof)
-		}()
+	var answer *HumanInputAnswer
+	if pending != nil {
+		answer, err = pending.take(wait, self, run, &request)
+	} else {
+		prompt := request
+		prompt.Fields = slices.Clone(request.Fields)
+		answer, err = self.settings.Host.Prompt(wait, &prompt)
 	}
+	defer answer.clear()
 	if wait.Err() != nil || !self.settings.Clock.Now().Before(deadline) {
 		return nil, ErrHumanInputDeclined
 	}
 	if errors.Is(err, ErrHumanInputDeclined) {
-		self.stateLock.Lock()
-		for _, field := range request.Fields {
-			run.declines[field]++
-		}
-		self.stateLock.Unlock()
+		self.noteDecline(run, request.Fields)
 		return nil, ErrHumanInputDeclined
 	}
 	if err != nil || answer == nil || answer.DeviceId != request.DeviceId || len(answer.Proof) == 0 || len(answer.Values) != len(request.Fields) || len(answer.Uses) != len(request.Fields) {
