@@ -189,7 +189,7 @@ func (self *urFileView) frame(columns, rows int, name string) string {
 		out.WriteString("\r\n")
 		out.WriteString(visible[i%body])
 	}
-	foot := "Ctrl-S Save  Ctrl-F Find  Ctrl-Z Undo  Ctrl-Y Redo  Ctrl-E Export  Esc Draft"
+	foot := "Ctrl-S save · Ctrl-F find · Ctrl-E export · Esc prompt, keeps your changes"
 	if self.waiter != "" {
 		foot = urSearchSafe(self.waiter) + " wants to change this file · Ctrl-S Save now"
 	}

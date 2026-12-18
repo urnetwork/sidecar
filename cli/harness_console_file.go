@@ -85,8 +85,8 @@ func (self *urCli) openConsoleFile(ctx context.Context, network, agent, words st
 	if err != nil {
 		return err
 	}
-	card, err := editor.chooseCard(reply.Card)
-	if err != nil {
+	card, err := editor.chooseConsoleCard(ctx, selection, reply.Card)
+	if err != nil || card == nil {
 		return err
 	}
 	selection.Path, selection.Query = card.Path, ""

@@ -69,3 +69,60 @@ func TestUrOpenConsoleSlash(t *testing.T) {
 		t.Fatal("empty command accepted")
 	}
 }
+
+// A page number is valid only while visible. A names-only result is
+// never opened without an exact current card in the same workspace.
+func TestUrOpenConsoleMore(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		tty := &testTty{lines: []string{"m", "500", "n", "p", "/needle", "1"}}
+		editor := &urFileEditor{tty: tty}
+		selected := &sidecar.FileCard{Path: "notes/needle.md", Location: "laptop", Why: "name"}
+		shortlist := &sidecar.FileCardResult{More: 495}
+		listing := &sidecar.FileCardResult{Coverage: []string{"build1 is offline"}}
+		for i := range 499 {
+			row := &sidecar.FileCard{Path: "docs/file.md", Location: "laptop", Why: "contents"}
+			if i < 5 {
+				shortlist.Cards = append(shortlist.Cards, row)
+			}
+			listing.Cards = append(listing.Cards, row)
+		}
+		listing.Cards = append(listing.Cards, selected)
+		calls := 0
+		editor.call = func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			calls++
+			if method != "files.card" || args.AgentId != "agent" || args.Host != "" {
+				t.Fatal("changed host or agent")
+			}
+			if calls == 1 {
+				if !args.NamesOnly || args.Query != "notes" {
+					t.Fatal("expanded file contents")
+				}
+				return &sidecar.FileEditorAnswer{Card: listing}, nil
+			}
+			if args.NamesOnly || args.Path != selected.Path || args.Query != "" {
+				t.Fatal("opened a hidden row")
+			}
+			card := &sidecar.FileCard{Path: args.Path, Preview: "fresh"}
+			if changed {
+				card.Path = "another file"
+			}
+			return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{card}}}, nil
+		}
+		card, err := editor.chooseConsoleCard(t.Context(), sidecar.FileOpenArgs{Query: "notes", AgentId: "agent"}, shortlist)
+		if changed {
+			if !errors.Is(err, sidecar.ErrFileVersionChanged) || card != nil {
+				t.Fatal("displayed a substituted card")
+			}
+		} else if err != nil || card == nil || card.Preview != "fresh" {
+			t.Fatalf("missing fresh card %+v %v", card, err)
+		}
+		if calls != 2 || len(tty.lines) != 0 {
+			t.Fatal("unexpected hidden selection or file read")
+		}
+		for _, shown := range []string{"495 more", "500 matches", "build1 is offline", "1 match", "notes/needle.md", "Choose a displayed number"} {
+			if !strings.Contains(tty.written.String(), shown) {
+				t.Fatalf("did not show %q", shown)
+			}
+		}
+	}
+}
