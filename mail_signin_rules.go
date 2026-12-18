@@ -37,6 +37,10 @@ type MailSignInSettings struct {
 	SecretMixedMinCharacterCount int
 	SecretDigitMinCharacterCount int
 	SecretRunMinCharacterCount   int
+	// Maximum gap in bytes between a code word and a following or preceding code. The index keeps
+	// context from the same distances used when the authorized code view classifies the message.
+	CodeAfterByteCount  int
+	CodeBeforeByteCount int
 	// The spaces and punctuation the masker reads between two of a code's characters, at most.
 	CodeSeparatorMaxCharacterCount int
 }
@@ -79,10 +83,11 @@ func DefaultMailSignInSettings() *MailSignInSettings {
 		},
 		PlainKeys: []string{"ref", "source", "lang", "locale", "hl", "gclid", "fbclid", "mc_cid", "mc_eid",
 			"next", "redirect", "redirect_to", "return", "return_to", "returnto", "returnurl", "continue"},
-		PlainKeyPrefixes:               []string{"utm_"},
-		SecretMixedMinCharacterCount:   6,
-		SecretDigitMinCharacterCount:   5,
-		SecretRunMinCharacterCount:     16,
+		PlainKeyPrefixes:             []string{"utm_"},
+		SecretMixedMinCharacterCount: 6,
+		SecretDigitMinCharacterCount: 5,
+		SecretRunMinCharacterCount:   16,
+		CodeAfterByteCount:           64, CodeBeforeByteCount: 24,
 		CodeSeparatorMaxCharacterCount: 6,
 	}
 }
