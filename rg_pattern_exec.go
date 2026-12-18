@@ -75,6 +75,8 @@ type rgPatternInstruction struct {
 
 // The compiled byte NFA. Zero is the fail instruction.
 type rgPatternProgram struct {
+	// GNU grep retains the parsed tree for the same safe-run extraction.
+	expression   *syntax.Regexp
 	instructions []rgPatternInstruction
 	start        int
 }

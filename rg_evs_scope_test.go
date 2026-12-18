@@ -1,0 +1,238 @@
+//go:build (unix || windows) && !ios_extension && !sidecar_http && !js
+
+// The test store signs and seals its own pushes. A separate reader
+// verifies the records with its own pins, just like a second device.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The content writer and search reader deliberately share no read cache.
+type rgEvsFixture struct {
+	writer *evsTestWriter
+	reader *evsTestClient
+	repo   *EvsRepo
+}
+
+// Use the EVS format 2 test holder and normal receipt implementation.
+func newRgEvsFixture(t *testing.T, kind protocol.RepoKind) *rgEvsFixture {
+	t.Helper()
+	writer, _, _ := newEvsTestDropPusher(t)
+	writer.world.config.repo.Kind = kind
+	reader := writer.world.reader(t, writer.world.signer.sidecarId)
+	reader.client.args.Gkm = writer.gkm
+	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
+	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+	reader.client.EnableFormat2Reader()
+	return &rgEvsFixture{writer: writer, reader: reader, repo: reader.client.Repo(writer.world.repoId)}
+}
+
+// One real push per version, including the provenance record.
+func (self *rgEvsFixture) write(t *testing.T, name, text string, untrusted bool) {
+	t.Helper()
+	self.writer.server.know(name)
+	if _, err := self.writer.repo.Write(t.Context(), &EvsWriteArgs{Path: name, Content: strings.NewReader(text), Size: int64(len(text)), Versioning: "off", Tainted: untrusted, LimitedUse: untrusted}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An admitted scope exposes this one test source. No operating system
+// lookup can turn a test name into another source.
+func (self *rgEvsFixture) access(private bool) *RgAccess {
+	return &RgAccess{Repos: []*RgRepo{{Remote: EvsRepoRemote{Url: "ur://fixture/repo"}, Private: private, Reader: self.repo, Allow: func(ref, name string) bool { return ref == "" }}}}
+}
+
+// Sorted output and the line, byte and column values match the 15.2.0
+// pipe format. The server never returns matching plaintext to the reader.
+func TestRgEvsVerifiedPipe(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "z.txt", "one\nneedle\n", false)
+	world.write(t, "a.txt", "abc needle\n", false)
+	access := world.access(false)
+	out, err := access.Search(t.Context(), &RgArgs{Args: []string{"-n", "--column", "-b", "needle", "ur://fixture/repo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ur://fixture/repo/a.txt:1:5:0:abc needle\nur://fixture/repo/z.txt:2:1:4:needle\n"
+	if out.Text != want || out.ExitCode != 0 {
+		t.Fatalf("metadata pipe %q, exit %d", out.Text, out.ExitCode)
+	}
+}
+
+// Do not open a body before its mandatory mark and the explicit taint.
+func TestRgEvsVerifiedMarksPrecedeBody(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "foreign.txt", strings.Repeat("ordinary line\n", 8192)+"needle\n", true)
+	access := world.access(false)
+	marked, tainted := false, false
+	access.Taint = func(context.Context) error { tainted = true; return nil }
+	access.Mark = func(_ context.Context, m HarnessMark) error {
+		if m == HarnessMarkLimitedUse {
+			marked = true
+		}
+		return nil
+	}
+	receipts := NewEvsReceiptGate(world.reader.client, nil)
+	count := 0
+	world.reader.client.SetPreDecrypt(func(ctx context.Context, repoId, refId Id, objects [][]byte) error {
+		read := evsReadContextOf(ctx)
+		if read.Purpose != RecordReadPurposeSearch || !read.NoSession {
+			return errors.New("missing search receipt attribution")
+		}
+		if len(objects) != 0 {
+			count++
+			if !tainted || !marked {
+				return errors.New("body reached before durable marks")
+			}
+		}
+		return receipts(ctx, repoId, refId, objects)
+	})
+	out, err := access.Search(t.Context(), &RgArgs{Args: []string{"--ur-untrusted=include", "needle", "ur://fixture/repo"}})
+	if err != nil || !out.Untrusted || !strings.Contains(out.Text, "foreign.txt") || count == 0 {
+		t.Fatalf("guarded search %+v, %d body receipts, %v", out, count, err)
+	}
+}
+
+// Abort the complete result if a later read advances the verified pin.
+func TestRgEvsVerifiedReaderMoves(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "first.txt", "one\n", false)
+	access := world.access(false)
+	ref, _, err := access.operand("ur://fixture/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &rgEvsDirectory{ref: ref, dir: "."}
+	defer root.close()
+	if err := ref.open(t.Context(), &rgArgs{}, &SearchQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	world.write(t, "second.txt", "two\n", false)
+	head, err := world.repo.readHeadAlone(t.Context(), ref.refId, true)
+	if err != nil || head.Version <= ref.head {
+		t.Fatal("fresh read failed", err)
+	}
+	if err := root.usable(t.Context()); err == nil {
+		t.Fatal("old pin remained usable")
+	}
+}
+
+// Once the old name is removed, the next invocation must see exactly
+// the replacement's content, even with the prior reader and cache.
+func TestRgEvsVerifiedRename(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "docs/old.txt", "one\n", false)
+	access := world.access(false)
+	query := &RgArgs{Args: []string{"-H", "one|two", "ur://fixture/repo/docs"}}
+	first, err := access.Search(t.Context(), query)
+	if err != nil || first.Text != "ur://fixture/repo/docs/old.txt:one\n" {
+		t.Fatalf("before %+v %v", first, err)
+	}
+	world.writer.server.know("docs/new.txt")
+	if _, err := world.writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: "docs/old.txt", Remove: true},
+		{Path: "docs/new.txt", Content: strings.NewReader("two\n")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := access.Search(t.Context(), query)
+	if err != nil || second.Text != "ur://fixture/repo/docs/new.txt:two\n" {
+		t.Fatalf("after %+v %v", second, err)
+	}
+}
+
+// A vault's shared files require a private mark before the first read.
+// A policy change while a walk is live invalidates the complete result.
+func TestRgEvsVerifiedVaultGrant(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_VAULT)
+	world.write(t, "docs/private.txt", "one\n", false)
+	access := world.access(true)
+	private := false
+	access.Mark = func(_ context.Context, mark HarnessMark) error {
+		private = private || mark == HarnessMarkPrivate
+		return nil
+	}
+	fresh := 0
+	world.writer.world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if read.GetFresh() {
+			fresh++
+		}
+		if !private {
+			t.Fatal("unmarked vault read")
+		}
+	}
+	ref, _, err := access.operand("ur://fixture/repo/docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &rgEvsDirectory{ref: ref, dir: "."}
+	defer root.close()
+	if err := ref.open(t.Context(), &rgArgs{}, &SearchQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	if !private || fresh == 0 {
+		t.Fatal("missing private mark or fresh signed head")
+	}
+	world.writer.world.config.setPin(2)
+	if err := root.usable(t.Context()); err == nil {
+		t.Fatal("old authorization remained usable")
+	}
+}
+
+// A bounded search can read the sealed size and refuse the file without
+// fetching even the first data range. The model receives a trusted stop.
+func TestRgEvsVerifiedSizeBeforeBody(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "above.txt", strings.Repeat("a full record\n", 8192), false)
+	access := world.access(false)
+	ranges := 0
+	world.writer.world.beforeRead = func(read *protocol.EvsReadRequest) { ranges += len(read.GetRanges()) }
+	result, err := access.Search(t.Context(), &RgArgs{Args: []string{"--ur-max-read=1", "record", "ur://fixture/repo"}})
+	if err != nil || result.Stop != harnessRgReadLimit || ranges != 0 {
+		t.Fatalf("limit %+v, ranges %d, %v", result, ranges, err)
+	}
+}
+
+// The summary printer's ripgrep 15.2.0 reference forms must hold for a
+// signed EVS walk too. Counts and file names require different decisions
+// for a path that has no matching lines.
+func TestRgEvsVerifiedSummaryForms(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "third.txt", "only hay\n", false)
+	world.write(t, "second.txt", "needle\nneedle\n", false)
+	world.write(t, "first.txt", "needle needle\n", false)
+	access := world.access(false)
+	root := "ur://fixture/repo"
+	for _, entry := range []struct {
+		option string
+		want   string
+	}{
+		{option: "--count", want: root + "/first.txt:1\n" + root + "/second.txt:2\n"},
+		{option: "--count-matches", want: root + "/first.txt:2\n" + root + "/second.txt:2\n"},
+		{option: "--files-with-matches", want: root + "/first.txt\n" + root + "/second.txt\n"},
+		{option: "--files-without-match", want: root + "/third.txt\n"},
+	} {
+		out, err := access.Search(t.Context(), &RgArgs{Args: []string{entry.option, "needle", root}})
+		if err != nil || out == nil || out.ExitCode != 0 || out.Text != entry.want {
+			t.Fatalf("%s summary %+v, %v, want %q", entry.option, out, err, entry.want)
+		}
+	}
+}
+
+// A clustered -o prints each occurrence at its own byte column and
+// absolute byte offset. The final filename option wins on an EVS path.
+func TestRgEvsVerifiedMatchLocations(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "note.txt", "é n n\n", false)
+	access := world.access(false)
+	out, err := access.Search(t.Context(), &RgArgs{Args: []string{"-HobI", "--column", "n", "ur://fixture/repo"}})
+	if err != nil || out.ExitCode != 0 || out.Text != "1:4:3:n\n1:6:5:n\n" {
+		t.Fatalf("byte positions %+v, %v", out, err)
+	}
+}

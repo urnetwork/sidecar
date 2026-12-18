@@ -60,7 +60,7 @@ var harnessSearchSchema = []byte(`{"type":"object","properties":{` +
 	`"latest":{"type":"boolean"},"more":{"type":"boolean"},` +
 	`"verify":{"type":"string","enum":["local","none"]},` +
 	`"untrusted":{"type":"string","enum":["withhold","include"]},` +
-	`"fuzzy":{"type":"boolean"},` +
+	`"fuzzy":{"type":"boolean"},"regex":{"type":"boolean"},` +
 	`"limit":{"type":"integer","minimum":1,"maximum":100},` +
 	`"wait_ms":{"type":"integer","minimum":0,"maximum":25000},` +
 	`"cursor":{"type":"string"}},"additionalProperties":false}`)

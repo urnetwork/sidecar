@@ -173,7 +173,7 @@ func (self *rgPrintLineOutput) hit(hit rgPatternHit) bool {
 	onlyMatch := self.args.OnlyMatching && hit.HasMatch
 	if onlyMatch {
 		if hit.Match.Start < hit.Text.End {
-			if !self.line(rgPrintLineMatch, hit.LineNumber, hit.Match) {
+			if !self.lineAtColumn(rgPrintLineMatch, hit.LineNumber, hit.Match, hit.Match.Start-hit.Text.Start+1) {
 				return false
 			}
 		} else if hit.StartsSelection {
@@ -192,7 +192,11 @@ func (self *rgPrintLineOutput) hit(hit rgPatternHit) bool {
 			return false
 		}
 		line := rgPatternLineAt(self.text[:hit.Text.End], start, number)
-		if !onlyMatch && !self.line(rgPrintLineMatch, line.number, line.text) {
+		column := 1
+		if hit.HasMatch && hit.Match.Start > line.text.Start {
+			column += hit.Match.Start - line.text.Start
+		}
+		if !onlyMatch && !self.lineAtColumn(rgPrintLineMatch, line.number, line.text, column) {
 			return false
 		}
 		self.lastLine = line
@@ -336,7 +340,7 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 	}
 	for found && match.Start < len(content) {
 		span := rgPatternSpan{Start: line.text.Start + match.Start, End: line.text.Start + match.End}
-		if !self.line(kind, line.number, span) {
+		if !self.lineAtColumn(kind, line.number, span, match.Start+1) {
 			return false
 		}
 		match, found, err = matches.take(self.ctx)
@@ -380,7 +384,7 @@ func (self *rgPrintLineOutput) printMultilineSelection(selection rgPatternLine) 
 			if part.Start < part.End && self.text[part.End-1] == '\n' {
 				part.End--
 			}
-			if part.Start < part.End && !self.line(rgPrintLineMatch, number, part) {
+			if part.Start < part.End && !self.lineAtColumn(rgPrintLineMatch, number, part, part.Start-line.text.Start+1) {
 				return rgPatternLine{}, false
 			}
 			if line.text.End < match.End {
@@ -410,6 +414,12 @@ func (self *rgPrintLineOutput) machine() *rgPatternMachine {
 
 // Formats a physical line or match span without copying the file's bytes.
 func (self *rgPrintLineOutput) line(kind rgPrintLineKind, number uint64, span rgPatternSpan) bool {
+	return self.lineAtColumn(kind, number, span, 1)
+}
+
+// Byte offsets are zero-based within the file. Match columns are
+// one-based byte positions on that physical line.
+func (self *rgPrintLineOutput) lineAtColumn(kind rgPrintLineKind, number uint64, span rgPatternSpan, column int) bool {
 	separator := byte(':')
 	if kind == rgPrintLineContext {
 		separator = '-'
@@ -420,6 +430,14 @@ func (self *rgPrintLineOutput) line(kind rgPrintLineKind, number uint64, span rg
 	}
 	if self.args.LineNumber {
 		prefix = strconv.AppendUint(prefix, number, 10)
+		prefix = append(prefix, separator)
+	}
+	if self.args.Column && kind == rgPrintLineMatch {
+		prefix = strconv.AppendInt(prefix, int64(column), 10)
+		prefix = append(prefix, separator)
+	}
+	if self.args.ByteOffset {
+		prefix = strconv.AppendInt(prefix, int64(span.Start), 10)
 		prefix = append(prefix, separator)
 	}
 	self.prefix = prefix
