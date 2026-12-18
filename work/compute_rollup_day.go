@@ -46,5 +46,8 @@ func computeRollupDayRun(env operator.Env, ctx context.Context, settings *model.
 				sidecar.EvsKeyId(mismatch.NetworkId), mismatch.Kind)
 		}
 	}
+	if err == nil && result.Cursor.Phase == controller.ComputeRollupPhaseDone {
+		err = controller.ComputeCacheAlertDay(env, ctx, controller.DefaultComputeCacheAlertSettings(), result.Cursor.Day)
+	}
 	return result.Cursor, err
 }

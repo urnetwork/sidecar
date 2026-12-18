@@ -72,12 +72,12 @@ func TestInstallCodexUsage(t *testing.T) {
 		exit int
 	}{
 		{name: "help", args: []string{"--help"}, exit: urExitOk},
-		{name: "missing harness", exit: urExitUsage},
+		{name: "unknown option", args: []string{"--unknown"}, exit: urExitUsage},
 		{name: "project gateway", args: []string{"codex", "--project", "--gateway"}, exit: urExitUsage},
 		{name: "default without gateway", args: []string{"codex", "--default"}, exit: urExitUsage},
 		{name: "cloud key file with gateway", args: []string{"codex", "--gateway", "--cloud-key-file=/run/ur/authkey"}, exit: urExitUsage},
-		{name: "project without harness", args: []string{"--project"}, exit: urExitUsage},
-		{name: "extra argument", args: []string{"codex", "another"}, exit: urExitUsage},
+		{name: "project gateway set", args: []string{"--project", "--gateway"}, exit: urExitUsage},
+		{name: "missing agent", args: []string{"codex", "--agent"}, exit: urExitUsage},
 	} {
 		cli, stdout, stderr := newTestUrCli("")
 		cli.stateDirectory = func(string) (string, error) {
@@ -97,8 +97,8 @@ func TestInstallCodexUsage(t *testing.T) {
 			t.Errorf("%s returned %d, want %d: %s", test.name, exit, test.exit, stderr)
 		}
 		usage := stdout.String() + stderr.String()
-		if !strings.Contains(usage, "ur install <harness> [--agent=<name>] [--project]") ||
-			!strings.Contains(usage, "ur install <harness> --gateway [--default]") {
+		if !strings.Contains(usage, "ur install [<harness>...] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--project]") ||
+			!strings.Contains(usage, "ur install [<harness>...] --gateway [--default]") {
 			t.Errorf("%s did not show the supported usage: %s%s", test.name, stdout, stderr)
 		}
 	}

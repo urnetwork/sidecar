@@ -25,7 +25,10 @@
 //  5. the selection: instances the device's own evidence lists whose evidence passes §5.3's checks under the signed
 //     binding scheme and binds the key prepare gave, at least half of the list, one chosen at random among them,
 //     weighted by the load hints prepare relayed within LoadWeightMaxRatio (§5.5), since nothing signs them; below
-//     half, or a key no evidence binds, refuses tee_unverified naming the failed checks;
+//     half, or a key no evidence binds, refuses tee_unverified naming the failed checks. A call of a run takes the
+//     instance its run keeps first, where the selection verified it under the key it was kept with, and its admission
+//     may have been fetched ahead, as the run's last call ended (the TEE pin, infer_tee_pin.go; entry 25 §50.6,
+//     D-CACHE-20, D-CACHE-21);
 //  6. the send: the gate, the exact signed policy, the instance's expiry and the selection's cover of half the list once
 //     more; the instance's one-use nonce spent in the device's durable record (infer_tee_nonce_store.go), so no retry
 //     or restart seals a second request under it; then the body sealed to the chosen instance's key under that nonce
@@ -91,6 +94,14 @@ type InferTeeSettings struct {
 	// The most provider nonces the device's durable record holds at once, each until its call's deadline passes
 	// (infer_tee_nonce_store.go): past it, a send waits for one to lapse and the call ends capacity.
 	NonceRecordMaxCount int
+	// The most runs whose TEE instance the path keeps in memory (the TEE pin, infer_tee_pin.go; DESIGN-SECOND-PASS.md
+	// entry 25 §50.6, D-CACHE-20): past it, the run whose pin was used longest ago is forgotten, and its next call draws
+	// anew. 0 or less keeps none, so every call draws.
+	PinMaxCount int
+	// The longest the device spends fetching a run's next admission ahead of its next call (D-CACHE-21): the evidence
+	// read, prepare and the selection's verification. Past it nothing is held, and the next call fetches its own. 0 or
+	// less fetches nothing ahead.
+	AheadTimeout time.Duration
 }
 
 // The TEE path's defaults, which DefaultInferSettings takes as its Tee.
@@ -101,6 +112,8 @@ func DefaultInferTeeSettings() *InferTeeSettings {
 		CapacityMoveCount:       3,
 		LoadWeightMaxRatio:      2,
 		NonceRecordMaxCount:     4096,
+		PinMaxCount:             1024,
+		AheadTimeout:            30 * time.Second,
 	}
 }
 
@@ -221,6 +234,9 @@ type inferTeePathArgs struct {
 	SupportLog SupportLogWriter
 	// Nil draws from crypto/rand.
 	Random io.Reader
+	// Runs each fetch of a run's next admission ahead of its call (infer_tee_pin.go): nil runs each on a goroutine of
+	// its own, bounded by AheadTimeout; a test may run it in place, before the call's stream ends.
+	Ahead func(fetch func())
 }
 
 // §6.6's TEE path. See the file header.
@@ -237,6 +253,9 @@ type inferTeePath struct {
 	log         Logger
 	supportLog  SupportLogWriter
 	random      io.Reader
+	ahead       func(fetch func())
+	// each run's kept instance and its admission fetched ahead (infer_tee_pin.go)
+	pins *inferTeePins
 }
 
 var _ InferRemotePath = (*inferTeePath)(nil)
@@ -263,6 +282,12 @@ func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
 	if random == nil {
 		random = cryptorand.Reader
 	}
+	ahead := args.Ahead
+	if ahead == nil {
+		ahead = func(fetch func()) {
+			go fetch()
+		}
+	}
 	return &inferTeePath{
 		settings:    args.Settings,
 		teeSettings: teeSettings,
@@ -276,12 +301,15 @@ func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
 		log:         log,
 		supportLog:  SupportLogOrNone(args.SupportLog),
 		random:      random,
+		ahead:       ahead,
+		pins:        newInferTeePins(teeSettings),
 	}, nil
 }
 
 // One call's plan, made before anything leaves the device.
 type inferTeePlan struct {
 	verifier  *AttestVerifier
+	scope     *inferTeeScope
 	half      InferProviderHalf
 	envelope  InferProviderEnvelope
 	request   *InferProviderRequest
@@ -300,29 +328,62 @@ func (self *inferTeePath) Infer(ctx context.Context, call *InferCall, emit Infer
 	return err
 }
 
-// The file header's steps, a refusal classed for the support log.
+// The file header's steps, a refusal classed for the support log. A call of a run keeps the run's instance, and takes
+// the admission fetched ahead for it where one is held and current (infer_tee_pin.go).
 func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit InferEmit) error {
 	plan, err := self.plan(ctx, call)
 	if err != nil {
 		return err
 	}
-	invocation, err := self.admit(ctx, call, plan)
-	if err != nil {
-		return err
+	pinKey, pinned := inferTeePinKeyOf(call, plan.scope)
+	var invocation *inferTeeVerifiedInvocation
+	if pinned {
+		if err := self.pins.waitAhead(ctx, pinKey); err != nil {
+			return inferErrorOf(err)
+		}
+		if ahead := self.pins.takeAhead(pinKey, plan.scope, plan.verifier.clock.Now()); ahead != nil {
+			// sealed at once: the invoke names the request id the ahead prepare was asked under
+			invocation, plan.requestId = ahead.invocation, ahead.requestId
+		}
+	}
+	if invocation == nil {
+		invocation, err = self.admit(ctx, call, plan)
+		if err != nil {
+			return err
+		}
 	}
 	attempts, err := inferTeeWeightedOrder(append([]*inferTeeVerifiedInvocation{invocation}, invocation.alternates...),
 		self.teeSettings.LoadWeightMaxRatio, self.random)
 	if err != nil {
 		return inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance"))
 	}
+	if pinned {
+		// the run's instance first; one the selection did not verify under its kept key moves the run
+		attempts, _ = self.pins.pinnedOrder(pinKey, attempts)
+	}
 	attempts = attempts[:min(len(attempts), 1+max(self.teeSettings.CapacityMoveCount, 0))]
 	for i, attempt := range attempts {
-		if err := self.send(ctx, call, plan, attempt, emit); !errors.Is(err, errInferTeeInstanceBusy) {
+		err := self.send(ctx, call, plan, attempt, emit)
+		if !errors.Is(err, errInferTeeInstanceBusy) {
+			if pinned {
+				switch {
+				case err == nil:
+					// the instance that served is the run's from now on, and its next admission is fetched ahead
+					self.pins.keep(pinKey, attempt)
+					self.fetchAhead(pinKey, call)
+				case inferTeeInstanceRefused(err):
+					self.pins.drop(pinKey)
+				}
+			}
 			return err
 		}
 		if i+1 < len(attempts) {
 			self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)
 		}
+	}
+	if pinned {
+		// every instance the call reached refused it at capacity: the run's next call draws anew
+		self.pins.drop(pinKey)
 	}
 	self.supportLog.Event(SupportLogCodeInferTeeCapacity, SupportLogFieldCount(int64(len(attempts))))
 	return newInferError(InferErrorCapacity, "every verified instance the call was sent to answered at capacity")
@@ -458,19 +519,21 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	// the call as the half writes it: the salt, which it writes first, apart from the system text
 	saltedCall := *call
 	saltedCall.Request = saltedRequest
-	requestIdBytes := make([]byte, inferDirectRandomByteCount)
-	if _, err := io.ReadFull(self.random, requestIdBytes); err != nil {
-		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "no random request id: %s", err))
-	}
-	requestId, err := IdFromBytes(requestIdBytes)
+	requestId, err := self.newRequestId()
 	if err != nil {
-		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "no request id: %s", err))
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "%s", err))
+	}
+	// the run's routing key, where the model's provider takes one (§50.6); sealed with the body, as the salt is
+	routingKey, err := inferCacheRoutingKeyFor(call, saltLine)
+	if err != nil {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "%s", err))
 	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
 		Call:            &saltedCall,
 		ProviderModelId: scope.providerModelId,
 		EffortParameter: effortParameter,
 		CacheSaltLine:   saltLine,
+		CacheRoutingKey: routingKey,
 	})
 	if err != nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalRequest, err)
@@ -488,11 +551,25 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	}
 	return &inferTeePlan{
 		verifier:  verifier,
+		scope:     scope,
 		half:      half,
 		envelope:  envelope,
 		request:   request,
 		requestId: requestId,
 	}, nil
+}
+
+// A fresh request id, from the path's randomness.
+func (self *inferTeePath) newRequestId() (Id, error) {
+	requestIdBytes := make([]byte, inferDirectRandomByteCount)
+	if _, err := io.ReadFull(self.random, requestIdBytes); err != nil {
+		return Id{}, fmt.Errorf("no random request id: %w", err)
+	}
+	requestId, err := IdFromBytes(requestIdBytes)
+	if err != nil {
+		return Id{}, fmt.Errorf("no request id: %w", err)
+	}
+	return requestId, nil
 }
 
 // Steps 3 to 5: the device's own evidence read, the broker's prepare and the device's selection, under the nonce

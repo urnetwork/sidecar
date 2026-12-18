@@ -14,6 +14,9 @@
 //	          an unhide clearing both; labels stay the listeners' own. Discovery's change of the set rebuilds the list at
 //	          once (BridgeDiscoveryArgs.HidesChanged). While discovery's set is not in hand the device reads hidden and
 //	          nothing is written (ListenersLabelsReady), so no entry a discovery hide covers is listed or opened meanwhile
+//	lan       discovery's view is the list's lan_devices (QD-1863): each host's shared devices as its watch answered this
+//	          viewer, joined into that host's row of listeners.view and listeners.watch's answer, and each change of the
+//	          view tells the open views (ListenersComponent.LanDevicesChanged, from discovery's OnView)
 //	methods   listeners.list, listeners.refresh and listeners.status read; listeners.hide and listeners.hide_device's
 //	          hide take effect from any caller; the Confirm methods listeners.label, listeners.unhide and
 //	          listeners.confirm, and listeners.hide_device's unhide, are each the person's own act, from control with
@@ -982,8 +985,9 @@ type ListenersDaemonHostArgs struct {
 	ClaimAddress func(ctx context.Context) error
 	// Whether ur tun carries the network now. Nil reads it does not.
 	Overlay func() bool
-	// The network's discovery component, whose one hide set the list shares (D-LSTN-12); nil keeps the component's
-	// own hides alone.
+	// The network's discovery component, whose one hide set the list shares (D-LSTN-12) and whose view List joins into
+	// its device rows as lan_devices (QD-1863; its OnView calls the component's LanDevicesChanged); nil keeps the
+	// component's own hides alone and lists no LAN device.
 	Discovery *BridgeDiscoveryComponent
 	// Hears each set the hook takes, so discovery's view follows it (§26.8). Nil for none.
 	OnListed func(set *ListenersListedSet)
@@ -1007,8 +1011,10 @@ func (self *Sidecar) BindListenersDaemon(args *ListenersDaemonHostArgs) (func(),
 		return nil, err
 	}
 	var labels ListenersLabelStore
+	var lanDevices func() map[Id][]*ListenersAppLanDevice
 	if args.Discovery != nil {
 		labels = &listenersDiscoveryLabels{own: component.ownLabels(), discovery: args.Discovery}
+		lanDevices = args.Discovery.LanDevices
 	}
 	discoverer := args.Discoverer
 	if args.Container != nil {
@@ -1028,6 +1034,7 @@ func (self *Sidecar) BindListenersDaemon(args *ListenersDaemonHostArgs) (func(),
 		OnListed:     args.OnListed,
 		Reach:        args.Reach,
 		Overlay:      args.Overlay,
+		LanDevices:   lanDevices,
 	})
 	if err != nil {
 		return nil, err
