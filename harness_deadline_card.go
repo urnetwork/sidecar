@@ -156,22 +156,25 @@ func (self *harnessAgent) restorePass(node *HarnessJournalNode) error {
 		return ErrHarnessReopenUnread
 	}
 	r := record.Result
+	clock := self.deadline.current
+	if !record.Requested.Equal(clock.Requested) || clock.FirstReady.IsZero() || r.At.Before(clock.FirstReady) {
+		return ErrHarnessReopenUnread
+	}
+	prior := self.delivery.results
 	switch r.Stage {
 	case "delivered":
-		if r.Index != 0 || r.Checks != "passed" {
+		if len(prior) != 0 || !r.At.Equal(clock.FirstReady) || r.Index != 0 || r.Checks != "passed" {
 			return ErrHarnessReopenUnread
 		}
 	case "kept", "tried, not kept":
-		if r.Index == 0 || r.Stage == "kept" && r.Checks != "passed" {
+		if len(prior) == 0 || r.Notice || r.Index <= prior[len(prior)-1].Index || r.Stage == "kept" && r.Checks != "passed" {
 			return ErrHarnessReopenUnread
 		}
 	default:
 		return ErrHarnessReopenUnread
 	}
-	if record.Requested.Equal(self.deadline.current.Requested) {
-		self.delivery.results = append(self.delivery.results, r)
-		self.delivery.notified = true
-	}
+	self.delivery.results = append(prior, r)
+	self.delivery.notified = true
 	return nil
 }
 

@@ -536,7 +536,8 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			reading.Run != self.run.Id() || reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}
-		if !self.deadline.current.Requested.Equal(reading.Requested) {
+		if !self.deadline.current.Requested.Equal(reading.Requested) ||
+			!self.deadline.current.FirstReady.IsZero() && reading.FirstReady.IsZero() {
 			self.delivery.results = nil
 			self.deadline.reviewed = false
 		}

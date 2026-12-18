@@ -183,3 +183,45 @@ func TestHarnessDeadlineCardRejectsAmbiguousChange(t *testing.T) {
 		t.Fatal(change)
 	}
 }
+
+// The delivered receipt must match this prompt's own checked instant.
+// A second copy, an unrelated delivery or a later notice has no authority.
+func TestHarnessDeadlineCardReceiptReplay(t *testing.T) {
+	now := time.Date(2026, time.April, 1, 12, 0, 0, 0, time.UTC)
+	agent := &harnessAgent{}
+	agent.deadline.current = HarnessDeadline{Requested: now, FirstReady: now.Add(time.Minute)}
+	first := HarnessPassResult{At: now.Add(time.Minute), Stage: "delivered", Checks: "passed", Notice: true}
+	later := HarnessPassResult{At: now.Add(time.Minute * 2), Stage: "kept", Checks: "passed", Index: 1}
+	restore := func(requested time.Time, result HarnessPassResult) error {
+		data, err := json.Marshal(harnessRecordedPass{Requested: requested, Result: result})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent.restorePass(&HarnessJournalNode{Entry: NewHarnessPiCustomEntry(NewHarnessPiEntryId(), "", result.At, harnessPassResultEntry, data)})
+	}
+	reject := func(requested time.Time, result HarnessPassResult) {
+		t.Helper()
+		if !errors.Is(restore(requested, result), ErrHarnessReopenUnread) {
+			t.Fatalf("replayed %+v", result)
+		}
+	}
+	reject(now, later)
+	reject(now.Add(time.Second), first)
+	old := first
+	old.At = old.At.Add(time.Second)
+	reject(now, old)
+	if err := restore(now, first); err != nil {
+		t.Fatal(err)
+	}
+	reject(now, first)
+	later.Notice = true
+	reject(now, later)
+	later.Notice = false
+	if err := restore(now, later); err != nil {
+		t.Fatal(err)
+	}
+	reject(now, later)
+	if len(agent.delivery.results) != 2 {
+		t.Fatal("an invalid receipt changed the delivery history")
+	}
+}
