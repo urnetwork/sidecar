@@ -119,6 +119,7 @@ func harnessWaitAnswer(ctx context.Context, caller *harnessAgent, target *harnes
 	target.stateLock.Lock()
 	message, stopReason := target.lastMessage, target.lastStopReason
 	out.Branches = target.lastBranches
+	out.LeftOpen = target.lastLeftOpen
 	target.stateLock.Unlock()
 	out.StopReason = stopReason
 	if message != nil {
@@ -133,6 +134,11 @@ func harnessWaitAnswer(ctx context.Context, caller *harnessAgent, target *harnes
 		}
 	}
 	trust := HarnessToolTrusted
+	for _, thread := range out.LeftOpen {
+		if thread.Untrusted {
+			trust = HarnessToolUntrusted
+		}
+	}
 	if target.run.Tainted() {
 		trust = HarnessToolUntrusted
 	}

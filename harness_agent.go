@@ -142,10 +142,12 @@ type harnessAgent struct {
 	workspaceRef  *harnessWorkspaceRef
 	branches      []harnessChildBranch
 	lastBranches  []harnessChildReport
-	toolSet       *harnessToolSet
-	subscribers   *harnessSubscribers
-	workEvents    harnessWorkEvents
-	maxTurns      int
+	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
+	threadCheck harnessThreadCheck
+	toolSet     *harnessToolSet
+	subscribers *harnessSubscribers
+	workEvents  harnessWorkEvents
+	maxTurns    int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -223,6 +225,7 @@ type harnessAgent struct {
 	runSlots     chan struct{}
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
+	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
@@ -434,6 +437,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCancel()
 		return nil, err
 	}
+	if start.parent == nil || workspaceRef != start.parent.workspaceRef {
+		workspaceRef.finish = agent.closeThreadWorkspace
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -466,7 +472,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessModeSections(self.mode, saltLine, self.harness.threadsTaught(), skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -1022,6 +1028,7 @@ func (self *harnessAgent) Close() {
 	self.summaries.Wait()
 	self.jobs.workers.Wait()
 	self.retainUnreadJobs()
+	self.fileParallelThreads()
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)

@@ -545,6 +545,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		modePatchSections: modeSections,
 		toolsLoad:         toolsLoad,
 	}
+	agent.workspaceRef.finish = agent.closeThreadWorkspace
 	// the head's tools past the set, which a mode change never declares again
 	for _, name := range allDeclared.names {
 		if _, _, held := toolSet.tool(name); !held {
