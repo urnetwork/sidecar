@@ -23,6 +23,8 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Per-run limits and the person's preferred zone (§35).
+	Deadline HarnessDeadlineSettings
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
@@ -304,6 +306,13 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
+		Deadline: HarnessDeadlineSettings{
+			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,
+			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
+			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
+			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, NotifyFirstPass: true,
+		},
 		MaxTurnCount:            100,
 		WeakMaxTurnCount:        1000,
 		NoProgressTurnCount:     10,

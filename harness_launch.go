@@ -42,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Where a child runs: this Harness. enclave:<name> is HARN-M14-04's.
@@ -101,6 +102,7 @@ var (
 
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	Deadline  time.Time
 	Intent    json.RawMessage
 	Paths     []string
 	Workspace string
@@ -407,6 +409,12 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
 	}
+	now := self.clock.Now()
+	parentDue := parent.deadlineSnapshot(now)
+	if !parentDue.WrapAt.IsZero() && (!now.Before(parentDue.WrapAt) || !spec.Deadline.IsZero() && spec.Deadline.After(parentDue.WrapAt)) ||
+		!spec.Deadline.IsZero() && !now.Before(spec.Deadline) {
+		return nil, fmt.Errorf("%w: a child must finish before its parent wraps up", ErrHarnessSpecInvalid)
+	}
 	depth := parent.depth + 1
 	if self.settings.AgentDepthCount < depth {
 		return nil, &HarnessLaunchError{Code: HarnessLaunchDepthLimit,
@@ -446,7 +454,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	childSpec := &HarnessAgentSpec{Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,

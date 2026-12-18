@@ -121,6 +121,11 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 		defer work.writeLock.Unlock()
 		staged := self.run.stageWorkWithLock(call, settings)
 		result = self.runCall(ctx, staged, call)
+		if !result.isError && call.Name == AgentToolWorkPlan {
+			if err := self.checkDeadlinePlan(&staged.work); err != nil {
+				result.text, result.isError, result.details = err.Error(), true, nil
+			}
+		}
 		if !result.isError {
 			receipt := &harnessWorkReceipt{}
 			if err := json.Unmarshal(result.details, receipt); err != nil {
@@ -157,6 +162,12 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	emitEnd(result)
 	self.emitToolResult(message)
 	if changed {
+		if call.Name == AgentToolWorkPlan {
+			self.acceptDeadlinePlan(self.harness.clock.Now())
+			if err := self.journalDeadlines(ctx); err != nil {
+				return nil, err
+			}
+		}
 		self.workChanged()
 	}
 	return message, nil

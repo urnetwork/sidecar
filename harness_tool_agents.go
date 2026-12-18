@@ -65,7 +65,7 @@ var (
 		`"instructions":{"type":"string","description":"What it is to do: its first prompt."},` +
 		`"tools":{"type":"array","items":{"type":"string"},"description":"Its tools; empty for its profile's set."},` +
 		`"intent":{"type":"object","properties":{` + agentWorkIntentSchema(DefaultAgentWorkSettings()) + `},"additionalProperties":false},` +
-		`"paths":{"type":"array","items":{"type":"string"}},` +
+		`"deadline":{"type":"string","format":"date-time"},"paths":{"type":"array","items":{"type":"string"}},` +
 		`"workspace":{"type":"string","enum":["branch","shared"]},` +
 		`"hedge":{"type":"string","enum":["auto","on","off"]},` +
 		`"where":{"type":"string","enum":["local"],"description":"local: in this Harness."},` +
@@ -230,6 +230,7 @@ func harnessNanoUsdOf(usd float64) uint64 {
 // agent_launch's arguments.
 type harnessAgentLaunchIn struct {
 	Intent       json.RawMessage `json:"intent,omitempty"`
+	Deadline     time.Time       `json:"deadline,omitzero"`
 	Paths        []string        `json:"paths,omitempty"`
 	Workspace    string          `json:"workspace,omitempty"`
 	Hedge        HarnessHedge    `json:"hedge,omitempty"`
@@ -268,7 +269,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessAgentArguments
 	}
-	spec := &HarnessLaunchSpec{Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
+	spec := &HarnessLaunchSpec{Deadline: in.Deadline, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}

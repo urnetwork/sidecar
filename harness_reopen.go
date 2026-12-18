@@ -566,6 +566,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
+	if err := agent.restoreDeadline(originals); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, err
+	}
 	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
 		workspace.Remove()
 		lifeCancel()

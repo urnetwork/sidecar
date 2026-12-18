@@ -72,6 +72,7 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	self.startDeadline(input)
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -100,6 +101,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	self.jobs.consume(input.job)
 	if err := self.recordStep(ctx, input.step); err != nil {
+		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
+	if err := self.journalDeadlines(ctx); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
@@ -161,6 +166,9 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+	if err := self.journalDeadlines(context.WithoutCancel(ctx)); err != nil {
+		end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
 	var branches []harnessChildReport
 	if end.stopReason == HarnessStopEnded && 0 < len(self.branches) {
 		branches = self.publishBranches(ctx)
@@ -324,6 +332,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
+				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
+					return end
+				}
 				if err := self.startReadySteps(ctx); err != nil {
 					if ctx.Err() != nil {
 						return self.aborted()
@@ -342,6 +353,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				toolCalls = message.ToolCalls()
 			}
 
+			if end := self.deadlineBoundary(ctx); end != nil {
+				return end
+			}
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
 			var meter *HarnessTurnMeter
 			if 0 < len(toolCalls) {

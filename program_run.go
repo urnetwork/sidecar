@@ -240,7 +240,9 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	programId := program.Id
 	spec.Program = &programId
-	start := &harnessAgentStart{}
+	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
+	start := &harnessAgentStart{restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
+		version.WriterSidecarId != (Id{}) && len(entry.Spec.Tools) > 0 && !slices.Contains(entry.Spec.Tools, AgentToolWorkPlan)}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}

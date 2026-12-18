@@ -38,6 +38,8 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// A default absolute bound below the person's and the program's deadline.
+	Deadline time.Time
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
@@ -129,23 +131,25 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	parkedWorkers sync.WaitGroup
-	paths         []string
-	harness       *Harness
-	id            Id
-	statusCardId  Id
-	name          string
-	spec          *HarnessAgentSpec
-	profile       HarnessProfile
-	run           *HarnessRun
-	workspace     *harnessWorkspace
-	workspaceRef  *harnessWorkspaceRef
-	branches      []harnessChildBranch
-	lastBranches  []harnessChildReport
-	toolSet       *harnessToolSet
-	subscribers   *harnessSubscribers
-	workEvents    harnessWorkEvents
-	maxTurns      int
+	restrictedProgram bool
+	deadline          harnessDeadlineState
+	parkedWorkers     sync.WaitGroup
+	paths             []string
+	harness           *Harness
+	id                Id
+	statusCardId      Id
+	name              string
+	spec              *HarnessAgentSpec
+	profile           HarnessProfile
+	run               *HarnessRun
+	workspace         *harnessWorkspace
+	workspaceRef      *harnessWorkspaceRef
+	branches          []harnessChildBranch
+	lastBranches      []harnessChildReport
+	toolSet           *harnessToolSet
+	subscribers       *harnessSubscribers
+	workEvents        harnessWorkEvents
+	maxTurns          int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -281,14 +285,15 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
-	step         *harnessStepReceipt
-	paths        []string
-	workspace    string
-	continuation *HarnessContinuation
-	parent       *harnessAgent
-	depth        int
-	taintReasons []RunTaintReason
-	marks        HarnessMark
+	restrictedProgram bool
+	step              *harnessStepReceipt
+	paths             []string
+	workspace         string
+	continuation      *HarnessContinuation
+	parent            *harnessAgent
+	depth             int
+	taintReasons      []RunTaintReason
+	marks             HarnessMark
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -414,8 +419,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCancel:  lifeCancel,
 		model:       resolution.Name,
 		strength:    strength, controls: controls,
-		idle:  make(chan struct{}),
-		paths: slices.Clone(start.paths), parent: start.parent, step: start.step,
+		idle:              make(chan struct{}),
+		restrictedProgram: start.restrictedProgram, paths: slices.Clone(start.paths), parent: start.parent, step: start.step,
 		depth: max(start.depth, 1),
 	}
 	for _, name := range head.tools.names {
@@ -777,12 +782,13 @@ func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, t
 		self.endRun()
 		return err
 	}
+	requested := self.harness.clock.Now()
 	record := self.promptProgramStart(origin, text)
 	go func() {
 		// a new session's prompt program is recorded before its run journals anything more, so the record's write
 		// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
 		self.recordPromptProgram(runCtx, record)
-		self.runPrompt(runCtx, &harnessInput{text: text, images: images, origin: origin})
+		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
 	}()
 	return nil
 }
@@ -1088,12 +1094,13 @@ func (self *harnessAgent) waitWorkClosed() {
 
 // What a run was started on, and where it came from.
 type harnessInput struct {
-	wake   bool
-	job    string
-	step   *harnessStepReceipt
-	text   string
-	images [][]byte
-	origin *HarnessOrigin
+	requested time.Time
+	wake      bool
+	job       string
+	step      *harnessStepReceipt
+	text      string
+	images    [][]byte
+	origin    *HarnessOrigin
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

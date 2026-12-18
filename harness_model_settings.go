@@ -58,6 +58,12 @@ func (self HarnessSwitch) enabled(fallback bool) bool {
 // A model's settings for new runs only. There is deliberately no switch for the final check, approvals,
 // taint, retention, redaction or the run's enforced budgets. Every field has value semantics.
 type HarnessModelSettings struct {
+	DeadlineClock           string      `json:"deadline_clock,omitempty"`
+	DeadlineEffort          InferEffort `json:"deadline_effort,omitempty"`
+	DeadlineDriftTurns      int         `json:"deadline_drift_turns,omitempty"`
+	DeadlineEstimatePercent int         `json:"deadline_estimate_percent,omitempty"`
+	DeadlineWrapPercent     int         `json:"deadline_wrap_percent,omitempty"`
+	DeadlineDeliveryMs      int64       `json:"deadline_delivery_ms,omitempty"`
 	// Turn delayed deliveries off only when paired trials show a loss.
 	ParkCalls        HarnessSwitch `json:"park_calls,omitempty"`
 	AskAndContinue   HarnessSwitch `json:"ask_and_continue,omitempty"`
@@ -111,7 +117,12 @@ func (self *HarnessModelSettings) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	if !next.valid() || fields["job_foreground_ms"] != nil && next.JobForegroundMs == 0 ||
+	if !next.valid() || fields["deadline_clock"] != nil && next.DeadlineClock == "" ||
+		fields["deadline_effort"] != nil && next.DeadlineEffort == "" ||
+		fields["deadline_drift_turns"] != nil && next.DeadlineDriftTurns == 0 ||
+		fields["deadline_estimate_percent"] != nil && next.DeadlineEstimatePercent == 0 ||
+		fields["deadline_wrap_percent"] != nil && next.DeadlineWrapPercent == 0 ||
+		fields["deadline_delivery_ms"] != nil && next.DeadlineDeliveryMs == 0 || fields["job_foreground_ms"] != nil && next.JobForegroundMs == 0 ||
 		fields["first_token_p95_ms"] != nil && next.FirstTokenP95 == (InferEffortTimings{}) ||
 		fields["no_progress_turns"] != nil && next.NoProgressTurns == 0 ||
 		fields["cost_stop_nano_usd"] != nil && next.CostStopNanoUsd == 0 || fields["question_cap"] != nil && next.QuestionCap == 0 ||
@@ -130,6 +141,11 @@ func (self *HarnessModelSettings) valid() bool {
 	}
 	if _, err := time.Parse(time.DateOnly, self.MeasuredOn); err != nil || self.NoProgressTurns < 0 || self.QuestionCap < 0 || self.JobForegroundMs < 0 ||
 		self.JobForegroundMs > int64((1<<63-1)/time.Millisecond) || !self.FirstTokenP95.valid(nil) ||
+		self.DeadlineClock != "" && self.DeadlineClock != "phase" && self.DeadlineClock != "countdown" ||
+		self.DeadlineEffort != "" && !self.DeadlineEffort.Valid() ||
+		self.DeadlineDriftTurns < 0 || self.DeadlineEstimatePercent < 0 ||
+		self.DeadlineWrapPercent < 0 || self.DeadlineWrapPercent > 100 ||
+		self.DeadlineDeliveryMs < 0 || self.DeadlineDeliveryMs > int64((1<<63-1)/time.Millisecond) ||
 		self.Effort != "" && !self.Effort.Valid() {
 		return false
 	}
@@ -146,7 +162,7 @@ func (self *HarnessModelSettings) valid() bool {
 
 // A measured default can never add a provider effort to the model's declared list.
 func (self *HarnessModelSettings) supports(efforts []InferEffort) bool {
-	return self == nil || (self.Effort == "" || slices.Contains(efforts, self.Effort)) && self.FirstTokenP95.valid(efforts)
+	return self == nil || (self.Effort == "" || slices.Contains(efforts, self.Effort)) && (self.DeadlineEffort == "" || slices.Contains(efforts, self.DeadlineEffort)) && self.FirstTokenP95.valid(efforts)
 }
 
 // Make a detached value for the catalog, the agent and the policy builder.

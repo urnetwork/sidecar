@@ -26,6 +26,7 @@ const (
 // usage event carry the same snapshot. ContextTokens is nil when the model
 // returned no usage. A nil BudgetLeft means no applicable balance was observed.
 type HarnessTurnMeter struct {
+	Clock        *HarnessDeadlineMeter `json:"clock,omitempty"`
 	Parallel     *HarnessParallelMeter `json:"parallel,omitempty"`
 	Hedges       uint64                `json:"hedges,omitempty"`
 	HedgeNanoUsd uint64                `json:"hedgeNanoUsd,omitempty"`
@@ -72,7 +73,7 @@ func (self *HarnessPiMessage) TurnMeter() *HarnessTurnMeter {
 func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 	meter := &HarnessTurnMeter{}
 	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 || meter.Stalled < 0 || meter.StallLimit < 0 ||
-		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Parallel.valid() {
+		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Clock.valid() || !meter.Parallel.valid() {
 		return nil
 	}
 	switch meter.Billing {
@@ -154,9 +155,13 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		}
 		turn += " of " + harnessMeterCap(self.TurnCap)
 	}
+	if self.Clock != nil {
+		elapsed = self.Clock.text()
+	}
 	if self.Stalled > 0 && self.StallLimit > 0 {
 		elapsed += fmt.Sprintf(" | no progress %d of %d", self.Stalled, self.StallLimit)
 	}
+
 	if self.Parallel != nil {
 		elapsed += self.Parallel.text()
 	}
@@ -465,6 +470,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	self.stateLock.Unlock()
 	settled := &HarnessTurnMeter{
 		Turn: meter.turns, PromptTurn: promptTurn, TurnCap: max(0, self.turnCap()), ContextWindow: response.ContextWindow, Billing: response.Billing,
+		Clock:    self.deadlineMeter(at),
 		Parallel: self.parallelMeter(at),
 		Hedges:   meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,

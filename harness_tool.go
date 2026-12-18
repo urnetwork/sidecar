@@ -337,6 +337,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if call.agent != nil && call.resumingTier == "" {
+		if err := call.agent.deadlineTool(tier, spec, tool); err != nil {
+			return nil, err
+		}
+	}
 	if tier == HarnessToolTierOutward {
 		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
