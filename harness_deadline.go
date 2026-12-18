@@ -32,6 +32,7 @@ type HarnessDeadlineSettings struct {
 	DriftTurns           int
 	SkeletonPercent      int
 	ReviewPercent        int
+	ReviewTimePercent    int
 	BufferPercent        int
 	MinimumBufferPercent int
 	HistoryCount         int
@@ -51,6 +52,8 @@ const (
 	HarnessEventDeadline  HarnessEventType = "deadline"
 	HarnessEventFirstPass HarnessEventType = "first_pass"
 	HarnessEventLaterStep HarnessEventType = "later_step"
+	HarnessEventPlanCut   HarnessEventType = "plan_cut"
+	HarnessEventSkeleton  HarnessEventType = "skeleton"
 	harnessDeadlineEntry                   = "ur_deadline"
 )
 
@@ -108,6 +111,15 @@ type HarnessDeadlineChange struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
+	driftWarned  bool
+	started      map[string]harnessDurationSample
+	cuts         []HarnessPlanCut
+	overruns     map[string]bool
+	quarter      int
+	reviewNeeded bool
+	reviewed     bool
+	skeleton     bool
+	nextStep     string
 	slice        *harnessWorkspace
 	base         map[string][32]byte
 	scope        *agentWorkIntent
@@ -212,6 +224,9 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
+	state.driftWarned = false
+	state.started, state.overruns, state.cuts = nil, nil, nil
+	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
 	state.scope = nil
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
@@ -439,6 +454,14 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		entry := node.Entry
 		var kind string
 		if entry.Type() != HarnessPiEntryCustom || json.Unmarshal(entry.Field("customType"), &kind) != nil {
+			continue
+		}
+		if kind == "ur_step_duration" {
+			var sample harnessDurationSample
+			if node.Untrusted || node.untrustedAccounting || json.Unmarshal(entry.Field("data"), &sample) != nil || sample.Key.Model == "" || sample.Step == "" || sample.Estimate < 1 {
+				return ErrHarnessReopenUnread
+			}
+			self.harness.durations.add(entry.Id(), sample, self.harness.settings.Deadline.HistoryCount)
 			continue
 		}
 		if kind == harnessTimedParkEntry {

@@ -202,7 +202,8 @@ func (self *harnessAgent) deadlineSteer(at time.Time) string {
 	}
 	if threshold > 0 && threshold <= state.drift {
 		state.drift = 0
-		return "This isn't in the first pass. Note it under later and take the next open first-pass step."
+		state.driftWarned = true
+		return "This isn't in the first pass. Note it under later. Next in the first pass: " + HarnessUntrustedText("step id", HarnessSanitizeLine(state.nextStep))
 	}
 	return ""
 }
@@ -215,6 +216,12 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 	}
 	now := self.harness.clock.Now()
 	text := self.deadlineSteer(now)
+	if fit := self.reviewFit(now); fit != "" {
+		if text != "" {
+			text += "\n"
+		}
+		text += fit
+	}
 	if text == "" {
 		return nil
 	}

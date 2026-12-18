@@ -113,6 +113,10 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 	if err := work.applyStep(receipt, entry.Timestamp()); err != nil {
 		return err
 	}
+	if err := self.observeDeadlineSteps(ctx); err != nil {
+		return err
+	}
+	self.acceptDeadlinePlan(self.harness.clock.Now())
 	self.workChanged()
 	return nil
 }

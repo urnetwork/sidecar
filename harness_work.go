@@ -116,12 +116,14 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	testHookBarrier("harness_work.write.before", key)
 	var result *harnessCallResult
 	var changed bool
+	var previous *AgentWorkPlan
 	message, err := func() (*HarnessPiMessage, error) {
 		work.writeLock.Lock()
 		defer work.writeLock.Unlock()
 		staged := self.run.stageWorkWithLock(call, settings)
 		result = self.runCall(ctx, staged, call)
 		if !result.isError && call.Name == AgentToolWorkPlan {
+			previous, _ = work.deadlinePlan()
 			if err := self.checkDeadlinePlan(&staged.work); err != nil {
 				result.text, result.isError, result.details = err.Error(), true, nil
 			}
@@ -163,6 +165,11 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	self.emitToolResult(message)
 	if changed {
 		if call.Name == AgentToolWorkPlan {
+			current, _ := work.deadlinePlan()
+			self.planCuts(previous, current, self.harness.clock.Now())
+			if err := self.observeDeadlineSteps(ctx); err != nil {
+				return nil, err
+			}
 			self.acceptDeadlinePlan(self.harness.clock.Now())
 			if err := self.journalDeadlines(ctx); err != nil {
 				return nil, err
