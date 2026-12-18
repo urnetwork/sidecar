@@ -188,7 +188,15 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 			active[id] = next
 			worker := *self
 			worker.vault, worker.activation = vault, next.activation
-			workers.Go(func() { worker.follow(ctx, id, next, events) })
+			if worker.activity != nil {
+				worker.activity(1)
+			}
+			workers.Go(func() {
+				if worker.activity != nil {
+					defer worker.activity(-1)
+				}
+				worker.follow(ctx, id, next, events)
+			})
 		}
 	wait:
 		for {

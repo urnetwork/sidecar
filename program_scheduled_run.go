@@ -27,7 +27,9 @@ var (
 // The terminal callback runs outside the writer lock. A refusal or error
 // consumes that occurrence and is returned for display to the person.
 type ProgramScheduler struct {
-	runner *Sidecar
+	// Timer workers that currently keep a desktop runner active.
+	activity func(int64)
+	runner   *Sidecar
 	// Only the locally verified daemon installs a reader for scheduled actions.
 	review func(context.Context, *HarnessCall) (*programStandingDecision, error)
 	// A device-level watch pins the vault and each activation separately.

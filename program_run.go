@@ -14,7 +14,8 @@
 //	          exists); its tools within that profile and its model's tool budget (tool_refused); and its budget within
 //	          the person's ceilings, the tightest day and month caps an agent of this device spends under (§16.4's device
 //	          check, CACL-M12-05; budget_limit). One refusal fails the run, naming the agent and why
-//	          (ProgramRunRefusedError); a check its own calls meet again (a balance, a budget's room now) does not
+//	          (ProgramRunRefusedError). An attended run can meet a transient check such as a balance at the next call.
+//	          A scheduled run stops on any model eligibility error before starting an agent.
 //	start     the entry agent starts on its spec with the program's id, so its run's root and its card name the program
 //	          (§29.5) and every agent it launches takes it; its instructions open its context after the sidecar skill,
 //	          and its first prompt, the person's, carries the run's inputs, or a start line where the program asks for

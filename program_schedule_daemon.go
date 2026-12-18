@@ -110,13 +110,12 @@ func programScheduleMethods(resolve func(context.Context, *DaemonCall, string) (
 	}
 }
 
-// Bind a local Harness host to the verified daemon instance, never to
-// a caller-selected runner id. The host owns the lifetime and supplies a
-// terminal execution path with standing approval and pause enforcement.
-// There is intentionally no control operation which starts this watch.
-func (self *Daemon) WatchProgramSchedules(ctx context.Context, networkId Id, run func(context.Context, *ProgramScheduledStart) error, report func(ProgramScheduleNotice)) error {
+// Bind a local Harness host to this verified daemon and generation.
+// A control request cannot start a watch or choose its runner.
+func (self *Daemon) watchProgramSchedules(ctx context.Context, networkId Id, run func(context.Context, *ProgramScheduledStart) error,
+	report func(ProgramScheduleNotice), currentGeneration func() bool, activity func(int64)) error {
 	local, ok := self.SidecarForNetwork(networkId)
-	if !ok || local == nil || run == nil || report == nil {
+	if !ok || local == nil || run == nil || report == nil || currentGeneration == nil || !currentGeneration() {
 		return ErrProgramScheduleRefused
 	}
 	standing, err := local.ProgramStanding()
@@ -128,11 +127,11 @@ func (self *Daemon) WatchProgramSchedules(ctx context.Context, networkId Id, run
 		return ErrProgramScheduleRefused
 	}
 	device := identity.SidecarId
-	scheduler := &ProgramScheduler{
+	scheduler := &ProgramScheduler{activity: activity,
 		Standing: standing, Clock: local.settings.ClockOrReal(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
 		Eligible: func(ctx context.Context, id Id) error {
 			current, ok := self.SidecarForNetwork(networkId)
-			if !ok || current != local || id != device {
+			if !ok || current != local || id != device || !currentGeneration() {
 				return ErrProgramScheduleRefused
 			}
 			devices, err := local.programDevicesForRunner(device)
