@@ -338,10 +338,18 @@ func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridg
 	return self.cloudRevokeCurrent(cloud.scope, opened, binding, config, state, managed, invalidated)
 }
 
-// Final admission uses the same order as enrollment and excludes instance or keychain writers. The earlier
-// signed binding stays valid only while the live keychain holds those exact bytes. Authority is checked last,
-// with the enrollment, authority installation and effect installation pinned. Effects run after the locks release.
+// A reader of the selected device must not consume the watch's one chance to run. Wait for that
+// reader before taking any writer lock. Try the enrollment, instance and keychain locks without
+// waiting, then check the exact binding and all current authority and effect facts. The locks
+// are released before contacting the provider.
 func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *keychain, binding [sha256.Size]byte, config *ConfigAuthority, state *ConfigState, managed any, invalidated <-chan struct{}) bool {
+	enrollment := scope.enrollment
+	networkId := enrollment.identity.NetworkId
+	if !self.stateLock.TryLock() {
+		testHookBarrier("identity.revoke.cloud.state.wait", networkId.String())
+		self.stateLock.Lock()
+	}
+	defer self.stateLock.Unlock()
 	if !self.enrollLock.TryLock() {
 		return false
 	}
@@ -351,8 +359,6 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 		return false
 	}
 	defer instance.operationLock.Unlock()
-	enrollment := scope.enrollment
-	networkId := enrollment.identity.NetworkId
 	row, keychain := instance.cloudRevokeNetwork(networkId)
 	if instance.ctx.Err() != nil || instance.stateError() != nil || row != enrollment.record ||
 		keychain != opened || !opened.persistLock.TryLock() {
@@ -364,10 +370,9 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 	}
 	defer opened.stateLock.Unlock()
 	record, found := opened.records[cloudRevokeIdentityRecord]
-	if opened.closed || !found || sha256.Sum256(record) != binding || !self.stateLock.TryLock() {
+	if opened.closed || !found || sha256.Sum256(record) != binding {
 		return false
 	}
-	defer self.stateLock.Unlock()
 	now := self.cloudRevokeEnrollmentWithLock()
 	if !enrollment.sameSelection(now) || !self.authorities.stateLock.TryLock() {
 		return false
