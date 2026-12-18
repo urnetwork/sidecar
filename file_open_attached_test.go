@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -45,9 +46,9 @@ func (self *testFileSessionLink) Call(ctx context.Context, command *HarnessRpcCo
 	return reply, err
 }
 
-// A person can save the exact file read. A stale save cannot replace
-// another writer's bytes. Reusing a host label cannot revive the old link.
-func TestFileEditorAttachedWorkspace(t *testing.T) {
+// An unlocked enrollment with a harness scoped to one real workspace.
+func testFileEditorHost(t *testing.T) (*Sidecar, *harnessWorkspace, Id) {
+	t.Helper()
 	core, _ := newTestRemoteHarnessRoster(t)
 	// Unlock the committed identity for the same secret matcher used in production.
 	if !core.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
@@ -58,7 +59,7 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer workspace.Remove()
+	t.Cleanup(func() { workspace.Remove() })
 	workspace.names.setDevice(core.Identity().SidecarId)
 	const name = "notes.md"
 	if _, err := workspace.WriteFile(name, []byte("before")); err != nil {
@@ -78,6 +79,18 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	if _, err := core.SecretMatcher(); err != nil {
 		t.Fatal(err)
 	}
+	return core, workspace, agentId
+}
+
+// A person can save the exact file read. A stale save cannot replace
+// another writer's bytes. Reusing a host label cannot revive the old link.
+func TestFileEditorAttachedWorkspace(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	harness, err := core.Harness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "notes.md"
 	attach := func() (fileOpenTarget, func()) {
 		t.Helper()
 		caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
@@ -145,5 +158,224 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	}
 	if data, _, err := workspace.ReadFile(name, 1024); err != nil || !bytes.Equal(data, binary) {
 		t.Fatalf("binary changed %q, %v", data, err)
+	}
+}
+
+// A small transport bound exercises the whole multi-part exchange and
+// the single-save escape. Each operation uses the real session codec.
+func TestFileEditorAttachedLineBound(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	const name = "notes.md"
+	settings := DefaultFileEditorSettings()
+	settings.SessionLineByteCount = 2048
+	settings.SessionChunkByteCount = 512
+	transport := DefaultHarnessSettings()
+	transport.RpcLineByteCount = settings.SessionLineByteCount
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, transport)
+	handler := core.fileSessionHandler(agentId, settings)
+	var offsets []int
+	var saves int
+	var interrupt func(*HarnessRpcCommand)
+	var alter func(*fileSessionVersion)
+	var oldPeer bool
+	handle := func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+		switch command.Type {
+		case HarnessRpcFileRead:
+			var offset int
+			if command.Decode("offset", &offset) && interrupt != nil {
+				interrupt(command)
+			}
+			offsets = append(offsets, offset)
+		case HarnessRpcFileSave:
+			saves++
+			if oldPeer && len(command.fields) != 3 {
+				return NewHarnessRpcFailure(command.Id, command.Type, "file_unavailable"), nil
+			}
+			var encoding string
+			if !command.Decode("text_encoding", &encoding) || encoding != "base64" {
+				t.Fatal("oversized save did not use the binary encoding")
+			}
+		}
+		response, err := handler(ctx, command)
+		if err != nil || !response.Success || alter == nil || command.Field("offset") == nil {
+			return response, err
+		}
+		part := &fileSessionVersion{}
+		if err := json.Unmarshal(response.Data, part); err != nil {
+			return nil, err
+		}
+		alter(part)
+		return NewHarnessRpcSuccess(command.Id, command.Type, part)
+	}
+	detach, err := core.AttachFileSession("demo", &testFileSessionLink{caller: caller, receiver: receiver, handle: handle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	target, err := core.fileRouteTarget(fileSaveRoute{Host: "demo"}, name, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	large := bytes.Repeat([]byte("abc"), 661)
+	write := func(data []byte) {
+		t.Helper()
+		if _, err := workspace.WriteFile(name, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(large)
+	base, err := target.read(ctx, name)
+	if err != nil || !bytes.Equal(base.data, large) || len(offsets) != 4 || offsets[0] != 0 || offsets[1] != 512 || offsets[2] != 1024 || offsets[3] != 1536 {
+		t.Fatalf("continued read %v, %v", offsets, err)
+	}
+	escaped := bytes.Repeat([]byte{1}, 450)
+	version, err := target.save(ctx, base, escaped)
+	if err != nil || !bytes.Equal(version.data, escaped) || saves != 1 {
+		t.Fatalf("save count %d, %v", saves, err)
+	}
+	oldPeer = true
+	if saved, err := target.save(ctx, version, bytes.Repeat([]byte{2}, 451)); saved != nil || !errors.Is(err, errHarnessDesignNotAllowed) || saves != 2 {
+		t.Fatalf("old peer save %d, %v", saves, err)
+	}
+	if data, _, err := workspace.ReadFile(name, 1024); err != nil || !bytes.Equal(data, escaped) {
+		t.Fatal("old peer wrote an encoded value")
+	}
+	oldPeer = false
+	write(large)
+	for _, fault := range []func(*fileSessionVersion){
+		func(part *fileSessionVersion) { *part.Offset-- },
+		func(part *fileSessionVersion) { part.Total++ },
+		func(part *fileSessionVersion) { part.File.SidecarId = NewId().Bytes() },
+		func(part *fileSessionVersion) { part.File.FileId = NewId().Bytes() },
+		func(part *fileSessionVersion) { part.Bytes[0] ^= 1 },
+	} {
+		alter = fault
+		if version, err := target.read(ctx, name); version != nil || !errors.Is(err, ErrHarnessRpcMalformed) {
+			t.Fatalf("accepted invalid part %v, %v", version, err)
+		}
+	}
+	alter = nil
+	interrupt = func(command *HarnessRpcCommand) {
+		if err := command.SetField("offset", 1024); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version, err := target.read(ctx, name); version != nil || !errors.Is(err, ErrFileVersionChanged) {
+		t.Fatalf("gap %v, %v", version, err)
+	}
+	interrupt = func(*HarnessRpcCommand) { write([]byte("intervening")) }
+	if version, err := target.read(ctx, name); version != nil || !errors.Is(err, ErrFileVersionChanged) {
+		t.Fatalf("substitution %v, %v", version, err)
+	}
+	write(large)
+	interrupt = func(*HarnessRpcCommand) { detach() }
+	if version, err := target.read(ctx, name); version != nil || !errors.Is(err, ErrFileHostAway) {
+		t.Fatalf("revoked admission %v, %v", version, err)
+	}
+}
+
+// Account for metadata even for a nearly empty body. Only a command
+// exceeding the ordinary encoding limit can opt into the binary escape.
+func TestFileEditorTransferLimits(t *testing.T) {
+	settings := DefaultFileEditorSettings()
+	if settings.EditByteCount != 4<<20 || settings.ReadByteCount != 16<<20 ||
+		settings.SessionChunkByteCount != 4<<20 || settings.SessionLineByteCount != 16<<20 {
+		t.Fatal("session and file limits diverged")
+	}
+	settings.SessionLineByteCount = 1024
+	settings.SessionChunkByteCount = 128
+	settings.ReadByteCount = 512
+	settings.EditByteCount = 64
+	command := NewHarnessRpcCommand(strings.Repeat("x", 950), HarnessRpcFileRead)
+	version := &fileEditorVersion{path: "notes.md", data: make([]byte, settings.ReadByteCount)}
+	if response, _, err := fileSessionReply(command, version, 0, settings); response != nil || !errors.Is(err, ErrHarnessRpcLineTooLong) {
+		t.Fatal("metadata exceeded the line")
+	}
+	if fileSessionSaveFits(command, version.path, []byte("hi"), settings) {
+		t.Fatal("save allowed without space for acknowledgment")
+	}
+	command.Id = "one"
+	version.data = append(version.data, 0)
+	if response, _, err := fileSessionReply(command, version, 0, settings); response != nil || !errors.Is(err, ErrHarnessRpcMalformed) {
+		t.Fatal("over-limit file read")
+	}
+	command = NewHarnessRpcCommand("two", HarnessRpcFileSave)
+	for field, value := range map[string]any{"path": "notes.md", "text": strings.Repeat("a", 65), "base": "read"} {
+		if err := command.SetField(field, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fileSessionSaveText(command, settings); err == nil {
+		t.Fatal("oversized text")
+	}
+	if err := command.SetField("text_encoding", "base64"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []any{"YQ==", "not base64", strings.Repeat("a", 100), nil} {
+		if err := command.SetField("text", bad); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fileSessionSaveText(command, settings); err == nil {
+			t.Fatal("accepted an invalid save encoding")
+		}
+	}
+}
+
+// The host committed before its admission was withdrawn. Keep the
+// draft across restart without silently repeating the write.
+func TestFileEditorAttachedUnconfirmedSave(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	const name = "notes.md"
+	ctx := t.Context()
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+	handler := core.FileSessionHandler(agentId)
+	var release func()
+	var saves int
+	handle := func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+		response, err := handler(ctx, command)
+		if command.Type == HarnessRpcFileSave {
+			saves++
+			release()
+		}
+		return response, err
+	}
+	var err error
+	release, err = core.AttachFileSession("demo", &testFileSessionLink{caller: caller, receiver: receiver, handle: handle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	route := fileSaveRoute{Host: "demo"}
+	settings := DefaultFileEditorSettings()
+	target, err := core.fileRouteTarget(route, name, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := target.read(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := &testFileDraftVault{now: core.clock.Now()}
+	checkpoint := &fileDraftCheckpoint{vault: vault, clock: vault}
+	mine := []byte("after")
+	if err := checkpoint.write(ctx, base, base.link, mine, true); err != nil {
+		t.Fatal(err)
+	}
+	store := &fileOpenStore{sidecar: core, route: route, checkpoint: checkpoint, fileOpenTarget: target}
+	session := &fileEditorSession{settings: settings, store: store, base: base, mine: mine, waiting: true}
+	if _, err := session.retry(ctx); !errors.Is(err, errFileSaveUnconfirmed) || session.waiting {
+		t.Fatalf("unconfirmed save %v", err)
+	}
+	if _, err := session.retry(ctx); !errors.Is(err, ErrFileConflictChoice) || saves != 1 {
+		t.Fatalf("retried %d saves, %v", saves, err)
+	}
+	if data, _, err := workspace.ReadFile(name, 1024); err != nil || !bytes.Equal(data, mine) {
+		t.Fatalf("host bytes %q, %v", data, err)
+	}
+	reopened := &fileDraftCheckpoint{vault: vault, clock: vault}
+	_, edit, waiting, err := reopened.resume(ctx, checkpoint.id, base.link, name, settings, false)
+	if err != nil || waiting || !bytes.Equal(edit, mine) {
+		t.Fatalf("restart %q, waiting %t, %v", edit, waiting, err)
 	}
 }

@@ -93,6 +93,8 @@ type fileSessionVersion struct {
 	Name           string             `json:"path"`
 	File           *protocol.FileLink `json:"file"`
 	Bytes          []byte             `json:"bytes"`
+	Offset         *int               `json:"offset,omitempty"`
+	Total          int                `json:"total,omitempty"`
 	ChangedSeconds int64              `json:"changed_seconds,omitempty"`
 	Writer         string             `json:"writer,omitempty"`
 	ReadOnly       string             `json:"read_only,omitempty"`
@@ -105,28 +107,38 @@ type fileRemoteTarget struct {
 	settings *FileEditorSettings
 }
 
+// A host might have committed a dispatched save before the link failed.
+// Only another explicit choice may submit those bytes again.
+var errFileSaveUnconfirmed = errors.New("the host could not confirm the save. Check the file before saving again")
+
 // Distinguish a version race from an absent host. A refusal is never
 // converted into a waiting save.
-func (self *fileRemoteTarget) request(ctx context.Context, method string, fields map[string]string, answer any) error {
+func (self *fileRemoteTarget) request(ctx context.Context, method string, fields map[string]any, answer any) error {
 	live, err := self.owner.fileSession(self.host.label)
 	if err != nil || live != self.host {
 		return ErrFileHostAway
 	}
 	command := NewHarnessRpcCommand(NewId().String(), method)
-	for _, key := range []string{"path", "query", "base", "text", "names_only"} {
+	for _, key := range []string{"path", "query", "base", "text", "names_only", "offset"} {
 		if value, ok := fields[key]; ok {
 			if err := command.SetField(key, value); err != nil {
 				return err
 			}
 		}
 	}
+	if err := fileSessionBoundCommand(command, self.settings); err != nil {
+		return err
+	}
 	response, err := self.host.caller.Call(ctx, command)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if errors.Is(err, ErrHarnessRpcRefused) || errors.Is(err, ErrHarnessRpcMalformed) {
+		if errors.Is(err, ErrHarnessRpcRefused) || errors.Is(err, ErrHarnessRpcMalformed) || errors.Is(err, ErrHarnessRpcLineTooLong) {
 			return errHarnessDesignNotAllowed
+		}
+		if method == HarnessRpcFileSave {
+			return errFileSaveUnconfirmed
 		}
 		return ErrFileHostAway
 	}
@@ -141,7 +153,18 @@ func (self *fileRemoteTarget) request(ctx context.Context, method string, fields
 	}
 	live, err = self.owner.fileSession(self.host.label)
 	if err != nil || live != self.host {
+		if method == HarnessRpcFileSave {
+			return errFileSaveUnconfirmed
+		}
 		return ErrFileHostAway
+	}
+	// A native controller can supply a response directly. Include
+	// its envelope in the same bound the stream codec applies.
+	envelope := *response
+	envelope.Data = json.RawMessage("0")
+	line, err := envelope.MarshalJSON()
+	if err != nil || len(response.Data) > self.settings.SessionLineByteCount-len(line)+1 {
+		return ErrHarnessRpcLineTooLong
 	}
 	if err := json.Unmarshal(response.Data, answer); err != nil {
 		return ErrHarnessRpcMalformed
@@ -151,7 +174,7 @@ func (self *fileRemoteTarget) request(ctx context.Context, method string, fields
 
 // Do not let a card name a path outside the granted workspace.
 func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*FileCardResult, error) {
-	fields := map[string]string{}
+	fields := map[string]any{}
 	if args.Path != "" {
 		fields["path"] = args.Path
 	} else {
@@ -203,14 +226,25 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 
 // Validate every version before it can become an editor base, including
 // a response to Save. No unverified bytes can become part of a disclosure.
-func (self *fileRemoteTarget) version(ctx context.Context, method, name string, fields map[string]string) (*fileEditorVersion, error) {
+func (self *fileRemoteTarget) version(ctx context.Context, method, name string, fields map[string]any) (*fileEditorVersion, error) {
 	wire := &fileSessionVersion{}
 	fields["path"] = name
 	if err := self.request(ctx, method, fields, wire); err != nil {
 		return nil, err
 	}
+	if _, ok := fileLinkIdentity(wire.File); !ok || wire.File.Where != 2 || wire.File.Path != name || wire.Name != name || len(wire.Bytes) > self.settings.ReadByteCount {
+		return nil, ErrHarnessRpcMalformed
+	}
+	if wire.Offset != nil || wire.Total != 0 {
+		if method != HarnessRpcFileRead {
+			return nil, ErrHarnessRpcMalformed
+		}
+		if err := self.completeRead(ctx, wire); err != nil {
+			return nil, err
+		}
+	}
 	hash := sha256.Sum256(wire.Bytes)
-	if _, ok := fileLinkIdentity(wire.File); !ok || wire.File.Where != 2 || wire.File.Path != name || wire.Name != name || !bytes.Equal(wire.File.Sha256, hash[:]) || len(wire.Bytes) > self.settings.ReadByteCount {
+	if !bytes.Equal(wire.File.Sha256, hash[:]) {
 		return nil, ErrHarnessRpcMalformed
 	}
 	return &fileEditorVersion{path: name, token: fileVersionToken(wire.File), link: wire.File, data: wire.Bytes, location: self.host.label, changedSeconds: wire.ChangedSeconds, writer: wire.Writer, viewOnly: wire.ReadOnly, size: uint64(len(wire.Bytes))}, nil
@@ -218,12 +252,15 @@ func (self *fileRemoteTarget) version(ctx context.Context, method, name string, 
 
 // Every read goes to the live host.
 func (self *fileRemoteTarget) read(ctx context.Context, name string) (*fileEditorVersion, error) {
-	return self.version(ctx, HarnessRpcFileRead, name, map[string]string{})
+	return self.version(ctx, HarnessRpcFileRead, name, map[string]any{})
 }
 
 // The host always receives the exact basis of the initiating editor.
 func (self *fileRemoteTarget) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
-	saved, err := self.version(ctx, HarnessRpcFileSave, base.path, map[string]string{"base": base.token, "text": string(content)})
+	if fileEditorDecode(content, self.settings).reason != "" {
+		return nil, ErrFileEditorReadOnly
+	}
+	saved, err := self.version(ctx, HarnessRpcFileSave, base.path, map[string]any{"base": base.token, "text": string(content)})
 	if err != nil {
 		return nil, err
 	}
@@ -243,8 +280,13 @@ func fileSessionCommand(command *HarnessRpcCommand) bool {
 // an arbitrary new sibling. The only absent file allowed is an explicit
 // conflict copy adjacent to a file this session actually read.
 func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	return self.fileSessionHandler(agentId, DefaultFileEditorSettings())
+}
+
+// Each handler owns the admissions for one session only.
+func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings) func(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error) {
 	var lock sync.Mutex
-	read := map[string]string{}
+	read := map[string]fileSessionRead{}
 	return func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
 		if !fileSessionCommand(command) || agentId == (Id{}) {
 			return nil, ErrHarnessRpcRefused
@@ -255,6 +297,9 @@ func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *Harne
 				reason = "version_changed"
 			}
 			return NewHarnessRpcFailure(command.Id, command.Type, reason), nil
+		}
+		if line, err := command.MarshalJSON(); err != nil || len(line) > settings.SessionLineByteCount {
+			return refuse(ErrHarnessRpcLineTooLong)
 		}
 		var name string
 		hasPath := command.Decode("path", &name) && name != ""
@@ -287,7 +332,6 @@ func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *Harne
 		if !hasPath {
 			return refuse(ErrHarnessRpcMalformed)
 		}
-		settings := DefaultFileEditorSettings()
 		target, err := self.fileTarget(agentId.String(), name, settings)
 		if err != nil {
 			return refuse(err)
@@ -296,32 +340,49 @@ func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *Harne
 		if !ok {
 			return refuse(errHarnessDesignNotAllowed)
 		}
+		lock.Lock()
+		observed, known := read[name]
+		lock.Unlock()
 		var version *fileEditorVersion
+		var offset int
 		if command.Type == HarnessRpcFileRead {
 			if len(command.fields) != 1 {
-				return refuse(ErrHarnessRpcMalformed)
+				var token string
+				if len(command.fields) != 3 || !command.Decode("base", &token) || !command.Decode("offset", &offset) || offset <= 0 {
+					return refuse(ErrHarnessRpcMalformed)
+				}
+				if !known || observed.next != offset || observed.token != token {
+					return refuse(ErrFileVersionChanged)
+				}
 			}
 			version, err = workspace.read(ctx, name)
+			if offset > 0 && (err != nil || !observed.matches(version, workspace)) {
+				return refuse(ErrFileVersionChanged)
+			}
 		} else {
-			var token, text string
-			if len(command.fields) != 3 || !command.Decode("base", &token) || !command.Decode("text", &text) || fileEditorDecode([]byte(text), settings).reason != "" {
+			var token string
+			if !command.Decode("base", &token) {
 				return refuse(ErrHarnessRpcMalformed)
 			}
-			lock.Lock()
-			observed, known := read[name]
-			lock.Unlock()
-			if !known || observed != token {
+			data, parseErr := fileSessionSaveText(command, settings)
+			if parseErr != nil {
+				return refuse(parseErr)
+			}
+			if !known || observed.next != 0 || observed.token != token || observed.device != workspace.device || observed.agent != workspace.agent {
 				return refuse(ErrFileVersionChanged)
 			}
 			base := &fileEditorVersion{path: name}
 			if token != "" {
 				base, err = workspace.read(ctx, name)
-				if err != nil || base.token != token {
+				if err != nil || !observed.matches(base, workspace) {
 					return refuse(ErrFileVersionChanged)
 				}
 				if base.viewOnly != "" || fileEditorDecode(base.data, settings).reason != "" {
 					return refuse(ErrFileEditorReadOnly)
 				}
+			}
+			if !fileSessionSaveFits(command, name, data, settings) {
+				return refuse(ErrHarnessRpcLineTooLong)
 			}
 			// The caller records the person's version. Agents with this
 			// workspace live here and need the host's redacted notice.
@@ -333,7 +394,7 @@ func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *Harne
 			if _, matches := redactor.Redact([]byte(name)); len(matches) != 0 {
 				return refuse(errHarnessDesignNotAllowed)
 			}
-			version, err = workspace.save(ctx, base, []byte(text))
+			version, err = workspace.save(ctx, base, data)
 			if err == nil {
 				link, linkErr := filePersonLink(version, 3, redactor)
 				if linkErr != nil {
@@ -347,12 +408,23 @@ func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *Harne
 		if err != nil || version == nil || version.token == "" {
 			return refuse(err)
 		}
-		lock.Lock()
-		read[name] = version.token
-		if copyPath := fileEditorCopyPath(name); read[copyPath] == "" {
-			read[copyPath] = ""
+		key, ok := fileLinkIdentity(version.link)
+		if !ok {
+			return refuse(ErrHarnessRpcMalformed)
 		}
-		lock.Unlock()
-		return NewHarnessRpcSuccess(command.Id, command.Type, &fileSessionVersion{Name: name, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, Writer: version.writer, ReadOnly: version.viewOnly})
+		response, next, err := fileSessionReply(command, version, offset, settings)
+		if err != nil {
+			return refuse(err)
+		}
+		lock.Lock()
+		defer lock.Unlock()
+		if offset > 0 && read[name] != observed {
+			return refuse(ErrFileVersionChanged)
+		}
+		read[name] = fileSessionRead{token: version.token, next: next, size: len(version.data), identity: key, device: workspace.device, agent: workspace.agent}
+		if copyPath := fileEditorCopyPath(name); next == 0 && read[copyPath].token == "" {
+			read[copyPath] = fileSessionRead{device: workspace.device, agent: workspace.agent}
+		}
+		return response, nil
 	}
 }

@@ -22,6 +22,10 @@ type FileEditorSettings struct {
 	DraftByteCount int
 	// Largest file shown read-only. Default 16 MiB.
 	ReadByteCount int
+	// Encoded RPC line size shared with the session transport.
+	SessionLineByteCount int
+	// Raw bytes per part of an otherwise oversized read. Default 4 MiB.
+	SessionChunkByteCount int
 	// Maximum lines shown on one card. Default 5.
 	PreviewLineCount int
 	// Maximum unicode code points shown on one card. Default 400.
@@ -42,7 +46,7 @@ type FileEditorSettings struct {
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024}
 }
 
 // Only editable, valid utf-8 can be written back.
