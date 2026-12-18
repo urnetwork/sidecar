@@ -54,20 +54,31 @@ type SearchDisplay struct {
 	Snippet string
 	// The independently masked text for matching. Display remains subject to the caller's sign-in switch.
 	matchSnippet string
+	matchAddress string
+}
+
+// The reader only has the retained fields. A code in any of them can appear in an earlier field too.
+func searchRetainedMailMask(subject string, code string, snippet string) *indexMailMask {
+	settings := DefaultIndexFormatSettings()
+	codes := &indexMailCodes{}
+	probe := indexMailCodeProbe([]byte(subject), settings, codes)
+	probe.write([]byte(snippet))
+	probe.finish()
+	mask := newIndexMailMask([]byte(subject), settings)
+	mask.remember([]byte(subject), codes)
+	mask.rememberCode(code)
+	return mask
 }
 
 // A device confirming from a retained entry or scanning without an index must use the same secret-free text as
 // the writer. An authorized read keeps its own original snippet.
 func searchMailDisplay(subject string, code string, address string, snippet string) *SearchDisplay {
-	mask := newIndexMailMask([]byte(subject), DefaultIndexFormatSettings())
-	if code != "" {
-		mask.subjectCode = code
-	}
+	mask := searchRetainedMailMask(subject, code, snippet)
 	var text strings.Builder
 	mask.output = &text
 	mask.write([]byte(snippet))
 	mask.finish()
-	return &SearchDisplay{Address: address, Snippet: snippet, matchSnippet: text.String()}
+	return &SearchDisplay{Address: address, Snippet: snippet, matchSnippet: text.String(), matchAddress: string(mask.header([]byte(address)))}
 }
 
 // A host's display fields beyond the row. Implementations are safe for concurrent use.

@@ -38,7 +38,6 @@ package sidecar
 
 import (
 	"context"
-	"fmt"
 	"net/mail"
 	"slices"
 	"strings"

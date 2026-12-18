@@ -48,23 +48,24 @@ func indexMailCodeProbe(subject []byte, settings *IndexFormatSettings, codes *in
 
 // Add the already classified codes before touching even the first header, including formatted repetitions.
 func (self *indexMailMask) remember(subject []byte, codes *indexMailCodes) {
-	for _, code := range []string{MailExtractOneTimeCode(string(subject), ""), codes.body, codes.opening} {
-		if code == "" {
-			continue
-		}
-		duplicate := false
-		for _, previous := range self.codes {
-			if code == previous.code {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			self.codes = append(self.codes, newMailSignInMaskedCode(code))
-			// Each gap may hold a full run of four-byte punctuation, and the following digit decides the match.
-			self.window = max(self.window, len(code)*(1+utf8.UTFMax*mailSignInRules.CodeSeparatorMaxCharacterCount)+1)
+	self.rememberCode(MailExtractOneTimeCode(string(subject), ""))
+	self.rememberCode(codes.body)
+	self.rememberCode(codes.opening)
+}
+
+// A retained entry may additionally know a code from outside the locally available snippet.
+func (self *indexMailMask) rememberCode(code string) {
+	if code == "" {
+		return
+	}
+	for _, previous := range self.codes {
+		if code == previous.code {
+			return
 		}
 	}
+	self.codes = append(self.codes, newMailSignInMaskedCode(code))
+	// Each gap may hold a full run of four-byte punctuation, and the following digit decides the match.
+	self.window = max(self.window, len(code)*(1+utf8.UTFMax*mailSignInRules.CodeSeparatorMaxCharacterCount)+1)
 }
 
 // The header asks for a sign-in link even when that link is relayed by an unrelated click host. Its last words

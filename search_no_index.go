@@ -242,7 +242,7 @@ func searchScanOne(ctx context.Context, confirmer *searchConfirmer, document *Se
 	row := &indexRow{docKind: document.Kind, locator: string(document.Name)}
 	display := &SearchDisplay{Address: document.Display.Address, Snippet: document.Display.Snippet}
 	if document.Kind == IndexDocMail {
-		mask := newIndexMailMask([]byte(document.Display.Subject), DefaultIndexFormatSettings())
+		mask := searchRetainedMailMask(document.Display.Subject, "", document.Display.Snippet)
 		row.fields[indexFieldSubject] = string(mask.header([]byte(document.Display.Subject)))
 		row.fields[indexFieldFrom] = string(mask.header([]byte(document.Display.From)))
 		row.fields[indexFieldTo] = string(mask.header([]byte(document.Display.To)))

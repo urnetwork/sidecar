@@ -529,12 +529,13 @@ func TestMailSignInMergeKeepsBothSources(t *testing.T) {
 func TestSearchMailScanMasksSignInTerms(t *testing.T) {
 	source := testSearchScan{
 		{RefId: NewId(), Kind: IndexDocMail, Name: []byte("m/x"), Version: 1, Display: &SearchScanDisplay{Subject: "Verification code 482913", Snippet: "Lisbon. Your code is 482913."}},
+		{RefId: NewId(), Kind: IndexDocMail, Name: []byte("m/z"), Version: 1, Display: &SearchScanDisplay{Subject: "765042", Address: "765042@example.org", Snippet: "Lisbon. Your code is 765042."}},
 		{RefId: NewId(), Kind: IndexDocMail, Name: []byte("m/y"), Version: 1, Display: &SearchScanDisplay{Subject: "Reset password", Snippet: "Lisbon. https://shop.example/reset?token=9fk2Lq81zXw3"}},
 	}
 	for _, row := range []struct {
 		text  string
 		count int
-	}{{text: "482913"}, {text: "9fk2Lq81zXw3"}, {text: "Lisbon", count: 2}} {
+	}{{text: "482913"}, {text: "9fk2Lq81zXw3"}, {text: "765042"}, {text: "Lisbon", count: 3}} {
 		query, err := ParseSearchQuery(row.text)
 		if err != nil {
 			t.Fatal(err)
@@ -543,5 +544,17 @@ func TestSearchMailScanMasksSignInTerms(t *testing.T) {
 		if err != nil || len(result.hits) != row.count {
 			t.Fatalf("unexpected display-only matches: %v", err)
 		}
+	}
+}
+
+// A code from outside the snippet must not displace the subject's code. Only the match fields lose the copies.
+func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
+	address := "765042@example.org"
+	snippet := "Lisbon. 76-50-42. 548293. 31415."
+	display := searchMailDisplay("Your code is 548293", "765042", address, snippet)
+	if strings.Contains(display.matchAddress, "765042") || strings.Contains(display.matchSnippet, "76-50-42") ||
+		strings.Contains(display.matchSnippet, "548293") || !strings.Contains(display.matchSnippet, "31415") ||
+		display.Snippet != snippet || display.Address != address {
+		t.Fatal("the display match restored a secret or changed an authorized original")
 	}
 }
