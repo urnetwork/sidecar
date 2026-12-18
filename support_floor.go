@@ -27,17 +27,11 @@ func supportReleaseReaderPairs() []supportReaderPair {
 
 // A floor applies to every agent message. Missing settings cannot establish the absence of a floor.
 func supportAgentFloor(network *ComputeNetworkModels, key *HarnessModelsKeyRead) (bool, error) {
-	if network == nil || key == nil || key.Unreadable || key.Key == nil {
+	rule, err := mcpModelReadRule(network, key)
+	if err != nil {
 		return false, ErrSupportUnavailable
 	}
-	switch network.Floor {
-	case ComputeLabelNone:
-		return key.Key.TeeOnly, nil
-	case ComputeLabelAp, ComputeLabelA1, ComputeLabelA2:
-		return true, nil
-	default:
-		return false, ErrSupportUnavailable
-	}
+	return rule != "", nil
 }
 
 // Bind the signed disclosure with all its locale text and its version. A policy renewal with identical support

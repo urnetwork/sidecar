@@ -385,9 +385,11 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 type InferModelsSettings struct {
 	Default string `json:"default,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
-	Allow      []string `json:"allow"`
-	TeeOnly    bool     `json:"tee_only"`
-	SignInMail string   `json:"sign_in_mail"`
+	Allow   []string `json:"allow"`
+	TeeOnly bool     `json:"tee_only"`
+	// The current reason a non-gateway harness cannot read through MCP. A display hint only, never a grant.
+	McpReadRule ComputeModelRule `json:"mcp_read_rule,omitempty"`
+	SignInMail  string           `json:"sign_in_mail"`
 	// mcp_mail as the daemon acts on it: false where the person turned it off and where the key does not read
 	// (QD-1658).
 	McpMail bool `json:"mcp_mail"`
@@ -511,11 +513,14 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 
 // The person's models key as this device reads it now (§16.4).
 func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSettings, error) {
+	identity := self.Identity()
 	read, err := self.ModelsKey(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return InferModelsSettingsOf(read.Key, read), nil
+	settings := InferModelsSettingsOf(read.Key, read)
+	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
+	return settings, nil
 }
 
 // Changes the person's models key by change: their own act, confirmed on /dev/tty or in an app's UI, which the

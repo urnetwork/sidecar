@@ -194,9 +194,9 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		}
 		tty.Close()
 	}
-	teamRequired, requiredNote := urInstallHarnessTeamRequired(ctx, cli)
+	teamRequired, requiredNote, readRule := urInstallHarnessTeamRequired(ctx, cli)
 	if !single {
-		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote)
+		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote, readRule)
 	}
 	harness := names[0]
 	if dryRun && urOptionBool(options, "--gateway") {
@@ -230,7 +230,8 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		question = fmt.Sprintf("write these changes to %s's files and record its config seal?", harness)
 	}
 	// Show the readers in the same preview, including scripted installs (D-FL-4, QD-1919).
-	cli.printf("%s\n%s\n", plan.WhoReads, urInstallHarnessMailSwitchLine)
+	urInstallReaders(cli, plan.WhoReads, harness, readRule)
+	cli.printf("%s\n", urInstallHarnessMailSwitchLine)
 	if dryRun {
 		return nil
 	}
@@ -359,12 +360,12 @@ func urInstallHarnessGatewayDone(cli *urCli, harness string, install *urGatewayI
 
 // Whether a network the instance's running daemon hosts sets record_required, read without starting a daemon, and the
 // lines that say so, or what was not read.
-func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string) {
+func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string, sidecar.ComputeModelRule) {
 	reply, err := urRunningDaemonSettings(ctx, cli)
 	if err != nil {
 		return false, "no running daemon gave this instance's networks' settings, so no Team's record_required was read: " +
 			"these hooks are fail-closed only with --record-required, and while a Team this instance hosts requires them the " +
-			"daemon reads a fail-open install as changed until ur install runs again with it up\n"
+			"daemon reads a fail-open install as changed until ur install runs again with it up\n", ""
 	}
 	required, unknown := reply.required()
 	ids := func(networkIds []sidecar.Id) string {
@@ -382,7 +383,42 @@ func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string
 		note += fmt.Sprintf("network %s: record_required is not known here, since this device opens no config head yet; "+
 			"run ur install again once it does\n", ids(unknown))
 	}
-	return 0 < len(required), note
+	return 0 < len(required), note, reply.readRule()
+}
+
+// The install applies to all networks the daemon hosts. Write only a conditional explanation of a known rule.
+func (self *urStatusSettingsReply) readRule() sidecar.ComputeModelRule {
+	var rule sidecar.ComputeModelRule
+	for _, network := range self.Networks {
+		if network == nil || network.NetworkId == (sidecar.Id{}) {
+			continue
+		}
+		switch network.McpReadRule {
+		case sidecar.ComputeModelRuleFloor:
+			return sidecar.ComputeModelRuleFloor
+		case sidecar.ComputeModelRuleTeeOnly:
+			rule = sidecar.ComputeModelRuleTeeOnly
+		}
+	}
+	return rule
+}
+
+// Keep the reader explanation and its applicable gateway guidance together, before the one approval.
+func urInstallReaders(cli *urCli, whoReads, harness string, rule sidecar.ComputeModelRule) {
+	cli.printf("%s\n", whoReads)
+	switch rule {
+	case sidecar.ComputeModelRuleFloor:
+		cli.printf("Where your team requires a model in a TEE or on your device, ")
+	case sidecar.ComputeModelRuleTeeOnly:
+		cli.printf("With TEE only on, ")
+	default:
+		return
+	}
+	if mcp.CheckHarnessGatewayInstall(harness, false) != nil {
+		cli.printf("ur gives it none of them.\n")
+		return
+	}
+	cli.printf("ur gives it none of them until its model calls go through ur: ur install %s --gateway\n", harness)
 }
 
 // Asks a daemon already running to serve the sealed telemetry pair, and says what it serves; nothing for an install

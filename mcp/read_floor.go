@@ -23,37 +23,6 @@ type mcpReadGateway interface {
 	McpReadGrant(process sidecar.ProcessIdentity, harness string) (sidecar.Id, error)
 }
 
-// Unreadable member settings or a missing network head cannot establish an open route.
-func (self *mcpSidecarNetwork) McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error) {
-	identity := self.Identity()
-	if identity == nil || identity.NetworkId != networkId || !self.PolicyInstalled() {
-		return "", errMcpFloorUnknown
-	}
-	view, err := self.ComputePolicy()
-	if err != nil || view == nil {
-		return "", errMcpFloorUnknown
-	}
-	key, err := self.ModelsKey(ctx)
-	if err != nil || key == nil || key.Unreadable || key.Key == nil {
-		return "", errMcpFloorUnknown
-	}
-	models := view.NetworkModels()
-	if models == nil {
-		return "", errMcpFloorUnknown
-	}
-	switch models.Floor {
-	case sidecar.ComputeLabelAp, sidecar.ComputeLabelA1, sidecar.ComputeLabelA2:
-		return sidecar.ComputeModelRuleFloor, nil
-	case sidecar.ComputeLabelNone:
-		if key.Key.TeeOnly {
-			return sidecar.ComputeModelRuleTeeOnly, nil
-		}
-		return "", nil
-	default:
-		return "", errMcpFloorUnknown
-	}
-}
-
 // Constant refusals name the rule and its fix without returning a tool argument or any protected result.
 var (
 	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session. Check your network and model settings, then reconnect the harness.", true)
