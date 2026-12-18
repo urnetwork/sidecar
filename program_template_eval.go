@@ -43,20 +43,21 @@ type templateEvalExample struct {
 
 // The preview displays the actual plan before the budget decision.
 type ProgramTemplateEvalPreview struct {
-	Path          string        `json:"path"`
-	RuleSha256    ProgramSha256 `json:"rule_sha256"`
-	Model         string        `json:"model"`
-	CliVersion    string        `json:"cli_version"`
-	Tasks         int           `json:"tasks"`
-	Arms          int           `json:"arms"`
-	Runs          int           `json:"runs"`
-	TotalRuns     int           `json:"total_runs"`
-	Margin        float64       `json:"margin"`
-	Minimum       float64       `json:"minimum"`
-	MinimumPoints int           `json:"minimum_points"`
-	Conservative  bool          `json:"conservative"`
-	PriceNanoUsd  uint64        `json:"price_nano_usd"`
-	PublicHistory bool          `json:"public_history"`
+	Path             string        `json:"path"`
+	RuleSha256       ProgramSha256 `json:"rule_sha256"`
+	Model            string        `json:"model"`
+	CliVersion       string        `json:"cli_version"`
+	Tasks            int           `json:"tasks"`
+	Arms             int           `json:"arms"`
+	Runs             int           `json:"runs"`
+	TotalRuns        int           `json:"total_runs"`
+	Margin           float64       `json:"margin"`
+	PlannedDeviation float64       `json:"planned_deviation"`
+	Minimum          float64       `json:"minimum"`
+	MinimumPoints    int           `json:"minimum_points"`
+	Conservative     bool          `json:"conservative"`
+	PriceNanoUsd     uint64        `json:"price_nano_usd"`
+	PublicHistory    bool          `json:"public_history"`
 }
 
 // Each worded arm exposes the exact wording it measured, its per-task
@@ -99,6 +100,37 @@ type templateEvalWorker interface {
 	Grade(context.Context, ProgramEvalSnapshot) (PickerCounts, error)
 }
 
+// Compute the pre-run threshold on the chosen comparison population. A draft
+// plan supplies its held-out tasks only. Its source tasks cannot improve power.
+type templateEvalPower struct {
+	deviation    float64
+	minimum      float64
+	points       int
+	conservative bool
+}
+
+// A matching, independently verified pilot changes the planned deviation.
+// Current grades never reach this calculation. Never use a partial cell.
+func templateMinimumEffect(cell templateEvalCell, tasks []ProgramEvalTask, pilot *templateEvalPilot) templateEvalPower {
+	modules := map[string]int{}
+	for _, task := range tasks {
+		modules[task.Module]++
+	}
+	complete := cell.Family != "" && cell.Model != "" && cell.CliVersion != "" && cell.Settings != (ProgramSha256{}) && cell.Runs >= 3
+	deviation := 1.0
+	conservative := true
+	if complete && pilot != nil && pilot.verified && pilot.cell == cell && pilot.taskDeviation > 0 && pilot.taskDeviation <= 1 {
+		deviation = pilot.taskDeviation
+		conservative = false
+	}
+	var sum float64
+	for _, count := range modules {
+		sum += float64(count) * float64(count)
+	}
+	minimum := 2.8016 * deviation * math.Sqrt(sum) / float64(len(tasks))
+	return templateEvalPower{deviation: deviation, minimum: minimum, points: int(math.Ceil(100 * minimum)), conservative: conservative}
+}
+
 // Construct a two-sided 95 percent plan at 80 percent power. The source of
 // its variance is independent of all current task outcomes.
 func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []templateEvalExample, pilot *templateEvalPilot, margin float64, perRun uint64) error {
@@ -116,7 +148,6 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 		seen[trimmed] = true
 	}
 	seen = map[string]bool{}
-	modules := map[string]int{}
 	var tasks []ProgramEvalTask
 	mined := 0
 	for _, example := range examples {
@@ -131,7 +162,6 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 			return ErrProgramEvalEvidence
 		}
 		seen[task.Name] = true
-		modules[task.Module]++
 		tasks = append(tasks, task)
 	}
 	if len(tasks) == 0 || len(tasks) > math.MaxInt/len(self.arms)/cell.Runs {
@@ -141,17 +171,7 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 	if perRun > math.MaxUint64/uint64(total) {
 		return ErrProgramEvalEvidence
 	}
-	deviation := 1.0
-	conservative := true
-	if pilot != nil && pilot.verified && pilot.cell == cell && pilot.taskDeviation > 0 && pilot.taskDeviation <= 1 {
-		deviation = pilot.taskDeviation
-		conservative = false
-	}
-	var sum float64
-	for _, count := range modules {
-		sum += float64(count) * float64(count)
-	}
-	minimum := 2.8016 * deviation * math.Sqrt(sum) / float64(len(tasks))
+	power := templateMinimumEffect(cell, tasks, pilot)
 	self.preview.Model = cell.Model
 	self.preview.CliVersion = cell.CliVersion
 	self.preview.RuleSha256 = sha256.Sum256([]byte(self.arms[1]))
@@ -160,9 +180,10 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 	self.preview.Runs = cell.Runs
 	self.preview.TotalRuns = total
 	self.preview.Margin = margin
-	self.preview.Minimum = minimum
-	self.preview.MinimumPoints = int(math.Ceil(100 * minimum))
-	self.preview.Conservative = conservative
+	self.preview.PlannedDeviation = power.deviation
+	self.preview.Minimum = power.minimum
+	self.preview.MinimumPoints = power.points
+	self.preview.Conservative = power.conservative
 	self.preview.PriceNanoUsd = perRun * uint64(total)
 	self.tasks = tasks
 	self.arms = slices.Clone(self.arms)

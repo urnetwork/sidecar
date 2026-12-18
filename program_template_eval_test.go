@@ -189,3 +189,40 @@ func TestProgramTemplateEvalPower(t *testing.T) {
 		t.Fatalf("clustered estimation %+v %v", plan.preview, err)
 	}
 }
+
+// Repetitions of a single task and clustered history cannot increase the
+// planning sample. An unrelated or unverified pilot cannot lower the bound.
+func TestProgramTemplateEvalPowerPlans(t *testing.T) {
+	cell := templateEvalCell{Family: "suite", Model: "selected", CliVersion: "1.0", Settings: ProgramSha256{1}, Runs: 3}
+	plan := testTemplateEvalPlan(t, 36, false, "selected")
+	pilot := &templateEvalPilot{cell: cell, verified: true, taskDeviation: .19}
+	planned := templateMinimumEffect(cell, plan.tasks, pilot)
+	if planned.conservative || planned.points != 9 || planned.deviation != .19 || math.Abs(planned.minimum-2.8016*.19/6) > 1e-14 {
+		t.Fatalf("planning variance changed %+v", planned)
+	}
+	for _, alter := range []func(*templateEvalPilot){
+		func(p *templateEvalPilot) { p.verified = false },
+		func(p *templateEvalPilot) { p.cell.Family = "other" },
+		func(p *templateEvalPilot) { p.cell.Model = "other" },
+		func(p *templateEvalPilot) { p.cell.CliVersion = "other" },
+		func(p *templateEvalPilot) { p.cell.Settings = ProgramSha256{2} },
+		func(p *templateEvalPilot) { p.cell.Runs++ },
+		func(p *templateEvalPilot) { p.taskDeviation = math.NaN() },
+		func(p *templateEvalPilot) { p.taskDeviation = 0 },
+		func(p *templateEvalPilot) { p.taskDeviation = 2 },
+	} {
+		other := *pilot
+		alter(&other)
+		prior := templateMinimumEffect(cell, plan.tasks, &other)
+		if prior != templateMinimumEffect(cell, plan.tasks, nil) || !prior.conservative || prior.points != 47 || prior.deviation != 1 {
+			t.Fatalf("invalid pilot reduced threshold %+v", prior)
+		}
+	}
+	for i := range plan.tasks {
+		plan.tasks[i].Module = fmt.Sprintf("module-%d", max(1, i/9))
+	}
+	clustered := templateMinimumEffect(cell, plan.tasks, pilot)
+	if clustered.conservative || clustered.points != 33 || templateMinimumEffect(cell, plan.tasks, nil).minimum <= 1 {
+		t.Fatalf("wrong clustered bound %+v", clustered)
+	}
+}
