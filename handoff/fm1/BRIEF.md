@@ -4,7 +4,11 @@
 
 Finish the assigned behavior on the local sidecar branches, including its real caller, storage and refusal paths. Work continuously by default. Make routine decisions, correct errors and verify the result. While a dependency is outstanding, finish independent work and take the next ready item. Return to it when the dependency lands.
 
-ROOT is the parent of the canonical sidecar checkout. The live board and its delivery instructions are in ROOT/.stack/scratch/lanes/fm1 (FM1). Read LANES.md there for the acceptance checks and the distinction between lanes, fixes and batches. FINALIZE2.md is the takeover snapshot. Use current statuses, pins, lane notes and owner decisions when they supersede that snapshot.
+ROOT is the parent of the canonical sidecar checkout. The live board and delivery instructions are in ROOT/.stack/scratch/lanes/fm1 (FM1). Read LANES.md there for acceptance and delivery. Use current statuses and pins over the snapshot in FINALIZE2.md.
+
+Use Astra 6.3 at xhigh for this run, including coordination, implementation, repairs, reviews and verification. The coordinator sends regular progress bars from FM1/board-progress --bar with completed and remaining counts. Workers relay outcomes and gaps as they change.
+
+Use lane scopes, notes, linked briefs and older handoffs for technical requirements, dependencies, file ownership, previous work and evidence. This brief, LANES.md and subsequent owner decisions replace their model choices, session limits, restart instructions, approval loops and delivery procedures. Keep product gates and genuine external holds intact.
 
 ## Acceptance standard
 
@@ -19,7 +23,21 @@ Read ROOT/connect/CODESTYLE.md and apply it to all implementation and fixes. Rev
 
 ## Decisions
 
-Use the live ledger in ROOT/.stack/decisions. Apply the recommended approach to every new question under the owner's standing instruction. Continue implementation and tests. Preserve decisions already made. Write the track, context, numbered options and recommendation in ROOT/.stack/questions/<track>-<slug>.md using a Track: line, **Options.** and **Recommendation.** headings.
+Use the live ledger in ROOT/.stack/decisions. Preserve existing answers. Apply the recommended approach to each new question and continue implementation and tests. Write ROOT/.stack/questions/<track>-<slug>.md in this format and send its stem to the coordinator.
+
+```md
+# <decision title>
+
+Track: <track>
+
+<context>
+
+**Options.**
+1. <first option>
+2. <second option>
+
+**Recommendation.** Option <number>. <rationale and acceptance conditions>
+```
 
 The coordinator records each recommendation with record_auto.py and documents its QD number, behavior and acceptance conditions in DESIGN-COMPUTE.md or DESIGN-UI.md. Relay the outcome to affected tracks. Keep actual external actions subject to their existing approvals. Account access, private test material, legal signoff and live results require real evidence. Continue local work when those inputs are missing.
 

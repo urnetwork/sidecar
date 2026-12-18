@@ -46,7 +46,7 @@ func indexRecordFieldRegistry() *IndexFieldRegistry {
 		FieldNames: [indexFieldLast - indexFieldBody]string{
 			"kind", "writer", "agent_id", "agent", "run_id", "session_ids", "tools", "claim_expires", "claim_state", "",
 		},
-		DerivedPrefixes: [][]byte{[]byte("run/")},
+		DerivedPrefixes: [][]byte{[]byte("run/"), []byte("turn/")},
 	}
 }
 

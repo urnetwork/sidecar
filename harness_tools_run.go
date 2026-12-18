@@ -30,6 +30,7 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
+	files      *fileCallActivity
 	toolCall   *HarnessPiToolCall
 	text       string
 	details    json.RawMessage
@@ -150,6 +151,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		result.isError = true
 		return result
 	}
+	result.files = ran.files
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -393,11 +395,15 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if cut := self.resultCapOf(ctx, result); cut != nil {
 		journaled.object.set(harnessResultCapMember, cut)
 	}
-	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
+	tool := &HarnessJournalTool{files: result.files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
 	}
+	// The synchronous writer consumes this result once. Discard the
+	// reference even if the journal refused the node.
+	result.files = nil
 	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
+	tool.files.discard()
 	if err != nil {
 		return nil, err
 	}
