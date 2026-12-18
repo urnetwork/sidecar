@@ -8,6 +8,12 @@ import "time"
 
 // Limits for a program's definition, archive, schedules and reviews (DESIGN-COMPUTE §29).
 type ProgramSettings struct {
+	// Eval-suite runs per arm and task (§41.19), at least three.
+	EvalRunCount int
+	// Smallest paired benefit required for a draft, expressed as a fraction.
+	EvalMargin float64
+	// Maximum bytes in one rule, model reply or quoted trajectory.
+	EvalDraftByteCount int
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -130,6 +136,9 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
+		EvalRunCount:               3,
+		EvalMargin:                 0.02,
+		EvalDraftByteCount:         64 * 1024,
 		NameMaxCharCount:           80,
 		DescriptionMaxCharCount:    2000,
 		RoleMaxCharCount:           200,
