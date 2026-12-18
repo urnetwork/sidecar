@@ -216,7 +216,15 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		},
 		Workspace: self.checkingWorkspace(),
 	})
-	strong := !self.weakHarness()
+	// Capture the current planning requirement and enclave checkout even
+	// when remaking a parked call while a person reviews the plan.
+	strong := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		call.planFirst = self.planning.required
+		call.enclaveDir = self.enclaveDir
+		return self.strength.effective() != HarnessStrengthWeak
+	}()
 	call.guidance = &self.guidance
 	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)

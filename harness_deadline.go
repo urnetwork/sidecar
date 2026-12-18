@@ -142,7 +142,7 @@ type harnessDeadlineState struct {
 	drift        int
 	actions      map[*harnessTimedAction]bool
 	retired      map[Id]bool
-	retiredCalls map[string]bool
+	retiredCalls map[Id]bool
 	limit        time.Time
 }
 
