@@ -178,7 +178,7 @@ func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request Harne
 	return decision
 }
 
-// Offer reserves exactly one position. A queued request is never lost when
+// Reserve exactly one position. A queued request is never lost when
 // a switch to another session turns out to be impossible.
 func (self *HarnessSessionQueue) Offer(facts HarnessSessionFacts, request HarnessSessionRequest) (HarnessSessionDecision, error) {
 	switch request.WhenBusy {
