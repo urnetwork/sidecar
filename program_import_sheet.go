@@ -44,6 +44,8 @@ type ProgramImportSheetAgent struct {
 	Model string `json:"model"`
 	// The router refuses the model: Import needs one of the sheet's models for this agent.
 	ModelRefused bool `json:"model_refused"`
+	// The archive suggests a personal plan. Its agent needs an explicit model choice here.
+	PlanChoice bool `json:"plan_choice,omitempty"`
 	// What the agent's checks answer, "" where it passes: model_refused, disclosure_required or tool_refused
 	// (ProgramRunRefused codes), with the router's or the tool set's words.
 	Check        string `json:"check,omitempty"`
@@ -274,6 +276,10 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 			if refusal.Code == ProgramRunRefusedModel {
 				row.ModelRefused, refused = true, true
 			}
+		}
+		if ProgramPlanModel(spec.Model) {
+			row.PlanChoice = true
+			row.ModelRefused, refused = true, true
 		}
 		sheet.Agents = append(sheet.Agents, row)
 	}

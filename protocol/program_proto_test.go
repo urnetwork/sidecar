@@ -27,6 +27,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},
 		{message: &ProgramBody{}, name: "manifest_sha256", number: 14},
 		{message: &ProgramBody{}, name: "work_json", number: 15},
+		{message: &ProgramAgentBody{}, name: "plan_model_picked", number: 3},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},

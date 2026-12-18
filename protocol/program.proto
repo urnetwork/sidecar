@@ -25,6 +25,7 @@ message ProgramBody {
 message ProgramAgentBody {
   bytes spec_json = 1;  // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
   string role = 2;
+  bool plan_model_picked = 3;  // personal selection for this program, agent and model (QD-2035)
 }
 
 message ProgramEdgeBody {

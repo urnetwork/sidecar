@@ -126,6 +126,8 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	// Exact personal choices, inherited by a program’s children.
+	programPlans map[string]string
 	// The tools and deferred calls sharing this workspace.
 	keyQueue harnessKeyQueue
 	// The workspace outlives watchers that may run an approved action on it.
@@ -263,6 +265,8 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	// Present only on a program’s checked entry.
+	programPlans map[string]string
 	continuation *HarnessContinuation
 	parent       *harnessAgent
 	depth        int
@@ -288,6 +292,13 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	continuation := start.continuation
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
+	}
+	personal := start.programPlans
+	if start.parent != nil {
+		personal = start.parent.programPlans
+	}
+	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model {
+		return nil, ErrProgramPlanChoice
 	}
 	// Own the initial tool ceiling before startup callbacks.
 	scheduled, err := start.scheduled(ctx, spec)
@@ -385,6 +396,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		statusCardId: registration.statusCardId,
 		name:         name,
 		spec:         &specCopy,
+		programPlans: personal,
 		profile:      profile,
 		run:          run,
 		workspace:    workspace,
@@ -933,6 +945,9 @@ func (self *harnessAgent) SetModel(model string) error {
 
 // SetModel, naming who changed the model.
 func (self *harnessAgent) setModel(model string, changedBy string) error {
+	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
+		return ErrProgramPlanChoice
+	}
 	if self.run != nil && self.run.schedule != nil && self.run.schedule.models[self.spec.Name] != model {
 		return ErrProgramScheduleRefused
 	}

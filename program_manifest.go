@@ -28,7 +28,8 @@ type programAgentSpec struct {
 // The manifest's agent includes the graph role alongside its execution fields.
 type programManifestAgent struct {
 	programAgentSpec
-	Role string `json:"role"`
+	Role            string `json:"role"`
+	PlanModelPicked bool   `json:"plan_model_picked,omitempty"`
 }
 
 // Takes the declared fields and rejects runtime state outside the standing approval.
@@ -96,7 +97,7 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 		if err != nil {
 			return [sha256.Size]byte{}, err
 		}
-		manifest.Agents = append(manifest.Agents, programManifestAgent{programAgentSpec: spec, Role: agent.Role})
+		manifest.Agents = append(manifest.Agents, programManifestAgent{programAgentSpec: spec, Role: agent.Role, PlanModelPicked: agent.planModelPicked})
 	}
 	slices.SortStableFunc(manifest.Agents, func(a, b programManifestAgent) int {
 		return cmp.Compare(a.Name, b.Name)

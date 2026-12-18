@@ -205,6 +205,9 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
+	if err := checkProgramPlans(program); err != nil {
+		return nil, err
+	}
 	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	if scheduled != nil {
 		digest, err := ProgramManifestSha256(program)
@@ -249,7 +252,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	programId := program.Id
 	spec.Program = &programId
-	start := &harnessAgentStart{}
+	start := &harnessAgentStart{programPlans: programPlanModels(program)}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}
@@ -404,6 +407,11 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	}
 	ctx = scheduled.modelContext(ctx, spec.Model)
 	err := self.router.Check(ctx, &InferRequest{Model: spec.Model})
+	if scheduled != nil {
+		if stop := scheduledPlanError(spec.Model, err); stop != nil {
+			return stop
+		}
+	}
 	inferError := &InferError{}
 	if err != nil && errors.As(err, &inferError) {
 		switch inferError.Code {

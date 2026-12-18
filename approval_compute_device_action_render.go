@@ -568,6 +568,16 @@ func programActionJoin(values []string) string {
 	return strings.Join(values, ", ")
 }
 
+// A reserved personal model namespace must be recognized even when the
+// account is disconnected. This check also runs on the HTTP card renderer.
+func ProgramPlanModel(model string) bool {
+	provider, modelId, ok := strings.Cut(model, "-")
+	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || provider == "google")
+}
+
+// The exact additional line on a kind-29 card (§30.11).
+const ProgramPlanScheduleWarning = "Nobody is watching these runs. Your plan's terms apply, and following them is up to you."
+
 // The lines kind 29's card shows, in order, derived from the body alone: the program and version, the schedule, the
 // runner, the windows, each agent with its model, label and disclosure, the tools, each line of the outward scope,
 // the budgets and what widens.
@@ -583,6 +593,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 	settings := DefaultProgramActionSettings()
 	if trigger, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours); err == nil && trigger.window > 0 {
 		lines = append(lines, fmt.Sprintf("Each run is due %d minutes after it starts", trigger.window/time.Minute))
+	}
+	if slices.ContainsFunc(self.Agents, func(agent *ProgramStandingAgent) bool { return agent != nil && ProgramPlanModel(agent.Model) }) {
+		lines = append(lines, ProgramPlanScheduleWarning)
 	}
 	for _, agent := range self.Agents {
 		line := fmt.Sprintf("Agent %s: model %s, label %s", agent.Name, agent.Model, agent.Label)

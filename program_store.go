@@ -87,6 +87,8 @@ type ProgramPutArgs struct {
 	Source      RecordSource
 	Confirmed   bool
 	FirstPrompt string
+	// Exact agent-to-model choices confirmed for this write, independent of archive input.
+	PlanModels map[string]string
 	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
 	// the published newest, such as a star, cannot drop it.
 	NoPending bool
@@ -150,10 +152,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, err
 	}
-	body, err := programBodyOf(&program, args.Replaces, &self.settings)
-	if err != nil {
-		return nil, err
-	}
+	var previous *Program
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	writer := self.record.writer
@@ -198,6 +197,14 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, fmt.Errorf("%w: a version changes the program's kind", ErrProgramVersionConflict)
 		}
 		content = []*RecordContentRef{&predecessor.ref}
+		previous = predecessor.version.Program
+	}
+	if err := programPlanSelections(&program, previous, args.Source, args.PlanModels); err != nil {
+		return nil, err
+	}
+	body, err := programBodyOf(&program, args.Replaces, &self.settings)
+	if err != nil {
+		return nil, err
 	}
 	if !history.journalProved {
 		return nil, errors.Join(fmt.Errorf("%w: the writer's journal does not extend the verified vault history",
@@ -928,7 +935,7 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		if err != nil {
 			return nil, err
 		}
-		body.Agents = append(body.Agents, &protocol.ProgramAgentBody{SpecJson: spec, Role: agent.Role})
+		body.Agents = append(body.Agents, &protocol.ProgramAgentBody{SpecJson: spec, Role: agent.Role, PlanModelPicked: agent.planModelPicked})
 	}
 	for _, edge := range program.Edges {
 		body.Edges = append(body.Edges, &protocol.ProgramEdgeBody{From: edge.From, To: edge.To, Kind: edge.Kind})
@@ -984,7 +991,7 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	source := RecordSource(header.GetSource())
 	switch source {
 	case RecordSourceObserved:
-		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
+		if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -1054,7 +1061,10 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 			Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
 			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
 		}
-		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole()})
+		if agent.GetPlanModelPicked() && !ProgramPlanModel(spec.Model) {
+			return nil, ErrProgramInvalid
+		}
+		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole(), planModelPicked: agent.GetPlanModelPicked()})
 	}
 	for _, edge := range body.GetEdges() {
 		program.Edges = append(program.Edges, ProgramEdge{From: edge.GetFrom(), To: edge.GetTo(), Kind: edge.GetKind()})
