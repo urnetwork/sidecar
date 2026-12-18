@@ -536,7 +536,15 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCach
 			items = []json.RawMessage{parsed.Input}
 		}
 		for _, item := range items {
-			add(item)
+			index := add(fakeWithoutMember(item, "prompt_cache_breakpoint"))
+			marker := struct {
+				Breakpoint *struct {
+					Ttl string `json:"ttl"`
+				} `json:"prompt_cache_breakpoint"`
+			}{}
+			if json.Unmarshal(item, &marker) == nil && marker.Breakpoint != nil {
+				request.markers = append(request.markers, fakePrefixCacheMarker{index: index, long: marker.Breakpoint.Ttl == "12h"})
+			}
 		}
 	case FakePrefixCacheMessages:
 		// a marker is no part of what it marks: the provider keys its entries by the content alone
