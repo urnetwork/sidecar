@@ -31,6 +31,7 @@ InferCatalogModel.host: {number: 19, type: string, row: compute-7, sees: "a dire
 InferCatalogModel.receiver_hotkey: {number: 20, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogModel.targets: {number: 21, type: repeated InferCatalogTarget, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogModel.cache: {number: 22, type: InferCatalogCache, row: compute-7, sees: "prices"}
+InferCatalogModel.cached_price_check: {number: 23, type: InferCatalogCachedPriceCheck, row: compute-7, sees: "prices"}
 
 InferCatalogTarget.method: {number: 1, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogTarget.path: {number: 2, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
@@ -47,6 +48,8 @@ InferCatalogCache.reports_cached: {number: 9, type: bool, row: compute-7, sees: 
 InferCatalogCache.bills_cached: {number: 10, type: bool, row: compute-7, sees: "prices"}
 InferCatalogCacheLifetime.seconds: {number: 1, type: int64, row: compute-7, sees: "prices"}
 InferCatalogCacheLifetime.write_nano_usd_per_million: {number: 2, type: int64, row: compute-7, sees: "prices"}
+InferCatalogCachedPriceCheck.month_ms: {number: 1, type: int64, row: compute-7, sees: "prices"}
+InferCatalogCachedPriceCheck.listed_nano_usd_per_million: {number: 2, type: int64, row: compute-7, sees: "prices"}
 
 InferCatalogSection.name: {number: 1, type: string, row: compute-7, sees: "the areas' sections"}
 InferCatalogSection.body: {number: 2, type: bytes, row: compute-7, sees: "the areas' sections"}

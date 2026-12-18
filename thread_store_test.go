@@ -1,0 +1,238 @@
+//go:build !ios_extension && !sidecar_http
+
+// THR-16's record (INTEGRATION.md §11.3.24; DESIGN-COMPUTE §36.5, §36.18): a thread is record kind 61 in the member's
+// own vault stream, its versions each naming the one before and the newest holding on every device; it is sealed on
+// the device, so the stream holds no title, why or path in the clear; it never spools; and a device that is no member's
+// consented one writes none.
+
+package sidecar_test
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+func testThreadStore(t *testing.T, record *sidecar.SidecarRecord) *sidecar.ThreadStore {
+	t.Helper()
+	store, err := sidecar.NewThreadStore(record, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestThreadRecordIsKind61SealedInTheMembersVault(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	firstRecord, secondRecord := first.open(), second.open()
+	firstStore, secondStore := testThreadStore(t, firstRecord), testThreadStore(t, secondRecord)
+	oid := sidecar.EvsGitOid{7}
+	marker := "fix-login-secret-marker-title"
+	thread := &sidecar.Thread{
+		Kind: sidecar.ThreadKindWork, What: sidecar.ThreadWhatUnmerged, Title: marker + ": 3 commits not in main",
+		Why: "why-marker-text", Next: "merge fix-login into main",
+		Where:  sidecar.ThreadWhere{Repository: "/example/path-marker", Branch: "fix-login", Paths: []string{"path-marker.go"}, Oid: &oid, Count: 3},
+		Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceFolder, Folder: "/example"},
+	}
+	filed, err := firstStore.File(t.Context(), &sidecar.ThreadFileArgs{Thread: thread})
+	if err != nil || !filed.Opened {
+		t.Fatalf("%+v, %v", filed, err)
+	}
+	if err := firstRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Second)
+	// the other device reads it, and its change is the newest version on both
+	held, err := secondStore.Get(t.Context(), filed.Version.Thread.Id)
+	if err != nil || held.Thread.Title != thread.Title || held.Pending {
+		t.Fatalf("the second device's read: %+v, %v", held, err)
+	}
+	changed, err := secondStore.Change(t.Context(), held.Thread.Id, sidecar.RecordSourceObserved, func(thread *sidecar.Thread) error {
+		thread.Where.Count = 4
+		return nil
+	})
+	if err != nil || changed.Replaces == nil || *changed.Replaces != held.EntryId {
+		t.Fatalf("the change: %+v, %v", changed, err)
+	}
+	if err := secondRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	newest, err := firstStore.Get(t.Context(), filed.Version.Thread.Id)
+	if err != nil || newest.Thread.Where.Count != 4 || newest.EntryId != changed.EntryId {
+		t.Fatalf("the newest version on the first device: %+v, %v", newest, err)
+	}
+	// kind 61, sealed: the stored entries hold no word of it in the clear, and their bodies open to ThreadBody
+	for _, device := range []*testRecordDevice{first, second} {
+		stored := world.storedEntries(device.sidecarId)
+		if len(stored) == 0 {
+			t.Fatal("no entry stored")
+		}
+		for _, item := range stored {
+			if sidecar.RecordKind(item.header.GetKind()) != sidecar.RecordKindThread {
+				continue
+			}
+			encoded, err := proto.Marshal(item.entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, word := range []string{marker, "why-marker-text", "path-marker", "fix-login"} {
+				if bytes.Contains(encoded, []byte(word)) {
+					t.Fatalf("the stored entry holds %q in the clear", word)
+				}
+			}
+			body := &protocol.ThreadBody{}
+			if err := proto.Unmarshal(item.body, body); err != nil || !bytes.Equal(body.GetThreadId(), filed.Version.Thread.Id[:]) {
+				t.Fatalf("the opened body: %v", err)
+			}
+		}
+	}
+}
+
+func TestThreadRecordRefusesADeviceThatIsNoConsentedMembers(t *testing.T) {
+	world := newTestRecordWorld(t)
+	store := testThreadStore(t, world.device(false).open())
+	thread := &sidecar.Thread{Kind: sidecar.ThreadKindQuestion, What: sidecar.ThreadWhatProse, Title: "Should I merge it?"}
+	if _, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: thread}); !errors.Is(err, sidecar.ErrThreadVaultUnavailable) {
+		t.Fatalf("a device that deposits wrote a thread: %v", err)
+	}
+	if _, err := sidecar.NewThreadStore(nil, nil, nil); !errors.Is(err, sidecar.ErrThreadVaultUnavailable) {
+		t.Fatalf("no record: %v", err)
+	}
+}
+
+func TestThreadRecordNeverSpools(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	store := testThreadStore(t, device.open())
+	device.setLocked(true)
+	thread := &sidecar.Thread{Kind: sidecar.ThreadKindQuestion, What: sidecar.ThreadWhatProse, Title: "Should I merge it?"}
+	if filed, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: thread}); filed != nil || !errors.Is(err, sidecar.ErrThreadVaultUnavailable) {
+		t.Fatalf("a locked device's thread: %+v, %v", filed, err)
+	}
+}
+
+// The values kind 61's uint32 fields carry, as QD-1922 numbered them and QD-1929 added evidence 12 (cleared): a sealed
+// version keeps them, so none may move.
+func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
+	type pin struct {
+		name  string
+		value uint32
+		want  uint32
+	}
+	for _, each := range []pin{
+		{name: "kind question", value: uint32(sidecar.ThreadKindQuestion), want: 1}, {name: "kind work", value: uint32(sidecar.ThreadKindWork), want: 2},
+		{name: "kind problem", value: uint32(sidecar.ThreadKindProblem), want: 3}, {name: "kind draft reserved", value: uint32(sidecar.ThreadKindDraft), want: 4},
+		{name: "what asked", value: uint32(sidecar.ThreadWhatAsked), want: 1}, {name: "what prose", value: uint32(sidecar.ThreadWhatProse), want: 2},
+		{name: "what ask", value: uint32(sidecar.ThreadWhatAsk), want: 3}, {name: "what redacted", value: uint32(sidecar.ThreadWhatRedacted), want: 4},
+		{name: "what uncommitted", value: uint32(sidecar.ThreadWhatUncommitted), want: 10},
+		{name: "what unpushed", value: uint32(sidecar.ThreadWhatUnpushed), want: 11},
+		{name: "what unmerged", value: uint32(sidecar.ThreadWhatUnmerged), want: 12},
+		{name: "what worktree", value: uint32(sidecar.ThreadWhatWorktree), want: 13}, {name: "what stash", value: uint32(sidecar.ThreadWhatStash), want: 14},
+		{name: "what pull request", value: uint32(sidecar.ThreadWhatPullRequest), want: 15},
+		{name: "what unreadable", value: uint32(sidecar.ThreadWhatUnreadable), want: 16},
+		{name: "what later list", value: uint32(sidecar.ThreadWhatLaterList), want: 20},
+		{name: "what parked call", value: uint32(sidecar.ThreadWhatParkedCall), want: 21},
+		{name: "what job result", value: uint32(sidecar.ThreadWhatJobResult), want: 22},
+		{name: "what checkpoint", value: uint32(sidecar.ThreadWhatCheckpoint), want: 23},
+		{name: "what child branch", value: uint32(sidecar.ThreadWhatChildBranch), want: 24},
+		{name: "what workspace", value: uint32(sidecar.ThreadWhatWorkspace), want: 25},
+		{name: "what editor draft", value: uint32(sidecar.ThreadWhatEditorDraft), want: 26},
+		{name: "source run", value: uint32(sidecar.ThreadSourceRun), want: 1}, {name: "source session", value: uint32(sidecar.ThreadSourceSession), want: 2},
+		{name: "source folder", value: uint32(sidecar.ThreadSourceFolder), want: 3},
+		{name: "state open", value: uint32(sidecar.ThreadStateOpen), want: 1}, {name: "state finishing", value: uint32(sidecar.ThreadStateFinishing), want: 2},
+		{name: "state finished", value: uint32(sidecar.ThreadStateFinished), want: 3}, {name: "state dropped", value: uint32(sidecar.ThreadStateDropped), want: 4},
+		{name: "state gone unmerged", value: uint32(sidecar.ThreadStateGoneUnmerged), want: 5},
+		{name: "by person", value: uint32(sidecar.ThreadCloserPerson), want: 1}, {name: "by agent", value: uint32(sidecar.ThreadCloserAgent), want: 2},
+		{name: "by evidence", value: uint32(sidecar.ThreadCloserEvidence), want: 3},
+		{name: "by someone else", value: uint32(sidecar.ThreadCloserSomeoneElse), want: 4}, {name: "by bot", value: uint32(sidecar.ThreadCloserBot), want: 5},
+		{name: "by unknown", value: uint32(sidecar.ThreadCloserUnknown), want: 6},
+		{name: "evidence answer", value: uint32(sidecar.ThreadEvidenceAnswer), want: 1},
+		{name: "evidence withdrawn", value: uint32(sidecar.ThreadEvidenceWithdrawn), want: 2},
+		{name: "evidence next message", value: uint32(sidecar.ThreadEvidenceNextMessage), want: 3},
+		{name: "evidence reachable", value: uint32(sidecar.ThreadEvidenceReachable), want: 4},
+		{name: "evidence merged pull request", value: uint32(sidecar.ThreadEvidenceMergedPullRequest), want: 5},
+		{name: "evidence patch ids", value: uint32(sidecar.ThreadEvidencePatchIds), want: 6},
+		{name: "evidence diff patch id", value: uint32(sidecar.ThreadEvidenceDiffPatchId), want: 7},
+		{name: "evidence pushed", value: uint32(sidecar.ThreadEvidencePushed), want: 8},
+		{name: "evidence settled", value: uint32(sidecar.ThreadEvidenceSettled), want: 9},
+		{name: "evidence dropped", value: uint32(sidecar.ThreadEvidenceDropped), want: 10},
+		{name: "evidence finished", value: uint32(sidecar.ThreadEvidenceFinished), want: 11},
+		{name: "evidence cleared", value: uint32(sidecar.ThreadEvidenceCleared), want: 12},
+		{name: "waits on person", value: uint32(sidecar.ThreadWaitsOnPerson), want: 1},
+		{name: "waits on reviewer", value: uint32(sidecar.ThreadWaitsOnReviewer), want: 2},
+		{name: "waits on ci", value: uint32(sidecar.ThreadWaitsOnCi), want: 3}, {name: "waits on upstream", value: uint32(sidecar.ThreadWaitsOnUpstream), want: 4},
+	} {
+		if each.value != each.want {
+			t.Errorf("%s is %d, want %d", each.name, each.value, each.want)
+		}
+	}
+}
+
+// A synthetic ur credential in an ask is already marked in the pending version and in
+// the thread event. Matching it again keeps its id. A later answer passes the same check.
+func TestThreadRecordRedactsBeforeMatchingAndNotifying(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	record := first.open()
+	store, reader := testThreadStore(t, record), testThreadStore(t, second.open())
+	secret := "ur_sk_0123456789abcdef0123456789abcdef"
+	ask := &sidecar.Thread{
+		Kind: sidecar.ThreadKindQuestion, What: sidecar.ThreadWhatAsk,
+		Title: "Check " + secret, Why: "because " + secret, Next: "rotate " + secret,
+		DefaultChoice: "disable " + secret, Where: sidecar.ThreadWhere{Message: "Check " + secret},
+	}
+	check := func(thread *sidecar.Thread) {
+		t.Helper()
+		words := []string{thread.Title, thread.Why, thread.Next, thread.DefaultChoice, thread.Where.Message}
+		if thread.Close != nil {
+			words = append(words, thread.Close.Text)
+		}
+		for _, word := range words {
+			if strings.Contains(word, secret) || !strings.Contains(word, "[REDACTED:") {
+				t.Fatal("a thread word reached a reader without its marker")
+			}
+		}
+	}
+	observed := 0
+	unlisten := store.AddListener(func(version *sidecar.ThreadVersion) {
+		observed++
+		check(version.Thread)
+	})
+	defer unlisten()
+	filed, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: ask, Agent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(filed.Version.Thread)
+	if !strings.Contains(ask.Title, secret) {
+		t.Fatal("mutated the caller's words")
+	}
+	id := filed.Version.Thread.Id
+	again, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: ask, Agent: true})
+	if err != nil || again.Opened || again.Version.Thread.Id != id {
+		t.Fatalf("repeat: %v", err)
+	}
+	evidence := &sidecar.ThreadClose{By: sidecar.ThreadCloserPerson, AtMillis: world.clock.Now().UnixMilli(), Evidence: sidecar.ThreadEvidenceNextMessage, Text: "rotate " + secret}
+	if _, err := store.Close(t.Context(), id, sidecar.ThreadStateFinished, evidence, sidecar.RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 2 {
+		t.Fatalf("events: %d", observed)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	held, err := reader.Get(t.Context(), id)
+	if err != nil || held.Thread.Close == nil {
+		t.Fatalf("read answer: %v", err)
+	}
+	check(held.Thread)
+}
