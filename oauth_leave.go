@@ -23,6 +23,7 @@ import (
 
 // What leaving would do, for the person's confirmation: never a credential.
 type ConnectionLeavePlan struct {
+	Plans []*PlanEndPlan `json:"plans,omitempty"`
 	// Each of the member's connections as its Disconnect would go, the calendar links that name it first.
 	Connections []*ConnectionDisconnectPlan `json:"connections"`
 	// The calendar links whose app passwords or addresses the person revokes at their providers.
@@ -31,6 +32,7 @@ type ConnectionLeavePlan struct {
 
 // What leaving came to.
 type ConnectionLeaving struct {
+	Plans []*PlanEnded `json:"plans,omitempty"`
 	// Each connection's Disconnect, in the plan's order: one whose token was not ended keeps its repo and its links, its
 	// record removed, unless the person went on anyway.
 	Connections []*ConnectionDisconnected `json:"connections"`
@@ -52,6 +54,7 @@ type ConnectionLeaveArgs struct {
 // The person's Leave on one device: see the file header.
 type ConnectionLeave struct {
 	disconnect *ConnectionDisconnect
+	plans      func() (*PlanEnd, error)
 }
 
 // The member's connections, in the store's order, and the calendar links as they stand.
@@ -95,6 +98,16 @@ func (self *ConnectionLeave) Plan(ctx context.Context) (*ConnectionLeavePlan, er
 			return nil, err
 		}
 		plan.Connections = append(plan.Connections, connection)
+	}
+	if self.plans != nil {
+		end, err := self.plans()
+		if err != nil {
+			return nil, err
+		}
+		plan.Plans, err = end.LeavePlan(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return plan, nil
 }
@@ -148,6 +161,15 @@ func (self *ConnectionLeave) Leave(ctx context.Context, args *ConnectionLeaveArg
 			if !errors.Is(err, ErrConnectionNotRevoked) {
 				return leaving, err
 			}
+			notRevoked = append(notRevoked, err)
+		}
+	}
+	if self.plans != nil {
+		end, err := self.plans()
+		if err == nil {
+			leaving.Plans, err = end.Leave(ctx, args.Origin, args.Anyway)
+		}
+		if err != nil {
 			notRevoked = append(notRevoked, err)
 		}
 	}

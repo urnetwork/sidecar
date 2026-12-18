@@ -156,6 +156,9 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		}
 	}()
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
+	if end.stopReason == string(InferErrorPlanLimit) {
+		self.workEntryAgent().workActivity.setPlanWait(self.id, end.errorMessage)
+	}
 	self.finishWorkProgress(end.stopReason)
 	self.workActivityChanged()
 	if end.stopReason == HarnessStopEnded {
@@ -711,6 +714,10 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	}
 	response := &harnessResponseUsage{Call: stream.actualUsage, ContextWindow: uint64(max(resolution.Entry.ContextWindow, 0)),
 		Billing: harnessMeterBilling(resolution.Entry)}
+	if resolution.Entry.Kind == InferCatalogKindPlan && stream.actualUsage != nil {
+		response.Plan = resolution.Entry.Provider
+		response.Exit = stream.actualUsage.planExit
+	}
 	response.RunNanoUsd = self.countUsage(response.Call, failure == nil)
 	hasTools := len(stream.toolIndexes) != 0
 	if failure != nil || !hasTools {
@@ -734,6 +741,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stream.start()
 	message := stream.message(stopReason, "")
 	message.object.set(harnessResponseUsageMember, response)
+	if response.Plan != "" && stream.actualUsage.planReasoning != nil {
+		message.object.set(harnessPlanReasoningMember, stream.actualUsage.planReasoning)
+	}
 	asksPerson := slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return call.Name == HarnessToolAskPerson })
 	if asksPerson {
 		message.object.set(harnessQuestionPromptIdMember, self.questionPrompt.Entry.Key)

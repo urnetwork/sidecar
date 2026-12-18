@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
@@ -19,6 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -285,5 +289,100 @@ func TestSignWindowDelegationSignsForAComputeExit(t *testing.T) {
 		if _, err := bridgeSignWindowDelegation(request(target), identity, compiled, maxLifetime, now, sign, nil); !errors.Is(err, ErrBridgeDelegationRefused) {
 			t.Errorf("a delegation to %s: %v", target, err)
 		}
+	}
+}
+
+// The page and the native device can use only the names in the head the
+// current base names. Neither a stale version nor a different chain suffices.
+func TestChosenExitNeedsCurrentConfigNames(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: net.peer.sidecarId.Bytes(), Name: "studio"},
+	}})
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	device := &Sidecar{}
+	device.authorities.authority = &ConfigAuthority{client: client}
+
+	base := net.log.State().Base()
+	held := configClientLocalHead{version: base.GetConfigVersion(), head: net.view().Head()}
+	if copy(held.chain[:], base.GetConfigHeadSha256()) != len(held.chain) {
+		t.Fatal("missing head digest")
+	}
+	check := func(cached *configClientLocalHead, want bool) {
+		t.Helper()
+		client.localHead.Store(cached)
+		names, err := device.computeConfigSidecarNames(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, found := modelExitId(names, "studio")
+		if found != want || found && id != net.peer.sidecarId {
+			t.Fatalf("resolved %v, found %v, want found %v", id, found, want)
+		}
+	}
+	check(nil, false)
+	check(&held, true)
+	stale := held
+	stale.version++
+	check(&stale, false)
+	other := held
+	other.chain[0] ^= 1
+	check(&other, false)
+}
+
+// A model exit adds exactly one target under a route to the internet, never
+// a device egress or a route entry. Withdrawing permission removes the link.
+func TestChosenExitLinkedOnlyWhereAllowed(t *testing.T) {
+	net := newTestBridgeComputeExitsNet(t)
+	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, `{
+		"tagOwners":{"tag:exit":["autogroup:admin"]},
+		"grants":[{"src":["autogroup:member"],"dst":["autogroup:internet"],"via":["tag:exit"],"allow":["route"]}]
+	}`, map[string]Id{"exit": net.exitTag})
+	// The policy helper compiles an empty statement set. Carry the
+	// suspension this fixture actually signed into the ACL under test.
+	policy.rows.Suspensions = slices.Clone(net.log.State().aclRows.GetSuspensions())
+	if len(policy.rows.Suspensions) != 1 {
+		t.Fatal("the suspended device was not in the compiled ACL")
+	}
+	local := net.computeLocal()
+	_, before := testBridgeCompile(t, net.policyView(policy), local)
+	if len(before.GetComputeExits()) != 0 {
+		t.Fatal("no choice left a link")
+	}
+	id := net.agents["exit b"].sidecarId
+	local.ModelExitIds = []Id{net.peer.sidecarId, id, id, net.agents["draining"].sidecarId, net.agents["suspended"].sidecarId}
+	_, after := testBridgeCompile(t, net.policyView(policy), local)
+	selector := AclSelector{Kind: AclSelectorSidecar, Id: id}.String()
+	links := testBridgeComputeExitLinks(after, selector)
+	if len(after.GetComputeExits()) != 1 || len(links) != 1 || Id(links[0].GetTargetSidecarId()) != id {
+		t.Fatalf("chosen exits %v", after.GetComputeExits())
+	}
+	if !proto.Equal(before.GetEgress(), after.GetEgress()) || !slices.EqualFunc(before.GetEntries(), after.GetEntries(), func(a, b *bridge.BridgeRuleEntry) bool { return proto.Equal(a, b) }) {
+		t.Fatal("the model changed a device route")
+	}
+	policy.local.Compute = &AclComputeBlock{ModelEgress: AclComputeModelEgressDevice}
+	_, denied := testBridgeCompile(t, net.policyView(policy), local)
+	if len(denied.GetComputeExits()) != 0 {
+		t.Fatal("a link after permission was withdrawn")
+	}
+}
+
+// A local choice is a compile input even if the config head is unchanged.
+// Coalesce a burst of updates while preserving the earliest request's clock.
+func TestChosenExitChangesWakeTheBridge(t *testing.T) {
+	clock := &testModelExitClock{now: time.Unix(100, 0)}
+	component := &BridgeComponent{clock: clock, args: &BridgeComponentArgs{ModelExitIds: func(context.Context) []Id { return nil }}, modelExitsChanged: make(chan time.Time, 1)}
+	first := clock.Now()
+	component.RefreshModelExits()
+	clock.now = first.Add(time.Second)
+	component.RefreshModelExits()
+	if len(component.modelExitsChanged) != 1 || !(<-component.modelExitsChanged).Equal(first) {
+		t.Fatal("bridge missed or delayed a selection change")
+	}
+	component.args.ModelExitIds = nil
+	component.RefreshModelExits()
+	if len(component.modelExitsChanged) != 0 {
+		t.Fatal("a bridge without model traffic took a selection")
 	}
 }

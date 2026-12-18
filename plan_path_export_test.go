@@ -1,0 +1,61 @@
+//go:build !ios_extension && !sidecar_http
+
+// The fixture API imports sidecar. Exercise the real router and store across
+// that package boundary without exporting a production sign-in override.
+package sidecar
+
+import (
+	"context"
+	"testing"
+)
+
+// A device's router, model rules, and counters for priced services.
+type PlanRouterForTest struct {
+	InferRouter
+	world   *testInferCheckWorld
+	Key     *HarnessModelsKey
+	Network *ComputeNetworkModels
+	Reads   int
+}
+
+// Count broker catalog lookups, including any made during direct selection.
+func (self *PlanRouterForTest) Entries(ctx context.Context) ([]*InferCatalogEntry, error) {
+	self.Reads++
+	return nil, nil
+}
+
+// Restrict a run and also list the plan in the other providers' exception list.
+func (self *PlanRouterForTest) Limit(run Id) {
+	self.world.marks.runs[run] = []string{inferMarkLimitedUse}
+	self.world.policy.policy.Direct.LimitedUse = append(self.world.policy.policy.Direct.LimitedUse, "grok-plain")
+}
+
+// Any ticket request, budget ask or dispatch to a priced model.
+func (self *PlanRouterForTest) Priced() int {
+	return self.world.budgets.asked + len(self.world.policy.operations) + self.world.dispatched()
+}
+
+// Attach a real personal catalog and path to the check world's router.
+func (self *PlanDeviceForTest) RouterForTest(t *testing.T, version uint64, signin *PlanSignin) *PlanRouterForTest {
+	t.Helper()
+	world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		world.policy.policy.Version = version
+		for _, id := range []string{PlanIdChatGpt, PlanIdGrok} {
+			name := PlanDisclosureId(id)
+			world.policy.policy.Disclosures = append(world.policy.policy.Disclosures, &ComputePolicyDisclosure{Id: name, Version: 1})
+			world.acks.acknowledge(name, 1)
+		}
+	})
+	router := &PlanRouterForTest{InferRouter: world.router, world: world, Key: world.key.read.Key, Network: world.block.network}
+	world.router.remoteCatalog = router
+	settings := DefaultPlanSettings()
+	settings.SignInOn = true
+	path := &planPath{settings: settings, infer: world.settings, clock: self.Device.world.Clock(), checker: world.checker.(*inferSourceChecker),
+		store:  func() (*PlanStore, error) { return self.Plans, nil },
+		tokens: func() (PlanTokenSource, error) { return self.Renewal, nil }, http: self.Renewal.http}
+	world.router.remotePaths.paths[InferCatalogKindPlan] = path
+	if signin != nil {
+		signin.signedIn = path.signedIn
+	}
+	return router
+}

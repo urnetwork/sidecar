@@ -183,6 +183,7 @@ func TestHarnessSidecarEventsFollowPiUnion(t *testing.T) {
 		NewHarnessUiRequestEvent(&HarnessUiRequest{Id: "ui-2", Method: HarnessUiDisclosure, DisclosureId: "inference:none", DisclosureVersion: 2}),
 		NewHarnessUiResponseEvent(&HarnessUiResponse{Id: "ui-1", Value: func() *string { v := "retry"; return &v }()}),
 		NewHarnessUiResponseEvent(&HarnessUiResponse{Id: "ui-2", Acknowledged: true}),
+		NewHarnessPlanLimitEvent(&PlanLimit{Plan: PlanIdGrok, ResetAtMs: 1784491200000}),
 	}
 	lines := harnessGoldenLines(t, "testdata/harness/events/sidecar.jsonl")
 	if len(lines) != len(built) {

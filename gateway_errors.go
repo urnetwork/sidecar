@@ -206,7 +206,10 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 			MessagesType: gatewayErrorTypePermission,
 			Message:      gatewayDisclosureMessage(ctx, inferError, network),
 		}
-	case InferErrorModelRefused, InferErrorServiceModel:
+	case InferErrorPlanLimit:
+		return &gatewayError{Status: http.StatusTooManyRequests, Type: "rate_limit_error", MessagesType: "rate_limit_error",
+			Code: string(InferErrorPlanLimit), Message: message, RetryAfter: time.UnixMilli(inferError.RetryAtMs).Sub(now)}
+	case InferErrorModelRefused, InferErrorServiceModel, InferErrorPlanNotAllowed:
 		return &gatewayError{
 			Status:       http.StatusForbidden,
 			Type:         gatewayErrorTypeInvalidRequest,

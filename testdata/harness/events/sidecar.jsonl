@@ -11,3 +11,4 @@
 {"type":"ui_request","id":"ui-2","method":"disclosure","disclosureId":"inference:none","disclosureVersion":2}
 {"type":"ui_response","id":"ui-1","value":"retry"}
 {"type":"ui_response","id":"ui-2","acknowledged":true}
+{"type":"plan_limit","plan":"grok","resetAtMs":1784491200000,"wait":false,"options":["wait until reset","use a local model","choose a paid model"]}
