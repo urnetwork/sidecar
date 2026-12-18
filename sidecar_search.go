@@ -109,7 +109,9 @@ type SearchRequest struct {
 	Since time.Time
 	Until time.Time
 	// Near hits even when 3 or more exact hits exist.
-	Fuzzy   bool
+	Fuzzy bool
+	// One bundled rg expression over the extracted text.
+	Regex   bool
 	Filters []SearchFieldFilter
 	// Scope all may fetch past §18.4's 25 MiB on a metered link.
 	AllowMetered bool

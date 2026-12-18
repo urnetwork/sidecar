@@ -187,7 +187,7 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	if err != nil {
 		return nil, "", err
 	}
-	query, err := searchParseQuery(request.Text, normalizer)
+	query, err := searchRequestQuery(ctx, request, normalizer)
 	if err != nil {
 		return nil, "", err
 	}

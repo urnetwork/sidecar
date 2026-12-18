@@ -146,6 +146,11 @@ type searchRemoteFallback struct {
 // A remote search over request's scope, or nil where none of it can be asked remotely: a query or filters the wire
 // cannot carry stay on the device (FallbackReason none).
 func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRequest) (*searchRemoteSearch, error) {
+	// The v1 remote request cannot express a regex. Keep it local, including
+	// the ordinary fetch-more path, instead of sending the pattern as words.
+	if request.Regex {
+		return nil, nil
+	}
 	selfId, ok := self.args.SelfId()
 	if !ok {
 		return nil, nil

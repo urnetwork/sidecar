@@ -50,7 +50,7 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur search status [--scope=<scope>] [--repo=<repo>]... [--network=<network>]",
 			"  ur search sync [--repo=<repo>] [--more] [--evict] [--policy=<policy>] [--network=<network>]",
-			"  ur search <query> [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--ref=<ref>] [--agent=<agent>] [--sidecar=<sidecar>] [--member=<member>] [--run=<run>] [--session=<session>] [--kind=<kinds>] [--since=<time>] [--until=<time>] [--path=<prefix>] [--field=<field>]... [--latest | --more] [--group=<group>] [--sort=<sort>] [--limit=<n>] [--cursor=<cursor>] [--untrusted=<untrusted>] [--verify=<verify>] [--fuzzy] [--wait=<duration>] [--include=<include>] [--explain] [--format=<format>]",
+			"  ur search <query> [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--ref=<ref>] [--agent=<agent>] [--sidecar=<sidecar>] [--member=<member>] [--run=<run>] [--session=<session>] [--kind=<kinds>] [--since=<time>] [--until=<time>] [--path=<prefix>] [--field=<field>]... [--latest | --more] [--group=<group>] [--sort=<sort>] [--limit=<n>] [--cursor=<cursor>] [--untrusted=<untrusted>] [--verify=<verify>] [--fuzzy | --regex] [--wait=<duration>] [--include=<include>] [--explain] [--format=<format>]",
 		}, "\n"),
 		summary: "search the encrypted indexes of the repos this device reads",
 		run:     runUrSearch,
@@ -191,6 +191,7 @@ func urSearchParamsOf(cli *urCli, options docopt.Opts) (*urSearchParams, string,
 		filters.PathPrefix != "" || filters.Since != "" || filters.Until != "" || 0 < len(filters.Kind) || 0 < len(filters.Fields) {
 		args.Filters = filters
 	}
+	args.Regex = urOptionBool(options, "--regex")
 	args.Latest, args.More, args.Fuzzy = urOptionBool(options, "--latest"), urOptionBool(options, "--more"), urOptionBool(options, "--fuzzy")
 	if group := urOptionString(options, "--group"); group != "" {
 		if args.GroupBy, err = urSearchChoice("--group", group, "agent", "run", "repo"); err != nil {
