@@ -205,6 +205,8 @@ func TestHarnessMeasuredWorkStartsAtAdmittedInference(t *testing.T) {
 }
 
 func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
 	const readName, askName, queuedName = "read_test", "question_test", "queued_test"
 	const readCallId = "read-call"
 	log := make(chan *HarnessEvent, 64)
@@ -214,7 +216,7 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 	releaseQueued := sync.OnceFunc(func() { close(holdQueued) })
 
 	makeTool := func(name string, tier string, started chan struct{}, release chan struct{}) *HarnessToolSpec {
-		return harnessTestSpec(&harnessTestTool{name: name, tier: tier, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		var tool HarnessTool = &harnessTestTool{name: name, tier: tier, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 			close(started)
 			select {
 			case <-release:
@@ -222,7 +224,12 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		}}, false, HarnessProfileLocal)
+		}}
+		if tier == HarnessToolTierRead {
+			// Only this fixture read is independent. Both writes still share the exclusive key.
+			tool = &harnessLoopIndependentTool{HarnessTool: tool}
+		}
+		return harnessTestSpec(tool, false, HarnessProfileLocal)
 	}
 	ask := harnessTestSpec(&harnessTestTool{name: askName, tier: HarnessToolTierWrite,
 		execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
@@ -231,11 +238,15 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 			return &HarnessToolResult{Text: "Answered.", Trust: HarnessToolTrusted}, err
 		},
 	}, false, HarnessProfileLocal)
+	// Exercise the in-turn dialog. The parked variant is covered by the parked dialog tests.
+	settings := DefaultHarnessSettings()
+	settings.ParkCalls = false
+	settings.JobForegroundLimit = 30 * time.Minute
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		readName:   makeTool(readName, HarnessToolTierRead, startRead, holdRead),
 		askName:    ask,
 		queuedName: makeTool(queuedName, HarnessToolTierWrite, startQueued, holdQueued),
-	}, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { log <- event }})
+	}, &HarnessArgs{Settings: settings, Observer: func(_ Id, event *HarnessEvent) { log <- event }})
 	t.Cleanup(releaseRead)
 	t.Cleanup(releaseQueued)
 	agent := world.agent(t, nil).(*harnessAgent)
@@ -243,7 +254,7 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 	t.Cleanup(detach)
 	world.router.script(harnessToolsCall([3]string{readCallId, readName, "{}"}, [3]string{"ask-call", askName, "{}"},
 		[3]string{"queued-call", queuedName, "{}"}), harnessTextCall("Finished."))
-	if err := agent.Prompt(t.Context(), "Check the queue.", nil); err != nil {
+	if err := agent.Prompt(ctx, "Check the queue.", nil); err != nil {
 		t.Fatal(err)
 	}
 	await := func(match func(event *HarnessEvent) bool) *HarnessEvent {
@@ -254,8 +265,8 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 				if match(event) {
 					return event
 				}
-			case <-t.Context().Done():
-				t.Fatal(t.Context().Err())
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
 			}
 		}
 	}
@@ -272,8 +283,8 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 	request := await(func(event *HarnessEvent) bool { return event.Type == HarnessEventUiRequest }).UiRequest()
 	select {
 	case <-startRead:
-	case <-t.Context().Done():
-		t.Fatal(t.Context().Err())
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 	if request == nil {
 		t.Fatal("no question")
@@ -302,13 +313,13 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 	}
 	select {
 	case <-startQueued:
-	case <-t.Context().Done():
-		t.Fatal(t.Context().Err())
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 	viewOf(AgentStateWorking, 0, 15*time.Second)
 	world.clock.Advance(45 * time.Second)
 	releaseQueued()
-	if err := agent.WaitForIdle(t.Context()); err != nil {
+	if err := agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	viewOf(AgentStateIdle, 0, time.Minute)
@@ -325,8 +336,12 @@ func TestHarnessMeasuredWorkExcludesRetryAndNativeApprovalWaits(t *testing.T) {
 		name: toolName, tier: HarnessToolTierOutward,
 		outward: func(_ *HarnessCall, _ []byte) (*HarnessAuthorizeRequest, error) { return request, nil },
 	}}
+	// Measure the approval while it holds the current turn, including its cancellation.
+	settings := DefaultHarnessSettings()
+	settings.ParkCalls = false
+	settings.JobForegroundLimit = 30 * time.Minute
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{toolName: harnessTestSpec(tool, false, HarnessProfileLocal)},
-		&HarnessArgs{Gate: approval.gate, Approvals: approval.approvals, Observer: func(_ Id, event *HarnessEvent) {
+		&HarnessArgs{Settings: settings, Gate: approval.gate, Approvals: approval.approvals, Observer: func(_ Id, event *HarnessEvent) {
 			if event.Type == HarnessEventApprovalPending {
 				pending <- struct{}{}
 			}

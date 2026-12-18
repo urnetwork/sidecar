@@ -146,6 +146,8 @@ type HarnessSettings struct {
 	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
+	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
+	Threads *ThreadSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
 
@@ -340,7 +342,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
-			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop,
+			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolThreadFile, HarnessToolReportProblem, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -363,6 +365,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		QuestionCallIdByteCount: 512,
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
+		Threads:                 DefaultThreadSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
 		ParkCalls:               true,

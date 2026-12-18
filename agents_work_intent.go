@@ -23,6 +23,7 @@ const (
 // An agent's account of the request. It belongs to the private run, beside
 // the ordinary progress plan, and conveys no authority from the person.
 type agentWorkIntent struct {
+	Asks      []AgentWorkAsk           `json:"asks,omitempty"`
 	FirstPass []string                 `json:"first_pass,omitempty"`
 	Later     []agentWorkLaterItem     `json:"later,omitempty"`
 	Deadline  string                   `json:"deadline,omitempty"`
@@ -38,6 +39,13 @@ type agentWorkLaterItem struct {
 	Text string `json:"text"`
 	Why  string `json:"why"`
 	Kind string `json:"kind"`
+}
+
+// A request in the person's words. Answered names where the agent says it responded.
+// This mark is a claim shown with the result and confers no authority to close a thread.
+type AgentWorkAsk struct {
+	Text     string `json:"text"`
+	Answered string `json:"answered,omitempty"`
 }
 
 // Follow-through the agent intends to do or offer.
@@ -61,6 +69,7 @@ func (self *agentWorkIntent) clone() *agentWorkIntent {
 	copied := *self
 	copied.FirstPass = slices.Clone(self.FirstPass)
 	copied.Later = slices.Clone(self.Later)
+	copied.Asks = slices.Clone(self.Asks)
 	copied.Also = slices.Clone(self.Also)
 	copied.Unclear = slices.Clone(self.Unclear)
 	return &copied
@@ -69,6 +78,7 @@ func (self *agentWorkIntent) clone() *agentWorkIntent {
 // Raw values distinguish omissions from null and let the decoder bound arrays
 // before allocating entries.
 type agentWorkIntentArgs struct {
+	Asks      jsontext.Value `json:"asks"`
 	FirstPass jsontext.Value `json:"first_pass"`
 	Later     jsontext.Value `json:"later"`
 	Deadline  jsontext.Value `json:"deadline"`
@@ -88,7 +98,7 @@ type agentWorkIntentUnclearArgs struct {
 
 // Whether the report supplied any intent member.
 func (self agentWorkIntentArgs) present() bool {
-	return len(self.FirstPass) != 0 || len(self.Later) != 0 || len(self.Deadline) != 0 || len(self.Estimate) != 0 || len(self.Ask) != 0 || len(self.Done) != 0 || len(self.Also) != 0 || len(self.Unclear) != 0
+	return len(self.Asks) != 0 || len(self.FirstPass) != 0 || len(self.Later) != 0 || len(self.Deadline) != 0 || len(self.Estimate) != 0 || len(self.Ask) != 0 || len(self.Done) != 0 || len(self.Also) != 0 || len(self.Unclear) != 0
 }
 
 // Reads optional intent without narrowing the legacy Work plan format.
@@ -139,6 +149,21 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 	if len(self.Estimate) != 0 && (jsonv2.Unmarshal(self.Estimate, &intent.Estimate) != nil || intent.Estimate <= 0) {
 		return nil, fmt.Errorf("%w: estimate must be positive whole minutes", ErrAgentToolArguments)
 	}
+	if len(self.Asks) != 0 {
+		intent.Asks, err = decodeAgentWorkArray[AgentWorkAsk](self.Asks, settings.IntentAskCount, "asks")
+		if err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for i, ask := range intent.Asks {
+			key := strings.ToLower(strings.Join(strings.Fields(ask.Text), " "))
+			if key == "" || seen[key] || utf8.RuneCountInString(ask.Text) > settings.IntentAskCharCount ||
+				utf8.RuneCountInString(ask.Answered) > settings.IntentAskCharCount || (ask.Answered != "" && strings.TrimSpace(ask.Answered) == "") {
+				return nil, fmt.Errorf("%w: asks entry %d needs a distinct request and an optional answer location, each up to %d characters", ErrAgentToolArguments, i+1, settings.IntentAskCharCount)
+			}
+			seen[key] = true
+		}
+	}
 	if len(self.Also) != 0 {
 		intent.Also, err = decodeAgentWorkArray[agentWorkIntentAlso](self.Also, settings.IntentAlsoCount, "also")
 		if err != nil {
@@ -165,7 +190,7 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 			intent.Unclear = append(intent.Unclear, item)
 		}
 	}
-	if len(intent.FirstPass) == 0 && len(intent.Later) == 0 && intent.Deadline == "" && intent.Estimate == 0 && intent.Ask == "" && intent.Done == "" && len(intent.Also) == 0 && len(intent.Unclear) == 0 {
+	if len(intent.Asks) == 0 && len(intent.FirstPass) == 0 && len(intent.Later) == 0 && intent.Deadline == "" && intent.Estimate == 0 && intent.Ask == "" && intent.Done == "" && len(intent.Also) == 0 && len(intent.Unclear) == 0 {
 		return nil, nil
 	}
 	return intent, nil
@@ -210,11 +235,13 @@ func (self agentWorkIntentUnclearArgs) decode(maxCharCount int) (agentWorkIntent
 // The optional model-facing members, with the same item limits as the decoder.
 func agentWorkIntentSchema(settings *AgentWorkSettings) string {
 	return fmt.Sprintf(`"ask":{"type":"string","maxLength":%[1]d,"description":"The person's request in their words."},`+
+		`"asks":{"type":"array","maxItems":%[7]d,"description":"Each request in the person's words. In your last plan give where you answered it, or file the request with thread_file.","items":{"type":"object","properties":{`+
+		`"text":{"type":"string","maxLength":%[8]d},"answered":{"type":"string","maxLength":%[8]d}},"required":["text"],"additionalProperties":false}},`+
 		`"done":{"type":"string","maxLength":%[1]d,"description":"What the result must be and how to check it."},`+
-		`"first_pass":{"type":"array","maxItems":%[7]d,"items":{"type":"string","maxLength":%[3]d}},`+
+		`"first_pass":{"type":"array","maxItems":%[9]d,"items":{"type":"string","maxLength":%[3]d}},`+
 		`"estimate":{"type":"integer","minimum":1,"description":"The first pass in minutes."},`+
 		`"deadline":{"type":"string","maxLength":%[3]d,"description":"The agreed time, or propose from the first-pass estimate."},`+
-		`"later":{"type":"array","maxItems":%[8]d,"items":{"type":"object","properties":{`+
+		`"later":{"type":"array","maxItems":%[10]d,"items":{"type":"object","properties":{`+
 		`"text":{"type":"string","maxLength":%[3]d},"why":{"type":"string","maxLength":%[3]d},`+
 		`"kind":{"type":"string","enum":[%[5]q,%[6]q]}},"required":["text","why","kind"],"additionalProperties":false}},`+
 		`"also":{"type":"array","maxItems":%[2]d,"items":{"type":"object","properties":{`+
@@ -225,5 +252,5 @@ func agentWorkIntentSchema(settings *AgentWorkSettings) string {
 		`"default":{"type":"string","maxLength":%[3]d},"question":{"type":"string","maxLength":%[3]d}},`+
 		`"required":["text"],"additionalProperties":false}}`,
 		settings.IntentTextCharCount, settings.IntentAlsoCount, settings.IntentItemCharCount, settings.IntentUnclearCount,
-		agentWorkIntentDo, agentWorkIntentOffer, settings.FirstPassCount, settings.LaterCount)
+		agentWorkIntentDo, agentWorkIntentOffer, settings.IntentAskCount, settings.IntentAskCharCount, settings.FirstPassCount, settings.LaterCount)
 }
