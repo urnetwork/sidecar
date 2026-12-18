@@ -139,10 +139,12 @@ type harnessAgent struct {
 	profile       HarnessProfile
 	run           *HarnessRun
 	workspace     *harnessWorkspace
-	toolSet       *harnessToolSet
-	subscribers   *harnessSubscribers
-	workEvents    harnessWorkEvents
-	maxTurns      int
+	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
+	threadCheck harnessThreadCheck
+	toolSet     *harnessToolSet
+	subscribers *harnessSubscribers
+	workEvents  harnessWorkEvents
+	maxTurns    int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -207,6 +209,7 @@ type harnessAgent struct {
 	workSlotHeld bool
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
+	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
@@ -435,7 +438,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessModeSections(self.mode, saltLine, self.harness.threadsTaught(), skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -989,7 +992,7 @@ func (self *harnessAgent) Close() {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
-	if err := self.workspace.Remove(); err != nil {
+	if err := self.closeThreadWorkspace(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
 	self.subscribers.close()

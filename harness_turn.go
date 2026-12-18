@@ -72,6 +72,7 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	self.threadCheck = harnessThreadCheck{}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -99,6 +100,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		return
 	}
 	self.startQuestionPrompt(ctx, entry)
+	self.threadsNextMessage(ctx, input.origin, input.text)
 	self.startMeter(entry.Timestamp())
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
@@ -169,6 +171,17 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		}
 	}
 	ended := NewHarnessAgentEndEvent(newMessages, false)
+	// what the run left open (§36.10's result, §7.6): a run that ended otherwise is checked now
+	leftOpen := self.threadsLeftOpen(newMessages, end)
+	self.stateLock.Lock()
+	self.lastLeftOpen = leftOpen
+	self.stateLock.Unlock()
+	if 0 < len(leftOpen) {
+		ended.fields.set(harnessThreadsLeftOpenMember, leftOpen)
+	}
+	if len(self.threadCheck.asks) > 0 {
+		ended.fields.set("asks", slices.Clone(self.threadCheck.asks))
+	}
 	if decisions := harnessQuestionDecisions(newMessages); len(decisions) != 0 {
 		ended.fields.set(harnessQuestionDecisionsMember, decisions)
 		self.harness.questions.emit(self.id, ended)
@@ -347,9 +360,14 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		}
 		pending = self.takeFollowUps()
 		if len(pending) == 0 {
+			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
+			if self.threadsEndCheck(ctx, newMessages) {
+				continue
+			}
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
 		self.run.startPrompt()
+		self.threadCheck = harnessThreadCheck{}
 		followUp = true
 		turnCount = 0
 	}
