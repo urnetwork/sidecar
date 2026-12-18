@@ -252,6 +252,8 @@ type MailInboxRead struct {
 	// From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References and
 	// Authentication-Results, in that order, each one line (MailClient.Read).
 	Headers []*MailInboxHeader `json:"headers"`
+	// A list field was present. Unsubscribe still validates the message independently at the tap.
+	ListMail bool `json:"list_mail,omitempty"`
 	// The first text part's text, decoded: no HTML part, so no remote content.
 	Text        string                 `json:"text"`
 	Attachments []*MailInboxAttachment `json:"attachments"`
@@ -595,6 +597,7 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 	result := &MailInboxRead{
 		MailInboxMessage: *message,
 		Headers:          []*MailInboxHeader{},
+		ListMail:         read.listMail,
 		Text:             read.Text,
 		Attachments:      []*MailInboxAttachment{},
 		TlsStatement:     read.LabelStatement,

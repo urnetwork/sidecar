@@ -650,3 +650,17 @@ func TestMailBlockPreviewAndSpamSelection(t *testing.T) {
 		t.Fatal("current summary failed", err)
 	}
 }
+
+// B19 receives only a display hint. An authorized read must never subscribe or expose the list target.
+func TestMailBlockReadShowsListControlWithoutItsTarget(t *testing.T) {
+	world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	read, err := world.client.ReadMessage(t.Context(), ref)
+	if err != nil || !read.ListMail || list.dialCount() != 0 {
+		t.Fatal("list hint missing or read contacted the list", err)
+	}
+	for _, header := range read.Headers {
+		if header.Name == "List-Unsubscribe" || header.Name == "List-Id" {
+			t.Fatal("list header reached display")
+		}
+	}
+}
