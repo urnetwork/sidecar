@@ -40,3 +40,28 @@ func (self *harnessSidecarThreads) threadFileFolder(folder string, added bool) {
 // On Windows the volume serial and file index come from the confined
 // handle. The name and timestamp alone do not identify the same file.
 var fileFolderDiskId func(*os.Root, string, os.FileInfo) (uint64, uint64)
+
+// Compare live, authorized folder ids with the run's per-file cursor.
+// Keep only the newest notice for each exact file (QD-2031).
+func (self *Sidecar) FilePromptSaves(folder string, seen map[Id]uint64) []FilePromptSave {
+	identity := self.Identity()
+	if identity == nil || len(seen) == 0 {
+		return nil
+	}
+	ids := self.FileFolderIds(folder)
+	if len(ids) == 0 {
+		return nil
+	}
+	active := self.editors()
+	active.stateLock.Lock()
+	defer active.stateLock.Unlock()
+	var saves []FilePromptSave
+	for _, save := range active.promptSaves {
+		last, known := seen[save.FileId]
+		id, current := ids[save.Path]
+		if known && current && save.Sequence > last && save.device == identity.SidecarId && id == save.FileId {
+			saves = append(saves, save)
+		}
+	}
+	return saves
+}

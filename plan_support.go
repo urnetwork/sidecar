@@ -37,6 +37,7 @@ type sidecarPlans struct {
 
 	storeLock sync.Mutex
 	store     *PlanStore
+	renewer   *PlanRenewer
 }
 
 // The Sidecar's plan store (plan_store.go), made once over its connection store and plan definitions, with the

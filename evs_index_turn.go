@@ -33,21 +33,40 @@ func indexTurnName(runId, nodeId Id) []byte {
 // A transcript link is bound by its written spelling and its span within
 // the line. Calls have no span and must name a corresponding path operand.
 func indexLineLinks(words []fileWords, held []*protocol.FileLink) ([]*protocol.FileLink, []*protocol.FileLink) {
-	matched := []*protocol.FileLink{}
-	var text string
-	var names []string
-	for _, part := range words {
-		text += part.text
-		names = append(names, part.paths...)
+	// Offsets restart on each line. Consume only one link for each
+	// occurrence, retaining all later occurrences in their stored order.
+	type occurrence struct {
+		written string
+		start   uint64
+		length  uint32
+		kind    uint32
+		who     uint32
 	}
+	if len(held) == 0 {
+		return nil, nil
+	}
+	available := map[occurrence]int{}
+	var offset uint64
+	for _, part := range words {
+		who := uint32(3)
+		if part.user {
+			who = 1
+		}
+		for _, name := range part.paths {
+			available[occurrence{written: name, kind: fileToolKind(part.tool), who: who}]++
+		}
+		for _, at := range fileMentionPattern.FindAllStringIndex(part.text, -1) {
+			name := strings.TrimRight(part.text[at[0]:at[1]], ".:")
+			available[occurrence{written: name, start: offset + uint64(at[0]), length: uint32(len(name)), kind: 1, who: who}]++
+		}
+		offset += uint64(len(part.text))
+	}
+	matched := []*protocol.FileLink{}
 	rest := []*protocol.FileLink{}
 	for _, link := range held {
-		end := link.GetStart() + uint64(link.GetLength())
-		if link == nil || end < link.Start || end > uint64(len(text)) {
-			rest = append(rest, link)
-			continue
-		}
-		if link.Length == 0 && slices.Contains(names, link.Written) || link.Length != 0 && text[link.Start:end] == link.Written {
+		key := occurrence{written: link.GetWritten(), start: link.GetStart(), length: link.GetLength(), kind: link.GetKind(), who: link.GetWho()}
+		if available[key] > 0 {
+			available[key]--
 			matched = append(matched, link)
 		} else {
 			rest = append(rest, link)

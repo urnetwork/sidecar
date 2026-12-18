@@ -47,6 +47,7 @@ func TestFileLinkIngestLargeRestart(t *testing.T) {
 	}
 	run.runLock.Lock()
 	run.state.TranscriptAt, run.state.TranscriptLine, run.state.Covered = 927, 15, true
+	run.state.ThreadFolder = env.cwd
 	env.ingest.linkEntryWithLock(run, &protocol.TranscriptBody{})
 	env.ingest.saveRunWithLock(run)
 	run.runLock.Unlock()
@@ -81,6 +82,9 @@ func TestFileLinkIngestLargeRestart(t *testing.T) {
 		restored := load()
 		if restored.state.TranscriptAt != 927 || restored.state.TranscriptLine != 15 || !restored.state.Covered {
 			t.Fatal("lost transcript progress")
+		}
+		if restored.state.ThreadFolder != env.cwd {
+			t.Fatal("lost the session's starting folder")
 		}
 		return restored
 	}
