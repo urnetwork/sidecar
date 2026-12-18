@@ -315,3 +315,33 @@ func TestHarnessJobBashOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The first rendered request advertises the same background parameter
+// that admission recognizes. A job waiter can never itself become a job.
+func TestHarnessJobFirstRequest(t *testing.T) {
+	tool := &harnessTestTool{name: "long_check", tier: HarnessToolTierRead,
+		schema: []byte(`{"type":"object","additionalProperties":false}`)}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	if err := agent.Prompt(t.Context(), "Show available tools.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := world.router.made()
+	if len(requests) != 1 {
+		t.Fatalf("requests %d", len(requests))
+	}
+	found, waiter := false, false
+	for _, declared := range requests[0].Tools {
+		switch declared.Name {
+		case tool.name:
+			found = strings.Contains(string(declared.Schema), `"background"`)
+		case HarnessToolJobWait:
+			waiter = !strings.Contains(string(declared.Schema), `"background"`)
+		}
+	}
+	if !found || !waiter || strings.Contains(string(tool.Schema()), "background") {
+		t.Fatalf("advertised background %v, waiter unchanged %v, native schema %s", found, waiter, tool.Schema())
+	}
+}
