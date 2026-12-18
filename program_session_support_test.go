@@ -63,12 +63,14 @@ func testProgramSessionSupportLogCanary(t *testing.T, log *sidecar.SupportLog) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		starts = append(starts, &sidecar.ProgramPromptStart{
-			ProgramId: sidecar.NewId(), RunId: runId, Name: session.PromptProgramName(prompts[i%len(prompts)], texts[8]),
-			Entry: sidecar.HarnessAgentSpec{Name: "planner", Model: testProgramModel, Profile: sidecar.HarnessProfileLocal,
-				Instructions: instructions[i%len(instructions)]},
-			Trusted: i%2 == 0,
-		})
+		start, err := session.CapturePromptProgram(prompts[i%len(prompts)], "planner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.ProgramId, start.RunId, start.Trusted = sidecar.NewId(), runId, i%2 == 0
+		start.Entry = sidecar.HarnessAgentSpec{Name: "planner", Model: testProgramModel, Profile: sidecar.HarnessProfileLocal,
+			Instructions: instructions[i%len(instructions)]}
+		starts = append(starts, start)
 	}
 	for i, start := range starts {
 		if err := session.RecordPromptProgram(t.Context(), start); err != nil {

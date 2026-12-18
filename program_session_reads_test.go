@@ -165,3 +165,55 @@ func TestPromptProgramReadsAgentsFromItsRuns(t *testing.T) {
 			version.Program.Agents, version.Program.Edges)
 	}
 }
+
+func TestPromptProgramRejectsUnavailableCaptureOrChangedScope(t *testing.T) {
+	host := newTestProgramHost(t)
+	unavailable, err := sidecar.NewProgramSession(&sidecar.ProgramSessionArgs{
+		Store:    func() (*sidecar.ProgramStore, error) { return host.store, nil },
+		Redactor: func() (*sidecar.Redactor, error) { return nil, errors.New("redactor unavailable") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start, err := unavailable.CapturePromptProgram("do not persist", "lead"); start != nil || err == nil {
+		t.Fatal("a missing redactor did not refuse the capture")
+	}
+	for _, bad := range []string{" \t\n", "bad\x00task", "\xff", strings.Repeat("x", sidecar.DefaultProgramSettings().RunInputMaxByteCount+1)} {
+		if start, err := host.records.CapturePromptProgram(bad, "lead"); start != nil || err == nil {
+			t.Fatal("an unusable prompt produced a capture")
+		}
+	}
+	host.redactor.SetPiiHashing(false)
+	start, err := host.records.CapturePromptProgram("First task\nContact alice@example.com", "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start.ProgramId, start.RunId = sidecar.NewId(), sidecar.NewId()
+	start.Entry = sidecar.HarnessAgentSpec{Name: "lead", Model: testProgramModel, Profile: sidecar.HarnessProfileLocal}
+	other := newTestProgramHost(t)
+	if err := other.records.RecordPromptProgram(t.Context(), start); !errors.Is(err, sidecar.ErrProgramInvalid) {
+		t.Fatal("a pending definition could cross vaults")
+	}
+	host.redactor.SetPiiHashing(true)
+	if err := host.records.RecordPromptProgram(t.Context(), start); !errors.Is(err, sidecar.ErrProgramInvalid) {
+		t.Fatal("a pending definition survived stricter redaction")
+	}
+	if len(host.versionsOf(start.ProgramId)) != 0 || len(other.versionsOf(start.ProgramId)) != 0 {
+		t.Fatal("a refused retry appended a version")
+	}
+}
+
+func TestPromptProgramNoReplacementAfterUnusableFirstTurn(t *testing.T) {
+	host := newTestProgramHost(t)
+	host.router.answers = []string{"Waiting.", "Answered."}
+	agent, _ := host.newSession("planner")
+	id := *sidecar.HarnessAgentProgramForTest(agent)
+	if err := agent.Prompt(t.Context(), " \t\n", nil); err != nil {
+		t.Fatal(err)
+	}
+	host.idle(agent)
+	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "A later turn")
+	if len(host.versionsOf(id)) != 0 {
+		t.Fatal("a later turn replaced the unusable first prompt")
+	}
+}
