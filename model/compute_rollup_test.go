@@ -5,11 +5,55 @@ package model
 // against the day rows and the pruned sums, units and refunds compared only while nothing was pruned.
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
 )
+
+// Fail if either decision can write through an unavailable or incomplete host answer.
+type testComputeRetentionTx struct {
+	operator.DbTx
+	err error
+}
+
+// An account insert succeeds in the transaction before the guard reads the host's deletion marker.
+func (self *testComputeRetentionTx) Exec(ctx context.Context, sql string, args ...any) (operator.DbResult, error) {
+	return operator.DbResult{RowsAffected: 1}, nil
+}
+
+// A host read error invalidates even a partial page of decisions.
+func (self *testComputeRetentionTx) ComputePrunableNetworks(ctx context.Context, networkIds []operator.Id, now time.Time) (map[operator.Id]bool, error) {
+	return map[operator.Id]bool{networkIds[0]: true}, self.err
+}
+
+// The creation guard must propagate a failed deletion lookup.
+func (self *testComputeRetentionTx) ComputeNetworkDeleted(ctx context.Context, networkId operator.Id) (bool, error) {
+	return false, self.err
+}
+
+// An ordinary database transaction cannot authorize the removal of any ledger row.
+func TestComputeRollupRequiresRetentionDecisions(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2031, time.March, 12, 2, 0, 0, 0, time.UTC)
+	networkIds := []operator.Id{testComputeRollupId(1)}
+	settings := DefaultComputeLedgerSettings()
+	plain := &testDeleteNetworkTx{}
+	_, _, err := ComputeRollupPruneInTx(nil, ctx, plain, settings, networkIds, now)
+	if !errors.Is(err, operator.ErrNotGranted) || len(plain.statements) != 0 {
+		t.Fatalf("missing capability: %v, %d statements", err, len(plain.statements))
+	}
+	refused := &testComputeRetentionTx{DbTx: plain, err: errors.New("retention read failed")}
+	_, _, err = ComputeRollupPruneInTx(nil, ctx, refused, settings, networkIds, now)
+	if !errors.Is(err, refused.err) || len(plain.statements) != 0 {
+		t.Fatalf("failed retention read: %v, %d statements", err, len(plain.statements))
+	}
+	if err := computeEnsureAccountInTx(ctx, refused, networkIds[0], now); !errors.Is(err, refused.err) {
+		t.Fatalf("failed deletion lookup: %v", err)
+	}
+}
 
 // A test id from a byte.
 func testComputeRollupId(b byte) operator.Id {
