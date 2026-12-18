@@ -344,6 +344,13 @@ func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
 // What has been observed over the run, including compaction and failed calls.
 // An agent holds this under stateLock and restores it before opening the run.
 type harnessMeterAccounting struct {
+	// Set only when this agent observes the run from its start. A reopened journal
+	// without the original entry model must not become an assumed plain baseline.
+	entryModel   string
+	completed    time.Time
+	refined      bool
+	charged      bool
+	incomplete   bool
 	hedges       uint64
 	hedgeNanoUsd uint64
 	started      time.Time
@@ -368,6 +375,11 @@ func (self *harnessMeterAccounting) add(usage *InferUsage) {
 func (self *harnessAgent) countUsage(usage *InferUsage, answered bool) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if usage == nil {
+		self.meter.incomplete = true
+	} else {
+		self.meter.charged = true
+	}
 	self.meter.add(usage)
 	if answered {
 		self.meter.turns += 1
@@ -387,6 +399,7 @@ func (self *harnessAgent) startMeter(at time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.meter.started.IsZero() {
+		self.meter.entryModel = self.model
 		self.meter.started = at
 	}
 }

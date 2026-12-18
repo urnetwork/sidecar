@@ -430,6 +430,14 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	} else {
 		hold.end(usage, failure, started)
 	}
+	if trial != nil {
+		self.stateLock.Lock()
+		self.meter.refined = true
+		if usage == nil {
+			self.meter.incomplete = true
+		}
+		self.stateLock.Unlock()
+	}
 	if usage != nil {
 		total := self.countUsage(usage, false)
 		if mentor {

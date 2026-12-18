@@ -123,6 +123,12 @@ func TestProgramRefineCopiedProbesAndOneDelivery(t *testing.T) {
 	if !agent.Run().Tainted() || len(tainted) != len(requests) || slices.Contains(tainted[2:], false) {
 		t.Fatalf("model calls lost taint: %v", tainted)
 	}
+	// The four simulated tool responses had recorded zero cost. The other eight
+	// calls, including the rejected diff and its correction, were 1,000 each.
+	charge := agent.(*harnessAgent).completedProgramCharge()
+	if charge == nil || !charge.refined || charge.incomplete || charge.nanoUsd != 8000 {
+		t.Fatalf("refined meter: %+v", charge)
+	}
 	if evidence := world.firstSendEvidence(t, agent); !slices.Equal(evidence, []string{"device", "presence"}) {
 		t.Fatalf("delivery approvals: %v", evidence)
 	}

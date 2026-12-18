@@ -205,6 +205,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastStopReason = end.stopReason
+		self.meter.completed = time.Time{}
+		if end.stopReason == HarnessStopEnded {
+			self.meter.completed = self.harness.clock.Now()
+		}
 		self.lastCheckPassed = self.amplifier.checks.status == "passed"
 		self.lastBranches = branches
 		for i := len(newMessages) - 1; 0 <= i; i-- {
