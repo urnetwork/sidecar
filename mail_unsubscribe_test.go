@@ -596,3 +596,49 @@ func TestMailUnsubscribeCardShowsTheDestination(t *testing.T) {
 		t.Errorf("a host that is not the URL's takes an approval:\n%s", render.Text())
 	}
 }
+
+// A standalone B19 approval creates the same bounded claim as the wizard before opening any egress.
+func TestMailUnsubscribeStandaloneUsesTheMailboxClaimTimeout(t *testing.T) {
+	world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	vault, err := world.client.Vault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultMailVaultSettings()
+	settings.Block.ClaimTimeout = 37 * time.Second
+	vault.settings = settings
+	now := world.client.clock.Now()
+	sawClaim := make(chan bool, 1)
+	state := world.client.unsubscribeState()
+	state.stateLock.Lock()
+	state.egress = func() (*FetchClient, FetchSessionOpener, error) {
+		fetch, open, err := list.egress()
+		if err != nil {
+			return nil, nil, err
+		}
+		return fetch, func(ctx context.Context) (FetchSession, error) {
+			book, err := world.client.blockBook(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, job := range book.decisions {
+				if job.Claim == world.client.sidecarId && job.ClaimUntil == now.Add(settings.Block.ClaimTimeout).UnixMilli() {
+					select {
+					case sawClaim <- true:
+					default:
+					}
+				}
+			}
+			return open(ctx)
+		}, nil
+	}
+	state.stateLock.Unlock()
+	if _, err := world.client.Unsubscribe(t.Context(), ref, &MailUnsubscribeArgs{Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sawClaim:
+	default:
+		t.Fatal("no claim under this mailbox's schedule before opening egress")
+	}
+}

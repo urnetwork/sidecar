@@ -54,7 +54,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/mjl-/mox/dkim"
 	moxdns "github.com/mjl-/mox/dns"
@@ -275,7 +274,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 			job = &mailBlockDecision{
 				Sender: sender, Device: self.sidecarId, Batch: NewId(), Created: now.UnixMilli(), Finished: now.UnixMilli(),
 				Card:  MailBlockCard{Key: sender.key(), Decision: "unsubscribe", Unsubscribe: "post"},
-				Claim: self.sidecarId, ClaimUntil: now.Add(10 * time.Minute).UnixMilli(), Refs: []string{ref.String()},
+				Claim: self.sidecarId, ClaimUntil: now.Add(book.vault.settings.blockSettings().ClaimTimeout).UnixMilli(), Refs: []string{ref.String()},
 				State: "pending", Target: prepared.target.String(),
 			}
 			if existing != nil {
