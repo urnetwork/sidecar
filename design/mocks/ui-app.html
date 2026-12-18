@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -4056,6 +4056,403 @@ Keep using SayGM?
 </div>
 </div>
 <figcaption><small>CN6 · UI-52 · CO-103, CO-104</small><strong id="overruns-console-title">The console question</strong>The arrow marks keyboard focus only. Stop using opens the model preview before any policy change. Only the person can reply on the controlling terminal.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="google-plan">
+<header>
+<h2>Google AI plans</h2>
+<p>Compare a personal computer with another computer and an enclave. These examples show the planned connection alongside its unavailable state. The release and setup checks must pass before a connection can start.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Google AI plans">
+<a href="#google-plan-disclosure"><b>T61</b>Before connecting</a>
+<a href="#google-plan-unavailable"><b>T61</b>Before release</a>
+<a href="#google-plan-where"><b>T61</b>Choose a machine</a>
+<a href="#google-plan-install"><b>T61</b>Install or update</a>
+<a href="#google-plan-local"><b>T61</b>Sign in on this computer</a>
+<a href="#google-plan-relay"><b>T61</b>Relay · open the address</a>
+<a href="#google-plan-code"><b>T61</b>Relay · enter the code</a>
+<a href="#google-plan-enclave"><b>T61</b>Set up the enclave</a>
+<a href="#google-plan-relay-enclave"><b>T61</b>Sign in to the enclave</a>
+<a href="#google-plan-code-enclave"><b>T61</b>Relay · enclave code</a>
+<a href="#google-plan-restart"><b>T61</b>After an enclave restart</a>
+<a href="#google-plan-ready"><b>T61</b>A connected computer</a>
+<a href="#google-plan-disconnect"><b>T61</b>Disconnect a computer</a>
+<a href="#google-plan-plans"><b>A6</b>Two connections</a>
+<a href="#google-plan-pick"><b>T4</b>Pick a Google model</a>
+<a href="#google-plan-show"><b>T4</b>Show all · Connect</a>
+<a href="#google-plan-run"><b>T19</b>A managed task</a>
+<a href="#google-plan-prompt"><b>T21</b>A permission prompt</a>
+<a href="#google-plan-limit"><b>T23</b>Plan limit reached</a>
+<a href="#google-plan-exit"><b>T24</b>Choose the origin</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet ex-wide" id="google-plan-disclosure" aria-labelledby="google-plan-disclosure-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Plans</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Connect Google AI</h3>
+<code>plan:google · version 1 · none: not in a TEE · asks before connecting
+Summary: Runs tasks on your own Google AI plan, in Google&#x27;s own Antigravity on your computer or in your
+enclave. Google reads everything in these tasks.
+
+Could be exposed
+- Each task, and everything Antigravity reads, writes and runs for it, your files, the tools&#x27; results
+  and the mail and calendar items it reads through sidecar, goes in plaintext to Google, under your
+  account. Unless you turn off Enable Telemetry in Antigravity&#x27;s settings, Google uses these
+  conversations to improve its models, and its staff and contractors may read them.
+- For a Claude model in Antigravity, Anthropic reads them too, under its terms.
+- Your plan&#x27;s limits and terms apply, and following them is up to you. Google&#x27;s terms allow running
+  its own Antigravity from another app, as this does. If Google&#x27;s systems still flag your account,
+  Google suspends your Antigravity access alone, and you can appeal.
+- Antigravity edits files and runs commands on the computer or in the enclave where it runs, each
+  after your OK, unless you choose Accept edits for a run.
+- Anyone who can use that computer unlocked can use your plan there, and so can an agent you run.
+- Google sees the address of the computer or enclave that runs it.
+
+Private
+- sidecar never holds your Google login: Antigravity keeps it where you signed in.
+- URnetwork&#x27;s servers never see your tasks, the results or which model you use.
+- Only your own devices can send it a task. No other member of your network can use your plan.</code>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-where">Continue</a><span>Cancel</span></div>
+</div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-disclosure-title">Before connecting</strong>Read the complete version 1 draft before the first connection. Only the person can start it. Production use waits for the release checks.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-unavailable" aria-labelledby="google-plan-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Plans</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Google AI</h3>
+<div class="ex-chunk ex-warn">
+<h4>Setup unavailable</h4>
+<p>You can connect when this version of ur supports your Google AI plan.</p>
+</div>
+<div class="ex-ops"><span class="ex-off">Connect</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-unavailable-title">Before release</strong>Never start an installation or a sign-in without the required release, verified setup source and eligible host.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-where" aria-labelledby="google-plan-where-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Plans</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Where Antigravity runs</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>This computer<small>Antigravity not found</small></span><b>Install guide</b></div>
+<div class="ex-row"><span>Studio desktop<small>Antigravity 1.5.2 is too old</small></span><b>Update</b></div>
+<div class="ex-row"><span>dana-laptop<small>Not signed in</small></span><b>Sign in</b></div>
+<div class="ex-row"><span>Your enclave<small>No setup yet</small></span><b>Set up</b></div>
+</div>
+<p>Google AI runs in Google’s own Antigravity. sidecar never sees your Google login.</p>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-install">Setup instructions</a><a class="ex-link" href="#google-plan-relay">Sign in</a><a class="ex-link" href="#google-plan-enclave">Enclave</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-where-title">Choose a machine</strong>List computers belonging to this person and their own enclave. Each connection belongs to one machine. A phone can ask a connected computer to run a task.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-install" aria-labelledby="google-plan-install-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>On your computer</h3>
+<div class="ex-chunk">
+<h4>Antigravity not found</h4>
+<p>Install Google’s Antigravity on this computer.</p>
+<div class="ex-ops"><span>Google’s install guide</span><span class="ex-off">Copy install command</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Antigravity 1.5.2 is too old</h4>
+<p>Update Antigravity on Studio desktop.</p>
+<div class="ex-ops"><span>Google’s update guide</span><span class="ex-off">Copy update command</span></div>
+</div>
+<p>Verified commands unavailable. Open Google’s instructions on the computer you want to use.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-install-title">Install or update</strong>The command slots stay disabled until the actual instructions for that platform are verified. The person installs and updates Google’s application on a computer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-local" aria-labelledby="google-plan-local-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>This computer</h3>
+<span class="ex-tag ex-ok">Antigravity 1.5.24</span>
+<h4>Not signed in</h4>
+<p>Open Google’s page in your browser. Antigravity keeps the login here.</p>
+<div class="ex-ops"><span class="ex-main">Sign in</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-local-title">Sign in on this computer</strong>Open the company’s page in the system browser. The app receives no Google password or login token.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-relay" aria-labelledby="google-plan-relay-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on dana-laptop</h3>
+<span class="ex-tag ex-selected">1 of 2</span>
+<h4>Open this address and sign in</h4>
+<code>https://accounts.example.test/sign-in</code>
+<div class="ex-ops"><span>Copy</span><a class="ex-main" href="#google-plan-code">Open</a></div>
+<p>Use Google’s page in your browser. Return here with the code.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-relay-title">Relay · open the address</strong>Only the address supplied by the selected Antigravity instance is relayed to the person. This drawing uses an inert address. Never store it with the session.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-code" aria-labelledby="google-plan-code-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on dana-laptop</h3>
+<span class="ex-tag ex-selected">2 of 2</span>
+<h4>Paste the code Google shows</h4>
+<div class="ex-chunk">
+<small>One-time code</small>
+<p>•••• ••••</p>
+</div>
+<p>Sent only to dana-laptop through your encrypted connection.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-ready">Done</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-code-title">Relay · enter the code</strong>Pass the code straight to the waiting sign-in process. Clear the field when it closes, succeeds or fails. Never put it in a transcript, log or prompt.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-enclave" aria-labelledby="google-plan-enclave-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your enclave</h3>
+<span class="ex-tag">Agent enclave</span>
+<div class="ex-chunk">
+<h4>Set up Antigravity</h4>
+<p>Runs Google’s install command in your enclave.</p>
+<p>Sign in again after a restart.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-relay-enclave">Set up</a><span>Cancel</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-enclave-title">Set up the enclave</strong>Only an explicit tap starts the approved setup in the plan container on the selected, verified machine.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-relay-enclave" aria-labelledby="google-plan-relay-enclave-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on your enclave</h3>
+<span class="ex-tag ex-selected">1 of 2</span>
+<p>Open this address and sign in</p>
+<code>https://accounts.example.test/sign-in</code>
+<div class="ex-ops"><span>Copy</span><a class="ex-main" href="#google-plan-code-enclave">Open</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-relay-enclave-title">Sign in to the enclave</strong>Keep the destination in view through both steps. The address in this example never opens a real site.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-code-enclave" aria-labelledby="google-plan-code-enclave-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in on your enclave</h3>
+<span class="ex-tag ex-selected">2 of 2</span>
+<h4>Paste the code Google shows</h4>
+<div class="ex-chunk">
+<small>One-time code</small>
+<p>•••• ••••</p>
+</div>
+<p>Sent only to your enclave.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-plans">Done</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-code-enclave-title">Relay · enclave code</strong>A restart cancels the old exchange. A new sign-in requires the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-restart" aria-labelledby="google-plan-restart-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your enclave</h3>
+<div class="ex-chunk ex-warn">
+<h4>Sign in again: your enclave restarted</h4>
+<p>The previous sign-in is gone.</p>
+<div class="ex-ops"><a class="ex-main" href="#google-plan-relay-enclave">Sign in</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-restart-title">After an enclave restart</strong>An enclave restart keeps no copy of the login in the vault. No silent sign-in is possible.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-ready" aria-labelledby="google-plan-ready-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>dana-laptop</h3>
+<span class="ex-tag ex-ok">Antigravity 1.5.24</span>
+<p>Signed in as dana@example.test · Google AI Ultra</p>
+<div class="ex-row"><span>Gemini<small>20% of this 5-hour window</small></span><b>Resets 14:00</b></div>
+<div class="ex-row"><span>AI credits<small>Enabled in Antigravity</small></span><b>On</b></div>
+<div class="ex-row"><span>Sandbox<small>This computer</small></span><b>On</b></div>
+<div class="ex-ops"><a href="#google-plan-disconnect">Disconnect</a></div>
+<p>Google AI runs in Google’s own Antigravity. sidecar never sees your Google login.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-ready-title">A connected computer</strong>Show the models, reset and effective settings supplied by this machine. Omit the optional credits line unless the person enabled it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-disconnect" aria-labelledby="google-plan-disconnect-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Disconnect dana-laptop?</h3>
+<p>Your devices can no longer send tasks to Antigravity here. You’ll stay signed in on dana-laptop. To sign out there, open Antigravity on that computer.</p>
+<div class="ex-ops"><span class="ex-delete">Disconnect</span><a href="#google-plan-ready">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T61 · CO-108 · COMPUTE §46</small><strong id="google-plan-disconnect-title">Disconnect a computer</strong>Remove this offer only. The person may still use the same login directly on that computer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-plans" aria-labelledby="google-plan-plans-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Plans</h3>
+<div class="ex-row"><span>ChatGPT</span><b>Connect</b></div>
+<div class="ex-row"><span>Grok</span><b>Connect</b></div>
+<h4>Google AI</h4>
+<div class="ex-chunk">
+<div class="ex-row"><span>dana-laptop<small>dana@example.test · 1.5.24</small></span><b>Ultra</b></div>
+<p>Gemini · 20% left · resets 14:00</p>
+<div class="ex-ops"><a href="#google-plan-disconnect">Disconnect</a></div>
+</div>
+<div class="ex-chunk">
+<div class="ex-row"><span>Agent enclave<small>work@example.test · 1.5.24</small></span><b>Pro</b></div>
+<p>Gemini · 63% left · resets 16:30</p>
+<div class="ex-ops"><span>Disconnect</span></div>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-where">Connect another machine</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A6 · CO-108 · COMPUTE §46</small><strong id="google-plan-plans-title">Two connections</strong>Each machine keeps an independent login and allowance. Google AI provides no gateway or harness grant.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-pick" aria-labelledby="google-plan-pick-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a model</h3>
+<span class="ex-tag">For · Chat</span>
+<div class="ex-row"><span>Gemini<small>Your Google AI plan · Antigravity</small></span><b>Selected</b></div>
+<div class="ex-row"><span>Runs on<small>dana-laptop</small></span><b>Change</b></div>
+<div class="ex-row"><span>Gemini<small>Your Google AI plan · Agent enclave</small></span><b>63% left</b></div>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-exit">Runs on</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · CO-108 · COMPUTE §46</small><strong id="google-plan-pick-title">Pick a Google model</strong>A managed task runs in Antigravity. There is no mentor, projected tag or per-call price beside these rows.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-show" aria-labelledby="google-plan-show-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a model</h3>
+<span class="ex-tag ex-selected">Show all · on</span>
+<div class="ex-row"><span>Gemini<small>Connect your Google AI plan</small></span><b>Connect</b></div>
+<div class="ex-ops"><a class="ex-link" href="#google-plan-disclosure">Connect</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · CO-108 · COMPUTE §46</small><strong id="google-plan-show-title">Show all · Connect</strong>Before a connection, the first action opens the full disclosure.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-run" aria-labelledby="google-plan-run-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the guide</h3>
+<div class="ex-chunk">
+<span class="ex-tag ex-ok">Working</span>
+<p>running on dana-laptop · Antigravity · your Google AI plan</p>
+<div class="ex-row"><span>Folder<small>docs/guide</small></span></div>
+<div class="ex-row"><span>Read<small>intro.md</small></span></div>
+<p>Checking links in the installation steps…</p>
+<div class="ex-ops"><span>Steer</span><span>Stop</span></div>
+</div>
+<small>From your phone, asked by you · partial context</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-108 · COMPUTE §46</small><strong id="google-plan-run-title">A managed task</strong>Only the task folder is shared. The sealed history is partial and the result is treated as outside content.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-prompt" aria-labelledby="google-plan-prompt-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Needs you</h3>
+<p>Antigravity · dana-laptop · Review the guide</p>
+<div class="ex-chunk">
+<h4>Edit docs/guide/intro.md?</h4>
+<code>− Installation
++ Install and verify</code>
+<div class="ex-ops"><span>Allow once</span><span>Deny</span></div>
+</div>
+<p>This run waits here until you answer or stop it.</p>
+<div class="ex-ops"><span class="ex-link">Stop run</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · CO-108 · COMPUTE §46</small><strong id="google-plan-prompt-title">A permission prompt</strong>Only the sending device takes the answer. Other devices receive a notification. No standing grant is offered.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-limit" aria-labelledby="google-plan-limit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Review the guide</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Google AI is waiting</h3>
+<p>Gemini · 0% of this 5-hour window left · resets at 14:00</p>
+<p>Your other agents can keep working.</p>
+<div class="ex-row"><span>Wait<small>Until 14:00</small></span><b>Always wait · off</b></div>
+<div class="ex-row"><span>Local model<small>Gemma · this device</small></span><b>Free</b></div>
+<div class="ex-row"><span>Paid model<small>Qwen · estimate</small></span><b>$0.04</b></div>
+<small>Pick a choice to continue.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T23 · CO-108 · COMPUTE §46</small><strong id="google-plan-limit-title">Plan limit reached</strong>The reset comes from Antigravity. No substitution or charge happens automatically.</figcaption>
+</figure>
+<figure class="ex-sheet" id="google-plan-exit" aria-labelledby="google-plan-exit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google AI plan</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Runs on</h3>
+<p>Antigravity calls Google from the computer it runs on.</p>
+<div class="ex-row"><span>dana-laptop<small>Google sees the computer’s address</small></span><b>Selected</b></div>
+<div class="ex-row"><span>Agent enclave<small>Google sees the enclave’s address</small></span><b>Available</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T24 · CO-108 · COMPUTE §46</small><strong id="google-plan-exit-title">Choose the origin</strong>Show only the machines that run this person’s Antigravity. The origin is the machine that makes the call.</figcaption>
 </figure>
 </div>
 </div>
