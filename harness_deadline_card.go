@@ -81,22 +81,33 @@ type HarnessCardLater struct {
 	Kind string `json:"kind"`
 }
 
+// A claim that the agent intends to do or offer further work.
+type HarnessCardAlso agentWorkIntentAlso
+
+// An unresolved question or the assumption the agent plans to use.
+type HarnessCardUnclear agentWorkIntentUnclear
+
 // Host data and result evidence are visible only to the person. Refreshing
 // a view does not signal review, change an estimate or launch later work.
 type HarnessRunCard struct {
-	Goal         string              `json:"goal,omitempty"`
-	FirstPass    []string            `json:"first_pass,omitempty"`
-	Estimate     int                 `json:"estimate,omitempty"`
-	Later        []HarnessCardLater  `json:"later,omitempty"`
-	WorkRevision uint64              `json:"work_revision,omitempty"`
-	At           time.Time           `json:"at"`
-	Agent        Id                  `json:"agent"`
-	Clock        HarnessDeadline     `json:"clock"`
-	Fit          HarnessDeadlineFit  `json:"fit"`
-	Results      []HarnessPassResult `json:"results,omitempty"`
-	Steps        []HarnessCardStep   `json:"steps,omitempty"`
-	Hosts        []HarnessHostSample `json:"hosts,omitempty"`
-	Reviewed     bool                `json:"reviewed,omitempty"`
+	Ask          string               `json:"ask,omitempty"`
+	Done         string               `json:"done,omitempty"`
+	Asks         []AgentWorkAsk       `json:"asks,omitempty"`
+	Also         []HarnessCardAlso    `json:"also,omitempty"`
+	Unclear      []HarnessCardUnclear `json:"unclear,omitempty"`
+	Goal         string               `json:"goal,omitempty"`
+	FirstPass    []string             `json:"first_pass,omitempty"`
+	Estimate     int                  `json:"estimate,omitempty"`
+	Later        []HarnessCardLater   `json:"later,omitempty"`
+	WorkRevision uint64               `json:"work_revision,omitempty"`
+	At           time.Time            `json:"at"`
+	Agent        Id                   `json:"agent"`
+	Clock        HarnessDeadline      `json:"clock"`
+	Fit          HarnessDeadlineFit   `json:"fit"`
+	Results      []HarnessPassResult  `json:"results,omitempty"`
+	Steps        []HarnessCardStep    `json:"steps,omitempty"`
+	Hosts        []HarnessHostSample  `json:"hosts,omitempty"`
+	Reviewed     bool                 `json:"reviewed,omitempty"`
 }
 
 // A signed journal item is still bound to one prompt. Treat all strings

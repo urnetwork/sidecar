@@ -171,6 +171,14 @@ func (self *agentWorkRun) fillCard(card *HarnessRunCard) {
 	if self.current != nil {
 		card.Goal = self.current.goal
 		if intent := self.current.intent; intent != nil {
+			card.Ask, card.Done = intent.Ask, intent.Done
+			card.Asks = slices.Clone(intent.Asks)
+			for _, item := range intent.Also {
+				card.Also = append(card.Also, HarnessCardAlso(item))
+			}
+			for _, item := range intent.Unclear {
+				card.Unclear = append(card.Unclear, HarnessCardUnclear(item))
+			}
 			card.FirstPass = slices.Clone(intent.FirstPass)
 			card.Estimate = intent.Estimate
 			for _, item := range intent.Later {

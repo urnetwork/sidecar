@@ -15,7 +15,7 @@ func TestHarnessDeadlineMoveLater(t *testing.T) {
 	world, value := newHarnessWorkEventWorld(t, nil)
 	agent := value.(*harnessAgent)
 	ctx := t.Context()
-	const plan = `{"goal":"Prepare the report","done":"The report parses","first_pass":["report"],"estimate":8,"deadline":"20 minutes","later":[{"text":"Index","kind":"do","why":"navigation"},{"text":"Archive","kind":"offer","why":"backup"}],"steps":[{"id":"report","title":"Report","state":"doing","makes":["report.json"],"estimate":8},{"id":"index","title":"Index","state":"todo","pass":"later","estimate":1,"makes":["index.json"]},{"id":"archive","title":"Archive","state":"todo","pass":"later","estimate":1,"makes":["archive.json"]}]}`
+	const plan = `{"goal":"Prepare the report","ask":"Write a report","asks":[{"text":"Summarize","answered":"report.json"},{"text":"List sources"}],"also":[{"text":"Compare","kind":"offer"}],"unclear":[{"text":"Language","default":"English"},{"text":"Scope","question":"How many years?"}],"done":"The report parses","first_pass":["report"],"estimate":8,"deadline":"20 minutes","later":[{"text":"Index","kind":"do","why":"navigation"},{"text":"Archive","kind":"offer","why":"backup"}],"steps":[{"id":"report","title":"Report","state":"doing","makes":["report.json"],"estimate":8},{"id":"index","title":"Index","state":"todo","pass":"later","estimate":1,"makes":["index.json"]},{"id":"archive","title":"Archive","state":"todo","pass":"later","estimate":1,"makes":["archive.json"]}]}`
 	harnessWorkPrompt(t, world, value, [3]string{"report-plan", AgentToolWorkPlan, plan})
 	card, err := world.harness.RunCard(ctx, agent.id, agent.run.Id())
 	if err != nil || len(card.Steps) != 3 {
@@ -25,10 +25,20 @@ func TestHarnessDeadlineMoveLater(t *testing.T) {
 		len(card.Later) != 2 || card.Later[0].Kind != "do" || card.Later[1].Kind != "offer" || card.Later[1].Text != "Archive" || card.Later[1].Why != "backup" {
 		t.Fatalf("incomplete plan %+v", card)
 	}
+	if card.Ask != "Write a report" || card.Done != "The report parses" || len(card.Asks) != 2 ||
+		card.Asks[0].Answered != "report.json" || card.Asks[1].Text != "List sources" || card.Asks[1].Answered != "" ||
+		len(card.Also) != 1 || card.Also[0].Kind != "offer" || card.Also[0].Text != "Compare" ||
+		len(card.Unclear) != 2 || card.Unclear[0].Default != "English" || card.Unclear[1].Question != "How many years?" {
+		t.Fatalf("incomplete intent %+v", card)
+	}
+	card.Asks[1].Answered = "changed on screen"
+	card.Unclear[1].Question = "changed on screen"
+	card.Also[0].Kind = "do"
 	card.FirstPass[0] = "changed on screen"
 	card.Later[1].Text = "changed on screen"
 	fresh, err := world.harness.RunCard(ctx, agent.id, agent.run.Id())
-	if err != nil || fresh.FirstPass[0] != "report" || fresh.Later[1].Text != "Archive" {
+	if err != nil || fresh.FirstPass[0] != "report" || fresh.Later[1].Text != "Archive" ||
+		fresh.Asks[1].Answered != "" || fresh.Unclear[1].Question != "How many years?" || fresh.Also[0].Kind != "offer" {
 		t.Fatal("plan changed through a stale reference")
 	}
 	move := &HarnessPlanMove{Revision: card.Clock.Revision, WorkRevision: card.WorkRevision, Step: "archive", Before: "index"}
