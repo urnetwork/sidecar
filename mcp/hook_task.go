@@ -1,0 +1,278 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// QD-2141. Old hook acknowledgements never consume a task. The wait
+// request and ordinary event are disjoint and carry no authority.
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Explicit client opt-in. Only a waiter can narrow an existing binding
+// to a session. An event uses the session observed by ingest.
+type HookTaskRequest struct {
+	Version uint32 `json:"version"`
+	Wait    bool   `json:"wait,omitempty"`
+	Session string `json:"session,omitempty"`
+}
+
+// The typed local reply remains separate from ordinary file notices.
+// The terminal adapter, never the sender, constructs the hook output.
+type HookTaskReply struct {
+	Version  uint32 `json:"version"`
+	Session  string `json:"session"`
+	Kind     string `json:"kind"`
+	Text     string `json:"text,omitempty"`
+	Decision string `json:"decision,omitempty"`
+}
+
+var errHookTaskUnavailable = errors.New("no current verified attached session")
+
+// Refuse incompatible or cross-form requests before touching a queue.
+func (self *HookEventParams) validTask() bool {
+	request := self.Attached
+	if request == nil {
+		return true
+	}
+	if request.Version != 1 || self.Oversize {
+		return false
+	}
+	if request.Wait {
+		return self.ByteCount == 0 && len(self.Payload) == 0 && !strings.ContainsAny(request.Session, "/\r\n\x00")
+	}
+	return request.Session == "" && len(self.Payload) > 0 && self.ByteCount > 0
+}
+
+// Bind both modes to the same independently verified real process and
+// network. The caller's own claimed pid is never used.
+func (self *McpServer) taskPeer(hello *sidecar.DaemonHello, network sidecar.Id) (*sidecar.AttachedHarnessHost, *sidecar.AttachedHarnessRelay, error) {
+	if hello == nil || hello.Mode != sidecar.DaemonModeHook || hello.Version != self.settings.Version || hello.PeerPid <= 0 {
+		return nil, nil, errHookTaskUnavailable
+	}
+	id, err := self.daemon.ResolveNetwork(hello, "")
+	if err != nil || id != network {
+		return nil, nil, errHookTaskUnavailable
+	}
+	caller := self.binder.callerProcessOf(hello)
+	if !caller.harness.Known() || caller.harness.StartMillis <= 0 {
+		return nil, nil, errHookTaskUnavailable
+	}
+	info, err := self.processes.Process(caller.harness.Pid)
+	if err != nil || info == nil || info.Identity != caller.harness || strings.TrimSuffix(strings.ToLower(filepath.Base(info.Name)), ".exe") != hello.Harness {
+		return nil, nil, errHookTaskUnavailable
+	}
+	bindings := &self.attached
+	bindings.stateLock.Lock()
+	defer bindings.stateLock.Unlock()
+	var found *sidecar.AttachedHarnessRelay
+	for _, relay := range bindings.relays {
+		if relay.Process != caller.harness || relay.Binary != hello.Harness || relay.NetworkId != network {
+			continue
+		}
+		if found != nil {
+			return nil, nil, errHookTaskUnavailable
+		}
+		found = relay
+	}
+	host := bindings.hosts[network]
+	if found == nil || host == nil {
+		return nil, nil, errHookTaskUnavailable
+	}
+	return host, found, nil
+}
+
+// A single bounded poll on an authenticated watcher. The client must
+// renew it and the same process and relay must still be present.
+func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, request *HookTaskRequest) (*HookTaskReply, error) {
+	host, relay, err := self.taskPeer(call.Hello, call.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	settings := self.settings.Skill
+	if settings == nil {
+		settings = sidecar.DefaultSkillSettings()
+	}
+	deadline := self.clock.Now().Add(settings.Attached.WatchTimeout)
+	session := request.Session
+	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		select {
+		case <-call.SessionDone:
+			return nil, context.Canceled
+		default:
+		}
+		current, binding, err := self.taskPeer(call.Hello, call.NetworkId)
+		if err != nil || current != host || binding != relay {
+			return nil, errHookTaskUnavailable
+		}
+		route, err := host.Route(ctx, relay, session)
+		if err != nil {
+			return nil, errHookTaskUnavailable
+		}
+		session = route.Session
+		switch route.Path {
+		case "monitor", "pull", "sidecar":
+			task, err := host.Next(ctx, relay, session, route.Path, true)
+			if err != nil {
+				return nil, errHookTaskUnavailable
+			}
+			if task != nil {
+				return &HookTaskReply{Version: 1, Session: session, Kind: "task", Text: task.Text}, nil
+			}
+		case "notification":
+			if route.Waiting {
+				return &HookTaskReply{Version: 1, Session: session, Kind: "wake"}, nil
+			}
+		default:
+			return nil, errHookTaskUnavailable
+		}
+		wait := min(deadline.Sub(self.clock.Now()), settings.WatchPassMinInterval)
+		if wait <= 0 {
+			return &HookTaskReply{Version: 1, Session: session, Kind: "timeout"}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-call.SessionDone:
+			return nil, context.Canceled
+		case <-self.clock.After(wait):
+		}
+	}
+}
+
+// End-of-turn delivery does not append a task to a user's prompt. The
+// returned final answer comes only from the captured assistant text.
+func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent, payload []byte) *HookTaskReply {
+	if event == nil || event.attached == nil || event.Unknown || event.Drifted || event.SessionId == "" || HookAnswerFor(event) != nil {
+		return nil
+	}
+	host, relay, err := self.taskPeer(hello, network)
+	if err != nil {
+		return nil
+	}
+	route, err := host.Route(ctx, relay, event.SessionId)
+	if err != nil {
+		return nil
+	}
+	reply := &HookTaskReply{Session: route.Session, Version: 1}
+	active := route.Active != (sidecar.AgentThreadId{})
+	if active && event.Kind == HookEventPermissionRequest && event.Harness == "claude" && event.ToolServer != urMcpServerName {
+		// Send only this actual request, never permission suggestions,
+		// credentials from the environment or a second operation.
+		var request struct {
+			Tool  string          `json:"tool_name"`
+			Input json.RawMessage `json:"tool_input"`
+		}
+		if json.Unmarshal(payload, &request) != nil || request.Tool == "" || len(request.Input) == 0 {
+			return nil
+		}
+		answer, err := host.Permission(ctx, relay, route.Session, route.Path, request.Tool, request.Tool+"\n"+string(request.Input), true)
+		if err != nil || answer != "allow" && answer != "deny" {
+			return nil
+		}
+		reply.Kind, reply.Decision = "permission", answer
+		return reply
+	}
+	if route.Path != "hook" {
+		return nil
+	}
+	switch event.Kind {
+	case HookEventUserPrompt:
+		if !active && route.Waiting {
+			reply.Kind = "waiting"
+			return reply
+		}
+	case HookEventStop:
+		if event.HarnessEvent == "SubagentStop" {
+			return nil
+		}
+		if active {
+			action, err := host.Control(ctx, relay, route.Session, route.Path, true)
+			if err != nil {
+				return nil
+			}
+			if action != nil && action.Op == "steer" {
+				reply.Kind, reply.Text = "task", action.Text
+				return reply
+			}
+			reason := "done"
+			if action != nil && action.Op == "stop" {
+				reason = "stopped"
+			}
+			run := event.attached.run
+			run.runLock.Lock()
+			result := run.threadAssistant
+			run.runLock.Unlock()
+			if err := host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, ""); err != nil {
+				return nil
+			}
+			if reason == "stopped" {
+				reply.Kind = "stop"
+				return reply
+			}
+		}
+		next, err := host.Next(ctx, relay, route.Session, route.Path, true)
+		if err != nil || next == nil {
+			return nil
+		}
+		reply.Kind, reply.Text = "task", next.Text
+		return reply
+	}
+	return nil
+}
+
+// Produce only the documented shape for this harness and matching event.
+// The reply never takes precedence over an existing refusal or ask.
+func (self *HookTaskReply) Answer(event *HookEvent, limit int64) []byte {
+	if self == nil || self.Version != 1 || event == nil || event.SessionId == "" || self.Session != event.SessionId ||
+		event.Drifted || event.Unknown || HookAnswerFor(event) != nil || int64(len(self.Text)) > limit {
+		return nil
+	}
+	var answer any
+	switch self.Kind {
+	case "task":
+		if self.Text == "" || self.Decision != "" || event.Kind != HookEventStop || event.HarnessEvent == "SubagentStop" {
+			return nil
+		}
+		switch event.Harness {
+		case "claude", "codex", "grok", "copilot":
+			answer = map[string]any{"decision": "block", "reason": self.Text}
+		case "gemini":
+			answer = map[string]any{"decision": "deny", "reason": self.Text}
+		case "agy":
+			answer = map[string]any{"decision": "continue", "reason": self.Text}
+		}
+	case "waiting":
+		if event.Kind != HookEventUserPrompt || self.Text != "" || self.Decision != "" {
+			return nil
+		}
+		return []byte("A queued task will start after this turn.")
+	case "stop":
+		if event.Kind != HookEventStop || self.Text != "" || self.Decision != "" || event.Harness != "claude" && event.Harness != "gemini" {
+			return nil
+		}
+		answer = map[string]bool{"continue": false}
+	case "permission":
+		if event.Harness != "claude" || event.Kind != HookEventPermissionRequest || event.ToolServer == urMcpServerName ||
+			self.Text != "" || self.Decision != "allow" && self.Decision != "deny" {
+			return nil
+		}
+		answer = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": map[string]string{"behavior": self.Decision}}}
+	}
+	if answer == nil {
+		return nil
+	}
+	data, err := json.Marshal(answer)
+	if err != nil || int64(len(data)) > limit {
+		return nil
+	}
+	return data
+}
