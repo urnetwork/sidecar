@@ -1,0 +1,154 @@
+//go:build !ios_extension && !sidecar_http
+
+// Installing the broker client must preserve the owner's separately
+// installed cloud and profile controls. Route each operation from the
+// currently signed target. No failed attempt tries a second provider.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The same operator, enclave and incarnation must agree across the
+// bootstrap, its newest signed settings and the addressed control.
+func (self *EnclaveProvisioner) controlProvider(ctx context.Context, target EnclaveLifecycleTarget) (string, error) {
+	if self.store == nil || target.EnclaveId == (Id{}) || target.SidecarId == (Id{}) || target.Incarnation == 0 || ctx.Err() != nil {
+		return "", ErrSidecarGateDenied
+	}
+	read, err := self.store.Read(ctx, target.EnclaveId)
+	if err != nil {
+		return "", err
+	}
+	current, b, err := enclaveAdmittedTarget(read.File, self.store.settings)
+	if err != nil || target != current || read.Version == 0 || len(read.PassedOver) != 0 || read.WriterSidecarId == (Id{}) {
+		return "", ErrEnclaveSettingsConflict
+	}
+	provider := read.File.Provider
+	if provider == EnclaveProviderCathedral && b.GetCloud() == "" && read.File.Label == "" ||
+		EnclaveCloudKnown(provider) && b.GetCloud() == provider && read.File.Label != "" {
+		return provider, ctx.Err()
+	}
+	return "", ErrEnclaveSettingsConflict
+}
+
+// Keep a private copy of the installed controls. An absent own-cloud
+// operation stays unavailable even where the broker supports its peer.
+func (self *EnclaveProvisioner) bindLifecycle() {
+	lifecycle := self.lifecycle
+	prior := *lifecycle
+	keeper := *prior.Keeper
+	next := keeper.StartNext
+	lifecycle.Keeper = &keeper
+	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
+		provider, err := self.controlProvider(ctx, target)
+		if err != nil {
+			return err
+		}
+		card, err := keeper.Card(ctx, target.EnclaveId)
+		if err != nil {
+			return err
+		}
+		if card.Target != target || card.MakeBeforeBreak != makeBeforeBreak || ctx.Err() != nil {
+			return ErrEnclaveSettingsConflict
+		}
+		plan, replacing := ctx.Value(enclaveReplacementKey{}).(EnclaveProfileReplacement)
+		if replacing || card.Replace || makeBeforeBreak {
+			if !replacing || !card.Replace || next == nil || card.replacement != plan ||
+				plan.Provider != provider || plan.ExpiresMs <= keeper.Clock.Now().UnixMilli() {
+				return ErrSidecarGateDenied
+			}
+			return next(ctx, target, makeBeforeBreak)
+		}
+		if !card.Restart {
+			return ErrSidecarGateDenied
+		}
+		if provider != EnclaveProviderCathedral {
+			if next == nil {
+				return ErrEnclaveNoProvider
+			}
+			return next(ctx, target, false)
+		}
+		_, err = self.restart(ctx, target, EnclaveStartKeeper)
+		return err
+	}
+	if next == nil {
+		keeper.AuthorizeReplacement = nil
+	}
+	lifecycle.RequestStart = func(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error) {
+		provider, err := self.controlProvider(ctx, target)
+		if err != nil {
+			return EnclaveLifecycleTarget{}, err
+		}
+		if provider != EnclaveProviderCathedral {
+			if prior.RequestStart == nil {
+				return EnclaveLifecycleTarget{}, ErrEnclaveNoProvider
+			}
+			return prior.RequestStart(ctx, target)
+		}
+		return self.restart(ctx, target, EnclaveStartPerson)
+	}
+	if prior.RecordStop != nil {
+		lifecycle.RecordStop = func(ctx context.Context, target EnclaveLifecycleTarget, reason EnclaveStopRecord) error {
+			provider, err := self.controlProvider(ctx, target)
+			if err != nil {
+				return err
+			}
+			if provider != EnclaveProviderCathedral && prior.RequestStop == nil {
+				return ErrEnclaveNoProvider
+			}
+			return prior.RecordStop(ctx, target, reason)
+		}
+	}
+	lifecycle.RequestStop = func(ctx context.Context, target EnclaveLifecycleTarget) error {
+		provider, err := self.controlProvider(ctx, target)
+		if err != nil {
+			return err
+		}
+		if provider != EnclaveProviderCathedral {
+			if prior.RequestStop == nil {
+				return ErrEnclaveNoProvider
+			}
+			return prior.RequestStop(ctx, target)
+		}
+		view, err := self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, false)
+		if err != nil {
+			return err
+		}
+		if view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED && view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPING {
+			return ErrEnclaveLaunchChanged
+		}
+		return nil
+	}
+	if prior.Revoke != nil {
+		lifecycle.Revoke = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
+			provider, err := self.controlProvider(ctx, target)
+			if err != nil {
+				return err
+			}
+			if provider != EnclaveProviderCathedral && prior.Destroy == nil {
+				return ErrEnclaveNoProvider
+			}
+			return prior.Revoke(ctx, target, key)
+		}
+	}
+	lifecycle.Destroy = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
+		if len(key) != sha256.Size {
+			return ErrSidecarGateDenied
+		}
+		provider, err := self.controlProvider(ctx, target)
+		if err != nil {
+			return err
+		}
+		if provider != EnclaveProviderCathedral {
+			if prior.Destroy == nil {
+				return ErrEnclaveNoProvider
+			}
+			return prior.Destroy(ctx, target, key)
+		}
+		_, err = self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, true)
+		return err
+	}
+}

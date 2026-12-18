@@ -94,35 +94,7 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	host := &EnclaveProvisioner{EnclaveProvisionSource: source, device: self, client: client, store: store, verifier: verifier,
 		admitter: admitter, recorder: record, gate: gate, lifecycle: &lifecycle}
 	lifecycle.RecordStop = record.Stop
-	lifecycle.RequestStart = func(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error) {
-		return host.restart(ctx, target, EnclaveStartPerson)
-	}
-	keeper := *controls.Keeper
-	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
-		if makeBeforeBreak {
-			return ErrSidecarGateDenied
-		}
-		_, err := host.restart(ctx, target, EnclaveStartKeeper)
-		return err
-	}
-	lifecycle.Keeper = &keeper
-	lifecycle.RequestStop = func(ctx context.Context, target EnclaveLifecycleTarget) error {
-		view, err := client.endRoom(ctx, target.EnclaveId, target.Incarnation, false)
-		if err != nil {
-			return err
-		}
-		if view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED && view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPING {
-			return ErrEnclaveLaunchChanged
-		}
-		return nil
-	}
-	lifecycle.Destroy = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
-		if len(key) != sha256.Size {
-			return ErrSidecarGateDenied
-		}
-		_, err := client.endRoom(ctx, target.EnclaveId, target.Incarnation, true)
-		return err
-	}
+	host.bindLifecycle()
 	return self.InstallEnclaveLaunchHost(host)
 }
 
