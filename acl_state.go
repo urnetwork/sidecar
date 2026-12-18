@@ -249,7 +249,7 @@ type aclSidecarState struct {
 	id    Id
 	facts *AclSidecar
 	class AclSubjectClass
-	// an admission that names a member or tags; anything else is no admission
+	// an ordinary admission names a member or tags. An agents' incarnation names both and can hold a vault separately.
 	valid      bool
 	revoked    bool
 	parked     bool
@@ -262,6 +262,8 @@ type aclSidecarState struct {
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
 	paired   bool
 	memberId Id
+	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
+	agentsVaultId Id
 	// the member that autogroup:self and approvers read: its member, or a tagged one's live sponsor
 	owner      Id
 	hasOwner   bool
@@ -356,6 +358,8 @@ type AclState struct {
 	principalAtoms map[string][]int32
 
 	repos map[Id]*aclRepoState
+	// the earliest live vault of each owner, shared by record routing and the EVS rights table
+	memberVaultIds map[Id]Id
 	// the Genesis's config repo, zero for a view with no Genesis
 	configRepoId Id
 
@@ -407,6 +411,7 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 		roleAtoms:      map[string][]int32{},
 		principalAtoms: map[string][]int32{},
 		repos:          map[Id]*aclRepoState{},
+		memberVaultIds: map[Id]Id{},
 		suspended:      map[Id]bool{},
 	}
 	for autogroup := protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER; autogroup <= aclAutogroupMax; autogroup += 1 {
@@ -433,6 +438,7 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 	}
 	self.indexSidecars(sidecarListedAtoms)
 	self.replayConsent()
+	self.indexAgentsVaults()
 	self.judgeShares()
 	return self, nil
 }
@@ -918,6 +924,15 @@ func (self *AclState) indexRepos() error {
 			repo.shares = append(repo.shares, aclRepoShare{row: share, subject: subject, expiresMs: share.GetExpires()})
 		}
 		self.repos[repoId] = repo
+		if repo.kind == protocol.RepoKind_REPO_KIND_VAULT && !repo.deleted && repo.ownerId != (Id{}) {
+			// As for the directory, retained creator rows give the log position. The lower id breaks a tie.
+			current := self.memberVaultIds[repo.ownerId]
+			created := directoryRepoCreatedAt(row)
+			currentAt := directoryRepoCreatedAt(self.Repo(current))
+			if current == (Id{}) || created < currentAt || created == currentAt && repoId.Cmp(current) < 0 {
+				self.memberVaultIds[repo.ownerId] = repoId
+			}
+		}
 	}
 	return nil
 }
@@ -1036,7 +1051,7 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 		memberId:     facts.MemberId,
 		configWriter: self.view.IsConfigWriter(sidecarId),
 	}
-	// an admission names a member or tags (§7.9's SidecarAdmit), never both and never neither
+	// Only an ordinary admission takes a subject class and rule atoms. indexAgentsVaults judges the dual rows.
 	sidecar.valid = sidecar.tagged != (facts.MemberId != Id{})
 	if !sidecar.valid {
 		sidecar.class = AclSubjectClassOther
