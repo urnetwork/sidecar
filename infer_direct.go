@@ -15,7 +15,7 @@
 //     cache salt as the system text's first line (infer_cache_salt.go); its target must be one the policy's direct line
 //     lists, its size within DirectBodyMaxByteCount, and it is hashed as btauth/1 hashes it, SHA-256 (infer_direct_send.go
 //     sends it);
-//  2. the connection, TLS to the host the policy pins through auto egress, opened before the ask and never reused, and
+//  2. the connection, TLS to the host the policy pins through the selected egress, opened before the ask and never reused, and
 //     the upload's bound: a body the measured rate cannot deliver within DirectUploadMaxDuration is not sent,
 //     context_length;
 //  3. the authorization, POST compute/v1/infer/authorize, whose answer must sign the policy's receiver, the half's target
@@ -103,6 +103,9 @@ type InferUploadMeter interface {
 // What a direct call leaves for its settlement (§6.6's step 4), which the device keeps until the broker answers that it
 // settled (INFER-M12-05) and checks the charge against (INFER-M12-06).
 type InferDirectCall struct {
+	// The route used, for the local call record only. The settlement request
+	// never names a person's device or selected exit.
+	Egress ModelEgress
 	// The canonical name the call ran under, its provider, and the catalog version the authorization named.
 	Name           string
 	Provider       string
@@ -175,8 +178,9 @@ type InferDirectPathArgs struct {
 	Gate InferDirectGate
 	// Required: the cache salts.
 	Salts InferDirectSalts
-	// Required: auto egress (FETCH-M13-01's), or a stand-in that refuses.
-	Egress ServiceEgressDialer
+	// The device's route checks or, in tests, a single caller-supplied dialer.
+	ModelEgress *ModelEgressDialer
+	Egress      ServiceEgressDialer
 	// Nil measures the rate itself, from each send.
 	Meter InferUploadMeter
 	// Nil keeps nothing: the broker's own lookups settle the call.
@@ -199,7 +203,7 @@ type InferDirectPath struct {
 	broker     InferDirectBroker
 	gate       InferDirectGate
 	salts      InferDirectSalts
-	egress     ServiceEgressDialer
+	egress     *ModelEgressDialer
 	meter      InferUploadMeter
 	settlement InferDirectSettlement
 	reporter   InferDirectReporter
@@ -224,7 +228,7 @@ var _ InferRemotePath = (*InferDirectPath)(nil)
 
 // A direct path over args.
 func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
-	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || args.Egress == nil {
+	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || (args.Egress == nil && args.ModelEgress == nil) {
 		return nil, errors.New("direct path: settings, a broker, the gate, the salts and an egress")
 	}
 	clock := args.Clock
@@ -243,12 +247,20 @@ func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
 	if meter == nil {
 		meter = newInferUploadRate(args.Settings)
 	}
+	egress := args.ModelEgress
+	if egress == nil {
+		settings := DefaultPlanSettings()
+		settings.EgressWaitMax = 0
+		egress = &ModelEgressDialer{clock: clock, settings: settings, route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
+			return args.Egress, "", nil
+		}}
+	}
 	return &InferDirectPath{
 		settings:         args.Settings,
 		broker:           args.Broker,
 		gate:             args.Gate,
 		salts:            args.Salts,
-		egress:           args.Egress,
+		egress:           egress,
 		meter:            meter,
 		settlement:       args.Settlement,
 		reporter:         args.Reporter,
@@ -550,7 +562,12 @@ func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *in
 	if self.settlement == nil {
 		return nil
 	}
+	choice := call.Egress
+	if choice == "" {
+		choice = ModelEgressAuto
+	}
 	directCall := &InferDirectCall{
+		Egress:          choice,
 		Name:            call.Name,
 		Provider:        call.Entry.Provider,
 		CatalogVersion:  result.catalogVersion,
@@ -606,16 +623,16 @@ func init() {
 }
 
 // The direct path over sidecar's compute service client, remote catalog, policy gate and run salts, each looked up at
-// use; its egress FETCH-M13-01's, the Sidecar's SidecarEgress on auto.
+// use; its egress selected at admission and checked again when the window opens.
 func newSidecarInferDirectPath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	args := &InferDirectPathArgs{
-		Settings: settings,
-		Broker:   &inferSidecarDirectBroker{sidecar: sidecar, settings: settings},
-		Gate:     &inferSidecarDirectGate{sidecar: sidecar},
-		Salts:    &inferSidecarDirectSalts{sidecar: sidecar},
-		Egress:   &sidecarServiceEgressDialer{sidecar: sidecar},
-		Clock:    sidecar.clock,
-		Log:      sidecar.log,
+		Settings:    settings,
+		Broker:      &inferSidecarDirectBroker{sidecar: sidecar, settings: settings},
+		Gate:        &inferSidecarDirectGate{sidecar: sidecar},
+		Salts:       &inferSidecarDirectSalts{sidecar: sidecar},
+		ModelEgress: sidecar.ModelEgressDialer(),
+		Clock:       sidecar.clock,
+		Log:         sidecar.log,
 	}
 	if inferDirectSettlementRegistration != nil {
 		args.Settlement = inferDirectSettlementRegistration(sidecar)

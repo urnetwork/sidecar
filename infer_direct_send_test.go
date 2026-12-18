@@ -188,3 +188,39 @@ func TestDirectNoConnectionReuse(t *testing.T) {
 		t.Errorf("%d calls", len(calls))
 	}
 }
+
+// The provider sees a direct call after admission selected this device, and
+// the normal automatic-egress dialer never receives an automatic request.
+func TestDirectPathByChoice(t *testing.T) {
+	world := newTestDirectPathWorld(t, nil)
+	world.provider.Script(testDirectTurn())
+	call := world.call("hello")
+	call.Egress = sidecar.ModelEgressDevice
+	if _, err := world.infer(call); err != nil {
+		t.Fatal(err)
+	}
+	sessions, _, dials := world.egress.state()
+	if len(sessions) != 1 || sessions[0].Egress != sidecar.AclComputeEgressDirect || dials != 1 || len(world.provider.Calls()) != 1 {
+		t.Fatal("wrong direct route")
+	}
+	if kept := world.settlement.kept(); len(kept) != 1 || kept[0].Egress != sidecar.ModelEgressDevice {
+		t.Fatal("the call did not report this device")
+	}
+}
+
+// An unavailable country refuses the call before authorization. The person
+// gets a stable code and their own choice, without a fallback request.
+func TestDirectPathByChoiceUnavailable(t *testing.T) {
+	world := newTestDirectPathWorld(t, nil)
+	world.egress.refused = true
+	call := world.call("hello")
+	call.Egress = "auto:ca"
+	_, err := world.infer(call)
+	if sidecar.InferErrorCodeOf(err) != sidecar.InferErrorEgressUnavailable || !strings.Contains(err.Error(), "auto:ca") || len(world.broker.asked()) != 0 || len(world.provider.Calls()) != 0 {
+		t.Fatalf("route refusal: %v", err)
+	}
+	sessions, _, dials := world.egress.state()
+	if len(sessions) != 1 || sessions[0].RequiredCountry != "ca" || dials != 0 {
+		t.Fatal("another way was tried")
+	}
+}
