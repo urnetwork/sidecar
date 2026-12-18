@@ -1409,7 +1409,7 @@ ur setup</pre>
 <div class="install-doc">
 <span class="s-kick blue">CLI &nbsp; / &nbsp; Guide</span>
 <h1>Install ur</h1>
-<nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#w-cli">Back to CLI</a></nav>
+<nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#install-remove">Uninstall</a><a href="#w-cli">Back to CLI</a></nav>
 <h2 id="install-linux">Linux</h2>
 <p>Run the installer as yourself. It checks both release signatures against the pinned RSA-4096 and ML-DSA-87 keys, then installs the command and the engine together.</p>
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
@@ -1428,6 +1428,17 @@ ur update</pre>
 </dl>
 <p>Your daemons restart at the next idle minute, within 24 hours. Check <code>ur status</code> to see which version is running. To restart immediately, add <code>--restart now</code> to the update.</p>
 <p>The daily check can show one hint per release per day. It never installs a release. Turn the check off with <code>ur update --daily off</code>. To restart it, use <code>ur update --daily on</code> where the computer’s policy permits it.</p>
+<h2 id="install-remove">Uninstall</h2>
+<p>To remove only the entries ur added to your harnesses, run <code>ur uninstall</code>. Review each file before you confirm. Project entries stay in place until you open the project and run <code>ur uninstall --project</code>.</p>
+<h3>Remove ur from the computer</h3>
+<p>First check the plan. It identifies each installation, its owner, your instances and what other accounts will lose. A dry run asks nothing and changes nothing.</p>
+<pre>curl -fsSL https://ur.io/app/uninstall.sh | sh -s -- --dry-run</pre>
+<p>On macOS or Linux, review the script and the plan before agreeing to remove the program.</p>
+<pre>curl -fsSL https://ur.io/app/uninstall.sh | sh</pre>
+<p>On Windows, read the PowerShell script first. The second command opens the removal flow.</p>
+<pre>irm https://ur.io/app/uninstall.ps1 | more
+irm https://ur.io/app/uninstall.ps1 | iex</pre>
+<p>Removing the program affects every account. Removing your data is a separate choice. Keep the data to return later. Other people’s entries, services and data remain theirs to remove.</p>
 </div><div class="s-foot"></div></div></div>
 </section>
 

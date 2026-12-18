@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3200,6 +3200,21 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   <a href="#threads-pill">CN1 · The indicator pill</a>
   <a href="#threads-takeover">CN9 · The console review</a>
   <a href="#threads-actions">CN9 · Choose before preview</a>
+  <a href="#privacy-terminal">CN10 · Redact in the console</a>
+  <a href="#privacy-terminal-pending">CN10 · Pending in the console</a>
+  <a href="#privacy-terminal-result">CN10 · After confirmation</a>
+  <a href="#privacy-presence">CN11 · Input on the terminal</a>
+  <a href="#privacy-ssh">CN11 · SSH without a presence check</a>
+  <a href="#harness-setup-choose">CN12 · Choose harnesses</a>
+  <a href="#harness-setup-numbers">CN12 · Numbered choices</a>
+  <a href="#harness-setup-preview">CN12 · Review a single change set</a>
+  <a href="#harness-setup-nothing">CN12 · No match</a>
+  <a href="#harness-setup-remove">CN13 · Choose what to remove</a>
+  <a href="#harness-setup-remove-review">CN13 · Removal preview</a>
+  <a href="#harness-setup-doctor">CN14 · Diagnose and preview fixes</a>
+  <a href="#files-console">CN15 · Open from the console</a>
+  <a href="#files-terminal-editor">CN16 · Built-in terminal editor</a>
+  <a href="#files-terminal-conflict">CN17 · Terminal conflict</a>
 </nav>
 
 <article class="cn-example" id="cn1">
@@ -6609,6 +6624,1130 @@ Open URnetwork</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T72 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-settings-title">Folders and digest</strong>Only the person adds a folder. The optional weekly digest skips fresh threads and work waiting on others. Each repository’s standing approval can be revoked.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="privacy">
+<header>
+<h2>Private input and history</h2>
+<p>Use these examples to compare a local history preview with a confirmed result. The masked strings are illustrations. No form in this gallery accepts or stores a secret.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Private input and history">
+<a href="#privacy-run-one"><b>T38</b>In a run · one</a>
+<a href="#privacy-list-one"><b>T38</b>Waiting on you · one</a>
+<a href="#privacy-run-two"><b>T38</b>In a run · two</a>
+<a href="#privacy-list-two"><b>T38</b>Waiting on you · two</a>
+<a href="#privacy-count"><b>T39</b>Preview a short match</a>
+<a href="#privacy-local"><b>T39</b>Only this device</a>
+<a href="#privacy-pending"><b>T39</b>Waiting for a holder</a>
+<a href="#privacy-sent"><b>T39</b>A provider already saw it</a>
+<a href="#privacy-private"><b>T39</b>Only your devices</a>
+<a href="#privacy-history"><b>T40</b>Redacted</a>
+<a href="#privacy-saved"><b>T41</b>Saved names and destinations</a>
+<a href="#privacy-phone-new"><b>T42</b>Phone · new input</a>
+<a href="#privacy-phone-tainted"><b>T42</b>Phone · outside content</a>
+<a href="#privacy-phone-saved"><b>T42</b>Phone · saved input</a>
+<a href="#privacy-desktop-new"><b>T42</b>Desktop · new input</a>
+<a href="#privacy-desktop-tainted"><b>T42</b>Desktop · outside content</a>
+<a href="#privacy-desktop-saved"><b>T42</b>Desktop · saved input</a>
+<a href="#privacy-address"><b>T42</b>Inspect the destination</a>
+<a href="#privacy-terminal"><b>CN10</b>Redact in the console</a>
+<a href="#privacy-terminal-pending"><b>CN10</b>Pending in the console</a>
+<a href="#privacy-terminal-result"><b>CN10</b>After confirmation</a>
+<a href="#privacy-presence"><b>CN11</b>Input on the terminal</a>
+<a href="#privacy-ssh"><b>CN11</b>SSH without a presence check</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="privacy-run-one" aria-labelledby="privacy-run-one-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>fix-login</h3>
+<h4>1 new secret in run fix-login: redact it from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-run-one-title">In a run · one</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-list-one" aria-labelledby="privacy-list-one-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting on you</h3>
+<h4>1 new secret in run fix-login: redact it from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-list-one-title">Waiting on you · one</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-run-two" aria-labelledby="privacy-run-two-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>fix-login</h3>
+<h4>2 new secrets in run fix-login: redact them from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Possible password</h4>
+<code>password = [masked]</code>
+<small>Found in the run on this device.</small>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#privacy-count">Redact all</a></div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-run-two-title">In a run · two</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-list-two" aria-labelledby="privacy-list-two-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Left open</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting on you</h3>
+<h4>2 new secrets in run fix-login: redact them from history?</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<code>access = [masked]</code>
+<p>Found in tool output on this device.</p>
+<small>Already sent to SayGM (no TEE) on Dec 5</small>
+<span class="ex-tag ex-selected">Redact recommended</span>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Possible password</h4>
+<code>password = [masked]</code>
+<small>Found in the run on this device.</small>
+<div class="ex-ops"><a href="#privacy-count">Redact</a><span>Keep</span></div>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#privacy-count">Redact all</a></div>
+<small>Review changes to history separately. A pending match can still pass through a live call.</small>
+<div class="ex-ops"><a class="ex-link" href="#privacy-history">Redacted</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T38 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-list-two-title">Waiting on you · two</strong>This is a private history choice. It never enters Needs you. Only a recognized vendor format gets a recommendation. Masked surroundings and synthetic suffixes appear only in the person’s private review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-count" aria-labelledby="privacy-count-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Redact from history?</h3>
+<div class="ex-chunk ex-selected">
+<h4>Found in 14 places</h4>
+<p>9 runs, 2 memory entries, 1 thread, 2 exports</p>
+</div>
+<h4>Sample · short match</h4>
+<code>1   login response   [masked]
+2   export note      [masked]</code>
+<p>Check these matches before removing anything. The text might also occur in ordinary words.</p>
+<div class="ex-ops"><a class="ex-main" href="#privacy-pending">Redact</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-count-title">Preview a short match</strong>Show a sample under eight characters or above 100 matches. The original string stays masked.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-local" aria-labelledby="privacy-local-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Local preview</h3>
+<div class="ex-chunk ex-warn">
+<h4>This device only</h4>
+<p>The preview masks matching values on this device. Earlier records and other devices may still contain them.</p>
+</div>
+<div class="ex-ops"><span class="ex-link">Review local matches</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-local-title">Only this device</strong>Retain this limitation until an authorized history rewrite and all holder confirmations are available. Never report an earlier purge from a local preview.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-pending" aria-labelledby="privacy-pending-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Redacting</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="held"></i></div>
+<p>3 of 4 confirmed</p>
+<div class="ex-chunk ex-warn">
+<h4>Waiting for dana-laptop</h4>
+<p>History there may still contain this value. Check when the laptop comes online.</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-pending-title">Waiting for a holder</strong>Only authorized, verified holder responses count. A missing response leaves the operation pending.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-sent" aria-labelledby="privacy-sent-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>History updated</h3>
+<span class="ex-tag ex-ok">All holders confirmed</span>
+<div class="ex-chunk ex-warn">
+<p>Sent to SayGM (no TEE) on Dec 5: redaction can’t remove it from that provider’s logs. Rotate it.</p>
+</div>
+<div class="ex-row"><span>Claude Code · dana-laptop<small>Separate harness history</small></span><b>Redact there too</b></div>
+<div class="ex-row"><span>Check separately<small>notes.md · two earlier exports</small></span></div>
+<div class="ex-row"><span>Encrypted reasoning<small>Dropped with the affected turns</small></span></div>
+<small>Text printed on the main screen, terminal or multiplexer history, logs, notifications and screenshots can remain.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-sent-title">A provider already saw it</strong>These are planned completion states after verified publication and read-back. Report a destination only from confirmed evidence. A local mask alone cannot make this claim.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-private" aria-labelledby="privacy-private-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>History updated</h3>
+<span class="ex-tag ex-ok">All holders confirmed</span>
+<div class="ex-chunk ex-ok">
+<p>It never left your devices in the clear.</p>
+</div>
+<div class="ex-row"><span>Harness history<small>No separate copies found</small></span></div>
+<div class="ex-row"><span>Check separately<small>notes.md · two earlier exports</small></span></div>
+<div class="ex-row"><span>Encrypted reasoning<small>Dropped with the affected turns</small></span></div>
+<small>Text printed on the main screen, terminal or multiplexer history, logs, notifications and screenshots can remain.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T39 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-private-title">Only your devices</strong>These are planned completion states after verified publication and read-back. Report a destination only from confirmed evidence. A local mask alone cannot make this claim.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-history" aria-labelledby="privacy-history-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Privacy</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Redacted</h3>
+<h4>Open questions</h4>
+<div class="ex-row"><span>Possible password<small>First seen today · fix-login</small></span><b>Review</b></div>
+<h4>Decisions</h4>
+<div class="ex-chunk">
+<h4>Provider token · …DEMO</h4>
+<small>Dec 5 · Kept by you</small>
+<p>Sent to SayGM without a TEE, Dec 5.</p>
+<div class="ex-ops"><a href="#privacy-count">Redact instead</a></div>
+</div>
+<div class="ex-row"><span>Private key<small>Dec 3 · Redacted by you</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T40 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-history-title">Redacted</strong>Keep pending questions first and decisions newest first. These details belong to the owner’s private list only.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-saved" aria-labelledby="privacy-saved-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Privacy</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Saved secrets</h3>
+<div class="ex-chunk">
+<h4>Registry login</h4>
+<small>https · registry.example.test · 443</small>
+<div class="ex-row"><span>Saved<small>Dec 4</small></span></div>
+<div class="ex-row"><span>Last used<small>Dec 7</small></span></div>
+<div class="ex-ops"><span class="ex-delete">Erase</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T41 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-saved-title">Saved names and destinations</strong>Show only the label, bound destination and dates. Never provide a reveal action.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-phone-new" aria-labelledby="privacy-phone-new-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<h4>Your agent build-helper asks for: Registry password</h4>
+<p>Task · confirm package ownership</p>
+<code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code>
+<div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div>
+<div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div>
+<small>Submit confirms this call with your device’s presence check.</small>
+<div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-phone-new-title">Phone · new input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-phone-tainted" aria-labelledby="privacy-phone-tainted-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-chunk ex-warn">
+<h4>This run read outside content. Check where this goes.</h4>
+</div>
+<h4>Your agent build-helper asks for: Registry password</h4>
+<p>Task · confirm package ownership</p>
+<code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code>
+<div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div>
+<div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div>
+<small>Submit confirms this call with your device’s presence check.</small>
+<div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-phone-tainted-title">Phone · outside content</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-phone-saved" aria-labelledby="privacy-phone-saved-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<h4>Your agent build-helper asks for: Registry password</h4>
+<p>Task · confirm package ownership</p>
+<code>service_call POST https://registry.example.test:443/login
+password = ⟦secret:Registry login⟧</code>
+<div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div>
+<div class="ex-chunk">
+<h4>Use Registry login for this run?</h4>
+<small>Saved for this destination</small>
+</div>
+<small>Submit confirms this call with your device’s presence check.</small>
+<div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-phone-saved-title">Phone · saved input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-desktop-new" aria-labelledby="privacy-desktop-new-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-split">
+<div><h4>Your agent build-helper asks for: Registry password</h4><p>Task · confirm package ownership</p><code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code><div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div></div>
+<div><div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div><small>Submit confirms this call with your device’s presence check.</small><div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div></div>
+</div>
+</div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-desktop-new-title">Desktop · new input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-desktop-tainted" aria-labelledby="privacy-desktop-tainted-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-split">
+<div><div class="ex-chunk ex-warn">
+<h4>This run read outside content. Check where this goes.</h4>
+</div><h4>Your agent build-helper asks for: Registry password</h4><p>Task · confirm package ownership</p><code>service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧</code><div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div></div>
+<div><div class="ex-chunk">
+<small>Password · secure field</small>
+<p>••••••••</p>
+<div class="ex-row"><span>Use for this run</span><b>Off</b></div>
+<div class="ex-row"><span>Save to my vault</span><b>Off</b></div>
+</div><small>Submit confirms this call with your device’s presence check.</small><div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div></div>
+</div>
+</div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-desktop-tainted-title">Desktop · outside content</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-desktop-saved" aria-labelledby="privacy-desktop-saved-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  build-helper</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-split">
+<div><h4>Your agent build-helper asks for: Registry password</h4><p>Task · confirm package ownership</p><code>service_call POST https://registry.example.test:443/login
+password = ⟦secret:Registry login⟧</code><div class="ex-row"><span>HTTPS<small>registry.example.test</small></span><b>443</b></div></div>
+<div><div class="ex-chunk">
+<h4>Use Registry login for this run?</h4>
+<small>Saved for this destination</small>
+</div><small>Submit confirms this call with your device’s presence check.</small><div class="ex-ops"><span class="ex-main">Submit</span><span>Cancel</span></div></div>
+</div>
+</div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-desktop-saved-title">Desktop · saved input</strong>The person reviews the exact call and destination in ur. A saved name still needs fresh confirmation. Cancel sends nothing.</figcaption>
+</figure>
+<figure class="ex-sheet" id="privacy-address" aria-labelledby="privacy-address-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Private input</h3>
+<div class="ex-chunk ex-issue">
+<h4>Check where this goes</h4>
+<p>Plain HTTP and a numeric address. Traffic could be read in transit.</p>
+</div>
+<p>Task · confirm package ownership</p>
+<code>service_call POST http://192.0.2.9:80/login
+password = ⟦ask:password:Registry⟧</code>
+<div class="ex-row"><span>HTTP<small>192.0.2.9</small></span><b>80</b></div>
+<div class="ex-ops"><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T42 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-address-title">Inspect the destination</strong>Flag plain HTTP, numeric addresses, lookalikes and Punycode in the destination. A saved value bound to another destination cannot be used.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-terminal" aria-labelledby="privacy-terminal-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Redact</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">/redact
+
+Text to redact · ••••••••
+Found in 14 places · 9 runs, 2 memory entries, 1 thread, 2 exports
+› Redact   Cancel
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN10 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-terminal-title">Redact in the console</strong>Enter opens the history preview. Short or very common matches include a masked sample.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-terminal-pending" aria-labelledby="privacy-terminal-pending-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Redact</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Redacting · waiting for dana-laptop
+3 of 4 holders confirmed
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN10 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-terminal-pending-title">Pending in the console</strong>Keep earlier output visible only within its existing privacy scope. Escape never implies success.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-terminal-result" aria-labelledby="privacy-terminal-result-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Redact</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Redacted · all holders confirmed
+Sent to SayGM (no TEE) on Dec 5. Rotate it.
+The provider’s logs, main screen, multiplexer history, terminal logs,
+notifications, screenshots and external exports can still contain it.
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN10 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-terminal-result-title">After confirmation</strong>Redraw the alternate screen from confirmed, redacted history. Never send ESC[3J.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-presence" aria-labelledby="privacy-presence-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Private input</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">This run read outside content. Check where this goes.
+build-helper asks for a Registry password · confirm package ownership
+service_call POST https://registry.example.test:443/login
+password = ⟦ask:password:Registry⟧
+HTTPS · registry.example.test · 443
+
+Password  ••••••••
+Use for this run [ ]    Save to my vault [ ]
+Submit    Cancel
+
+Enter submit after device check    Esc prompt, leave this in Needs you</pre>
+</div>
+</div>
+<figcaption><small>CN11 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-presence-title">Input on the terminal</strong>Escape leaves the call parked. Submit requires local presence. No input appears in output history.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="privacy-ssh" aria-labelledby="privacy-ssh-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Private input</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">This terminal can’t check your presence.
+Open ur on dana-laptop to answer build-helper.
+
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN11 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-ssh-title">SSH without a presence check</strong>Do not offer a field or code on a remote terminal without presence verification.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="harness-setup">
+<header>
+<h2>Setup and repair</h2>
+<p>These are terminal examples outside the console. Compare direct setup, a terminal with numbered choices, removing a project installation and a diagnostic report. Each preview is static.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Setup and repair">
+<a href="#harness-setup-choose"><b>CN12</b>Choose harnesses</a>
+<a href="#harness-setup-numbers"><b>CN12</b>Numbered choices</a>
+<a href="#harness-setup-preview"><b>CN12</b>Review a single change set</a>
+<a href="#harness-setup-nothing"><b>CN12</b>No match</a>
+<a href="#harness-setup-remove"><b>CN13</b>Choose what to remove</a>
+<a href="#harness-setup-remove-review"><b>CN13</b>Removal preview</a>
+<a href="#harness-setup-doctor"><b>CN14</b>Diagnose and preview fixes</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet ex-wide" id="harness-setup-choose" aria-labelledby="harness-setup-choose-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Step 2 of 2 · Install</h3>
+<pre class="ex-term">$ ur setup
+Step 1 · signed in
+$ ur install
+ur install found 4 harnesses on this computer. Pick the ones to set up:
+
+  [x] claude   Claude Code · ~/.local/bin/claude · 2.1.40     not set up
+  [x] codex    Codex · /opt/homebrew/bin/codex                set up: checking it writes ur&#x27;s entries again
+  [x] grok     Grok Build · the Agents Window                 changed since set up: checking it restores ur&#x27;s entries
+  [ ] gemini   Gemini CLI · config only: no gemini found      not set up
+
+  Also found: opencode, aider. ur install doesn&#x27;t set them up; to use ur&#x27;s models in them:
+  ur gateway config opencode, ur gateway run aider -- aider
+
+  Featured skills · each in its own enclave · 20 available · none checked
+  [ ] See categories and hourly rates
+
+  ↑↓ move · Space check · Enter go on · Esc cancel</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-choose-title">Choose harnesses</strong>Open the same checklist with ur install. A config-only result starts unchecked. Finding a file never runs the program.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-numbers" aria-labelledby="harness-setup-numbers-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Basic terminal</h3>
+<pre class="ex-term">$ ur install
+ur install found 4 harnesses on this computer. Pick the ones to set up:
+
+  1. [x] claude   Claude Code · ~/.local/bin/claude · 2.1.40     not set up
+  2. [x] codex    Codex · /opt/homebrew/bin/codex                set up: checking it writes ur&#x27;s entries again
+  3. [x] grok     Grok Build · the Agents Window                 changed since set up: checking it restores ur&#x27;s entries
+  4. [ ] gemini   Gemini CLI · config only: no gemini found      not set up
+
+  Also found: opencode, aider. ur install doesn&#x27;t set them up; to use ur&#x27;s models in them:
+  ur gateway config opencode, ur gateway run aider -- aider
+
+  Featured skills · each in its own enclave · 20 available · none checked
+  [ ] See categories and hourly rates
+
+Enter keeps 1, 2 and 3. Type other numbers to choose them or 0 for none.
+&gt; 1 2</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-numbers-title">Numbered choices</strong>The numbered fallback exposes the same program, version and state. Zero, Escape or an interrupt before confirmation writes nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-preview" aria-labelledby="harness-setup-preview-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Ready to write</h3>
+<pre class="ex-term">claude · ~/.claude/settings.json
++ ur tool hooks
+claude · ~/.claude.json
++ ur MCP server
+codex · ~/.codex/config.toml
++ ur MCP server
+codex · ~/.codex/hooks.json
++ ur tool hooks
+
+Your existing entries stay in place.
+Write these changes to 2 harnesses’ files? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-preview-title">Review a single change set</strong>This shortened diff illustrates the choice. Show every change before the single question. An empty answer declines.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-nothing" aria-labelledby="harness-setup-nothing-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Nothing found</h3>
+<pre class="ex-term">$ ur install
+No harness this release sets up was found.
+Also found: opencode. To use ur’s models there:
+ur gateway config opencode
+
+Nothing written.</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-nothing-title">No match</strong>A gateway-only client has its own command. There is no setup question when no supported harness is present.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-remove" aria-labelledby="harness-setup-remove-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove harness entries</h3>
+<pre class="ex-term">$ ur uninstall
+ur is set up in 3 harnesses on this computer. Pick the ones to take it out of:
+
+  [x] claude   ~/.claude.json, ~/.claude/settings.json, 4 skills · the gateway&#x27;s default: restored
+  [x] codex    ~/.codex/config.toml, ~/.codex/hooks.json, 4 skills
+  [x] gemini   program gone; its files still hold ur&#x27;s entries
+
+  In projects, left as they are (committed files your team may share):
+  ~/src/billing-api   claude, codex   cd ~/src/billing-api &amp;&amp; ur uninstall --project
+
+  ↑↓ move · Space check · Enter go on · Esc cancel</pre>
+</div>
+</div>
+<figcaption><small>CN13 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-remove-title">Choose what to remove</strong>Read the instance’s seals, including for a program that has gone. Show other project installs separately and leave them alone.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-remove-review" aria-labelledby="harness-setup-remove-review-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the removal</h3>
+<pre class="ex-term">claude · remove ur’s MCP and hooks, remove its 4 skills, restore gateway default
+codex · remove ur’s MCP and hooks, remove its 4 skills
+gemini · program gone, remove the remaining ur entries
+
+Unrelated entries and project files stay as they are.
+Remove ur’s entries from these 3 harnesses? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN13 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-remove-review-title">Removal preview</strong>A confirmation applies only to the entries shown for this instance. The system uninstaller is a separate step.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-doctor" aria-labelledby="harness-setup-doctor-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Doctor</h3>
+<pre class="ex-term">$ ur doctor
+This computer
+  ✓ ur 0.4.2 at /usr/local/bin/ur, a link to /usr/local/lib/ur/ur.app, signed by URnetwork
+  ✗ git-credential-ur is missing beside ur                run: sudo ln -sfn /usr/local/lib/ur/ur.app/Contents/MacOS/ur /usr/local/bin/git-credential-ur
+  ✓ the clock is within 2 s of the api&#x27;s
+Instance default
+  ✓ signed in to k7q2m9 on dana-laptop, unlocked, admitted
+  ✗ the daemon runs 0.4.1; this ur is 0.4.2               fix: restart its unit
+  ✗ codex: ur&#x27;s hooks name /opt/ur/bin/ur, which is gone  fix: write ur&#x27;s entries again
+  ✗ claude: ~/.claude/settings.json:14 allows ur&#x27;s tools  yours to remove: it makes runs tainted
+  · gemini is found and not set up                        ur install gemini
+  · a path waits for its repair in repo 7f3c…             data, not doctor&#x27;s: ur evs repair 7f3c…
+
+2 fixes, and 1 command for you to run with sudo. Apply these 2 fixes? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN14 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-doctor-title">Diagnose and preview fixes</strong>Doctor never runs the printed privileged command. Repository data repair stays separate from the two offered configuration changes.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="files">
+<header>
+<h2>Open and edit files</h2>
+<p>Follow one document from a message into the editor. Compare a safe merge with a conflict, a local draft with an offline host and a shared copy with the original.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Open and edit files">
+<a href="#files-run"><b>T43</b>A card in a run</a>
+<a href="#files-open"><b>T43</b>Open by path</a>
+<a href="#files-mention"><b>T43</b>Tap a file mention</a>
+<a href="#files-line"><b>T43</b>A file on its own line</a>
+<a href="#files-draft"><b>T43</b>A waiting draft</a>
+<a href="#files-unsupported"><b>T43</b>A binary file</a>
+<a href="#files-offline"><b>T43</b>An offline host</a>
+<a href="#files-phone"><b>T44</b>Phone editor</a>
+<a href="#files-desktop"><b>T44</b>Desktop editor</a>
+<a href="#files-waiting"><b>T44</b>An agent wants to write</a>
+<a href="#files-readonly"><b>T44</b>Read-only text</a>
+<a href="#files-share"><b>T44</b>Share a copy</a>
+<a href="#files-export"><b>T44</b>Export to a folder</a>
+<a href="#files-clean"><b>T45</b>A clean merge</a>
+<a href="#files-conflict"><b>T45</b>A text conflict</a>
+<a href="#files-resolve"><b>T45</b>Resolve in the editor</a>
+<a href="#files-candidates"><b>T46</b>Why each result matched</a>
+<a href="#files-more"><b>T46</b>All matches</a>
+<a href="#files-console"><b>CN15</b>Open from the console</a>
+<a href="#files-terminal-editor"><b>CN16</b>Built-in terminal editor</a>
+<a href="#files-terminal-conflict"><b>CN17</b>Terminal conflict</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="files-run" aria-labelledby="files-run-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Budget review</h3>
+<p>I checked the latest budget.</p>
+<div class="ex-chunk">
+<h4>budget.md</h4>
+<small>ur://acme/docs/notes/budget.md</small>
+<div class="ex-row"><span>acme/docs<small>Claude Code on dana-laptop · 14:02</small></span><b>2.1 KiB</b></div>
+<code>Q3 budget notes
+Editorial team
+Review draft
+Owner · Sam
+Last updated Friday</code>
+
+<div class="ex-ops"><a class="ex-link" href="#files-phone">Open</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-run-title">A card in a run</strong>Show the actual location and writer. Limit the preview to five lines. Opening the same file restores its unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-open" aria-labelledby="files-open-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Budget review</h3>
+<p>/open ur://acme/docs/notes/budget.md</p>
+<div class="ex-chunk">
+<h4>budget.md</h4>
+<small>ur://acme/docs/notes/budget.md</small>
+<div class="ex-row"><span>acme/docs<small>Claude Code on dana-laptop · 14:02</small></span><b>2.1 KiB</b></div>
+<code>Q3 budget notes
+Editorial team
+Review draft
+Owner · Sam
+Last updated Friday</code>
+
+<div class="ex-ops"><a class="ex-link" href="#files-phone">Open</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-open-title">Open by path</strong>Show the actual location and writer. Limit the preview to five lines. Opening the same file restores its unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-mention" aria-labelledby="files-mention-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Budget review</h3>
+<p>Compare the summary with budget.md.</p>
+<div class="ex-chunk">
+<h4>budget.md</h4>
+<small>ur://acme/docs/notes/budget.md</small>
+<div class="ex-row"><span>acme/docs<small>Claude Code on dana-laptop · 14:02</small></span><b>2.1 KiB</b></div>
+<code>Q3 budget notes
+Editorial team
+Review draft
+Owner · Sam
+Last updated Friday</code>
+
+<div class="ex-ops"><a class="ex-link" href="#files-phone">Open</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-mention-title">Tap a file mention</strong>Show the actual location and writer. Limit the preview to five lines. Opening the same file restores its unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-line" aria-labelledby="files-line-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Budget review</h3>
+<p>Here is the draft.</p>
+<div class="ex-chunk">
+<h4>budget.md</h4>
+<small>ur://acme/docs/notes/budget.md</small>
+<div class="ex-row"><span>acme/docs<small>Claude Code on dana-laptop · 14:02</small></span><b>2.1 KiB</b></div>
+<code>Q3 budget notes
+Editorial team
+Review draft
+Owner · Sam
+Last updated Friday</code>
+
+<div class="ex-ops"><a class="ex-link" href="#files-phone">Open</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-line-title">A file on its own line</strong>Show the actual location and writer. Limit the preview to five lines. Opening the same file restores its unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-draft" aria-labelledby="files-draft-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Budget review</h3>
+<p>Your local changes are waiting.</p>
+<div class="ex-chunk">
+<h4>budget.md</h4>
+<small>ur://acme/docs/notes/budget.md</small>
+<div class="ex-row"><span>acme/docs<small>Claude Code on dana-laptop · 14:02</small></span><b>2.1 KiB</b></div>
+<code>Q3 budget notes
+Editorial team
+Review draft
+Owner · Sam
+Last updated Friday</code>
+<span class="ex-tag ex-warn">You have unsaved changes</span>
+<div class="ex-ops"><a class="ex-link" href="#files-phone">Open</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-draft-title">A waiting draft</strong>Show the actual location and writer. Limit the preview to five lines. Opening the same file restores its unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-unsupported" aria-labelledby="files-unsupported-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>archive.zip</h3>
+<div class="ex-chunk">
+<small>build1 · exports/archive.zip</small>
+<div class="ex-row"><span>Binary · ZIP<small>Created by build-helper at 13:00</small></span><b>24 MiB</b></div>
+<p>Can’t be edited here yet.</p>
+<div class="ex-ops"><span>Share</span><span>Export</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-unsupported-title">A binary file</strong>A binary, invalid UTF-8 or a file over 16 MiB has no editable text. Offer sharing only when permitted.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-offline" aria-labelledby="files-offline-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>guide.md</h3>
+<div class="ex-chunk ex-warn">
+<small>build1 · docs/guide.md</small>
+<h4>build1 is offline</h4>
+<p>The current file can’t be read.</p>
+<div class="ex-ops"><span class="ex-link">Retry</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T43 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-offline-title">An offline host</strong>A host being away does not imply deletion. Never show file content without access.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-phone" aria-labelledby="files-phone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Budget review</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<span class="ex-tag ex-warn">Unsaved</span><span class="ex-tag">Plain text</span>
+<div class="ex-row"><span>Find · draft<small>Previous · Next</small></span><b>1 of 1</b></div>
+<code> 1   Q3 budget notes
+ 2   Editorial team
+ 3   Review draft
+ 4   Owner · Sam
+ 5   Last updated Friday
+ 6
+ 7   ▏</code>
+<div class="ex-ops"><span>Undo</span><span>Redo</span><a class="ex-main" href="#files-clean">Save</a></div>
+<div class="ex-ops"><a class="ex-link" href="#files-share">Share</a><a class="ex-link" href="#files-export">Export</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T44 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-phone-title">Phone editor</strong>Soft wrap preserves line numbers. Smart punctuation and autocorrection stay off. Back keeps an unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="files-desktop" aria-labelledby="files-desktop-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Budget review</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<span class="ex-tag ex-warn">Unsaved</span><span class="ex-tag">Plain text</span>
+<div class="ex-row"><span>Find · draft<small>Previous · Next</small></span><b>1 of 1</b></div>
+<code> 1   Q3 budget notes
+ 2   Editorial team
+ 3   Review draft
+ 4   Owner · Sam
+ 5   Last updated Friday
+ 6
+ 7   ▏</code>
+<div class="ex-ops"><span>Undo</span><span>Redo</span><a class="ex-main" href="#files-clean">Save</a></div>
+<div class="ex-ops"><a class="ex-link" href="#files-share">Share</a><a class="ex-link" href="#files-export">Export</a></div>
+</div>
+</div>
+<figcaption><small>T44 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-desktop-title">Desktop editor</strong>Soft wrap preserves line numbers. Smart punctuation and autocorrection stay off. Back keeps an unsaved draft.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-waiting" aria-labelledby="files-waiting-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Budget review</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<div class="ex-chunk ex-warn">
+<h4>build-helper wants to change this file</h4>
+<p>Review your draft before it continues.</p>
+<div class="ex-ops"><a class="ex-main" href="#files-conflict">Save now</a></div>
+</div>
+<code> 1   Q3 budget notes
+ 2   Editorial team
+ 3   Review draft
+ 4   Owner · Sam
+ 5   Last updated Friday
+ 6
+ 7   ▏</code>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T44 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-waiting-title">An agent wants to write</strong>Save compares the current version with the original before writing. Returning keeps the draft intact.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-readonly" aria-labelledby="files-readonly-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Budget review</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>report.txt</h3>
+<span class="ex-tag">Read only</span>
+<p>This file is 6 MiB. You can read it here. Editing is available up to 4 MiB.</p>
+<code>1   Annual report
+2   Introduction
+3   Contents</code>
+<div class="ex-ops"><span>Find</span><a href="#files-share">Share</a><a href="#files-export">Export</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T44 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-readonly-title">Read-only text</strong>Keep Find, permitted copy actions and Back accessible. Do not offer Save.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-share" aria-labelledby="files-share-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Editor</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<div class="ex-chunk ex-warn">
+<h4>Exported files are no longer protected by sidecar.</h4>
+<p>Choose an app to receive this copy.</p>
+</div>
+<div class="ex-row"><span>Share sheet<small>Choose an app</small></span><b>›</b></div>
+<div class="ex-ops"><span class="ex-main">Share</span><a href="#files-phone">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T44 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-share-title">Share a copy</strong>Use the system share sheet, or Web Share with download fallback in the browser.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-export" aria-labelledby="files-export-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Editor</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<div class="ex-chunk ex-warn">
+<h4>Exported files are no longer protected by sidecar.</h4>
+<p>Choose where to save your copy.</p>
+</div>
+<div class="ex-row"><span>Files<small>Downloads · budget.md</small></span><b>Change</b></div>
+<div class="ex-ops"><span class="ex-main">Export</span><a href="#files-phone">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T44 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-export-title">Export to a folder</strong>Write a separate copy to Files, a selected folder or Downloads. Keep the original in its own location.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-clean" aria-labelledby="files-clean-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Editor</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<span class="ex-tag ex-ok">Saved</span>
+<p>Merged with build-helper’s change of 14:02</p>
+<code>1   Q3 budget notes
+2   Design and editorial
+3   Review draft
+4   Owner · Sam</code>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T45 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-clean-title">A clean merge</strong>Only disjoint edits merge automatically. Preserve both authors’ changes.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-conflict" aria-labelledby="files-conflict-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Editor</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Changed while you edited</h3>
+<div class="ex-chunk">
+<small>Line 2 · original</small>
+<code>Editorial team</code>
+<small>Mine</small>
+<code>Copy desk</code>
+<small>build-helper · 14:02</small>
+<code>Design and editorial</code>
+</div>
+<div class="ex-ops"><span>Keep mine</span><span>Take theirs</span><span>Save mine as a copy</span><a href="#files-resolve">Resolve here</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T45 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-conflict-title">A text conflict</strong>The file and draft remain available while choosing. Show the writer and affected lines before any save.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-resolve" aria-labelledby="files-resolve-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Changed while you edited</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>budget.md</h3>
+<span class="ex-tag ex-warn">1 conflict</span>
+<code>1   Q3 budget notes
+2   &lt;&lt;&lt;&lt;&lt;&lt;&lt; mine
+3   Copy desk
+4   ||||||| original
+5   Editorial team
+6   =======
+7   Design and editorial
+8   &gt;&gt;&gt;&gt;&gt;&gt;&gt; build-helper</code>
+<div class="ex-ops"><span>Next conflict</span><span class="ex-off">Save</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T45 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-resolve-title">Resolve in the editor</strong>Preserve all three versions while editing the merge. Recheck against the latest version on Save.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-candidates" aria-labelledby="files-candidates-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Which file?</h3>
+<code>/open Q3 budget notes</code>
+<p>build1 is offline. Files there were not searched.</p>
+<div class="ex-chunk">
+<h4>budget.md</h4>
+<p>You called it “the Q3 budget notes” on Dec 3.</p>
+<small>acme/docs · notes · 2.1 KiB</small>
+<div class="ex-ops"><a class="ex-link" href="#files-open">Open</a></div>
+</div>
+<div class="ex-chunk">
+<h4>q3-budget.txt</h4>
+<p>Name matches Q3 and budget.</p>
+<small>This device · drafts · 984 bytes</small>
+</div>
+<div class="ex-chunk">
+<h4>budget-2026.md</h4>
+<p>Mentioned in this session.</p>
+<small>dana-laptop · notes · 3 KiB</small>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#files-more">8 more</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T46 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-candidates-title">Why each result matched</strong>Show at most five initial cards, each with why it matched. Keep unsearched locations visible.</figcaption>
+</figure>
+<figure class="ex-sheet" id="files-more" aria-labelledby="files-more-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Which file</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>11 matches</h3>
+<div class="ex-row"><span>Search<small>Q3 budget notes</small></span><b>Clear</b></div>
+<h4>acme/docs</h4>
+<div class="ex-row"><span>budget.md<small>Matches your description</small></span></div>
+<h4>This device</h4>
+<div class="ex-row"><span>q3-budget.txt<small>Name match</small></span></div>
+<div class="ex-row"><span>draft.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>notes.txt<small>Name match</small></span></div>
+<h4>dana-laptop</h4>
+<div class="ex-row"><span>budget-2026.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>budget-2025.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>budget-2024.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>budget-2023.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>budget-2022.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>budget-2021.md<small>Mentioned in this session</small></span></div>
+<div class="ex-row"><span>budget-2020.md<small>Mentioned in this session</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T46 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-more-title">All matches</strong>Group by where files live with the best matches first. Keep search in the full results at every size.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="files-console" aria-labelledby="files-console-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Files</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">› /open Q3 budget notes
+
+1  ur://acme/docs/notes/budget.md   2.1 KiB · Claude Code · 14:02
+   You called it “the Q3 budget notes” on Dec 3.
+2  drafts/q3-budget.txt             984 bytes · this device
+   Name matches Q3 and budget.
+
+build1 is offline.
+Enter open   Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN15 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-console-title">Open from the console</strong>Give the terminal to the editor named by $VISUAL, $EDITOR or the system default. Use the built-in editor when none is available.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="files-terminal-editor" aria-labelledby="files-terminal-editor-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Editor</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">1   Q3 budget notes
+2   Copy desk▏
+3   Review draft
+4   Owner · Sam
+
+ur://acme/docs/notes/budget.md · unsaved
+Ctrl-S save · Ctrl-F find · Ctrl-E export · Esc prompt, keeps your changes
+Ctrl-Z undo · Ctrl-Y redo</pre>
+</div>
+</div>
+<figcaption><small>CN16 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-terminal-editor-title">Built-in terminal editor</strong>The typing keys edit text. Preserve the draft on Escape. Export names the protection boundary before writing a copy.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="files-terminal-conflict" aria-labelledby="files-terminal-conflict-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Editor</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Changed while you edited</h3>
+<pre class="ex-term">budget.md · line 2 · build-helper at 14:02
+Mine     Copy desk
+Theirs   Design and editorial
+
+› Keep mine
+  Take theirs
+  Save mine as a copy
+  Resolve here
+
+↑ ↓ Choose   Enter Select   Esc Prompt, keep draft</pre>
+</div>
+</div>
+<figcaption><small>CN17 · UI-48 · CO-78, CO-80 · COMPUTE §39</small><strong id="files-terminal-conflict-title">Terminal conflict</strong>Returning to the prompt keeps the unresolved changes as a draft. No writer wins by default.</figcaption>
 </figure>
 </div>
 </div>
