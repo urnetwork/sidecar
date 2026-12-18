@@ -50,6 +50,13 @@ func TestUrRgLocalAndRemote(t *testing.T) {
 	if got := (<-requests).Args; !slices.Equal(got, argv) {
 		t.Fatalf("argv %q", got)
 	}
+	argv = []string{"-Hob", "--column", "note", "ur://test/repo"}
+	if code := testUrRun(cli, append([]string{"rg"}, argv...)...); code != 1 || len(requests) != 1 {
+		t.Fatalf("metadata forwarding %d, %q", code, stderr)
+	}
+	if got := (<-requests).Args; !slices.Equal(got, argv) {
+		t.Fatalf("metadata argv %q", got)
+	}
 }
 
 // Raw escapes survive docopt and the control socket.

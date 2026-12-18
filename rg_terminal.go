@@ -16,7 +16,7 @@ func RgLocal(ctx context.Context, in *RgArgs) (*RgResult, error) {
 	if in == nil {
 		return nil, ErrSearchRequest
 	}
-	args, _, err := rgParseArgs(in.Args, defaultRgArgsSettings())
+	args, _, err := rgParseOperandArgs(in.Args, defaultRgArgsSettings(), true)
 	if err == nil && args != nil {
 		for _, name := range args.Paths {
 			if strings.HasPrefix(name, "ur://") {

@@ -224,3 +224,15 @@ func TestRgEvsVerifiedSummaryForms(t *testing.T) {
 		}
 	}
 }
+
+// A clustered -o prints each occurrence at its own byte column and
+// absolute byte offset. The final filename option wins on an EVS path.
+func TestRgEvsVerifiedMatchLocations(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "note.txt", "é n n\n", false)
+	access := world.access(false)
+	out, err := access.Search(t.Context(), &RgArgs{Args: []string{"-HobI", "--column", "n", "ur://fixture/repo"}})
+	if err != nil || out.ExitCode != 0 || out.Text != "1:4:3:n\n1:6:5:n\n" {
+		t.Fatalf("byte positions %+v, %v", out, err)
+	}
+}

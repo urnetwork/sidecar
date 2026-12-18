@@ -168,7 +168,8 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		if strings.HasPrefix(arg, "--") {
 			name, _, attached := strings.Cut(arg, "=")
 			flag := rgArgsFlagByName[name]
-			if !harnessRgHasFlag(flag) && !(remote && (flag.long == "--ur-max-read" || flag.long == "--ur-untrusted")) {
+			_, evsOutput := rgEvsOutputFlags[name]
+			if !harnessRgHasFlag(flag) && !(remote && (evsOutput || flag.long == "--ur-max-read" || flag.long == "--ur-untrusted")) {
 				return name
 			}
 			if flag.value != "" && !attached {
@@ -179,7 +180,8 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		for offset := 1; offset < len(arg); offset++ {
 			name := "-" + arg[offset:offset+1]
 			flag := rgArgsFlagByName[name]
-			if !harnessRgHasFlag(flag) {
+			_, evsOutput := rgEvsOutputFlags[name]
+			if !harnessRgHasFlag(flag) && !(remote && evsOutput) {
 				return name
 			}
 			if flag.value != "" {
@@ -506,7 +508,7 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 	if err != nil {
 		return nil, err
 	}
-	args, display, err := rgParseArgs(argv, limits)
+	args, display, err := rgParseOperandArgs(argv, limits, true)
 	var refused string
 	remote := self.access != nil
 	if err == nil && args != nil {
@@ -521,7 +523,7 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 			if display != rgArgsDisplayVersion {
 				text = harnessRgHelp()
 				if self.access != nil || self.local != nil || self.harness != nil && self.harness.network != nil {
-					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\n"
+					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\nEVS output supports -H, -I, -b, --column and --count-matches.\n"
 				}
 			}
 			if len(text) > self.settings.OutputByteCount {
@@ -1383,6 +1385,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	}
 	var terminal error
 	visit := func(file rgWalkFile) bool {
+		if args.WithFilename || args.NoFilename {
+			file.PrefixPath = args.WithFilename
+		}
 		fileOutput := output.trustedFile()
 		directory, remote := plan.roots[file.source].(*rgEvsDirectory)
 		if remote && args.Mode == rgArgsModeFiles {
