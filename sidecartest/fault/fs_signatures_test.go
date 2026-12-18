@@ -5,11 +5,43 @@ package fault
 import (
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Exercise the device and service readers before and after each refusal.
 func TestFs150(t *testing.T) {
 	RunRow(t, "FS-150", "", nil)
+}
+
+// The written gate builds both schedules without running them. The invariant
+// itself requires a completed reader step and the original observations.
+func TestFs150ReaderStateIsCheckedOnBothSchedules(t *testing.T) {
+	catalog := DefaultCatalog()
+	written := GateWritten(t.Context(), catalog.Case("FS-150", ""), Lookup, nil)
+	if written.Outcome != GateOutcomePass {
+		t.Fatal(written.Reason)
+	}
+	state := &fs150ReaderState{}
+	if err := state.check(t.Context(), nil); err == nil {
+		t.Fatal("a schedule with no reader observations passed")
+	}
+	if err := state.verifyReaders(sidecartest.DefaultClockStart(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.check(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	original := state.original
+	state.original = original[1:]
+	if err := state.check(t.Context(), nil); err == nil {
+		t.Fatal("an incomplete set of observations passed")
+	}
+	state.original = original
+	state.pin = nil
+	if err := state.check(t.Context(), nil); err == nil {
+		t.Fatal("a missing authorization pin passed")
+	}
 }
 
 // Invalid proofs leave both gates closed and permit a retry.

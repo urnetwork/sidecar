@@ -26,12 +26,16 @@ var fs150Case = Register("FS-150", "", []Tier{TierT2, TierT3}, Twin(fs150Readers
 // These steps follow the resulting key to each statement's consuming verifier.
 func fs150Readers(reject bool) Builder {
 	return func(net *Net) *Schedule {
-		schedule := &Schedule{Id: "FS-150", Tiers: []Tier{TierT2, TierT3}}
+		state := &fs150ReaderState{}
+		schedule := &Schedule{
+			Id: "FS-150", Tiers: []Tier{TierT2, TierT3},
+			Check: []Invariant{NewInvariant("I-4/reader-state", state.check)},
+		}
 		if reject {
 			schedule.Refuses = "an invalid signature on a reader key, rotation, push, record, approval or share"
 		}
 		schedule.Steps = []*Step{{Actor: "reader", Action: func(ctx context.Context, net *Net) error {
-			return fs150VerifyReaders(net.Clock().Now(), reject)
+			return state.verifyReaders(net.Clock().Now(), reject)
 		}}}
 		return schedule
 	}
@@ -46,9 +50,35 @@ type fs150Reader struct {
 	verify  func(*bridge.Signed) error
 }
 
+// Keep the original statements and the projection the readers use. Neither a
+// refusal nor a successful read may change what another reader will see.
+type fs150ReaderState struct {
+	auth     sidecar.RecordAuthView
+	pin      *bridge.AuthPin
+	original []*bridge.Signed
+	current  []*bridge.Signed
+}
+
+// Inspect the inputs after the reader step and again at the end, on the
+// clean twin as well. A schedule that did not reach the readers fails too.
+func (self *fs150ReaderState) check(ctx context.Context, oracle *Oracle) error {
+	if self.auth == nil || self.pin == nil || !proto.Equal(self.auth.Pin(), self.pin) {
+		return errors.New("the readers lost or changed the authorization pin")
+	}
+	if len(self.original) == 0 || len(self.original) != len(self.current) {
+		return errors.New("incomplete reader observations")
+	}
+	for i, before := range self.original {
+		if before == nil || !proto.Equal(before, self.current[i]) {
+			return fmt.Errorf("reader %d lost or changed its statement", i)
+		}
+	}
+	return nil
+}
+
 // A separate key certifies the share. The generation, reader and record all
 // name the fixture writer and the same pinned projection.
-func fs150VerifyReaders(now time.Time, reject bool) error {
+func (self *fs150ReaderState) verifyReaders(now time.Time, reject bool) error {
 	writerId, logId, groupId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	identity := sidecartest.TestSigningKey("fs150 writer")
 	publicKey := identity.PublicKey()
@@ -199,6 +229,11 @@ func fs150VerifyReaders(now time.Time, reject bool) error {
 			return err
 		}},
 	}
+	self.auth = auth
+	self.pin = auth.Pin()
+	for _, reader := range readers {
+		self.original = append(self.original, proto.Clone(reader.signed).(*bridge.Signed))
+	}
 	for _, reader := range readers {
 		if err := reader.verify(reader.signed); err != nil {
 			return fmt.Errorf("intact %s: %w", reader.purpose, err)
@@ -211,6 +246,7 @@ func fs150VerifyReaders(now time.Time, reject bool) error {
 		if err := reader.verify(reader.signed); err != nil {
 			return fmt.Errorf("%s after refusals: %w", reader.purpose, err)
 		}
+		self.current = append(self.current, reader.signed)
 	}
 	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
 		key := sidecartest.NewFixturePresenceKey("fs150 presence", alg)

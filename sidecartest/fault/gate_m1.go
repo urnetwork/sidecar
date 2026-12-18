@@ -45,6 +45,7 @@ var gateM1Sweep = RegisterGateSweep(&GateSweep{
 			}}),
 	},
 	Items: []*GateItem{
+		gateRulesItem(DefaultCatalog(), gateCatalogName("M1")),
 		{
 			Item: "stage 1 and D-TEAM-14 enforced (§23.4's M1 exit; TEAM-M1-01)",
 			// api's tests read the keys test-env.sh provides, so each runs on the private stores, and its db half
