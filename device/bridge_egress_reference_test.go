@@ -209,6 +209,8 @@ func egressReferenceResolve(
 				return deny("subject")
 			}
 			subjectId = connect.Id(subject.GetSidecarId())
+		} else if flow.SourceSubjectSidecarHeld {
+			return deny("subject")
 		} else {
 			// it holds the rows autogroup:untagged holds, the field's, and none without it
 			otherClient = true
@@ -1083,6 +1085,7 @@ func (self *egressGen) flow(state *egressGenState) (*connect.EgressFlow, time.Ti
 	}
 	clientSeed := egressGenPick(self, subject.Sidecar, subject.Sidecar+0x40, byte(0x7F))
 	flow.SourceSubject = sidecartest.BridgeFixtureClientId(clientSeed)
+	flow.SourceSubjectSidecarHeld = self.oneIn(3)
 	if self.oneIn(10) {
 		flow.SourceSubject = connect.Id{}
 	}
