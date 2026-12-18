@@ -123,7 +123,7 @@ const (
 
 // A source the answer could not read, so the parts it feeds are incomplete.
 type ProgramListUnavailable struct {
-	// agents, local_agents, spend, schedules or shares.
+	// agents, local_agents, spend, schedules, shares, threads or refinement.
 	Source string `json:"source"`
 	// not_built where its task has not landed, unavailable where it failed.
 	Reason string `json:"reason"`

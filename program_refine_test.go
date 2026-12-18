@@ -241,11 +241,12 @@ func TestProgramRefineOwnerPage(t *testing.T) {
 	program := world.program("release", "entry")
 	list := world.list(t)
 	choice := &programRefinement{Model: harnessTestModel, Label: ComputeLabelLocal}
+	var readErr error
 	list.sources.refineSetting = func(ctx context.Context, id Id) (*programRefinement, error) {
 		if world.tagged || id != program.Id {
 			t.Fatal("read a refinement outside its owner's page")
 		}
-		return choice, nil
+		return choice, readErr
 	}
 	page, err := list.Show(t.Context(), program.Id)
 	if err != nil || page.Refinement == nil {
@@ -257,9 +258,15 @@ func TestProgramRefineOwnerPage(t *testing.T) {
 	if !view.Enabled || view.Model != choice.Model || view.Label != choice.Label || view.Cost != preview.Cost || !strings.Contains(view.Cost, "not measured for this model") || view.Approval != preview.Approval || !strings.Contains(view.Approval, "approval") {
 		t.Fatalf("incomplete terms: %+v", view)
 	}
+	readErr = ErrProgramVaultUnavailable
+	page, err = list.Show(t.Context(), program.Id)
+	missing := ProgramListUnavailable{Source: "refinement", Reason: programListUnavailable}
+	if err != nil || page.Refinement != nil || !slices.Contains(page.Unavailable, missing) {
+		t.Fatalf("an unreadable setting appeared off or enabled: %+v %v", page, err)
+	}
 	world.tagged = true
 	page, err = list.Show(t.Context(), program.Id)
-	if err != nil || page.Refinement != nil {
+	if err != nil || page.Refinement != nil || slices.Contains(page.Unavailable, missing) {
 		t.Fatalf("tagged view: %+v %v", page, err)
 	}
 }
