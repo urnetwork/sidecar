@@ -450,6 +450,17 @@ func TestMailRecordsHistoryDoesNotAcceptUnattributedData(t *testing.T) {
 		t.Fatal("unbounded stage accepted")
 	}
 	event.Action = "repair"
+	zone.Records = []*MailRecord{
+		{Owner: row.Owner, Type: "TXT"},
+		{Owner: "_dmarc.other.example.", Type: row.Type},
+	}
+	if zone.validHistory() {
+		t.Fatal("an owner and a record type from separate rows attributed a repair")
+	}
+	zone.Records = append(zone.Records, row)
+	if !zone.validHistory() {
+		t.Fatal("the unique owner and type pair was not attributed")
+	}
 	zone.Records = []*MailRecord{row, row}
 	if zone.validHistory() {
 		t.Fatal("ambiguous row accepted")

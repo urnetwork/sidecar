@@ -152,10 +152,10 @@ func (self *MailDomain) validHistory() bool {
 		if row == nil {
 			return false
 		}
-		visible[record{row.Owner, row.Type}]++
+		visible[record{owner: row.Owner, rrtype: row.Type}]++
 	}
 	for _, event := range self.History {
-		if event == nil || event.Time <= 0 || visible[record{event.Owner, event.Type}] != 1 {
+		if event == nil || event.Time <= 0 || visible[record{owner: event.Owner, rrtype: event.Type}] != 1 {
 			return false
 		}
 		if event.Action == "repair" {
