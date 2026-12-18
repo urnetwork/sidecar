@@ -1968,6 +1968,8 @@ message AttestationResult {
 6. §5.8's `AttestationResult` gains the chip identity, which §11's keeper rule and the indexer's Where row check.
 7. Liveness ("silent for 5 minutes") and the stop signal go through the incarnation's own row, and agents' readiness through the evidence's health bits.
 
+**Current format for item 3 (QD-2019).** DESIGN §16.8, RECORD.md and `protocol/record.proto` give SSH its own session receipt as `ReachReceipt` kind 7, `ssh`. This replaces item 3's earlier choice of message type. The per-session requirement stands. No SSH receipts are coalesced.
+
 ### 5.9 Alternatives considered
 
 | Option | Pros | Cons | Verdict |
@@ -5062,6 +5064,8 @@ The client never trusts on first use (R-SSH-3). It resolves the enclave's name t
 *Answers folded elsewhere that also amend this section:* QD-1418 (§12.5).
 
 ### 12.7 Recording
+
+**One receipt per session (QD-2019).** Before dispatch the endpoint appends the opening of a kind 7 `ReachReceipt` with zero close time. A failed append refuses dispatch. The endpoint appends the close with the same session action ID, principal, destination, user and opening time, the final end time and both directional byte counts. Treat the pair as one session. Report a failed close and show an unmatched opening as incomplete. Keep commands and workspace data out of the receipt.
 
 Each session is a reach receipt (DESIGN §16.8): who, which sidecar, which user, when it opened and closed, bytes each way; in a Team, in the team record. Commands are not recorded by the server: an agent's `ssh_exec` is already a tool call in its own run (§7.7), and a person's shell is the person's. Recording a person's whole session, as some regulated teams want, is Later, and would go to that person's vault, never a server.
 
@@ -12315,8 +12319,8 @@ expires   with its approval request's not_after (DESIGN §16.8), or after 24 hou
           its own (a confirmation, a disclosure, a connection request), the expiry arriving as a message and
           the call never run; a parked call outlives its run's end (Q-PAR-8): an approval then runs the call
           and resumes the run with its result; at the run's deadline, though, a parked call of later work is
-          withdrawn, its request canceled, and one of the first pass stays parked as before (§35.9); a
-          parked call still waiting when its run ends is also an open thread, its Finish the approval and
+          withdrawn and its pending request retired locally (QD-2017). A first-pass call stays parked
+          as before (§35.9). A call still parked when its run ends is an open thread, its Finish the approval and
           its Drop the withdrawal (§36.7)
 own model a disclosure the agent's own model needs holds that agent alone, which has nothing to run on;
           every other agent of the run goes on
@@ -13049,11 +13053,12 @@ overdue   if the first pass isn't done at the deadline, the agent delivers what 
 grace     an attended run's card offers Extend and Stop, and nothing waits on the answer; at the grace's end
           the run stops and delivers what works, unless the person extended it
 past      past the deadline no later work ever runs, in the grace or after it
-parked    a parked call of later work is withdrawn at the deadline, its approval request canceled (DESIGN
-          §16.8's ApprovalCancel) and the call listed as left; a parked call of pass-1 work waits through the
-          grace, and one the person approves after it still runs, their approval counting as an extension for
-          that call alone, its result delivered as a follow-up; this narrows Q-PAR-8, under which parked calls
-          outlive their run (§34.6)
+parked    at the deadline withdraw a parked call of later work and list it as left. Retire its pending
+          request locally for that run, pass and call (QD-2017). A late answer cannot run it, even after
+          restart. Only a confirmed person may authorize a signed ApprovalCancel (DESIGN §16.8). Keep
+          §16.6's rules for a reserved use. A parked pass-1 call waits through the grace. If the person
+          approves it later within its ordinary bounds, that extends only that call and its result arrives
+          as a follow-up. This narrows Q-PAR-8, under which parked calls outlive their run (§34.6).
 waits     every other wait of later work ends at the deadline, and every wait of pass-1 work at the grace's
           end, whatever its row in Appendix K gives
 ```
@@ -17782,7 +17787,7 @@ the bench   the refusal before the due point is a per-model switch (42.9); it is
 
 ### 42.15 Reports of a broken task or environment
 
-Every run has a tool to say that its task or its environment is broken (D-HSTR-15):
+Every default tool set includes a way to report a broken task or environment (D-HSTR-15). An explicit list must admit `report_problem` by name (QD-2015). When it does not, the agent states the obstacle in its final result without claiming a report was filed.
 
 ```text
 tool        report_problem(what, why, blocks?): what is broken, at most 120 characters; why the agent
@@ -23777,7 +23782,7 @@ FEEDBACK-SYSTEM.md (FB) designs the support and feedback system, and DESIGN.md l
 Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §39 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree, but for the rows of cause `outside`: they hold the build rather than a run, each a fact the design needs from an outside party, with the date it is needed by and what happens without it, so nothing else waits on it (CO-67; D-TEEP-8), and no code names them. A design change adds or changes its rows here in the same change (R-PAR-8).
 
 - **Change** marks a row that §34 to §39 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
-- **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn, its request canceled.
+- **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn and its pending request retired locally (QD-2017).
 - **The run's other work** is the agent's other calls, jobs and turns, and the run's other agents.
 - **None: …** says why a wait has no deadline (R-PAR-6).
 - **Not listed**, since they hold no one's call: refusals that fail a call at once, such as a stale policy, a rate limit, a cap or a spent balance, where the caller decides what to do next; and waits inside URnetwork's servers, such as settlement, the treasury, payment markets and the indexer enclave's own service (§9, §10, §11.10, §14). The person's own commands, which ask only the person, are one row (K-51).
