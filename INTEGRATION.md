@@ -213,8 +213,8 @@ the map of the code. Since this document's first version:
   is in flight (4.5). On 2026-12-16 the owner allowed two P-256 uses as named exceptions in DESIGN.md §2.6's
   algorithms table: a device's key for a stack in the person's own cloud, and passkeys the vault makes for outside
   sites.
-- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` landed. BR5 (`tls-signin-br5`) waited on two questions,
-  answered on 2026-12-16; it continues on lane 42.
+- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` and BR5 (`tls-signin-br5`) landed.
+  QD-1867 binds a live re-file to its predecessor. QD-1868 puts charge revocation at api.
 - **Go 1.27.5** since 2026-12-14 (QD-1800).
 
 The owed review-phase items of 2026-11-27 (QD-706's sweep of constants into settings objects, QD-1086's KEYS rework,
@@ -3775,6 +3775,17 @@ A person without hosted storage receives mail on one computer and reads and send
   sam-laptop" and offers pairing.
 - A deposit from another of sam's sidecars waits for the holder. Mail from another URnetwork network arrives as
   internet mail.
+- In v1, close the paired app before another deposit. A wake carries no message details. Repeated arrivals
+  coalesce. A live hint stream, a recent successful poll or an unpairing before dispatch prevents the wake.
+  The app polls once and notifies only on a fresh count. A cached count followed by an online status and an
+  older daemon's reply without freshness publish nothing. Ordinary offline reads and the next fresh wake
+  still work (QD-1684, QD-1995).
+- With the phone receiving, a paired desktop proves its own sends and the phone files the copies. No outbox
+  waits for the phone. A paired device can join an existing group but cannot create one (QD-1683, QD-1891).
+- With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
+  Change the sent copy's segment from another device before delivery. The conflicting push commits neither
+  the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
@@ -6419,6 +6430,10 @@ bills them directly.
 
 - The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
   data holds one.
+- A GCP setup lists projects and billing before the user chooses one. Expiry before creation leaves no
+  stack credential. Close the app mid-create, reopen it and resume by the original id. Two requests produce
+  one stack. The status list still shows the other stacks if a VM read fails or a record was deleted
+  (QD-1857 to QD-1859).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
@@ -6451,6 +6466,9 @@ safely.
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
 - The update is a planned move that keeps the store on its disk and loses no push.
+- On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
+  owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
+  at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
 - A store holder is deleted only after the move, or with an export offered and "delete the store too" said out loud.
 
 **Also:** The region has none. The report's collateral is old. The disk is attached to a second machine.
@@ -22115,7 +22133,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [WEB-6](#web-6) Names in the network's own zone | P1 | partial (written) | MCP dns_records, dns_set, dns_delete; sdk GetApprovals; dns, dnsedge, certs services | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
 
 - WEB-1: `TestE2eUserWeb1` in `user_web_test.go`. Smoke case. Open: browser credential entry, the audience stages, port 8883 client-certificate case, CT-log alarm. Community publish must end within 7 days.
-- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. Changing sign-in on a live publish waits on BR5. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
+- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. For BR5 pair `TestTlsRefileReplacesThePublicationsGrantInOneTransition` with `TestAclTlsPublishRefileRefusesAnAdditionalEffectiveGrant`, `TestTlsChargeBindFenceWithholdsAnEarlierBind` and sdk's `TestSidecarTlsSignInOffEndsTheChargesAtApi`. Confirm an approval replaces only the current HTTP grant, fences pending binds and reports Off only after api confirms revocation. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
 - WEB-3: `TestE2eUserWeb3` in `user_web_blog_test.go`. Ledger open: publisher crash, one server's wrong clock, a stale cache at lease lapse, exact transfer settlement.
 - WEB-4: `TestE2eUserWeb4` in `user_web_workers_test.go`. Ledger open: Redis lost and back, cross-network workers, abrupt process loss.
 - WEB-5: `TestE2eUserWeb5` in `user_web_share_test.go`. Ledger open: accounting for unique plaintext offsets across an interrupted transfer.
