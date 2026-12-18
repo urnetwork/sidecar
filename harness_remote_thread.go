@@ -326,6 +326,9 @@ func (self *harnessThreadReceiver) verified(ctx context.Context, row HarnessMana
 func (self *harnessThreadReceiver) take(ctx context.Context, agent *harnessAgent, repo Id, path string, command *HarnessRpcCommand) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if command != nil {
+		defer self.proof.clear()
+	}
 	row, open := agent.manageListRow()
 	if self.disabled || !open || !self.current(ctx, agent, row) {
 		return false
@@ -362,7 +365,6 @@ func (self *harnessThreadReceiver) take(ctx context.Context, agent *harnessAgent
 			return false
 		}
 		self.receipt = nil
-		self.proof.clear()
 		return self.current(ctx, agent, row)
 	}
 	if command != nil && self.receipt != nil {
@@ -390,8 +392,6 @@ func (self *harnessThreadReceiver) take(ctx context.Context, agent *harnessAgent
 	}
 	if command == nil {
 		self.receipt = &receipt
-	} else {
-		self.proof.clear()
 	}
 	return true
 }
