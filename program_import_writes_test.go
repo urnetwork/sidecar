@@ -94,7 +94,8 @@ func TestProgramImportWritePark(t *testing.T) {
 func TestProgramImportGitWritePark(t *testing.T) {
 	gate, host := testImportWrites()
 	push := func(branch string) error {
-		return gate.push(t.Context(), NewId(), branch, nil, EvsGitOid{1}, 0, ProgramSha256{})
+		_, err := gate.push(t.Context(), NewId(), branch, nil, EvsGitOid{1}, 0, ProgramSha256{})
+		return err
 	}
 	if err := push("ur/stackpack/fix"); err != nil || len(host.seen) != 0 {
 		t.Fatal(err)
@@ -114,5 +115,18 @@ func TestProgramImportGitWritePark(t *testing.T) {
 	host.refuse = ""
 	if err := push("work/fix"); err != nil || len(host.seen) != 2 || host.seen[1].NewHead != (EvsGitOid{1}).String() {
 		t.Fatal("reviewed push", err)
+	}
+}
+
+// An upload already in progress grants no POST after the deadline.
+func TestProgramImportPushDeadline(t *testing.T) {
+	gate, host := testImportWrites()
+	check, err := gate.push(t.Context(), NewId(), "work/change", nil, EvsGitOid{1}, 0, ProgramSha256{})
+	if err != nil || check == nil || check() != nil {
+		t.Fatal(err)
+	}
+	gate.clock = fixedClock{at: host.expires}
+	if check() == nil || len(host.seen) != 1 {
+		t.Fatal("reused or renewed expired push")
 	}
 }

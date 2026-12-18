@@ -121,21 +121,21 @@ func (self *ProgramImportWrites) current(ctx context.Context) (ProgramImportExec
 }
 
 // Consume only the exact reviewed bytes, then reread authority and time.
-func (self *ProgramImportWrites) decide(ctx context.Context, request ProgramImportWrite) error {
+func (self *ProgramImportWrites) decide(ctx context.Context, request ProgramImportWrite) (time.Time, error) {
 	raw, err := programCanonicalJson(request)
 	if err != nil {
-		return ErrProgramImportHeld
+		return time.Time{}, ErrProgramImportHeld
 	}
 	digest := sha256.Sum256(raw)
 	use, err := self.host.ConsumeImportWrite(ctx, request, digest)
 	if err != nil || use == nil || use.RequestId == (Id{}) || use.Digest != digest {
-		return ErrProgramImportHeld
+		return time.Time{}, ErrProgramImportHeld
 	}
 	current, err := self.current(ctx)
 	if err != nil || current != request.Execution || !self.clock.Now().Before(use.NotAfter) {
-		return ErrProgramImportHeld
+		return time.Time{}, ErrProgramImportHeld
 	}
-	return ctx.Err()
+	return use.NotAfter, ctx.Err()
 }
 
 // Tool names and tiers come from the installed catalogue. A covered
@@ -152,33 +152,44 @@ func (self *ProgramImportWrites) Tool(ctx context.Context, networkId, runId Id, 
 	if _, err := CanonicalJson(arguments); err != nil {
 		return ErrProgramImportHeld
 	}
-	return self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments)})
+	_, err = self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments)})
+	return err
 }
 
 // Only an EVS push to the active import's own ordinary branch skips the
 // personal park. The existing grant and verified-head checks still apply.
-func (self *ProgramImportWrites) push(ctx context.Context, repoId Id, branch string, old *EvsGitOid, next EvsGitOid, version uint64, chain ProgramSha256) error {
+func (self *ProgramImportWrites) push(ctx context.Context, repoId Id, branch string, old *EvsGitOid, next EvsGitOid, version uint64, chain ProgramSha256) (func() error, error) {
 	current, err := self.current(ctx)
 	if err != nil || repoId == (Id{}) || next == (EvsGitOid{}) || GitCheckRefName(GitBranchPrefix+branch) != nil {
-		return ErrProgramImportHeld
+		return nil, ErrProgramImportHeld
 	}
 	protected, err := self.host.ImportBranchProtected(ctx, repoId, branch)
 	if err != nil || protected {
-		return ErrProgramImportHeld
+		return nil, ErrProgramImportHeld
 	}
-	if strings.HasPrefix(branch, "ur/"+self.name+"/") {
+	var expires time.Time
+	if !strings.HasPrefix(branch, "ur/"+self.name+"/") {
+		request := ProgramImportWrite{Execution: current, Name: self.name, Operation: "git.push", RepoId: repoId, Branch: branch, NewHead: next.String(), BaseVersion: version, BaseChain: chain}
+		if old != nil {
+			request.OldHead = old.String()
+		}
+		expires, err = self.decide(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// A long upload can cross the decision deadline, a change of host
+	// protections or a new run. Check again before each attempted POST.
+	check := func() error {
+		live, err := self.current(ctx)
+		if err != nil || live != current || !expires.IsZero() && !self.clock.Now().Before(expires) {
+			return ErrProgramImportHeld
+		}
+		protected, err := self.host.ImportBranchProtected(ctx, repoId, branch)
+		if err != nil || protected {
+			return ErrProgramImportHeld
+		}
 		return ctx.Err()
 	}
-	request := ProgramImportWrite{Execution: current, Name: self.name, Operation: "git.push", RepoId: repoId, Branch: branch, NewHead: next.String(), BaseVersion: version, BaseChain: chain}
-	if old != nil {
-		request.OldHead = old.String()
-	}
-	if err := self.decide(ctx, request); err != nil {
-		return err
-	}
-	protected, err = self.host.ImportBranchProtected(ctx, repoId, branch)
-	if err != nil || protected {
-		return ErrProgramImportHeld
-	}
-	return ctx.Err()
+	return check, check()
 }
