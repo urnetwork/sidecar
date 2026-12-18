@@ -34,7 +34,7 @@ func HarnessRgToolSpec() *HarnessToolSpec {
 			if harness == nil || harness.settings == nil {
 				return nil, errors.New("rg needs the Harness's settings")
 			}
-			return &harnessRgTool{settings: harness.settings, search: defaultHarnessRgSettings()}, nil
+			return &harnessRgTool{settings: harness.settings, search: defaultHarnessRgSettings(), check: harness.liveCheck}, nil
 		},
 	}
 }
@@ -43,6 +43,7 @@ func HarnessRgToolSpec() *HarnessToolSpec {
 type harnessRgTool struct {
 	settings *HarnessSettings
 	search   harnessRgSettings
+	check    *ScrubLiveCheck
 }
 
 // The workspace preview's local traversal and aggregate file-body limits.
@@ -465,8 +466,33 @@ func harnessRgResult(text string, status int, stop string) *HarnessToolResult {
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}
 }
 
-// Validates the whole request before resolving workspace authority.
+// Apply the live check before a rendered line, diagnostic or file name
+// reaches a tool event. An expanded marker still counts against the cap.
 func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	result, err := self.searchWorkspace(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	if self.check == nil {
+		return nil, ErrRedactionListUnavailable
+	}
+	where := &RedactWhere{Place: "tool_result"}
+	var fills *ScrubRunFills
+	if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
+		runId := call.Run().Id()
+		where.RunId = &runId
+		fills = call.Run().ScrubFills()
+	}
+	result.Text = self.check.RedactText(result.Text, where, fills, nil)
+	visible := uint64(len(result.Text)) + harnessRgReplacementBytes(result.Text, utf8.DecodeRuneInString)
+	if self.settings.OutputByteCount < 0 || visible > uint64(self.settings.OutputByteCount) {
+		return nil, errHarnessDesignTooLarge
+	}
+	return result, nil
+}
+
+// Validates the whole request before resolving workspace authority.
+func (self *harnessRgTool) searchWorkspace(ctx context.Context, input []byte) (*HarnessToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
