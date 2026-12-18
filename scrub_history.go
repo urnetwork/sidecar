@@ -425,33 +425,38 @@ func (self *Redactor) projectDetached(text []byte) ([]byte, int, error) {
 // choice. projectDetached leaves earlier masks intact, so check for them in
 // the written and decoded spellings before trusting an unchanged projection.
 func (self *Redactor) unsafeDetachedMarker(raw []byte) bool {
-	masked := func(text []byte) bool {
-		return bytes.Contains(text, []byte("[REDACTED:")) || bytes.Contains(text, []byte("[REDACTED]"))
-	}
-	if self == nil || masked(raw) {
+	if self == nil {
 		return true
 	}
 	list := self.activeList()
-	if list == nil {
-		return true
-	}
-	list.stateLock.Lock()
-	if err := list.loadWithLock(); err != nil {
-		list.stateLock.Unlock()
-		return true
-	}
-	settings := list.decodeSettingsWithLock()
-	list.stateLock.Unlock()
+	return list == nil || list.unsafeDetachedMarker(raw) || self.activeList() != list
+}
 
-	settings.includeLength(len("[REDACTED]"))
+// A stale choice or archive cannot carry an old keyed mask, even when
+// truncated or hidden inside another encoding. The caller separately
+// checks that this list still belongs to the authenticated reader.
+func (self *RedactionList) unsafeDetachedMarker(raw []byte) bool {
+	prefix := []byte("[REDACTED")
+	if bytes.Contains(raw, prefix) {
+		return true
+	}
+	self.stateLock.Lock()
+	if err := self.loadWithLock(); err != nil {
+		self.stateLock.Unlock()
+		return true
+	}
+	settings := self.decodeSettingsWithLock()
+	self.stateLock.Unlock()
+
+	settings.includeLength(len(prefix))
 	decoded, complete := scrubDecodeChecked(raw, settings)
 	if !complete {
 		return true
 	}
 	for _, candidate := range decoded {
-		if masked(candidate.data) {
+		if bytes.Contains(candidate.data, prefix) {
 			return true
 		}
 	}
-	return self.activeList() != list
+	return false
 }
