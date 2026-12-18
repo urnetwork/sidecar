@@ -15,7 +15,7 @@
 // first message (entry 25 §50.4's body, D-CACHE-5, harness_prefix.go), so every agent of a run on one model and profile
 // sends the same head.
 //
-// Until the integration skills split the sidecar skill (owner decision 819), its core is the profile's whole text.
+// In both modes the core is followed by skill_read's list of the selected areas (owner decision 819).
 // The turn cap and the summary and plan reminders follow the mode in harness_mode_dispatch.go and agents_summary.go.
 
 package sidecar
@@ -117,6 +117,13 @@ func harnessModeSections(mode HarnessMode, saltLine string, skillText string, to
 		sections = append(sections, &HarnessPiSection{Name: harnessPersonInstructionsSection, Text: standingInstructions})
 	}
 	if continued {
+		// A continuation patches the parent by section name. Clear a list the new run no longer offers, and
+		// clear the support body that older releases included directly. Empty sections render no text.
+		for _, name := range []string{harnessSkillReadSection, SupportSkillName} {
+			if !slices.ContainsFunc(toolSet.skills, func(skill *HarnessToolSkill) bool { return skill.Name == name }) {
+				sections = append(sections, &HarnessPiSection{Name: name})
+			}
+		}
 		sections = append(sections, &HarnessPiSection{Name: sessionHarnessSectionLast})
 	}
 	return sections

@@ -118,8 +118,10 @@ class Board:
             filename = track + ".json"
             if not handoff.is_file() or not handoff.read_text().strip():
                 raise ValueError(f"{track}: missing handoff")
-            if not any((d / filename).is_file() and read(d / filename)["track"] == track
-                       for d in (q, q / "claimed")):
+            locations = [d / filename for d in (q, q / "claimed") if (d / filename).is_file()]
+            if len(locations) > 1:
+                raise ValueError(f"{track}: both queued and claimed")
+            if not locations or read(locations[0])["track"] != track:
                 raise ValueError(f"{track}: missing queue entry")
         elif status in DONE:
             commits = record.get("commits") or []
@@ -181,20 +183,25 @@ class Board:
         """Keep the existing summary and launch formats available alongside structured output."""
         left = self.total - self.done
         details = ", ".join(f"{n} {s}" for s, n in self.counts.most_common() if s not in DONE)
+        pipeline = self.pipeline() if args.pipeline else None
+        if pipeline is not None:
+            close = len(pipeline["claimed"]) + len(pipeline["queued"])
         if args.json:
             summary = dict(done=self.done, total=self.total, remaining=left, counts=self.counts,
                            lanes={l: self.work(l) for l in self.items})
-            if args.pipeline:
-                summary["pipeline"] = self.pipeline()
+            if pipeline is not None:
+                summary.update(pipeline=pipeline, close=close)
             print(json.dumps(summary))
             return
         if args.bar:
             fill = 20 * self.done // self.total
             print("[" + "█" * fill + "░" * (20 - fill) + "]", end=" ")
         print(f'{self.done} of {self.total} tracks done ({self.counts["landed"]} landed, '
-              f'{self.counts["verified"]} verified); {left} remaining' + (": " + details if left else ""))
-        if args.pipeline:
-            for stage, tracks in self.pipeline().items():
+              f'{self.counts["verified"]} verified); {left} remaining'
+              + (f' · {close} close to landing' if pipeline is not None else '')
+              + (": " + details if left else ""))
+        if pipeline is not None:
+            for stage, tracks in pipeline.items():
                 detail = ""
                 if stage in {"claimed", "queued", "committed", "incomplete_receipt"} and tracks:
                     detail = " — " + ", ".join(tracks)
