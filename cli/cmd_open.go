@@ -35,11 +35,12 @@ func init() {
 
 // UI state for one editor, never a reusable credential.
 type urFileEditor struct {
-	console bool
-	host    string
-	tty     urTty
-	call    func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
-	opened  *sidecar.FileEditorResult
+	console   bool
+	host      string
+	tty       urTty
+	call      func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
+	opened    *sidecar.FileEditorResult
+	selection sidecar.FileOpenArgs
 }
 
 // Only the controlling terminal, never redirected input, makes a selection.
@@ -121,7 +122,10 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 		return errors.New("the editor is unavailable")
 	}
 	self.opened = reply.Editor
-	defer self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: self.opened.SessionId})
+	self.selection = selection
+	defer func() {
+		self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: self.opened.SessionId})
+	}()
 	command := urFileCommand(getenv, exec.LookPath)
 	if command == "" || self.opened.ReadOnly != "" {
 		return self.builtin(ctx, self.opened.Text, "")

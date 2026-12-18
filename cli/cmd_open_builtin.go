@@ -33,7 +33,7 @@ func (self *urFileEditor) checkpoints(ctx context.Context) *urFileCheckpoints {
 		timer := time.NewTicker(sidecar.DefaultFileEditorSettings().DraftInterval)
 		defer timer.Stop()
 		var text string
-		var dirty bool
+		var dirty, began bool
 		flush := func() error {
 			if !dirty {
 				return nil
@@ -50,6 +50,11 @@ func (self *urFileEditor) checkpoints(ctx context.Context) *urFileCheckpoints {
 					return
 				}
 				text, dirty = current, true
+				// Establish the writer hold on the first edit. Later keystrokes coalesce.
+				if !began {
+					began = true
+					_ = flush()
+				}
 			case <-timer.C:
 				_ = flush()
 			}
@@ -75,7 +80,7 @@ func (self *urFileEditor) builtin(ctx context.Context, text, choice string) erro
 			fmt.Fprint(self.tty, urConsoleEnterScreen, urConsoleEnablePaste)
 			defer fmt.Fprint(self.tty, urConsoleDisablePaste, urConsoleLeaveScreen, urConsoleResetStyle, urConsoleShowCursor)
 			checkpoints := self.checkpoints(ctx)
-			action, err := self.editKeys(ctx, reader, output, view, checkpoints)
+			action, err := self.editKeys(ctx, reader, input, output, view, checkpoints)
 			close(checkpoints.updates)
 			if checkpointErr := <-checkpoints.done; checkpointErr != nil {
 				return "", checkpointErr
@@ -102,7 +107,9 @@ func (self *urFileEditor) builtin(ctx context.Context, text, choice string) erro
 
 // Process a complete gesture before redrawing. A bracketed paste is
 // always text. It cannot issue Ctrl-S, leave, or confirm an export.
-func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, output int, view *urFileView, checkpoints *urFileCheckpoints) (string, error) {
+func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, input, output int, view *urFileView, checkpoints *urFileCheckpoints) (string, error) {
+	interval := sidecar.DefaultFileEditorSettings().DraftInterval
+	next := time.Now().Add(interval)
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -113,6 +120,20 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, ou
 		}
 		if _, err := io.WriteString(self.tty, view.frame(columns, rows, self.status(view))); err != nil {
 			return "", err
+		}
+		if reader.Buffered() == 0 {
+			if time.Until(next) <= 0 {
+				self.refresh(ctx, view)
+				next = time.Now().Add(interval)
+				continue
+			}
+			ready, err := urFileInputReady(input, time.Until(next))
+			if err != nil {
+				return "", err
+			}
+			if !ready {
+				continue
+			}
 		}
 		key, _, err := reader.ReadRune()
 		if err != nil {
@@ -205,6 +226,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, ou
 			}
 		}
 		if changed {
+			view.edited = true
 			select {
 			case <-checkpoints.updates:
 			default:
@@ -242,6 +264,7 @@ func urFileEscape(reader *bufio.Reader) string {
 func urFilePaste(reader *bufio.Reader, limit int) ([]rune, error) {
 	end := []byte(urHarnessPasteEnd)
 	var body []byte
+	var overflow bool
 	for {
 		b, err := reader.ReadByte()
 		if err != nil {
@@ -249,9 +272,15 @@ func urFilePaste(reader *bufio.Reader, limit int) ([]rune, error) {
 		}
 		body = append(body, b)
 		if len(body) > limit+len(end) {
-			return nil, sidecar.ErrFileEditorReadOnly
+			// Keep only the possible terminator. Trailing control keys belong
+			// to this paste and must never reach the next prompt.
+			overflow = true
+			body = append(body[:0], body[len(body)-len(end):]...)
 		}
 		if len(body) >= len(end) && slices.Equal(body[len(body)-len(end):], end) {
+			if overflow {
+				return nil, sidecar.ErrFileEditorReadOnly
+			}
 			value := string(body[:len(body)-len(end)])
 			return []rune(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(value)), nil
 		}
@@ -325,4 +354,43 @@ func urFileWriteExport(name string, content []byte, expected os.FileInfo) error 
 		return sidecar.ErrFileVersionChanged
 	}
 	return os.Rename(file.Name(), name)
+}
+
+// A clean editor follows changes under the original route. Do not move
+// the save basis until a second, independently authorized open succeeds.
+// A dirty session only learns which agent is waiting for this file.
+func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
+	current := self.opened
+	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
+	if err != nil || answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+		return
+	}
+	status := answer.Editor
+	view.waiter = status.Waiter
+	if view.edited || current.State != "opened" || status.State != "changed" || status.Path != current.Path {
+		return
+	}
+	reopened, err := self.call(ctx, "files.open", &sidecar.FileEditorCall{FileOpenArgs: self.selection})
+	if err != nil || reopened == nil || reopened.Editor == nil {
+		return
+	}
+	next := reopened.Editor
+	if next.SessionId == "" || next.SessionId == current.SessionId {
+		return
+	}
+	leave := next.SessionId
+	if next.State == "opened" && next.Path == current.Path && next.Version != "" {
+		leave = current.SessionId
+		self.opened = next
+		view.text = []rune(next.Text)
+		view.cursor = min(view.cursor, len(view.text))
+		view.readOnly = next.ReadOnly
+		view.waiter = ""
+		if view.find {
+			cursor := view.cursor
+			view.locate(false)
+			view.cursor = cursor
+		}
+	}
+	self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: leave})
 }
