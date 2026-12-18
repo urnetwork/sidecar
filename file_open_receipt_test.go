@@ -52,6 +52,12 @@ func TestFileEditorPrivateReceipt(t *testing.T) {
 		t.Helper()
 		if !empty || !errors.Is(err, expected) || strings.Contains(err.Error(), private) || strings.Contains(err.Error(), target) {
 			t.Errorf("%s did not refuse a private receipt safely", name)
+			return
+		}
+		// A later unreferenced-entry error has the same sentinel. Require
+		// the private-body guard before either packet can be assembled.
+		if strings.HasPrefix(name, "content") && !strings.Contains(err.Error(), "private or unreadable content opening") {
+			t.Errorf("%s reached a later guard", name)
 		}
 	}
 	blocked, err := record.Disclosure().Open(t.Context(), &sidecar.RecordOpenArgs{EntryIds: []sidecar.Id{ref.EntryId}, Confirmed: true})
