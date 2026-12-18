@@ -47,7 +47,7 @@ import (
 
 // A downgrade's grace as mail reads it.
 type MailGrace struct {
-	// StorageGraceKindLapse or StorageGraceKindChosen.
+	// StorageGraceKindLapse, StorageGraceKindChosen or StorageGraceKindChange.
 	Kind string
 	// When the hosted copies are deleted.
 	End time.Time
@@ -67,7 +67,7 @@ func MailGraceOf(limits *QuotaLimits, hosted bool) *MailGrace {
 
 // Whether the mail repos are read-only now: in a grace, and the hosted store's.
 func (self *MailGrace) ReadOnly() bool {
-	return self != nil && self.Hosted && (self.Kind == StorageGraceKindLapse || self.Kind == StorageGraceKindChosen)
+	return self != nil && self.Hosted && (self.Kind == StorageGraceKindLapse || self.Kind == StorageGraceKindChosen || self.Kind == StorageGraceKindChange)
 }
 
 // A chosen downgrade's, whose hosted mail repos take no deposit at all (D-MAIL-20).

@@ -1,0 +1,119 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+// Who stores where under entry 23 (DESIGN-SECOND-PASS.md §48.11's "Who stores where" and "Moving to the new rules",
+// D-TIER-11; DESIGN §20.7 as its Appendix D item 50 amends it; storage_limits.go): Community and Pro keep their stores
+// local, a compute plan and a Team hosted. api names a compute plan's network pro, and its `storage` says which: 0 on
+// a local Pro network, none on a compute plan's, absent from an api before entry 23, whose Pro reads hosted as before.
+
+import (
+	"testing"
+)
+
+func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
+	cases := []struct {
+		name   string
+		limits *QuotaLimits
+		local  bool
+		known  bool
+		tier   string
+	}{
+		{name: "no answer", limits: nil, local: false, known: false, tier: ""},
+		{name: "Community", limits: &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: true, known: true, tier: storageTierCommunity},
+		{name: "Community keeping hosted copies on credits", limits: &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}, StoredByteCount: 1 << 30}, local: true, known: true, tier: storageTierCommunity},
+		{name: "Pro, no hosted quota", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: true, known: true, tier: storageTierCommunity},
+		{name: "a compute plan", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}}, local: false, known: true, tier: storageTierPro},
+		{name: "a compute plan under a row", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 10 << 30}}, local: false, known: true, tier: storageTierPro},
+		{name: "Pro from an api before entry 23", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{"dns_entries": 200}}, local: false, known: true, tier: storageTierPro},
+		{name: "Pro with no limits", limits: &QuotaLimits{Tier: storageTierPro}, local: false, known: true, tier: storageTierPro},
+		{name: "Team", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: -1}}, local: false, known: true, tier: storageTierTeam},
+		{name: "a Team whose storage a row sets to 0", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: false, known: true, tier: storageTierTeam},
+		{name: "a tier this build does not know", limits: &QuotaLimits{Tier: "enterprise"}, local: false, known: false, tier: "enterprise"},
+	}
+	for _, c := range cases {
+		local, known := storageLimitsStoreLocal(c.limits)
+		if local != c.local || known != c.known {
+			t.Errorf("%s: local %t known %t", c.name, local, known)
+		}
+		if tier := storageLimitsStoreTier(c.limits); tier != c.tier {
+			t.Errorf("%s: the store reads tier %q", c.name, tier)
+		}
+	}
+}
+
+func TestStorageModeKeepsProLocalAndAComputePlanHosted(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, indexerId := NewId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	pro := func(storage int64) *QuotaLimits {
+		return &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: storage}, Enforced: true}
+	}
+
+	// Pro with no hosted quota keeps its store on this device's island, as Community does
+	sidecar.setStorageLimits(pro(0))
+	state := sidecar.StorageStatus()
+	if state.Mode != string(StorageModeIsland) || state.HolderId == nil || *state.HolderId != thisId || !state.HolderThis {
+		t.Fatalf("Pro, no store indexer: %+v", state)
+	}
+	// and on the store indexer's network store once the network has one
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+	state = sidecar.StorageStatus()
+	if state.Mode != string(StorageModeNetwork) || state.HolderId == nil || *state.HolderId != indexerId {
+		t.Fatalf("Pro with a store indexer: %+v", state)
+	}
+
+	// a compute plan's network is named pro too, and keeps the hosted store
+	sidecar.setStorageLimits(pro(-1))
+	if state := sidecar.StorageStatus(); state.Mode != string(StorageModeHosted) || state.HolderId != nil {
+		t.Fatalf("a compute plan: %+v", state)
+	}
+	// so is an older api's Pro answer, which named Pro's hosted limit
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 20 << 30}})
+	if mode := sidecar.StorageMode(); mode != StorageModeHosted {
+		t.Fatalf("an older api's Pro: %s", mode)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: -1}})
+	if mode := sidecar.StorageMode(); mode != StorageModeHosted {
+		t.Fatalf("a Team: %s", mode)
+	}
+	// Community keeping hosted copies on credits after a fall stays local: the wizard moves them down
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{storageLimitsHostedKey: 0}, StoredByteCount: 1 << 30})
+	if mode := sidecar.StorageMode(); mode != StorageModeNetwork {
+		t.Fatalf("Community keeping hosted copies: %s", mode)
+	}
+}
+
+// A fall from a compute plan to Pro moves Current to the local store at once and leaves InUse on the hosted store,
+// whose content the migration bar's wizard then offers to move (§48.11's "Moving to the new rules"); taking a compute
+// plan again moves Current back.
+func TestStorageCurrentFollowsAFallFromAComputePlanToPro(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	deviceId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, deviceId)
+	storageCurrentTestCloseRemotes(t, sidecar)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}})
+	if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeHosted, nil) {
+		t.Fatalf("on the compute plan: %+v", ref)
+	}
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	current, inUse := sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeIsland, &deviceId) {
+		t.Fatalf("Current after the fall to Pro: %+v", current)
+	}
+	if !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+		t.Fatalf("InUse after the fall to Pro: %+v", inUse)
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("the fall moved InUse %d times", len(refs))
+	}
+
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}})
+	current, inUse = sidecar.StorageStoreRefs()
+	if !storageCurrentTestIs(current, StorageModeHosted, nil) || !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+		t.Fatalf("a compute plan again: Current %+v, InUse %+v", current, inUse)
+	}
+}

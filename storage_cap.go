@@ -23,9 +23,10 @@
 //	          CONSUME, ERASE, BASE, PATH_EPOCH), a CUT, a DROP with no upload and its cancel, config and mailcfg, the
 //	          log, deletions, a migration's reads and frees; an erasure's CLOSURE and its ?closure=1 uploads pass within
 //	          the rekey bound, StorageQuota counting no allowance or pacing for a held store
-//	tier      Community only: while the network's limits (StorageLimitsSource) say Pro or Team, which keep the hosted
-//	          store, nothing is refused here; while api has answered nothing yet, the person's own cap and the disk
-//	          still bind, since a held store is Community's
+//	tier      local stores only, Community's and Pro's (storageLimitsStoreLocal; DESIGN-SECOND-PASS.md §48.11's "Who
+//	          stores where"): while the network's limits (StorageLimitsSource) say its store is hosted, a compute plan's
+//	          or a Team's, nothing is refused here; while api has answered nothing yet, the person's own cap and the
+//	          disk still bind, since a held store is a local one
 //	status    Status feeds §5.4's SidecarStorageState: StoreBytes, CapBytes, DiskBytes, FreeBytes and Full
 //
 // Nothing here reaches api or counts toward its stored bytes: a held store sends no usage (D-QUOTA-15), and its refusal
@@ -42,9 +43,6 @@ import (
 
 // The nightly recount's job name on a held store's StorageTasks.
 const StorageCapRecountTaskName = "storage.cap_recount"
-
-// The tier QuotaLimits names Community by (§20.5).
-const storageCapCommunityTier = "free"
 
 // What a cap reads of its store: *StorageBackend.
 type StorageCapStore interface {
@@ -230,7 +228,7 @@ func (self *StorageCap) scheduleRecount(ctx context.Context, tasks Tasks, runAt 
 	})
 }
 
-// Whether the cap binds: not while api says the network is Pro or Team.
+// Whether the cap binds: not while api says the network's store is hosted, a compute plan's or a Team's.
 func (self *StorageCap) binds() bool {
 	if self.limits == nil {
 		return true
@@ -239,7 +237,8 @@ func (self *StorageCap) binds() bool {
 	if !ok || limits == nil || limits.Tier == "" {
 		return true
 	}
-	return limits.Tier == storageCapCommunityTier
+	local, _ := storageLimitsStoreLocal(limits)
+	return local
 }
 
 // The store's bytes and their completeness from one read, and the disk estimated from the last sample.
