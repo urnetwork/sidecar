@@ -819,6 +819,13 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 	if disclosure.SinceMs != 0 {
 		return "", refuse("since_ms is the build's to set, from the signing or the version before")
 	}
+	// A changed disclosure must be ready to show in each supplied language before it reaches a signing
+	// sitting. This includes the per-harness training setting in §47.8.
+	for index, text := range disclosure.Locales {
+		if fault := computeDisclosureTextFault(text); fault != "" {
+			return "", refuse("text %d: %s", index+1, fault)
+		}
+	}
 	applied := ""
 	switch change.Change {
 	case ComputePolicyDisclosureFact:

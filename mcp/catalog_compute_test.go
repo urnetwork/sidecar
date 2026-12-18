@@ -82,8 +82,8 @@ func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 			t.Errorf("%s should be listed unbuilt: %t", design.name, wantUnbuilt)
 		}
 	}
-	// §15.2's twenty-five tools, §28.4's three support tools it lists beside them, and §20.10's skill_read
-	if computeCount != 29 {
+	// §15.2's thirty tools, §28.4's three support tools it lists beside them, and §20.10's skill_read
+	if computeCount != 34 {
 		t.Errorf("%d compute rows", computeCount)
 	}
 	for _, name := range []string{"evs_write", "mail_send", "search", "directory_request", "run_restore"} {
@@ -112,6 +112,11 @@ var testComputeMcpForbiddenNames = []string{"connection_request", "web_fetch", "
 func testComputeMcpForbiddenFindings(names []string) []string {
 	findings := []string{}
 	for _, name := range names {
+		// §7.12's single session directory has no inference input or gateway.
+		// Keep models_list and any other models spelling under this guard.
+		if name == "harness_models" {
+			continue
+		}
 		if slices.Contains(testComputeMcpForbiddenNames, name) {
 			findings = append(findings, name)
 			continue
@@ -145,7 +150,7 @@ func TestComputeMcpDesignHasNoBuyOrAckTool(t *testing.T) {
 	planted := []string{
 		"compute_buy", "compute_checkout", "compute_auto_renew", "compute_refund", "compute_redeem", "promo_apply",
 		"compute_budget_raise", "models_list", "infer", "web_fetch", "connection_request", "disclosure_ack",
-		"compute_terms_accept",
+		"compute_terms_accept", "harness_models_list", "harness_model", "other_harness_models",
 	}
 	findings := testComputeMcpForbiddenFindings(planted)
 	for _, name := range planted {

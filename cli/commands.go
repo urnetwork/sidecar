@@ -370,7 +370,21 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		return urExitOk
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+command.usage+"\n", append([]string{}, args...), "")
+	usage := command.usage
+	parsed := append([]string{}, args...)
+	if command.name == "models" {
+		// docopt gives an option a single arity. Only the list form takes
+		// a bare flag, whereas set continues to require its harness name.
+		usage = strings.Replace(usage, " | --harness]", " | --attached-sessions]", 1)
+		if len(parsed) > 1 && strings.HasPrefix(parsed[1], "-") {
+			for i, arg := range parsed {
+				if arg == "--harness" {
+					parsed[i] = "--attached-sessions"
+				}
+			}
+		}
+	}
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", parsed, "")
 	if err != nil {
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", command.usage)
 		return urExitUsage
