@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
-// B8's one live Community store candidate (QD-2037, QD-2039). No answer to
+// B8's one live local store candidate (QD-2037, QD-2039). No answer to
 // this read confers authority. The person's confirmed designation still
 // passes through the ordinary storage signer and presence checks.
 
@@ -35,7 +35,7 @@ type MailStoreCandidate struct {
 	FreeBytes int64  `json:"free_bytes"`
 }
 
-// A local Community island with no move in progress. A full destination cannot be offered.
+// A local Community or local Pro island with no move in progress. A full destination cannot be offered.
 func mailStoreIsland(status *SidecarStorageState) bool {
 	return status != nil && status.Mode == string(StorageModeIsland) && status.HolderThis && !status.Clearable &&
 		status.GraceKind == "" && status.MigrationBytes == 0
@@ -74,7 +74,7 @@ func (self *MailClient) serveStoreCandidate(ctx context.Context, request *mailSt
 		return nil, ErrMailRemoteRefused
 	}
 	limits, ok := self.sidecar.StorageLimits()
-	if !ok || limits.Tier != storageTierCommunity {
+	if !ok || storageLimitsStoreTier(limits) != storageTierCommunity {
 		return nil, ErrMailRemoteRefused
 	}
 	return request.answer(self.sidecarId, self.Profile(), indexerAppHostLeg(), self.sidecar.StorageStatus())
@@ -99,7 +99,7 @@ func mailStoreOwner(state *ConfigState, signer Id, nowMs int64) bool {
 func (self *Sidecar) CanSetUpMailStore() bool {
 	identity := self.currentIdentity()
 	limits, ok := self.StorageLimits()
-	if identity == nil || !ok || limits.Tier != storageTierCommunity || !mailStoreIsland(self.StorageStatus()) {
+	if identity == nil || !ok || storageLimitsStoreTier(limits) != storageTierCommunity || !mailStoreIsland(self.StorageStatus()) {
 		return false
 	}
 	state, err := self.verifiedConfigState()

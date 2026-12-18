@@ -61,9 +61,23 @@ func TestMailStoreCandidatePairedService(t *testing.T) {
 			t.Fatal("a phone was eligible")
 		}
 		receiver.client.settings.Profile = MailHostProfileDaemon
-		daemon.setStorageLimits(&QuotaLimits{Tier: "team"})
-		if _, err := read(); err == nil {
-			t.Fatal("a hosted store was eligible")
+		// Local Pro follows Community. Legacy Pro without a storage answer,
+		// hosted Pro, Team and an unknown plan all withhold the observation.
+		daemon.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}})
+		if answer, err := read(); err != nil || !request.matches(answer) {
+			t.Fatal("a local Pro island did not answer", err)
+		}
+		for _, limits := range []*QuotaLimits{
+			{Tier: storageTierPro},
+			{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}},
+			{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 1}},
+			{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: 0}},
+			{},
+		} {
+			daemon.setStorageLimits(limits)
+			if _, err := read(); err == nil {
+				t.Fatal("a hosted or unknown store was eligible")
+			}
 		}
 		daemon.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 		pair.link.set(false, true)
