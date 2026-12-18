@@ -59,6 +59,7 @@ type programExportReview struct {
 	settings   ProgramSettings
 	limits     programExportSettings
 	used       atomic.Bool
+	archive    *programArchiveReview
 }
 
 // Require this device's signed member admission and the member's own readable vault.
@@ -146,8 +147,12 @@ func (self *programExportReview) writePrivate(ctx context.Context, scope *Member
 	if _, counts, err := self.scan(ctx, self.definition); err != nil || len(counts) != 0 || !self.current(ctx) {
 		return errProgramExportUnavailable
 	}
-	sink := programExportSink{ctx: ctx, review: self, private: output}
-	err := stage.write(ctx, sink, self.definition, self.created, nil, &self.settings)
+	members, archive, err := self.prepared(ctx)
+	if err != nil {
+		return err
+	}
+	sink := programExportSink{ctx: ctx, review: self, private: output, receipt: archive}
+	err = stage.write(ctx, &sink, self.definition, self.created, members, &self.settings)
 	if !self.current(ctx) {
 		return errors.Join(errProgramExportUnavailable, err)
 	}
@@ -159,12 +164,22 @@ type programExportSink struct {
 	ctx     context.Context
 	review  *programExportReview
 	private io.Writer
+	receipt *programHistoryArchive
 }
 
 // Check the pinned authority again before each chunk leaves sealed staging.
-func (self programExportSink) Write(data []byte) (int, error) {
+func (self *programExportSink) Write(data []byte) (int, error) {
 	if !self.review.current(self.ctx) {
 		return 0, errProgramExportUnavailable
+	}
+	if self.receipt != nil {
+		if err := self.receipt.record(self.ctx); err != nil {
+			return 0, err
+		}
+		self.receipt = nil
+		if !self.review.current(self.ctx) {
+			return 0, errProgramExportUnavailable
+		}
 	}
 	return self.private.Write(data)
 }
@@ -186,23 +201,11 @@ func (self *programExportReview) scan(ctx context.Context, program *Program) (*P
 	if !check(program) {
 		return nil, nil, errProgramExportUnavailable
 	}
-	host := self.scope.host
-	support, err := host.Support()
+	matcher, err := self.matcher()
 	if err != nil {
-		return nil, nil, errProgramExportUnavailable
+		return nil, nil, err
 	}
-	matcher, err := host.SecretMatcher()
-	if err != nil {
-		return nil, nil, errProgramExportUnavailable
-	}
-	if extra := support.currentSources().Secrets; extra != nil {
-		matcher.forms = append(matcher.forms, NewSecretMatcher(extra.SupportSecrets(), nil).forms...)
-	}
-	defer func() {
-		for _, form := range matcher.forms {
-			clear(form)
-		}
-	}()
+	defer clearProgramExportMatcher(matcher)
 
 	frozen := *program
 	frozen.Trusted, frozen.Favorite = false, false
@@ -394,4 +397,29 @@ func programExportText(ctx context.Context, matcher *SecretMatcher, value string
 		}
 	}
 	return string(result), nil
+}
+
+// Use the same live credentials and support secrets on the manifest, editor and history paths.
+func (self *programExportReview) matcher() (*SecretMatcher, error) {
+	host := self.scope.host
+	support, err := host.Support()
+	if err != nil {
+		return nil, errProgramExportUnavailable
+	}
+	matcher, err := host.SecretMatcher()
+	if err != nil {
+		return nil, errProgramExportUnavailable
+	}
+	if extra := support.currentSources().Secrets; extra != nil {
+		matcher.forms = append(matcher.forms, NewSecretMatcher(extra.SupportSecrets(), nil).forms...)
+	}
+
+	return matcher, nil
+}
+
+// Erase the private matching material after this scan.
+func clearProgramExportMatcher(matcher *SecretMatcher) {
+	for _, form := range matcher.forms {
+		clear(form)
+	}
 }

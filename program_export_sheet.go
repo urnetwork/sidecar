@@ -14,8 +14,8 @@
 //	         (QD-1642). A change to the program after its review does not reach the file; an expired or spent review
 //	         is ErrProgramExportReviewExpired. ExportFile publishes the file at a path where none stands, through a
 //	         private temporary file beside it, and removes that file on any failure
-//	history  the manifest alone: the history's sessions as Pi's JSONL v3, their files and the sheet's counts of what
-//	         they hold are not built yet, so a review asking for history is ErrProgramExportHistoryUnbuilt
+//	history  the verified, projected sessions and explicitly chosen files, held to this review's counts,
+//	         source revision and exact digest (program_history_review.go)
 //
 // A tagged sidecar acts for no person and refuses both (ErrProgramTaggedSidecar, §29.12). Each review keeps its member's
 // signed scope and is checked against it again at each chunk written. Safe for concurrent use.
@@ -49,7 +49,7 @@ const AgentxMediaType = "application/vnd.urnetwork.agentx"
 var (
 	// The review is spent, expired or was never made here: review the program again.
 	ErrProgramExportReviewExpired = errors.New("export_review_expired: the export review expired or was already used")
-	// Exporting a program's history is not built yet; its manifest exports alone.
+	// A legacy source has no verified history reader.
 	ErrProgramExportHistoryUnbuilt = errors.New("not_built: exporting a program's history is not built yet; export the manifest alone")
 	// The destination is not an absolute path where no file stands.
 	ErrProgramExportDestination = errors.New("export_destination: the export needs an absolute path where no file stands")
@@ -58,8 +58,11 @@ var (
 // What a review asks.
 type ProgramExportArgs struct {
 	ProgramId Id `json:"program_id"`
-	// Carry every agent's sessions (§29.7's verbatim history). Not built: refused as ErrProgramExportHistoryUnbuilt.
-	History bool `json:"history,omitempty"`
+	// History and files are separate choices. A derived archive also requires explicit citations.
+	History   bool     `json:"history,omitempty"`
+	Proposal  string   `json:"proposal,omitempty"`
+	Citations []string `json:"citations,omitempty"`
+	Binary    []string `json:"binary,omitempty"`
 }
 
 // One agent on the sheet.
@@ -84,8 +87,12 @@ type ProgramExportReview struct {
 	// The name as the file will carry it, after the scans.
 	Name   string                    `json:"name"`
 	Agents []ProgramExportSheetAgent `json:"agents"`
-	// Whether the file carries the history; always false until history export is built.
-	History bool `json:"history"`
+	// Reviewed history, goal and choices. AgentxByteCount is the compressed byte count for this selection.
+	History         bool                  `json:"history"`
+	Goal            string                `json:"goal,omitempty"`
+	Binary          []ProgramExportBinary `json:"binary,omitempty"`
+	Counts          []*ProgramShareCount  `json:"counts,omitempty"`
+	AgentxByteCount int64                 `json:"agentx_byte_count,omitempty"`
 	// By rule, the most first.
 	Removed      []ProgramExportRemoved `json:"removed"`
 	RemovedCount int                    `json:"removed_count"`
@@ -106,6 +113,7 @@ type ProgramExportResult struct {
 // What a review reads: the member's verified definition, its first version's capture time, and the member's signed
 // scope the review is held to.
 type programExportSource struct {
+	version Id
 	program *Program
 	created time.Time
 	scope   *MemberTeamScope
@@ -119,13 +127,20 @@ type programExportHeld struct {
 
 // A Sidecar's export reviews (see the file header).
 type ProgramExport struct {
-	host   *Sidecar
-	limits programExportSettings
+	host      *Sidecar
+	limits    programExportSettings
+	binaryKey [sha256.Size]byte
+	project   func([]byte) ([]byte, int, error)
 	// The program's definition as a review reads it.
 	read func(ctx context.Context, id Id) (*programExportSource, error)
 
-	stateLock sync.Mutex
-	reviews   map[string]*programExportHeld
+	stateLock  sync.Mutex
+	reviews    map[string]*programExportHeld
+	editors    map[string]*programEditorHeld
+	model      func(context.Context) (*ProgramEditorReview, error)
+	runEditor  func(context.Context, *ProgramEditorReview, *programEditorTools) error
+	saveEditor func(context.Context, *Program) (Id, error)
+	history    func(context.Context, *programExportReview) (*programHistorySet, error)
 }
 
 // Registers the reviews' holder.
@@ -138,12 +153,19 @@ func newProgramExport(host *Sidecar) (*ProgramExport, error) {
 	if host == nil {
 		return nil, errProgramExportUnavailable
 	}
-	return newProgramExportOver(host, host.programExportRead), nil
+	exporter := newProgramExportOver(host, host.programExportRead)
+	exporter.history = host.programHistory
+	return exporter, nil
 }
 
 // The holder over read, as tests build it.
 func newProgramExportOver(host *Sidecar, read func(ctx context.Context, id Id) (*programExportSource, error)) *ProgramExport {
-	return &ProgramExport{host: host, limits: defaultProgramExportSettings(), read: read, reviews: map[string]*programExportHeld{}}
+	exporter := &ProgramExport{host: host, binaryKey: sha256.Sum256([]byte(rand.Text())), limits: defaultProgramExportSettings(), read: read, reviews: map[string]*programExportHeld{}, editors: map[string]*programEditorHeld{},
+		model: host.programEditorModel, runEditor: host.runProgramEditor, saveEditor: host.saveProgramEditor}
+	if guard, ok := any(host).(programEditorRedactor); ok {
+		exporter.project = guard.programHistoryText
+	}
+	return exporter
 }
 
 // Forgets every review, so none outlives the Sidecar.
@@ -151,6 +173,7 @@ func (self *ProgramExport) close() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	clear(self.reviews)
+	clear(self.editors)
 }
 
 // This Sidecar's export reviews.
@@ -187,7 +210,7 @@ func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExpo
 	if current, err := store.readableVaultScope(); err != nil || current != vault {
 		return nil, ErrProgramVaultUnavailable
 	}
-	return &programExportSource{program: version.Program, created: created, scope: scope}, nil
+	return &programExportSource{version: version.EntryId, program: version.Program, created: created, scope: scope}, nil
 }
 
 // The signed capture time of the program's first version, found by following version's links back through the vault's
@@ -244,7 +267,7 @@ func (self *ProgramExport) Review(ctx context.Context, args *ProgramExportArgs, 
 	if args == nil || args.ProgramId == (Id{}) {
 		return nil, fmt.Errorf("%w: no program to export", ErrProgramInvalid)
 	}
-	if args.History {
+	if args.History && self.history == nil {
 		return nil, ErrProgramExportHistoryUnbuilt
 	}
 	if listenersSidecarTagged(self.host) {
@@ -258,11 +281,24 @@ func (self *ProgramExport) Review(ctx context.Context, args *ProgramExportArgs, 
 	if err != nil {
 		return nil, err
 	}
+	if err := self.reviewArchive(ctx, args, source, review, sheet); err != nil {
+		return nil, err
+	}
 	reviewId := rand.Text()
 	testHookSecret("program.export.review", []byte(reviewId))
 	shown := &ProgramExportReview{
 		ReviewId: reviewId, ProgramId: review.definition.Id, Kind: review.definition.Kind, Name: review.definition.Name,
 		Agents: []ProgramExportSheetAgent{}, Removed: []ProgramExportRemoved{}, Expires: review.expires,
+	}
+	if archive := review.archive; archive != nil {
+		shown.History, shown.Goal, shown.Binary, shown.Counts = archive.history, archive.goal, slices.Clone(archive.binary), archive.counts
+		measure := &programExportMeasure{output: io.Discard, hash: sha256.New()}
+		if err := self.host.withProgramAgentxStaging(ctx, func(ctx context.Context, stage *agentxStaging, settings *ProgramSettings) error {
+			return review.writeFrozen(ctx, review.scope, stage, measure)
+		}); err != nil {
+			return nil, err
+		}
+		shown.AgentxByteCount = measure.byteCount
 	}
 	for _, agent := range sheet.agents {
 		shown.Agents = append(shown.Agents, ProgramExportSheetAgent{Name: agent.name, Model: agent.model})
@@ -290,6 +326,12 @@ func (self *ProgramExport) Review(ctx context.Context, args *ProgramExportArgs, 
 	self.reviews[reviewId] = &programExportHeld{review: review, sheet: shown}
 	testHookBarrier("program.export.held.after", "")
 	copied := *shown
+	copied.Binary = slices.Clone(shown.Binary)
+	copied.Counts = nil
+	for _, count := range shown.Counts {
+		detached := *count
+		copied.Counts = append(copied.Counts, &detached)
+	}
 	copied.Agents, copied.Removed = slices.Clone(shown.Agents), slices.Clone(shown.Removed)
 	return &copied, nil
 }
