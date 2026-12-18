@@ -283,7 +283,7 @@ func (self *McpResources) read(ctx context.Context, family *mcpResourceFamily, r
 
 // A read's envelope as text: the network with a policy, the family's read under a meter, the result's tags, and the
 // secret check (I-7).
-func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCall, uri string, variables map[string]string) (string, error) {
+func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCall, uri string, variables map[string]string) (answer string, readErr error) {
 	if call == nil {
 		return "", errMcpNoCall
 	}
@@ -294,6 +294,15 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 	if network.Identity() == nil || !network.PolicyInstalled() {
 		return "", errMcpNoPolicy
 	}
+	binding, err := mcpReadFloor(ctx, call)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := binding.recheck(ctx, call); err != nil {
+			answer, readErr = "", err
+		}
+	}()
 	meter := &mcpMeter{}
 	result := newMcpResult(call)
 	out, err := family.spec.Read(withMcpMeter(ctx, meter), call, uri, variables, result)

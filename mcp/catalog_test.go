@@ -38,6 +38,11 @@ type fakeMcpToolNetwork struct {
 	matcherErr  error
 	// what the person's mcp_mail switch answers (tools_mail_switch.go): nil, on, by default
 	mcpMail error
+	// The current network or member read rule and the standing grant of the one harness process, if any.
+	floorRule    sidecar.ComputeModelRule
+	floorErr     error
+	floorProcess sidecar.ProcessIdentity
+	floorGrant   sidecar.Id
 }
 
 // A tool network over network, a policy installed that allows nothing.

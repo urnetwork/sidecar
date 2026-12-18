@@ -55,9 +55,10 @@ type McpSession struct {
 	instructions string
 	// the session's claims, nil when its daemon reads none, and the value of the network it started in, nil when
 	// none resolved then; both fixed at the start
-	claims      McpSessionClaims
-	startClaims *sidecar.SidecarClaimsResolution
-	limits      *mcpSessionLimits
+	claims         McpSessionClaims
+	startClaims    *sidecar.SidecarClaimsResolution
+	startNetworkId sidecar.Id
+	limits         *mcpSessionLimits
 	// its search session, limits and cursors' end (session_search.go)
 	search *mcpSessionSearch
 	// the relay's harness process and ancestry, by the pid the system reports; empty when it cannot be read

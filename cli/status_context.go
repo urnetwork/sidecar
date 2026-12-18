@@ -56,6 +56,9 @@ func urStatusContextMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					continue
 				}
 				reply.Lines = append(reply.Lines, urStatusContextLines(network.NetworkId, network.Sidecar.SessionGatewayContextPartial())...)
+				if local, ok := target.(*urDaemonNetwork); ok && local.mcpServer != nil {
+					reply.Lines = append(reply.Lines, local.mcpServer.ReadRefusals(ctx, network.NetworkId)...)
+				}
 			}
 			return reply, nil
 		},
