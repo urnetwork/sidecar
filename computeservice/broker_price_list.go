@@ -165,7 +165,12 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 		return nil, fmt.Errorf("%w: no catalog version is published", model.ErrComputePriceList)
 	}
 	answer := proto.Clone(newest[0].Answer).(*protocol.InferCatalogAnswer)
-	computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now).filter(answer)
+	view := computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
+	view.filter(answer)
+	cacheUse := self.args.CacheUse
+	if cacheUse == nil && view.verified != nil {
+		cacheUse = view.verified.BenchCacheUse
+	}
 	offers, err := self.shapes(ctx, self.clock.Now())
 	if err != nil {
 		return nil, fmt.Errorf("compute price list: the shapes did not read: %w", err)
@@ -178,7 +183,7 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 		Catalog:        answer,
 		SearchNanoUsd:  search,
 		Shapes:         offers,
-		CacheUse:       self.args.CacheUse,
+		CacheUse:       cacheUse,
 		CommunityBuild: self.args.CommunityBuild,
 		Ledger:         self.settings.ledger(),
 		Settings:       self.sourceSettings.List,
