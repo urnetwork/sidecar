@@ -12,8 +12,8 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// A process's approved provider account and stop reader. Without both the
-// broker refuses calls. Payment comes from the configured provider registry.
+// An approved provider account. The primary's global stop always applies.
+// PaymentStopped can add a deployment-specific stop but cannot override one.
 type ComputeDirectUsdInstallation struct {
 	Settings       *ComputeDirectUsdSettings
 	PaymentStopped func(context.Context) (bool, error)

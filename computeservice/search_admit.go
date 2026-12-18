@@ -179,6 +179,13 @@ func newComputeSearchAdmission(engine *ComputeEngine) *ComputeSearchAdmission {
 	}
 	self.checkPersistence(engine.ctx)
 	self.reports = newComputeSearchReportLoop(self)
+	if client, ok := self.signer.(SearchSignerOperatorClient); ok && engine.GroupLinked(ComputeMigrationGroupC2) {
+		interval := settings.ReportPollInterval
+		if interval <= 0 {
+			interval = DefaultComputeSearchSettings().ReportPollInterval
+		}
+		go engine.syncSignerStops(engine.ctx, client, interval)
+	}
 	return self
 }
 
@@ -457,6 +464,9 @@ func (self *ComputeSearchAdmission) retry(ctx context.Context, caller *ComputeCa
 	if self.signer == nil {
 		return nil, self.capacity(ComputeSearchCapacityReasonSigner)
 	}
+	if refusal := self.engine.paymentPause(ctx); refusal != nil {
+		return nil, refusal
+	}
 	response, err := self.signer.Sign(ctx, computeSearchSignRequest(claim.ticket, claim.record, parsed.sealedPayee))
 	if err != nil {
 		return nil, self.capacity(ComputeSearchCapacityReasonSigner)
@@ -483,6 +493,9 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	}
 	parsed, refusal := self.parse(body)
 	if refusal != nil {
+		return nil, refusal
+	}
+	if refusal := self.engine.paymentPause(ctx); refusal != nil {
 		return nil, refusal
 	}
 	if !self.admissionsSafe(ctx) {
@@ -552,6 +565,10 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		memberId = &member
 	}
 	testHookBarrier(BarrierComputeSearchHoldBefore, sidecar.EvsKeyId(opKey))
+	if refusal := self.engine.paymentPause(ctx); refusal != nil {
+		dropClaim()
+		return nil, refusal
+	}
 	hold, err := self.ledger().Hold(ctx, &ComputeSearchHoldRequest{
 		NetworkId:          caller.NetworkId,
 		RequestId:          parsed.requestId,
@@ -610,6 +627,10 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		return nil, self.capacity(ComputeSearchCapacityReasonSigner)
 	}
 	testHookBarrier(BarrierComputeSearchSignBefore, sidecar.EvsKeyId(opKey))
+	if refusal := self.engine.paymentPause(ctx); refusal != nil {
+		dropTicket()
+		return nil, refusal
+	}
 	response, err := self.signer.Sign(ctx, computeSearchSignRequest(ticket, record, parsed.sealedPayee))
 	testHookBarrier(BarrierComputeSearchSignAfter, sidecar.EvsKeyId(opKey))
 	if err != nil {

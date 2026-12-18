@@ -20,6 +20,7 @@ import (
 
 // One test's MG-S1. Safe for concurrent use.
 type memorySearchSignerStore struct {
+	operator         int64
 	stateLock        sync.Mutex
 	nonces           map[string]*searchSignerNonce
 	days             map[string]*searchSignerDayTotals
@@ -426,4 +427,17 @@ func (self *memorySearchSignerStore) screenRows(source string) ([]sidecar.WebSea
 		return nil, time.Time{}, false
 	}
 	return slices.Clone(list.addresses), list.fetchTime, true
+}
+
+// The same ordering as the shared signer database, with fault injection at the durable boundary.
+func (self *memorySearchSignerStore) operatorRevision(ctx context.Context, revision *int64) (int64, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("operatorRevision"); err != nil {
+		return 0, err
+	}
+	if revision != nil && self.operator < *revision {
+		self.operator = *revision
+	}
+	return self.operator, nil
 }

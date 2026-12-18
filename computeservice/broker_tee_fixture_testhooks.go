@@ -89,6 +89,7 @@ func SetComputeTeeFixture(deps *ComputeEngineDeps, args *ComputeTeeFixtureArgs) 
 	if err != nil {
 		return nil, err
 	}
+	deps.testPaymentStopped = func(context.Context) (bool, error) { return false, nil }
 	deps.Policy = policy
 	deps.testTee = &computeTeeBroker{settings: *settings.Broker, now: args.Clock.Now, account: account, adapter: adapter, operations: self, authority: self}
 	return self, nil

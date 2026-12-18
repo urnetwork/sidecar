@@ -183,11 +183,12 @@ type SearchSigner struct {
 	searchScreen *SearchScreen
 	lists        []SearchListSource
 	// the float's refills and the day's check (SRCH-M13-06)
-	float *searchSignerFloat
-	base  *SearchBaseReader
-	halt  *searchSignerHalt
-	rate  *searchSignerRate
-	watch searchSignerWatchPositions
+	float            *searchSignerFloat
+	base             *SearchBaseReader
+	halt             *searchSignerHalt
+	operatorRevision atomic.Int64
+	rate             *searchSignerRate
+	watch            searchSignerWatchPositions
 	// Whether the finality cursor stands: no authorization is signed before it does, so none can settle in a block the
 	// cursor started past (settle.go).
 	cursorReady atomic.Bool
@@ -327,6 +328,10 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 	}
 	self.float = newSearchSignerFloat(self, host, metrics)
 
+	if _, err := self.readOperatorRevision(ctx, nil); err != nil {
+		cancel()
+		return nil, fmt.Errorf("searchsigner: operator stop unavailable: %w", err)
+	}
 	stop, err := store.position(ctx, searchSignerCursorStop)
 	if err != nil {
 		cancel()
@@ -488,7 +493,7 @@ const (
 // where the signer is built; SRCH-M13-05 and -06 register their jobs from their own files.
 func init() {
 	registerSearchSignerRoutes(func(signer *SearchSigner) http.Handler { return signer.Handler() },
-		SearchSignerSignPath, SearchSignerReportsPath, SearchSignerAnswersPath, SearchSignerDayPath)
+		SearchSignerSignPath, SearchSignerReportsPath, SearchSignerAnswersPath, SearchSignerDayPath, SearchSignerOperatorStopPath)
 	registerSearchSignerJob(SearchSignerJobSettle, func(ctx context.Context, signer *SearchSigner) error {
 		_, err := signer.Settle(ctx)
 		return err

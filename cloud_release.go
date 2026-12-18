@@ -163,6 +163,15 @@ func verifyCloudReleaseMldsa(message []byte, signature []byte, key *mldsa.Public
 	return nil
 }
 
+// Check both halves of a release-format signature against one configured pair (QD-1739).
+// The caller supplies domain-separated bytes and bounds both files before verification.
+func VerifyComputeOperatorSignature(message []byte, sshSignature []byte, mldsaSignature []byte, sshKey ssh.PublicKey, mldsaKey *mldsa.PublicKey) error {
+	if err := VerifyComputeReleaseSignature(message, sshSignature, []ssh.PublicKey{sshKey}); err != nil {
+		return err
+	}
+	return verifyCloudReleaseMldsa(message, mldsaSignature, mldsaKey)
+}
+
 // A release's signed files for its cloud images, as the device fetched them.
 type CloudReleaseFiles struct {
 	// SHA256SUMS; SHA256SUMS.sig, the RSA key's armored SSHSIG; SHA256SUMS.mldsa, the ML-DSA-87 key's line.

@@ -4,9 +4,18 @@
 
 package sidecar
 
-const supportLogRegistryVersionCompute = 1
+const supportLogRegistryVersionCompute = 2
 
 // The compute component.
 const SupportLogComponentCompute SupportLogComponent = 36
 
-var supportLogRegistryPartCompute = supportLogRegistryPart{}
+const (
+	// compute.payment_paused, degraded: no fields
+	SupportLogCodeComputePaymentPaused SupportLogCode = 36000
+)
+
+var supportLogRegistryPartCompute = supportLogRegistryPart{
+	codes: map[SupportLogCode]*supportLogCodeRow{
+		SupportLogCodeComputePaymentPaused: {component: SupportLogComponentCompute, name: "payment_paused", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
+	},
+}

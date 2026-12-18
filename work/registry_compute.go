@@ -65,6 +65,7 @@ const (
 	ComputeJobModelMirror     = "compute_model_mirror"
 	ComputeJobProviderBalance = "compute_provider_balance"
 	ComputeJobDirectTopUp     = "compute_direct_topup"
+	ComputeJobChainStopWatch  = "compute_chain_stop_watch"
 	// Retired by CA-152. Reserve the old task names so no later job inherits a queued request.
 	ComputeJobCanary          = "compute_canary"
 	ComputeJobGammaMint       = "compute_gamma_mint"
@@ -146,6 +147,8 @@ type ComputeJobSettings struct {
 	ProviderPricesInterval  time.Duration
 	ProviderBalanceInterval time.Duration
 	DirectTopUpInterval     time.Duration
+	// One finalized wallet check an hour (QD-1774).
+	ChainStopWatchInterval time.Duration
 	// Retained for callers that still set the retired jobs' intervals. They schedule nothing.
 	CanaryInterval         time.Duration
 	GammaMintInterval      time.Duration
@@ -174,6 +177,7 @@ func DefaultComputeJobSettings() *ComputeJobSettings {
 		ProviderPricesInterval:  1 * time.Hour,
 		ProviderBalanceInterval: time.Hour,
 		DirectTopUpInterval:     time.Hour,
+		ChainStopWatchInterval:  time.Hour,
 		CanaryInterval:          1 * time.Hour,
 		GammaMintInterval:       5 * time.Minute,
 		GammaSpendInterval:      5 * time.Minute,
@@ -220,6 +224,14 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	if deps := computeJobDeps.Load(); deps == nil || deps.DirectTopUpRun == nil {
 		topUp.Cadence = ComputeJobCadenceQueued
 	}
+	watchInterval := settings.ChainStopWatchInterval
+	if watchInterval <= 0 {
+		watchInterval = DefaultComputeJobSettings().ChainStopWatchInterval
+	}
+	watch := every(ComputeJobChainStopWatch, computeJobOwnerGamma, ComputeJobGroupProviders, watchInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.ChainStopWatchRun == nil {
+		watch.Cadence = ComputeJobCadenceQueued
+	}
 	balance := every(ComputeJobProviderBalance, computeJobOwnerGamma, ComputeJobGroupProviders, balanceInterval)
 	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
 		balance.Cadence = ComputeJobCadenceQueued
@@ -239,6 +251,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		{Name: ComputeJobModelMirror, Owner: computeJobOwnerCsrv, Cadence: ComputeJobCadenceQueued, MaxTime: mirror.CopyTimeout},
 		balance,
 		topUp,
+		watch,
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
@@ -323,6 +336,8 @@ type ComputeJobDeps struct {
 	ModelMirrorFetcher model.ComputeModelFetcher
 	// The hourly provider balance check and delivery. The host owns the providers and monitoring sink.
 	ProviderBalanceRun func(ctx context.Context) error
+	// The wallet count check, without a payment method.
+	ChainStopWatchRun func(ctx context.Context) error
 	// The directly paid provider's balance and operator page. No transfer capability.
 	DirectTopUpRun func(ctx context.Context) error
 	// The hosted store's hourly sample compute_storage charges from (§48.11): server's quota model over
