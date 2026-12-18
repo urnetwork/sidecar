@@ -533,6 +533,8 @@ The last row does not change what a label means, by the owner's answer (CO-53): 
 - **revokes** chip identities and GPU serials found misbehaving, in the policy;
 - **bounds what a broken machine exposes**: the network's indexer enclave holds only its grants and its incarnation's own keys; an agents' enclave, one of its sponsor's devices for the initial version (CO-43), holds what their devices hold, which a broken machine exposes whole, but none of their authority, so its reach ends at its stop or a compromise revocation (DESIGN §7.10), every repo it read moving to keys it never held, and the next incarnation's keys were never there (§11.4).
 
+The machine list in §15.1 shows only verified offers for the chosen network. Put AMD first and preserve catalog order within each CPU family. Keep each provider’s shape, CPU and assurance label unchanged. A provider without a verified offer stays unavailable. The wizard handles the person’s own cloud (QD-2002).
+
 ### 2.7 Threats
 
 | Adversary | Threat | Mitigation | Residual |
@@ -5012,6 +5014,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur compute terms [--json]`, `ur compute terms accept` | the compute terms' version and the clauses the network accepted; `accept` prints the web search clause and takes an Owner's or Admin's answer on /dev/tty, refused with a harness process among its ancestors (§21.9) |
 | `ur enclave create <name> --shape <s> [--egress auto\|<exit>\|tag:<t>\|none]` | §11.7; asks for the provider's disclosure where the person has not acknowledged it (§2.8), then prints the approval prompt and waits |
 | `ur enclave create <name> --role indexer`, `ur mail indexer grant`, `ur mail indexer revoke` | the network's indexer enclave and a member's grant of their mailbox (§11.10) |
+| `ur enclave create --machines [--network=<net>]` | List verified offers in §2.6 order. Reject a name, launch options or confirmation. The list never requests a quote, buys or starts a machine, acknowledges a disclosure or consumes an approval. A named indexer creation without a shape still uses the network’s verified mailbox count before the usual quote, disclosure and confirmation (§11.10, QD-2002). |
 | `ur enclave ls`, `show <name>`, `stop`, `start`, `rm`, `egress <mode>`, `keeper <device>`, `held <name>`, `release <name> [<ref>…]` | §11; `held` lists the versions §7.8's hold keeps from the enclave's container, and `release` files kind 24 for them |
 | `ur enclave attach <name>`, `ur enclave ssh <name> [cmd]` | §7.10, §12 |
 | `ur ssh <host> [cmd]`, `ur ssh config`, `ur ssh agent`, `ur ssh known-hosts <host>` | §12 |
