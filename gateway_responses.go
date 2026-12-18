@@ -465,7 +465,17 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's router is not available now")
 	}
 	prepared.router = router
-	if refusal := self.checkGrantModel(ctx, caller.Grant, router, inferRequest); refusal != nil {
+	if id, _, _ := strings.Cut(inferRequest.Model, "-"); planLoginIdKnown(id) {
+		// An unconnected plan and a plan outside this harness's grant
+		// are equally absent. Bind no run and disclose no account state.
+		if !caller.allowsPlan(id) {
+			return nil, self.callError(ctx, prepared, newInferError(InferErrorModelRefused, "the requested model is unavailable"))
+		}
+		inferRequest.gatewayPlan = caller.allowsPlan
+		prepared.restorePlanCarry(filtered)
+	}
+	catalogCtx := context.WithValue(ctx, planCatalogGrantKey{}, caller.allowsPlan)
+	if refusal := self.checkGrantModel(catalogCtx, caller.Grant, router, inferRequest); refusal != nil {
 		return nil, refusal
 	}
 	if checking, ok := front.(gatewayCheckingFront); ok {
@@ -485,13 +495,6 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	runId, agentId := binding.RunId, caller.Grant.AgentId
 	inferRequest.RunId, inferRequest.AgentId = &runId, &agentId
 	inferRequest.Binding = binding.InferBinding()
-	if id, _, _ := strings.Cut(inferRequest.Model, "-"); planLoginIdKnown(id) {
-		if !caller.allowsPlan(id) {
-			return nil, self.callError(ctx, prepared, planNotAllowed())
-		}
-		inferRequest.gatewayPlan = caller.allowsPlan
-		prepared.restorePlanCarry(filtered)
-	}
 	// where the call's prefix is warm: its run handle's run, else its session, else its head (entry 25 §50.6)
 	inferRequest.affinity = gatewayCacheAffinity(self.settings, binding, sessionId, inferRequest)
 	inferRequest.Budget = &InferBudgetRef{Kind: InferBudgetGrant, Id: caller.Grant.GrantId}
