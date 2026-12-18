@@ -43,7 +43,7 @@ function usableClaim(value) {
   return !value.error && Number.isSafeInteger(value.next) && value.next > 0 &&
     (value.complete === undefined || typeof value.complete === 'boolean') &&
     Array.isArray(value.tracks) && new Set(value.tracks).size === value.tracks.length &&
-    value.tracks.every(track => typeof track === 'string' && track !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
+    value.tracks.every(track => typeof track === 'string' && track.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
 }
 
 while (idle < settings.maxIdle) {

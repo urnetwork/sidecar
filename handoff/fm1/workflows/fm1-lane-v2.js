@@ -33,7 +33,7 @@ let pending
 
 // Board output can be cut off or corrupted in transit. Reject it before dispatching any writer.
 function validTrack(value) {
-  return typeof value === 'string' && value !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value)
+  return typeof value === 'string' && value.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value)
 }
 
 function hasDetails(entries) {

@@ -29,9 +29,14 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def excluded(part):
+    """Respect private paths on both case-sensitive and case-insensitive volumes."""
+    return part.startswith(".") or part.casefold() == "vault"
+
+
 def name(value):
     """Accept one ordinary repository, lane or track name."""
-    if not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", value) or value == "vault":
+    if not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", value) or excluded(value):
         raise ValueError(f"invalid name {value!r}")
     return value
 
@@ -56,7 +61,7 @@ def sources(paths):
                      "css html xml proto sql rb sh po pot yaml yml gradle".split())
     for path in paths:
         file = Path(path)
-        if any(part.startswith(".") or part == "vault" for part in file.parts):
+        if any(map(excluded, file.parts)):
             continue
         if file.suffix[1:] in extensions or file.name in {"PARITY.md", "RECORD.md"} or re.fullmatch(
                 r"DESIGN(?:-COMPUTE(?:-AMENDMENTS)?|-UI|-SECOND-PASS|-DETAILS|-DEFER)?\.md", file.name):
@@ -73,7 +78,7 @@ def reviewed(root, track, entry):
                 return dict(source="reviewed", repo=repo, commit=rev, path=path)
     else:
         path = Path(entry["path"])
-        if path.is_absolute() or any(not part or part.startswith(".") or part == "vault" for part in path.parts):
+        if path.is_absolute() or any(map(excluded, path.parts)):
             raise ValueError("unsafe scratch path")
         folder = (root / ".stack/scratch" / track).resolve(strict=True)
         file = folder / path
@@ -91,7 +96,7 @@ def branch_work(root, track, record, include_edits=True):
     folder = root / ".tracks" / track
     repos = {name(ref.split("@")[0]) for line in record.get("commits") or [] for ref in line.split()}
     if folder.is_dir():
-        repos.update(name(p.name) for p in folder.iterdir() if p.name != "vault" and not p.name.startswith(".")
+        repos.update(name(p.name) for p in folder.iterdir() if not excluded(p.name)
                      and not p.is_symlink() and (p / ".git").exists())
     branch = "refs/heads/sc/" + track
     working = []

@@ -361,6 +361,13 @@ class BoardTest(unittest.TestCase):
 
         result = review()
         self.assertEqual(result["evidence"]["child"]["source"], "worktree")
+        normal = json.loads(self.dispatch("--json"))
+        reported = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        reported.pop("implementation")
+        self.assertEqual(normal, reported)
+        for flags in ([], ["--implementation", str(manifest)]):
+            ready = self.dispatch("--ready", *flags).splitlines()
+            self.assertEqual([line for line in ready if line.startswith("02-active ")], ["02-active ready: child"])
         self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
         self.assertEqual(result["evidence"]["move"]["source"], "reviewed")
         self.assertEqual(result["missing"], ["hold"])
@@ -372,6 +379,17 @@ class BoardTest(unittest.TestCase):
                                                   "sha256": hashlib.sha256(b"changed\n").hexdigest()}}))
         self.assertNotIn("move", review()["evidence"])
 
+
+    def test_case_insensitive_exclusions(self):
+        """Check reserved names before accessing any repository or scratch file."""
+        module = runpy.run_path(str(directory / "board-progress"))
+        for reserved in ("Vault", "vAuLt", "VAULT"):
+            with self.assertRaisesRegex(ValueError, "invalid name"):
+                module["name"](reserved)
+            path = reserved + "/work.go"
+            self.assertEqual(list(module["sources"]([path, "src/" + path, ".TESTS.YML"])), [])
+            with self.assertRaisesRegex(ValueError, "unsafe scratch path"):
+                module["reviewed"](self.root, "move", dict(path=path))
 
     def test_projection_does_not_release_a_queue_without_proof(self):
         """A provisional queue needs a live receipt, a handoff and an attributable branch."""

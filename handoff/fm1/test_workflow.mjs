@@ -231,6 +231,17 @@ test('a malformed claim is read again before a batch number or member is used', 
   assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
 })
 
+test('case variants of reserved names never reach a writer', async () => {
+  const board = await run(lane, args, [
+    {...ready, items: [{...item, tracks: ['VaUlt']}]}, ready, report, receipt, done,
+  ])
+  assert.deepEqual(board.calls.map(c => c.phase), ['Load', 'Load', 'Deliver', 'Verify', 'Load'])
+  const queue = await run(lander, {}, [
+    {...claimed, tracks: ['VAULT']}, claimed, integrated, audited, finished,
+  ])
+  assert.deepEqual(queue.calls.map(c => c.phase), ['Claim', 'Claim', 'Batch', 'Verify', 'Claim'])
+})
+
 test('all roles inherit the host model at xhigh, ignoring old launch settings', async () => {
   const stale = {model: 'old-provider', effort: 'low'}
   const {calls} = await run(lane, {...args, ...stale}, [ready, report, receipt, done])
