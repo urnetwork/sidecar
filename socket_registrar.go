@@ -228,6 +228,9 @@ func (self *socketRegistrarEntry) pruneTicketKeys(nowMs int64) {
 // What a ticket for this listen may be MACed under at now (§9.6's step 1): each lease's newest key, and its previous
 // one until TicketKeyOverlap after it was replaced. Copies.
 func (self *socketRegistrarEntry) admissionTicketKeys(now time.Time, overlap time.Duration) [][]byte {
+	// A previous path can expire between answers. Its lease ends here even
+	// if the next heartbeat has yet to return.
+	self.pruneTicketKeys(now.UnixMilli())
 	ticketKeys := [][]byte{}
 	for _, leaseKeys := range self.ticketKeys {
 		ticketKeys = append(ticketKeys, bytes.Clone(leaseKeys.newest))
@@ -1147,6 +1150,7 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 		case previous:
 			// a refused previous path stops alone: the newest decides the entry (plan-SOCK-ksock-rotation)
 			entry.previousRefused = true
+			entry.pruneTicketKeys(receivedAt.UnixMilli())
 		default:
 			// no lease, whatever the status says, an unknown one included
 			self.dropEntry(entry)

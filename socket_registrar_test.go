@@ -717,8 +717,10 @@ func TestSocketRegistrarKeepsEachLeasesTicketKey(t *testing.T) {
 		checkKeys(freshAt.Add(settings.TicketKeyOverlap), fresh, testSocketLeaseKey(string(previousPath)))
 	}
 
-	// after the overlap the previous path's lease, which the entry no longer sends, loses its key at the next answer
+	// the previous path stops admitting at the overlap's end, even before the next answer
 	overlapEnd := rotatedAt.Add(10 * time.Minute)
+	checkKeys(overlapEnd.Add(-time.Millisecond), fresh, testSocketLeaseKey(string(previousPath)))
+	checkKeys(overlapEnd, fresh)
 	state.hint(nil)
 	calls := runTestSocketRound(t, state, overlapEnd)
 	if len(calls[0].args.Registrations) != 1 {
@@ -738,6 +740,44 @@ func TestSocketRegistrarKeepsEachLeasesTicketKey(t *testing.T) {
 	state.finish(call, testSocketAnswer(call, SocketRegistrationStatusRevoked), nil, answerAt.Add(1*time.Second), answerAt.Add(1*time.Second))
 	if keys := state.listenTicketKeys(entry.listenId, answerAt.Add(1*time.Second)); len(keys) != 0 {
 		t.Fatalf("%d keys for an ended listen", len(keys))
+	}
+}
+
+// A refusal ends a previous path's lease for admission even if the answer carries
+// no fresh keys. The current path's lease still serves the same listen.
+func TestSocketRegistrarDropsARefusedPathsTicketKey(t *testing.T) {
+	state := newTestSocketState(nil, 0.5)
+	ring := newTestSocketRing(t, "k2", "k1", testSocketNow.Add(-time.Minute).UnixMilli())
+	state.setRing(ring)
+	entry := addTestSocketEntry(t, state, newTestSocketSigner("a"), ring, testSocketArgs("db/primary"), testSocketNow)
+	state.rowsStale = false
+	runTestSocketRound(t, state, testSocketNow)
+	if keys := state.listenTicketKeys(entry.listenId, testSocketNow); len(keys) != 2 {
+		t.Fatalf("got %d keys, want both paths", len(keys))
+	}
+
+	currentPath, _ := ring.Current().TokenPath("db/primary")
+	previousPath, _ := ring.Previous().TokenPath("db/primary")
+	now := testSocketNow.Add(time.Second)
+	state.hint(nil)
+	call, _ := state.next(now)
+	if call == nil || len(call.args.Registrations) != 2 {
+		t.Fatal("no registration of both paths")
+	}
+	answer := testSocketAnswer(call, SocketRegistrationStatusOk)
+	answer.LeaseTicketKeys = nil
+	for index, row := range call.args.Registrations {
+		if bytes.Equal(row.NameToken, previousPath) {
+			answer.Statuses[index] = SocketRegistrationStatusDenied
+		}
+	}
+	state.finish(call, answer, nil, now, now)
+	if !entry.previousRefused {
+		t.Fatal("the previous path was not refused")
+	}
+	keys := state.listenTicketKeys(entry.listenId, now)
+	if len(keys) != 1 || !bytes.Equal(keys[0], testSocketLeaseKey(string(currentPath))) {
+		t.Fatalf("got %d keys, want only the current path's", len(keys))
 	}
 }
 
