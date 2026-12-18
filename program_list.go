@@ -327,6 +327,9 @@ type ProgramPageRun struct {
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
+	// Always present on an authoritative page. An older daemon that
+	// omitted this property gives no evidence of a finite run.
+	OpenEnded *bool `json:"open_ended,omitempty"`
 	// Elapsed seconds, from the signed definition.
 	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
 	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
@@ -809,7 +812,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	}
 	program := version.Program
 	agents := self.liveAgents(read)
+	openEnded := program.DeclaredWork != nil && program.DeclaredWork.OpenEnded
 	page := &ProgramPage{
+		OpenEnded:           &openEnded,
 		DeadlineSeconds:     uint64(program.Deadline / time.Second),
 		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
 		Program:             self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
