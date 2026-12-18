@@ -30,6 +30,8 @@ type InferEmit func(event *InferEvent)
 
 // One call the router resolved and checked, as an engine or a path receives it.
 type InferCall struct {
+	// The route checked for this call. Empty on a local call.
+	Egress ModelEgress
 	// The request as its caller gave it: read, never changed.
 	Request *InferRequest
 	// The model's catalog entry, a copy.
@@ -81,7 +83,7 @@ func registerInferRemotePath(kind InferCatalogKind, construct InferRemotePathCon
 	registered := slices.ContainsFunc(inferRemotePathRegistrations, func(registration *inferRemotePathRegistration) bool {
 		return registration.kind == kind
 	})
-	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect) || construct == nil || registered {
+	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect && kind != InferCatalogKindPlan) || construct == nil || registered {
 		panic(fmt.Sprintf("remote inference path %q registered twice, for no remote kind or without a constructor", kind))
 	}
 	inferRemotePathRegistrations = append(inferRemotePathRegistrations, &inferRemotePathRegistration{

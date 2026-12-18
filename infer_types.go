@@ -55,6 +55,8 @@ type InferPart struct {
 // One message of a request (§6.4): the system text, a user's text and images, an assistant's answer with its reasoning
 // and tool calls, or a tool's result naming the call it answers.
 type InferMessage struct {
+	// A private receipt, understood by its issuing plan alone.
+	planReasoning *planReasoning
 	// A gateway tool result's marker belongs to the whole result.
 	cacheMarker string
 	// A compaction entry, set by the journal renderer rather than inferred from a user's text.
@@ -246,6 +248,9 @@ const (
 // the direct path's sellers alike. Entry 20's frontier routes bring Messages and Responses (cache-markers-forms
 // writes their bodies); until a route speaks one, no catalog entry reads as it.
 func inferApiFormOf(entry *InferCatalogEntry) InferApiForm {
+	if entry != nil && entry.Kind == InferCatalogKindPlan {
+		return InferApiResponses
+	}
 	return InferApiChatCompletions
 }
 
@@ -276,6 +281,9 @@ type InferToolCall struct {
 // some written to one, by lifetime, and the rest fresh; its output and the reasoning within it; the label of the
 // cache miss the device saw, where it saw one; and for a remote call what the broker charged, in nano-USD (§9.6).
 type InferUsage struct {
+	// Recorded by the native Harness only, outside all usage and gateway JSON.
+	planReasoning *planReasoning
+	planExit      ModelEgress
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
 	// InferMessagesUsage read each API's): reads, writes and fresh input together.
 	InputTokens  uint64 `json:"input_tokens"`

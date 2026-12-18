@@ -386,6 +386,10 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false)}, nil
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
+		var carry planReasoning
+		if !item.Untrusted && !untrustedWriter && message.object.decode(harnessPlanReasoningMember, &carry) && planLoginIdKnown(carry.Provider) && message.object.str("provider") == carry.Provider {
+			rendered.planReasoning = &carry
+		}
 		texts, thinking := []string{}, []string{}
 		for _, block := range message.Blocks() {
 			switch block.Type() {
@@ -406,7 +410,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 			rendered.Parts = []*InferPart{{Kind: InferPartText, Text: text}}
 		}
 		rendered.Reasoning = strings.Join(thinking, "")
-		if len(rendered.Parts) == 0 && rendered.Reasoning == "" && len(rendered.ToolCalls) == 0 {
+		if rendered.planReasoning == nil && len(rendered.Parts) == 0 && rendered.Reasoning == "" && len(rendered.ToolCalls) == 0 {
 			return nil, nil
 		}
 		return rendered, nil

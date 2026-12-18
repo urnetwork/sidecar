@@ -234,6 +234,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		Rows:            args.Rows,
 		RepoKeyAt:       args.RepoKeyAt,
 		AclLocal:        args.AclLocal,
+		ModelExitIds:    args.Sidecar.ModelExitIds,
 		ServedRoutes:    args.ServedRoutes,
 		DaemonListeners: args.DaemonListeners,
 		// the implicit listeners rule admits tagged sources only while the network's acknowledgment stands

@@ -292,7 +292,14 @@ func testPlanSupportLogCanary(t *testing.T, log *SupportLog) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store := &PlanStore{supportLog: log}
+	ender := &planEnder{store: store}
 	for _, canary := range testSupportLogCanaryStrings {
+		core := &planSigninCore{signin: &PlanSignin{store: store}, start: &planSigninStart{definition: &PlanDefinition{Id: canary}}}
+		for _, err := range []error{nil, errors.New(canary)} {
+			core.report(err)
+			ender.report(canary, err)
+		}
 		for _, check := range []*PlanDisclosureCheck{check, taggedCheck} {
 			if err := check.RequireConnect(t.Context(), canary, canary); err == nil {
 				t.Fatalf("a canary plan connected")
