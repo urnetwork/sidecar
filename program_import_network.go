@@ -33,12 +33,12 @@ type importLookup struct {
 
 // Scoped to exactly one setup. Calls may overlap. Closing revokes all answers.
 type ProgramImportNetwork struct {
-	resolver ProgramImportResolver
-	check    *EgressAddressCheck
-	allowed  []string
-	mutex    sync.Mutex
-	lookups  map[string]*importLookup
-	usage    []ProgramImportUsage
+	resolver  ProgramImportResolver
+	check     *EgressAddressCheck
+	allowed   []string
+	stateLock sync.Mutex
+	lookups   map[string]*importLookup
+	usage     []ProgramImportUsage
 }
 
 // An exact name, or a subdomain of the specified registrable domain.
@@ -56,28 +56,32 @@ func (self *ProgramImportNetwork) listed(host string) bool {
 func (self *ProgramImportNetwork) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	public := importPublicHost(host, false)
 	listed := public && self.listed(host)
-	self.mutex.Lock()
+	self.stateLock.Lock()
 	if self.lookups == nil {
-		self.mutex.Unlock()
+		self.stateLock.Unlock()
 		return nil, ErrProgramImportTree
 	}
 	if !listed {
 		if public {
 			self.usage = append(self.usage, ProgramImportUsage{Host: host, Denied: true})
 		}
-		self.mutex.Unlock()
+		self.stateLock.Unlock()
 		return nil, ErrProgramImportTree
 	}
 	current := &importLookup{}
 	self.lookups[host] = current
-	self.mutex.Unlock()
-	answers, err := self.resolver.PublicAddresses(ctx, host)
+	self.stateLock.Unlock()
+	var answers []netip.Addr
+	err := ctx.Err()
+	if err == nil {
+		answers, err = self.resolver.PublicAddresses(ctx, host)
+	}
 	if err == nil {
 		answers, err = self.check.CheckAll(answers)
 	}
 	cancelled := ctx.Err() != nil
-	self.mutex.Lock()
-	defer self.mutex.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.lookups[host] != current {
 		return nil, ErrProgramImportTree
 	}
@@ -92,8 +96,8 @@ func (self *ProgramImportNetwork) Resolve(ctx context.Context, host string) ([]n
 
 // Checked by the namespace's connection gate before dial and by the trusted byte counter.
 func (self *ProgramImportNetwork) Permit(host, network string, destination netip.AddrPort, count uint64) bool {
-	self.mutex.Lock()
-	defer self.mutex.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	current := self.lookups[host]
 	if current == nil || network != "tcp" || destination.Port() != 443 || !slices.Contains(current.answers, destination.Addr()) {
 		return false
@@ -106,8 +110,8 @@ func (self *ProgramImportNetwork) Permit(host, network string, destination netip
 
 // Closes only setup's DNS and connection grants. Install opens its own runtime namespace.
 func (self *ProgramImportNetwork) close() []ProgramImportUsage {
-	self.mutex.Lock()
-	defer self.mutex.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.lookups = nil
 	return slices.Clone(self.usage)
 }

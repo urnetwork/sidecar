@@ -58,3 +58,22 @@ func TestProgramImportSetupResolverOrder(t *testing.T) {
 		}
 	}
 }
+
+// A cancelled resolution must not issue a second lookup, and an earlier
+// result cannot authorize a setup connection after the cancelled refresh.
+func TestProgramImportCancelledLookup(t *testing.T) {
+	const host = "registry.example"
+	resolver := &importLookupFixture{during: func() {}}
+	gate := &ProgramImportNetwork{resolver: resolver, check: &EgressAddressCheck{}, allowed: []string{host}, lookups: map[string]*importLookup{}}
+	answers, err := gate.Resolve(t.Context(), host)
+	if err != nil || len(answers) != 1 {
+		t.Fatal("initial answer", err)
+	}
+	resolver.second = false
+	resolver.during = func() { t.Fatal("cancelled lookup reached resolver") }
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := gate.Resolve(ctx, host); err == nil || gate.Permit(host, "tcp", netip.AddrPortFrom(answers[0], 443), 0) {
+		t.Fatal("cancelled lookup preserved a grant")
+	}
+}

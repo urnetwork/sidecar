@@ -21,25 +21,29 @@ type importTransitionFixture struct {
 	events  []string
 	denied  bool
 	stopErr error
+	cancel  func(string)
 }
 
 // No transition may call the clock with the session lock held.
 func (self *importTransitionFixture) Now() time.Time {
-	if !self.session.mutex.TryLock() {
+	if !self.session.stateLock.TryLock() {
 		self.t.Fatal("locked clock call")
 	}
-	self.session.mutex.Unlock()
+	self.session.stateLock.Unlock()
 	return time.Unix(1, 0)
 }
 
 // Observe a stable intermediate phase from every provider call. A second message
 // must stop before it can make any provider call of its own.
 func (self *importTransitionFixture) observe(ctx context.Context, event, phase string) {
-	if !self.session.mutex.TryLock() {
+	if !self.session.stateLock.TryLock() {
 		self.t.Fatal("locked provider call", event)
 	}
-	self.session.mutex.Unlock()
+	self.session.stateLock.Unlock()
 	self.events = append(self.events, event)
+	if self.cancel != nil {
+		self.cancel(event)
+	}
 	if self.session.Phase() != phase || self.session.Begin(ctx, true) == nil || self.session.StopIdle(ctx) != nil {
 		self.t.Fatal(event, self.session.Phase())
 	}
@@ -98,5 +102,36 @@ func TestProgramImportSessionTransitions(t *testing.T) {
 	}
 	if !slices.Equal(f.events, []string{"approve", "approve", "capacity", "start", "restore", "stop"}) {
 		t.Fatal(f.events)
+	}
+}
+
+// No wake may cross a later cancellation. An already started incarnation is
+// stopped even when its restore reports success after the request ended.
+func TestProgramImportCancelledWake(t *testing.T) {
+	for _, tc := range []struct {
+		at     string
+		events []string
+	}{
+		{"before", nil},
+		{"approve", []string{"approve"}},
+		{"capacity", []string{"approve", "capacity"}},
+		{"start", []string{"approve", "capacity", "start", "stop"}},
+		{"restore", []string{"approve", "capacity", "start", "restore", "stop"}},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f := &importTransitionFixture{t: t, cancel: func(event string) {
+				if event == tc.at {
+					cancel()
+				}
+			}}
+			s := &ProgramImportSession{clock: f, runtime: f, limits: DefaultEnclaveTierLimits(), phase: "stopped"}
+			f.session = s
+			f.cancel("before")
+			if err := s.Begin(ctx, false); !errors.Is(err, context.Canceled) || s.Phase() != "stopped" || !slices.Equal(f.events, tc.events) {
+				t.Fatalf("cancelled at %s, got phase %s, events %v, error %v", tc.at, s.Phase(), f.events, err)
+			}
+		})
 	}
 }

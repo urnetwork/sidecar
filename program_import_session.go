@@ -34,15 +34,15 @@ type ProgramImportCapacity struct {
 // One attached runtime. All methods may overlap. A transition claims its phase
 // before the provider call. A competing message can never observe a partial restore.
 type ProgramImportSession struct {
-	mutex    sync.Mutex
-	id       Id
-	runtime  ProgramImportRuntime
-	clock    Clock
-	limits   *EnclaveTierLimits
-	snapshot ProgramSha256
-	idle     time.Duration
-	last     time.Time
-	phase    string
+	stateLock sync.Mutex
+	id        Id
+	runtime   ProgramImportRuntime
+	clock     Clock
+	limits    *EnclaveTierLimits
+	snapshot  ProgramSha256
+	idle      time.Duration
+	last      time.Time
+	phase     string
 }
 
 // Opens a finished setup. A restart from a stopped record never implies a running VM.
@@ -64,8 +64,8 @@ func NewProgramImportSession(reference *ProgramImportReference, runtime ProgramI
 
 // The current lifecycle state, independent of any model output.
 func (self *ProgramImportSession) Phase() string {
-	self.mutex.Lock()
-	defer self.mutex.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	return self.phase
 }
 
@@ -73,8 +73,8 @@ func (self *ProgramImportSession) Phase() string {
 func (self *ProgramImportSession) StopIdle(ctx context.Context) error {
 	now := self.clock.Now()
 	stop := func() bool {
-		self.mutex.Lock()
-		defer self.mutex.Unlock()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
 		if self.phase != "ready" || now.Before(self.last.Add(self.idle)) {
 			return false
 		}
@@ -85,8 +85,8 @@ func (self *ProgramImportSession) StopIdle(ctx context.Context) error {
 		return nil
 	}
 	err := self.runtime.Stop(ctx, self.id)
-	self.mutex.Lock()
-	defer self.mutex.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if err != nil {
 		// The VM's state is uncertain. Reconcile with the provider before attaching again.
 		self.phase = "failed"
@@ -98,9 +98,12 @@ func (self *ProgramImportSession) StopIdle(ctx context.Context) error {
 
 // A trusted caller identifies the origin. No message reaches the harness until restore succeeds.
 func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	previous := func() string {
-		self.mutex.Lock()
-		defer self.mutex.Unlock()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
 		phase := self.phase
 		switch phase {
 		case "ready":
@@ -119,14 +122,17 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 	}
 	next := "stopped"
 	defer func() {
-		self.mutex.Lock()
-		defer self.mutex.Unlock()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
 		self.phase = next
 	}()
 	if !person {
 		if err := self.runtime.ApproveWake(ctx, self.id); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	capacity, err := self.runtime.Capacity(ctx, self.id)
 	if err != nil {
@@ -142,16 +148,34 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 	if capacity.Starts >= limit.IncarnationMaxCountPerDay {
 		return fmt.Errorf("daily start limit reached, retry at %s", capacity.Reset.UTC().Format(time.RFC3339))
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := self.runtime.Start(ctx, self.id); err != nil {
 		return err
 	}
-	got, err := self.runtime.Restore(ctx, self.id, self.snapshot)
-	if err != nil || got != self.snapshot {
+	err = ctx.Err()
+	if err == nil {
+		var got ProgramSha256
+		got, err = self.runtime.Restore(ctx, self.id, self.snapshot)
+		if err == nil && got != self.snapshot {
+			err = ErrProgramImportChanged
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+	}
+	if err != nil {
+		// Starting the VM can race a cancellation. Always revoke that
+		// incarnation, even if no snapshot bytes have been restored.
+		self.stateLock.Lock()
+		self.phase = "stopping"
+		self.stateLock.Unlock()
 		if stopErr := self.runtime.Stop(context.WithoutCancel(ctx), self.id); stopErr != nil {
 			next = "failed"
-			return errors.Join(ErrProgramImportChanged, stopErr)
+			return errors.Join(ErrProgramImportChanged, err, stopErr)
 		}
-		return ErrProgramImportChanged
+		return errors.Join(ErrProgramImportChanged, err)
 	}
 	next = "running"
 	return nil
@@ -160,8 +184,8 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 // The idle timer starts when the last turn or attachment finishes.
 func (self *ProgramImportSession) Finish() {
 	now := self.clock.Now()
-	self.mutex.Lock()
-	defer self.mutex.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.phase == "running" {
 		self.last = now
 		self.phase = "ready"
