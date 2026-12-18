@@ -151,7 +151,7 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	allowed := func() bool {
 		return target.currentScope() && grant.verify() == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
 	}
-	private := context.WithValue(ctx, sshEnclaveWindow{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
+	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
 	conn, err := dial(private, target.NetworkId, target.writer)
 	if err != nil {
 		return nil, err
@@ -172,3 +172,7 @@ type sshEnclaveWindow struct {
 	device  Id
 	allowed func() bool
 }
+
+// The typed marker carries no authority itself. The value contains
+// the live verifier and cannot serve as a comparable context key.
+type sshEnclaveWindowKey struct{}

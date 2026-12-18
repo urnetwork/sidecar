@@ -160,7 +160,7 @@ func (self *Sidecar) NewEnclaveSshDial(ctx context.Context, links PageOverlayLin
 
 // An ordinary app device does not consume a measured-host authorization.
 func (self *appSshHost) dial(ctx context.Context, network, device Id) (net.Conn, error) {
-	if ctx.Value(sshEnclaveWindow{}) != nil {
+	if ctx.Value(sshEnclaveWindowKey{}) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	return self.open(ctx, network, device, nil)
@@ -169,7 +169,7 @@ func (self *appSshHost) dial(ctx context.Context, network, device Id) (net.Conn,
 // Only a current grant, with verified incarnation and host key, can
 // select the dedicated class. An incoming request cannot choose it.
 func (self *appSshHost) dialEnclave(ctx context.Context, network, device Id) (net.Conn, error) {
-	gate, _ := ctx.Value(sshEnclaveWindow{}).(*sshEnclaveWindow)
+	gate, _ := ctx.Value(sshEnclaveWindowKey{}).(*sshEnclaveWindow)
 	if gate == nil || !bridgeSupportsDedicatedHarness(self.links) || gate.core != self.core || gate.network != network || gate.device != device || gate.allowed == nil || !gate.allowed() || self.page != nil && !self.page.current() {
 		return nil, ErrHarnessRpcRefused
 	}

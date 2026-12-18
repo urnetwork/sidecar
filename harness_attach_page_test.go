@@ -199,7 +199,7 @@ func TestPageAttachEnclaveChecksEvidence(t *testing.T) {
 		if err := grant.verify(); err != nil {
 			t.Fatal(err)
 		}
-		private := context.WithValue(ctx, sshEnclaveWindow{}, &sshEnclaveWindow{core: core, network: host.network, device: host.device, allowed: func() bool { return b.current() && grant.verify() == nil }})
+		private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: core, network: host.network, device: host.device, allowed: func() bool { return b.current() && grant.verify() == nil }})
 		conn, err := b.private.dialEnclave(private, host.network, host.device)
 		if err != nil {
 			t.Fatal(err)

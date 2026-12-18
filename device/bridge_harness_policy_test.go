@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
-	"github.com/urnetwork/connect/protocol"
 	"github.com/urnetwork/sidecar/device"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -24,7 +23,7 @@ func TestBridgeHarnessRestrictedReceiver(t *testing.T) {
 	input := test.input
 	caller := input.Rules.Subjects[0]
 	grant := bytes.Repeat([]byte{7}, 32)
-	expires := egressTestTimeMs + egressTestHourMs/2
+	expires := int64(egressTestTimeMs + egressTestHourMs/2)
 	caller.Dial = []*bridge.BridgeRuleReach{{GrantId: grant, Expires: expires, Protocol: 6, Ports: []*bridge.BridgePortRange{{First: 22, Last: 22}}}}
 	caller.Route, caller.Exit = nil, nil
 	input.Rules.Subjects = nil

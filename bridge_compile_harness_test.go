@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"net/netip"
 	"slices"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -25,9 +27,14 @@ func (self testBridgeHarnessReader) SupportsDedicatedHarness() bool { return boo
 // bindings feed the production compiler on both sides.
 func testBridgeHarnessNetwork(t *testing.T) (*testEnclaveNet, *testBridgeCompileNet, testConfigDevice) {
 	t.Helper()
-	net := newTestEnclaveNet(t)
-	ledger := newTestBridgeLedgerNetOver(t, net.testConfigNet)
-	ledger.heads[2] = ledger.heads[1]
+	ledger := newTestBridgeLedgerNet(t)
+	ledger.source.settings[[sha256.Size]byte(testConfigHeadSha256(2))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves)}
+	member, sponsor := ledger.consentedMember("sponsor")
+	tip := ledger.n
+	if ledger.foldLedger(tip, nil) != tip || !ledger.log.State().AuthFeatureOn(AuthFeatureEnclaves) {
+		t.Fatal("missing consent or measured role")
+	}
+	net := &testEnclaveNet{testConfigNet: ledger.testConfigNet, member: member, sponsorDevice: sponsor}
 	host := net.incarnation("private measured host")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(host, net.member, testConfigId("measured host")))
 	net.mustPost(host, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(host, testBridgeIpv4(100, 80, 3, 9)))
