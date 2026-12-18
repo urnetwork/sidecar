@@ -17,6 +17,8 @@ import (
 // One target from the member's verified enclave settings. The indexer
 // has no Harness. The host supplies only this member's agents' enclaves.
 type RemoteHarnessEnclave struct {
+	// The verified current agents' admission, if observed. No other device's cards are listed.
+	SidecarId   Id
 	Name        string
 	EnclaveId   Id
 	Incarnation uint64
@@ -26,6 +28,8 @@ type RemoteHarnessEnclave struct {
 // An admission belongs to this exact enrolled caller and target, including
 // the current incarnation when addressing an enclave.
 type RemoteHarnessTarget struct {
+	// The writer eligible for agent cards when verified by this list.
+	writer      Id
 	NetworkId   Id
 	MemberId    Id
 	CallerId    Id
@@ -55,11 +59,13 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
-	Manage   func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
-	Enclaves func(context.Context, Id) ([]RemoteHarnessEnclave, error)
-	Observe  func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error)
-	Open     func(context.Context, RemoteHarnessTarget, Id) (*HarnessRemoteSessionArgs, error)
-	Watch    func(func()) func()
+	// An agent can request current identifiers through this read-only source. It never opens a person's session.
+	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
+	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
+	Enclaves   func(context.Context, Id) ([]RemoteHarnessEnclave, error)
+	Observe    func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error)
+	Open       func(context.Context, RemoteHarnessTarget, Id) (*HarnessRemoteSessionArgs, error)
+	Watch      func(func()) func()
 }
 
 // The local host is optional. The signed device roster needs no host.
@@ -84,7 +90,7 @@ func init() {
 // Bind one source of local observations. A late detach cannot clear a
 // new host and outstanding sessions recheck the current binding.
 func (self *Sidecar) InstallRemoteHarnessHost(host RemoteHarnessHost) (func(), error) {
-	if (host.Open != nil || host.Manage != nil) && host.Observe == nil {
+	if (host.Open != nil || host.Manage != nil || host.ListAgents != nil) && host.Observe == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
@@ -172,6 +178,7 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList,
 		if err != nil {
 			return nil, nil, nil, ErrMemberTeamScopeRefused
 		}
+		target.writer = target.DeviceId
 		targets[row.Id] = target
 		list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: *row})
 	}
@@ -189,6 +196,15 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList,
 			if duplicate || enclave.EnclaveId == (Id{}) || enclave.Incarnation == 0 || enclave.Name == "" ||
 				strings.TrimSpace(enclave.Name) != enclave.Name || strings.ContainsAny(enclave.Name, "/\\\r\n\x00") {
 				return nil, nil, nil, ErrRemoteHarnessUnavailable
+			}
+			if enclave.SidecarId != (Id{}) {
+				acl, err := state.Acl()
+				admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(enclave.SidecarId))
+				if err != nil || !ok || !admission.Agents || admission.MemberId != member ||
+					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, clockOrReal(self.clock).Now()) {
+					return nil, nil, nil, ErrMemberTeamScopeRefused
+				}
+				target.writer = enclave.SidecarId
 			}
 			targets[target.Name] = target
 			list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: RemoteHarnessView{
