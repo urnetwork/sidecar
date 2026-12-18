@@ -87,6 +87,28 @@ func TestProgramDerivedNamingPlanAsksAtSave(t *testing.T) {
 	}
 }
 
+// A selection cannot be changed after the person approved the preview.
+// A new preview with no choices also forgets the previous answers.
+func TestProgramEditorPlanSelectionSnapshot(t *testing.T) {
+	program := testRunProgram(true)
+	agent := &program.Agents[0]
+	agent.Spec.Model = "chatgpt-example"
+	if !agent.programEditorPlan() {
+		t.Fatal("personal model missing from the preview")
+	}
+	choices := map[string]string{agent.Spec.Name: agent.Spec.Model}
+	args := &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true}
+	args.programEditorSelections(choices)
+	choices[agent.Spec.Name] = "grok-example"
+	if err := programPlanSelections(program, nil, args.Source, args.PlanModels); err != nil {
+		t.Fatalf("the caller changed the reviewed model: %v", err)
+	}
+	args.programEditorSelections(nil)
+	if err := programPlanSelections(program, nil, args.Source, args.PlanModels); !errors.Is(err, ErrProgramPlanChoice) {
+		t.Fatal("carried authorization to another preview")
+	}
+}
+
 // The additional warning is shown once, irrespective of the agent count.
 func TestScheduleCardCarriesThePlanLine(t *testing.T) {
 	card := &ProgramStandingApproval{Agents: []*ProgramStandingAgent{{Name: "one", Model: "engy-example"}}}

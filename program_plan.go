@@ -8,6 +8,7 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -21,13 +22,25 @@ type ProgramPlanChoice struct {
 	Model string `json:"model"`
 }
 
+// Recognize a personal model in the editor even on a device where the
+// provider is unavailable. A caller must still ask before the new save.
+func (self *ProgramAgent) programEditorPlan() bool {
+	return self != nil && ProgramPlanModel(self.Spec.Model)
+}
+
+// Snapshot only what the person chose on the editor's confirmation page.
+// The store checks the exact names and models against the new definition.
+func (self *ProgramPutArgs) programEditorSelections(choices map[string]string) {
+	self.PlanModels = maps.Clone(choices)
+}
+
 // The personal models a new save needs the person to choose explicitly.
 // A caller must never turn the list itself into an affirmative response.
 func ProgramPlanChoices(program *Program) []ProgramPlanChoice {
 	var choices []ProgramPlanChoice
 	if program != nil {
 		for _, agent := range program.Agents {
-			if ProgramPlanModel(agent.Spec.Model) {
+			if agent.programEditorPlan() {
 				choices = append(choices, ProgramPlanChoice{Agent: agent.Spec.Name, Model: agent.Spec.Model})
 			}
 		}
