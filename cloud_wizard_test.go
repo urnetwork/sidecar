@@ -713,7 +713,7 @@ func TestCloudCreateRefusesAMismatchedBootLine(t *testing.T) {
 	}
 }
 
-// An enclave kind stops at its evidence, which this build does not verify: nothing admits it.
+// No invite or VM without the provider that will check its evidence.
 func TestCloudCreateRefusesUnverifiedEnclaveEvidence(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	params := testCloudCreateParams()
@@ -721,7 +721,7 @@ func TestCloudCreateRefusesUnverifiedEnclaveEvidence(t *testing.T) {
 	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeEvidence {
 		t.Fatalf("an enclave's create: %v", err)
 	}
-	if record := world.record(t, world.onlyStackId(t)); record.Step != CloudStepEnroll || len(world.network.approvals) != 0 {
+	if record := world.record(t, world.onlyStackId(t)); record.Step != CloudStepNone || world.adapter.count("create") != 0 || world.minter.count() != 0 || len(world.network.approvals) != 0 {
 		t.Fatalf("the enclave's record: %+v", record)
 	}
 }
