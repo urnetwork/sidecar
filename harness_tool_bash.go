@@ -188,7 +188,7 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 // Both passes run only in the agents' container under a single command timeout.
 func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, timeout time.Duration) (*harnessEnclaveProcessOutcome, error) {
 	capture := newHarnessEnclaveProcess(self.settings)
-	if call.job != nil {
+	if call, ok := HarnessCallFromContext(ctx); ok && call.job != nil {
 		call.job.watch(capture.snapshot)
 	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
