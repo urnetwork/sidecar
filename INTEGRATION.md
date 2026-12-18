@@ -5956,7 +5956,7 @@ member.
   phone says it waits at the laptop.
 - A tainted run's request waits for a person. URnetwork charges nothing, and no compute budget counts it.
 
-**Also:** The session closes mid-run. The laptop sleeps: the offer greys after 15 minutes. A preview path breaks: the
+**Also:** The session closes mid-run. The laptop sleeps: the offer greys after 75 minutes. A preview path breaks: the
 end-of-turn path takes over. A plan's limit ends it: the result says so.
 
 *Uses* sdk: `HarnessRuns` (Offers, Start, List, Steer, Stop, Answer), `Models` (Catalog), `AckDisclosure`,
