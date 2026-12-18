@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"math"
-	"net/http"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -79,12 +78,6 @@ func (self *evsStorageCheck) beforeUpload(ctx context.Context, host evsComputeHo
 		}
 	})
 	return self.err
-}
-
-// Only QD-1893's compute quota triggers this action. A transfer balance,
-// an island's capacity and a holder's timed refusal all stay separate.
-func (self *EvsError) computeBalance() bool {
-	return self.Status == http.StatusPaymentRequired && self.Code == protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT && self.Quota.GetLimitKey() == "compute_balance"
 }
 
 // Both a forecast shortage and a service refusal reach the same prompt.
