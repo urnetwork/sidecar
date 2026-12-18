@@ -632,3 +632,42 @@ func TestTeePathServesAChutesModelThroughTheBrokerClient(t *testing.T) {
 		t.Fatal("a charge within the tolerance raised charge_mismatch")
 	}
 }
+
+// The next call can use a prefetched grant only for the same billing agent, under
+// its exact catalog version. A different agent can still use the run's instance.
+func TestTeePathPrefetchCarriesTheCatalogAndBillingAgent(t *testing.T) {
+	wire := &testTeeWireBroker{}
+	world := newTestChutesAdapterWorld(t, &testChutesAdapterInstance{}, func(world *testTeePathWorld) {
+		wire.world = world
+		world.ahead = func(fetch func()) { fetch() }
+		world.pathBroker = newTestTeeBrokerClient(t, newTestComputeBroker(t, wire.answer(t)),
+			&testComputeCredentials{tokens: []string{"token-1"}}, world.settings, world.chutes.tdx.clock)
+	})
+	runId, sessionId, firstAgent, nextAgent := NewId(), NewId(), NewId(), NewId()
+	var instanceId string
+	for index, agent := range []*Id{&firstAgent, &firstAgent, &nextAgent, nil} {
+		request := world.request(inferChutesProvider)
+		request.RunId, request.AgentId, request.billingAgentId = &runId, &sessionId, agent
+		request.affinity = &InferAffinity{RunId: runId}
+		call := world.pinCallOf(t, request)
+		testTeePinServed(t, "call through the registered transport", call, instanceId)
+		instanceId = call.instanceId
+		if call.sealedAhead != (index == 1) || call.preparedAhead != 1 {
+			t.Fatalf("call %d reused a grant %t and prepared %d ahead", index, call.sealedAhead, call.preparedAhead)
+		}
+	}
+	wire.stateLock.Lock()
+	defer wire.stateLock.Unlock()
+	if len(wire.prepares) != 7 || len(wire.headers) != 4 {
+		t.Fatalf("got %d prepares and %d invokes", len(wire.prepares), len(wire.headers))
+	}
+	for index, expected := range []Id{firstAgent, firstAgent, nextAgent, sessionId} {
+		header := wire.headers[index]
+		prepare := wire.prepares[[]int{0, 1, 3, 5}[index]]
+		if !bytes.Equal(prepare.GetRequestId(), header.GetRequestId()) || prepare.GetCatalogVersion() != testTeeClientCatalogVersion ||
+			header.GetCatalogVersion() != prepare.GetCatalogVersion() || !bytes.Equal(prepare.GetAgentId(), expected.Bytes()) ||
+			!bytes.Equal(header.GetAgentId(), expected.Bytes()) {
+			t.Fatalf("call %d lost its prepared catalog, request or billing agent", index)
+		}
+	}
+}

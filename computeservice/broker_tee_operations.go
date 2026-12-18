@@ -90,7 +90,7 @@ func (self computeTeePick) digests() (model.ComputeTeeGrant, error) {
 		Provider ComputeProviderId
 		Instance string
 		Digest   [sha256.Size]byte
-	}{self.terms.account.provider, self.instance, self.nonceHash})
+	}{Provider: self.terms.account.provider, Instance: self.instance, Digest: self.nonceHash})
 	if err != nil {
 		return row, err
 	}

@@ -63,6 +63,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/binary"
@@ -358,9 +359,10 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 		if err := self.pins.waitAhead(ctx, pinKey); err != nil {
 			return inferErrorOf(err)
 		}
-		if ahead := self.pins.takeAhead(pinKey, plan.scope, plan.verifier.clock.Now()); ahead != nil {
-			// sealed at once: the invoke names the request id the ahead prepare was asked under
-			invocation, plan.requestId = ahead.invocation, ahead.requestId
+		if ahead := self.pins.takeAhead(pinKey, plan.scope, plan.verifier.clock.Now()); ahead != nil &&
+			bytes.Equal(inferTeeAgentBytes(ahead.agentId), inferTeeAgentBytes(call.Request.agentForBilling())) {
+			// A child can keep the instance but cannot spend another agent's grant.
+			invocation, plan.requestId, plan.catalogVersion = ahead.invocation, ahead.requestId, ahead.catalogVersion
 		}
 	}
 	if invocation == nil {
@@ -589,6 +591,19 @@ func (self *inferTeePath) newRequestId() (Id, error) {
 	return requestId, nil
 }
 
+// Both immediate and prefetched grants bind the same billing agent and signed model.
+func (self *inferTeePath) prepare(ctx context.Context, scope *inferTeeScope, requestId Id, agentId *Id) (*inferTeePrepareAnswer, error) {
+	return self.broker.Prepare(ctx, &inferTeePrepareRequest{
+		Name:            scope.name,
+		RequestId:       requestId,
+		PolicyVersion:   scope.policy.Version,
+		Provider:        scope.provider,
+		ProviderModelId: scope.providerModelId,
+		InstanceList:    scope.instanceList,
+		AgentId:         agentId,
+	})
+}
+
 // Steps 3 to 5: the device's own evidence read, the broker's prepare and the device's selection, under the nonce
 // authority prepare's answer names. What leaves the device is the evidence read's nonce and prepare's names; no prompt
 // does, whatever fails.
@@ -598,15 +613,7 @@ func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *infe
 		return nil, err
 	}
 	scope := admission.scope
-	answer, err := self.broker.Prepare(ctx, &inferTeePrepareRequest{
-		Name:            scope.name,
-		RequestId:       plan.requestId,
-		PolicyVersion:   scope.policy.Version,
-		Provider:        scope.provider,
-		ProviderModelId: scope.providerModelId,
-		InstanceList:    scope.instanceList,
-		AgentId:         call.Request.agentForBilling(),
-	})
+	answer, err := self.prepare(ctx, scope, plan.requestId, call.Request.agentForBilling())
 	if err != nil {
 		return nil, inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalPrepare, err, plan.verifier.clock.Now())
 	}
