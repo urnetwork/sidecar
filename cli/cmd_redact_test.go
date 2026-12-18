@@ -40,9 +40,9 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 				}
 				calls <- name
 				if confirm {
-					return &sidecar.RedactionDecided{HistoryRewritePending: true}, nil
+					return &sidecar.RedactionDecided{HistoryRewritePending: true, FileRepositories: []string{"ur://acme/ops"}}, nil
 				}
-				return &sidecar.RedactionPreview{Length: len(value)}, nil
+				return &sidecar.RedactionPreview{Length: len(value), FileRepositories: []string{"ur://acme/ops"}}, nil
 			}})
 			if err != nil {
 				t.Fatal(err)
@@ -67,6 +67,9 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 		}
 		if !strings.Contains(command, " ") && (tty.reads != 1 || !bytes.Equal(tty.secret, make([]byte, len(value)))) {
 			t.Fatal("missing no-echo read or uncleared buffer")
+		}
+		if strings.Count(stdout.String(), "Also in a file's name in ur://acme/ops") != 1 {
+			t.Fatal("missing or repeated repository warning")
 		}
 		if strings.Contains(stdout.String()+stderr.String()+tty.written.String(), value) {
 			t.Fatal("the command echoed the value")

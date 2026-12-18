@@ -39,6 +39,8 @@ func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
 type scrubHistory struct {
 	*RedactionList
 	preview bool
+	// Only a local owner preview collects affected repository identifiers.
+	fileNames map[Id]bool
 }
 
 // Applies the list to an earlier body without opening questions, adding
@@ -194,6 +196,55 @@ func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
 	return encoded, count, err
 }
 
+// A link is an identity. Replacing its text while keeping its file id
+// would still offer a path back to the original spelling.
+func (self scrubHistory) dropLink(link *protocol.FileLink) (bool, error) {
+	if link == nil || len(link.ProtoReflect().GetUnknown()) != 0 {
+		return false, errScrubHistoryUnreadable
+	}
+	for _, text := range []string{link.Written, link.Path} {
+		_, n, err := self.projectHistory([]byte(text))
+		if err != nil {
+			return false, err
+		}
+		if n != 0 {
+			if self.fileNames != nil && link.Where == 1 {
+				if repo, err := IdFromBytes(link.RepoId); err == nil && repo != (Id{}) {
+					self.fileNames[repo] = true
+				}
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Decode each transcript line separately so that JSON escapes cannot keep
+// a spelling searchable. A plain line follows the same rules as plain text.
+func (self scrubHistory) projectHistoryLines(data []byte) ([]byte, int, error) {
+	var out bytes.Buffer
+	count := 0
+	for line := range bytes.Lines(data) {
+		var clean []byte
+		var n int
+		var err error
+		if json.Valid(line) {
+			clean, n, err = self.projectHistoryJson(line)
+		} else {
+			clean, n, err = self.projectHistory(line)
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		out.Write(clean)
+		if bytes.HasSuffix(line, []byte("\n")) && !bytes.HasSuffix(clean, []byte("\n")) {
+			out.WriteByte('\n')
+		}
+		count += n
+	}
+	return out.Bytes(), count, nil
+}
+
 // Rewrites a detached message. A caller owns the original signed opening and
 // never reuses it for a changed result. Unknown payloads fail closed.
 func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (int, error) {
@@ -218,7 +269,10 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 			var out []byte
 			var n int
 			switch {
-			case field.Kind() == protoreflect.BytesKind && (field.Name() == "item" || field.Name() == "params") && json.Valid(data):
+			case field.Kind() == protoreflect.BytesKind && field.Name() == "lines":
+				out, n, failed = self.projectHistoryLines(data)
+			case field.Kind() == protoreflect.BytesKind && (field.Name() == "item" || field.Name() == "params" ||
+				field.Name() == "input" || field.Name() == "output" || field.Name() == "payload") && json.Valid(data):
 				out, n, failed = self.projectHistoryJson(data)
 			default:
 				out, n, failed = self.projectHistory(data)
@@ -249,6 +303,24 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 				values.Set(key, project(field.MapValue(), item))
 				return failed == nil
 			})
+		case field.IsList() && field.Message() != nil && field.Message().FullName() == (&protocol.FileLink{}).ProtoReflect().Descriptor().FullName():
+			values := value.List()
+			keep := 0
+			for i := 0; i < values.Len(); i++ {
+				link, _ := values.Get(i).Message().Interface().(*protocol.FileLink)
+				drop, err := self.dropLink(link)
+				if err != nil {
+					failed = err
+					return false
+				}
+				if drop {
+					total++
+					continue
+				}
+				values.Set(keep, values.Get(i))
+				keep++
+			}
+			values.Truncate(keep)
 		case field.IsList():
 			values := value.List()
 			for i := 0; i < values.Len() && failed == nil; i++ {
@@ -289,6 +361,10 @@ func (self scrubHistory) projectHistoryFields(kind RecordKind, body []byte) (map
 		typed.Sha256 = sum[:]
 		typed.Size = uint64(len(typed.Content))
 		typed.Redacted = true
+	case *protocol.SessionEntryBody:
+		// A changed export is detached from its signed ancestry.
+		typed.ItemSha256 = nil
+		typed.ChainSha256 = nil
 	case *protocol.SessionBlobBody:
 		// A single piece cannot authenticate the other pieces.
 		typed.PartSha256 = nil

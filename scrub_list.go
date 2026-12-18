@@ -207,6 +207,8 @@ type RedactionDecided struct {
 	// true where a value turned to redact: earlier history that holds it as written is rewritten only once the
 	// history rewrite (§37.9, scrub-history-rewrite) is built; until then it is redacted from now on
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
+	// The affected files keep their actual names. Only the repo is shown.
+	FileRepositories []string `json:"file_repositories,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -227,6 +229,9 @@ type RedactionPreview struct {
 	// Prior disclosures whose export filters include a matching entry.
 	Exports []RedactionExport `json:"exports,omitempty"`
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// A file link whose spelling or resolved path includes this value.
+	FileRepositories []string `json:"file_repositories,omitempty"`
+	fileNames        map[Id]bool
 }
 
 // The list as the person reads it: every entry, and the asks, open first.
@@ -340,7 +345,10 @@ type RedactionList struct {
 
 	stateLock sync.Mutex
 	loaded    bool
-	file      *redactionListFile
+	// An answered question invalidates open history reads, including their counts.
+	historyRevision uint64
+	historyRedacted bool
+	file            *redactionListFile
 	// by id, every entry of every epoch
 	entries map[string]*RedactionEntry
 	// by epoch, length and fingerprint: the entries a window finds
@@ -453,6 +461,10 @@ func (self *RedactionList) loadWithLock() error {
 
 // Adds entry to the indexes.
 func (self *RedactionList) indexWithLock(entry *RedactionEntry) {
+	if entry.State == RedactionStateRedact {
+		self.historyRedacted = true
+		self.historyRevision++
+	}
 	self.entries[entry.Id] = entry
 	if entry.Length <= 0 || entry.Fingerprint == "" {
 		return
@@ -857,7 +869,9 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = state, RedactionDeciderYou, RedactionDecidedCard, now.UnixMilli()
 		decided.EntryIds = append(decided.EntryIds, entry.Id)
 	}
+	self.historyRevision++
 	if decided.HistoryRewritePending {
+		self.historyRedacted = true
 		self.redactSurroundingsWithLock()
 	}
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
@@ -909,6 +923,7 @@ func (self *RedactionList) Drop(askId string) (*RedactionDecided, error) {
 		if entry == nil || entry.State != RedactionStateAsked {
 			continue
 		}
+		self.historyRevision++
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = RedactionStateKept, RedactionDeciderYou,
 			RedactionDecidedDropped, now.UnixMilli()
 		decided.EntryIds = append(decided.EntryIds, entry.Id)
@@ -982,7 +997,9 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	}
 	entry.LastCharacters = ""
 	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true}
+	self.historyRevision++
 	if decided.HistoryRewritePending {
+		self.historyRedacted = true
 		self.redactSurroundingsWithLock()
 	}
 	self.asksDirty = entry.AskId != "" || self.asksDirty
