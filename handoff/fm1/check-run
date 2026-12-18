@@ -1,0 +1,95 @@
+#!/usr/bin/env -S python3 -I
+"""Keep a long check's output and exit status independent of the caller's terminal."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def now():
+    """Include the timezone so a new session can compare receipts."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def save(path, data):
+    """Publish only complete records, including when the observer is interrupted."""
+    pending = path.with_suffix(".pending")
+    with pending.open("x") as stream:
+        json.dump(data, stream, ensure_ascii=False)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    pending.replace(path)
+
+
+def identity(pid):
+    """Use the OS start time to distinguish a live command from a recycled PID."""
+    try:
+        result = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], text=True,
+                                capture_output=True, timeout=10, env=dict(os.environ, LC_ALL="C"))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode == 1 and not result.stderr.strip() and not result.stdout.strip():
+        return ""
+    if result.returncode or not result.stdout.strip():
+        return None
+    return result.stdout.strip()
+
+
+def inspect(out):
+    """An observed process exit without a final receipt still needs reconciliation."""
+    finished = out / "result.json"
+    if finished.exists():
+        return json.loads(finished.read_text())
+    running = out / "running.json"
+    if not running.exists():
+        return {"state": "incomplete"}
+    record = json.loads(running.read_text())
+    start = identity(record["pid"])
+    if start is None or not record["started"]:
+        state = "unknown"
+    elif start == record["started"]:
+        state = "running"
+    else:
+        state = "incomplete"
+    if finished.exists():
+        return json.loads(finished.read_text())
+    return dict(record, state=state)
+
+
+def run(out, argv):
+    """Run the supplied argv exactly once in this directory with its existing controls."""
+    try:
+        out.mkdir(mode=0o700)
+    except FileExistsError:
+        sys.exit(f"Check directory already exists. Inspect {out} before another attempt.")
+    record = dict(argv=argv, cwd=os.getcwd(), submitted=now())
+    with (out / "output.log").open("xb") as log:
+        try:
+            job = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
+        except OSError as error:
+            log.write((str(error) + "\n").encode())
+            state, code = "launch-failed", 127
+        else:
+            record.update(pid=job.pid, started=identity(job.pid))
+            save(out / "running.json", record)
+            code = job.wait()
+            if code < 0:
+                record["signal"] = -code
+                code = 128 - code
+            state = "finished"
+        log.flush()
+        os.fsync(log.fileno())
+    save(out / "result.json", dict(record, state=state, exit=code, ended=now()))
+    return code
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--status":
+        print(json.dumps(inspect(Path(sys.argv[2]))))
+    elif len(sys.argv) >= 3 and sys.argv[1] != "--status":
+        sys.exit(run(Path(sys.argv[1]), sys.argv[2:]))
+    else:
+        sys.exit("Usage: check-run DIRECTORY COMMAND [ARGS...] or check-run --status DIRECTORY")

@@ -509,3 +509,24 @@ func TestMailBlockSenderOutsideBatch(t *testing.T) {
 		})
 	}
 }
+
+// Neither a paired approval nor a queued reply may extend the other's lifetime.
+func TestMailBlockEarlierReplyOrPairedDeadline(t *testing.T) {
+	early := time.Unix(1700000000, 0)
+	late := early.Add(time.Hour)
+	for _, test := range []struct {
+		approval time.Time
+		reply    time.Time
+	}{
+		{approval: early},
+		{reply: early},
+		{approval: early, reply: late},
+		{approval: late, reply: early},
+	} {
+		act := &mailRemoteAct{kind: SidecarActionMail, notAfter: test.approval}
+		content := mailSendContent{replyDeadline: test.reply}
+		if got := content.notAfter(withMailRemoteAct(t.Context(), act)); !got.Equal(early) {
+			t.Errorf("approval %v reply %v: got %v, want %v", test.approval, test.reply, got, early)
+		}
+	}
+}

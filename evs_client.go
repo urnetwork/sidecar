@@ -75,7 +75,9 @@ type EvsConfigWaitFunction func(ctx context.Context, n uint64) error
 
 // What an EvsClient runs on.
 type EvsClientArgs struct {
-	NetworkId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	NetworkId  Id
 	// SidecarSettings.EvsUrl: absolute, no trailing slash.
 	EvsUrl string
 	// SidecarApi's transport: the client strategy's on a connect leg, fetch on sidecar_http. Nil refuses every call.

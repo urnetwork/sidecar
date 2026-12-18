@@ -21,10 +21,19 @@ const settings = {maxIdle: args.maxIdle ?? Infinity, recoveries: args.recoveries
 
 // A lost claim can be read again. A lost audit gives no reason to repeat a merge.
 let sequence = 0
+async function request(prompt, options) {
+  try {
+    return await agent(prompt, options)
+  } catch (error) {
+    if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
+    return null
+  }
+}
+
 async function observe(prompt, options, usable) {
   let response
   for (let retry = 0; retry <= settings.recoveries; retry++) {
-    response = await agent(prompt, {...observer, ...options, label: options.label + ' ' + sequence++})
+    response = await request(prompt, {...observer, ...options, label: options.label + ' ' + sequence++})
     if (response && usable(response)) return response
     log(options.label + ' needs reconciliation: ' + (response?.error || 'missing evidence'))
   }
@@ -34,6 +43,7 @@ async function observe(prompt, options, usable) {
 // Validate the whole claim before sending its names into a delivery prompt.
 function usableClaim(value) {
   return !value.error && Number.isSafeInteger(value.next) && value.next > 0 &&
+    (value.complete === undefined || typeof value.complete === 'boolean') &&
     Array.isArray(value.tracks) && new Set(value.tracks).size === value.tracks.length &&
     value.tracks.every(track => typeof track === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
 }
@@ -55,7 +65,7 @@ while (idle < settings.maxIdle) {
   let correction = ''
   while (true) {
     phase('Batch')
-    const report = await agent(`Objective
+    const report = await request(`Objective
 Deliver ${batch} for ${members.join(', ')} in that order. Apply ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§5,7. Reconcile actual branches, BATCH.md and ${queue} before resuming. Never repeat a completed landing or task-draft.
 
 Deliverables
@@ -67,7 +77,7 @@ ${correction}`, {model: args.model ?? 'opus', effort: args.effort ?? 'xhigh', ph
     phase('Verify')
     const audit = await observe(`Read only. Compare ${batch}/BATCH.md under ${root}/.stack/scratch with every original member ${members.join(', ')}. For each, verify its recorded repo commits and membership via git merge-base and ${fm}/board-progress --verify, or its documented requeue or failure. Check queue locations and actual test results. List every discrepancy under missing. Evidence must identify outcomes per member.`,
       {phase: 'Verify', label: 'verify ' + batch, schema: validation},
-      value => Array.isArray(value.missing) && (value.missing.length || value.evidence?.trim()))
+      value => Array.isArray(value.missing) && (value.missing.length || (typeof value.evidence === 'string' && value.evidence.trim())))
     if (audit.error) return {batches, interrupted: true, batch, members, reason: audit.error}
     if (!audit.missing.length) {
       batches.push({batch, members, report, evidence: audit.evidence})
