@@ -63,7 +63,12 @@ func TestSafetyEnclaveOtherMember(t *testing.T) {
 	agents := newTestAgentsCrossEnv(t)
 	thread := testAgentsCrossThread(t, agents)
 	send, err := agents.a.TaintedSendRequest(t.Context(), &AgentTaintedSendArgs{
-		Tool: AgentToolSend, Send: &AgentSendArgs{From: "alice", Thread: thread, Body: "ab", Tainted: true},
+		Tool: AgentToolSend,
+		Send: &AgentSendArgs{
+			From: "alice", ToAddress: agents.bobAddress(),
+			Thread: thread, ThreadRepoId: agents.alice.InboxRepoId,
+			Body: "ab", Tainted: true,
+		},
 		TaintReasons: env.runs.TaintReasons(env.runId), Secrets: &testSafetySecrets{},
 	})
 	if err != nil {
