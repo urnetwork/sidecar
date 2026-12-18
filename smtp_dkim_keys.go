@@ -16,7 +16,7 @@
 // A selector signs only once the server has answered its publish, and a send pins the one it declared
 // at its preamble, so a rotation in between never leaves it signing under a key that has gone: a
 // retired key stays in the keychain DkimRetiredKeepTimeout, as long as the server keeps it in DNS, and
-// longer while a send still holds it. A Team custom domain's selector signs only once the domain answers
+// longer while a send still holds it. A custom domain's selector signs only once the domain answers
 // it as well, through the device's own DoH (QD-1130), which smtp_dkim_answer.go holds: until then the
 // selector it replaces keeps signing, and a domain's first selector holds the send. A Locked keychain
 // answers ErrSidecarStoreLocked, which holds the send, and a Failed one ErrSidecarStoreFailed, on which
@@ -95,7 +95,7 @@ const (
 	smtpDkimStatePending smtpDkimState = "pending"
 	// The server answered: it signs until a rotation retires it.
 	smtpDkimStatePublished smtpDkimState = "published"
-	// The server answered, and a Team custom domain does not answer it yet at <sel>._domainkey.<domain>
+	// The server answered, and a custom domain does not answer it yet at <sel>._domainkey.<domain>
 	// (QD-1130): it never signs, and the selectors it replaces stay published and sign meanwhile.
 	smtpDkimStateAwaiting smtpDkimState = "awaiting"
 	// A retire sent and not yet answered. It never signs again, and the retire is sent again.
@@ -113,7 +113,7 @@ type smtpDkimRecord struct {
 	// While pending: the selectors the same call retires, which a rotation names. For a selector that
 	// awaits its domain's answer (Await), the selectors that answer retires instead, named until then.
 	Replaces []string `json:"replaces,omitempty"`
-	// Made for a Team custom domain whose answer it awaits before it signs (QD-1130): its publish
+	// Made for a custom domain whose answer it awaits before it signs (QD-1130): its publish
 	// retires nothing, and it goes awaiting once answered.
 	Await         bool  `json:"await,omitempty"`
 	CreateTimeMs  int64 `json:"create_time_ms"`
@@ -231,7 +231,7 @@ type SmtpDkimKeys struct {
 	stateLock sync.Mutex
 	// How many sends hold each selector. A purge leaves a held one's key in place.
 	pinnedSelectorCounts map[string]int
-	// What tells a Team custom domain's answer (SetDomainAnswers); nil when no domain waits for one.
+	// What tells a custom domain's answer (SetDomainAnswers); nil when no domain waits for one.
 	answers *SmtpDkimDomainAnswers
 }
 
@@ -351,13 +351,13 @@ func (self *SmtpDkimKeys) pinned(selector string) bool {
 // made. A rotation that fails for any reason but the keychain leaves the old selector signing, since
 // the server still holds it, and the next call tries again.
 //
-// A Team custom domain's new selector signs only once the domain answers it as well (QD-1130,
+// A custom domain's new selector signs only once the domain answers it as well (QD-1130,
 // smtp_dkim_answer.go): until then a rotation keeps signing under the selector it replaces, and the
 // domain's first selector answers ErrSmtpDkimSelectorUnanswered, which holds the send as deferred. Such
 // a domain rotates DkimRetiredKeepTimeout before DkimRotateTimeout, and never while a selector awaits.
 //
 // domain is d=, which the From's domain must equal: <net>.<root>, a burner's <blabel>.<net>.<root> or
-// a verified Team domain. Errors: ErrSmtpDkimDomain; ErrSidecarStoreLocked, which holds the send;
+// a verified custom domain. Errors: ErrSmtpDkimDomain; ErrSidecarStoreLocked, which holds the send;
 // ErrSidecarStoreFailed, on which nothing is made; ErrSmtpDkimPublishRefused with the server's reason;
 // ErrSmtpDkimSelectorUnanswered; or the transport's, after which the same key is sent again.
 func (self *SmtpDkimKeys) Current(ctx context.Context, domain string) (*SmtpDkimSelector, error) {
