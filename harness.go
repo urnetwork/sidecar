@@ -76,6 +76,8 @@ type HarnessAgentRegistration struct {
 // session_entry, with the run's taint and marks at capture, and, for text an untrusted writer wrote, its trust and
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
+	// The owning workspace at journal time, outside the rendered item.
+	names   *workspaceNames
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
