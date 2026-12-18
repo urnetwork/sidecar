@@ -375,23 +375,32 @@ func TestComputeCustodyReadKeepsRegistrationSnapshot(t *testing.T) {
 
 // §2.5's rows, in order, each found by its key in the design's table; each device-held row names one kind, no other
 // row names one, each kind is named once and the registry takes exactly those; and the rows held off the device are the
-// nine §2.5 gives URnetwork's hosts, its owners and its custodians. The member's compute cache secret, which QD-1653
-// removed, is no row of the table, whether or not the design has dropped its own yet (CA-146).
+// eight §2.5 gives URnetwork's hosts, its owners and its custodians. Neither the member's old cache secret (QD-1653)
+// nor the treasury reserve (QD-1636) can appear in the design or the table.
 func TestComputeCustodyTableRows(t *testing.T) {
-	const cacheSecretKey = "compute cache secret"
+	retired := []string{"compute cache secret", "treasury reserve"}
 	designKeys := []string{}
+	designCustody := []string{}
 	for _, line := range testComputeDesignSection(t, "### 2.5 Key custody") {
 		if !strings.HasPrefix(line, "| ") {
 			continue
 		}
-		cell, _, _ := strings.Cut(strings.TrimPrefix(line, "| "), " | ")
-		if cell != "Key" && !strings.Contains(cell, cacheSecretKey) {
+		cell, custody, _ := strings.Cut(strings.TrimPrefix(line, "| "), " | ")
+		for _, key := range retired {
+			if strings.Contains(cell, key) {
+				t.Errorf("§2.5 still lists %s", key)
+			}
+		}
+		if cell != "Key" {
 			designKeys = append(designKeys, cell)
+			designCustody = append(designCustody, strings.ReplaceAll(strings.TrimSuffix(custody, " |"), "`", ""))
 		}
 	}
 	for _, row := range computeCustodyTable {
-		if strings.Contains(row.key, cacheSecretKey) || strings.Contains(row.designKey, cacheSecretKey) {
-			t.Errorf("the table still holds %s", row.key)
+		for _, key := range retired {
+			if strings.Contains(row.key, key) || strings.Contains(row.designKey, key) {
+				t.Errorf("the table still holds %s", row.key)
+			}
 		}
 	}
 	if len(designKeys) != len(computeCustodyTable) {
@@ -400,6 +409,9 @@ func TestComputeCustodyTableRows(t *testing.T) {
 	for index, row := range computeCustodyTable {
 		if !strings.Contains(designKeys[index], row.designKey) {
 			t.Errorf("row %d: %q is not §2.5's %q", index, row.designKey, designKeys[index])
+		}
+		if row.area == "GAMMA" && row.holder+" | "+row.misuse != designCustody[index] {
+			t.Errorf("%s: the operator top-up's custody differs from §2.5", row.key)
 		}
 		if row.key == "" || row.holder == "" || row.misuse == "" || !slices.Contains(computeInvariantAreaCodes, row.area) {
 			t.Errorf("row %d, %s: a key, a holder, who can misuse it and an area", index, row.key)
@@ -449,7 +461,7 @@ func TestComputeCustodyTableRows(t *testing.T) {
 		}
 	}
 	want := []string{
-		"provider API keys", "K_P", "compute mint coldkey", "treasury reserve", "Prime account", "compute-policy key",
+		"provider API keys", "K_P", "compute mint coldkey", "Prime account", "compute-policy key",
 		"Unreleased freshness tickets", "x402 payer key", "treasury's USDC",
 	}
 	if !slices.Equal(offDevice, want) {

@@ -3,8 +3,7 @@
 // DESIGN-COMPUTE §2.5's key custody table as data (CTRUST-M13-01): each key, its holder and who can misuse it, in
 // §2.5's order, with where it is held as the daemon's matcher reads it. A row held on a device names the
 // ComputeCustodyKind its owner registers (compute_custody.go), and RegisterComputeCustody takes no other kind; every
-// other row says why no device registers it. TestComputeCustodyTableRows holds the table to §2.5's rows, but for the
-// member's compute cache secret's, which the owner's QD-1653 removed and the design drops when CA-146 is folded in.
+// other row says why no device registers it. TestComputeCustodyTableRows holds the table to §2.5's rows.
 
 package sidecar
 
@@ -108,31 +107,23 @@ var computeCustodyTable = []*computeCustodyRow{
 		key:       "API-key hotkeys K_P",
 		designKey: "K_P",
 		holder:    "a rate-limited signer on the computeservice hosts (§10.5)",
-		misuse:    "insiders: at a gamma-native provider, URnetwork's whole account there",
+		misuse:    "insiders with account access can use provider credit and control its VMs. A completed top-up leaves the deposit empty",
 		held:      computeCustodyHeldOffDevice,
 		area:      "GAMMA",
 	},
 	{
 		key:       "the compute mint coldkey",
 		designKey: "compute mint coldkey",
-		holder:    "vault; the taskworker hosts that mint",
-		misuse:    "insiders: the mint float (2 days at most, bought just in time, §10.4)",
-		held:      computeCustodyHeldOffDevice,
-		area:      "GAMMA",
-	},
-	{
-		key:       "the treasury reserve",
-		designKey: "treasury reserve",
-		holder:    "a 2-of-3 multisig on the owners' Ledgers",
-		misuse:    "2 owners",
+		holder:    "treasury signer",
+		misuse:    "the TAO used during a top-up (§10.4)",
 		held:      computeCustodyHeldOffDevice,
 		area:      "GAMMA",
 	},
 	{
 		key:       "the treasury's Prime account",
 		designKey: "Prime account",
-		holder:    "Coinbase Prime; its trading key in vault, on the taskworker hosts that mint; withdrawals whitelisted to the compute mint coldkey alone (§10.5)",
-		misuse:    "insiders with the key or the exchange account, who can buy TAO with the week's USD and send it only to the mint coldkey",
+		holder:    "Coinbase Prime with withdrawals limited to approved destinations (§10.5)",
+		misuse:    "authorized operators paying for provider credit",
 		held:      computeCustodyHeldOffDevice,
 		area:      "GAMMA",
 	},
