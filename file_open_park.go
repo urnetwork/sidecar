@@ -95,7 +95,13 @@ func (self *HarnessCall) waitForFileEdit(ctx context.Context, tool HarnessTool, 
 // A save or leave triggers a full replay. Another edit or a new gate
 // can park it again. Expiry can never run the effect.
 func (self *harnessParkedCalls) watchFile(ctx context.Context, entry *harnessParkedCall) bool {
+	// Drop and the first wait can run on different goroutines.
+	self.stateLock.Lock()
 	view := entry.view
+	self.stateLock.Unlock()
+	if view.Outcome == HarnessParkedWithdrawn || ctx.Err() != nil {
+		return true
+	}
 	release := entry.file.editors.announce(entry.file.released, entry.agent.Name())
 	defer release()
 	err := self.harness.Wait(ctx, &HarnessWait{Row: "K-102", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: entry.file.reason, Deadline: view.Expires, RunId: view.RunId, AgentId: view.AgentId, CallId: view.CallId}, entry.file.released, nil)
