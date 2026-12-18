@@ -131,11 +131,16 @@ func NewThreadStore(record *SidecarRecord, settings *ThreadSettings, clock Clock
 			return nil, ErrThreadVaultUnavailable
 		}
 	} else {
-		redactor, err := NewRedactor(cryptorand.Reader)
-		if err != nil {
-			return nil, err
+		record.stateLock.Lock()
+		defer record.stateLock.Unlock()
+		if record.threadRedactor == nil {
+			redactor, err := NewRedactor(cryptorand.Reader)
+			if err != nil {
+				return nil, err
+			}
+			record.threadRedactor = redactor
 		}
-		log.redactor = redactor
+		log.redactor = record.threadRedactor
 	}
 	return newThreadStoreOn(log, settings, clock), nil
 }
