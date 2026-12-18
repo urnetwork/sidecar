@@ -22,6 +22,10 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Reserved before the enclave's Sidecar starts. The profile never
+	// changes, even while its agents' container is unavailable.
+	container HarnessContainer
+
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.

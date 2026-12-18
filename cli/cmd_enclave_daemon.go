@@ -20,7 +20,6 @@ import (
 // The Harness and indexer use separate role services.
 // None of these hooks starts a general daemon control socket.
 var (
-	urEnclaveBuildHarness func(*sidecar.Sidecar, *sidecar.EnclaveContainer, func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), func()) (*urEnclaveHarness, error)
 	urEnclaveStartIndexer func(context.Context, *sidecar.Sidecar, netip.Addr) (*sidecar.EnclaveDaemonIndexer, error)
 )
 
@@ -30,6 +29,7 @@ type urEnclaveHarness struct {
 	Gateway    sidecar.EnclaveContainerGateway
 	InboxGuard sidecar.EnclaveContainerInboxGuard
 	Serve      func(context.Context, netip.Addr) (*sidecar.EnclaveDaemonService, error)
+	Close      func()
 }
 
 func init() {
@@ -168,7 +168,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		},
 	}
 	var daemon *sidecar.EnclaveDaemon
-	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil && urEnclaveBuildHarness != nil {
+	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil {
 		readSettings, err := running.EnclaveDaemonSponsorReader(enclaveId, joined.SidecarId)
 		if err != nil {
 			return err
@@ -182,7 +182,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				return startUrEnclaveSsh(ctx, sshBinding, address, signer, settings)
 			},
 			StartHarness: func(ctx context.Context, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)) (*sidecar.EnclaveDaemonService, error) {
-				service, err := startUrEnclaveHarness(ctx, boot, runtime, address, readSettings, func() {
+				service, err := startUrEnclaveHarness(ctx, boot, sshBinding, runtime, address, readSettings, func() {
 					firewall, err := boot.Firewall.Installed()
 					if err != nil || firewall.Mode == sidecar.EnclaveEgressNone {
 						daemon.MarkTaintedInput(sidecar.EnclaveEgressNone)
@@ -335,7 +335,7 @@ func startUrEnclaveSsh(ctx context.Context, binding *sidecar.EnclaveSshBinding, 
 }
 
 // startUrEnclaveHarness mounts just the established container socket before starting the agents' container.
-func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveDaemonService, error) {
+func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveDaemonService, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -350,13 +350,16 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 	if err != nil {
 		return nil, err
 	}
-	harness, err := urEnclaveBuildHarness(boot.Sidecar, container, readSettings, markTaintedInput)
+	harness, err := buildUrEnclaveHarness(ctx, boot, binding, container, readSettings, markTaintedInput)
 	if err != nil {
 		return nil, err
 	}
-	if harness == nil || harness.Serve == nil {
-		return nil, sidecar.ErrEnclaveDaemonUnavailable
-	}
+	handed := false
+	defer func() {
+		if !handed {
+			harness.Close()
+		}
+	}()
 	socket, err := sidecar.NewEnclaveContainerSocket(&sidecar.EnclaveContainerSocketArgs{
 		Settings: containerSettings.Socket, Local: boot.Settings.LocalSettings, Ingest: boot.Settings.Ingest,
 		Version: sidecar.Version, Container: container, Host: harness.Host, Gateway: harness.Gateway,
@@ -393,6 +396,7 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 	stop := func() {
 		cancel()
 		<-socketDone
+		harness.Close()
 		if service != nil && service.Close != nil {
 			service.Close()
 		}
@@ -421,6 +425,7 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 		case <-socketCtx.Done():
 		}
 	}()
+	handed = true
 	dependencies := append([]<-chan struct{}{supervisorDone, service.Done, socketDone}, service.Dependencies...)
 	return &sidecar.EnclaveDaemonService{
 		Done: done, Close: stop, Dependencies: dependencies,

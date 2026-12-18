@@ -332,6 +332,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		observer = observed.observe
 	}
 	harness, err := NewHarness(&HarnessArgs{
+		Container:    settings.container,
 		Settings:     settings,
 		Log:          sidecar.log,
 		Clock:        sidecar.settings.ClockOrReal(),
@@ -368,8 +369,10 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		observed.bind(harness)
 	}
 	// Resume the desktop's registered folders even if the person never opens the review.
-	if _, err := harness.ThreadMonitor(); err != nil {
-		sidecar.log.Warningf("[harness]the local folder scanner is unavailable")
+	if settings.container == nil {
+		if _, err := harness.ThreadMonitor(); err != nil {
+			sidecar.log.Warningf("[harness]the local folder scanner is unavailable")
+		}
 	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
 		unwatchFinishes: func() {}}

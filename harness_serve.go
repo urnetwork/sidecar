@@ -1,0 +1,92 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+// The daemon owns the Harness in the guest's root namespace. It starts
+// the agents' processes only through the verified container and retains
+// the run's taint and credential custody outside the container.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"sync"
+)
+
+// The profile is fixed when the in-memory Sidecar is created. Only
+// the agents' daemon supplies a live container after joining.
+type enclaveHarnessRole struct {
+	stateLock sync.Mutex
+	active    *enclaveHarnessService
+}
+
+// A single lifetime under the measured daemon. No control socket, TCP
+// listener or instance lock is opened for the container dispatcher.
+type enclaveHarnessService struct {
+	ctx       context.Context
+	container HarnessContainer
+	check     func(context.Context) error
+	mark      func()
+}
+
+// Refuse before startup, on shutdown, or when the sponsor's settings
+// or admission no longer identify this running incarnation.
+func (self *enclaveHarnessRole) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service == nil || service.ctx.Err() != nil || ctx.Err() != nil {
+		return nil, ErrHarnessContainerUnavailable
+	}
+	if err := service.check(ctx); err != nil {
+		return nil, err
+	}
+	// The calling tool has already persisted the run's taint.
+	service.mark()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
+		return nil, ErrHarnessContainerUnavailable
+	}
+	return service.container.Exec(ctx, spec)
+}
+
+// Activate only on an otherwise unused profile. Closing an older role
+// cannot detach a different owner.
+func (self *enclaveHarnessRole) start(service *enclaveHarnessService) (func(), error) {
+	if service == nil || service.ctx == nil || service.ctx.Err() != nil || service.container == nil ||
+		service.mark == nil || service.check == nil {
+		return nil, ErrHarnessContainerUnavailable
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.active != nil {
+		return nil, ErrHarnessContainerUnavailable
+	}
+	self.active = service
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.active == service {
+			self.active = nil
+		}
+	}, nil
+}
+
+// Both sources are trusted readings of the sponsor's own vault.
+// The named role, latest incarnation and admitted writer must still agree.
+func (self *sshEnclaveInstance) checkSponsorSettings(settings *EnclaveDaemonSponsorSettings) error {
+	if self == nil || settings == nil || settings.Enclave == nil || settings.Harness == nil ||
+		settings.Enclave.Role != "agents" || settings.Enclave.EnclaveId != self.id || len(settings.Enclave.Incarnations) == 0 {
+		return ErrEnclaveSettingsUnavailable
+	}
+	switch settings.Harness.Source {
+	case MemberHarnessConfigSourceFile, MemberHarnessConfigSourceMissing:
+	default:
+		return ErrHarnessConfigUnavailable
+	}
+	last := settings.Enclave.Incarnations[len(settings.Enclave.Incarnations)-1]
+	if last == nil || last.Incarnation != self.incarnation || last.SidecarId == nil || *last.SidecarId != self.device ||
+		len(self.bootstrap) == 0 || !bytes.Equal(last.Bootstrap, self.bootstrap) {
+		return ErrEnclaveSettingsUnavailable
+	}
+	return nil
+}
