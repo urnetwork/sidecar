@@ -506,10 +506,11 @@ func (self *IndexRecordSource) build(ctx context.Context, refVersion uint64) (*i
 	slices.SortFunc(runIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
 	for _, runId := range runIds {
 		slices.Sort(built.runVersions[runId])
-		document, c, err := searchRunCardOf(&indexRunCardArgs{
+		fold := &indexRunCardArgs{
 			logKind: logKind, entries: entries, runId: runId, epoch: self.args.epoch, erasedAtEpoch: erasedAtEpoch,
 			settings: self.settings, format: self.args.format,
-		})
+		}
+		document, c, err := searchRunCardOf(fold)
 		if errors.Is(err, errIndexCardBlocked) || errors.Is(err, errIndexCardVersionSpace) {
 			// no card: the pin on R stops below the run, which reads not yet searchable (15.2.8, 15.2.9)
 			built.blockedRuns[runId] = true
@@ -524,6 +525,14 @@ func (self *IndexRecordSource) build(ctx context.Context, refVersion uint64) (*i
 		}
 		built.cards = append(built.cards, document)
 		built.cardCs = append(built.cardCs, c)
+		turns, err := indexTurnDocuments(fold, document)
+		if err != nil {
+			return nil, err
+		}
+		for _, turn := range turns {
+			built.cards = append(built.cards, turn)
+			built.cardCs = append(built.cardCs, c)
+		}
 	}
 	return built, nil
 }
@@ -1012,6 +1021,7 @@ func indexRecordEraseMaskKeys(refKey []byte, logKind protocol.RepoKind, erasure 
 		sources = indexRunCardSources(logKind)
 	}
 	masked := map[[indexIdByteCount]byte]bool{}
+	turnRuns := map[[2]Id]bool{}
 	for _, entry := range entries {
 		if entry.Header == nil {
 			continue
@@ -1038,6 +1048,17 @@ func indexRecordEraseMaskKeys(refKey []byte, logKind protocol.RepoKind, erasure 
 				masked[key] = true
 			}
 			if slices.Contains(sources, kind) && len(runId) == len(Id{}) {
+				pair := [2]Id{entryCopy.StreamSidecarId, Id(runId)}
+				if logKind == protocol.RepoKind_REPO_KIND_VAULT && !turnRuns[pair] {
+					turnRuns[pair] = true
+					for _, name := range indexRecordTurnNames(entries, pair[0], pair[1]) {
+						turnKey, err := indexDocKey(refKey, refId, name, 0)
+						if err != nil {
+							return nil, err
+						}
+						masked[turnKey] = true
+					}
+				}
 				key, err := indexDocKey(refKey, refId, indexRunCardName(Id(runId)), 0)
 				if err != nil {
 					return nil, err

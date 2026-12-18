@@ -1108,6 +1108,27 @@ enum AutoRule {
 // DESIGN-COMPUTE.md §29.10's standing decision basis (QD-1520).
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
 
+// sidecar/protocol/record.proto
+// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (Appendix D), which the fold of entry 4 gives as a field list
+// without numbers: numbered in the order written, the replaced version second as kind 58's is (QD-451, QD-1516;
+// question thr-thread-record-end-check-thread-body).
+message ThreadBody {
+  bytes thread_id = 1; bytes replaces = 2; uint32 kind = 3; uint32 what = 4; ThreadSource source = 5;
+  string title = 6; string why = 7; string next = 8; ThreadWhere where = 9; int64 opened_ms = 10;
+  int64 activity_ms = 11; int64 seen_ms = 12; uint32 state = 13; ThreadClose close = 14; uint32 waits_on = 15;
+  string default_choice = 16; bool found = 17; bool unverified = 18;
+}
+message ThreadSource {
+  uint32 kind = 1; bytes run_id = 2; string session = 3; string folder = 4; bytes sidecar_id = 5; string harness = 6;
+  string model = 7; bytes agent_id = 8;
+}
+message ThreadWhere {
+  string repository = 1; string branch = 2; repeated string paths = 3; string pull_request = 4; string message = 5;
+  bytes oid = 6; uint32 count = 7; string worktree = 8; bool at_risk = 9; int64 refs_read_ms = 10;
+  bytes fingerprint = 11;
+}
+message ThreadClose { uint32 by = 1; int64 at_ms = 2; uint32 evidence = 3; string text = 4; string who = 5; }
+
 // sidecar/protocol/program.proto
 // DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
 message ProgramBody {
@@ -1216,6 +1237,8 @@ var testComputeEntryNames = []string{
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
 	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
 	"SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SHARE", "SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
+	// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (question thr-thread-record-end-check-thread-body)
+	"ThreadBody", "ThreadSource", "ThreadWhere", "ThreadClose",
 }
 
 // Fields the owner's answers add to messages the design fences, ahead of design-records' fold, each with the question
@@ -1395,16 +1418,7 @@ var testSecondPassFields = []struct {
 	message string
 	future  testFenceField
 	entry   string
-}{
-	// entry 9, files: links from history to files (DESIGN-COMPUTE.md §39.8, §39.9; RECORD.md section 6.4), and a file
-	// the person shared or exported (§39.19); SessionEntryBody's at 15, past QD-1516's program_id and schedule_id
-	{"TranscriptBody", testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"ToolCallBody", testFenceField{name: "links", number: 11, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
-	{"SessionEntryBody", testFenceField{name: "links", number: 15, typeName: "FileLink", repeated: true}, "entry 9"},
-}
+}{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
@@ -1412,10 +1426,7 @@ var testSecondPassMessages = []struct {
 	name  string
 	path  string
 	entry string
-}{
-	// entry 9, files (DESIGN-COMPUTE.md §39.8; RECORD.md section 6.4)
-	{"FileLink", "protocol/record.proto", "entry 9"},
-}
+}{}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.

@@ -801,6 +801,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		}
 		text = result.Fence(text)
 	}
+	harnessEvsActivity(ctx, call, network, ref.RepoId, ref.RefName, ref.Path, info.Version, 2)
 	out.Content = text
 	// the UI's view of a read holds its metadata, its content once, in the text the model reads
 	details := *out
@@ -894,6 +895,36 @@ func harnessEvsWriteTier(tool *harnessDesignTool, call *HarnessCall, args []byte
 	return HarnessToolTierOutward
 }
 
+// A parked approval names a specific version. Recheck read access and the live
+// version before presenting the effect again. The write still compares that
+// version at commit, so a second intervening change cannot slip through.
+func harnessEvsParkedBase(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, plan *harnessEvsWritePlan) (uint64, error) {
+	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, plan.repoId, harnessRepoRead, plan.path)}); err != nil {
+		return 0, err
+	}
+	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(plan.repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
+		return 0, err
+	}
+	repo, err := harnessEvsRepoOf(network, plan.repoId)
+	if err != nil {
+		return 0, err
+	}
+	history, err := repo.History(ctx, &EvsReadArgs{Path: plan.path, Fresh: true, NewestLife: true})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, harnessEvsError(err)
+	}
+	if history == nil || len(history.Versions) == 0 || history.Versions[0] == nil || history.Versions[0].Ignored {
+		return 0, errHarnessEvsConflict
+	}
+	if history.Versions[0].Removed {
+		return 0, nil
+	}
+	return history.Versions[0].Version, nil
+}
+
 // The agent-config write's action, bound to the run and agent by HarnessRun.Authorize, and the evs effect, sealing the
 // same agent id and the run's taint as the call reads it. A write that names its versioning carries it as field 37 at
 // version 2 (§16.8).
@@ -904,6 +935,17 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	}
 	if !plan.outward {
 		return nil, ErrHarnessToolUngated
+	}
+	summary := ""
+	if len(call.announcedApprovals) != 0 {
+		base, err := harnessEvsParkedBase(ctx, tool, network, plan)
+		if err != nil {
+			return nil, err
+		}
+		if base != plan.base {
+			summary = "The target changed from version " + strconv.FormatUint(plan.base, 10) + " to " + strconv.FormatUint(base, 10)
+			plan.base = base
+		}
 	}
 	kind := SidecarActionAgentConfigWrite
 	action := &protocol.CanonicalAction{RepoId: plan.repoId.Bytes(), Path: plan.path, BaseVersion: plan.base}
@@ -942,6 +984,7 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 		Action:         stored,
 		PolicyRisk:     SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal,
+		Summary:        summary,
 		Effect:         sidecarEffect,
 	}, nil
 }
@@ -988,6 +1031,13 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	}
 	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: &agentId, Tainted: tainted, LimitedUse: limitedUse})
 	if err == nil {
+		if !plan.remove {
+			kind := uint32(3)
+			if plan.base == 0 {
+				kind = 4
+			}
+			harnessEvsActivity(ctx, call, network, plan.repoId, "", plan.path, written.PathVersions[0], kind)
+		}
 		result.Meter(int64(len(plan.content)))
 		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Version: written.PathVersions[0], PushId: written.PushId.String()}, nil)
 	}
