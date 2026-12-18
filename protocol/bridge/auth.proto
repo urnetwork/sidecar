@@ -234,6 +234,8 @@ message SidecarRow {
                                                  //   at, admitted_at's, its SidecarAdmit's, the completing cosign's or
                                                  //   the tick's, never a reader's clock; 0 for the Genesis's device,
                                                  //   which no entry admitted (QD-646)
+  SidecarRevokeReason revoke_reason = 24;       // the strongest reason for a revocation (QD-1561)
+                                                 //   Missing on an older revoked row, which cannot be lifted.
 }
 
 // The fields §7.9 lists, then the Delegation's signing key's hash, reader public key and max_admits, which api-7
@@ -372,7 +374,7 @@ enum SidecarRevokeReason {
   SIDECAR_REVOKE_REASON_UNPAIRED = 5;  // a Community island's unpairing of a bit-5 admission (Local stores' unpair
                                        // row; owner decision 816's answer 19): read as removed, but its device
                                        // stays a client of the network at api, and a later bit-5 admission lifts
-                                       // it; reserved at M2 with these records, filed from M5
+                                       // it. Weaker than lost or removed, stronger than reaped (QD-1561).
 }
 
 message SidecarRevoke {

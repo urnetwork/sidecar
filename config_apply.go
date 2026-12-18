@@ -905,7 +905,7 @@ func configApplyTick(next *configStateBuilder, tick *bridge.ApiTick, activations
 			continue
 		}
 		if row := next.sidecar(sidecarId); row != nil && row.GetRevokedAt() == 0 {
-			next.sidecarForWrite(sidecarId).RevokedAt = next.state.n
+			configRevokeRow(next.sidecarForWrite(sidecarId), next.state.n, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED)
 			// a reaped device's forwarding Delegations end with it (D-TEAM-33)
 			configEndForwarding(next, sidecarId, next.state.n)
 		}

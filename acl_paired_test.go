@@ -2,8 +2,7 @@
 // rows; D-TEAM-41, D-TEAM-42's reader clauses, D-ACL-29; FS-148's config clauses): a bit-5 device is admitted for reach
 // alone, taking no key, gkm delivery, leaf, k-of-n count, consent, kind default, grant or evs right while it passes reach
 // rules; a store indexer's designation retires it; an unpaired revocation rotates nothing; and the same-sidecar_id
-// replacements and an unpaired revocation's lift are refused alike by every verifier while their rule is not in the
-// design.
+// transitions require the original identity key at full and rows-only verifiers alike.
 
 package sidecar
 
@@ -12,6 +11,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -410,7 +411,7 @@ func TestUnpairedRevocationRotatesNothing(t *testing.T) {
 	}(); !commits.Rotate {
 		t.Errorf("a removal's commits %+v", commits)
 	}
-	// a repeat is nothing, as any revocation's
+	// Loss keeps the first revocation position and closes the route back to a pairing.
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 
 	lost := net.admitPaired("paired tablet")
@@ -422,24 +423,119 @@ func TestUnpairedRevocationRotatesNothing(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
-// Questions storage-plan-paired-row-reason and storage-plan-same-id-readmission: their answers (QD-1561, QD-1570) are
-// not in the design or the rows yet, so a later bit-5 admission lifting an unpaired revocation, a full admission
-// replacing a bit-5 one at a join and a bit-5 one replacing a full one at a removal are each refused, by every verifier
-// alike, even under the same identity key.
-func TestPairedReplacementsAndUnpairedLiftAreRefused(t *testing.T) {
+// All readers agree on both same-id transitions and on the position that starts each new admission.
+func TestPairedSameKeyJoinAndUnpairedLift(t *testing.T) {
 	net := newTestConfigNet(t)
 	joining := net.admitPaired("joining device")
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(joining, nil, false, 0, 0), ErrConfigRule)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{
+		Header: net.header(), SidecarId: joining.sidecarId.Bytes(),
+	})
+	other := net.device("another identity", net.ownerMemberId)
+	refuse := func(admit *protocol.SidecarAdmit) {
+		net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, ErrConfigRule)
+	}
+	admit := func(caps uint32) *protocol.SidecarAdmit { return net.admission(joining, nil, false, 0, caps) }
+	swap := func(caps uint32) {
+		wrong := admit(caps)
+		wrong.IdentityPublicKey = other.publicKey()
+		refuse(wrong)
+	}
+	check := func(caps uint32) {
+		t.Helper()
+		row := net.log.State().SidecarRow(joining.sidecarId)
+		if row.GetCapabilities() != caps || row.GetAdmittedAt() != net.n || row.GetAdmittedTimeMs() != net.timeMs ||
+			row.GetLiveSince() != net.n || row.GetRevokedAt() != 0 || row.GetRevokeReason() != 0 ||
+			!net.log.State().IdentityKeyMatches(joining.sidecarId, joining.publicKey()) {
+			t.Fatalf("incorrect same-key admission at %d", net.n)
+		}
+	}
+	refuse(admit(configCapabilityPaired))
+	swap(0)
+	refuse(net.admission(joining, []Id{testConfigId("tag")}, false, net.timeMs+3600000, 0))
+	refuse(net.admission(joining, nil, true, net.timeMs+3600000, 0))
+	staleAdmit := admit(configCapabilityPaired)
+	staleUnpair := net.revocation(joining, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(joining, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	if row := net.log.State().SidecarRow(joining.sidecarId); row.GetRevokeReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED {
+		t.Fatal("the revocation reason was lost")
+	}
+	refuse(staleAdmit)
+	refuse(admit(0))
+	swap(configCapabilityPaired)
+	net.admitDevice(net.owner, joining, configCapabilityPaired)
+	check(configCapabilityPaired)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, staleUnpair, ErrConfigRule)
+	holder := net.device("designated holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	net.admitDevice(net.owner, joining, 0)
+	check(0)
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := acl.sidecarState(joining.sidecarId).consentedAt; at != net.n {
+		t.Errorf("the new admission at %d gained consent from %d", net.n, at)
+	}
+	if len(net.log.State().SidecarRow(joining.sidecarId).GetConfirmations()) != 1 {
+		t.Error("the earlier confirmation disappeared from history")
+	}
+	refuse(admit(configCapabilityPaired))
+	refuse(admit(0))
+	net.everyVerifierAgrees()
+}
 
-	removed := net.device("removed to one", net.ownerMemberId)
-	net.admitDevice(net.owner, removed, 0)
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(removed, nil, false, 0, configCapabilityPaired), ErrConfigRule)
+// Lost, removed and compromised devices never pair again. Neither a later unpairing nor missing
+// information about an older revocation may make it liftable.
+func TestPairedStrongerRevocationPreventsLift(t *testing.T) {
+	net := newTestConfigNet(t)
+	for _, reason := range []bridge.SidecarRevokeReason{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE,
+	} {
+		device := net.admitPaired(reason.String())
+		unpair := func() {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+		}
+		unpair()
+		first := net.n
+		revoke := net.revocation(device, reason)
+		if reason == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+			revoke.SinceN = 1
+		}
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke)
+		unpair()
+		row := net.log.State().SidecarRow(device.sidecarId)
+		if row.GetRevokedAt() != first || row.GetRevokeReason() != reason {
+			t.Fatalf("lost the original position %d or stronger reason %s", first, reason)
+		}
+		net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, configCapabilityPaired), ErrConfigRule)
+	}
+	net.everyVerifierAgrees()
+}
 
-	unpaired := net.admitPaired("unpaired device")
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(unpaired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(unpaired, nil, false, 0, configCapabilityPaired), ErrConfigRule)
-	if row := net.log.State().SidecarRow(unpaired.sidecarId); row.GetRevokedAt() == 0 {
-		t.Error("the lift took effect")
+func TestPairedLiftRequiresAnExplicitUnpairing(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := net.admitPaired("pre-field-24")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	for _, reason := range []bridge.SidecarRevokeReason{0, 77} {
+		row := proto.Clone(net.log.State().SidecarRow(device.sidecarId)).(*bridge.SidecarRow)
+		row.RevokeReason = reason
+		configRevokeRow(row, net.n+1, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+		if row.GetRevokeReason() != reason || configUnpairedAdmission(row, device.sidecarId) {
+			t.Fatalf("an unpairing overwrote the old or unknown reason %d", reason)
+		}
+		rows := net.log.State().Rows()
+		for i, previous := range rows.Sidecars {
+			if Id(previous.GetSidecarId()) == device.sidecarId {
+				rows.Sidecars[i] = row
+			}
+		}
+		if verdict := net.pushBase(net.owner, rows, net.n, net.log.State().Base().GetConfigVersion()+1, net.log.State().threshold); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+		net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, configCapabilityPaired), ErrConfigRule)
 	}
 	net.everyVerifierAgrees()
 }

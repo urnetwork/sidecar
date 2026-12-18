@@ -15,7 +15,7 @@
 //	                    revokes whatever self_admit says (§7.10)
 //	AdmissionConfirm  any signer allowed to admit the device, never the device itself
 //
-// A sidecar_id is admitted once and its row stays a tombstone; tagged and ephemeral admissions carry a not_after and a
+// Only the two same-key transitions of a paired row reuse an id. Tagged and ephemeral admissions carry a not_after and a
 // member device's admission carrying one is refused, so leaves' rank depends on the log alone; revocations are
 // idempotent. A Delegation's admissions and confirmations are config_delegation.go's scoped row, a compromise
 // revocation config_cascade.go's cascade, and a confirmation of a parked device lifts its park there; a recovery key's
@@ -337,7 +337,7 @@ func configApplyMemberRevoke(next *configStateBuilder, statement *configStatemen
 	// collected first: revoking a row replaces the map being ranged
 	revokedIds := []Id{}
 	for sidecarId, row := range next.state.sidecars {
-		if rowMemberId, untagged := configRowMember(row); untagged && rowMemberId == memberId && row.GetRevokedAt() == 0 {
+		if rowMemberId, untagged := configRowMember(row); untagged && rowMemberId == memberId && (row.GetRevokedAt() == 0 || row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED) {
 			revokedIds = append(revokedIds, sidecarId)
 		}
 	}
@@ -345,7 +345,7 @@ func configApplyMemberRevoke(next *configStateBuilder, statement *configStatemen
 	revokedIds = append(revokedIds, configEnclaveIncarnationsOf(next.state, memberId)...)
 	slices.SortFunc(revokedIds, Id.Cmp)
 	for _, sidecarId := range revokedIds {
-		next.sidecarForWrite(sidecarId).RevokedAt = statement.n
+		configRevokeRow(next.sidecarForWrite(sidecarId), statement.n, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED)
 		configEndForwarding(next, sidecarId, statement.n)
 	}
 	return nil
@@ -493,7 +493,55 @@ func configSidecarAdmitTargets(state *ConfigState, statement *configStatement) C
 	return admission.targets()
 }
 
-// A SidecarAdmit: this network; a sidecar_id never admitted, the Genesis's included; a double identity key (§6.9); a
+// Whether a verified row can be considered for one of §7.9's two same-key transitions. A parked,
+// tagged or expired device, a missing identity or a malformed admission never allows a replacement.
+func configPairedAdmissionRow(row *bridge.SidecarRow, sidecarId Id) bool {
+	_, member := configRowMember(row)
+	return member && bytes.Equal(row.GetSidecarId(), sidecarId.Bytes()) &&
+		row.GetCapabilities() == configCapabilityPaired && !row.GetEphemeral() && row.GetNotAfter() == 0 &&
+		row.GetAdmittedAt() != 0 && row.GetParkedAt() == 0 &&
+		row.GetIdentityAlg() == configIdentityAlgDouble && len(row.GetIdentityKeySha256()) == bridge.SigningKeyHashSize
+}
+
+// A missing reason on an older revoked row does not identify an unpairing.
+func configUnpairedAdmission(row *bridge.SidecarRow, sidecarId Id) bool {
+	return configPairedAdmissionRow(row, sidecarId) && row.GetAdmittedAt() < row.GetRevokedAt() &&
+		row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED
+}
+
+// A fresh admission must refer to the pair (or its unpairing) on this chain. This check runs again at
+// application in case a proposal came to take effect later. The ordinary admission's signers and all of
+// its other restrictions still apply, including the Owner signature for pairing.
+func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission *configAdmission) bool {
+	id := admission.sidecarId
+	if bytes.Equal(self.genesis.GetOwnerSidecarId(), id.Bytes()) {
+		return false
+	}
+	row := self.sidecars[id]
+	if row == nil {
+		return true
+	}
+	if !configPairedAdmissionRow(row, id) || admission.tagged || admission.ephemeral ||
+		admit.GetNotAfter() != 0 || !self.IdentityKeyMatches(id, admit.GetIdentityPublicKey()) ||
+		admit.GetIdentityAlg() != row.GetIdentityAlg() {
+		return false
+	}
+	memberId, _ := configRowMember(row)
+	acl, err := self.Acl()
+	if err != nil || self.members[memberId] == nil || acl.Suspended(id) || acl.Suspended(memberId) || acl.Suspended(admission.memberId) {
+		return false
+	}
+	at := admit.GetHeader().GetAt().GetVersion()
+	if admit.GetCapabilities() == configCapabilityPaired {
+		// Only a later pairing may lift an explicit unpairing. Never turn a full admission into a pair.
+		return configUnpairedAdmission(row, id) && row.GetRevokedAt() <= at && memberId == admission.memberId
+	}
+	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key.
+	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at &&
+		admit.GetCapabilities()&^configKnownCapabilities == 0
+}
+
+// A SidecarAdmit: this network; a new sidecar_id or one of the same-key transitions above; a double identity key; a
 // member of this state or tags; a not_after above the entry's time for a tagged or ephemeral admission and none for a
 // member device; only known capability bits; and its signers' row.
 func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) error {
@@ -505,14 +553,7 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if err != nil {
 		return err
 	}
-	if prior := state.sidecars[admission.sidecarId]; prior != nil && (configRowPaired(prior) || admit.GetCapabilities()&configCapabilityPaired != 0) {
-		// a same-sidecar_id replacement, bit 5 to full at a join or full to bit 5 at a removal, and an unpaired
-		// revocation's lift by a later bit-5 admission: answered (QD-1570, QD-1561) but neither the rule nor
-		// SidecarRow's revoke reason is in the design yet, so every verifier refuses them alike, the closed direction;
-		// nothing files them before M5
-		return fmt.Errorf("%w: a sidecar_id admitted before: a paired admission's replacement or lift is held", ErrConfigRule)
-	}
-	if state.sidecars[admission.sidecarId] != nil || bytes.Equal(state.genesis.GetOwnerSidecarId(), admission.sidecarId.Bytes()) {
+	if !state.canAdmitSidecar(admit, admission) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
 	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
@@ -661,7 +702,8 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 	if err != nil {
 		return err
 	}
-	if next.sidecar(admission.sidecarId) != nil {
+	prior := next.sidecar(admission.sidecarId)
+	if prior != nil && !next.snapshot().canAdmitSidecar(admit, admission) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
 	row := &bridge.SidecarRow{
@@ -674,6 +716,13 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 		IdentityKeySha256: next.state.keepSigningKey(admit.GetIdentityPublicKey()),
 		IdentityAlg:       admit.GetIdentityAlg(),
 		Ephemeral:         admission.ephemeral,
+	}
+	if prior != nil {
+		// Confirmations and cascades belong to the identity's history, even as the admission changes.
+		row.Confirmations = slices.Clone(prior.GetConfirmations())
+		row.ConfirmSigner, row.ConfirmedAt = bytes.Clone(prior.GetConfirmSigner()), prior.GetConfirmedAt()
+		row.OwnerConfirmSigner, row.OwnerConfirmedAt = bytes.Clone(prior.GetOwnerConfirmSigner()), prior.GetOwnerConfirmedAt()
+		row.Cascades = slices.Clone(prior.GetCascades())
 	}
 	for _, signer := range statement.signers {
 		rowsSigner := signer.RowsSigner()
@@ -753,7 +802,7 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
 		// §7.9's unpair row: a bit-5 admission's alone, read as removed; it rotates nothing, the device having held no
 		// key (config_leaves.go's MayCommit, gkm_holders.go)
-		if !configRowPaired(row) {
+		if !configRowPaired(row) || revoke.GetHeader().GetAt().GetVersion() < row.GetAdmittedAt() {
 			return fmt.Errorf("%w: unpaired names no paired admission", ErrConfigRule)
 		}
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
@@ -820,6 +869,41 @@ func (self *ConfigState) revokeSigners(signers []ConfigSigner, admission *config
 	return fmt.Errorf("%w: no signer may revoke this device", ErrConfigAuthority)
 }
 
+// Orders a sidecar revocation's reasons, so a repeated revocation lands only
+// when its reason is stronger: compromise 4, lost and removed 3, unpaired 2,
+// reaped 1, any other 0.
+func ConfigRevokeReasonStrength(reason bridge.SidecarRevokeReason) int {
+	switch reason {
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:
+		return 4
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+		return 3
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
+		return 2
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Keep the first revocation position and the strongest reason. An older tombstone without a known
+// reason never becomes liftable through a later unpairing.
+func configRevokeRow(row *bridge.SidecarRow, n uint64, reason bridge.SidecarRevokeReason) {
+	if row.GetRevokedAt() == 0 {
+		row.RevokedAt = n
+		row.RevokeReason = reason
+		return
+	}
+	prior := ConfigRevokeReasonStrength(row.GetRevokeReason())
+	if prior == 0 && reason == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED {
+		return
+	}
+	if prior < ConfigRevokeReasonStrength(reason) {
+		row.RevokeReason = reason
+	}
+}
+
 // A SidecarRevoke's effect: the device revoked here unless it was already, its forwarding Delegations ending with it
 // whatever the reason (D-TEAM-33); and for lost or removed, a Delegation that admitted it drops its key here, the
 // Delegation admitting on (§10.5, D-TEAM-30).
@@ -833,12 +917,14 @@ func configApplySidecarRevoke(next *configStateBuilder, statement *configStateme
 	if row == nil {
 		return fmt.Errorf("%w: no such sidecar", ErrConfigRule)
 	}
+	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED &&
+		(!configRowPaired(row) || revoke.GetHeader().GetAt().GetVersion() < row.GetAdmittedAt()) {
+		return fmt.Errorf("%w: unpaired no longer names this pairing", ErrConfigRule)
+	}
 	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
 		return configApplyCompromise(next, statement, sidecarId)
 	}
-	if row.GetRevokedAt() == 0 {
-		next.sidecarForWrite(sidecarId).RevokedAt = statement.n
-	}
+	configRevokeRow(next.sidecarForWrite(sidecarId), statement.n, revoke.GetReason())
 	configEndForwarding(next, sidecarId, statement.n)
 	switch revoke.GetReason() {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:

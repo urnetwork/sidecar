@@ -318,6 +318,12 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
 	},
+	{
+		// QD-1561 allows a rows-only reader to distinguish an unpairing from a permanent revocation.
+		question: "storage-plan-paired-row-reason",
+		block:    "admission, revocation and park positions,",
+		list:     "admission, revocation and park positions, the reason for a revocation (SidecarRow.revoke_reason, QD-1561),",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

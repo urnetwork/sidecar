@@ -225,7 +225,7 @@ func (self *ConfigCascadeClosure) recordEntry(state *ConfigState, row *bridge.Si
 		}
 	}
 	for _, confirmation := range row.GetConfirmations() {
-		if confirmation.GetLiftedPark() && self.SinceN <= confirmation.GetAt() &&
+		if confirmation.GetLiftedPark() && admittedAt <= confirmation.GetAt() && self.SinceN <= confirmation.GetAt() &&
 			self.voidsRecord(state, confirmation.GetSigner(), confirmation.GetAt()) {
 			consider(confirmation.GetAt(), ConfigCascadeLifted)
 		}
@@ -264,7 +264,7 @@ func (self *ConfigCascadeClosure) consentEntries(state *ConfigState, acl *AclSta
 		}
 		for _, confirmation := range row.GetConfirmations() {
 			at := confirmation.GetAt()
-			if self.SinceN <= at && self.voidsRecord(state, confirmation.GetSigner(), at) && (!found || at < best) {
+			if row.GetAdmittedAt() <= at && self.SinceN <= at && self.voidsRecord(state, confirmation.GetSigner(), at) && (!found || at < best) {
 				best, found = at, true
 			}
 		}
@@ -386,9 +386,7 @@ func configApplyCompromise(next *configStateBuilder, statement *configStatement,
 		return err
 	}
 	target := next.sidecarForWrite(sidecarId)
-	if target.GetRevokedAt() == 0 {
-		target.RevokedAt = statement.n
-	}
+	configRevokeRow(target, statement.n, revoke.GetReason())
 	target.Cascades = append(target.Cascades, &bridge.CascadeSpanRow{From: revoke.GetSinceN(), Until: statement.n})
 	// the revoked sidecar's forwarding Delegations end with it, those from before since_n too (D-TEAM-33)
 	configEndForwarding(next, sidecarId, statement.n)

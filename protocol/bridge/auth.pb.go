@@ -1725,8 +1725,12 @@ type SidecarRow struct {
 	//   (DESIGN-DETAILS 5.2.2)
 	Cascades       []*CascadeSpanRow `protobuf:"bytes,22,rep,name=cascades,proto3" json:"cascades,omitempty"`                                      // each compromise cascade that held it in P, in position order
 	AdmittedTimeMs int64             `protobuf:"varint,23,opt,name=admitted_time_ms,json=admittedTimeMs,proto3" json:"admitted_time_ms,omitempty"` // ms since the epoch: time_ms of the entry its admission took effect
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	//   at, admitted_at's, its SidecarAdmit's, the completing cosign's or
+	//   the tick's, never a reader's clock; 0 for the Genesis's device,
+	//   which no entry admitted (QD-646)
+	RevokeReason  SidecarRevokeReason `protobuf:"varint,24,opt,name=revoke_reason,json=revokeReason,proto3,enum=urnetwork.sidecar.SidecarRevokeReason" json:"revoke_reason,omitempty"` // the strongest reason for a revocation (QD-1561)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SidecarRow) Reset() {
@@ -1918,6 +1922,13 @@ func (x *SidecarRow) GetAdmittedTimeMs() int64 {
 		return x.AdmittedTimeMs
 	}
 	return 0
+}
+
+func (x *SidecarRow) GetRevokeReason() SidecarRevokeReason {
+	if x != nil {
+		return x.RevokeReason
+	}
+	return SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNSPECIFIED
 }
 
 // The fields §7.9 lists, then the Delegation's signing key's hash, reader public key and max_admits, which api-7
@@ -2976,7 +2987,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"key_sha256\x18\x01 \x01(\fR\tkeySha256\x12\x16\n" +
 	"\x06signer\x18\x02 \x01(\fR\x06signer\x12\x0e\n" +
 	"\x02at\x18\x03 \x01(\x04R\x02at\x12?\n" +
-	"\x06reason\x18\x04 \x01(\x0e2'.urnetwork.sidecar.RecoveryRebindReasonR\x06reason\"\x83\a\n" +
+	"\x06reason\x18\x04 \x01(\x0e2'.urnetwork.sidecar.RecoveryRebindReasonR\x06reason\"\xd0\a\n" +
 	"\n" +
 	"SidecarRow\x12\x1d\n" +
 	"\n" +
@@ -3006,7 +3017,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\tephemeral\x18\x14 \x01(\bR\tephemeral\x12H\n" +
 	"\rconfirmations\x18\x15 \x03(\v2\".urnetwork.sidecar.ConfirmationRowR\rconfirmations\x12=\n" +
 	"\bcascades\x18\x16 \x03(\v2!.urnetwork.sidecar.CascadeSpanRowR\bcascades\x12(\n" +
-	"\x10admitted_time_ms\x18\x17 \x01(\x03R\x0eadmittedTimeMs\"\xcc\x04\n" +
+	"\x10admitted_time_ms\x18\x17 \x01(\x03R\x0eadmittedTimeMs\x12K\n" +
+	"\rrevoke_reason\x18\x18 \x01(\x0e2&.urnetwork.sidecar.SidecarRevokeReasonR\frevokeReason\"\xcc\x04\n" +
 	"\rDelegationRow\x12#\n" +
 	"\rdelegation_id\x18\x01 \x01(\fR\fdelegationId\x12\x16\n" +
 	"\x06signer\x18\x02 \x01(\fR\x06signer\x12\x0e\n" +
@@ -3212,19 +3224,20 @@ var file_protocol_bridge_auth_proto_depIdxs = []int32{
 	5,  // 14: urnetwork.sidecar.RecoveryBindingRow.reason:type_name -> urnetwork.sidecar.RecoveryRebindReason
 	18, // 15: urnetwork.sidecar.SidecarRow.confirmations:type_name -> urnetwork.sidecar.ConfirmationRow
 	19, // 16: urnetwork.sidecar.SidecarRow.cascades:type_name -> urnetwork.sidecar.CascadeSpanRow
-	3,  // 17: urnetwork.sidecar.KeyRow.alg:type_name -> urnetwork.sidecar.KeyAlg
-	4,  // 18: urnetwork.sidecar.KeyRow.purpose:type_name -> urnetwork.sidecar.KeyPurpose
-	7,  // 19: urnetwork.sidecar.MemberRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	7,  // 20: urnetwork.sidecar.SidecarRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	6,  // 21: urnetwork.sidecar.SidecarRevoke.reason:type_name -> urnetwork.sidecar.SidecarRevokeReason
-	7,  // 22: urnetwork.sidecar.GrantRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	7,  // 23: urnetwork.sidecar.Suspend.header:type_name -> urnetwork.sidecar.StatementHeader
-	7,  // 24: urnetwork.sidecar.Unsuspend.header:type_name -> urnetwork.sidecar.StatementHeader
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	6,  // 17: urnetwork.sidecar.SidecarRow.revoke_reason:type_name -> urnetwork.sidecar.SidecarRevokeReason
+	3,  // 18: urnetwork.sidecar.KeyRow.alg:type_name -> urnetwork.sidecar.KeyAlg
+	4,  // 19: urnetwork.sidecar.KeyRow.purpose:type_name -> urnetwork.sidecar.KeyPurpose
+	7,  // 20: urnetwork.sidecar.MemberRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	7,  // 21: urnetwork.sidecar.SidecarRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	6,  // 22: urnetwork.sidecar.SidecarRevoke.reason:type_name -> urnetwork.sidecar.SidecarRevokeReason
+	7,  // 23: urnetwork.sidecar.GrantRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	7,  // 24: urnetwork.sidecar.Suspend.header:type_name -> urnetwork.sidecar.StatementHeader
+	7,  // 25: urnetwork.sidecar.Unsuspend.header:type_name -> urnetwork.sidecar.StatementHeader
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_protocol_bridge_auth_proto_init() }
