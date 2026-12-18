@@ -35,3 +35,19 @@ func (self *AclState) harnessDeviceMember(subject AclSubject, nowMs int64) Id {
 	}
 	return device.memberId
 }
+
+// A dual-role row deliberately has no ordinary ACL subject class. Resolve
+// only the live sponsor of an admitted agents' incarnation, keeping caller
+// denials and requiring signed sponsor consent and its entire time bound.
+func (self *AclState) harnessEnclaveMember(subject AclSubject, now time.Time) Id {
+	if self == nil || subject.Kind != AclSubjectSidecar || subject.Id == (Id{}) || subject.Deny != 0 {
+		return Id{}
+	}
+	device := self.sidecarState(subject.Id)
+	sponsor, ok := self.view.Sponsor(subject.Id)
+	if !ok || device == nil || device.valid || device.memberGone || device.memberId != sponsor ||
+		!self.agentsEnclaveAdmission(device) || !self.EvsMember(subject.Id, sponsor, now) {
+		return Id{}
+	}
+	return sponsor
+}
