@@ -148,7 +148,7 @@ func (self *ProgramExport) ReviewEditor(ctx context.Context, args *ProgramEditor
 	return &shown, nil
 }
 
-// Propose once, only after the separate model review. The person can withhold history without withholding
+// Invoke the editor once after the separate model review. The person can withhold history without withholding
 // the manifest. Reading history here confers no archive permission.
 func (self *ProgramExport) Propose(ctx context.Context, args *ProgramEditorArgs, confirmed bool) (*ProgramEditorPreview, error) {
 	if !confirmed {
