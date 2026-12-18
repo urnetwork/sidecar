@@ -23,7 +23,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 	},
 	// nano-USD
 	"amount": {
-		"settled_nano_usd", "negative_floor_nano_usd", "indexer_reserve_nano_usd", "amount_nano_usd",
+		"settled_nano_usd", "negative_floor_nano_usd", "amount_nano_usd",
 		"remaining_nano_usd", "lapsed_nano_usd", "refunded_nano_usd", "cost_nano_usd", "absorbed_nano_usd",
 		"hold_nano_usd", "reserve_nano_usd", "below_nano_usd", "month_limit_nano_usd", "top_up_month_nano_usd",
 		"costliest_nano_usd", "overrun_nano_usd", "target_nano_usd", "drawn_nano_usd", "returned_nano_usd",
@@ -41,20 +41,20 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"update_time", "create_time", "expire_time", "reversed_time", "start_time", "end_time", "settle_time",
 		"first_charge_day", "day", "top_up_day", "top_up_month", "next_retry_time", "last_day", "redeem_time",
 		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time", "period_start", "period_end",
-		"credit_expire_time",
+		"credit_expire_time", "anchor",
 	},
 	// identifiers, enums, flags and versions
 	"code": {
 		"state", "kind", "market", "provider", "shard", "mode", "enabled", "off_reason", "period",
 		"paid_lot_required", "version", "catalog_version", "price_read", "terms_version", "clause", "draw_index",
-		"review", "tier", "source", "renew", "first_paid",
+		"review", "tier", "source", "renew", "first_paid", "paid", "failed", "final_failure", "sent", "team",
 	},
 	// another party's id for the same money, model or call: a PaymentIntent, a transaction, an order, a catalog id,
 	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription, the provider's id
 	// of the model it served, a review's ticket
 	"reference": {
 		"market_ref", "catalog_id", "provider_ref", "stripe_customer_id", "stripe_payment_method_id",
-		"stripe_subscription_id", "store_ref", "served_model", "review_ref", "stripe_sub",
+		"stripe_subscription_id", "store_ref", "served_model", "review_ref", "stripe_sub", "setup_id", "item_id", "reference", "invoice_id", "customer_id",
 	},
 	// keyed hashes (§9.11)
 	"hash": {"code_hash", "payer_hash"},
@@ -164,7 +164,7 @@ func TestComputeSchemaHoldsNoContentColumn(t *testing.T) {
 		"compute_charge_total", "compute_charge_pruned", "compute_op", "compute_auto_renew", "compute_dispute",
 		"compute_budget_raise", "compute_promo_code", "compute_promo_redemption", "compute_payer",
 		"compute_payer_day", "compute_terms", "compute_direct_mismatch", "compute_tier", "compute_reserve",
-		"compute_paygo",
+		"compute_paygo", "compute_paygo_setup", "compute_paygo_usage",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("MG-C1 creates %v, want %v", names, want)

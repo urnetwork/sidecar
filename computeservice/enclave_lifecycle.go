@@ -108,6 +108,10 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 	if record.LastSeenTime.IsZero() {
 		releaseErr = self.firstHold.Release(ctx, record)
 	}
+	if self.monthly != nil {
+		// a stop, a removal, or a failure the enclave won't run on from ends its month (§48.13)
+		releaseErr = errors.Join(releaseErr, self.monthly.Ended(ctx, record))
+	}
 	if !record.VmGone && record.VmId == "" {
 		return record, errors.Join(ErrEnclaveRoomUnknown, releaseErr)
 	}

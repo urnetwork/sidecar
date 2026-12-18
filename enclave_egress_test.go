@@ -316,8 +316,10 @@ func TestEnclaveEgressDefaultAtCreate(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, state, err)
 		}
 		err = egress.Direct(context.Background(), &EnclaveEgressDirectRequest{EnclaveId: enclaveId, IncarnationId: NewId(), Incarnation: 1})
-		if c.want.RequireDefaultEgress != errors.Is(err, ErrEnclaveEgressRefused) || (c.want.RequireDefaultEgress && len(world.actions) != 0) {
-			t.Errorf("%s: direct where required %t: %v, %d actions", name, c.want.RequireDefaultEgress, err, len(world.actions))
+		// The synthetic guest has no verified input report for leaving none.
+		refused := c.want.RequireDefaultEgress || c.want.Mode == EnclaveEgressNone
+		if refused != errors.Is(err, ErrEnclaveEgressRefused) || (refused && len(world.actions) != 0) {
+			t.Errorf("%s: direct refused %t: %v, %d actions", name, refused, err, len(world.actions))
 		}
 	}
 }

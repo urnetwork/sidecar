@@ -194,6 +194,7 @@ func EvsGitPublish(ctx context.Context, args *EvsGitPublishArgs) (*EvsGitPublish
 // The publish, its source opened by open once the update's own checks pass, so a publisher that starts a process
 // for it starts none for an update refused first; open's done is called on every exit.
 func evsGitPublish(ctx context.Context, args *EvsGitPublishArgs, open func(ctx context.Context) (gitPublishSource, func(), error)) (*EvsGitPublishResult, error) {
+	ctx = evsStorageWriteContext(ctx)
 	repo := args.Repo
 	refId, err := repo.resolveRefId(ctx, args.RefName, nil)
 	if err != nil {

@@ -12,12 +12,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Each of §14.3's eleven api/compute routes is registered or listed unbuilt, never both and never neither; the list
-// names no route the table lacks, and twice none.
+// Each of §14.3's eleven api/compute routes, and §48.17's two month reserves, tiers, request and invoice routes, is registered or listed unbuilt,
+// never both and never neither; the list names no route the table lacks, and twice none.
 func TestComputeApiRoutesAreRegisteredOrUnbuilt(t *testing.T) {
 	routes := ComputeApiRoutes(nil)
-	if len(routes) != 11 {
-		t.Fatalf("the table holds %d routes, §14.3's api/compute rows eleven", len(routes))
+	if len(routes) != 16 {
+		t.Fatalf("the table holds %d routes, §14.3's api/compute rows eleven and §48.17's five", len(routes))
 	}
 	keys := map[string]bool{}
 	for _, route := range routes {

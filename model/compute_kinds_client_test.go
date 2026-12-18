@@ -9,49 +9,28 @@ package model
 import (
 	"encoding/json"
 	"slices"
-	"strconv"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-)
-
-// What entry 23 and 25 of DESIGN-SECOND-PASS.md add to the ledger (tier-ledger-schema-1216) ahead of the device's
-// compute client, which another lane's track teaches them (tier-sdk-cli-upsell, which owns compute_client_api.go):
-// charge kind 7, storage; markets 6 and 7, crypto and x402. Until then the device names each by its number, which the
-// test holds it to, so a kind the device comes to name fails here until it leaves this list and is held to one word.
-var (
-	testComputeChargeKindsAwaitingTheDevice = []ComputeChargeKind{ComputeChargeKindStorage}
-	testComputeMarketsAwaitingTheDevice     = []ComputeMarket{ComputeMarketCrypto, ComputeMarketX402}
 )
 
 // Each identifier means one thing on both sides.
 func TestComputeKindsMatchTheClient(t *testing.T) {
 	for _, kind := range ComputeChargeKinds() {
 		device := sidecar.ComputeChargeKind(kind).String()
-		if slices.Contains(testComputeChargeKindsAwaitingTheDevice, kind) {
-			if device != "kind"+strconv.Itoa(int(kind)) {
-				t.Errorf("the device names charge kind %d %s now: take it off the awaiting list", kind, device)
-			}
-			continue
-		}
 		if kind.String() != device {
 			t.Errorf("charge kind %d is %s here and %s on the device", kind, kind, device)
 		}
 	}
 	for market := ComputeMarketStripe; market.Valid(); market += 1 {
 		device := sidecar.ComputeMarket(market).String()
-		if slices.Contains(testComputeMarketsAwaitingTheDevice, market) {
-			if device != "market"+strconv.Itoa(int(market)) {
-				t.Errorf("the device names market %d %s now: take it off the awaiting list", market, device)
-			}
-			continue
-		}
 		if market.String() != device {
 			t.Errorf("market %d is %s here and %s on the device", market, market, device)
 		}
 	}
-	// lot kind 5, a pay-as-you-go block, awaits the device's constant as the kinds above do
+	// Pay as you go is represented as a lot too.
 	for _, pair := range [][2]int16{
+		{int16(ComputeLotKindPaygoBlock), int16(sidecar.ComputeLotKindPaygoBlock)},
 		{int16(ComputeLotKindPurchase), int16(sidecar.ComputeLotKindPurchase)},
 		{int16(ComputeLotKindSubscription), int16(sidecar.ComputeLotKindSubscription)},
 		{int16(ComputeLotKindPromotion), int16(sidecar.ComputeLotKindPromotion)},
@@ -75,7 +54,7 @@ func TestComputeKindsMatchTheClient(t *testing.T) {
 		}
 	}
 
-	// the units' JSON reads on the device, every count it names; the cache writes (§50.11) it skips as an unknown field
+	// the units' JSON reads on the device, every count it names; including writes at both lifetimes (§50.11)
 	// until tier-sdk-cli-upsell gives it their line, so they never break its read
 	units := ComputeUnits{InputTokens: 1, OutputTokens: 2, CachedTokens: 3, CacheWriteTokens: 9, CacheWriteLongTokens: 4,
 		Seconds: 4, EgressBytes: 5, Searches: 6}
@@ -87,7 +66,7 @@ func TestComputeKindsMatchTheClient(t *testing.T) {
 	if err := json.Unmarshal(data, &read); err != nil {
 		t.Fatal(err)
 	}
-	if read != (sidecar.ComputeUnits{InputTokens: 1, OutputTokens: 2, CachedTokens: 3, Seconds: 4, EgressBytes: 5, Searches: 6}) {
+	if read != (sidecar.ComputeUnits{InputTokens: 1, OutputTokens: 2, CachedTokens: 3, CacheWriteTokens: 9, CacheWriteLongTokens: 4, Seconds: 4, EgressBytes: 5, Searches: 6}) {
 		t.Errorf("the device reads %+v", read)
 	}
 }
@@ -99,10 +78,13 @@ func TestComputeLedgerSettingsMatchTheClient(t *testing.T) {
 	if !slices.Equal(ledger.StripePackCredits, client.StripePackCredits) {
 		t.Errorf("the Stripe packs are %v here and %v on the device", ledger.StripePackCredits, client.StripePackCredits)
 	}
-	if !slices.Equal(ledger.MonthlyPlanCredits, client.MonthlyPlanCredits) {
-		t.Errorf("the monthly plans are %v here and %v on the device", ledger.MonthlyPlanCredits, client.MonthlyPlanCredits)
-	}
 	for _, pair := range [][3]any{
+		{"MonthReserveTime", ledger.MonthReserveTime, sidecar.DefaultComputeEnclaveMonthSettings().ReserveTime},
+		{"StorageGbMonthNanoUsd", ledger.StorageGbMonthNanoUsd, client.StoragePrice.GbMonthNanoUsd},
+		{"StorageGbByteCount", ledger.StorageGbByteCount, client.StoragePrice.GbByteCount},
+		{"StorageMonthTime", ledger.StorageMonthTime, client.StoragePrice.MonthTime},
+		{"StorageRetentionTime", ledger.StorageRetentionTime, client.StoragePrice.RetentionTime},
+		{"ReserveEstimateAboveNanoUsd", ledger.ReserveEstimateAboveNanoUsd, client.StoragePrice.EstimateAboveNanoUsd},
 		{"PromoCodeMinCharacterCount", ledger.PromoCodeMinCharacterCount, client.PromoCodeMinCharacterCount},
 		{"PromoCodeMaxCharacterCount", ledger.PromoCodeMaxCharacterCount, client.PromoCodeMaxCharacterCount},
 		{"SpendDayCount", ledger.SpendDayCount, client.SpendDayCount},
