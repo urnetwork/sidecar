@@ -1,2 +1,12 @@
 # record owns identifiers 8000–8999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  record_gap: {8010: no_vault, 8011: spool_drop, 8012: other}
+
+fields:
+  - {name: record_gap, number: 8009, type: enum, enum: record_gap}
+
+codes:
+  - {code: journal_appended, number: 8000, severity: info, fields: [count]}
+  - {code: coverage_gap, number: 8001, severity: degraded, fields: [record_gap]}

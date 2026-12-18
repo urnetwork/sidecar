@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Atomically record an FM1 result without losing a newer landing to a late lane report."""
+import datetime
+import fcntl
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+
+def record(directory, track, status, line, *commits):
+    """Serialize read-modify-write across lanes and the lander, preserving every distinct outcome."""
+    if not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", track) or not line.strip():
+        raise ValueError("a track name and nonempty result are required")
+    finished = {"landed", "verified"}
+    if status not in finished | {"committed-not-landed", "waiting", "blocked", "queued", "deferred"}:
+        raise ValueError(f"invalid status {status}")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / (track + ".json")
+    with (directory / ".status.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = json.loads(path.read_text()) if path.exists() else {}
+        if old and old.get("track") != track:
+            raise ValueError(f"unexpected status identity for {track}")
+        if old.get("status") in finished and status != old["status"]:
+            print(f"{track} already {old['status']}, retained")
+            return
+        if old.get("status") == "queued" and status in {"waiting", "blocked"}:
+            print(f"{track} already queued, retained")
+            return
+        if old.get("status") == status and old.get("line") == line and old.get("commits") == list(commits):
+            print(f"{track} already {status}")
+            return
+        at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        event = dict(status=status, line=line, at=at)
+        result = dict(track=track, commits=commits, history=old.get("history", []) + [event], **event)
+        with tempfile.NamedTemporaryFile(dir=directory, mode="w", delete=False) as output:
+            json.dump(result, output, indent=1)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(output.name, path)
+    print("recorded", track, status)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.exit("usage: done <track> <status> <summary> [repo@commit ...]")
+    stack = Path(__file__).resolve().parents[3]
+    if stack.name != ".stack":
+        sys.exit("run the installed command from .stack/scratch/lanes/fm1")
+    record(stack / "state/fm1/status", *sys.argv[1:])
