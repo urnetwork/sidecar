@@ -431,6 +431,12 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 			self.field("url.host", host)
 		}
 	case SidecarActionTaintedSend:
+		if action.GetDeviceAction() != nil {
+			if err := approvalHarnessReviewCheck(action); err != nil {
+				self.withhold("the attached task does not bind its complete review")
+			}
+			return
+		}
 		send := action.GetSend()
 		if 0 < len(send.GetRefs()) && send.GetText() == "" && send.GetStdin() == "" {
 			// a release: its versions' writer, taint and whole text are what the card shows (§16.3)
@@ -512,6 +518,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return fmt.Sprintf("Fetch %s, at host %s: the agent composed this URL, and it appeared in nothing the run may fetch from",
 			self.named("url", ""), self.named("url.host", self.named("host", "")))
 	case SidecarActionTaintedSend:
+		if action.GetDeviceAction() != nil {
+			return "Send this whole task to an attached session under your plan and the permissions of that device"
+		}
 		return self.sendMeaning()
 	case SidecarActionMailUnsubscribe:
 		return fmt.Sprintf("Unsubscribe from the list at host %s: one POST of List-Unsubscribe=One-Click to %s, through an exit of URnetwork's network, for the message this approval names; the list learns only that its address unsubscribes",

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protowire"
 
@@ -62,6 +63,117 @@ func approvalDeviceActionStoredCheck(stored []byte) error {
 			return fmt.Errorf("%w: repeated field %d on a device action", ErrCanonicalActionInvalid, number)
 		}
 		fields[number] = true
+		stored = stored[size:]
+	}
+	return nil
+}
+
+// The approval renderer shows these fields in this order, each as untrusted
+// text. The task itself is the entire body, leaving all 32 KiB available.
+var approvalHarnessLabels = []string{
+	"Harness", "Device", "Session", "Project", "Agent", "Model", "Effort", "Mode",
+	"When busy", "Directory", "Read only", "Run", "Permissions", "Route review",
+}
+
+// Check the device-only kind-24 variant. Rule 17 is mandatory, including
+// when the classifier would otherwise accept the run. No ordinary agent
+// send can stand in for this action or supply a second recipient.
+func approvalHarnessReviewCheck(action *protocol.CanonicalAction) error {
+	invalid := fmt.Errorf("%w: incomplete attached session review", ErrCanonicalActionInvalid)
+	auto, device := action.GetAuto(), action.GetDeviceAction()
+	if auto.GetBasis() != approvalComputeAutoBasisTaint || !slices.Contains(auto.GetRules(), approvalComputeAutoRuleHarnessRun) ||
+		device.GetTitle() != "Task for an attached session" || len(device.GetTaintReasons()) == 0 ||
+		!utf8.Valid(device.GetBody()) || len(bytes.TrimSpace(device.GetBody())) == 0 || bytes.IndexByte(device.GetBody(), 0) >= 0 ||
+		len(device.GetLines()) != len(approvalHarnessLabels) {
+		return invalid
+	}
+	if err := approvalComputeAutoCheck(SidecarActionTaintedSend, auto); err != nil {
+		return err
+	}
+	fields := map[string]string{}
+	for i, label := range approvalHarnessLabels {
+		value, ok := strings.CutPrefix(device.GetLines()[i], label+" = ")
+		if !ok || strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\x00\r\n") {
+			return invalid
+		}
+		fields[label] = value
+	}
+	host, session, ok := strings.Cut(device.GetTarget(), "/")
+	if !ok || len(host) != 2*recordIdByteCount || strings.Trim(host, "0123456789abcdef") != "" ||
+		strings.Contains(session, "/") || session != fields["Session"] {
+		return invalid
+	}
+	binary := fields["Harness"]
+	model, known := strings.CutPrefix(fields["Model"], "harness/"+binary+"/")
+	if !slices.Contains([]string{"claude", "codex", "agy", "grok", "gemini", "copilot"}, binary) || !known || model == "" || strings.Contains(model, "/") {
+		return invalid
+	}
+	digest := fields["Route review"]
+	if len(digest) != 2*sha256.Size || strings.Trim(digest, "0123456789abcdef") != "" {
+		return invalid
+	}
+	if !slices.Contains([]string{"true", "false"}, fields["Read only"]) || !slices.Contains([]string{"auto", "queue", "new_session"}, fields["When busy"]) {
+		return invalid
+	}
+	switch device.GetTool() {
+	case "harness_run", "ur run":
+		if fields["Mode"] != "1 request" || fields["Run"] != "new" {
+			return invalid
+		}
+	case "harness_run_steer", "ur run steer":
+		id := fields["Run"]
+		if len(id) != 2*recordIdByteCount || strings.Trim(id, "0123456789abcdef") != "" ||
+			!slices.Contains([]string{"2 steer", "3 follow_up"}, fields["Mode"]) {
+			return invalid
+		}
+	default:
+		return invalid
+	}
+	return nil
+}
+
+// Count the stored fields before protobuf can merge two different reviews.
+// The only repeated values of DeviceActionFields are lines and taint reasons.
+func approvalHarnessReviewStored(stored []byte) error {
+	invalid := fmt.Errorf("%w: ambiguous stored attached session review", ErrCanonicalActionInvalid)
+	seen := map[protowire.Number]bool{}
+	for len(stored) > 0 {
+		number, kind, tag := protowire.ConsumeTag(stored)
+		if tag < 0 || seen[number] {
+			return invalid
+		}
+		seen[number] = true
+		stored = stored[tag:]
+		size := protowire.ConsumeFieldValue(number, kind, stored)
+		if size < 0 {
+			return invalid
+		}
+		switch number {
+		case canonicalActionFieldKind, canonicalActionFieldVersion:
+			if kind != protowire.VarintType {
+				return invalid
+			}
+		case canonicalActionFieldDeviceAction, canonicalActionFieldAuto:
+			if kind != protowire.BytesType {
+				return invalid
+			}
+			body, n := protowire.ConsumeBytes(stored)
+			if n < 0 {
+				return invalid
+			}
+			nested := map[protowire.Number]bool{}
+			for len(body) > 0 {
+				field, _, used := protowire.ConsumeField(body)
+				repeated := number == canonicalActionFieldDeviceAction && (field == 4 || field == 7)
+				if used < 0 || nested[field] && !repeated {
+					return invalid
+				}
+				nested[field] = true
+				body = body[used:]
+			}
+		default:
+			return invalid
+		}
 		stored = stored[size:]
 	}
 	return nil
