@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -6326,6 +6326,170 @@ Esc prompt</pre>
 </div>
 </div>
 <figcaption><small>CN11 · CO-74 · CO-76 · COMPUTE §37</small><strong id="privacy-ssh-title">SSH without a presence check</strong>Do not offer a field or code on a remote terminal without presence verification.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="harness-setup">
+<header>
+<h2>Setup and repair</h2>
+<p>These are terminal examples outside the console. Compare direct setup, a terminal with numbered choices, removing a project installation and a diagnostic report. Each preview is static.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Setup and repair">
+<a href="#harness-setup-choose"><b>CN12</b>Choose harnesses</a>
+<a href="#harness-setup-numbers"><b>CN12</b>Numbered choices</a>
+<a href="#harness-setup-preview"><b>CN12</b>Review a single change set</a>
+<a href="#harness-setup-nothing"><b>CN12</b>No match</a>
+<a href="#harness-setup-remove"><b>CN13</b>Choose what to remove</a>
+<a href="#harness-setup-remove-review"><b>CN13</b>Removal preview</a>
+<a href="#harness-setup-doctor"><b>CN14</b>Diagnose and preview fixes</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet ex-wide" id="harness-setup-choose" aria-labelledby="harness-setup-choose-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Step 2 of 2 · Install</h3>
+<pre class="ex-term">$ ur setup
+Step 1 · signed in
+$ ur install
+ur install found 4 harnesses on this computer. Pick the ones to set up:
+
+  [x] claude   Claude Code · ~/.local/bin/claude · 2.1.40     not set up
+  [x] codex    Codex · /opt/homebrew/bin/codex                set up: checking it writes ur&#x27;s entries again
+  [x] grok     Grok Build · the Agents Window                 changed since set up: checking it restores ur&#x27;s entries
+  [ ] gemini   Gemini CLI · config only: no gemini found      not set up
+
+  Also found: opencode, aider. ur install doesn&#x27;t set them up; to use ur&#x27;s models in them:
+  ur gateway config opencode, ur gateway run aider -- aider
+
+  Featured skills · each in its own enclave · 20 available · none checked
+  [ ] See categories and hourly rates
+
+  ↑↓ move · Space check · Enter go on · Esc cancel</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-choose-title">Choose harnesses</strong>Open the same checklist with ur install. A config-only result starts unchecked. Finding a file never runs the program.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-numbers" aria-labelledby="harness-setup-numbers-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Basic terminal</h3>
+<pre class="ex-term">$ ur install
+ur install found 4 harnesses on this computer. Pick the ones to set up:
+
+  1. [x] claude   Claude Code · ~/.local/bin/claude · 2.1.40     not set up
+  2. [x] codex    Codex · /opt/homebrew/bin/codex                set up: checking it writes ur&#x27;s entries again
+  3. [x] grok     Grok Build · the Agents Window                 changed since set up: checking it restores ur&#x27;s entries
+  4. [ ] gemini   Gemini CLI · config only: no gemini found      not set up
+
+  Also found: opencode, aider. ur install doesn&#x27;t set them up; to use ur&#x27;s models in them:
+  ur gateway config opencode, ur gateway run aider -- aider
+
+  Featured skills · each in its own enclave · 20 available · none checked
+  [ ] See categories and hourly rates
+
+Enter keeps 1, 2 and 3. Type other numbers to choose them or 0 for none.
+&gt; 1 2</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-numbers-title">Numbered choices</strong>The numbered fallback exposes the same program, version and state. Zero, Escape or an interrupt before confirmation writes nothing.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-preview" aria-labelledby="harness-setup-preview-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Ready to write</h3>
+<pre class="ex-term">claude · ~/.claude/settings.json
++ ur tool hooks
+claude · ~/.claude.json
++ ur MCP server
+codex · ~/.codex/config.toml
++ ur MCP server
+codex · ~/.codex/hooks.json
++ ur tool hooks
+
+Your existing entries stay in place.
+Write these changes to 2 harnesses’ files? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-preview-title">Review a single change set</strong>This shortened diff illustrates the choice. Show every change before the single question. An empty answer declines.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-nothing" aria-labelledby="harness-setup-nothing-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Nothing found</h3>
+<pre class="ex-term">$ ur install
+No harness this release sets up was found.
+Also found: opencode. To use ur’s models there:
+ur gateway config opencode
+
+Nothing written.</pre>
+</div>
+</div>
+<figcaption><small>CN12 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-nothing-title">No match</strong>A gateway-only client has its own command. There is no setup question when no supported harness is present.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-remove" aria-labelledby="harness-setup-remove-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove harness entries</h3>
+<pre class="ex-term">$ ur uninstall
+ur is set up in 3 harnesses on this computer. Pick the ones to take it out of:
+
+  [x] claude   ~/.claude.json, ~/.claude/settings.json, 4 skills · the gateway&#x27;s default: restored
+  [x] codex    ~/.codex/config.toml, ~/.codex/hooks.json, 4 skills
+  [x] gemini   program gone; its files still hold ur&#x27;s entries
+
+  In projects, left as they are (committed files your team may share):
+  ~/src/billing-api   claude, codex   cd ~/src/billing-api &amp;&amp; ur uninstall --project
+
+  ↑↓ move · Space check · Enter go on · Esc cancel</pre>
+</div>
+</div>
+<figcaption><small>CN13 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-remove-title">Choose what to remove</strong>Read the instance’s seals, including for a program that has gone. Show other project installs separately and leave them alone.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-remove-review" aria-labelledby="harness-setup-remove-review-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the removal</h3>
+<pre class="ex-term">claude · remove ur’s MCP and hooks, remove its 4 skills, restore gateway default
+codex · remove ur’s MCP and hooks, remove its 4 skills
+gemini · program gone, remove the remaining ur entries
+
+Unrelated entries and project files stay as they are.
+Remove ur’s entries from these 3 harnesses? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN13 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-remove-review-title">Removal preview</strong>A confirmation applies only to the entries shown for this instance. The system uninstaller is a separate step.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="harness-setup-doctor" aria-labelledby="harness-setup-doctor-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal  /  dana-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Doctor</h3>
+<pre class="ex-term">$ ur doctor
+This computer
+  ✓ ur 0.4.2 at /usr/local/bin/ur, a link to /usr/local/lib/ur/ur.app, signed by URnetwork
+  ✗ git-credential-ur is missing beside ur                run: sudo ln -sfn /usr/local/lib/ur/ur.app/Contents/MacOS/ur /usr/local/bin/git-credential-ur
+  ✓ the clock is within 2 s of the api&#x27;s
+Instance default
+  ✓ signed in to k7q2m9 on dana-laptop, unlocked, admitted
+  ✗ the daemon runs 0.4.1; this ur is 0.4.2               fix: restart its unit
+  ✗ codex: ur&#x27;s hooks name /opt/ur/bin/ur, which is gone  fix: write ur&#x27;s entries again
+  ✗ claude: ~/.claude/settings.json:14 allows ur&#x27;s tools  yours to remove: it makes runs tainted
+  · gemini is found and not set up                        ur install gemini
+  · a path waits for its repair in repo 7f3c…             data, not doctor&#x27;s: ur evs repair 7f3c…
+
+2 fixes, and 1 command for you to run with sudo. Apply these 2 fixes? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN14 · CO-77 · CO-81 · COMPUTE §38</small><strong id="harness-setup-doctor-title">Diagnose and preview fixes</strong>Doctor never runs the printed privileged command. Repository data repair stays separate from the two offered configuration changes.</figcaption>
 </figure>
 </div>
 </div>
