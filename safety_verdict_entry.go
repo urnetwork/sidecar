@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -168,6 +169,20 @@ func ParseSafetyVerdictEntry(stored []byte, settings *SafetySettings) (*SafetyVe
 	return entry, nil
 }
 
+// Two private builds gave rule 17 different names. Only an authenticated kind-24 action can establish
+// harness_run. Its field 70 stops auto_ok before AutoMode and therefore before a verdict can be journaled.
+func safetyAmbiguousVerdict(body *protocol.AutoVerdictBody) bool {
+	return slices.Contains(body.GetRules(), uint32(protocol.AutoRule_AUTO_RULE_HARNESS_RUN))
+}
+
+// When reading a rejected record, distinguish an ambiguous verdict for this lookup from an unrelated entry.
+// Retrying an older allow or restoring earlier inputs would bypass the intervening person-only decision.
+func safetyAmbiguousRecord(stored []byte, approvalId *Id) bool {
+	body := &protocol.AutoVerdictBody{}
+	return proto.Unmarshal(stored, body) == nil && safetyAmbiguousVerdict(body) &&
+		(approvalId == nil || bytes.Equal(body.GetApprovalId(), approvalId[:]))
+}
+
 // Nil when body is on §27.9's shape (see the file comment).
 func safetyVerdictBodyCheck(body *protocol.AutoVerdictBody, settings *SafetySettings) error {
 	fault := func(format string, a ...any) error {
@@ -176,6 +191,8 @@ func safetyVerdictBodyCheck(body *protocol.AutoVerdictBody, settings *SafetySett
 	verdict := SafetyVerdictKind(body.GetVerdict())
 	reason := SafetyReason(body.GetReason())
 	switch {
+	case safetyAmbiguousVerdict(body):
+		return fault("ambiguous verdict rule 17")
 	case len(body.GetApprovalId()) != recordIdByteCount || len(body.GetActionId()) != recordHashByteCount:
 		return fault("ids of %d and %d bytes", len(body.GetApprovalId()), len(body.GetActionId()))
 	case verdict != SafetyVerdictAllow && verdict != SafetyVerdictAsk:
@@ -232,7 +249,7 @@ func (self *SafetyVerdictEntry) WindowCount() int {
 // files no decision.
 func (self *SafetyVerdictEntry) AutoVerdict() (*protocol.AutoVerdict, error) {
 	body := self.Body
-	if SafetyVerdictKind(body.GetVerdict()) != SafetyVerdictAllow {
+	if SafetyVerdictKind(body.GetVerdict()) != SafetyVerdictAllow || len(body.GetRules()) != 0 {
 		return nil, fmt.Errorf("%w: an ask files no decision", ErrSafetyVerdictInvalid)
 	}
 	return &protocol.AutoVerdict{
@@ -255,6 +272,10 @@ func (self *SafetyVerdictEntry) AutoVerdict() (*protocol.AutoVerdict, error) {
 func (self *RecordApprovals) FileVerdict(entry *SafetyVerdictEntry, runId *Id) (*RecordEntryRef, error) {
 	if entry == nil || entry.Body == nil {
 		return nil, fmt.Errorf("%w: no verdict entry", ErrRecordDraftInvalid)
+	}
+	stored := &protocol.AutoVerdictBody{}
+	if proto.Unmarshal(entry.Bytes, stored) != nil || !proto.Equal(stored, entry.Body) || safetyAmbiguousVerdict(stored) {
+		return nil, fmt.Errorf("%w: mismatched or ambiguous verdict", ErrRecordDraftInvalid)
 	}
 	draft := &RecordDraft{
 		Kind:       RecordKindAutoVerdict,
@@ -285,15 +306,26 @@ func (self *RecordApprovals) Verdict(ctx context.Context, approvalId Id) (*Safet
 	}
 	entries, _ := self.reader.EntriesOfKinds(route.logId, 0, RecordKindAutoVerdict)
 	var found *SafetyVerdictEntry
+	var refused error
 	for _, entry := range entries {
 		if entry.Body == nil || entry.BodyInvalid {
 			continue
 		}
 		parsed, err := ParseSafetyVerdictEntry(entry.Body, nil)
-		if err != nil || !bytes.Equal(parsed.Body.GetApprovalId(), approvalId[:]) {
+		if err != nil {
+			if safetyAmbiguousRecord(entry.Body, &approvalId) {
+				refused = err
+			}
+			continue
+		}
+		if !bytes.Equal(parsed.Body.GetApprovalId(), approvalId[:]) {
 			continue
 		}
 		found = parsed
+		refused = nil
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	if found == nil {
 		return nil, fmt.Errorf("%w: %s", ErrSafetyNoVerdict, approvalId)

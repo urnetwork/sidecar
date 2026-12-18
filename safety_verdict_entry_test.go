@@ -244,4 +244,27 @@ func TestSafetyVerdictEntryFoundByTheRetryPath(t *testing.T) {
 		kind.Class() != sidecar.RecordClassAction {
 		t.Errorf("auto_verdict is kind %d of class %s", kind, kind.Class())
 	}
+
+	// A planted private record for the same approval cannot revive the older allow on retry.
+	body := proto.Clone(entry.Body).(*protocol.AutoVerdictBody)
+	body.Verdict, body.Reason = uint32(sidecar.SafetyVerdictAsk), uint32(sidecar.SafetyReasonRule)
+	body.Rules = []uint32{17}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted := &sidecar.SafetyVerdictEntry{Body: body, Bytes: data}
+	if _, err := requesterRecord.Approvals().FileVerdict(planted, nil); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
+		t.Fatalf("journaled a new ambiguous verdict: %v", err)
+	}
+	testRecordAppend(t, requesterRecord, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindAutoVerdict, Source: sidecar.RecordSourceObserved, NoSession: true,
+		ActionId: actionId[:], StoredBody: data,
+	})
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := requesterRecord.Approvals().Verdict(t.Context(), request.ApprovalId()); retry != nil || !errors.Is(err, sidecar.ErrSafetyVerdictInvalid) {
+		t.Fatalf("retried the older allow: %v", err)
+	}
 }
