@@ -31,7 +31,18 @@ type harnessAttempt struct {
 	receipt HarnessAttempt
 	dir     string
 	agent   *harnessAgent
+	idle    <-chan struct{}
 	diff    string
+}
+
+// A later prompt can run and settle before the parent resumes. Its verdict
+// cannot authorize copying the earlier attempt's checkout.
+func (self *harnessAttempt) passed() bool {
+	child := self.agent
+	child.stateLock.Lock()
+	defer child.stateLock.Unlock()
+	return self.idle != nil && self.idle == child.idle && !child.running && !child.closed &&
+		child.lastStopReason == HarnessStopEnded && child.lastCheckPassed
 }
 
 // Allocate each worker a disjoint share of the remaining run allowance.
@@ -176,14 +187,17 @@ git rev-parse --verify HEAD`
 	}
 	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
 	for _, item := range tries {
-		if err := item.agent.PromptAs(ctx, origin, "Work only in the current isolated checkout. Do not publish or commit. The harness will test the result.\n"+task, nil); err == nil {
+		if idle, err := item.agent.promptWithIdle(ctx, origin, "Work only in the current isolated checkout. Do not publish or commit. The harness will test the result.\n"+task, nil); err == nil {
+			item.idle = idle
 			item.receipt.Status = "running"
 		}
 	}
 	self.yieldWorkSlot(ctx, func() {
 		for _, item := range tries {
 			if item.receipt.Status == "running" {
-				if err := item.agent.WaitForIdle(ctx); err != nil {
+				select {
+				case <-item.idle:
+				case <-ctx.Done():
 					item.agent.Abort()
 				}
 			}
@@ -200,12 +214,7 @@ git rev-parse --verify HEAD`
 			continue
 		}
 		item.receipt.Status = "failed"
-		finished := func() bool {
-			child.stateLock.Lock()
-			defer child.stateLock.Unlock()
-			return child.lastStopReason == HarnessStopEnded
-		}()
-		if !finished || child.amplifier.checks.status != "passed" {
+		if !item.passed() {
 			continue
 		}
 		diff, ok := self.attemptCommand(ctx, "cd "+item.dir+" && git add -A -- . && git diff --no-ext-diff --cached HEAD --")
@@ -222,7 +231,11 @@ git rev-parse --verify HEAD`
 		apply := preflight + "\nset -o pipefail\n" +
 			"[[ $(git rev-parse HEAD) = $(git -C " + winner.dir + " rev-parse HEAD) ]]\n" +
 			"git -C " + winner.dir + " diff --no-ext-diff --cached --binary HEAD -- | git apply --binary -"
-		if _, ok := self.attemptCommand(ctx, apply); ok {
+		applied := false
+		if winner.passed() {
+			_, applied = self.attemptCommand(ctx, apply)
+		}
+		if applied {
 			winner.receipt.Status = "selected"
 			note = fmt.Sprintf("Attempt %d passed the configured check. Its changes are in the workspace. Verify the result and report it.", winner.receipt.Index)
 		} else {
