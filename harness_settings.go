@@ -71,7 +71,8 @@ type HarnessSettings struct {
 	// its profile's whole set where it fits, else SmallToolNames. Non-positive gives no room, so every agent gets the
 	// small set and a spec naming tools is refused.
 	ToolBudgetFraction float64
-	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile.
+	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile, with
+	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), so a message journals within it
@@ -120,6 +121,8 @@ type HarnessSettings struct {
 	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
+	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
+	Threads *ThreadSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
 
@@ -273,7 +276,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
-			HarnessToolResultRead,
+			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolThreadFile,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -292,6 +295,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		QuestionCallIdByteCount: 512,
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
+		Threads:                 DefaultThreadSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,

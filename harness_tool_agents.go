@@ -240,8 +240,9 @@ type harnessAgentOut struct {
 	// agent_prompt's mode
 	Mode string `json:"mode,omitempty"`
 	// agent_wait's: the settled run's stop reason and its last message
-	StopReason string `json:"stop_reason,omitempty"`
-	Message    string `json:"message,omitempty"`
+	StopReason string               `json:"stop_reason,omitempty"`
+	Message    string               `json:"message,omitempty"`
+	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
 }
 
 // agent_launch: a child of the caller in this Harness.
@@ -353,6 +354,7 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	message, stopReason := func() (*HarnessPiMessage, string) {
 		target.stateLock.Lock()
 		defer target.stateLock.Unlock()
+		out.LeftOpen = target.lastLeftOpen
 		return target.lastMessage, target.lastStopReason
 	}()
 	out.StopReason = stopReason
@@ -369,6 +371,11 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 		}
 	}
 	trust := HarnessToolTrusted
+	for _, thread := range out.LeftOpen {
+		if thread.Untrusted {
+			trust = HarnessToolUntrusted
+		}
+	}
 	if target.run.Tainted() {
 		// a tainted run's answer taints its reader: harnessRunToolCall taints the caller, write-ahead, before it returns
 		trust = HarnessToolUntrusted

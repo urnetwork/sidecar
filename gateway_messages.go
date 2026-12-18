@@ -21,10 +21,12 @@
 //	           request that was sent. Custom tools alone reach a model; tool_choice auto, any (required), tool (its
 //	           name) and none; max_tokens, temperature, top_p and stop_sequences. Fields Claude Code sends for model ids
 //	           it does not know are accepted and ignored: thinking (adaptive among its types), output_config,
-//	           context_management, cache_control, defer_loading, strict, metadata and a system message
+//	           context_management, strict, metadata and a system message
 //	           mid-conversation (§8.3's Claude Code row). No member is refused for being unknown, since a
 //	           refusal makes Claude Code retry without each field one by one. A canonical name carries its effort, so
 //	           thinking and output_config's effort change nothing (§8.8)
+//    cache      preserve cache_control and defer_loading in the live request only. The provider writer
+//               chooses whether these can be sent and drops pre-salt markers on shared accounts (§50.10).
 //	window     the prompt's tokens (gateway_count_tokens.go's count) past the model's context window are refused 400
 //	           invalid_request_error "prompt is too long: <n> tokens > <max> maximum" before anything binds, and the
 //	           router's own context_length is answered in the same words, <n> at least the window and one, since
@@ -325,15 +327,17 @@ func gatewayMessagesBase64(encoded string) ([]byte, bool) {
 
 // One content block of a Messages request, as the translation reads it. Every other member is accepted and ignored.
 type gatewayMessagesRequestBlock struct {
-	Type      string                 `json:"type"`
-	Text      string                 `json:"text"`
-	Thinking  string                 `json:"thinking"`
-	Id        string                 `json:"id"`
-	Name      string                 `json:"name"`
-	Input     json.RawMessage        `json:"input"`
-	ToolUseId string                 `json:"tool_use_id"`
-	Content   json.RawMessage        `json:"content"`
-	Source    *gatewayMessagesSource `json:"source"`
+	ToolName     string                 `json:"tool_name"`
+	CacheControl json.RawMessage        `json:"cache_control"`
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text"`
+	Thinking     string                 `json:"thinking"`
+	Id           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Input        json.RawMessage        `json:"input"`
+	ToolUseId    string                 `json:"tool_use_id"`
+	Content      json.RawMessage        `json:"content"`
+	Source       *gatewayMessagesSource `json:"source"`
 }
 
 // An image's or a document's source, as the translation reads it.
@@ -351,15 +355,18 @@ type gatewayMessagesRequestMessage struct {
 
 // One tool of a Messages request: a custom tool's name, description and input schema, or a server tool's type.
 type gatewayMessagesTool struct {
-	Type        string          `json:"type"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	CacheControl json.RawMessage `json:"cache_control"`
+	DeferLoading *bool           `json:"defer_loading"`
+	Type         string          `json:"type"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	InputSchema  json.RawMessage `json:"input_schema"`
 }
 
 // A Messages request as the translation reads it; every other member is accepted and ignored (see the file header's
 // translate row).
 type gatewayMessagesRequest struct {
+	CacheControl  json.RawMessage                  `json:"cache_control"`
 	Model         string                           `json:"model"`
 	System        json.RawMessage                  `json:"system"`
 	Messages      []*gatewayMessagesRequestMessage `json:"messages"`
@@ -401,10 +408,10 @@ func gatewayMessagesParts(blocks []*gatewayMessagesRequestBlock) []*InferPart {
 		}
 		switch block.Type {
 		case gatewayMessagesBlockText:
-			parts = append(parts, &InferPart{Kind: InferPartText, Text: block.Text})
+			parts = append(parts, &InferPart{Kind: InferPartText, Text: block.Text, cacheMarker: string(block.CacheControl)})
 		case gatewayMessagesBlockDocument:
 			if block.Source != nil && block.Source.Type == gatewayMessagesSourceText {
-				parts = append(parts, &InferPart{Kind: InferPartText, Text: block.Source.Data})
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: block.Source.Data, cacheMarker: string(block.CacheControl)})
 			}
 		case gatewayMessagesBlockImage:
 			if block.Source == nil {
@@ -416,7 +423,7 @@ func gatewayMessagesParts(blocks []*gatewayMessagesRequestBlock) []*InferPart {
 				// function of what was recorded
 				data = []byte(block.Source.Data)
 			}
-			parts = append(parts, &InferPart{Kind: InferPartImage, MediaType: block.Source.MediaType, Data: data})
+			parts = append(parts, &InferPart{Kind: InferPartImage, MediaType: block.Source.MediaType, Data: data, cacheMarker: string(block.CacheControl)})
 		}
 	}
 	return parts
@@ -488,7 +495,7 @@ func gatewayTranslateMessages(body []byte) (*InferRequest, *gatewayRequestOption
 				switch block.Type {
 				case gatewayMessagesBlockText:
 					assistant := builder.assistantMessage()
-					assistant.Parts = append(assistant.Parts, &InferPart{Kind: InferPartText, Text: block.Text})
+					assistant.Parts = append(assistant.Parts, &InferPart{Kind: InferPartText, Text: block.Text, cacheMarker: string(block.CacheControl)})
 				case gatewayMessagesBlockThinking:
 					if block.Thinking != "" {
 						assistant := builder.assistantMessage()
@@ -496,7 +503,8 @@ func gatewayTranslateMessages(body []byte) (*InferRequest, *gatewayRequestOption
 					}
 				case gatewayMessagesBlockToolUse:
 					assistant := builder.assistantMessage()
-					assistant.ToolCalls = append(assistant.ToolCalls, &InferToolCall{Id: block.Id, Name: block.Name, Arguments: gatewayMessagesArguments(block.Input)})
+					assistant.ToolCalls = append(assistant.ToolCalls, &InferToolCall{Id: block.Id, Name: block.Name, Arguments: gatewayMessagesArguments(block.Input),
+						cacheMarker: string(block.CacheControl), afterParts: len(assistant.Parts)})
 				}
 			}
 		case gatewayRoleSystem:
@@ -524,12 +532,21 @@ func gatewayTranslateMessages(body []byte) (*InferRequest, *gatewayRequestOption
 				if err != nil {
 					return nil, nil, gatewayInvalidRequest(GatewayErrorCodeInvalidValue, param, "a tool_result's content does not read: %s", gatewayJsonErrorText(err))
 				}
-				builder.add(&InferMessage{Role: InferRoleTool, Parts: gatewayMessagesParts(inner), ToolCallId: block.ToolUseId})
+				result := &InferMessage{Role: InferRoleTool, ToolCallId: block.ToolUseId, cacheMarker: string(block.CacheControl)}
+				for i, part := range inner {
+					if part != nil && part.Type == "tool_reference" && part.ToolName != "" {
+						result.cacheToolReferences = append(result.cacheToolReferences, inferCacheToolReference{afterParts: len(result.Parts), name: part.ToolName})
+						continue
+					}
+					result.Parts = append(result.Parts, gatewayMessagesParts(inner[i:i+1])...)
+				}
+				builder.add(result)
 			}
 			flush()
 		}
 	}
-	inferRequest := &InferRequest{Model: request.Model, Messages: builder.messages}
+	inferRequest := &InferRequest{Model: request.Model, Messages: builder.messages,
+		gatewayForm: InferApiMessages, gatewayCacheControl: string(request.CacheControl)}
 	tools := []*InferTool{}
 	for _, tool := range request.Tools {
 		// a server tool, of any type but custom, never reaches a model
@@ -540,7 +557,8 @@ func gatewayTranslateMessages(body []byte) (*InferRequest, *gatewayRequestOption
 		if bytes.Equal(bytes.TrimSpace(schema), []byte("null")) {
 			schema = nil
 		}
-		tools = append(tools, &InferTool{Name: tool.Name, Description: tool.Description, Schema: schema})
+		tools = append(tools, &InferTool{Name: tool.Name, Description: tool.Description, Schema: schema,
+			cacheMarker: string(tool.CacheControl), deferLoading: tool.DeferLoading})
 	}
 	if 0 < len(tools) {
 		inferRequest.Tools = tools

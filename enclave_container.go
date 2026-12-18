@@ -24,7 +24,7 @@
 //	           Start refuses to run a container with no firewall to admit its veth, before the veth can carry a
 //	           packet; the veth's host end also drops a source outside its prefix by strict reverse-path filtering
 //	hooks      Exec runs a tool process or an SSH session's program inside a running container's namespaces, under
-//	           the same filter (HARN's bash, git and pig; SSH.md's agent and edit sessions); RootHandle is an O_PATH
+//	           the same filter (HARN's bash and git; SSH.md's agent and edit sessions); RootHandle is an O_PATH
 //	           descriptor of the container's root, for the Harness's file tools to open beneath with openat2's
 //	           RESOLVE_IN_ROOT (EnclaveContainerOpenInRoot); ListenInNamespace opens a listener on the container's
 //	           own loopback, in its network namespace, for the gateway (GW C§8.7); LeaderPid names the container's

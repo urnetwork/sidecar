@@ -27,13 +27,13 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// §14.5's fifteen jobs after CA-152, entry 23's compute_storage (DESIGN-SECOND-PASS.md §48.11) and three queued
-// retirement names. Each is registered or listed unbuilt, never both and never neither, with a known area, a group of
-// §14.4's or none, and a cadence its settings give.
+// §14.5's fifteen jobs after CA-152, entry 23's compute_storage (DESIGN-SECOND-PASS.md §48.11) and
+// compute_credit_expiry (§48.7), and three queued retirement names. Each is registered or listed unbuilt, never
+// both and never neither, with a known area, a group of §14.4's or none, and a cadence its settings give.
 func TestComputeJobDesignIsRegisteredOrUnbuilt(t *testing.T) {
 	design := ComputeJobDesign(nil)
-	if len(design) != 19 {
-		t.Fatalf("the table holds %d jobs, want sixteen and three retirements", len(design))
+	if len(design) != 20 {
+		t.Fatalf("the table holds %d jobs, want seventeen and three retirements", len(design))
 	}
 	names := map[string]bool{}
 	taskNames := map[string]bool{}
@@ -108,7 +108,7 @@ func TestComputeJobDesignTakesItsSettings(t *testing.T) {
 		ComputeJobSearchTickets: time.Minute, ComputeJobDirectSettle: time.Minute, ComputeJobEnclaveMeter: 10 * time.Minute,
 		ComputeJobSearchPurge:    5 * time.Minute,
 		ComputeJobProviderPrices: time.Hour, ComputeJobSearchOutcomes: time.Hour,
-		ComputeJobPromoLapse: time.Hour,
+		ComputeJobPromoLapse: time.Hour, ComputeJobCreditExpiry: 24 * time.Hour,
 	} {
 		if jobs[name].Cadence != ComputeJobCadenceEvery || jobs[name].Interval != interval {
 			t.Errorf("%s: cadence %d every %v, want every %v", name, jobs[name].Cadence, jobs[name].Interval, interval)
