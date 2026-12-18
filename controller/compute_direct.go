@@ -276,7 +276,9 @@ func ComputeDirectSettle(env operator.Env, ctx context.Context, settings *model.
 	if outcome != nil && served != ComputeDirectServedDeclared {
 		copied := *outcome
 		copied.ServedId = "other"
-		if served == ComputeDirectServedMismatch {
+		// A missing catalog list still requires mismatch review, but cannot
+		// turn a provider's unverified receipt text into a charge or metric label.
+		if served == ComputeDirectServedMismatch && slices.Contains(request.ListedModelIds, request.ServedModelId) {
 			if provider, ok := model.ComputeDirectProviderSlug(request.Provider); ok {
 				copied.ServedId = provider + "-" + request.ServedModelId
 			}
