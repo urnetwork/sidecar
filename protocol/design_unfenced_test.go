@@ -1414,45 +1414,44 @@ var testFenceRenames = []struct {
 	{message: "DelegationRow", from: "pubkey", to: "pubkey_sha256", number: 9, question: "sig-plan-delegation-row-key (QD-1729)"},
 }
 
+// A field whose implementation follows the folded design entry.
+type testSecondPassField struct {
+	message string
+	future  testFenceField
+	entry   string
+}
+
+// A message whose implementation follows the folded design entry.
+type testSecondPassMessage struct {
+	name  string
+	path  string
+	entry string
+}
+
 // Fields a folded entry of DESIGN-SECOND-PASS.md writes into a message the design fences, ahead of the second pass's
 // implementation, each with its entry. On 2026-12-15 the owner folded every entry into the design, whose folded text
 // governs from then on, and each entry is still built in the second pass (QD-1838). Each is held to the fence as
 // written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
-var testSecondPassFields = []struct {
-	message string
-	future  testFenceField
-	entry   string
-}{
-	// entry 9, files: links from history to files (DESIGN-COMPUTE.md §39.8, §39.9; RECORD.md section 6.4), and a file
-	// the person shared or exported (§39.19); SessionEntryBody's at 15, past QD-1516's program_id and schedule_id
-	{"TranscriptBody", testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"ToolCallBody", testFenceField{name: "links", number: 11, typeName: "FileLink", repeated: true}, "entry 9"},
+var testSecondPassFields = []testSecondPassField{
+	// Entry 9, files a person shared or exported (DESIGN-COMPUTE.md §39.19).
 	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
 	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
 	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
-	{"SessionEntryBody", testFenceField{name: "links", number: 15, typeName: "FileLink", repeated: true}, "entry 9"},
 }
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
-var testSecondPassMessages = []struct {
-	name  string
-	path  string
-	entry string
-}{
-	// entry 9, files (DESIGN-COMPUTE.md §39.8; RECORD.md section 6.4)
-	{"FileLink", "protocol/record.proto", "entry 9"},
-}
+var testSecondPassMessages = []testSecondPassMessage{}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.
-func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
+func testSecondPassWireFences(fences *testFences, fields []testSecondPassField, messages []testSecondPassMessage) (*testFences, []string) {
 	current := *fences
 	current.messages = maps.Clone(fences.messages)
 	findings := []string{}
-	for _, gap := range testSecondPassFields {
+	for _, gap := range fields {
 		message := current.messages[gap.message]
 		if message == nil {
 			findings = append(findings, fmt.Sprintf("second-pass %s: the fence for %s is missing", gap.entry, gap.message))
@@ -1471,7 +1470,7 @@ func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
 		copy.fields = slices.Delete(slices.Clone(message.fields), index, index+1)
 		current.messages[gap.message] = &copy
 	}
-	for _, pending := range testSecondPassMessages {
+	for _, pending := range messages {
 		message := current.messages[pending.name]
 		if message == nil || message.path != pending.path {
 			findings = append(findings, fmt.Sprintf("second-pass %s: no fence writes %s in %s: drop or correct its line in testSecondPassMessages",

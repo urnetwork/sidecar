@@ -510,10 +510,21 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused
 	}
-	// A persisted route must wait for route-aware dispatch (PLAN-M12-12).
-	if facts.key != nil && facts.key.Key.modelEgressOverride(call.Entry.Provider) != "" {
+	var key *HarnessModelsKey
+	if facts.key != nil {
+		key = facts.key.Key
+	}
+	choice := key.ModelEgressFor(call.Entry.Provider, false)
+	if facts.network != nil && facts.network.Egress != "" && !facts.network.Egress.allows(choice) {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "the network does not allow the selected exit")
+	}
+	if call.Entry.Kind != InferCatalogKindDirect && (key.modelEgressOverride(call.Entry.Provider) != "" || (facts.network != nil && facts.network.Egress != "" && facts.network.Egress != AclComputeModelEgressAny)) {
 		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", ErrModelEgressUnwired)
 	}
+	if call.Egress != "" && call.Egress != choice {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "the selected route changed during admission")
+	}
+	call.Egress = choice
 	return label, operation, gate, nil
 }
 

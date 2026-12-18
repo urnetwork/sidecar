@@ -153,6 +153,7 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	if self.block == nil {
 		return models
 	}
+	models.Egress = self.block.ModelEgress
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
 	if self.block.Providers != nil {
 		models.Providers = slices.Clone(self.block.Providers)
@@ -396,10 +397,6 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	view, err := self.sidecar.ComputePolicy()
 	if err != nil {
 		return nil, err
-	}
-	// Dispatch cannot enforce a narrowed route until PLAN-M12-12 wires the choice.
-	if view.ModelEgressPolicy() != AclComputeModelEgressAny {
-		return nil, ErrModelEgressUnwired
 	}
 	return view.NetworkModels(), nil
 }

@@ -22,10 +22,13 @@ import (
 // into ServiceHost.Clock and SidecarSettings.Clock (TEST-M0-02).
 type Clock = sidecar.Clock
 
+// A pending wake on the fake clock.
 type clockTimer struct {
-	at   time.Time
-	seq  uint64
-	fire func(at time.Time)
+	// AfterAt armed this timer for an absolute deadline.
+	afterAt bool
+	at      time.Time
+	seq     uint64
+	fire    func(at time.Time)
 }
 
 // Shared by every actor of a test, and starts at the time given, which stays the same from run to run
@@ -123,9 +126,10 @@ func (self *FakeClock) AfterAt(at time.Time) <-chan time.Time {
 			fired <- self.now
 			return
 		}
-		self.addTimerWithLock(at, func(at time.Time) {
+		timer := self.addTimerWithLock(at, func(at time.Time) {
 			fired <- at
 		})
+		timer.afterAt = true
 	}()
 	return fired
 }
@@ -228,6 +232,23 @@ func (self *FakeClock) pendingTimersWithLock() []time.Time {
 // Returns once at least timerCount timers are pending, or ctx ends: how a test knows a goroutine has
 // reached its wait before moving the clock past it, with no sleep.
 func (self *FakeClock) AwaitTimers(ctx context.Context, timerCount int) error {
+	return self.awaitTimers(ctx, func(timers []*clockTimer) bool {
+		return timerCount <= len(timers)
+	})
+}
+
+// Waits until an AfterAt deadline is pending at the given time. A relative
+// timeout or a callback at the same instant says nothing about that wait.
+func (self *FakeClock) AwaitDeadline(ctx context.Context, at time.Time) error {
+	return self.awaitTimers(ctx, func(timers []*clockTimer) bool {
+		return slices.ContainsFunc(timers, func(timer *clockTimer) bool {
+			return timer.afterAt && timer.at.Equal(at)
+		})
+	})
+}
+
+// Read the pending timers and the next wake together, as WatchTimers does.
+func (self *FakeClock) awaitTimers(ctx context.Context, ready func([]*clockTimer) bool) error {
 	for {
 		var added chan struct{}
 		var enough bool
@@ -235,7 +256,7 @@ func (self *FakeClock) AwaitTimers(ctx context.Context, timerCount int) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			added = self.timerAdded
-			enough = timerCount <= len(self.timers)
+			enough = ready(self.timers)
 		}()
 		if enough {
 			return nil

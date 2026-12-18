@@ -808,7 +808,11 @@ func (self *Sidecar) SetModelsKey(ctx context.Context, args *MemberHarnessConfig
 	if err != nil {
 		return nil, err
 	}
-	return SetHarnessModelsKey(ctx, models.store, models.settings, models.infer, args, change)
+	written, err := SetHarnessModelsKey(ctx, models.store, models.settings, models.infer, args, change)
+	if err == nil {
+		self.bridgeComponent().RefreshModelExits()
+	}
+	return written, err
 }
 
 // Changes the models key in store, as Sidecar.SetModelsKey does.

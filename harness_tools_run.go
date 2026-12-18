@@ -32,6 +32,7 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
+	files       *fileCallActivity
 	resumeError error
 	writtenPath string
 	// Typed invocation that produced the completed result, absent on a job receipt.
@@ -172,6 +173,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		return result
 	}
 	result.readback = call.readback
+	result.files = ran.files
 	result.writtenPath = ran.result.writtenPath
 	result.executed = &resolvedCall
 	result.text = ran.result.Text
@@ -526,7 +528,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if cut := self.resultCapOf(ctx, result); cut != nil {
 		journaled.object.set(harnessResultCapMember, cut)
 	}
-	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
+	tool := &HarnessJournalTool{files: result.files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
 	if result.commandTool != "" {
 		tool.Name = result.commandTool
 		journaled.object.set("commandTool", result.commandTool)
@@ -534,7 +536,11 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
 	}
+	// The synchronous writer consumes this result once. Discard the
+	// reference even if the journal refused the node.
+	result.files = nil
 	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
+	tool.files.discard()
 	if err != nil {
 		return nil, err
 	}
