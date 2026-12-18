@@ -316,6 +316,7 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 // marked found where nothing accounts for them), the last message's questions past the agent's, and the stopped asks;
 // then the run's counted threads, for agent_end.
 func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThreadGathered) []*HarnessThreadView {
+	self.fileParkedThreads(ctx)
 	threads := self.harness.threads
 	settings := threads.store.Settings()
 	accounted := self.threadsAccounted(ctx)
