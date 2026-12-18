@@ -62,7 +62,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/sidecar/picker"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -171,7 +170,7 @@ func computePolicyBuildSettingsOrDefault(settings *ComputePolicyBuildSettings) *
 // revocation already in force.
 type ComputePolicyChangeSet struct {
 	// New cumulative measurements may replace older ones, never drop a measured combination.
-	Tags *picker.Results `json:"tags,omitempty"`
+	Tags *PickerResults `json:"tags,omitempty"`
 	// The vendor roots, replaced whole.
 	Roots *ComputePolicyRoots `json:"roots,omitempty"`
 	// The TCB rules, replaced whole.

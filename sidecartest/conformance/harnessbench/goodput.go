@@ -1,19 +1,20 @@
+// Reconstruct the calls retained in a successful result without discounting failed attempts.
 package harnessbench
 
 import (
 	"errors"
 	"math"
 
-	"github.com/urnetwork/sidecar/picker"
+	"github.com/urnetwork/sidecar"
 )
 
-// RecordedCall comes from the bench record and checker. Each dependency refers to an earlier
+// Each dependency in the bench record refers to an earlier
 // recorded call whose output the current read or kept change actually used.
 type RecordedCall struct {
 	Id        string
 	Depends   []string
-	Usage     picker.Usage
-	Excess    picker.Classes
+	Usage     sidecar.PickerUsage
+	Excess    sidecar.PickerClasses
 	ToolMs    int64
 	Mentor    bool
 	Check     bool
@@ -22,7 +23,7 @@ type RecordedCall struct {
 	Discarded bool
 }
 
-// RecordedRun has no provider estimate of usefulness. The checker names surviving writes and answer calls.
+// The checker alone names surviving writes and answer calls.
 type RecordedRun struct {
 	Calls     []RecordedCall
 	Kept      []string
@@ -30,8 +31,8 @@ type RecordedRun struct {
 	Passed    bool
 }
 
-// addUsage checks every sum before a count can enter the signed results.
-func addUsage(dest *picker.Usage, delta picker.Usage) bool {
+// Check every sum before a count can enter the signed results.
+func addUsage(dest *sidecar.PickerUsage, delta sidecar.PickerUsage) bool {
 	if !delta.Tokens.Valid() || delta.ActiveMs < 0 {
 		return false
 	}
@@ -50,15 +51,15 @@ func addUsage(dest *picker.Usage, delta picker.Usage) bool {
 	return true
 }
 
-// Attribute follows derivations backward once. All calls are charged, including unused reads,
+// Follow derivations backward once. All calls are charged, including unused reads,
 // failed attempts, loops, protocol and context past the worker's budget.
-func (self RecordedRun) Attribute() (picker.Counts, error) {
-	counts := picker.Counts{ElapsedMs: self.ElapsedMs, Passed: self.Passed}
+func (self RecordedRun) Attribute() (sidecar.PickerCounts, error) {
+	counts := sidecar.PickerCounts{ElapsedMs: self.ElapsedMs, Passed: self.Passed}
 	seen := map[string]bool{}
 	for _, call := range self.Calls {
 		for _, id := range call.Depends {
 			if !seen[id] {
-				return picker.Counts{}, errors.New("missing or forward derivation dependency")
+				return sidecar.PickerCounts{}, errors.New("missing or forward derivation dependency")
 			}
 		}
 		usage := &counts.Worker
@@ -68,18 +69,18 @@ func (self RecordedRun) Attribute() (picker.Counts, error) {
 		if call.Id == "" || seen[call.Id] || !addUsage(usage, call.Usage) || call.ToolMs < 0 || !call.Excess.Valid() ||
 			call.Excess.Fresh > call.Usage.Tokens.Fresh || call.Excess.Read > call.Usage.Tokens.Read ||
 			call.Excess.Write > call.Usage.Tokens.Write || call.Excess.Output > call.Usage.Tokens.Output {
-			return picker.Counts{}, errors.New("invalid benchmark call")
+			return sidecar.PickerCounts{}, errors.New("invalid benchmark call")
 		}
 		seen[call.Id] = true
 	}
 	keep := map[string]bool{}
 	for _, id := range self.Kept {
 		if !seen[id] {
-			return picker.Counts{}, errors.New("missing retained call")
+			return sidecar.PickerCounts{}, errors.New("missing retained call")
 		}
 		keep[id] = self.Passed
 	}
-	var credit picker.Usage
+	var credit sidecar.PickerUsage
 	for i := len(self.Calls) - 1; i >= 0; i-- {
 		call := self.Calls[i]
 		if !keep[call.Id] || call.Discarded || call.Check || call.Consult || call.Question {
@@ -94,7 +95,7 @@ func (self RecordedRun) Attribute() (picker.Counts, error) {
 		useful.Tokens.Write -= call.Excess.Write
 		useful.Tokens.Output -= call.Excess.Output
 		if !addUsage(&credit, useful) || counts.Useful.ToolMs > math.MaxInt64-call.ToolMs {
-			return picker.Counts{}, errors.New("benchmark credit overflow")
+			return sidecar.PickerCounts{}, errors.New("benchmark credit overflow")
 		}
 		counts.Useful.Calls++
 		counts.Useful.ToolMs += call.ToolMs
@@ -102,18 +103,18 @@ func (self RecordedRun) Attribute() (picker.Counts, error) {
 	counts.Useful.Tokens = credit.Tokens
 	counts.Useful.ActiveMs = credit.ActiveMs
 	if !counts.Valid() || (self.Passed && counts.Useful.Calls == 0) {
-		return picker.Counts{}, errors.New("invalid counts or no derivation for a pass")
+		return sidecar.PickerCounts{}, errors.New("invalid counts or no derivation for a pass")
 	}
 	return counts, nil
 }
 
-// Goodput computes both behavioral and release-weighted figures over all attempts in a cell.
-func Goodput(rates picker.Rates, worker picker.Price, mentor picker.Price, runs []RecordedRun) (picker.Metrics, error) {
-	counts := make([]picker.Counts, 0, len(runs))
+// Compute both behavioral and release-weighted figures over all attempts in a cell.
+func Goodput(rates sidecar.PickerRates, worker sidecar.PickerPrice, mentor sidecar.PickerPrice, runs []RecordedRun) (sidecar.PickerMetrics, error) {
+	counts := make([]sidecar.PickerCounts, 0, len(runs))
 	for _, run := range runs {
 		count, err := run.Attribute()
 		if err != nil {
-			return picker.Metrics{}, err
+			return sidecar.PickerMetrics{}, err
 		}
 		counts = append(counts, count)
 	}

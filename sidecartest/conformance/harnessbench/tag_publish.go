@@ -1,3 +1,4 @@
+// Prepare reproducible public results while keeping fixture inputs on the bench.
 package harnessbench
 
 import (
@@ -7,12 +8,12 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/urnetwork/sidecar/picker"
+	"github.com/urnetwork/sidecar"
 )
 
 // Start a new measurement cycle with the last signed counts. No stale row
 // disappears while its new runs are incomplete or exceed the release cap.
-func ResumeTagBench(bench string, published []picker.Commitment, previous picker.Results) (*TagBench, error) {
+func ResumeTagBench(bench string, published []sidecar.PickerCommitment, previous sidecar.PickerResults) (*TagBench, error) {
 	if err := previous.Validate(); err != nil {
 		return nil, err
 	}
@@ -21,12 +22,15 @@ func ResumeTagBench(bench string, published []picker.Commitment, previous picker
 		return nil, err
 	}
 	next.Results.Previous = slices.Clone(previous.Previous)
+	for i := range next.Results.Previous {
+		next.Results.Previous[i].Commitments = slices.Clone(previous.Previous[i].Commitments)
+	}
 	if bench == previous.Bench {
 		if !slices.Equal(previous.Commitments, published) {
 			return nil, errors.New("changed commitments require a new benchmark release")
 		}
 	} else {
-		next.Results.Previous = append(next.Results.Previous, picker.CommitmentSet{Bench: previous.Bench, Commitments: slices.Clone(previous.Commitments)})
+		next.Results.Previous = append(next.Results.Previous, sidecar.PickerCommitmentSet{Bench: previous.Bench, Commitments: slices.Clone(previous.Commitments)})
 	}
 	for _, cell := range previous.Cells {
 		cell.Trials = slices.Clone(cell.Trials)
@@ -53,8 +57,8 @@ type TagPublication struct {
 
 // Freeze only a complete, valid set of prices and modeled inputs. Both the
 // unsigned manifest build and the public release use these exact bytes.
-func TagProjections(release picker.Release) ([]byte, string, error) {
-	if _, err := picker.NewTable(release, nil); err != nil {
+func TagProjections(release sidecar.PickerRelease) ([]byte, string, error) {
+	if _, err := sidecar.NewPickerTable(release, nil); err != nil {
 		return nil, "", err
 	}
 	data, err := json.Marshal(release)
@@ -67,7 +71,7 @@ func TagProjections(release picker.Release) ([]byte, string, error) {
 
 // Publishable counts and recomputed figures share one snapshot. The
 // server's --tags takes only Results, never the displayed or projected tag.
-func (self *TagBench) Publication(release picker.Release) (*TagPublication, error) {
+func (self *TagBench) Publication(release sidecar.PickerRelease) (*TagPublication, error) {
 	if self.SpentNanoUsd < 0 || self.SpentNanoUsd > self.LimitNanoUsd {
 		return nil, errors.New("invalid benchmark spend")
 	}
