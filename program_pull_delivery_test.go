@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -170,5 +171,49 @@ func TestProgramTemplatePullScope(t *testing.T) {
 		if review, err := proposal.review(t.Context(), host, testServiceSecrets{}); review != nil || err == nil {
 			t.Fatalf("unsafe review %+v", review)
 		}
+	}
+}
+
+// The person sees the same repository, draft, title and body as the server.
+// A valid send classification alone never covers another operation.
+func TestProgramTemplatePullRequestBody(t *testing.T) {
+	for _, alter := range []func(*programPullProposal, *ServiceCall){
+		func(p *programPullProposal, call *ServiceCall) { p.Title = "Other" },
+		func(p *programPullProposal, call *ServiceCall) { p.Body = "Other" },
+		func(p *programPullProposal, call *ServiceCall) { p.Repository = "other/api" },
+		func(p *programPullProposal, call *ServiceCall) { p.Branch = "ur/guardrails/other" },
+		func(p *programPullProposal, call *ServiceCall) { call.Method = "PATCH" },
+		func(p *programPullProposal, call *ServiceCall) { call.Path = "/acme/api/settings" },
+		func(p *programPullProposal, call *ServiceCall) { call.Query = "merge=1" },
+		func(p *programPullProposal, call *ServiceCall) {
+			call.Body = strings.Replace(call.Body, "true", "false", 1)
+		},
+		func(p *programPullProposal, call *ServiceCall) {
+			call.Body = strings.Replace(call.Body, "{", `{"draft":false,`, 1)
+		},
+		func(p *programPullProposal, call *ServiceCall) {
+			call.Body = strings.Replace(call.Body, "{", `{"state":"closed",`, 1)
+		},
+	} {
+		p, host := testProgramPull()
+		alter(&p, &host.view.Draft)
+		if _, err := p.review(t.Context(), host, testServiceSecrets{}); err == nil || host.pushes != 0 || host.sends != 0 {
+			t.Fatal("unmatched draft request reached review")
+		}
+	}
+	p, host := testProgramPull()
+	p.Pull = "17"
+	p.OldHead = "earlier"
+	host.view.OpenPull = p.Pull
+	host.view.Head = p.OldHead
+	host.view.Draft.Method = "PATCH"
+	host.view.Draft.Path = "/repos/acme/api/pulls/17"
+	host.view.Draft.Body = `{"body":"Fix one finding","title":"Guardrails"}`
+	if _, err := p.review(t.Context(), host, testServiceSecrets{}); err != nil {
+		t.Fatal(err)
+	}
+	host.view.Draft.Path = "/repos/acme/api/pulls/18"
+	if _, err := p.review(t.Context(), host, testServiceSecrets{}); err == nil {
+		t.Fatal("another pull")
 	}
 }

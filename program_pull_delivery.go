@@ -17,6 +17,7 @@ import (
 // The bounded, immutable proposal displayed in the private review. The
 // branch is staged in EVS before a review can begin. No credentials enter it.
 type programPullProposal struct {
+	ImportName string        `json:"import_name,omitempty"`
 	Request    Id            `json:"request"`
 	Program    Id            `json:"program"`
 	Run        Id            `json:"run"`
@@ -39,6 +40,7 @@ type programPullProposal struct {
 // the branch, git-write grant and exact draft request. It authenticates
 // program, runner, run, connection, file tree and schedule on each read.
 type programPullView struct {
+	ImportName      string
 	ReadyGranted    bool
 	Prefix          string
 	Target          string
@@ -97,11 +99,14 @@ func (self programPullProposal) clone() programPullProposal {
 // Enforce the private branch and target independently of the service's
 // request rules. A different pull, policy, base or old head needs a new review.
 func (self programPullProposal) covers(view *programPullView) bool {
-	if view == nil || view.Uncertain || !view.PolicyAllowsGit || !view.BranchGranted || view.Protected || view.Program != self.Program ||
+	if view == nil || self.ImportName != view.ImportName || view.Uncertain || !view.PolicyAllowsGit || !view.BranchGranted || view.Protected || view.Program != self.Program ||
 		view.Target != self.Target || view.Base != self.Base || view.Prefix == "" || !strings.HasPrefix(view.Prefix, "ur/") ||
 		!strings.HasSuffix(view.Prefix, "/") || !strings.HasPrefix(self.Branch, view.Prefix) || self.Branch == self.Target ||
 		!templatePath(self.Branch) || !templatePath(self.Target) || !templatePath(self.Repository) || strings.ContainsAny(self.Branch, " ~^?*[") ||
 		strings.Contains(self.Branch, "..") || strings.Contains(self.Branch, "@{") || strings.HasSuffix(self.Branch, ".lock") {
+		return false
+	}
+	if self.ImportName != "" && (self.Pull != "" || !isDnsLowerLdhLabel(self.ImportName) || view.Prefix != "ur/"+self.ImportName+"/") {
 		return false
 	}
 	if view.Sent {
@@ -116,6 +121,40 @@ func (self programPullProposal) covers(view *programPullView) bool {
 	return view.Head == self.OldHead && view.FastForward
 }
 
+// A signed service rule classifies calls. The reviewed branch and text
+// also have to match the actual request. Unknown host dialects wait for
+// their own typed reader rather than accepting an arbitrary send.
+func (self programPullProposal) matchesDraft(call ServiceCall) bool {
+	if call.Query != "" || call.Feature == "" || !call.HasBody || !templatePath(self.Repository) || strings.Count(self.Repository, "/") != 1 ||
+		strings.ContainsAny(self.Repository, " ?#%") {
+		return false
+	}
+	endpoint := "/" + self.Repository + "/pulls"
+	payload := map[string]any{"title": self.Title, "body": self.Body}
+	if self.Pull == "" {
+		if call.Method != "POST" {
+			return false
+		}
+		payload["draft"] = true
+		payload["head"] = self.Branch
+		payload["base"] = self.Target
+	} else {
+		if call.Method != "PATCH" || !templatePath(self.Pull) || strings.ContainsAny(self.Pull, " /?#%") {
+			return false
+		}
+		endpoint += "/" + self.Pull
+	}
+	if call.Path != endpoint && call.Path != "/repos"+endpoint {
+		return false
+	}
+	expected, err := programCanonicalJson(payload)
+	if err != nil {
+		return false
+	}
+	actual, err := CanonicalJson([]byte(call.Body))
+	return err == nil && bytes.Equal(actual, expected)
+}
+
 // Construct the canonical send from a request already resolved and judged
 // against the trusted host's signed definition. Unruled writes stay local.
 func (self programPullProposal) canonical(view *programPullView, secrets SafetySecretMatcher) (*StoredCanonicalAction, error) {
@@ -123,8 +162,7 @@ func (self programPullProposal) canonical(view *programPullView, secrets SafetyS
 		return nil, errProgramPullParked
 	}
 	call := view.Draft
-	if call.RepoId != self.Connection || call.Class != ServiceRuleSend || !call.Ruled || call.OwnDefinition || !call.HasBody ||
-		(call.Method != "POST" && call.Method != "PATCH") || call.Feature == "" {
+	if call.RepoId != self.Connection || call.Class != ServiceRuleSend || !call.Ruled || call.OwnDefinition || !self.matchesDraft(call) {
 		return nil, errProgramPullParked
 	}
 	return ServiceWriteAction(&ServiceWriteActionArgs{Call: &call, TaintReasons: []RunTaintReason{RunTaintUntrustedData}, Secrets: secrets})
@@ -250,7 +288,7 @@ func (self *programPullReview) ready(ctx context.Context, host programPullReadyH
 	if err != nil {
 		return err
 	}
-	if !view.Sent || view.OpenPull == "" {
+	if self.proposal.ImportName != "" || !view.Sent || view.OpenPull == "" {
 		return errProgramPullParked
 	}
 	proposal := self.proposal.clone()
