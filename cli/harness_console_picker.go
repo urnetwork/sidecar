@@ -136,6 +136,32 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 	return nil
 }
 
+// Keep a projected multiple together with its qualifier when the price or
+// the two model names would push it off the edge. At very small widths show
+// the qualifier alone. An unavailable row never advertises a multiple.
+func urHarnessPickerLine(row *sidecar.InferPickerRow, columns int) string {
+	line := urPickerRowLine(row)
+	prefix := row.Group + " · "
+	tag := row.Tag.Display
+	if row.Disabled != "" || tag == "" || urHarnessConsoleColumns(prefix+line) <= columns {
+		return prefix + line
+	}
+	line = strings.TrimSuffix(line, " · "+tag)
+	if row.Free {
+		prefix = "Local · free · "
+		line = strings.Replace(line, " · Local · free", "", 1)
+	} else if urHarnessConsoleColumns(prefix+tag) >= columns {
+		prefix = ""
+	}
+	if urHarnessConsoleColumns(prefix+tag) > columns {
+		if row.Tag.Projected {
+			return prefix + "projected · " + line
+		}
+		return prefix + line
+	}
+	return prefix + tag + " · " + line
+}
+
 // Reserve space for the current row's check and strength. A clipped list
 // follows the highlight, with Show all as the last selectable row.
 func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
@@ -177,7 +203,7 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 		local := false
 		if i < len(view.Rows) {
 			row := view.Rows[i]
-			line = row.Group + " · " + urPickerRowLine(row)
+			line = urHarnessPickerLine(row, max(0, size.columns-3))
 			if row.Group == "Recommended" && row.Why != "" {
 				line += " · " + row.Why
 			}

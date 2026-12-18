@@ -149,3 +149,79 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 		t.Fatal("detach lost the pending draft")
 	}
 }
+
+// Exercise the caller that gets a missing-default refusal from the daemon,
+// displays the pick before creating a session, and resumes only on a new gesture.
+func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
+	catalog := testUrModelsListing()
+	var err error
+	catalog.Picker, err = sidecar.BuildInferPicker(catalog, nil, picker.Files, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {catalog}}}
+	fake := newTestUrHarnessDaemon()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		methods := append(stand.methods(), &sidecar.DaemonMethod{
+			Name: sidecar.HarnessDaemonMethodAgent,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				fake.record(sidecar.HarnessDaemonMethodAgent, call)
+				calls, _, _ := stand.recorded()
+				if !slices.Contains(calls, sidecar.DaemonMethodModelsSet) {
+					return nil, sidecar.ErrInferPickRequired
+				}
+				return fake.agent, nil
+			},
+		}, &sidecar.DaemonMethod{
+			Name: sidecar.HarnessDaemonMethodEvents,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				select {
+				case <-call.SessionDone:
+					return &sidecar.HarnessEventsReply{}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			},
+		}, &sidecar.DaemonMethod{
+			Name: sidecar.HarnessDaemonMethodPrompt,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				fake.record(sidecar.HarnessDaemonMethodPrompt, call)
+				return nil, sidecar.ErrHarnessPersonOnly
+			},
+		}, &sidecar.DaemonMethod{
+			Name: urHarnessConsoleSessionMethod, Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &urHarnessConsoleSession{}, nil
+			},
+		})
+		for _, method := range methods {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	underHarness := urModelsUnderHarness
+	urModelsUnderHarness = func(context.Context, *sidecar.DaemonCall) bool { return false }
+	t.Cleanup(func() { urModelsUnderHarness = underHarness })
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	cli.updateHost = &urUpdateHost{version: "unversioned"}
+	var display strings.Builder
+	terminal := &urHarnessConsoleTerminal{output: &display}
+	input := make(chan []byte, 2)
+	input <- []byte("\rdiscarded follow-on\r")
+	input <- []byte("\x04")
+	close(input)
+	if err := cli.runHarnessConsole(t.Context(), terminal, urHarnessConsoleSize{columns: 132, rows: 24}, urHarnessConsoleArgs{task: string(picker.Files)}, input); err != nil {
+		t.Fatal(err)
+	}
+	calls, confirmed, _ := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsSet}) || !confirmed[1] ||
+		!strings.Contains(display.String(), sidecar.ErrInferPickRequired.Error()) || strings.Contains(display.String(), "discarded follow-on") {
+		t.Fatalf("missing or bypassed initial pick %v %v %q", calls, confirmed, display.String())
+	}
+	opened := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
+	var retry sidecar.HarnessAgentParams
+	if len(opened) != 2 || json.Unmarshal(opened[1].params, &retry) != nil || retry.Task != string(picker.Files) || retry.Model != "" || retry.Agent != "" || !retry.Watch || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
+		t.Fatal("the initial pick did not open a fresh, idle task session")
+	}
+}

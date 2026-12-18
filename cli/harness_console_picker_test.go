@@ -135,3 +135,25 @@ func TestUrHarnessConsolePickerRecommendation(t *testing.T) {
 		t.Fatal("missing recommendation or modified source")
 	}
 }
+
+// The signed rating must keep its qualifier on narrow consoles even when a
+// combination has long names and a full price. Never clip it to a bare number.
+func TestUrHarnessConsolePickerNarrow(t *testing.T) {
+	row := &sidecar.InferPickerRow{
+		Id: "device", Name: "device", Group: "On this device", Price: "Local · free", Privacy: "on this device",
+		Local: true, Free: true, Worker: &sidecar.InferModelsEntry{Name: "device", Signed: true},
+		Tag: picker.Tag{Display: "14× · projected", Projected: true},
+	}
+	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: picker.Files, Rows: []*sidecar.InferPickerRow{row}}}
+	for columns := 8; columns <= 100; columns++ {
+		line := view.layout(urHarnessConsoleSize{columns: columns, rows: 8}).rows[2]
+		if strings.Contains(line, "14×") != strings.Contains(line, "14× · projected") ||
+			columns >= 34 && (!strings.Contains(line, "14× · projected") || !strings.Contains(line, "Local · free")) {
+			t.Fatalf("wrong width %d: %q", columns, line)
+		}
+	}
+	row.Disabled = "No longer available"
+	if line := view.layout(urHarnessConsoleSize{columns: 72, rows: 8}).rows[2]; strings.Contains(line, "14×") {
+		t.Fatalf("unavailable row still has a rating %q", line)
+	}
+}
