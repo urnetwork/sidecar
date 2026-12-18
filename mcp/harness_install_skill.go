@@ -519,7 +519,7 @@ func harnessSameSkillDirectory(left, right string) bool {
 // Compute the next inventory. Missing provenance never authorizes adoption of a matching file.
 func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) error {
 	args, seal := self.args, self.Seal
-	old, before, err := readHarnessSkillRecord(args, seal)
+	old, before, err := self.previousSkillRecord()
 	if err != nil {
 		return err
 	}
@@ -627,7 +627,7 @@ func (self *HarnessInstallPlan) checkSkillFile(file *HarnessFilePlan) error {
 
 // Verify the confirmed inventory and the bytes, modes and sharing of every file before the first edit.
 func (self *HarnessInstallPlan) checkSkillPreview() error {
-	record, before, err := readHarnessSkillRecord(self.args, self.Seal)
+	record, before, err := self.previousSkillRecord()
 	if err != nil {
 		return err
 	}

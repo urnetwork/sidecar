@@ -57,12 +57,12 @@ func runUrSetup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	} else {
 		cli.printf("Step 1 of 2: ur login\n")
 		if err := urCommands["login"].run(ctx, cli, options); err != nil {
-			return fmt.Errorf("ur login: %w. Run ur doctor", err)
+			return fmt.Errorf("ur login: %w, or run ur doctor", err)
 		}
 	}
 	cli.printf("Step 2 of 2: ur install\n")
 	if err := urCommands["install"].run(ctx, cli, docopt.Opts{}); err != nil {
-		return fmt.Errorf("ur install: %w. Run ur doctor", err)
+		return fmt.Errorf("ur install: %w, or run ur doctor", err)
 	}
 	return nil
 }
