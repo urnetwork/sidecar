@@ -17,6 +17,7 @@
 package sidecar
 
 import (
+	"runtime"
 	"time"
 )
 
@@ -36,6 +37,13 @@ type HarnessSettings struct {
 	// The first retry's wait, doubling each try after it: 2 seconds, Pi's base. Run on the Harness's clock, never a
 	// sleep. Non-positive retries at once.
 	RetryBase time.Duration
+	// Until 50 observations for this model, provider and prompt band, use the catalog's p95
+	// or 30 seconds. Keep the most recent 200 successful first-token measurements.
+	HedgeSampleCount int
+	// Keep this many recent successful times per model, provider and prompt band.
+	HedgeHistoryCount int
+	// Use this wait when neither local measurements nor the catalog give a p95.
+	HedgeDelay time.Duration
 	// The retries insufficient_quota with reason held takes, each at the time the broker gives (§6.6, §9.7), before the
 	// run reports the error: 3. Non-positive reports it at once.
 	HeldRetryCount int
@@ -100,6 +108,12 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// The foreground and active job limits of a single agent (§34.6).
+	JobForegroundLimit time.Duration
+	// Active job slots per agent. Extra invocations retain their call ids while queued.
+	JobConcurrentCount int
+	// The largest head and tail a job exposes in a summary message, in bytes.
+	JobExcerptByteCount int
 	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
 	// the design's bound. Non-positive takes the default.
 	ToolRefusalByteCount int
@@ -180,11 +194,16 @@ type HarnessSettings struct {
 	// Non-positive takes the 16 MiB default.
 	WorkEventSuffixByteCount int64
 
-	// §7.9's limits for a local Harness: 8 agents at work at once, a woken one past them waiting its turn (§20.7), and
-	// 4 levels counted along the parent chain the Harness holds. Non-positive starts none.
+	// §34.8's backstop per run is 32 agents or half the host's logical cores.
+	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
-	AgentDepthCount      int
-	// agent_wait's wait for a child to settle (§7.9): 5 minutes where the call names no timeout, and at most 30
+	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
+	ExtraSessionCount int
+	// Deliver a child's answer between turns unless disabled for this worker.
+	PushChildAnswers  bool
+	SessionQueueCount int
+	AgentDepthCount   int
+	// agent_wait's wait for a child to settle (§34.8): 10 minutes where the call names no timeout, and at most 30
 	// minutes, past which the call answers that the child is still at work, so a parent's turn is never held past
 	// what a person would wait for an answer. Non-positive answers at once.
 	AgentWaitTimeout    time.Duration
@@ -250,14 +269,22 @@ type HarnessSettings struct {
 	CacheMiss *InferCacheMissSettings
 }
 
+// The runaway-launch backstop for the logical cores on this host.
+func harnessHostBackstop() int {
+	return max(32, runtime.NumCPU()/2)
+}
+
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:     100,
-		LeanMaxTurnCount: 1000,
-		RetryCount:       3,
-		RetryBase:        2 * time.Second,
-		HeldRetryCount:   3,
+		MaxTurnCount:      100,
+		LeanMaxTurnCount:  1000,
+		RetryCount:        3,
+		RetryBase:         2 * time.Second,
+		HedgeSampleCount:  50,
+		HedgeHistoryCount: 200,
+		HedgeDelay:        30 * time.Second,
+		HeldRetryCount:    3,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,
@@ -273,7 +300,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
-			HarnessToolResultRead,
+			HarnessToolResultRead, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -285,6 +312,9 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
+		JobForegroundLimit:      30 * time.Second,
+		JobConcurrentCount:      max(8, runtime.NumCPU()),
+		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,
 		QuestionGuidedCallCount: 3,
 		QuestionLeanCallCount:   5,
@@ -319,9 +349,12 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
-		AgentConcurrentCount: 8,
+		AgentConcurrentCount: harnessHostBackstop(),
+		ExtraSessionCount:    2,
+		PushChildAnswers:     true,
+		SessionQueueCount:    8,
 		AgentDepthCount:      4,
-		AgentWaitTimeout:     5 * time.Minute,
+		AgentWaitTimeout:     10 * time.Minute,
 		AgentWaitMaxTimeout:  30 * time.Minute,
 
 		RpcLineByteCount:        16 * 1024 * 1024,

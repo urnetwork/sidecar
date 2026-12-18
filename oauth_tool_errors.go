@@ -49,7 +49,9 @@ var serviceErrorTexts = map[ServiceErrorCode]string{
 
 // A connected service's refusal as a model reads it: see the file header.
 type ServiceToolError struct {
-	Code ServiceErrorCode
+	// The service definition's own display name on an unavailable call.
+	serviceName string
+	Code        ServiceErrorCode
 	// A constant of this package's refusals; empty for none.
 	Reason string
 	// For feature_missing and scope_refused: the features that would allow the call.
@@ -75,6 +77,9 @@ func (self *ServiceToolError) Error() string {
 	var text strings.Builder
 	text.WriteString("service: ")
 	text.WriteString(string(self.Code))
+	if self.serviceName != "" {
+		text.WriteString(" (" + self.serviceName + ")")
+	}
 	if model, ok := serviceErrorTexts[self.Code]; ok {
 		if self.Label != "" {
 			model = strings.ReplaceAll(model, "<label>", self.Label)
@@ -113,6 +118,21 @@ func (self *ServiceToolError) Error() string {
 		text.WriteString("; the request may have reached the service and applied, and it is not sent again: the person must check there")
 	}
 	return text.String()
+}
+
+// Name the missing service without copying its transport error, request
+// path or credentials into a result. Other refusals keep their own text.
+func serviceUnavailableError(err error, label string, name string) error {
+	if err == nil || name == "" {
+		return err
+	}
+	refusal := serviceToolErrorOf(err, label)
+	if refusal.Code != ServiceCodeTimeout && refusal.Code != ServiceCodeUnreachable {
+		return err
+	}
+	told := *refusal
+	told.serviceName = name
+	return &told
 }
 
 // A *ServiceToolError or *ServiceError target matches one of its code.

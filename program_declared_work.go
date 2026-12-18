@@ -22,6 +22,13 @@ type programDeclaredWork struct {
 
 // A step of the declaration with its optional batch count.
 type programDeclaredWorkStep struct {
+	After    []string         `json:"after,omitempty"`
+	Makes    []string         `json:"makes,omitempty"`
+	Pass     AgentWorkPass    `json:"pass,omitempty"`
+	Estimate int              `json:"estimate,omitempty"`
+	Skeleton bool             `json:"skeleton,omitempty"`
+	Agent    *AgentWorkLaunch `json:"agent,omitempty"`
+
 	Id    string                    `json:"id"`
 	Title string                    `json:"title"`
 	State AgentWorkState            `json:"state"`
@@ -98,7 +105,8 @@ func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*Agent
 
 	plan := &AgentWorkPlan{Goal: input.Goal, OpenEnded: input.OpenEnded, Steps: make([]AgentWorkStep, len(steps))}
 	for i, step := range steps {
-		plan.Steps[i] = AgentWorkStep{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note}
+		plan.Steps[i] = AgentWorkStep{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note,
+			After: step.After, Makes: step.Makes, Pass: step.Pass, Estimate: step.Estimate, Skeleton: step.Skeleton, Agent: step.Agent}
 		if count := step.Count; count != nil {
 			done, doneOk := parseProgramDeclaredWorkCount(count.Done)
 			total, totalOk := parseProgramDeclaredWorkCount(count.Total)
@@ -131,7 +139,8 @@ func canonicalProgramDeclaredWork(plan *AgentWorkPlan, limit int) ([]byte, error
 		Goal: plan.Goal, OpenEnded: plan.OpenEnded, Steps: make([]programDeclaredWorkStep, len(plan.Steps)),
 	}
 	for i, step := range plan.Steps {
-		work.Steps[i] = programDeclaredWorkStep{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note}
+		work.Steps[i] = programDeclaredWorkStep{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note,
+			After: step.After, Makes: step.Makes, Pass: step.Pass, Estimate: step.Estimate, Skeleton: step.Skeleton, Agent: step.Agent}
 		if count := step.Count; count != nil {
 			work.Steps[i].Count = &programDeclaredWorkCount{
 				Done: strconv.FormatInt(count.Done, 10), Total: strconv.FormatInt(count.Total, 10), Unit: count.Unit,

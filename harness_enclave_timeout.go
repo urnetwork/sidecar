@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 )
 
@@ -70,6 +71,7 @@ func harnessBashTimeout(settings *HarnessSettings, option json.RawMessage) (time
 // The kept prefix of one stream. Each stream has one writer, the process's copy of it, which finishes before the owner
 // reports.
 type harnessEnclaveStream struct {
+	stateLock sync.Mutex
 	byteCount int
 	data      []byte
 	truncated bool
@@ -77,10 +79,31 @@ type harnessEnclaveStream struct {
 
 // Keeps what fits and consumes the whole write, so an overflowing pipe still drains.
 func (self *harnessEnclaveStream) Write(data []byte) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	keep := min(len(data), max(0, self.byteCount-len(self.data)))
 	self.data = append(self.data, data[:keep]...)
 	self.truncated = self.truncated || keep < len(data)
 	return len(data), nil
+}
+
+// Take a bounded copy while the command can still be writing.
+func (self *harnessEnclaveStream) snapshot() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return string(self.data)
+}
+
+// Read both pipes without keeping a writer waiting for a listener.
+func (self *harnessEnclaveProcess) snapshot() string {
+	out, errText := self.stdout.snapshot(), self.stderr.snapshot()
+	if out == "" {
+		return errText
+	}
+	if errText == "" {
+		return out
+	}
+	return out + "\n" + errText
 }
 
 // What the owner reports once the process has exited with its streams written, or once a stop's kill is joined; or

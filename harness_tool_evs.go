@@ -695,6 +695,25 @@ func (self *harnessLimitedBuffer) Write(p []byte) (int, error) {
 	return self.buffer.Write(p)
 }
 
+// Use EVS's own cache, reconnect notification and retry interval. A stop
+// returns the original holder error, with no partial bytes from either read.
+func harnessReadForJob(ctx context.Context, job *harnessJob, repo harnessEvsRepo, args *EvsReadArgs, content *harnessLimitedBuffer) (*EvsFileInfo, error) {
+	info, err := repo.ReadHead(ctx, args, content)
+	offline, away := harnessHolderOfflineOf(err)
+	if job == nil || !away || content.over || ctx.Err() != nil {
+		return info, err
+	}
+	waiting := *args
+	waiting.NoWait = false
+	content.buffer.Reset()
+	info, err = repo.ReadHead(ctx, &waiting, content)
+	if ctx.Err() != nil {
+		content.buffer.Reset()
+		return nil, offline
+	}
+	return info, err
+}
+
 // evs_read: one version of a file, its trust by its push's provenance, an untrusted version tainting the run first.
 func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
 	in := &harnessEvsReadIn{}
@@ -731,13 +750,19 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	// its sealed size before any of it is read, and the buffer takes no byte past it besides
 	limit, tooLarge := harnessEvsReadLimit(network.Mcp())
 	content := &harnessLimitedBuffer{limit: limit}
-	// a version this device's cache lacks while the store's holder is away answers its offline error at once, naming the
-	// holder, rather than hold the run until the holder is back (D-HARN-17; MCP's NoWait, D-MCP-36)
+	// First take a verified cache hit or learn which holder is away. Only
+	// a job-capable loop can keep trying without holding the whole turn.
 	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true, MaxByteCount: limit, NoWait: true}
 	if ref.RefName != "" {
 		readArgs.RefName = []byte(ref.RefName)
 	}
-	info, err := repo.ReadHead(ctx, readArgs, content)
+	info, err := harnessReadForJob(ctx, call.job, repo, readArgs, content)
+	if err == nil && call.job != nil {
+		// A job may have outlived the local grant it started under.
+		if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(ref.RepoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
+			return nil, err
+		}
+	}
 	if err != nil {
 		if content.over || errors.Is(err, ErrEvsReadTooLarge) {
 			return nil, tooLarge

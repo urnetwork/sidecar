@@ -474,7 +474,7 @@ type Harness struct {
 	emitLock sync.Mutex
 	// Serializes opening a registered run and appending its initial salt when needed.
 	reopenLock sync.Mutex
-	// §7.9's agents at work: a token for each running prompt, at most AgentConcurrentCount (harness_launch.go)
+	// A shared capacity where this host imposes a narrower limit than the per-run backstop.
 	workSlots chan struct{}
 
 	// held across the support listener's add and removal, never with stateLock

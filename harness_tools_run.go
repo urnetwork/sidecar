@@ -91,7 +91,7 @@ func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolAc
 }
 
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
-func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall) *harnessCallResult {
+func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall, args []byte, job *harnessJob) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
 	tool, spec, ok := self.toolSet.tool(toolCall.Name)
 	if !ok {
@@ -123,6 +123,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		},
 		Workspace: self.workspace,
 	})
+	call.job = job
 	call.approvalWait = func(waiting bool) {
 		if waiting {
 			self.toolActivity(call, harnessToolWaiting)
@@ -137,10 +138,13 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	})
 	started := self.harness.clock.Now()
 	update := func(partial *HarnessToolUpdate) {
+		if job != nil {
+			job.update(partial.Text)
+		}
 		self.emit(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
 			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}))
 	}
-	ran, err := harnessRunToolCall(ctx, call, spec, tool, toolCall.Arguments, update)
+	ran, err := harnessRunToolCall(ctx, call, spec, tool, args, update)
 	stopSlow()
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs

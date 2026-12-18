@@ -75,7 +75,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.workProgressChanged()
 	}
 	if err := self.takeWorkSlotObserved(ctx); err != nil {
-		self.settle(nil, self.slotEnd(ctx, err))
+		self.settle(ctx, nil, self.slotEnd(ctx, err))
 		return
 	}
 	defer self.releaseWorkSlot()
@@ -94,7 +94,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.deliverSituationNote(ctx, message, untrusted, sender, &newMessages)
 	entry, err := self.journalMessage(ctx, message, untrusted, sender)
 	if err != nil {
-		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
+	self.jobs.consume(input.job)
+	if err := self.recordStep(ctx, input.step); err != nil {
+		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
 	self.startQuestionPrompt(ctx, entry)
@@ -102,7 +107,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
 	newMessages = append(newMessages, message)
-	self.settle(newMessages, self.turns(ctx, &newMessages, nil))
+	self.settle(ctx, newMessages, self.turns(ctx, &newMessages, nil))
 }
 
 // Takes up a run paused at an item boundary when the app left the foreground.
@@ -130,24 +135,29 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			if runCtx.Err() != nil {
 				self.harness.questions.stopPaused(runCtx, self.questionPrompt, paused)
 			}
-			self.settle(nil, self.slotEnd(runCtx, err))
+			self.settle(runCtx, nil, self.slotEnd(runCtx, err))
 			return
 		}
 		defer self.releaseWorkSlot()
 		self.emit(NewHarnessAgentStartEvent())
 		newMessages := []*HarnessPiMessage{}
-		self.settle(newMessages, self.turns(runCtx, &newMessages, paused))
+		self.settle(runCtx, newMessages, self.turns(runCtx, &newMessages, paused))
 	}()
 	return nil
 }
 
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
-func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+	var branches []harnessChildReport
+	if end.stopReason == HarnessStopEnded && 0 < len(self.branches) {
+		branches = self.publishBranches(ctx)
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastStopReason = end.stopReason
+		self.lastBranches = branches
 		for i := len(newMessages) - 1; 0 <= i; i-- {
 			if newMessages[i].Role() == HarnessPiRoleAssistant {
 				self.lastMessage = newMessages[i]
@@ -178,6 +188,11 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 	self.emit(settled)
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
+	}
+	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
+		if err := self.tellParent(); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+			self.harness.log.Warningf("[harness]child answer withheld: %v", err)
+		}
 	}
 	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopAborted {
 		return
@@ -216,6 +231,10 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		}
 		entry, err := self.journalMessage(ctx, message, untrusted, sender)
 		if err != nil {
+			return err
+		}
+		self.jobs.consume(item.job)
+		if err := self.recordStep(ctx, item.step); err != nil {
 			return err
 		}
 		if startsPrompt {
@@ -285,6 +304,13 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
+				if err := self.startReadySteps(ctx); err != nil {
+					if ctx.Err() != nil {
+						return self.aborted()
+					}
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+				self.deliverGraphReminder(ctx, newMessages)
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
@@ -575,7 +601,7 @@ type harnessTurnCall struct {
 // Resolves the current model and renders one request from the turn's journaled context.
 func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall, *InferError, error) {
 	model := self.currentModel()
-	resolution, err := self.harness.modelEntry(ctx, model)
+	resolution, err := self.harness.turnModelEntry(ctx, model)
 	if err != nil {
 		return nil, &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}, nil
 	}
@@ -681,7 +707,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	var failure *InferError
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
-	err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", func(event *InferEvent) {
+	receive := func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {
@@ -698,8 +724,29 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			}
 			stream.take(event)
 		}
-	}, observed)
-	if err != nil {
+	}
+	var move string
+	if route := self.turnRoute(ctx, request, resolution); route != nil {
+		winner, first, err := route.choose(ctx, hold)
+		if err != nil {
+			return nil, inferErrorOf(err), nil
+		}
+		defer winner.cancel()
+		hold, cacheBody = winner.hold, winner.cacheBody
+		if observed != nil {
+			*observed = winner.observed
+		}
+		if winner.selection.Name != resolution.Name {
+			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
+			resolution = winner.selection
+			model = resolution.Name
+			stream.model, stream.provider = model, resolution.Entry.Provider
+		}
+		winner.relay(self, first, receive)
+		if winner.hedge {
+			self.noteHedge(stream.actualUsage, false)
+		}
+	} else if err := self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", receive, observed); err != nil {
 		hold.release()
 		return nil, inferErrorOf(err), nil
 	}
@@ -712,6 +759,12 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	response := &harnessResponseUsage{Call: stream.actualUsage, ContextWindow: uint64(max(resolution.Entry.ContextWindow, 0)),
 		Billing: harnessMeterBilling(resolution.Entry)}
 	response.RunNanoUsd = self.countUsage(response.Call, failure == nil)
+	if failure == nil {
+		response.ProviderMove = move
+	}
+	self.stateLock.Lock()
+	response.Hedges, response.HedgeNanoUsd = self.meter.hedges, self.meter.hedgeNanoUsd
+	self.stateLock.Unlock()
 	hasTools := len(stream.toolIndexes) != 0
 	if failure != nil || !hasTools {
 		self.emitResponseUsage(model, response, nil)
