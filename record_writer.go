@@ -191,7 +191,9 @@ var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentSignFunction
 
 // What a SidecarRecord needs of its sidecar, which Sidecar.Record fills and a test fakes.
 type SidecarRecordArgs struct {
-	SidecarId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	SidecarId  Id
 	// This sidecar's identity key, which every entry it adopts from its own stream must verify under.
 	IdentityPublicKey []byte
 	// The record component's sealed directory, <state>/net/<network_id>/record/ (§5.9).
@@ -569,6 +571,7 @@ type recordCapturePosition struct {
 
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
+	support           vaultSupport
 	sidecarId         Id
 	identityPublicKey []byte
 	store             SidecarStore
@@ -651,6 +654,7 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 		log = NewNoopLogger()
 	}
 	return &recordWriter{
+		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
 		identityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		store:             args.Store,
@@ -1302,6 +1306,7 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 
 // Counts one gap against a run, when the entry has one.
 func (self *recordWriter) countGap(runId *Id, code string) {
+	self.support.recordGap(code)
 	if runId != nil && self.gap != nil {
 		self.gap(*runId, code)
 	}

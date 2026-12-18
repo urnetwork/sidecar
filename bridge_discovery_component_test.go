@@ -310,6 +310,8 @@ func newDiscoveryTestWorld(t *testing.T) *discoveryTestWorld {
 
 // What a world is built with beside its defaults.
 type discoveryTestWorldOptions struct {
+	// The fake host serves its first subnet and its own overlay address. The viewer uses the next address.
+	hostRoutes *BridgeDiscoveryRoutes
 	// where both components log; nil for the default logger
 	log Logger
 	// what A's gatherer holds in place of its own files and the printer, and the host labels A shares in place of the
@@ -345,7 +347,12 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 	if options.shares != nil {
 		shares = options.shares
 	}
-	hostRoutes := discoveryTestRoutes()
+	hostRoutes := options.hostRoutes
+	if hostRoutes == nil {
+		hostRoutes = discoveryTestRoutes()
+	}
+	hostAddress := hostRoutes.Addresses[0]
+	hostSubnet := hostRoutes.Served[0].Prefix
 	var err error
 	world.host, err = NewBridgeDiscoveryComponent(&BridgeDiscoveryArgs{
 		SidecarId: world.hostId,
@@ -377,12 +384,12 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 	viewerRoutes := func() *BridgeDiscoveryRoutes {
 		world.stateLock.Lock()
 		defer world.stateLock.Unlock()
-		routes := &BridgeDiscoveryRoutes{Blocks: []netip.Prefix{netip.MustParsePrefix("100.80.0.0/16")}, Addresses: []netip.Addr{netip.MustParseAddr("100.80.1.3")}}
+		routes := &BridgeDiscoveryRoutes{Blocks: hostRoutes.Blocks, Addresses: []netip.Addr{hostAddress.Next()}}
 		if world.reachesHost {
 			routes.Hosts = []BridgeDiscoveryHost{{
 				SidecarId: world.hostId,
 				ClientId:  Id{0xA2},
-				Prefixes:  []netip.Prefix{netip.MustParsePrefix("100.80.1.2/32"), netip.MustParsePrefix("192.168.50.0/24")},
+				Prefixes:  []netip.Prefix{netip.PrefixFrom(hostAddress, 32), hostSubnet},
 				Name:      "host-a",
 			}}
 		}
@@ -398,7 +405,7 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 		RouteTargets: func(address netip.Addr) []Id {
 			world.stateLock.Lock()
 			defer world.stateLock.Unlock()
-			if address == netip.MustParseAddr("100.80.1.2") || (world.routesSubnet && netip.MustParsePrefix("192.168.50.0/24").Contains(address)) {
+			if address == hostAddress || (world.routesSubnet && hostSubnet.Contains(address)) {
 				return []Id{world.hostId}
 			}
 			return nil

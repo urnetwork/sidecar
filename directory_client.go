@@ -37,7 +37,9 @@ import (
 
 // What a DirectoryClient reads and writes with.
 type DirectoryClientArgs struct {
-	SidecarId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	SidecarId  Id
 	// §5.9's directory/ under file class search; a memory store on phones, which keep the copy only while the view is
 	// open.
 	Store SidecarStore
@@ -88,6 +90,7 @@ type DirectoryClientArgs struct {
 
 // One network's team directory on this sidecar.
 type DirectoryClient struct {
+	support       vaultSupport
 	sidecarId     Id
 	store         *DirectoryStore
 	adapter       *directoryStreams
@@ -179,6 +182,7 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 	}
 	store := NewDirectoryStore(args.Store)
 	self := &DirectoryClient{
+		support:       vaultSupport{log: args.SupportLog},
 		sidecarId:     args.SidecarId,
 		store:         store,
 		viewStore:     args.ViewStore,
@@ -612,6 +616,7 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 		return self.records.directory, nil
 	}
 	client, err := NewDirectoryClient(&DirectoryClientArgs{
+		SupportLog:     self.settings.SupportLog,
 		SidecarId:      record.writer.sidecarId,
 		Store:          store,
 		ViewStore:      viewStore,
