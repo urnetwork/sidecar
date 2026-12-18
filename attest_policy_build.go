@@ -210,6 +210,9 @@ type ComputePolicyModelChange struct {
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
 	ProviderModelId string `json:"provider_model_id"`
+	// Replacing a model pin requires measurements for that pin. No count
+	// from its predecessor follows it onto a different model.
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
 
 // A catalog model of a TEE provider, by its model part.
@@ -698,9 +701,15 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId}
+		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId, BenchCache: slices.Clone(change.BenchCache)}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
+			if provider.Models[index].ProviderModelId == change.ProviderModelId {
+				entry.HarnessMode = provider.Models[index].HarnessMode
+				if change.BenchCache == nil {
+					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
+				}
+			}
 			provider.Models[index] = entry
 		} else {
 			provider.Models = append(provider.Models, entry)

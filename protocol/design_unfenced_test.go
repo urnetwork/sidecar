@@ -801,6 +801,7 @@ message InferCatalogModel {
   int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
   int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
   string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21; InferCatalogCache cache = 22;
+  InferCatalogCachedPriceCheck cached_price_check = 23;
 }
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
@@ -825,6 +826,11 @@ message InferCatalogCache {
   repeated InferCatalogCacheLifetime lifetimes = 4; bool read_renews = 5; InferCatalogCacheRoutingKey routing_key = 6;
   bool honors_salt = 7; InferCatalogCacheAffinity affinity = 8; bool reports_cached = 9; bool bills_cached = 10;
 }
+// DESIGN-SECOND-PASS.md entry 25 §50.11's cached-price check (D-CACHE-25), which the entry gives in words until its fold
+// as DESIGN-COMPUTE.md §50: a TEE model's cached price follows the seller's bill once the broker's monthly check
+// confirms it, so the entry carries the month whose bill did and the price the seller's catalog listed then, numbered
+// in the order written (cache-price-check-dcache25).
+message InferCatalogCachedPriceCheck { int64 month_ms = 1; int64 listed_nano_usd_per_million = 2; }
 // DESIGN-COMPUTE.md §6.6's direct path, step 2: POST compute/v1/infer/authorize's request, the fields its diagram lists
 // ({catalog_version, model, request_id, agent_id, max tokens, body hash, nonce}), and its answer, btauth/1's six headers,
 // the target they sign, the operation key and the settlement tag with the broker's clock, which the design writes
@@ -1147,6 +1153,7 @@ message ProgramBody {
   bool favorite = 13;
   bytes manifest_sha256 = 14;
   bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
 }
 
 message ProgramAgentBody {
