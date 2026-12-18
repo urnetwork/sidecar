@@ -29,13 +29,20 @@ func (self *Sidecar) Redactions() (*RedactionList, error) {
 // The list, made where there is none, and attached to the spool's redactor where a spool is.
 func (self *Sidecar) redactionsWithLock() (*RedactionList, error) {
 	if self.records.redactions == nil {
+		if self.records.networkId == nil {
+			return nil, ErrSidecarStoreLocked
+		}
+		networkId := *self.records.networkId
 		settings := DefaultScrubSettings()
 		if self.settings.Ingest != nil && self.settings.Ingest.Scrub != nil {
 			settings = self.settings.Ingest.Scrub
 		}
 		list, err := NewRedactionList(&RedactionListArgs{
 			Store: NewRedactionListLocalStore(func() (SidecarStore, error) {
-				return self.LocalStore().Directory(redactionDirectoryName, redactionStoreClass)
+				if current := self.knownNetworkId(); current == nil || *current != networkId {
+					return nil, ErrSidecarStoreLocked
+				}
+				return (&sealedStore{instance: self.instance, networkId: &networkId}).Directory(redactionDirectoryName, redactionStoreClass)
 			}),
 			Settings: settings,
 			Clock:    self.settings.ClockOrReal(),
@@ -43,6 +50,7 @@ func (self *Sidecar) redactionsWithLock() (*RedactionList, error) {
 		if err != nil {
 			return nil, err
 		}
+		list.askChanged = self.records.redactionWakeWithLock()
 		self.records.redactions = list
 	}
 	if self.records.spool != nil {

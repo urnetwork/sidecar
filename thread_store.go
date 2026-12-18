@@ -330,11 +330,32 @@ func (self *ThreadStore) Put(ctx context.Context, args *ThreadPutArgs) (*ThreadV
 	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	if args != nil && args.Thread != nil && args.Thread.Id != (Id{}) {
+		// A caller cannot turn a redactor id into a different thread by
+		// omitting the predecessor or supplying its own copy.
+		newest, _, err := self.newest(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if held := newest[args.Thread.Id]; held != nil && held.Thread.What == ThreadWhatRedacted {
+			return nil, ErrThreadInvalid
+		}
+	}
 	return self.putWithLock(ctx, &notify, args)
 }
 
 // Put with writeLock held.
 func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *ThreadPutArgs) (*ThreadVersion, error) {
+	// Only a durable list change can open or close a redactor question.
+	if args != nil && (args.Thread != nil && args.Thread.What == ThreadWhatRedacted ||
+		args.Replaces != nil && (args.Replaces.Thread == nil || args.Replaces.Thread.What == ThreadWhatRedacted)) {
+		return nil, ErrThreadInvalid
+	}
+	return self.appendWithLock(ctx, notify, args)
+}
+
+// Append after checking the origin of a change. The caller holds writeLock.
+func (self *ThreadStore) appendWithLock(ctx context.Context, notify *func(), args *ThreadPutArgs) (*ThreadVersion, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -407,6 +428,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if args == nil || args.Thread == nil {
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
 	}
+	if args.Thread.What == ThreadWhatRedacted {
+		return nil, ErrThreadInvalid
+	}
 	if args.Thread.What == ThreadWhatEditorDraft && (args.Agent || !args.Thread.isEditorDraft()) {
 		return nil, fmt.Errorf("%w: a draft must name the person's own sealed document", ErrThreadInvalid)
 	}
@@ -425,6 +449,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	now := self.clock.Now().UnixMilli()
 	filing := args.Thread.Clone()
 	self.redactWords(filing)
+	if existing := newest[filing.Id]; existing != nil && existing.Thread.What == ThreadWhatRedacted {
+		return nil, ErrThreadInvalid
+	}
 	if existing := newest[filing.Id]; existing != nil &&
 		(existing.Thread.What == ThreadWhatEditorDraft) != (filing.What == ThreadWhatEditorDraft) {
 		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
