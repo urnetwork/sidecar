@@ -57,6 +57,8 @@ var (
 
 // A question raised on a run: Pi's extension_ui_request members, in Pi's order, with sidecar's disclosure and connect.
 type HarnessUiRequest struct {
+	// A one-use device confirmation bound to the requesting run and target.
+	stopWitness [32]byte
 	// Only a native caller can specialize the wait.
 	waitRow      string
 	waitCall     string
@@ -514,6 +516,18 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 // acknowledgment or acceptance of a disclosure (only the person's acknowledgment in CTRUST's store answers one), an
 // answer to a connect, an unknown id, an option not offered.
 func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
+	return self.respond("", response)
+}
+
+// A confirmed local UI or the authenticated daemon supplies its own
+// selected agent. An ordinary RPC response cannot take this path.
+func (self *HarnessUiBroker) RespondOnDevice(agent string, response *HarnessUiResponse) error {
+	return self.respond(agent, response)
+}
+
+// Re-read the holder of a protected request when the answer arrives.
+// A stale response for another agent or a previous run fails closed.
+func (self *HarnessUiBroker) respond(agent string, response *HarnessUiResponse) error {
 	if response == nil || response.Id == "" {
 		return ErrHarnessUiAnswerInvalid
 	}
@@ -524,6 +538,19 @@ func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
 	}()
 	if pending == nil {
 		return fmt.Errorf("%w: no request %s waits", ErrHarnessUiAnswerInvalid, response.Id)
+	}
+	if agent != "" && agent != pending.agentId.String() {
+		return ErrHarnessUiAnswerRefused
+	}
+	if pending.request.stopWitness != ([32]byte{}) {
+		if agent == "" || self.harness == nil || pending.request.Method != HarnessUiConfirm || pending.runId == (Id{}) || !self.Attached(pending.runId) {
+			return ErrHarnessUiAnswerRefused
+		}
+		holder, ok := self.harness.Agent(pending.agentId)
+		local, native := holder.(*harnessAgent)
+		if !ok || !native || local == nil || local.isClosed() || local.Run() == nil || local.Run().Id() != pending.runId || local.Run().AgentId() != pending.agentId {
+			return ErrHarnessUiAnswerRefused
+		}
 	}
 	if response.Acknowledged {
 		return fmt.Errorf("%w: only the person's acknowledgment answers a disclosure", ErrHarnessUiAnswerRefused)

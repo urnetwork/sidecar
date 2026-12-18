@@ -16,6 +16,7 @@ type sshCommandLookup struct {
 	unregister func()
 }
 
+// Register only the command names under the shared kind 24 dispatcher.
 func init() {
 	registerComputeComponent("ssh-command-lookup", func(core *Sidecar) (*sshCommandLookup, error) {
 		remove := core.RegisterTaintedSendLookup([]string{"ssh_exec", "enclave_exec", "ur ssh", "ur enclave ssh"}, core.lookupSshCommand)

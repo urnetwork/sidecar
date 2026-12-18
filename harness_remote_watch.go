@@ -87,6 +87,9 @@ func harnessWatchOptions(cmd *HarnessRpcCommand, session Id) (*HarnessWatchOptio
 // Reconstruct only known dialog choices, discarding any supplied labels
 // and text. A remote input dialog is never a credential or approval UI.
 func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
+	if request != nil && request.stopWitness != ([32]byte{}) {
+		return nil
+	}
 	if request == nil || request.Id == "" {
 		return nil
 	}

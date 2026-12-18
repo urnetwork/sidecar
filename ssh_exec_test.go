@@ -138,3 +138,32 @@ func TestSshExecInputBounds(t *testing.T) {
 		t.Fatal("default", err)
 	}
 }
+
+// The command's two streams, even a nonzero exit, are untrusted
+// inputs. A fresh daemon must see the taint before either is released.
+func TestSshExecTaintsRun(t *testing.T) {
+	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	id := createTestRun(t, runs)
+	out := &SshExecResult{Stdout: "test data", Stderr: "diagnostic", ExitCode: 1}
+	read := func(ctx context.Context) *RunFile {
+		file, err := reopenTestRunStore(t, instance, clock).Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	live := func(ctx context.Context) bool { return true }
+	write := func(ctx context.Context, reason RunTaintReason) error { return runs.Taint(ctx, id, reason) }
+	for _, e := range []error{nil, context.Canceled} {
+		drop := func(context.Context, RunTaintReason) error { return e }
+		if got, err := sshExecRelease(t.Context(), out, drop, read, live); got != nil || err == nil {
+			t.Fatal("output before persistence")
+		}
+	}
+	if got, err := sshExecRelease(t.Context(), out, write, read, live); err != nil || got != out {
+		t.Fatal("persisted taint", err)
+	}
+	if got, err := sshExecRelease(t.Context(), out, write, read, func(context.Context) bool { return false }); got != nil || err == nil {
+		t.Fatal("lost authority")
+	}
+}

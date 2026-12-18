@@ -670,7 +670,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, ErrHarnessUiAnswerInvalid
 				}
 				// Respond refuses an acknowledgment, which only CTRUST's store records
-				return nil, harness.UiBroker().Respond(params.Response)
+				return nil, harness.UiBroker().RespondOnDevice(params.Agent, params.Response)
 			},
 		},
 		{

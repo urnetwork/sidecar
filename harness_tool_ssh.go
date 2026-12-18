@@ -34,6 +34,7 @@ func (self *Harness) enclaveCall(ctx context.Context, call *HarnessCall) (*Encla
 // local command where the measured sponsor route is unavailable.
 type harnessSshExec struct{ harness *Harness }
 
+// Advertise the two profiles without exposing a personal terminal.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{Name: "ssh_exec", Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
 		BuiltIn: true, New: func(h *Harness) (HarnessTool, error) {

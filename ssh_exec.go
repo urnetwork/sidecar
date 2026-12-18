@@ -337,11 +337,18 @@ func (self *SshExecTool) Finish(ctx context.Context, outcome *SidecarOutcome) (*
 	if result == nil || !self.current(ctx) {
 		return nil, ErrSshCommandRefused
 	}
-	if err := self.tools.taint(ctx, RunTaintUntrustedData); err != nil {
+	return sshExecRelease(ctx, result, self.tools.taint, self.tools.current, self.route.current)
+}
+
+// A callback that returns success without writing the taint does
+// not release either stream. Observe the persisted reason and a
+// current route independently before returning any bytes.
+func sshExecRelease(ctx context.Context, result *SshExecResult, taint func(context.Context, RunTaintReason) error, read func(context.Context) *RunFile, current func(context.Context) bool) (*SshExecResult, error) {
+	if err := taint(ctx, RunTaintUntrustedData); err != nil {
 		return nil, err
 	}
-	file := self.tools.current(ctx)
-	if file == nil || !file.Tainted || !slices.Contains(file.TaintReasons, RunTaintUntrustedData) || !self.route.current(ctx) {
+	file := read(ctx)
+	if file == nil || !file.Tainted || !slices.Contains(file.TaintReasons, RunTaintUntrustedData) || !current(ctx) || ctx.Err() != nil {
 		return nil, ErrSshCommandRefused
 	}
 	return result, nil

@@ -69,12 +69,26 @@ func (self *EnclaveTools) current(ctx context.Context) *RunFile {
 		return nil
 	}
 	current, err := runs.Get(self.run)
-	if err != nil || current == nil || current.RunId != self.run || current.Tainted != (len(current.TaintReasons) != 0) || current.Tainted != runs.Tainted(self.run) || !slices.Equal(current.TaintReasons, runs.TaintReasons(self.run)) ||
+	if err != nil || current == nil || current.RunId != self.run || current.Tainted != (len(current.TaintReasons) != 0) || current.Tainted != runs.Tainted(self.run) || !enclaveToolReasons(current.TaintReasons, runs.TaintReasons(self.run)) ||
 		slices.Contains(current.TaintReasons, "") || slices.Contains(current.TaintReasons, RunTaintFileMissing) ||
 		!self.scope.Current() || !self.live(ctx) || ctx.Err() != nil {
 		return nil
 	}
 	return current
+}
+
+// A restarted daemon may have learned the reasons in a different
+// order. Neither a duplicate nor a missing mark is a valid match.
+func enclaveToolReasons(disk, memory []RunTaintReason) bool {
+	if len(disk) != len(memory) {
+		return false
+	}
+	for i, reason := range disk {
+		if slices.Contains(disk[:i], reason) || !slices.Contains(memory, reason) {
+			return false
+		}
+	}
+	return true
 }
 
 // A fresh operation requires the provider's current version, without
@@ -83,11 +97,11 @@ func (self *EnclaveTools) disclosure(ctx context.Context, provider string) (uint
 	if !enclaveLaunchWord(provider) {
 		return 0, ErrEnclaveSettingsInvalid
 	}
+	id := "enclave:" + provider
 	check, err := self.core.ComputeDisclosureCheck()
 	if err != nil || check == nil {
-		return 0, ErrDisclosureRequired
+		return 0, &DisclosureRequiredError{Id: id, Scope: ComputeDisclosureScopePerson}
 	}
-	id := "enclave:" + provider
 	v, err := check.Check(ctx, id)
 	if err != nil && !errors.Is(err, ErrDisclosureRequired) {
 		return 0, err
@@ -101,4 +115,118 @@ func (self *EnclaveTools) disclosure(ctx context.Context, provider string) (uint
 		return 0, refusal
 	}
 	return v.Version, nil
+}
+
+// A model sees verified public state and terms only. There are no
+// addresses, credentials, private session fields or indexer identities.
+type EnclaveToolCard struct {
+	Name        string `json:"name"`
+	Shape       string `json:"shape"`
+	Provider    string `json:"provider"`
+	Label       string `json:"label,omitempty"`
+	Badge       string `json:"badge,omitempty"`
+	Egress      string `json:"egress"`
+	State       string `json:"state"`
+	Incarnation uint64 `json:"incarnation"`
+	Unreachable bool   `json:"unreachable,omitempty"`
+	HourNanoUsd int64  `json:"hour_nano_usd,omitempty"`
+}
+
+// Do not probe the status or ask for a disclosure of an indexer. Read
+// through one current approved file and refuse an ambiguous name.
+func (self *EnclaveTools) named(ctx context.Context, name string) (*EnclaveSettingsRead, uint32, error) {
+	if self.current(ctx) == nil || !enclaveLaunchWord(name) {
+		return nil, 0, ErrSidecarGateDenied
+	}
+	id, err := self.store.ResolveName(ctx, name)
+	if err != nil {
+		return nil, 0, err
+	}
+	read, err := self.store.readAt(ctx, self.place, id)
+	if err != nil || !enclaveToolFile(read, id, name) {
+		return nil, 0, ErrEnclaveNameMissing
+	}
+	version, err := self.disclosure(ctx, read.File.Provider)
+	if err != nil {
+		return nil, 0, err
+	}
+	return read, version, nil
+}
+
+// A bad newer version may not be ignored to select a former role.
+func enclaveToolFile(read *EnclaveSettingsRead, id Id, name string) bool {
+	return read != nil && read.File != nil && read.Version != 0 && read.base == read.Version && len(read.PassedOver) == 0 &&
+		read.EnclaveId == id && read.File.EnclaveId == id && read.File.Role == "agents" && read.File.Name == name
+}
+
+// Re-read the selected signed version after any external status read.
+func (self *EnclaveTools) sameTarget(ctx context.Context, read *EnclaveSettingsRead, version uint32) bool {
+	fresh, v, err := self.named(ctx, read.File.Name)
+	return err == nil && v == version && fresh.EnclaveId == read.EnclaveId && fresh.Version == read.Version &&
+		fresh.vaultId == read.vaultId && fresh.WriterSidecarId == read.WriterSidecarId && self.current(ctx) != nil
+}
+
+// An empty name lists the current user's agents' enclaves. Named
+// status is an exact selection. Neither operation can trigger a launch.
+func (self *EnclaveTools) Cards(ctx context.Context, name string) ([]*EnclaveToolCard, error) {
+	if self.current(ctx) == nil {
+		return nil, ErrSidecarGateDenied
+	}
+	var names []string
+	if name != "" {
+		names = []string{name}
+	} else {
+		if err := self.store.walk(ctx, func(file *EnclaveSettingsFile) error {
+			if file.Role == "agents" {
+				names = append(names, file.Name)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		slices.Sort(names)
+	}
+	cards := []*EnclaveToolCard{}
+	for _, candidate := range names {
+		read, v, err := self.named(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
+		file := read.File
+		card := &EnclaveSummary{EnclaveId: file.EnclaveId, Name: file.Name, Role: "agents", Shape: file.Shape, Provider: file.Provider,
+			Label: file.Label, Egress: file.Egress, State: "unavailable"}
+		if file.Provider == EnclaveProviderCathedral {
+			card.Label, card.Badge = "", EnclaveCathedralBadge
+		}
+		if len(file.Incarnations) > 0 {
+			last := file.Incarnations[len(file.Incarnations)-1]
+			if last == nil {
+				return nil, ErrEnclaveSettingsInvalid
+			}
+			card.Incarnation = last.Incarnation
+			if launch, e := self.core.EnclaveLauncher(); e == nil && launch != nil {
+				if inspect, ok := launch.host.(EnclaveInspector); ok {
+					info, e := inspect.InspectEnclave(ctx, file.EnclaveId, last.Incarnation)
+					if e != nil && !errors.Is(e, ErrEnclaveSettingsUnavailable) {
+						return nil, e
+					}
+					hash := EnclaveBootstrapSha256(last.Bootstrap)
+					if e == nil {
+						if err := card.apply(info, hash[:]); err != nil {
+							return nil, err
+						}
+					}
+				}
+			}
+		}
+		if !self.sameTarget(ctx, read, v) {
+			return nil, ErrEnclaveSettingsConflict
+		}
+		cards = append(cards, &EnclaveToolCard{Name: card.Name, Shape: card.Shape, Provider: card.Provider, Label: card.Label, Badge: card.Badge,
+			Egress: card.Egress, State: card.State, Incarnation: card.Incarnation, Unreachable: card.Unreachable, HourNanoUsd: card.HourNanoUsd})
+	}
+	if self.current(ctx) == nil {
+		return nil, ErrSidecarGateDenied
+	}
+	return cards, nil
 }

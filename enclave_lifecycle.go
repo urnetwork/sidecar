@@ -303,6 +303,15 @@ func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleT
 	if err != nil {
 		return err
 	}
+	return self.stopReviewed(ctx, target, card, reason, nil)
+}
+
+// The run path checks its own permission again immediately before
+// each effect. Only the admitted guest signs its own revocation.
+func (self *EnclaveLifecycle) stopReviewed(ctx context.Context, target EnclaveLifecycleTarget, card *EnclaveKeeperCard, reason EnclaveStopRecord, current func() bool) error {
+	if card == nil || card.Target != target || ctx.Err() != nil {
+		return ErrSidecarGateDenied
+	}
 	if !card.CanStop || (self.RecordStop == nil && self.Sidecar == nil) || self.RequestStop == nil {
 		return ErrSidecarGateDenied
 	}
@@ -326,11 +335,17 @@ func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleT
 		}
 		recordStop = recorder.Stop
 	}
+	if current != nil && !current() {
+		return ErrSidecarGateDenied
+	}
 	if err := recordStop(ctx, target, reason); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if current != nil && !current() {
+		return ErrSidecarGateDenied
 	}
 	return self.RequestStop(ctx, target)
 }
