@@ -375,9 +375,15 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		sources := pool.sourceSnapshot()
 		for _, target := range work.targets {
-			if source, ok := pool.sources[target.id]; ok && !source.Allowed(ctx) {
-				pool.offline(target.id)
+			if source, ok := sources[target.id]; ok && !source.Allowed(ctx) {
+				pool.stateLock.Lock()
+				if current := pool.activeHostWithLock(source); current != nil && current.reachable {
+					current.reachable = false
+					pool.changedWithLock()
+				}
+				pool.stateLock.Unlock()
 			}
 		}
 		pool.stateLock.Lock()

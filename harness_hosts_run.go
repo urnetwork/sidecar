@@ -49,7 +49,7 @@ func (self *harnessHostReporter) tick() {
 		self.nextWrite = now.Add(pool.settings.WriteInterval)
 	}
 	var samples []HarnessHostSample
-	for _, source := range pool.sources {
+	for _, source := range pool.sourceSnapshot() {
 		sample, err := pool.refresh(self.ctx, source, save)
 		if sample != nil && source.Allowed(self.ctx) {
 			samples = append(samples, sample.clone())
