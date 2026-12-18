@@ -22,6 +22,7 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
+	shared bool // native SSH management has a single transport per target
 	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
@@ -103,6 +104,7 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	options := *args
+	options.targetName, options.sessionId = target.Name, sessionId
 	authorize := options.Authorize
 	options.Authorize = func(ctx context.Context, link HarnessAttachLink, caller Id) error {
 		if caller != target.CallerId || authorize == nil {
@@ -177,6 +179,19 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	for _, row := range list.Harnesses {
 		row.Agents = nil
 		if !row.available() {
+			continue
+		}
+		if host.shared {
+			link, err := self.OpenHarnessManagement(ctx, row.Id)
+			if err != nil {
+				return nil, err
+			}
+			agents, err := link.Agents(ctx)
+			link.Close()
+			if err != nil {
+				return nil, err
+			}
+			row.Agents, row.Live = agents, true
 			continue
 		}
 		session, err := self.openRemoteHarnessTarget(ctx, host, targets[row.Id], Id{})

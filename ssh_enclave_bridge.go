@@ -90,6 +90,7 @@ func (self *EnclaveSshBinding) Start(ctx context.Context, key crypto.Signer) (*E
 	}
 	generation := identity.Generation
 	self.local = &sshDeviceIdentity{
+		core:    owner,
 		network: self.host.network, device: self.host.device, signer: signer,
 		registry: registry, settings: owner.settings.Ssh,
 		active: func() bool {

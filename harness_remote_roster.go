@@ -59,6 +59,9 @@ type RemoteHarnessObservation struct {
 
 // The local host is optional. The signed device roster needs no host.
 type remoteHarnessComponent struct {
+	// The native controller closes all active links when the enrollment ends.
+	links     interface{ close() }
+	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
 }
@@ -73,7 +76,16 @@ var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available
 func init() {
 	registerComputeComponent(remoteHarnessComponentName, func(*Sidecar) (*remoteHarnessComponent, error) {
 		return &remoteHarnessComponent{}, nil
-	}, nil)
+	}, func(component *remoteHarnessComponent) {
+		component.stateLock.Lock()
+		component.closed = true
+		links := component.links
+		component.host, component.links = nil, nil
+		component.stateLock.Unlock()
+		if links != nil {
+			links.close()
+		}
+	})
 }
 
 // Bind one source of local observations. A late detach cannot clear a
@@ -88,7 +100,7 @@ func (self *Sidecar) InstallRemoteHarnessHost(host RemoteHarnessHost) (func(), e
 	}
 	component.stateLock.Lock()
 	defer component.stateLock.Unlock()
-	if component.host != nil {
+	if component.closed || component.host != nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component.host = &host

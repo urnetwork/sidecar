@@ -88,6 +88,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		return err
 	}
 	session := *args
+	session.receivingAgent = agent
 	session.Settings = self.Settings()
 	session.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 		if peer != header.SidecarId || args.Authorize(ctx, link, peer) != nil {

@@ -398,6 +398,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	return []*DaemonMethod{
+		harnessRemoteDaemonMethod(person),
 		{
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
