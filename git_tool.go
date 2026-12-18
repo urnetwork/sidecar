@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The git tool (DESIGN-COMPUTE §13.6, §7.5's local column, D-GIT-3, R-GIT-3; GIT-M13-07): one tool, git(args:
 // string[]), argv as models know it, running the bundled git's porcelain (GitRun) in the agent's workspace:
@@ -33,7 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+
 	"path"
 	"slices"
 	"strings"
@@ -286,10 +286,10 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 	if parsed.Command == "clone" || parsed.Command == "init" || parsed.Dir != "" {
 		return held, nil
 	}
-	if _, err := workspace.root.Lstat(harnessWorkspaceHostName(path.Join(held, ".git"))); err == nil {
+	if gitWorkspaceHasMetadata(workspace, held) {
 		return held, nil
 	}
-	entries, err := fs.ReadDir(workspace.root.FS(), held)
+	entries, _, err := workspace.ReadDir(held)
 	if err != nil {
 		return "", errGitToolWhichWorktree
 	}
@@ -298,7 +298,7 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 		if !entry.IsDir() {
 			continue
 		}
-		if _, err := workspace.root.Lstat(harnessWorkspaceHostName(path.Join(entry.Name(), ".git"))); err == nil {
+		if gitWorkspaceHasMetadata(workspace, entry.Name()) {
 			worktrees = append(worktrees, entry.Name())
 		}
 	}
