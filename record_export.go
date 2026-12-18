@@ -362,6 +362,19 @@ func recordExportBodyFields(kind RecordKind, body []byte) map[string]any {
 	if !ok || proto.Unmarshal(body, message) != nil {
 		return nil
 	}
+	// An explicitly requested text projection also passes through
+	// here. It never inherits a vault link's resolved name or id.
+	switch typed := message.(type) {
+	case *protocol.SessionEntryBody:
+		typed.Links = nil
+	case *protocol.TranscriptBody:
+		typed.Links = nil
+	case *protocol.ToolCallBody:
+		typed.Links = nil
+	case *protocol.DisclosureBody:
+		typed.File = nil
+		typed.Target = ""
+	}
 	return recordExportFields(message.ProtoReflect())
 }
 
@@ -492,6 +505,9 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 	lines := []*recordExportOut{}
 	var redactor *Redactor
 	for _, entry := range entries {
+		if args.carriesBodies() && !recordFileBodyAllowed(auth, entry) {
+			return nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordExportArgs)
+		}
 		label := labels[string(entry.Header.Header.GetRunId())]
 		large := entry.CommittedBlob != nil && entry.State != RecordEntryErased
 		if large && RecordKindPiiExempt(entry.Kind()) && (args.Bodies || args.Format != RecordExportFormatJsonl) {
@@ -642,11 +658,11 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 			taken = append(taken, entry)
 		}
 	}
-	receiptsOnly, err := self.recordExport(ctx, args, taken)
+	lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
 	if err != nil {
 		return nil, err
 	}
-	lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
+	receiptsOnly, err := self.recordExport(ctx, args, taken)
 	if err != nil {
 		return nil, err
 	}
@@ -908,15 +924,15 @@ func (self *RecordExport) step(ctx context.Context, job *recordExportJob) (bool,
 		taken = append(taken, entry)
 	}
 	if 0 < len(taken) {
+		lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
+		if err != nil {
+			return false, err
+		}
 		if auth.Deposits(document.LogId, record.writer.sidecarId) && auth.ReceiptOnly(document.LogId, record.writer.sidecarId) {
 			// a receipt that cannot land stops the export
 			if _, err := self.recordExport(ctx, args, taken); err != nil {
 				return false, err
 			}
-		}
-		lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
-		if err != nil {
-			return false, err
 		}
 		writer, err := sink(document.Path)
 		if err != nil {

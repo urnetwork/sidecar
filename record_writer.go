@@ -963,6 +963,24 @@ func (self *recordSpoolDraft) contentRefs() []*protocol.ContentRef {
 // The routes of a spooled draft now: its named log's, or its kind's (record_team.go).
 func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, error) {
 	auth := self.auth()
+	// An act-4 receipt contains a vault-only link. Recheck the named
+	// destination on every attempt, including after spool recovery.
+	if RecordKind(draft.Kind) == RecordKindDisclosure {
+		var body protocol.DisclosureBody
+		if proto.Unmarshal(draft.Body, &body) != nil {
+			return nil, ErrRecordDraftInvalid
+		}
+		if body.Act == RecordDisclosureActFile || body.File != nil {
+			if recordDisclosureValidate(&body) != nil || draft.LogId == nil || draft.TeamOnly {
+				return nil, ErrRecordDraftInvalid
+			}
+			vault, err := recordVaultRoute(auth, self.sidecarId)
+			if err != nil || vault.deposit || vault.logId != *draft.LogId || !auth.Reads(vault.logId, self.sidecarId) {
+				return nil, ErrRecordRouteNoLog
+			}
+			return &recordRoutes{vault: vault, vaultEntry: true}, nil
+		}
+	}
 	if draft.LogId != nil {
 		return recordRoutesToLog(auth, self.sidecarId, RecordKind(draft.Kind), *draft.LogId)
 	}

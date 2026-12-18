@@ -378,7 +378,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	var succeeded bool
 	defer func() {
 		if err := closeFileSystem(); err == nil && succeeded && activity != nil {
-			activity.publish(call.fileActivityKey())
+			activity.publish(call)
 		}
 	}()
 	run := call.Run()
