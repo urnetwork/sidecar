@@ -167,7 +167,7 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		}
 	}
 	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: self.args.store(repo, plan.refName), repoId: plan.RepoId, refId: plan.RefId, repoKind: plan.repoKind,
+		store: self.args.store(repo, plan.refName), repoId: plan.RepoId, refId: plan.RefId, repoKind: plan.repoKind, groupInbox: groupInbox,
 		refVersion: plan.BaseVersion, isAdmin: self.args.isAdmin(plan.RepoId), settings: self.args.settings,
 	})
 	if err != nil {

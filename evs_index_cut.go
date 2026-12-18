@@ -167,11 +167,12 @@ type IndexCutResult struct {
 
 // What an eraser reads and writes one index ref with.
 type indexEraserArgs struct {
-	store     indexRefStore
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
 	// Which settings and erasure set versions count, as indexViewArgs.isAdmin.
 	isAdmin func(file *indexFileVersion) bool
 	format  *IndexFormatSettings
@@ -243,10 +244,10 @@ func (self *IndexEraser) barrierKey() string {
 // The ref's index at its head.
 func (self *IndexEraser) loadView(ctx context.Context) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     self.args.store,
-		repoId:    self.args.repoId,
-		refId:     self.args.refId,
-		repoKind:  self.args.repoKind,
+		store:    self.args.store,
+		repoId:   self.args.repoId,
+		refId:    self.args.refId,
+		repoKind: self.args.repoKind, groupInbox: self.args.groupInbox,
 		companion: self.args.companion,
 		isAdmin:   self.args.isAdmin,
 		settings:  self.args.format,

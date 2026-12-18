@@ -529,7 +529,7 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 		nonWriter, deposit := searchReceiptFollowArgs(repo, self.record.Receipts().Deposit)
 		source := &memberIndexSource{member: self, store: newIndexEvsStore(self.evs.Repo(repo.RepoId), []byte(ref.Name), ref.Companion), contentRef: indexId, kind: repo.Kind, nonWriter: nonWriter}
 		source.store.searchMetadata = nonWriter
-		err := self.syncer.Follow(&searchSyncRefArgs{repoId: repo.RepoId, refId: indexId, repoKind: repo.Kind, companion: ref.Companion, source: source, nonWriter: nonWriter, depositReceipt: deposit,
+		err := self.syncer.Follow(&searchSyncRefArgs{repoId: repo.RepoId, refId: indexId, repoKind: repo.Kind, groupInbox: repo.GroupInbox, companion: ref.Companion, source: source, nonWriter: nonWriter, depositReceipt: deposit,
 			keepLatest: func() bool { return self.policy.KeepsLatest(repo.Kind) }, keepAll: func() bool { return self.policy.KeepsAll(repo.RepoId, 0) },
 			mayErase: func(signer Id, when int64) bool {
 				state := self.state()

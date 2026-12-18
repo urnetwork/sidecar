@@ -240,17 +240,20 @@ func searchScanOne(ctx context.Context, confirmer *searchConfirmer, document *Se
 		return hits, nil
 	}
 	row := &indexRow{docKind: document.Kind, locator: string(document.Name)}
+	display := &SearchDisplay{Address: document.Display.Address, Snippet: document.Display.Snippet}
 	if document.Kind == IndexDocMail {
-		row.fields[indexFieldSubject] = document.Display.Subject
-		row.fields[indexFieldFrom] = document.Display.From
-		row.fields[indexFieldTo] = document.Display.To
+		mask := newIndexMailMask([]byte(document.Display.Subject), DefaultIndexFormatSettings())
+		row.fields[indexFieldSubject] = string(mask.header([]byte(document.Display.Subject)))
+		row.fields[indexFieldFrom] = string(mask.header([]byte(document.Display.From)))
+		row.fields[indexFieldTo] = string(mask.header([]byte(document.Display.To)))
+		display = searchMailDisplay(document.Display.Subject, "", document.Display.Address, document.Display.Snippet)
 	}
 	row.fit()
 	texts := &searchRowTexts{normalizer: confirmer.normalizer, row: row, padded: map[int]string{}}
 	if holds, err := confirmer.filtersHold(texts); err != nil || !holds {
 		return nil, err
 	}
-	confirmation, err := confirmer.confirmByFields(texts, &SearchDisplay{Address: document.Display.Address, Snippet: document.Display.Snippet})
+	confirmation, err := confirmer.confirmByFields(texts, display)
 	if err != nil {
 		return nil, err
 	}

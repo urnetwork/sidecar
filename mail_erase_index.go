@@ -114,7 +114,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 	if err != nil {
 		return nil, err
 	}
-	kind, err := repo.repoKind()
+	row, err := repo.repoRow()
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 	repoId := repo.repoId
 	authority := args.Authority
 	return mailEraseIndexOver(&indexEraserArgs{
-		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: kind,
+		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: row.GetKind(), groupInbox: AclRepoIsInbox(row),
 		isAdmin: func(file *indexFileVersion) bool {
 			return authority != nil && authority.Erases(repoId, file.signerSidecarId)
 		},

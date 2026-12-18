@@ -569,7 +569,13 @@ func indexExtractMail(path []byte, content []byte, settings *IndexFormatSettings
 	to := indexJoinNonEmpty(words("to"), words("cc"))
 	pieces := [][]byte{}
 	indexMimeWalk(header, body, 0, false, &pieces, settings)
-	text := indexJoinNonEmpty(pieces...)
+	var masked bytes.Buffer
+	mask := newIndexMailMask(subject, settings)
+	subject, from, to = mask.header(subject), mask.header(from), mask.header(to)
+	mask.output = &masked
+	mask.write(indexJoinNonEmpty(pieces...))
+	mask.finish()
+	text := masked.Bytes()
 	documents := []*IndexDocument{}
 	for chunk, chunkText := range indexChunks(text, settings) {
 		document := &IndexDocument{

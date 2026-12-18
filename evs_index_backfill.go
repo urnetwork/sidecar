@@ -204,10 +204,10 @@ func (self *IndexBackfiller) barrierKey() string {
 // The index at its head.
 func (self *IndexBackfiller) loadView(ctx context.Context) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     self.args.store,
-		repoId:    self.args.repoId,
-		refId:     self.args.refId,
-		repoKind:  self.args.repoKind,
+		store:    self.args.store,
+		repoId:   self.args.repoId,
+		refId:    self.args.refId,
+		repoKind: self.args.repoKind, groupInbox: self.args.groupInbox,
 		companion: self.args.companion,
 		isAdmin:   self.args.isAdmin,
 		settings:  self.args.format,

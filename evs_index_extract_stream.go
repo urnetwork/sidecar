@@ -231,7 +231,7 @@ func (self *indexStreamDocuments) Close() error {
 
 // The body text's pieces (D3): each piece that gives any byte, after the first such, opens with one SP.
 type indexStreamPieces struct {
-	text  *indexStreamDocuments
+	text  *indexMailMask
 	given bool
 	// The piece being written has given a byte.
 	opened bool
@@ -250,11 +250,11 @@ func (self *indexStreamPieces) write(text []byte) {
 	if !self.opened {
 		self.opened = true
 		if self.given {
-			self.text.Write([]byte{' '})
+			self.text.write([]byte{' '})
 		}
 		self.given = true
 	}
-	self.text.Write(text)
+	self.text.write(text)
 }
 
 // A whole piece at once.
@@ -530,6 +530,7 @@ func (self *indexMailStream) Close() error {
 	self.releaseBreak()
 	// a header block that never ended ends here, opening the text
 	self.root.end()
+	self.pieces.text.finish()
 	if err := self.text.Close(); err != nil {
 		return err
 	}
@@ -550,6 +551,8 @@ func (self *indexMailStream) beginText() {
 	}
 	subject, from := words(0), words(1)
 	to := indexJoinNonEmpty(words(2), words(3))
+	mask := newIndexMailMask(subject, self.settings)
+	subject, from, to = mask.header(subject), mask.header(from), mask.header(to)
 	self.args.template.Fields[indexFieldSubject] = subject
 	self.args.template.Fields[indexFieldFrom] = from
 	self.args.template.Fields[indexFieldTo] = to
@@ -564,7 +567,8 @@ func (self *indexMailStream) beginText() {
 		text = &indexStreamDocuments{args: self.args, err: err}
 	}
 	self.text = text
-	self.pieces = &indexStreamPieces{text: text}
+	mask.output = text
+	self.pieces = &indexStreamPieces{text: mask}
 }
 
 // A line's content, or a part of it.
