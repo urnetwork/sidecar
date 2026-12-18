@@ -145,6 +145,9 @@ type McpServerSettings struct {
 	SearchTools *sidecar.SearchToolSettings
 	// DESIGN-COMPUTE §28's support skill, whose switch decides whether its tools are registered (tools_support.go).
 	Support *sidecar.SupportSettings
+	// DESIGN-COMPUTE §20.9's skill set, whose skills skill_read answers (tools_skill.go). Nil takes the release's
+	// defaults.
+	Skill *sidecar.SkillSettings
 	// The longest line a session reads, the daemon's request bound (SidecarLocalSettings.RequestByteCount): a line
 	// past it closes the session, as a control session's does.
 	RequestByteCount int64
@@ -171,6 +174,7 @@ func NewMcpServerSettings(settings *sidecar.SidecarSettings, version string) *Mc
 		Search:           &search,
 		SearchTools:      sidecar.DefaultSearchToolSettings(),
 		Support:          settings.Support,
+		Skill:            settings.Skill,
 		RequestByteCount: settings.LocalSettings.RequestByteCount,
 		Version:          version,
 		Clock:            settings.Clock,
@@ -211,6 +215,8 @@ type McpServer struct {
 	// the search the installed search tools reach, which a hit argument resolves through (tools_hit.go); nil while no
 	// search tool is installed, which opens no hit
 	searchOf mcpSearchOfFunction
+	// the installed tools that read only the release's text and resolve no network (McpToolSpec.Release)
+	releaseTools map[string]bool
 }
 
 // A server for daemon.
@@ -487,6 +493,18 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 		}
 		network := ""
 		if params, ok := request.GetParams().(*gomcp.CallToolParamsRaw); ok {
+			if self.releaseTool(params.Name) {
+				// the release's own text: no network to resolve, so it answers a Locked or Unenrolled daemon too
+				result, err := session.limits.run(ctx, func(ctx context.Context) (any, error) {
+					ctx = context.WithValue(ctx, mcpCallContextKey{}, &McpCall{Session: session})
+					return next(ctx, method, request)
+				})
+				if err != nil {
+					return nil, err
+				}
+				answer, _ := result.(gomcp.Result)
+				return answer, nil
+			}
 			network = mcpNetworkArgument(params.Arguments)
 		}
 		if params, ok := request.GetParams().(*gomcp.ReadResourceParams); ok && strings.HasPrefix(params.URI, mcpEvsUriPrefix) {
@@ -510,6 +528,23 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 		answer, _ := result.(gomcp.Result)
 		return answer, nil
 	}
+}
+
+// Notes the installed tools that resolve no network (McpToolSpec.Release).
+func (self *McpServer) setReleaseTools(names []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.releaseTools = map[string]bool{}
+	for _, name := range names {
+		self.releaseTools[name] = true
+	}
+}
+
+// Whether the installed tool named name resolves no network.
+func (self *McpServer) releaseTool(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.releaseTools[name]
 }
 
 // A call's network, resolved by §5.8's rules and ready: refused with FAILED_PRECONDITION when none resolves, or when

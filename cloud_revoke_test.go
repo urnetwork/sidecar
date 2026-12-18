@@ -649,6 +649,7 @@ func TestCloudRevokeKeepsExactWatchAfterDifferentStatement(t *testing.T) {
 	}
 }
 
+// A plan survives both a fresh copy of the committed identity and a run-loop reconciliation that keeps it.
 func TestCloudRevokeSurvivesReconcileIdentityRefresh(t *testing.T) {
 	world := newCloudRevokeTestWorld(t)
 	world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
@@ -668,9 +669,17 @@ func TestCloudRevokeSurvivesReconcileIdentityRefresh(t *testing.T) {
 		world.sidecar.generation = &sidecarGeneration{generation: identity.Generation}
 		return identity
 	}()
+	secrets := world.sidecar.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace)
+	if err := world.sidecar.adoptIdentity(secrets); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := world.sidecar.cloudRevokeEnrollmentSnapshot().identity
+	if reloaded == nil || reloaded == identity || !reloaded.equal(identity) {
+		t.Fatal("adoption did not reload an equivalent copy of the committed identity")
+	}
 	world.sidecar.reconcileOpen()
-	if current := world.sidecar.cloudRevokeEnrollmentSnapshot().identity; current == identity || current == nil {
-		t.Fatal("the stock reconciliation did not reload the committed identity")
+	if world.sidecar.cloudRevokeEnrollmentSnapshot().identity != reloaded {
+		t.Fatal("reconciliation replaced the unchanged identity")
 	}
 	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); err != nil || calls != 1 {
 		t.Fatalf("same-binding refresh invalidated the plan or effect: %v with %d calls", err, calls)

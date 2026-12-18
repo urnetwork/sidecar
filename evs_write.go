@@ -413,11 +413,13 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		case (evsNeedsRebuild(err) || errors.Is(err, errEvsPlanEpochMoved) || errors.Is(err, errEvsRetokenSealsAgain)) &&
 			rebuilds < self.client.settings.PushRebuildCount:
 			rebuilds += 1
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 			continue
 		case evsIndexRebuilds(err, plan) && rebuilds < self.client.settings.PushRebuildCount:
 			// the index writer's own files moved, or a CUT moved the epoch: the push is planned again from a fresh
 			// read, its index entries rebuilt against the new head and erasure set (§11.14's conflict and epoch rows)
 			rebuilds += 1
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 			continue
 		case evsCreationConflict(err) && creations == nil && plan != nil:
 			// the write's own creations: the paths its writes name that the plan created, never a parent directory
@@ -440,6 +442,7 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			// planned once more from a fresh read: the removal the first read did not show sets a creation's version,
 			// and a parent another writer created takes this push's delta
 			creationErr, creationPlan = err, plan
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 		default:
 			return nil, plan, err
 		}
