@@ -6398,6 +6398,10 @@ bills them directly.
 
 - The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
   data holds one.
+- A GCP setup lists projects and billing before the user chooses one. Expiry before creation leaves no
+  stack credential. Close the app mid-create, reopen it and resume by the original id. Two requests produce
+  one stack. The status list still shows the other stacks if a VM read fails or a record was deleted
+  (QD-1857 to QD-1859).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
@@ -6430,6 +6434,9 @@ safely.
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
 - The update is a planned move that keeps the store on its disk and loses no push.
+- On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
+  owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
+  at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
 - A store holder is deleted only after the move, or with an export offered and "delete the store too" said out loud.
 
 **Also:** The region has none. The report's collateral is old. The disk is attached to a second machine.
