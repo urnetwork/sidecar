@@ -37,6 +37,29 @@ func (self *testUrEnclaveLaunch) enclaveLauncher(ctx context.Context, call *side
 	return self, nil
 }
 
+// The device chooses the room from its own observations.
+func (self *testUrEnclaveLaunch) IndexerShape(context.Context) (string, error) {
+	return "cpu-2s", nil
+}
+
+// Only the selected network can supply a room. A client cannot set the count.
+func TestUrEnclaveIndexerShape(t *testing.T) {
+	target := &testUrEnclaveLaunch{}
+	daemon := target.daemon(t)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	answer := &struct {
+		Shape string `json:"indexer_shape"`
+	}{}
+	if err := cli.callDaemon(t.Context(), urEnclaveIndexerShapeMethod, map[string]string{"network": "work"}, false, answer); err != nil || answer.Shape != "cpu-2s" {
+		t.Fatal(answer, err)
+	}
+	for _, params := range []map[string]any{{"network": "other"}, {"network": "work", "mailbox_count": 1}} {
+		if err := cli.callDaemon(t.Context(), urEnclaveIndexerShapeMethod, params, false, answer); err == nil {
+			t.Fatal("accepted an invalid shape request", params)
+		}
+	}
+}
+
 // A stopped enclave has a keeper. A new indexer defaults to a month too.
 func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveLaunchSpec) (*sidecar.EnclaveLaunchReview, error) {
 	review := &sidecar.EnclaveLaunchReview{

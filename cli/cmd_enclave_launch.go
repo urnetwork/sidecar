@@ -17,8 +17,9 @@ import (
 
 // A read and a distinct Confirm method.
 const (
-	urEnclaveLaunchPlanMethod = "enclave.launch_plan"
-	urEnclaveLaunchMethod     = "enclave.launch"
+	urEnclaveLaunchPlanMethod   = "enclave.launch_plan"
+	urEnclaveLaunchMethod       = "enclave.launch"
+	urEnclaveIndexerShapeMethod = "enclave.indexer_shape"
 )
 
 // Install both commands in the shared family.
@@ -46,6 +47,7 @@ type urEnclaveLaunchParams struct {
 
 // The launcher's local methods, shared across the daemon and app paths.
 type urEnclaveLauncher interface {
+	IndexerShape(context.Context) (string, error)
 	Plan(context.Context, sidecar.EnclaveLaunchSpec) (*sidecar.EnclaveLaunchReview, error)
 	Launch(context.Context, sidecar.EnclaveLaunchSpec, sidecar.EnclaveLaunchReview, sidecar.SidecarActOrigin) error
 }
@@ -76,6 +78,28 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	return []*sidecar.DaemonMethod{
+		{
+			Name: urEnclaveIndexerShapeMethod,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &struct {
+					Network string `json:"network,omitempty"`
+				}{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				launcher, err := host.enclaveLauncher(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				shape, err := launcher.IndexerShape(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return struct {
+					Shape string `json:"indexer_shape"`
+				}{Shape: shape}, nil
+			},
+		},
 		{
 			Name: urEnclaveLaunchPlanMethod,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {

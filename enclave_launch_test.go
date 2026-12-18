@@ -19,19 +19,62 @@ import (
 
 // The local quote, synthetic approval and one observable provisioning call.
 type testEnclaveLaunch struct {
-	launch   *EnclaveLauncher
-	net      *testEnclaveNet
-	vault    *testEnclaveDirectory
-	quote    EnclaveLaunchQuote
-	verdict  ComputeDisclosureVerdict
-	request  []byte
-	deciding func()
-	done     *EnclaveLaunchReview
+	launch    *EnclaveLauncher
+	net       *testEnclaveNet
+	vault     *testEnclaveDirectory
+	quote     EnclaveLaunchQuote
+	mailboxes int
+	verdict   ComputeDisclosureVerdict
+	request   []byte
+	deciding  func()
+	done      *EnclaveLaunchReview
 }
 
 // Replies only from the mutable local offer.
 func (self *testEnclaveLaunch) Quote(ctx context.Context, review EnclaveLaunchReview) (EnclaveLaunchQuote, error) {
 	return self.quote, nil
+}
+
+// The signed network's current mailbox count can change during an approval.
+func (self *testEnclaveLaunch) QuoteIndexer(ctx context.Context, networkId Id, reserveMonth bool) (EnclaveIndexerQuote, error) {
+	if networkId != self.net.networkId {
+		return EnclaveIndexerQuote{}, ErrEnclaveIndexerUnavailable
+	}
+	quote := EnclaveIndexerQuote{
+		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: EnclaveIndexerShapeFor(nil, self.mailboxes).ShapeId,
+		MailboxCount: self.mailboxes, MonthlyNanoUsd: 4_380_000_000, HourNanoUsd: self.quote.HourNanoUsd,
+		ReserveOptOut: !reserveMonth, ReserveFunded: true, PinnedHost: true, Disclosure: "Synthetic room",
+	}
+	if reserveMonth {
+		quote.ReserveNanoUsd = 4_320_000_000
+	}
+	return quote, nil
+}
+
+// A change of room after the review cannot authorize a different shape.
+func TestEnclaveLaunchIndexerShape(t *testing.T) {
+	test := newTestEnclaveLaunch(t, true)
+	test.mailboxes = 5
+	ctx := t.Context()
+	shape, err := test.launch.IndexerShape(ctx)
+	if err != nil || shape != "cpu-1" {
+		t.Fatal("small network", shape, err)
+	}
+	spec := EnclaveLaunchSpec{Name: "studio", Role: "indexer", Shape: shape}
+	review, err := test.launch.Plan(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.deciding = func() { test.mailboxes++ }
+	if err := test.launch.Launch(ctx, spec, *review, SidecarActConfirmed); !errors.Is(err, ErrSidecarEffectNotDone) || test.done != nil {
+		t.Fatal("outdated shape reached the provider", err)
+	}
+	if shape, err := test.launch.IndexerShape(ctx); err != nil || shape != "cpu-2s" {
+		t.Fatal("additional mailboxes", shape, err)
+	}
+	if _, err := newTestEnclaveLaunch(t, false).launch.IndexerShape(ctx); !errors.Is(err, ErrEnclaveIndexerAdmin) {
+		t.Fatal("ordinary member received a network quote", err)
+	}
 }
 
 // Retain exactly what the approving device was asked to sign. A change
