@@ -274,3 +274,26 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 		}
 	}
 }
+
+// DUE-15. A priced later call that would fit the nominal budget must
+// leave the final checks' reserve unspent, without opening a ledger hold.
+func TestHarnessDeadlineReservesFinalCheckRoom(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	cap := uint64(harnessRunBudgetTestWorstCase)
+	newAgent := func(later bool) *harnessAgent {
+		return world.agent(t, &HarnessAgentSpec{laterStep: later, Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: cap}}).(*harnessAgent)
+	}
+	first, later := newAgent(false), newAgent(true)
+	selection := &InferCatalogResolution{Name: harnessTestModel, Entry: testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)}
+	hold, refused := first.admitRunBudget(selection)
+	if refused != nil || hold == nil {
+		t.Fatalf("first pass lost its budget: %v", refused)
+	}
+	hold.release()
+	if hold, refused = later.admitRunBudget(selection); hold != nil || refused == nil || refused.Reason != InferQuotaReasonBudget {
+		t.Fatalf("later budget admission: %v %v", hold, refused)
+	}
+	if world.runBudgets.holds() != 0 || world.runBudgets.room(later.run.Id(), cap) != cap {
+		t.Fatal("a refused later call charged the ledger")
+	}
+}

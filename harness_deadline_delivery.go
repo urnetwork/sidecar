@@ -370,47 +370,82 @@ func (self *harnessAgent) closeLaterWorkspace() {
 	self.delivery.laterActive = 0
 }
 
-// Keep a low-risk verified change. A change to existing work needs a single
-// file, exercised by an independent parser or check. A conflicting base stays.
+// Lock the complete observed slice in a stable order. New files may
+// travel together if each has a check. Replacing a prior output stays a
+// single-file change, and every checked input must still match its base.
 func (self *harnessAgent) keepLater(files map[string][]byte) error {
 	d, state := &self.delivery, &self.deadline
 	state.lock.Lock()
 	base := state.base
 	state.lock.Unlock()
+	names := slices.Sorted(maps.Keys(files))
+	before := map[string][]byte{}
 	changed := []string{}
-	for name, data := range files {
-		if before, ok := base[name]; ok && before == sha256.Sum256(data) {
-			continue
+	replacing := false
+	for _, name := range names {
+		held, err := harnessWorkspacePath(name)
+		if err != nil || held != name || name == "." {
+			return ErrHarnessWorkspacePath
 		}
-		changed = append(changed, name)
-	}
-	slices.Sort(changed)
-	if len(changed) != 1 {
-		return errors.New("Offer this change separately. It needs a single verified slice.")
-	}
-	name := changed[0]
-	checked, err := harnessParseFile(name, files[name])
-	if !checked || err != nil {
-		return errors.New("Offer this change separately. No file check passed.")
-	}
-	return self.workspace.withMutation(name, func() error {
+		lock := self.workspace.pathLock(name)
+		lock.Lock()
+		defer lock.Unlock()
 		original, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
 		if digest, ok := base[name]; ok {
 			if err != nil || sha256.Sum256(original) != digest {
 				return errors.New("The base has changed.")
 			}
+			if digest == sha256.Sum256(files[name]) {
+				continue
+			}
+			before[name] = original
+			replacing = true
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return errors.New("The destination has changed.")
 		}
+		if len(d.laterStep.Makes) > 0 && !slices.Contains(d.laterStep.Makes, name) {
+			return errors.New("Offer this change separately. It changes work outside the agreed slice.")
+		}
+		checked, err := harnessParseFile(name, files[name])
+		if !checked || err != nil {
+			return errors.New("Offer this change separately. No file check passed.")
+		}
+		changed = append(changed, name)
+	}
+	if len(changed) == 0 || replacing && len(changed) > 1 {
+		return errors.New("Offer this change separately. It needs a single verified slice.")
+	}
+	rollback := func(written []string, cause error) error {
+		failures := []error{cause}
+		for i := len(written) - 1; i >= 0; i-- {
+			name := written[i]
+			var err error
+			if original, ok := before[name]; ok {
+				err = self.workspace.writeWithMutation(name, original)
+			} else {
+				err = self.workspace.undoCreatedFile(name)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				failures = append(failures, err)
+			}
+		}
+		return errors.Join(failures...)
+	}
+	for i, name := range changed {
 		if self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
-			return errors.New("The deadline has passed.")
+			return rollback(changed[:i], errors.New("The deadline has passed."))
 		}
 		if err := self.workspace.writeWithMutation(name, files[name]); err != nil {
-			return err
+			return rollback(changed[:i+1], err)
 		}
+	}
+	if self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
+		return rollback(changed, errors.New("The deadline has passed."))
+	}
+	for _, name := range changed {
 		d.outputs[name] = sha256.Sum256(files[name])
-		return nil
-	})
+	}
+	return nil
 }
 
 // Failed or expired later candidates are kept as evidence on their own

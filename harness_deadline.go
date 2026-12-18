@@ -37,6 +37,8 @@ type HarnessDeadlineSettings struct {
 	MinimumBufferPercent int
 	HistoryCount         int
 	NotifyFirstPass      bool
+	// The fraction of each run cap left for final checks, in percent.
+	CheckReservePercent int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
