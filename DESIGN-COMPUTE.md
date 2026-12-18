@@ -6125,7 +6125,7 @@ The implicit document (DESIGN §8.5) gains, each rule once its network turns its
 |---|---|---|
 | `model:*` infer | every member device and its agents | the same, under the Team's budgets |
 | Budgets the broker enforces by default | per agent id (in-daemon agents, gateway harnesses, Harness agents) and per tagged subject: $5 a day, $50 a month; per untagged device, for calls naming no agent: $20 a day, $200 a month; per untagged device across all its agents and calls: $50 a day (CO-41); each a cap on what its subjects are charged (§9.7) | the same unless the policy says otherwise |
-| `compute:enclave` create | the owner's untagged devices, each create an outward action | members' untagged devices, each create an outward action |
+| `compute:enclave` create (QD-2124) | the owner’s current untagged person devices with both `compute_policy` and `enclaves` active, each create an outward action | members’ current untagged person devices under the same conditions |
 | `ssh` | the sponsor's untagged devices to its enclaves as `agent` and `root`, `root` only after the person’s confirmation, by `ur ssh` or `ur enclave ssh`. Refuse `edit` (§12.8, §12.9); the sponsor's agents as `agent`, which lands in the agents' container as its root (§11.10); no one to the indexer enclave (§11.10) | the same; another member only by a requested grant the sponsor's consented device approves (`autogroup:dst-owner`, DESIGN §8.8), never by an admin's rule alone and never as `root` (CO-43, §12.5), that member's prompts, steers and stops spending the sponsor's budget (Q-HARN-9) |
 | `compute:buy` | the owner | Owner and Billing admin |
 | `compute:search` query | every member device and its agents, under their budgets (Q-SRCH-4) | the same |
