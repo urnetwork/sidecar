@@ -267,19 +267,19 @@ type harnessThreadFileTool struct {
 }
 
 // Returns the tool name as it appears to the model.
-func (*harnessThreadFileTool) Name() string { return HarnessToolThreadFile }
+func (self *harnessThreadFileTool) Name() string { return HarnessToolThreadFile }
 
 // Describes when to file a thread and what each takes.
-func (*harnessThreadFileTool) Description() string { return harnessThreadFileDescription }
+func (self *harnessThreadFileTool) Description() string { return harnessThreadFileDescription }
 
 // Returns the argument schema for the model.
-func (*harnessThreadFileTool) Schema() []byte { return []byte(harnessThreadFileSchema) }
+func (self *harnessThreadFileTool) Schema() []byte { return []byte(harnessThreadFileSchema) }
 
 // Runs the call in sequence with the other tools in its batch.
-func (*harnessThreadFileTool) Mode() string { return HarnessToolSequential }
+func (self *harnessThreadFileTool) Mode() string { return HarnessToolSequential }
 
 // Writes to the person's record, so the write tier.
-func (*harnessThreadFileTool) Tier() string { return HarnessToolTierWrite }
+func (self *harnessThreadFileTool) Tier() string { return HarnessToolTierWrite }
 
 // One filing as the model writes it.
 type harnessThreadFiling struct {
@@ -458,19 +458,19 @@ type harnessThreadsListTool struct {
 }
 
 // Returns the tool name as it appears to the model.
-func (*harnessThreadsListTool) Name() string { return HarnessToolThreadsList }
+func (self *harnessThreadsListTool) Name() string { return HarnessToolThreadsList }
 
 // Describes what the list holds.
-func (*harnessThreadsListTool) Description() string { return harnessThreadsListDescription }
+func (self *harnessThreadsListTool) Description() string { return harnessThreadsListDescription }
 
 // Returns the argument schema for the model.
-func (*harnessThreadsListTool) Schema() []byte { return []byte(harnessThreadsListSchema) }
+func (self *harnessThreadsListTool) Schema() []byte { return []byte(harnessThreadsListSchema) }
 
 // Runs the call beside the other tools in its batch.
-func (*harnessThreadsListTool) Mode() string { return HarnessToolParallel }
+func (self *harnessThreadsListTool) Mode() string { return HarnessToolParallel }
 
 // Only reads, so the read tier.
-func (*harnessThreadsListTool) Tier() string { return HarnessToolTierRead }
+func (self *harnessThreadsListTool) Tier() string { return HarnessToolTierRead }
 
 // Lists the threads in the run's folders, or under where.
 func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
