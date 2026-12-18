@@ -766,6 +766,14 @@ func programActions(program *Program, tagged bool) []string {
 	}
 	actions := []string{"run", "stop", "favorite", "export", "share"}
 	if program.Trusted {
+		if program.Kind == ProgramKindTemplate && program.Template != nil {
+			if len(program.Template.Checks) != 0 {
+				actions = append(actions, "template_checks")
+			}
+			if program.Template.Id == "evals" {
+				actions = append(actions, "template_report")
+			}
+		}
 		return append(actions, "schedule")
 	}
 	return append(actions, "trust")

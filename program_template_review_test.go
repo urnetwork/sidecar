@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -110,4 +111,27 @@ func TestProgramTemplateReviewPrivate(t *testing.T) {
 	if result, err := service.report(t.Context(), id); err != nil || result.Report.Verdict != "helps" {
 		t.Fatal("lost measured verdict", err)
 	}
+}
+
+// T14 offers read-only navigation to the owner of an installed program.
+// A display label is never enough to classify a template or expose a result.
+func TestProgramTemplateReviewActions(t *testing.T) {
+	program := &Program{Kind: ProgramKindTemplate, Trusted: true, Template: &ProgramTemplate{Id: "evals"}}
+	assertActions := func(tagged, checks, report bool) {
+		t.Helper()
+		actions := programActions(program, tagged)
+		if slices.Contains(actions, "template_checks") != checks || slices.Contains(actions, "template_report") != report {
+			t.Fatalf("wrong review targets %v", actions)
+		}
+	}
+	assertActions(false, false, true)
+	assertActions(true, false, false)
+	program.Template = &ProgramTemplate{Id: "guardrails", Checks: []ProgramTemplateCheck{{Tool: "lint", Language: "Go"}}}
+	assertActions(false, true, false)
+	assertActions(true, false, false)
+	program.Trusted = false
+	assertActions(false, false, false)
+	program.Trusted = true
+	program.Kind = ProgramKindPrompt
+	assertActions(false, false, false)
 }
