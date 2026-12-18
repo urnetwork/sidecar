@@ -52,7 +52,7 @@ func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
 	}
 	events := log.until(t, HarnessEventQuestion)
 	request := events[len(events)-1].Question()
-	if request == nil || request.Tainted || !request.Attended || request.RunId != agent.Run().Id() {
+	if request == nil || request.Working || request.Tainted || !request.Attended || request.RunId != agent.Run().Id() {
 		t.Fatalf("question: %+v", request)
 	}
 	if calls := world.router.made(); len(calls) != 1 {
@@ -64,7 +64,7 @@ func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
 	}
 	if peek.Work != nil || peek.Activity == nil || peek.Activity.Busy != AgentStateWaiting || peek.Activity.NeedsYou != 1 ||
 		peek.Activity.Oldest == nil || peek.Activity.Oldest.Kind != AgentWorkAttentionQuestion ||
-		peek.Activity.Oldest.Id != request.Id.String() || len(peek.Questions) != 1 || peek.Questions[0].Id != request.Id {
+		peek.Activity.Oldest.Id != request.Id.String() || len(peek.Questions) != 1 || peek.Questions[0].Working || peek.Questions[0].Id != request.Id {
 		t.Fatalf("question without a plan: %+v", peek)
 	}
 	other := "  Deliver it to my drafts.  "

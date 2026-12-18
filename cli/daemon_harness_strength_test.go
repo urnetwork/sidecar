@@ -9,10 +9,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,24 +31,40 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// The weak prompt, verbatim from DESIGN-COMPUTE §7.4: a weak agent's skill section holds it after the salt line and
-// before the sidecar skill.
-const testHarnessStrengthWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
-Nothing else is decided for you: how you approach the task, the order of the work and how you use your
-context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
-them. Give a part of the work to a child only when it needs its own context, or when running it beside
-the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
-work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
-the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
-budget left, the time used of the deadline with its phase, and the turns without progress once they
-count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
-work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
-pass, and once they are past due no later step starts until they are; later steps are kept only where
-the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
-When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
-what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
-environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
-and say what you produced and where.`
+// A daemon with a thread store teaches the strong worker how to account for
+// open work before it finishes (§36.10).
+const testHarnessStrengthThreads = `Before you finish, account for what you leave. Put every question for the person through ask_person,
+never only in your last message. In your last plan, mark each of the person's asks answered, saying
+where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
+is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
+Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.`
+
+// Compare the exact local release text, including rewritten weak skill commands
+// and strong limit guidance. The fixture has no thread store. The local daemon
+// does, so its strong worker receives one more fixed paragraph.
+func testHarnessStrengthSystem(t *testing.T, strength sidecar.HarnessStrength) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "harness_heads", "local-"+string(strength)+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := bytes.Cut(data, []byte("\n"))
+	var message struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(first, &message); err != nil {
+		t.Fatal(err)
+	}
+	salt, text := sidecar.InferCacheSaltCut(message.Content)
+	if message.Role != "system" || salt == "" || text == "" {
+		t.Fatalf("missing system text for %s", strength)
+	}
+	if strength == sidecar.HarnessStrengthStrong {
+		return testHarnessStrengthThreads + "\n\n" + text
+	}
+	return text
+}
 
 // The plan reminder a strong agent takes after five worked turns with no plan, at most twice a run (DESIGN-UI
 // Q-UI-101).
@@ -526,30 +545,6 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	if !slices.Contains(weakTools, "ur") || slices.Contains(weakTools, "ls") || !slices.Contains(weakTools, sidecar.AgentToolWorkPlan) || len(strongTools) <= len(weakTools) {
 		t.Fatalf("the sets to expect: weak %v, strong %v", weakTools, strongTools)
 	}
-	skillText, err := sidecar.SkillText(sidecar.SkillProfileLocal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the system text after the salt line: the skill section's text, then the skills the tools come with, by name
-	systemOf := func(first string, tools []string) string {
-		skills := map[string]string{}
-		for _, name := range tools {
-			_, spec, ok := registry.Tool(name, sidecar.HarnessProfileLocal)
-			if !ok || spec.Skill == nil {
-				continue
-			}
-			if _, held := skills[spec.Skill.Name]; !held {
-				skills[spec.Skill.Name] = spec.Skill.Text
-			}
-		}
-		texts := []string{first}
-		for _, name := range slices.Sorted(maps.Keys(skills)) {
-			if skills[name] != "" {
-				texts = append(texts, skills[name])
-			}
-		}
-		return strings.Join(texts, "\n\n")
-	}
 	// the system text a call received after its salt line, and its tools' names
 	received := func(call *computetest.ScriptedCall) (string, []string) {
 		t.Helper()
@@ -613,10 +608,10 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	}
 
 	run("weak-agent", testHarnessStrengthWeakName, testHarnessStrengthWeakPin, sidecar.HarnessStrengthWeak,
-		systemOf(testHarnessStrengthWeakPrompt+"\n\n"+skillText, weakTools), weakTools, make([]int, testHarnessStrengthMaxTurns))
+		testHarnessStrengthSystem(t, sidecar.HarnessStrengthWeak), weakTools, make([]int, testHarnessStrengthMaxTurns))
 	// five worked turns, a reminder, one more, the second and last
 	run("strong-agent", testHarnessStrengthStrongName, testHarnessStrengthStrongPin, sidecar.HarnessStrengthStrong,
-		systemOf(skillText, strongTools), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
+		testHarnessStrengthSystem(t, sidecar.HarnessStrengthStrong), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
 
 	// a weak agent loads a tool at the terminal (HARNESS-MODES's runtime contracts): its model calls tools_load for
 	// find, a strong-set tool the weak set leaves out, and find in the same batch, which is not declared yet; the next
@@ -736,7 +731,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	}
 	// The provider sees the new pin and the run's original prompt and tools.
 	system, sentTools := received(call)
-	if want := systemOf(testHarnessStrengthWeakPrompt+"\n\n"+skillText, weakTools); system != want {
+	if want := testHarnessStrengthSystem(t, sidecar.HarnessStrengthWeak); system != want {
 		t.Fatalf("the repinned call's system text:\n%s\nwant:\n%s", system, want)
 	}
 	if !slices.Equal(sentTools, weakTools) {
