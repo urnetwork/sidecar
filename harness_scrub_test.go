@@ -251,8 +251,8 @@ func TestScrubCheckedRequestIdentity(t *testing.T) {
 	original := last.Parts[0].Text
 	key := testScrubToken("ur_sk_", testScrubAlnum, 32, 59)
 	last.Parts[0].Text = original + " " + key
-	copy := world.agent.liveCheckRequest(request, prepared.selection)
-	if copy == request || !strings.Contains(last.Text(), key) || strings.Contains(copy.Messages[len(copy.Messages)-1].Text(), key) {
+	projected := world.agent.liveCheckRequest(request, prepared.selection)
+	if projected == request || !strings.Contains(last.Text(), key) || strings.Contains(projected.Messages[len(projected.Messages)-1].Text(), key) {
 		t.Fatal("a changed request lost separation")
 	}
 }
@@ -270,10 +270,10 @@ func TestScrubStreamScopeAndLimit(t *testing.T) {
 	var events []InferEvent
 	stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) { events = append(events, *event) }}
 	text := func(value string) { stream.accept(&InferEvent{Kind: InferEventText, Text: value}) }
-	text("det")
-	text("ails")
-	text(" now")
-	if len(events) != 2 || events[0].Text != "det" || events[1].Text != "ails" {
+	text("u")
+	text("r")
+	text(" urn_")
+	if len(events) != 2 || events[0].Text != "u" || events[1].Text != "r" {
 		t.Fatal("a safe boundary changed the preceding frames")
 	}
 	text("123456789")

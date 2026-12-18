@@ -107,9 +107,41 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 	}
 	self.pending = append(self.pending, event.Text)
 	self.pendingByteCount += len(event.Text)
-	if scrubStreamSpace(event.Text[len(event.Text)-1]) {
+	if scrubStreamSpace(event.Text[len(event.Text)-1]) || len(self.pending) == 1 && self.plainWordEnd(event.Text) {
 		self.release(false)
 	}
+}
+
+// A provider may wait for its first ordinary text to reach the caller
+// before cancellation. Release complete prose without waiting for another
+// delta. An open token, a possible encoded run or a partial mandatory
+// prefix still needs lookahead. release keeps the listed-value window.
+func (self *harnessScrubStream) plainWordEnd(text string) bool {
+	last := text[strings.LastIndexAny(text, " \r\n\t")+1:]
+	if self.list != nil || len(last) == 0 || len(last) >= self.check.Settings().DecodeMinRunByteCount {
+		return false
+	}
+	for _, b := range []byte(last) {
+		if b < 'a' || 'z' < b {
+			return false
+		}
+	}
+	for _, rule := range redactRules {
+		if !scrubAlwaysRuleIds[rule.id] {
+			continue
+		}
+		for _, prefix := range rule.keywords {
+			for i := 1; i <= len(prefix) && i <= len(last); i++ {
+				if strings.HasSuffix(last, prefix[:i]) {
+					return false
+				}
+			}
+		}
+	}
+	// The lowercase initial of a base64 URnetwork key precedes an
+	// uppercase letter. Other mandatory runs start with punctuation,
+	// digits or uppercase letters in these encodings.
+	return !strings.HasSuffix(last, "d")
 }
 
 // These separators cannot occur inside base64, hex, percent runs or an
