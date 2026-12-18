@@ -27,6 +27,8 @@ const (
 	InferErrorCapacity InferErrorCode = "capacity"
 	// An explicitly selected model exit could not open before its wait expired.
 	InferErrorEgressUnavailable InferErrorCode = "egress_unavailable"
+	// A login or the person's tier cannot serve this model.
+	InferErrorPlanNotAllowed InferErrorCode = "plan_not_allowed"
 	// The balance, a budget or open holds stand in the way: Reason says which (§6.6).
 	InferErrorInsufficientQuota InferErrorCode = "insufficient_quota"
 	// The request is too large for the model, or for the direct path's window.

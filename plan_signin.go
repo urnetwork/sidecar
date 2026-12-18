@@ -159,6 +159,8 @@ type planSigninArgs struct {
 
 // The person's plan sign-ins on one device: see the file header. Safe for concurrent use.
 type PlanSignin struct {
+	// The owner refreshes a personal catalog after the login has been saved.
+	signedIn        func(context.Context, *ConnectionEntry)
 	store           *PlanStore
 	disclosures     func() (PlanConnectDisclosure, error)
 	approvalCapable func() (bool, error)
@@ -636,6 +638,9 @@ func (self *planSigninCore) save(ctx context.Context, got *planSigninAnswer) (*C
 		Exit:            self.start.exit(),
 	})
 	self.report(err)
+	if err == nil && self.signin.signedIn != nil {
+		self.signin.signedIn(ctx, entry)
+	}
 	return entry, err
 }
 
@@ -660,6 +665,9 @@ func (self *planSigninCore) write(ctx context.Context, repoId Id, got *planSigni
 		HostId:          got.hostId,
 	})
 	self.report(err)
+	if err == nil && self.signin.signedIn != nil {
+		self.signin.signedIn(ctx, entry)
+	}
 	return entry, err
 }
 
