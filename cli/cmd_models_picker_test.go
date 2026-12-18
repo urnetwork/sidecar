@@ -86,7 +86,7 @@ func TestUrHarnessPickerCombination(t *testing.T) {
 		}
 	}
 	if !strings.Contains(tty.written.String(), mentor.DisclosureLine) {
-		t.Fatalf("missing mentor disclosure %q", tty.written)
+		t.Fatalf("missing mentor disclosure %q", tty.written.String())
 	}
 	calls, _, _ := stand.recorded()
 	if !slices.Equal(calls, []string{sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsList}) {
