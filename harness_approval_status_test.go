@@ -31,8 +31,11 @@ func TestHarnessPublishesApprovalWaitAcrossSlowTimer(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	router.script(first, harnessTextCall("The edit is complete."))
 	slowHook := &testStatusSlowHook{toolCallIds: make(chan string, 1), waitingIds: make(chan string, 1)}
+	// This model waits at the gate so the native slow timer remains armed.
+	settings := DefaultHarnessSettings()
+	settings.ParkCalls = false
 	harness := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{outward.Name: outward}, &HarnessArgs{
-		Gate: approval.gate, Approvals: approval.approvals,
+		Settings: settings, Gate: approval.gate, Approvals: approval.approvals,
 		TurnHooks: map[string]HarnessTurnHook{agentsTurnHookName: agentsHarnessTurnHook, "slow-observer": slowHook},
 	})
 	approval.gate.runs = harness.runs

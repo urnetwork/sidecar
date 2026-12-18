@@ -188,6 +188,8 @@ type HarnessPiMessage struct {
 	object harnessPiObject
 	// The offered tools of the live inference that produced this assistant. Never part of the message's JSON.
 	toolAdmission *harnessToolAdmission
+	// Results already running when this response finished. Never serialized.
+	earlyReads []*harnessEarlyRead
 }
 
 // A user message: content a string, or blocks where there are images (the text first).
@@ -495,5 +497,6 @@ func (self *HarnessPiMessage) UnmarshalJSON(data []byte) error {
 	}
 	self.object = object
 	self.toolAdmission = nil
+	self.earlyReads = nil
 	return nil
 }
