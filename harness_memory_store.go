@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -62,6 +63,7 @@ type harnessMemoryStore struct {
 	store    *MemberHarnessConfig
 	place    *memberHarnessConfigPlace
 	redactor *Redactor
+	project  func([]byte) ([]byte, int, error)
 }
 
 // Require the reading device to be an ordinary consented member device.
@@ -122,7 +124,63 @@ func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) 
 	if err != nil {
 		return nil, err
 	}
-	return harnessReadMemory(read)
+	return storage.read(read)
+}
+
+// The personal redactor applies today's rules to old bytes without adding
+// sightings, forwarding destinations or questions to the current session.
+type harnessMemoryProjector interface {
+	projectDetached([]byte) ([]byte, int, error)
+}
+
+// The capture redactor is also the fail-closed reader on hosts without a
+// personal list implementation. A failed personal projection never falls back.
+func (self *harnessMemoryStore) projectField(text []byte) ([]byte, int, error) {
+	if self.project != nil {
+		return self.project(text)
+	}
+	if self.redactor == nil {
+		return nil, 0, ErrHarnessConfigUnavailable
+	}
+	if history, ok := any(self.redactor).(harnessMemoryProjector); ok {
+		return history.projectDetached(text)
+	}
+	clean, matches := self.redactor.Redact(text)
+	return clean, len(matches), nil
+}
+
+// Only a canonical Pi entry id is operational provenance. Earlier or
+// imported source descriptions must pass through the same filter as a note.
+func (self *HarnessMemoryEntry) memoryFields() []*string {
+	fields := []*string{&self.Text, &self.Why, &self.How}
+	if len(self.Source) == 8 && self.Source == strings.ToLower(self.Source) {
+		if _, err := hex.DecodeString(self.Source); err == nil {
+			return fields
+		}
+	}
+	return append(fields, &self.Source)
+}
+
+// Decode to a private copy before applying the current rules. A projection
+// failure withholds the entire snapshot, including from a competing edit.
+func (self *harnessMemoryStore) read(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
+	memory, err := harnessReadMemory(read)
+	if err != nil {
+		return nil, err
+	}
+	for i := range memory.Entries {
+		for _, field := range memory.Entries[i].memoryFields() {
+			if *field == "" {
+				continue
+			}
+			text, _, err := self.projectField([]byte(*field))
+			if err != nil {
+				return nil, err
+			}
+			*field = string(text)
+		}
+	}
+	return memory, nil
 }
 
 // Redact each text separately before any bytes can enter durable storage.
@@ -130,7 +188,10 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 	if self.redactor == nil {
 		return ErrHarnessConfigUnavailable
 	}
-	for _, field := range []*string{&entry.Text, &entry.Why, &entry.How} {
+	for _, field := range entry.memoryFields() {
+		if *field == "" {
+			continue
+		}
 		clean, _ := self.redactor.Redact([]byte(*field))
 		*field = string(clean)
 	}
@@ -140,12 +201,19 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 // One typed transaction. The closure runs again on a competing device's write.
 func (self *harnessMemoryStore) update(ctx context.Context, change func(*HarnessMemory) error) (*HarnessMemory, error) {
 	read, err := self.write(ctx, self, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-		memory, err := harnessReadMemory(read)
+		memory, err := self.read(read)
 		if err != nil {
 			return nil, err
 		}
 		if err := change(memory); err != nil {
 			return nil, err
+		}
+		// A rewrite includes retained notes. Recheck their write permissions
+		// even when the only requested change was the enabled flag.
+		for i := range memory.Entries {
+			if err := self.redact(&memory.Entries[i]); err != nil {
+				return nil, err
+			}
 		}
 		memory.Vault, memory.Version = Id{}, 0
 		encoded, err := json.Marshal(memory)
@@ -157,7 +225,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 	if err != nil {
 		return nil, err
 	}
-	return harnessReadMemory(read)
+	return self.read(read)
 }
 
 // The app's confirmed, version-bound Settings action.
