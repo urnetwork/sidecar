@@ -13,8 +13,21 @@ import (
 // A local command must never ask for a remote. The normal tool call path
 // also checks the agent's call and returns structured details.
 func TestGitPageToolSharesAgentFiles(t *testing.T) {
-	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	run := newHarnessTestRun(t, runs, nil)
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), NewSidecarMemoryKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	networkId := NewId()
+	enrollTestNetwork(t, instance, networkId)
+	clock := newHarnessTestClock()
+	runs, err := NewRunStore(instance.Store(&networkId), defaultSidecarMcpSettings(), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := NewHarnessRun(t.Context(), &HarnessRunArgs{Runs: runs, RunId: NewId(), AgentId: NewId()})
+	if err != nil {
+		t.Fatal(err)
+	}
 	capBytes := harnessLegWorkspaceByteCount(DefaultHarnessSettings())
 	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{CapByteCount: capBytes})
 	if err != nil {
@@ -30,7 +43,7 @@ func TestGitPageToolSharesAgentFiles(t *testing.T) {
 			return nil, errGitToolRepoUnlisted
 		},
 	}
-	tool.settings.Clock = newHarnessTestClock()
+	tool.settings.Clock = clock
 	use := func(args ...string) string {
 		t.Helper()
 		spec := harnessToolSpecs[HarnessToolGit]
