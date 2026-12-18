@@ -353,6 +353,7 @@ type EnclaveCreateRequest struct {
 	BootstrapSha256    []byte                 `protobuf:"bytes,5,opt,name=bootstrap_sha256,json=bootstrapSha256,proto3" json:"bootstrap_sha256,omitempty"` // SHA-256 of bootstrap
 	Decisions          [][]byte               `protobuf:"bytes,6,rep,name=decisions,proto3" json:"decisions,omitempty"`                                    // each ApprovalDecision's Signed as stored
 	Action             []byte                 `protobuf:"bytes,7,opt,name=action,proto3" json:"action,omitempty"`                                          // the stored CanonicalAction of kind 19 at version 5
+	StartAuthority     uint32                 `protobuf:"varint,8,opt,name=start_authority,json=startAuthority,proto3" json:"start_authority,omitempty"`   // 0 kind 19, 1 explicit personal start, 2 designated keeper (QD-2076).
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -434,6 +435,13 @@ func (x *EnclaveCreateRequest) GetAction() []byte {
 		return x.Action
 	}
 	return nil
+}
+
+func (x *EnclaveCreateRequest) GetStartAuthority() uint32 {
+	if x != nil {
+		return x.StartAuthority
+	}
+	return 0
 }
 
 // GET compute/v1/enclaves' and GET …/{id}'s answer for one enclave (§14.3): what compute-4 holds of it, never its
@@ -683,8 +691,12 @@ type EnclaveEvidenceAnswer struct {
 	EventLog       []byte                 `protobuf:"bytes,5,opt,name=event_log,json=eventLog,proto3" json:"event_log,omitempty"`                   // EPC-1's third form: the provider's event log, whose register the device
 	// replays with SHA-256(B) as its event
 	CertificateTable []byte `protobuf:"bytes,6,opt,name=certificate_table,json=certificateTable,proto3" json:"certificate_table,omitempty"` // SEV-SNP's extended report's certificate table as the host gave it, which a
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// VLEK-signed report needs; empty under TDX and where the host gives none; the
+	// device passes it to ATTEST as AttestEvidence.CertificateTable
+	// (ctest-m14-01-enclave-vlek-table, QD-1627)
+	IdentityPublicKey []byte `protobuf:"bytes,7,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // brokered provisioning only (QD-2075), bound by keys.identity_public_key
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *EnclaveEvidenceAnswer) Reset() {
@@ -755,6 +767,13 @@ func (x *EnclaveEvidenceAnswer) GetEventLog() []byte {
 func (x *EnclaveEvidenceAnswer) GetCertificateTable() []byte {
 	if x != nil {
 		return x.CertificateTable
+	}
+	return nil
+}
+
+func (x *EnclaveEvidenceAnswer) GetIdentityPublicKey() []byte {
+	if x != nil {
+		return x.IdentityPublicKey
 	}
 	return nil
 }
@@ -1287,6 +1306,204 @@ func (x *EnclaveVmEvidencePoll) GetBootstrap() []byte {
 	return nil
 }
 
+// QD-2076. An authorized list and the two distinct /provision posts. The device relays an opaque sealed bundle
+// first. Only a separate live observation of readiness can advance the state to running. Never combine the posts.
+type EnclaveList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Enclaves      []*EnclaveView         `protobuf:"bytes,1,rep,name=enclaves,proto3" json:"enclaves,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnclaveList) Reset() {
+	*x = EnclaveList{}
+	mi := &file_protocol_enclave_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnclaveList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnclaveList) ProtoMessage() {}
+
+func (x *EnclaveList) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_enclave_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnclaveList.ProtoReflect.Descriptor instead.
+func (*EnclaveList) Descriptor() ([]byte, []int) {
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *EnclaveList) GetEnclaves() []*EnclaveView {
+	if x != nil {
+		return x.Enclaves
+	}
+	return nil
+}
+
+type EnclaveProvisionRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Incarnation     uint64                 `protobuf:"varint,1,opt,name=incarnation,proto3" json:"incarnation,omitempty"`
+	BootstrapSha256 []byte                 `protobuf:"bytes,2,opt,name=bootstrap_sha256,json=bootstrapSha256,proto3" json:"bootstrap_sha256,omitempty"`
+	SealedBundle    []byte                 `protobuf:"bytes,3,opt,name=sealed_bundle,json=sealedBundle,proto3" json:"sealed_bundle,omitempty"`
+	Ready           *EnclaveReadyReport    `protobuf:"bytes,4,opt,name=ready,proto3" json:"ready,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *EnclaveProvisionRequest) Reset() {
+	*x = EnclaveProvisionRequest{}
+	mi := &file_protocol_enclave_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnclaveProvisionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnclaveProvisionRequest) ProtoMessage() {}
+
+func (x *EnclaveProvisionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_enclave_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnclaveProvisionRequest.ProtoReflect.Descriptor instead.
+func (*EnclaveProvisionRequest) Descriptor() ([]byte, []int) {
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *EnclaveProvisionRequest) GetIncarnation() uint64 {
+	if x != nil {
+		return x.Incarnation
+	}
+	return 0
+}
+
+func (x *EnclaveProvisionRequest) GetBootstrapSha256() []byte {
+	if x != nil {
+		return x.BootstrapSha256
+	}
+	return nil
+}
+
+func (x *EnclaveProvisionRequest) GetSealedBundle() []byte {
+	if x != nil {
+		return x.SealedBundle
+	}
+	return nil
+}
+
+func (x *EnclaveProvisionRequest) GetReady() *EnclaveReadyReport {
+	if x != nil {
+		return x.Ready
+	}
+	return nil
+}
+
+type EnclaveReadyReport struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Role            EnclaveRole            `protobuf:"varint,1,opt,name=role,proto3,enum=urnetwork.sidecar.EnclaveRole" json:"role,omitempty"`
+	HostKeyVerified bool                   `protobuf:"varint,2,opt,name=host_key_verified,json=hostKeyVerified,proto3" json:"host_key_verified,omitempty"`
+	HarnessServing  bool                   `protobuf:"varint,3,opt,name=harness_serving,json=harnessServing,proto3" json:"harness_serving,omitempty"`
+	CardsTakenOver  bool                   `protobuf:"varint,4,opt,name=cards_taken_over,json=cardsTakenOver,proto3" json:"cards_taken_over,omitempty"`
+	MailReceiverUp  bool                   `protobuf:"varint,5,opt,name=mail_receiver_up,json=mailReceiverUp,proto3" json:"mail_receiver_up,omitempty"`
+	SearchUp        bool                   `protobuf:"varint,6,opt,name=search_up,json=searchUp,proto3" json:"search_up,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *EnclaveReadyReport) Reset() {
+	*x = EnclaveReadyReport{}
+	mi := &file_protocol_enclave_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnclaveReadyReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnclaveReadyReport) ProtoMessage() {}
+
+func (x *EnclaveReadyReport) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_enclave_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnclaveReadyReport.ProtoReflect.Descriptor instead.
+func (*EnclaveReadyReport) Descriptor() ([]byte, []int) {
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *EnclaveReadyReport) GetRole() EnclaveRole {
+	if x != nil {
+		return x.Role
+	}
+	return EnclaveRole_ENCLAVE_ROLE_UNSPECIFIED
+}
+
+func (x *EnclaveReadyReport) GetHostKeyVerified() bool {
+	if x != nil {
+		return x.HostKeyVerified
+	}
+	return false
+}
+
+func (x *EnclaveReadyReport) GetHarnessServing() bool {
+	if x != nil {
+		return x.HarnessServing
+	}
+	return false
+}
+
+func (x *EnclaveReadyReport) GetCardsTakenOver() bool {
+	if x != nil {
+		return x.CardsTakenOver
+	}
+	return false
+}
+
+func (x *EnclaveReadyReport) GetMailReceiverUp() bool {
+	if x != nil {
+		return x.MailReceiverUp
+	}
+	return false
+}
+
+func (x *EnclaveReadyReport) GetSearchUp() bool {
+	if x != nil {
+		return x.SearchUp
+	}
+	return false
+}
+
 var File_protocol_enclave_proto protoreflect.FileDescriptor
 
 const file_protocol_enclave_proto_rawDesc = "" +
@@ -1305,7 +1522,7 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"broker_url\x18\a \x01(\tR\tbrokerUrl\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\b \x01(\fR\tsidecarId\x12\x14\n" +
-	"\x05cloud\x18\t \x01(\tR\x05cloud\"\x90\x02\n" +
+	"\x05cloud\x18\t \x01(\tR\x05cloud\"\xb9\x02\n" +
 	"\x14EnclaveCreateRequest\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12/\n" +
 	"\x13provider_preference\x18\x02 \x03(\tR\x12providerPreference\x122\n" +
@@ -1313,7 +1530,8 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\tbootstrap\x18\x04 \x01(\fR\tbootstrap\x12)\n" +
 	"\x10bootstrap_sha256\x18\x05 \x01(\fR\x0fbootstrapSha256\x12\x1c\n" +
 	"\tdecisions\x18\x06 \x03(\fR\tdecisions\x12\x16\n" +
-	"\x06action\x18\a \x01(\fR\x06action\"\x86\x04\n" +
+	"\x06action\x18\a \x01(\fR\x06action\x12'\n" +
+	"\x0fstart_authority\x18\b \x01(\rR\x0estartAuthority\"\x86\x04\n" +
 	"\vEnclaveView\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12 \n" +
@@ -1340,14 +1558,15 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x13ssh_host_public_key\x18\x02 \x01(\fR\x10sshHostPublicKey\x12.\n" +
 	"\x13identity_public_key\x18\x03 \x01(\fR\x11identityPublicKey\x12*\n" +
 	"\x11client_public_key\x18\x04 \x01(\fR\x0fclientPublicKey\x12*\n" +
-	"\x11reader_public_key\x18\x05 \x01(\fR\x0freaderPublicKey\"\x9e\x02\n" +
+	"\x11reader_public_key\x18\x05 \x01(\fR\x0freaderPublicKey\"\xce\x02\n" +
 	"\x15EnclaveEvidenceAnswer\x12\x1a\n" +
 	"\bevidence\x18\x01 \x01(\fR\bevidence\x12!\n" +
 	"\fgpu_evidence\x18\x02 \x03(\fR\vgpuEvidence\x128\n" +
 	"\x04keys\x18\x03 \x01(\v2$.urnetwork.sidecar.EnclavePublicKeysR\x04keys\x12B\n" +
 	"\x0fsetup_statement\x18\x04 \x01(\v2\x19.urnetwork.sidecar.SignedR\x0esetupStatement\x12\x1b\n" +
 	"\tevent_log\x18\x05 \x01(\fR\beventLog\x12+\n" +
-	"\x11certificate_table\x18\x06 \x01(\fR\x10certificateTable\"\xfb\x01\n" +
+	"\x11certificate_table\x18\x06 \x01(\fR\x10certificateTable\x12.\n" +
+	"\x13identity_public_key\x18\a \x01(\fR\x11identityPublicKey\"\xfb\x01\n" +
 	"\x16EnclaveProvisionBundle\x12\x19\n" +
 	"\bauth_key\x18\x01 \x01(\tR\aauthKey\x12%\n" +
 	"\x0egenesis_sha256\x18\x02 \x01(\fR\rgenesisSha256\x12.\n" +
@@ -1385,7 +1604,21 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x15EnclaveVmEvidencePoll\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12#\n" +
 	"\rsealed_bundle\x18\x02 \x01(\fR\fsealedBundle\x12\x1c\n" +
-	"\tbootstrap\x18\x03 \x01(\fR\tbootstrap*^\n" +
+	"\tbootstrap\x18\x03 \x01(\fR\tbootstrap\"I\n" +
+	"\vEnclaveList\x12:\n" +
+	"\benclaves\x18\x01 \x03(\v2\x1e.urnetwork.sidecar.EnclaveViewR\benclaves\"\xc8\x01\n" +
+	"\x17EnclaveProvisionRequest\x12 \n" +
+	"\vincarnation\x18\x01 \x01(\x04R\vincarnation\x12)\n" +
+	"\x10bootstrap_sha256\x18\x02 \x01(\fR\x0fbootstrapSha256\x12#\n" +
+	"\rsealed_bundle\x18\x03 \x01(\fR\fsealedBundle\x12;\n" +
+	"\x05ready\x18\x04 \x01(\v2%.urnetwork.sidecar.EnclaveReadyReportR\x05ready\"\x8e\x02\n" +
+	"\x12EnclaveReadyReport\x122\n" +
+	"\x04role\x18\x01 \x01(\x0e2\x1e.urnetwork.sidecar.EnclaveRoleR\x04role\x12*\n" +
+	"\x11host_key_verified\x18\x02 \x01(\bR\x0fhostKeyVerified\x12'\n" +
+	"\x0fharness_serving\x18\x03 \x01(\bR\x0eharnessServing\x12(\n" +
+	"\x10cards_taken_over\x18\x04 \x01(\bR\x0ecardsTakenOver\x12(\n" +
+	"\x10mail_receiver_up\x18\x05 \x01(\bR\x0emailReceiverUp\x12\x1b\n" +
+	"\tsearch_up\x18\x06 \x01(\bR\bsearchUp*^\n" +
 	"\vEnclaveRole\x12\x1c\n" +
 	"\x18ENCLAVE_ROLE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ENCLAVE_ROLE_AGENTS\x10\x01\x12\x18\n" +
@@ -1426,26 +1659,29 @@ func file_protocol_enclave_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_enclave_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_protocol_enclave_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_protocol_enclave_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_protocol_enclave_proto_goTypes = []any{
-	(EnclaveRole)(0),               // 0: urnetwork.sidecar.EnclaveRole
-	(EnclaveState)(0),              // 1: urnetwork.sidecar.EnclaveState
-	(EnclaveStopCause)(0),          // 2: urnetwork.sidecar.EnclaveStopCause
-	(*EnclaveBootstrap)(nil),       // 3: urnetwork.sidecar.EnclaveBootstrap
-	(*EnclaveCreateRequest)(nil),   // 4: urnetwork.sidecar.EnclaveCreateRequest
-	(*EnclaveView)(nil),            // 5: urnetwork.sidecar.EnclaveView
-	(*EnclavePublicKeys)(nil),      // 6: urnetwork.sidecar.EnclavePublicKeys
-	(*EnclaveEvidenceAnswer)(nil),  // 7: urnetwork.sidecar.EnclaveEvidenceAnswer
-	(*EnclaveProvisionBundle)(nil), // 8: urnetwork.sidecar.EnclaveProvisionBundle
-	(*EnclaveSetupStatement)(nil),  // 9: urnetwork.sidecar.EnclaveSetupStatement
-	(*EnclaveEvidenceRequest)(nil), // 10: urnetwork.sidecar.EnclaveEvidenceRequest
-	(*EnclaveEvidenceResult)(nil),  // 11: urnetwork.sidecar.EnclaveEvidenceResult
-	(*EnclaveSettingsRequest)(nil), // 12: urnetwork.sidecar.EnclaveSettingsRequest
-	(*EnclaveSettingsResult)(nil),  // 13: urnetwork.sidecar.EnclaveSettingsResult
-	(*EnclaveVmEvidencePost)(nil),  // 14: urnetwork.sidecar.EnclaveVmEvidencePost
-	(*EnclaveVmEvidencePoll)(nil),  // 15: urnetwork.sidecar.EnclaveVmEvidencePoll
-	(*bridge.Signed)(nil),          // 16: urnetwork.sidecar.Signed
-	(*bridge.AuthPin)(nil),         // 17: urnetwork.sidecar.AuthPin
+	(EnclaveRole)(0),                // 0: urnetwork.sidecar.EnclaveRole
+	(EnclaveState)(0),               // 1: urnetwork.sidecar.EnclaveState
+	(EnclaveStopCause)(0),           // 2: urnetwork.sidecar.EnclaveStopCause
+	(*EnclaveBootstrap)(nil),        // 3: urnetwork.sidecar.EnclaveBootstrap
+	(*EnclaveCreateRequest)(nil),    // 4: urnetwork.sidecar.EnclaveCreateRequest
+	(*EnclaveView)(nil),             // 5: urnetwork.sidecar.EnclaveView
+	(*EnclavePublicKeys)(nil),       // 6: urnetwork.sidecar.EnclavePublicKeys
+	(*EnclaveEvidenceAnswer)(nil),   // 7: urnetwork.sidecar.EnclaveEvidenceAnswer
+	(*EnclaveProvisionBundle)(nil),  // 8: urnetwork.sidecar.EnclaveProvisionBundle
+	(*EnclaveSetupStatement)(nil),   // 9: urnetwork.sidecar.EnclaveSetupStatement
+	(*EnclaveEvidenceRequest)(nil),  // 10: urnetwork.sidecar.EnclaveEvidenceRequest
+	(*EnclaveEvidenceResult)(nil),   // 11: urnetwork.sidecar.EnclaveEvidenceResult
+	(*EnclaveSettingsRequest)(nil),  // 12: urnetwork.sidecar.EnclaveSettingsRequest
+	(*EnclaveSettingsResult)(nil),   // 13: urnetwork.sidecar.EnclaveSettingsResult
+	(*EnclaveVmEvidencePost)(nil),   // 14: urnetwork.sidecar.EnclaveVmEvidencePost
+	(*EnclaveVmEvidencePoll)(nil),   // 15: urnetwork.sidecar.EnclaveVmEvidencePoll
+	(*EnclaveList)(nil),             // 16: urnetwork.sidecar.EnclaveList
+	(*EnclaveProvisionRequest)(nil), // 17: urnetwork.sidecar.EnclaveProvisionRequest
+	(*EnclaveReadyReport)(nil),      // 18: urnetwork.sidecar.EnclaveReadyReport
+	(*bridge.Signed)(nil),           // 19: urnetwork.sidecar.Signed
+	(*bridge.AuthPin)(nil),          // 20: urnetwork.sidecar.AuthPin
 }
 var file_protocol_enclave_proto_depIdxs = []int32{
 	0,  // 0: urnetwork.sidecar.EnclaveBootstrap.role:type_name -> urnetwork.sidecar.EnclaveRole
@@ -1453,14 +1689,17 @@ var file_protocol_enclave_proto_depIdxs = []int32{
 	1,  // 2: urnetwork.sidecar.EnclaveView.state:type_name -> urnetwork.sidecar.EnclaveState
 	0,  // 3: urnetwork.sidecar.EnclaveView.role:type_name -> urnetwork.sidecar.EnclaveRole
 	6,  // 4: urnetwork.sidecar.EnclaveEvidenceAnswer.keys:type_name -> urnetwork.sidecar.EnclavePublicKeys
-	16, // 5: urnetwork.sidecar.EnclaveEvidenceAnswer.setup_statement:type_name -> urnetwork.sidecar.Signed
-	17, // 6: urnetwork.sidecar.EnclaveProvisionBundle.head:type_name -> urnetwork.sidecar.AuthPin
+	19, // 5: urnetwork.sidecar.EnclaveEvidenceAnswer.setup_statement:type_name -> urnetwork.sidecar.Signed
+	20, // 6: urnetwork.sidecar.EnclaveProvisionBundle.head:type_name -> urnetwork.sidecar.AuthPin
 	7,  // 7: urnetwork.sidecar.EnclaveEvidenceResult.answer:type_name -> urnetwork.sidecar.EnclaveEvidenceAnswer
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	5,  // 8: urnetwork.sidecar.EnclaveList.enclaves:type_name -> urnetwork.sidecar.EnclaveView
+	18, // 9: urnetwork.sidecar.EnclaveProvisionRequest.ready:type_name -> urnetwork.sidecar.EnclaveReadyReport
+	0,  // 10: urnetwork.sidecar.EnclaveReadyReport.role:type_name -> urnetwork.sidecar.EnclaveRole
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_protocol_enclave_proto_init() }
@@ -1474,7 +1713,7 @@ func file_protocol_enclave_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_enclave_proto_rawDesc), len(file_protocol_enclave_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   13,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

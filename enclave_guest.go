@@ -394,6 +394,7 @@ type enclaveGuestKeys struct {
 	provisioningSeed []byte
 	sshHostSeed      []byte
 	identitySeed     []byte
+	identityPublic   []byte
 	clientKeySeed    []byte
 	readerKeySeed    []byte
 	public           *protocol.EnclavePublicKeys
@@ -434,7 +435,8 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 		keys.erase()
 		return nil, err
 	}
-	identityKeySha256 := bridge.SigningKeyHash(identityKey.PublicKey())
+	keys.identityPublic = identityKey.PublicKey()
+	identityKeySha256 := bridge.SigningKeyHash(keys.identityPublic)
 	provisioningPublic, err := xWingPublic(keys.provisioningSeed)
 	if err != nil {
 		keys.erase()
@@ -777,6 +779,16 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 				// a nonce this guest does not answer gets no answer; the device that put it times out
 				self.log.Warningf("[enclave]a nonce went unanswered: %v", err)
 				continue
+			}
+			// Send the full public identity only on this brokered provisioning
+			// path. H and the quote still use the fixed hash in Keys (QD-2075).
+			self.stateLock.Lock()
+			if self.keys != nil {
+				answer.IdentityPublicKey = bytes.Clone(self.keys.identityPublic)
+			}
+			self.stateLock.Unlock()
+			if !enclaveProvisionIdentity(answer) {
+				return nil, ErrEnclaveBootFailed
 			}
 			// the broker relays the answer's bytes and decodes none of them
 			answerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(answer)
