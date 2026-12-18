@@ -158,7 +158,8 @@ const (
 	computeInvariantRepoSdk    = "sdk"
 )
 
-// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
+// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §30's PLAN,
+// §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
 // IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
 // IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, §46's GPLAN, which IC-42 names,
@@ -166,7 +167,7 @@ const (
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE", "HIMP",
+	"SUP", "PLAN", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE", "HIMP",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
