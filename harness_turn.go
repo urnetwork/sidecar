@@ -922,7 +922,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		if err != nil {
 			return nil, nil, err
 		}
-		defer engine.close()
+		defer engine.completed(false)
 	}
 	firstToken := false
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)

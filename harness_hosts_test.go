@@ -266,7 +266,12 @@ func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
 	if sample.cores(h.hosts.settings) != 20 {
 		t.Fatal("counted full hyperthreads")
 	}
-	host.sample.SoloFirstToken = time.Second
+	engine.startObservation()
+	clock.Advance(time.Second)
+	engine.firstToken(clock.Now())
+	if host.sample.SoloFirstToken != time.Second {
+		t.Fatal("first pass had no isolated speed measurement")
+	}
 	host.sample.FirstToken = 2 * time.Second
 	work.rank = harnessHostLater
 	check := func(want string) {
@@ -580,5 +585,60 @@ func TestHarnessHostsReadyMeter(t *testing.T) {
 	h.hosts.queue = nil
 	if h.hosts.idleReady(request.on.RunId, samples) != 0 {
 		t.Fatal("empty queue still ready")
+	}
+}
+
+// DUE-30. A previous fast sample cannot authorize a burst beside a new
+// first pass. The active call supplies its own observation before sharing.
+func TestHarnessHostsMeasuredEngineCompanions(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.FirstToken, sample.SoloFirstToken = time.Second, time.Second
+	h := testHarnessHostPool(t, clock, &sample)
+	if err := h.hosts.measure(sample.SidecarId, "model", 1<<20, .1, false); err != nil {
+		t.Fatal(err)
+	}
+	first := testHarnessHostWork(sample.SidecarId, "model")
+	first.model, first.localEngine = true, true
+	engine, err := h.reserveHost(t.Context(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.close()
+	engine.startObservation()
+	tail := first
+	tail.rank = harnessHostLater
+	ready := func(work harnessHostWork) bool {
+		h.hosts.stateLock.Lock()
+		defer h.hosts.stateLock.Unlock()
+		return h.hosts.fitWithLock(engine.host, work, work.targets[0], clock.Now()).resource == ""
+	}
+	if ready(tail) {
+		t.Fatal("stale latency admitted later calls")
+	}
+	clock.Advance(time.Second)
+	engine.firstToken(clock.Now())
+	if !ready(tail) {
+		t.Fatal("first companion refused after fast response")
+	}
+	other, err := h.reserveHost(t.Context(), tail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.close()
+	if ready(tail) || !ready(first) {
+		t.Fatal("later calls were admitted together or held out the first pass")
+	}
+	engine.completed(false)
+	if !ready(tail) {
+		t.Fatal("first pass ended without releasing the other engine calls")
+	}
+	engine.host.source.Phone = true
+	if ready(first) || ready(tail) {
+		t.Fatal("concurrent inference on a single-call device")
+	}
+	other.close()
+	if !ready(first) {
+		t.Fatal("single-call engine did not become available")
 	}
 }
