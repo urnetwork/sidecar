@@ -549,6 +549,13 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		case err != nil:
 			return err
 		}
+		if !snapshot.manifest.readyForRoot(indexRepoRoot(entry.repo.Kind, entry.repo.GroupInbox)) {
+			snapshot.Release()
+			if err := fallback(SearchExcludedUnbuilt); err != nil {
+				return err
+			}
+			continue
+		}
 		held, err := engine.args.Cache.Ref(repoId, indexId)
 		if err != nil {
 			snapshot.Release()

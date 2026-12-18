@@ -347,6 +347,8 @@ type SearchTools struct {
 	// network and before the directory exists.
 	agentsFold func(hits []SearchHit) []SearchHit
 	allowRepo  func(Id) bool
+	// Classifies only entries already held by the mail client, without opening one.
+	retainedMail func(repoId Id, month MailYearMonth, messageId Id) *MailSignIn
 }
 
 // Tools over engine, on networkId, judged for reader (nil judges every hit untrusted); nil settings take
@@ -395,6 +397,7 @@ func (self *Sidecar) SearchTools() (*SearchTools, error) {
 	if err != nil {
 		return nil, err
 	}
+	tools.retainedMail = self.retainedMailSignIn
 	if cache, err := self.SearchCache(); err == nil {
 		tools.addCursor = cache.AddCursor
 	}
@@ -445,6 +448,8 @@ type SearchToolEnv struct {
 	// Whether a hit may be named at all, by its repo and whole path: MCP's guard on a search target (QD-673). A hit it
 	// refuses is left out before anything of it is shown; nil admits every hit.
 	Admit func(repoId Id, path string) bool
+	// Also exclude mail by document kind when a served row lacks a recognizable mail path.
+	ExcludeMail bool
 	// The person's sign_in_mail switch (§16.4's models key), read at most once a call, at the first hit that shows
 	// sign-in mail (the file header's sign-in row): allow shows such a hit whole; nil, or any other answer, withholds.
 	SignInMail func(ctx context.Context) HarnessSignInMail
@@ -765,10 +770,14 @@ func (self *SearchTools) withholdSignIn(hits []SearchHit, allowed func() bool) {
 		if hit.Withheld {
 			continue
 		}
-		if _, _, message := ParseMailMessagePath(hit.Path); hit.DocKind != int(IndexDocMail) && !message {
+		month, messageId, message := ParseMailMessagePath(hit.Path)
+		if hit.DocKind != int(IndexDocMail) && !message {
 			continue
 		}
 		signIn := mailSignInClassifyHit(hit)
+		if message && self.retainedMail != nil {
+			signIn.merge(self.retainedMail(hit.Repo, month, messageId))
+		}
 		if signIn.Class == MailSignInNone || allowed() {
 			continue
 		}
@@ -875,6 +884,9 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		abandon()
 		return nil, err
 	}
+	if env.ExcludeMail {
+		hits = slices.DeleteFunc(hits, searchHitIsMail)
+	}
 	if env.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !env.Admit(hit.Repo, hit.Path) })
 	}
@@ -961,7 +973,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	reader := self.reader()
 	request := &SearchAgentsRequest{
-		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit,
+		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit, ExcludeMail: env.ExcludeMail,
 		Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
 	}
 	if request.Since, err = searchToolParseTime(args.Since); err != nil {

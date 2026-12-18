@@ -108,13 +108,14 @@ func indexSettingsChangeOf(action string, windowDays uint32) (indexSettingsChang
 
 // What a settings write reads and writes one index ref with.
 type indexSettingsArgs struct {
-	store     indexRefStore
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
-	isAdmin   func(file *indexFileVersion) bool
-	format    *IndexFormatSettings
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
+	isAdmin    func(file *indexFileVersion) bool
+	format     *IndexFormatSettings
 	// Builds of one push before it gives up on the refusals it rebuilds after: IndexBuilderSettings.AttemptCount.
 	attemptCount int
 	// Nil is real time.
@@ -138,10 +139,10 @@ type indexSettingsOutcome struct {
 // The ref's index at its head.
 func (self *indexSettingsArgs) loadView(ctx context.Context) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     self.store,
-		repoId:    self.repoId,
-		refId:     self.refId,
-		repoKind:  self.repoKind,
+		store:    self.store,
+		repoId:   self.repoId,
+		refId:    self.refId,
+		repoKind: self.repoKind, groupInbox: self.groupInbox,
 		companion: self.companion,
 		isAdmin:   self.isAdmin,
 		settings:  self.format,
@@ -181,7 +182,7 @@ func indexRootListing(listing *indexListing, root *indexViewRoot) ([]*indexPushR
 	return removals, settingsVersion
 }
 
-// Applies change to every root of the ref, or to root 1 where none is written yet. Each root's next settings are
+// Applies change to every root of the ref, including the current mail root beside a legacy one. Each root's next settings are
 // checked for the repo's kind before anything is sent.
 func indexApplySettings(ctx context.Context, args *indexSettingsArgs, change indexSettingsChange) ([]*indexSettingsOutcome, error) {
 	view, err := args.loadView(ctx)
@@ -192,8 +193,8 @@ func indexApplySettings(ctx context.Context, args *indexSettingsArgs, change ind
 		return nil, ErrEvsIndexNewerFormat
 	}
 	roots := view.roots
-	if len(roots) == 0 {
-		roots = []*indexViewRoot{view.writeRoot()}
+	if current := view.writeRoot(); len(roots) == 0 || current.number == indexMailRootNumber && view.root(current.number) == nil {
+		roots = append(slices.Clone(roots), current)
 	}
 	outcomes := []*indexSettingsOutcome{}
 	for _, root := range roots {
@@ -223,6 +224,9 @@ func indexApplyRootSettings(ctx context.Context, args *indexSettingsArgs, rootNu
 			return outcome, ErrEvsIndexNewerFormat
 		}
 		root := view.root(rootNumber)
+		if current := view.writeRoot(); root == nil && current.number == rootNumber {
+			root = current
+		}
 		if root == nil {
 			root = &indexViewRoot{number: rootNumber, paths: indexNewPaths(args.companion, rootNumber)}
 		}
@@ -244,7 +248,7 @@ func indexApplyRootSettings(ctx context.Context, args *indexSettingsArgs, rootNu
 		}
 		files, settingsVersion := indexRootListing(listing, root)
 		pushFiles := []*indexPushFile{}
-		if root.settings == nil || !proto.Equal(root.settings, next) {
+		if root.settingsFile == nil || root.settings == nil || !proto.Equal(root.settings, next) {
 			plaintext, err := indexEncodeSettings(next)
 			if err != nil {
 				return outcome, err
@@ -434,7 +438,7 @@ func indexStatusOf(view *indexView, listing *indexListing) []*indexRootStatus {
 	}
 	if len(statuses) == 0 {
 		statuses = append(statuses, &indexRootStatus{
-			rootNumber: indexRootNumber,
+			rootNumber: view.writeRoot().number,
 			state:      EvsIndexStateNone,
 			windowDays: view.writeRoot().windowDays(view.repoKind),
 			alarmCount: len(view.alarms),
@@ -618,15 +622,15 @@ func (self *EvsRepo) indexSidecarId() (Id, error) {
 }
 
 // The repo's kind, refusing one that holds no index.
-func (self *EvsRepo) indexRepoKind() (protocol.RepoKind, error) {
-	kind, err := self.repoKind()
+func (self *EvsRepo) indexRepoKind() (protocol.RepoKind, bool, error) {
+	row, err := self.repoRow()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if indexRepoExcluded(kind) {
-		return kind, ErrEvsIndexExcluded
+	if indexRepoExcluded(row.GetKind()) {
+		return row.GetKind(), false, ErrEvsIndexExcluded
 	}
-	return kind, nil
+	return row.GetKind(), AclRepoIsInbox(row), nil
 }
 
 // Writes the next settings version on every index root of the repo (§11.14's settings, on, off and limit rows), as
@@ -641,7 +645,7 @@ func (self *EvsRepo) IndexSettings(ctx context.Context, args *EvsIndexSettingsAr
 	if err != nil {
 		return nil, err
 	}
-	kind, err := self.indexRepoKind()
+	kind, groupInbox, err := self.indexRepoKind()
 	if err != nil {
 		return nil, err
 	}
@@ -667,10 +671,10 @@ func (self *EvsRepo) IndexSettings(ctx context.Context, args *EvsIndexSettingsAr
 	waiting := false
 	for _, target := range targets {
 		outcomes, err := indexApplySettings(ctx, &indexSettingsArgs{
-			store:        target.store,
-			repoId:       self.repoId,
-			refId:        target.refId,
-			repoKind:     kind,
+			store:    target.store,
+			repoId:   self.repoId,
+			refId:    target.refId,
+			repoKind: kind, groupInbox: groupInbox,
 			companion:    target.companion,
 			isAdmin:      isAdmin,
 			format:       DefaultIndexFormatSettings(),
@@ -704,7 +708,7 @@ func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) 
 	if args == nil {
 		args = &EvsIndexStatusArgs{}
 	}
-	kind, err := self.indexRepoKind()
+	kind, groupInbox, err := self.indexRepoKind()
 	if err != nil {
 		return nil, err
 	}
@@ -719,10 +723,10 @@ func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) 
 	status := &EvsIndexStatus{}
 	for _, target := range targets {
 		roots, err := indexReadStatus(ctx, &indexStatusArgs{
-			store:        target.store,
-			repoId:       self.repoId,
-			refId:        target.refId,
-			repoKind:     kind,
+			store:    target.store,
+			repoId:   self.repoId,
+			refId:    target.refId,
+			repoKind: kind, groupInbox: groupInbox,
 			companion:    target.companion,
 			isAdmin:      isAdmin,
 			format:       DefaultIndexFormatSettings(),
@@ -738,13 +742,14 @@ func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) 
 
 // What one index ref's status reads.
 type indexStatusArgs struct {
-	store     indexRefStore
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
-	isAdmin   func(file *indexFileVersion) bool
-	format    *IndexFormatSettings
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
+	isAdmin    func(file *indexFileVersion) bool
+	format     *IndexFormatSettings
 	// Retries after the index changes between verified reads.
 	restartCount int
 }
@@ -757,7 +762,7 @@ func indexReadStatus(ctx context.Context, args *indexStatusArgs, contents func(r
 			return nil, nil, err
 		}
 		view, err := indexLoadView(ctx, &indexViewArgs{
-			store: args.store, repoId: args.repoId, refId: args.refId, repoKind: args.repoKind, companion: args.companion,
+			store: args.store, repoId: args.repoId, refId: args.refId, repoKind: args.repoKind, groupInbox: args.groupInbox, companion: args.companion,
 			refVersion: head.version, isAdmin: args.isAdmin, settings: args.format,
 		})
 		if err != nil {
