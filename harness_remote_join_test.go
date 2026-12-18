@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -98,8 +99,14 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 		t.Fatal("watch", err)
 	}
 	prompt := &HarnessRemoteCommand{Agent: agent, Mode: HarnessRpcPrompt, Text: "review when ready"}
+	id, _ := ParseId(view)
+	live := control.views[id]
+	if !live.joinedCurrent(ctx) {
+		t.Fatal("watch lost authorization")
+	}
 	if _, err := call("command", prompt); err != nil {
-		t.Fatal("prompt", err)
+		steering, follow := devices.agent.queues()
+		t.Fatalf("prompt %v, queued %d/%d, lease %v, permission %v, stream %v", err, len(steering), len(follow), lease.live(), live.joinedCurrent(ctx), live.session.codec.endedErr())
 	}
 	if steering, follow := devices.agent.queues(); len(steering) != 0 || !slices.Equal(follow, []string{prompt.Text}) {
 		t.Fatal("busy prompt entered the wrong queue")
@@ -120,6 +127,7 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		default:
+			runtime.Gosched()
 		}
 	}
 	lease.cancel()
@@ -158,5 +166,57 @@ func TestHarnessJoinCurrentGrantOnly(t *testing.T) {
 	request.View = result.View
 	if _, err := control.Call(ctx, request); err == nil || dials.Load() != 2 {
 		t.Fatal("revoked identity used prior view or fallback")
+	}
+}
+
+// Test the queue independently of transport setup. A prompt following
+// an interrupted lease must be refused even on a previously open run.
+func TestHarnessJoinPromptLease(t *testing.T) {
+	devices := newTestSshDevices(t)
+	testHarnessManagementHost(t, devices, false)
+	lease := testJoinLease(t, devices)
+	agent := devices.agent
+	agent.running = true
+	command := NewHarnessRpcCommand("one", HarnessRpcPrompt)
+	command.Origin = HarnessPersonOrigin()
+	if err := command.SetField("message", "later"); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := agent.joinedPrompt(t.Context(), agent.run.Id(), command)
+	if err != nil || reply == nil || !reply.Success {
+		t.Fatal("joined prompt failed", err)
+	}
+	if steer, follow := agent.queues(); len(steer) != 0 || !slices.Equal(follow, []string{"later"}) {
+		t.Fatal("incorrect queue")
+	}
+	lease.cancel()
+	<-lease.done
+	if _, err := agent.joinedPrompt(t.Context(), agent.run.Id(), command); err == nil {
+		t.Fatal("stale prompt")
+	}
+}
+
+// Prompt through one authenticated channel before a watch is attached.
+func TestHarnessJoinSessionPrompt(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	lease := testJoinLease(t, devices)
+	devices.agent.running = true
+	ctx := t.Context()
+	control := core.NewHarnessRemoteControl(ctx)
+	defer control.Close()
+	run := devices.agent.run.Id()
+	result, err := control.Call(ctx, testJoinParams(t, name, "", "join", map[string]string{"session": run.String()}))
+	if err != nil || result == nil || count.Load() != 1 {
+		t.Fatal("join", err)
+	}
+	id, _ := ParseId(result.View)
+	view := control.views[id]
+	cmd := NewHarnessRpcCommand("first", HarnessRpcPrompt)
+	if err := cmd.SetField("message", "later"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := view.session.Call(ctx, cmd)
+	if err != nil || response == nil || !response.Success {
+		t.Fatalf("single session prompt %v, reply %v, lease %v, current %v", err, response != nil, lease.live(), view.joinedCurrent(ctx))
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 )
 
 // Only the exact wire form produced by this caller. Duplicate fields,
@@ -68,8 +69,11 @@ func (self *harnessRemoteControlView) joinedCall(ctx context.Context, p *Harness
 			return nil, ErrHarnessRpcRefused
 		}
 		result, err := session.Call(ctx, cmd)
-		if err != nil || result == nil || !result.Success {
-			return nil, ErrHarnessRpcRefused
+		if err != nil {
+			return nil, fmt.Errorf("%w: joined prompt transport", ErrHarnessRpcRefused)
+		}
+		if result == nil || !result.Success {
+			return nil, fmt.Errorf("%w: joined prompt declined by receiver", ErrHarnessRpcRefused)
 		}
 	case "watch":
 		var options HarnessWatchOptions
