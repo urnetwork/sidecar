@@ -125,3 +125,16 @@ func (self *computeChutesUsdcPostgresStore) observeBalance(ctx context.Context, 
 	return computeChutesUsdcStoreError(model.ComputeUsdcObserveBalance(self.env, ctx, computeChutesUsdcModelAccount(balance.account),
 		model.ComputeUsdcBalance{Units: int64(balance.units), ReadTime: balance.observedAt}, reflectedRequestIds))
 }
+
+// A durable release receipt. Never infer a release from a missing reservation.
+func (self *computeChutesUsdcPostgresStore) disposition(ctx context.Context, account computeUsdcAccountRef, requestId sidecar.Id) (computeTeeReservation, error) {
+	units, released, err := model.ComputeUsdcReservation(self.env, ctx, computeChutesUsdcModelAccount(account), requestId)
+	if err != nil {
+		return computeTeeReservation{}, computeChutesUsdcStoreError(err)
+	}
+	state := computeTeeReservationHeld
+	if released {
+		state = computeTeeReservationReleased
+	}
+	return computeTeeReservation{account: account, requestId: requestId, reserveUnits: computeUsdcUnits(units), state: state}, nil
+}

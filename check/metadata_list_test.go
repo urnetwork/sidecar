@@ -236,6 +236,24 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "at most 24 h open; charge rows 90 days; prepaid USDC request rows 90 days after settlement or release; daily rollups",
 	},
 	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "compute_usdc_request (MG-C2); Redis {cmp_<network_id>}",
+		list:     "compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>}",
+	},
+	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "never a direct call's nonce or hash; per call against a prepaid USDC account:",
+		list:     "never a direct call's nonce or hash; for a TEE prepare, the provider-instance-nonce, public key and admission digests and grant times, then a network-request digest, recovery id, operation key, admitted terms, dispatch state, decision and finish time, never a raw key, prompt or answer; per call against a prepaid USDC account:",
+	},
+	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "prepaid USDC request rows 90 days after settlement or release; daily rollups",
+		list:     "prepaid USDC request rows 90 days after settlement or release; unused TEE grants one day past expiry, pending operations through reconciliation, finished receipts 90 days; daily rollups",
+	},
+	{
 		// compute-7 stores the prepaid USDC account under its existing 7-year retention.
 		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
 		block:    "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",
@@ -246,6 +264,31 @@ var metadataListAdditions = []metadataListAddition{
 		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
 		block:    "(QD-1638); per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
 		list:     "(QD-1638); the prepaid USDC account's newest balance in its own unit, with its account and unit ids; per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "(MG-C1); compute_usdc_request",
+		list:     "(MG-C1); compute_direct_usd_request and compute_usdc_request",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "once its usage matched; per direct provider",
+		list:     "once its usage matched; per call to a provider paid directly: request id, the nano-USD held and served; per direct provider",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "charge rows 90 days; prepaid USDC",
+		list:     "charge rows 90 days; direct USD request rows 90 days after settlement or release; prepaid USDC",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "compute_payout and compute_usdc_account (MG-C2)",
+		list:     "compute_payout, compute_usdc_account and compute_direct_usd_account (MG-C2)",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "with its account and unit ids; per provider",
+		list:     "with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; per provider",
 	},
 	{
 		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
@@ -317,6 +360,20 @@ var metadataListAdditions = []metadataListAddition{
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
+	},
+	{
+		// tls-signin-br5-atomic-refile-action (QD-1867): api-7's sees gains what a version-7 tls_publish activation shows, the
+		// predecessor grant it retires in the same fold and the publication's 16-byte nonce (CanonicalAction's
+		// predecessor_grant_id and publish_generation, 122 and 123)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "the fields §16.8's server row lists, a requested dial",
+		list:     "the fields §16.8's server row lists, a TLS re-file's also naming the predecessor grant's id and a 16-byte random nonce for the one live local publication (QD-1867), a requested dial",
+	},
+	{
+		// api-10's sees: a server gate's ApprovalDecision for a TLS re-file shows the same two values api-7 shows (QD-1867)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "and a dns action's name, type, value and ttl), a requested dial",
+		list:     "and a dns action's name, type, value and ttl, and for a TLS re-file its already-known predecessor grant id and opaque publication nonce as api-7 shows them, QD-1867), a requested dial",
 	},
 }
 

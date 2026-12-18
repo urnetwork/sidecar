@@ -338,7 +338,7 @@ type testDirectUsdWorld struct {
 	store    *testDirectUsdStore
 	treasury *testDirectUsdTreasury
 	charges  *testDirectUsdCharges
-	account  *computeDirectUsdAccount
+	account  *ComputeDirectUsdAccount
 	job      *ComputeDirectUsdTopUpJob
 
 	// the payment stop, as its reader answers; a nil reader where noStopReader
@@ -443,7 +443,7 @@ func (self *testDirectUsdWorld) serveInfer(request *ComputeRequest) {
 		request.RefuseCode(ComputeRefusalInvalid)
 		return
 	}
-	if refusal := self.account.admit(request.Ctx, requestId, self.holdNanoUsd); refusal != nil {
+	if refusal := self.account.Admit(request.Ctx, requestId, self.holdNanoUsd); refusal != nil {
 		request.Refuse(refusal)
 		return
 	}
@@ -480,7 +480,7 @@ func (self *testDirectUsdWorld) finish(ctx context.Context, requestId operator.I
 			ChargeNanoUsd:     self.servedNanoUsd,
 		}, now, count)
 	}
-	if err := self.account.settle(ctx, requestId, self.servedNanoUsd); err != nil {
+	if err := self.account.Settle(ctx, requestId, self.servedNanoUsd); err != nil {
 		return err
 	}
 	self.charges.add(&ComputeDirectUsdCharge{RequestId: requestId, Units: self.units, CostNanoUsd: self.servedNanoUsd, StartTime: now})
@@ -848,7 +848,7 @@ func TestComputeDirectUsdRefusesWithoutTheDirectProvider(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		refusal := account.admit(world.fixture.ctx, testComputeId("unconfigured"), testDirectUsdDollar)
+		refusal := account.Admit(world.fixture.ctx, testComputeId("unconfigured"), testDirectUsdDollar)
 		if refusal == nil || refusal.Code != ComputeRefusalCapacity || refusal.Reason != ComputeDirectUsdCapacityProvider {
 			t.Fatalf("an unconfigured account admitted: %+v", refusal)
 		}
@@ -870,11 +870,11 @@ func TestComputeDirectUsdRefusesWhatTheAccountCannotCheck(t *testing.T) {
 	if got := testComputeRefusalReason(recorder); got != ComputeDirectUsdInvalidRequestReused {
 		t.Fatalf("a reused request refused for %q", got)
 	}
-	if refusal := world.account.admit(world.fixture.ctx, operator.Id{}, testDirectUsdDollar); refusal == nil ||
+	if refusal := world.account.Admit(world.fixture.ctx, operator.Id{}, testDirectUsdDollar); refusal == nil ||
 		refusal.Reason != ComputeDirectUsdInvalidRequest {
 		t.Fatalf("an empty request id: %+v", refusal)
 	}
-	if refusal := world.account.admit(world.fixture.ctx, testComputeId("no-hold"), 0); refusal == nil ||
+	if refusal := world.account.Admit(world.fixture.ctx, testComputeId("no-hold"), 0); refusal == nil ||
 		refusal.Code != ComputeRefusalUnavailable {
 		t.Fatalf("a call with no hold: %+v", refusal)
 	}
@@ -885,7 +885,7 @@ func TestComputeDirectUsdRefusesWhatTheAccountCannotCheck(t *testing.T) {
 		t.Fatal("the job ran on a store that did not answer")
 	}
 	world.store.failing = false
-	if err := world.account.release(world.fixture.ctx, testComputeId("never-held")); !errors.Is(err, errComputeDirectUsdRequestNotHeld) {
+	if err := world.account.Release(world.fixture.ctx, testComputeId("never-held")); !errors.Is(err, errComputeDirectUsdRequestNotHeld) {
 		t.Fatalf("releasing a call never held: %v", err)
 	}
 }
@@ -938,12 +938,12 @@ func TestComputeDirectUsdEngineAccountRefusesEveryCall(t *testing.T) {
 	fixture = newComputeFixture(t, &computeFixtureOptions{
 		handlers: map[string]ComputeHandler{
 			ComputeRouteInfer: func(request *ComputeRequest) {
-				account, err := fixture.engine.directUsdAccount()
+				account, err := fixture.engine.DirectUsdAccount()
 				if err != nil {
 					request.Unavailable()
 					return
 				}
-				if refusal := account.admit(request.Ctx, testComputeId("engine-call"), testDirectUsdDollar); refusal != nil {
+				if refusal := account.Admit(request.Ctx, testComputeId("engine-call"), testDirectUsdDollar); refusal != nil {
 					request.Refuse(refusal)
 					return
 				}
@@ -976,6 +976,8 @@ func TestComputeDirectUsdSettingsValidate(t *testing.T) {
 		t.Fatalf("the defaults %+v", settings)
 	}
 	for name, edit := range map[string]func(settings *ComputeDirectUsdSettings){
+		"no retention":           func(settings *ComputeDirectUsdSettings) { settings.ReceiptRetention = 0 },
+		"no prune bound":         func(settings *ComputeDirectUsdSettings) { settings.PruneBatchRowCount = 0 },
 		"negative lead":          func(settings *ComputeDirectUsdSettings) { settings.RailLead = -time.Second },
 		"target at the alert":    func(settings *ComputeDirectUsdSettings) { settings.TargetPastLead = settings.AlertUnderPastLead },
 		"no uncredited wait":     func(settings *ComputeDirectUsdSettings) { settings.UncreditedPastLead = 0 },

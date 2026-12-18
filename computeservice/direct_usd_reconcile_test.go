@@ -241,7 +241,7 @@ func TestComputeDirectUsdReconcileCallAcrossMidnight(t *testing.T) {
 	// the provider bills it on the day it ended; the broker books it at its start
 	world.provider.serve(&ComputeDirectUsdUsage{RequestId: late[0], ProviderRequestId: "test-provider-midnight", State: ComputeUsageFinished,
 		Units: world.units, ChargeNanoUsd: world.servedNanoUsd}, world.fixture.clock.Now(), 1)
-	if err := world.account.settle(world.fixture.ctx, late[0], world.servedNanoUsd); err != nil {
+	if err := world.account.Settle(world.fixture.ctx, late[0], world.servedNanoUsd); err != nil {
 		t.Fatal(err)
 	}
 	world.charges.add(&ComputeDirectUsdCharge{RequestId: late[0], Units: world.units, CostNanoUsd: world.servedNanoUsd,
