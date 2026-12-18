@@ -221,7 +221,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if entry == nil {
 		return nil, fmt.Errorf("%w: entry names no agent", ErrProgramInvalid)
 	}
-	if strings.TrimSpace(entry.Spec.Instructions) == "" && len(program.Inputs) == 0 {
+	if strings.TrimSpace(entry.Spec.Instructions) == "" && len(program.Inputs) == 0 && program.startingPrompt == "" {
 		return nil, &ProgramRunRefusedError{Agent: entry.Spec.Name, Code: ProgramRunRefusedNothing,
 			Message: "the entry agent has no instructions and the program asks for no input, so a run has nothing to start on"}
 	}
@@ -285,6 +285,9 @@ func (self *ProgramRun) firstPrompt(program *Program, inputs map[string]string) 
 		}
 	}
 	if len(program.Inputs) == 0 {
+		if program.startingPrompt != "" {
+			return program.startingPrompt, nil
+		}
 		return programRunStartText, nil
 	}
 	lines := []string{"The run's inputs, as the person gave them:", ""}

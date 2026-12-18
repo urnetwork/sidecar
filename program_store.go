@@ -903,7 +903,7 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 	body := &protocol.ProgramBody{
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
-		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work,
+		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work, StartingPrompt: program.startingPrompt,
 	}
 	if replaces != nil {
 		body.Replaces = replaces.Bytes()
@@ -931,17 +931,31 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 	return body, nil
 }
 
-// The field carrying canonical work in the ProgramBody wire format.
-const programWorkField = 15
+// Check these optional members on the exact stored wire bytes.
+const (
+	programWorkField           = 15
+	programStartingPromptField = 18
+)
 
 // Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field: a repeated
 // field would otherwise merge to its last value, and an empty one would read as absent.
 func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, error) {
-	present := false
+	present, prompt := false, false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
 		if size < 0 {
 			return false, ErrProgramInvalid
+		}
+		if number == programStartingPromptField {
+			if prompt || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			value, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(value) == 0 || settings.RunInputMaxByteCount < len(value) {
+				return false, ErrProgramInvalid
+			}
+			prompt = true
 		}
 		if number == programWorkField {
 			if present || wireType != protowire.BytesType {
@@ -1013,7 +1027,7 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	}
 	program := &Program{
 		Id: id, Name: body.GetName(), Description: body.GetDescription(), Source: body.GetSource(), Entry: body.GetEntry(),
-		Trusted: body.GetTrusted(), Favorite: body.GetFavorite(),
+		Trusted: body.GetTrusted(), Favorite: body.GetFavorite(), startingPrompt: body.GetStartingPrompt(),
 	}
 	switch body.GetKind() {
 	case 1:
