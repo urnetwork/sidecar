@@ -19,9 +19,8 @@
 //	mail_send          §8's send grant for the ticket's sidecar (AclGateView.MaySendMail): DENIED, or QUOTA
 //	                   for a spent network
 //	from domain        a zone of the network (<net>.<root>, an alias's <alias>.<root>, a scope's
-//	                   <scope>.<net>.<root>), or one of its verified network_domain names while it may send
-//	                   From them (gate_custom_domain.go: DENIED custom_domain_withheld past §20.7's 14 days
-//	                   off the team tier); a burner's From is <blabel>.<zone> with the BURNER flag, and the flag
+//	                   <scope>.<net>.<root>), or one of its verified network_domain names on any known plan
+//	                   (gate_custom_domain.go). A burner's From is <blabel>.<zone> with the BURNER flag, and the flag
 //	                   only with one, and its label's word is screened (ScreenName): DENIED
 //	breaker            §21.5: restricted networks pause at level 1, Community at 2, all but trusted Team at
 //	                   3: HALTED
@@ -102,9 +101,7 @@ type SmtpGateFacts struct {
 	// its part and cuts the connection; until then it names none, and every custom domain's envelope is
 	// b.<net>.<root>, as the sender's bounce address is.
 	StrictDomains []string
-	// When a network that has left the team tier stops sending From its verified domains: its downgrade
-	// time plus §20.7's 14 days (owner decision 420). Zero while it has left no tier, so off the team tier it
-	// sends From none of them.
+	// Legacy field in older feeds. Since D-TIER-26 a downgrade never withholds verified mail.
 	CustomDomainWithholdTime time.Time
 	// Names a reviewer allowed this network (ABUSE-M5-08's screen_allow), which turn a review into an
 	// allow.

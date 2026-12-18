@@ -151,8 +151,8 @@ func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
 	return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "tool_response")
 }
 
-// Any other event as a hook_event entry: the payload redacted whole. Answers the sealed entry's leaf, nil for none.
-func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, event *HookEvent, payload []byte) []byte {
+// Any other event as a hook_event entry: the payload redacted whole. Answers the sealed entry's leaf and the recorded reply, if any.
+func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, event *HookEvent, payload []byte) ([]byte, string) {
 	if event.Kind == HookEventPreToolUse {
 		for _, path := range event.Paths {
 			self.touchWithLock(run, self.cardPathWithLock(ctx, run, redactor, path))
@@ -175,9 +175,13 @@ func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun
 		coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
 	if sealed == nil {
-		return nil
+		return nil, ""
 	}
-	return append([]byte(nil), sealed.Leaf[:]...)
+	var reply string
+	if event.Kind == HookEventUserPrompt && !cut {
+		reply = ingestPayloadString(redacted, "prompt")
+	}
+	return append([]byte(nil), sealed.Leaf[:]...), reply
 }
 
 // A PermissionRequest as a permission entry: a harness's own step, never an I-8 decision. The tool's name is redacted
