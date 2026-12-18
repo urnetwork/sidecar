@@ -172,8 +172,14 @@ func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
 		if price == nil || entry.Unavailable != "" || (entry.Kind != InferCatalogKindDirect && entry.Kind != InferCatalogKindTee) {
 			continue
 		}
+		if price.InputNanoUsdPerMillion < 0 || price.CachedInputNanoUsdPerMillion < 0 || price.OutputNanoUsdPerMillion < 0 {
+			continue
+		}
 		name := entry.Name(entry.DefaultEffort)
-		label := fmt.Sprintf("%s · %s input, %s cached, %s output per million tokens", name, ComputeMoneyText(price.InputNanoUsdPerMillion), ComputeMoneyText(price.CachedInputNanoUsdPerMillion), ComputeMoneyText(price.OutputNanoUsdPerMillion))
+		label := fmt.Sprintf("%s · %s input, %s cached, %s output per million tokens", name,
+			harnessMeterMoney(uint64(price.InputNanoUsdPerMillion)),
+			harnessMeterMoney(uint64(price.CachedInputNanoUsdPerMillion)),
+			harnessMeterMoney(uint64(price.OutputNanoUsdPerMillion)))
 		choices[label] = name
 		options = append(options, label)
 	}

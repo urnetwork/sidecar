@@ -25,6 +25,7 @@ func newTestPlanLimitRun(t *testing.T, attached, wait bool) *testPlanLimitRun {
 	t.Helper()
 	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh)
 	entry.Remote.InputNanoUsdPerMillion = 1000000000
+	entry.Remote.CachedInputNanoUsdPerMillion = 1
 	entry.Remote.OutputNanoUsdPerMillion = 3000000000
 	router := newHarnessScriptedRouter(t, entry)
 	world := newHarnessTestWorld(t, router, nil, nil)
@@ -96,7 +97,7 @@ func TestPlanLimitPaidShowsPriceAndChecksBudget(t *testing.T) {
 	run := newTestPlanLimitRun(t, true, false)
 	run.choose(run.ask(), PlanLimitPaid)
 	priced := run.ask()
-	if len(priced.Options) != 1 || !strings.Contains(priced.Options[0], "$1.00") || !strings.Contains(priced.Options[0], "$3.00") || len(run.router.made()) != 1 {
+	if len(priced.Options) != 1 || !strings.Contains(priced.Options[0], "$1.00") || !strings.Contains(priced.Options[0], "<$0.01 cached") || !strings.Contains(priced.Options[0], "$3.00") || len(run.router.made()) != 1 {
 		t.Fatalf("paid choices: %+v", priced)
 	}
 	run.router.check = func(request *InferRequest) error {
