@@ -6,8 +6,8 @@
 //	GET  /compute/balance        available, held, the balance the states read, the state, auto-renew, whether the
 //	                             caller may buy and whether sales are open (Q-BAL-13), and §9.9's notice's enclaves
 //	                             and indexer days
-//	POST /compute/checkout       a Stripe Checkout session for a pack, or the monthly plan, with the auto-renew mode
-//	                             the paying person turns on in that act (§9.5)
+//	POST /compute/checkout       a Stripe Checkout session for credits in $5 steps (§48.7), with the auto-renew mode
+//	                             the paying person turns on in that act (§9.5), or for a compute tier (§48.6)
 //	GET  /compute/auto-renew     threshold and monthly settings (§9.8)
 //	POST /compute/auto-renew     one mode's change, a mode turned on naming a card the person turning it on saved
 //	GET  /compute/charges        per-request charges, a page at a time (§9.10's roles, filtered server-side)
@@ -64,6 +64,9 @@ const (
 	computeCheckoutSchemeHttps = "https"
 )
 
+// A credit, one US dollar of compute, in nano-USD (D-BAL-2): the unit's identifier, as the ledger's ComputeCreditNanoUsd.
+const computeCreditNanoUsd int64 = 1_000_000_000
+
 // §14.3's and §9's refusal codes the device acts on, as api answers them in a refusal's code.
 const (
 	// The network's balance cannot pay (§9.9): grace or suspended.
@@ -108,6 +111,8 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search.
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	// An agent's own payment, counted on its budgets alone (QD-1904).
+	ComputeChargeKindX402Topup ComputeChargeKind = 8
 )
 
 // The kinds a charge may carry at launch: every one but enclave_disk.
@@ -134,6 +139,8 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindX402Topup:
+		return "x402_topup"
 	}
 	return "kind" + strconv.Itoa(int(self))
 }
@@ -340,19 +347,19 @@ type ComputeAutoRenewChange struct {
 	Credits int64 `json:"credits,omitempty"`
 }
 
-// What POST /compute/checkout takes: a pack bought once, with threshold top-up turned on in the same act or not, or a
-// compute tier alone, which Checkout opens as a subscription replacing the network's Pro subscription on Stripe with
-// proration (§9.5, §48.6).
+// What POST /compute/checkout takes: credits bought once, in §48.7's steps of $5 from $5 to $500, with threshold top-up
+// turned on in the same act or not, or a compute tier alone, which Checkout opens as a subscription replacing the
+// network's Pro subscription on Stripe with proration (§9.5, §48.6, §48.7).
 type ComputeCheckoutArgs struct {
-	// A Stripe pack, in credits; zero for a tier.
-	PackCredits int64 `json:"pack_credits,omitempty"`
+	// The credits bought, a credit a dollar, in the settings' $5 steps from $5 to $500; zero for a tier.
+	Credits int64 `json:"credits,omitempty"`
 	// The mode the paying person turns on in this act, which saves their card for it; empty for none.
 	AutoRenew ComputeAutoRenewMode `json:"auto_renew,omitempty"`
 	// threshold's T, P and L, where AutoRenew is threshold; zero for the defaults
 	BelowNanoUsd      int64 `json:"below_nano_usd,omitempty"`
 	TopUpPackCredits  int64 `json:"top_up_pack_credits,omitempty"`
 	MonthLimitNanoUsd int64 `json:"month_limit_nano_usd,omitempty"`
-	// A compute tier (§48.5), alone; zero for a pack.
+	// A compute tier (§48.5), alone; zero for credits.
 	Tier ComputeTier `json:"tier,omitempty"`
 }
 
@@ -787,9 +794,19 @@ func computeCheckoutUrlValid(checkoutUrl string, settings *ComputeClientSettings
 	return slices.Contains(settings.CheckoutHosts, parsed.Host)
 }
 
+// Whether credits is a purchase §48.7 sells: a whole number of the settings' steps within their range, a credit a
+// dollar, as api's ledger checks it again; what a surface checks before it asks for a Checkout.
+func ComputeCreditsSold(settings *ComputeClientSettings, credits int64) bool {
+	if credits <= 0 || settings.CreditStepNanoUsd <= 0 || settings.CreditMaxNanoUsd/computeCreditNanoUsd < credits {
+		return false
+	}
+	amount := credits * computeCreditNanoUsd
+	return settings.CreditMinNanoUsd <= amount && amount <= settings.CreditMaxNanoUsd && amount%settings.CreditStepNanoUsd == 0
+}
+
 // POST /compute/checkout (§9.5, §14.3, §48.17): a Checkout session for args, whose url a surface opens in the person's
-// browser. A pack must be one of §9.5's and threshold rides a pack; a tier one of §48.5's, alone; the server refuses a
-// caller who may not buy, closed sales and a purchase past the limits.
+// browser. Credits must be on §48.7's $5 steps, from $5 to $500, and threshold rides credits; a tier one of §48.5's,
+// alone; the server refuses a caller who may not buy, closed sales and a purchase past the limits.
 func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
 	settings := self.computeSettings()
 	if args == nil {
@@ -799,15 +816,17 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 		if args.Tier.String() == "" {
 			return nil, computeArgsError(computeCheckoutRoute, "a compute tier is mini, pro or ultra")
 		}
-		if args.PackCredits != 0 || args.AutoRenew != "" || args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0 {
+		if args.Credits != 0 || args.AutoRenew != "" || args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0 {
 			return nil, computeArgsError(computeCheckoutRoute, "a compute tier opens alone")
 		}
 		return self.computeCheckoutSend(ctx, settings, args)
 	}
 	switch args.AutoRenew {
 	case "", ComputeAutoRenewThreshold:
-		if !slices.Contains(settings.StripePackCredits, args.PackCredits) {
-			return nil, computeArgsError(computeCheckoutRoute, "a pack is one of %v credits", settings.StripePackCredits)
+		if !ComputeCreditsSold(settings, args.Credits) {
+			return nil, computeArgsError(computeCheckoutRoute, "credits are bought in steps of $%d, from $%d to $%d",
+				settings.CreditStepNanoUsd/computeCreditNanoUsd, settings.CreditMinNanoUsd/computeCreditNanoUsd,
+				settings.CreditMaxNanoUsd/computeCreditNanoUsd)
 		}
 		if args.AutoRenew == "" && (args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0) {
 			return nil, computeArgsError(computeCheckoutRoute, "threshold settings without the threshold mode")

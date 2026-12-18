@@ -44,7 +44,7 @@ var ErrComputeRebuildNoBudgets = errors.New("compute rebuild: no budget lines to
 
 // Whether a kind's operations count to budgets: calls and searches, never an enclave's running time (§16.4).
 func computeKindHasBudgets(kind model.ComputeChargeKind) bool {
-	return kind == model.ComputeChargeKindInference || kind == model.ComputeChargeKindWebSearch
+	return kind == model.ComputeChargeKindInference || kind == model.ComputeChargeKindWebSearch || kind == model.ComputeChargeKindX402Topup
 }
 
 // Rebuilds networkId's projection where it is absent or marked (see the file header): whether this call wrote it. A

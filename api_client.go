@@ -358,6 +358,10 @@ type sidecarApiRequest struct {
 	// Builds the body from the jwt the call presents, in place of body, so a body that carries the
 	// token, as the exchange's subject token does, carries the one its proof hashes.
 	buildBody func(byJwt string) []byte
+	// A signed x402 payment for the compute credits route alone. Never logged.
+	paymentSignature string
+	// Reads that payment's receipt on a bounded success.
+	observePayment func(receipt string)
 	// Presents the jwt as a bearer.
 	bearer bool
 	// Presents the caller's selected bearer, such as a service token or a client token checked against a generation.
@@ -472,6 +476,9 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		return nil, fmt.Errorf("sidecar api %s: %w", request.route, ErrSidecarApiArgs)
 	}
 	httpRequest.Header.Set("Accept", "application/json")
+	if request.paymentSignature != "" {
+		httpRequest.Header.Set("Payment-Signature", request.paymentSignature)
+	}
 	if request.contentType != "" {
 		httpRequest.Header.Set("Content-Type", request.contentType)
 	}
@@ -557,6 +564,9 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 	}
 	if tooLarge {
 		return nil, fmt.Errorf("sidecar api %s: %w: past %d bytes", request.route, ErrSidecarApiReply, responseMaxByteCount)
+	}
+	if request.observePayment != nil {
+		request.observePayment(response.Header.Get("Payment-Response"))
 	}
 	return responseBody, nil
 }

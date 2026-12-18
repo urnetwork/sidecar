@@ -145,13 +145,13 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 		{args: []string{"status", "--network=net-a"}, methods: []string{sidecar.DaemonMethodComputeBalance}, params: map[string]any{"network": "net-a"}},
 		{
 			args:    []string{"buy", "25"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"pack_credits": float64(25)},
+			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
+			params:  map[string]any{"credits": float64(25)},
 		},
 		{
 			args:    []string{"buy", "10", "--auto-renew=threshold"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"pack_credits": float64(10), "auto_renew": "threshold"},
+			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
+			params:  map[string]any{"credits": float64(10), "auto_renew": "threshold"},
 		},
 		{
 			args:    []string{"buy", "--tier=pro"},
@@ -213,13 +213,17 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	}
 }
 
-// Words outside a row's form refuse as they parse, before anything is sent: a pack that is no count, an amount past
+// Words outside a row's form refuse as they parse, before anything is sent: credits that are no count or off §48.7's $5
+// steps (TIER-5's $12, $0 and $505), an amount past
 // the cent, a period missing from a raise, an unknown dimension.
 func TestUrComputeRefusesBadArgumentsBeforeSending(t *testing.T) {
 	stand := newTestUrComputeStand()
 	cli, _ := testUrComputeCli(t, stand)
 	for _, args := range [][]string{
 		{"buy", "ten"},
+		{"buy", "12"},
+		{"buy", "0"},
+		{"buy", "505"},
 		{"buy", "--monthly=50"},
 		{"buy", "--tier=unknown"},
 		{"buy", "25", "--auto-renew=monthly"},

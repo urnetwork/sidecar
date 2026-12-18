@@ -4,8 +4,9 @@
 //
 //	ComputeCheckout               a compute tier (§48.6): Checkout in subscription mode, replacing the network's Pro
 //	                              subscription on Stripe with proration, which auto-renew's tier mode makes
-//	                              (RegisterComputeTierCheckout); or one of §9.5's Stripe packs for a person who may buy
-//	                              (the frame's check), refused
+//	                              (RegisterComputeTierCheckout); or credits in §48.7's steps of $5, from $5 to $500 at a
+//	                              dollar a credit (D-TIER-3, D-TIER-13), for a person who may buy (the frame's check),
+//	                              refused off the steps before anything is read, and refused
 //	                              while sales are closed (Q-BAL-13) and past the network's limits or the balance cap
 //	                              (ComputePurchaseCheck, before any card is known), then a Checkout session from the
 //	                              host's ComputeStripeCheckout: mode payment, the PaymentIntent captured by hand only
@@ -37,7 +38,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -65,7 +65,7 @@ const (
 )
 
 var (
-	// A checkout the ledger cannot take: a pack §9.5 does not sell, settings of a mode not turned on, a negative value.
+	// A checkout the ledger cannot take: credits off §48.7's steps, settings of a mode not turned on, a negative value.
 	ErrComputeCheckoutArgs = errors.New("compute checkout: arguments refused")
 	// The host registered no Stripe checkout: every checkout refuses (fails closed).
 	ErrComputeStripeUnavailable = errors.New("compute checkout: this host holds no Stripe checkout")
@@ -79,8 +79,8 @@ type ComputeCheckoutRequest struct {
 	// The paying person: the member whose Stripe customer, card and mandate the session names. On Community, the
 	// network's one member, its owner, whom the network credential names there (D-CACL-9), and every charge counts to.
 	MemberId operator.Id
-	// A pack of §9.5's, in credits; zero for a tier.
-	PackCredits int64
+	// The credits bought, a credit a dollar: §48.7's steps of $5, from $5 to $500 (D-TIER-3); zero for a tier.
+	Credits int64
 	// The mode the payer turns on in this act, which saves their card for it; zero for none.
 	AutoRenew model.ComputeAutoRenewMode
 	// Threshold's T, P (in credits) and L where AutoRenew is threshold, zero for auto-renew's defaults.
@@ -105,8 +105,8 @@ type ComputeCheckoutAnswer struct {
 type ComputeStripeCheckoutRequest struct {
 	NetworkId operator.Id
 	MemberId  operator.Id
-	// The pack and its price, a credit a dollar, before Stripe Tax adds the tax.
-	PackCredits   int64
+	// The credits bought and their price, a credit a dollar, before Stripe Tax adds the tax (§48.7).
+	Credits       int64
 	AmountNanoUsd int64
 	// Save the card for off-session use (setup_future_usage=off_session): only where its payer turns a mode on in this
 	// act, which AutoRenew names with its settings.
@@ -225,8 +225,18 @@ func computeRegisteredTierCheckout() ComputeTierCheckout {
 	return computeTierCheckout
 }
 
-// Checks request's shape against the settings' packs and the tiers sold, as the device's client does before it sends
-// one: a pack with threshold turned on in the same act or not, or a tier alone.
+// Whether credits is a purchase §48.7 sells: a whole number of the settings' $5 steps, from $5 to $500, at a dollar a
+// credit (D-TIER-3). The device's client checks the same before it sends one.
+func ComputeCreditsSold(settings *model.ComputeLedgerSettings, credits int64) bool {
+	if credits <= 0 || settings.CreditStepNanoUsd <= 0 || settings.CreditMaxNanoUsd/model.ComputeCreditNanoUsd < credits {
+		return false
+	}
+	amount := credits * model.ComputeCreditNanoUsd
+	return settings.CreditMinNanoUsd <= amount && amount <= settings.CreditMaxNanoUsd && amount%settings.CreditStepNanoUsd == 0
+}
+
+// Checks request's shape against §48.7's steps and the tiers sold, as the device's client does before it sends one:
+// credits with threshold turned on in the same act or not, or a tier alone.
 func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) error {
 	var zero operator.Id
 	if request.NetworkId == zero || request.MemberId == zero {
@@ -237,7 +247,7 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 	}
 	thresholdSet := request.BelowNanoUsd != 0 || request.TopUpPackCredits != 0 || request.MonthLimitNanoUsd != 0
 	if request.Tier != 0 {
-		if request.PackCredits != 0 || request.AutoRenew != 0 || thresholdSet {
+		if request.Credits != 0 || request.AutoRenew != 0 || thresholdSet {
 			return fmt.Errorf("%w: a compute tier opens alone", ErrComputeCheckoutArgs)
 		}
 		if _, ok := computeTierProduct(settings, request.Tier); !ok {
@@ -247,8 +257,10 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 	}
 	switch request.AutoRenew {
 	case 0, model.ComputeAutoRenewModeThreshold:
-		if !slices.Contains(settings.StripePackCredits, request.PackCredits) {
-			return fmt.Errorf("%w: a pack is one of %v credits", ErrComputeCheckoutArgs, settings.StripePackCredits)
+		if !ComputeCreditsSold(settings, request.Credits) {
+			return fmt.Errorf("%w: credits are bought in steps of $%d, from $%d to $%d", ErrComputeCheckoutArgs,
+				settings.CreditStepNanoUsd/model.ComputeCreditNanoUsd, settings.CreditMinNanoUsd/model.ComputeCreditNanoUsd,
+				settings.CreditMaxNanoUsd/model.ComputeCreditNanoUsd)
 		}
 		if request.AutoRenew == 0 && thresholdSet {
 			return fmt.Errorf("%w: threshold settings without the threshold mode", ErrComputeCheckoutArgs)
@@ -289,7 +301,7 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 	if !ComputeSalesOpen(env, ctx, request.NetworkId) {
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalSalesClosed}, nil
 	}
-	amount := request.PackCredits * model.ComputeCreditNanoUsd
+	amount := request.Credits * model.ComputeCreditNanoUsd
 	limits, err := ComputePurchaseCheck(env, ctx, settings, secrets, &ComputePurchaseRequest{NetworkId: request.NetworkId, AmountNanoUsd: amount})
 	if err != nil {
 		return nil, err
@@ -304,7 +316,7 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 	session, err := stripe.CreateCheckout(ctx, &ComputeStripeCheckoutRequest{
 		NetworkId:         request.NetworkId,
 		MemberId:          request.MemberId,
-		PackCredits:       request.PackCredits,
+		Credits:           request.Credits,
 		AmountNanoUsd:     amount,
 		SaveCard:          request.AutoRenew != 0,
 		AutoRenew:         request.AutoRenew,

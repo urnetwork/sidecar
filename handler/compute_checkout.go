@@ -1,17 +1,17 @@
-// POST /compute/checkout (DESIGN-COMPUTE §9.5, §9.11, §14.3; BAL-M12-08): api's Stripe Checkout route, registered with
+// POST /compute/checkout (DESIGN-COMPUTE §9.5, §9.11, §14.3, §48.7, §48.17; BAL-M12-08): api's Stripe Checkout route, registered with
 // the api/compute frame (compute_api.go), which has checked by then that the caller may buy (§9.10: an Owner, a
 // Billing admin or a member the policy grants compute:buy, from an untagged member device or the network's own
 // credential), so no agent, MCP, tagged sidecar or enclave reaches it, and that the body is a JSON object of bounded
 // size with no query beside it.
 //
-//	request   the device's ComputeCheckoutArgs, no other field: {"pack_credits", "auto_renew", "below_nano_usd",
-//	          "top_up_pack_credits", "month_limit_nano_usd", "tier"}, a pack with threshold turned on in the same act or
-//	          not, or a compute tier alone (§48.6, §48.17: 1 mini, 2 pro, 3 ultra), which replaces the network's Pro
-//	          subscription on Stripe with proration
+//	request   the device's ComputeCheckoutArgs, no other field: {"credits", "auto_renew", "below_nano_usd",
+//	          "top_up_pack_credits", "month_limit_nano_usd", "tier"}: credits in §48.7's steps of $5, from $5 to $500 at
+//	          a dollar a credit, with threshold turned on in the same act or not; or a compute tier alone (§48.6, §48.17:
+//	          1 mini, 2 pro, 3 ultra), which replaces the network's Pro subscription on Stripe with proration
 //	answer    {"url", "expire_time_ms"}: Stripe Checkout's hosted url, which the person opens in their browser; or
 //	          {"changed": true} where the network's tier on Stripe moved to the one asked for in place, prorated
 //	refusal   409 sales_closed, balance_cap, daily_limit, monthly_on (the tier is on already), store_tier (the tier
-//	          renews in a store, where it is changed); 400 bad_request for a pack or tier not sold, or the monthly
+//	          renews in a store, where it is changed); 400 bad_request for credits off the steps, a tier not sold, or the monthly
 //	          mode, which is the tiers now; 501 not_built for what auto-renew (BAL-M12-11) builds; 403
 //	          credential_refused for a caller whose mount names no paying member; 503 unavailable where the host holds
 //	          no Stripe checkout or no payer key
@@ -52,7 +52,7 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 	}
 	return func(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
 		body := struct {
-			PackCredits       int64  `json:"pack_credits"`
+			Credits           int64  `json:"credits"`
 			AutoRenew         string `json:"auto_renew"`
 			BelowNanoUsd      int64  `json:"below_nano_usd"`
 			TopUpPackCredits  int64  `json:"top_up_pack_credits"`
@@ -81,7 +81,7 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 		answer, err := controller.ComputeCheckout(env, ctx, settings, secrets(), stripe(), &controller.ComputeCheckoutRequest{
 			NetworkId:         caller.NetworkId,
 			MemberId:          *caller.MemberId,
-			PackCredits:       body.PackCredits,
+			Credits:           body.Credits,
 			AutoRenew:         autoRenew,
 			BelowNanoUsd:      body.BelowNanoUsd,
 			TopUpPackCredits:  body.TopUpPackCredits,
