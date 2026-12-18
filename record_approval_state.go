@@ -641,6 +641,9 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 		if err != nil {
 			return false, err
 		}
+		if SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview && !deliveryReviewPerson(decision) {
+			return false, fmt.Errorf("%w: a delivery review needs a person's decision", ErrApprovalRefused)
+		}
 		if !decision.Binds(request) {
 			return false, fmt.Errorf("%w: a decision that does not name its request's stored bytes", ErrApprovalRefused)
 		}
@@ -1025,6 +1028,13 @@ func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCano
 		return nil, err
 	}
 	notAfterMillis := now.Add(self.args.Settings.ApprovalRequestTimeout).UnixMilli()
+	if action.Kind == SidecarActionDeliveryReview {
+		review, err := parseDeliveryReviewAction(stored.Action.GetDeviceAction())
+		if err != nil || action.RunId == nil || *action.RunId != review.RunId || review.CreatedMillis > now.UnixMilli() {
+			return nil, ErrCanonicalActionInvalid
+		}
+		notAfterMillis = review.ExpiresMillis
+	}
 	if expiresMillis := stored.Action.GetExpiresMillis(); 0 < expiresMillis && expiresMillis < notAfterMillis {
 		notAfterMillis = expiresMillis
 	}

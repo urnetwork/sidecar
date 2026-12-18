@@ -139,6 +139,7 @@ type testRecordEnumerationAddition struct {
 // fails this comparison until it leaves the additions.
 var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
 	{key: "CanonicalAction.kind", number: 30, name: "mail_unsubscribe", source: "DESIGN-SECOND-PASS.md entry 26 item 6 (QD-1753; QD-1861 folds it into DESIGN §5.4 and §16.8)"},
+	{key: "CanonicalAction.kind", number: 31, name: "delivery_review", source: "DESIGN-COMPUTE §49.8 (QD-1675, QD-1923)"},
 }
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
@@ -557,6 +558,7 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionProgramShare, name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE"},
 		{kind: SidecarActionProgramSchedule, name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE"},
 		{kind: SidecarActionMailUnsubscribe, name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE"},
+		{kind: SidecarActionDeliveryReview, name: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

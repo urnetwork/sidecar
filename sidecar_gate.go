@@ -122,6 +122,7 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionProgramShare,
 	SidecarActionProgramSchedule,
 	SidecarActionMailUnsubscribe,
+	SidecarActionDeliveryReview,
 }
 
 // Whether kind is one of §5.4's.

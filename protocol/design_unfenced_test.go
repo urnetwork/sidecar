@@ -1379,6 +1379,7 @@ var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE", number: 28, question: "DESIGN-COMPUTE §29.11"},
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE", number: 29, question: "DESIGN-COMPUTE §29.10"},
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE", number: 30, question: "sdk-ui-mail-unsubscribe-gate (QD-1753)"},
+	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW", number: 31, question: "DESIGN-COMPUTE §49.8 (QD-1675, QD-1923)"},
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	// DESIGN-COMPUTE.md §11.7's steps in the person's own cloud: the settings sealed to P over the overlay, a peer RPC
 	// pair beside EVIDENCE (cloud-enclave-provider)

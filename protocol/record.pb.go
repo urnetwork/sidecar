@@ -154,6 +154,7 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SHARE         SidecarActionKind = 28
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE      SidecarActionKind = 29
 	SidecarActionKind_SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE      SidecarActionKind = 30 // a person's confirmed one-click unsubscribe (QD-1753)
+	SidecarActionKind_SIDECAR_ACTION_KIND_DELIVERY_REVIEW       SidecarActionKind = 31 // independent review failed, person decides (§49.8)
 )
 
 // Enum value maps for SidecarActionKind.
@@ -190,6 +191,7 @@ var (
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
+		31: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW",
 	}
 	SidecarActionKind_value = map[string]int32{
 		"SIDECAR_ACTION_KIND_UNSPECIFIED":              0,
@@ -223,6 +225,7 @@ var (
 		"SIDECAR_ACTION_KIND_PROGRAM_SHARE":            28,
 		"SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE":         29,
 		"SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE":         30,
+		"SIDECAR_ACTION_KIND_DELIVERY_REVIEW":          31,
 	}
 )
 
@@ -10065,7 +10068,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x1a\n" +
 	"\bevidence\x18\x03 \x01(\rR\bevidence\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x10\n" +
-	"\x03who\x18\x05 \x01(\tR\x03who*\xb8\t\n" +
+	"\x03who\x18\x05 \x01(\tR\x03who*\xe1\t\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -10098,7 +10101,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	" SIDECAR_ACTION_KIND_SUPPORT_SEND\x10\x1b\x12%\n" +
 	"!SIDECAR_ACTION_KIND_PROGRAM_SHARE\x10\x1c\x12(\n" +
 	"$SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE\x10\x1d\x12(\n" +
-	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e*[\n" +
+	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e\x12'\n" +
+	"#SIDECAR_ACTION_KIND_DELIVERY_REVIEW\x10\x1f*[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIDECAR_RISK_NORMAL\x10\x01\x12\x15\n" +

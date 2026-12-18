@@ -348,6 +348,18 @@ func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state Sp
 		return spendRefuse(SpendRefusalVerdict, nil)
 	}
 
+	// A standing decision or a signature made on a harness's behalf
+	// can never release an action that did not pass review.
+	if SidecarActionKind(input.Action.Action.GetKind()) == SidecarActionDeliveryReview {
+		if !deliveryReviewPerson(decision) {
+			return spendRefuse(SpendRefusalSigner, errors.New("delivery review needs a person's decision"))
+		}
+		review, err := parseDeliveryReviewAction(input.Action.Action.GetDeviceAction())
+		if err != nil || review.ExpiresMillis < body.GetNotAfterMillis() || input.Now.UnixMilli() >= review.ExpiresMillis && !input.Reserved {
+			return spendRefuse(SpendRefusalExpired, err)
+		}
+	}
+
 	// the signer fits the channel
 	switch channel {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:

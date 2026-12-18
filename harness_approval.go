@@ -264,6 +264,9 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
+			if render.Kind == SidecarActionDeliveryReview {
+				pending.Evidence = []string{"device", "presence"}
+			}
 			pending.Text = render.Text()
 			pending.Tainted = render.Tainted
 		}

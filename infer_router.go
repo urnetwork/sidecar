@@ -404,7 +404,7 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 	want, got := expected.Entry, resolved.Entry
 	if want == nil || expected.Name != resolved.Name || expected.Effort != resolved.Effort ||
 		want.Provider != got.Provider || want.Model != got.Model || want.Kind != got.Kind || want.Label != got.Label ||
-		want.HarnessMode != got.HarnessMode || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
+		want.Family != got.Family || want.HarnessMode != got.HarnessMode || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
 		want.Tools != got.Tools || want.ToolBudget != got.ToolBudget {
 		return false
 	}

@@ -443,6 +443,10 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
+	case SidecarActionDeliveryReview:
+		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
+			self.withhold("the delivery preview does not match the failed review")
+		}
 	case SidecarActionProgramShare, SidecarActionProgramSchedule:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
@@ -543,6 +547,8 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			return meaning
 		}
 		return "Share a program"
+	case SidecarActionDeliveryReview:
+		return "Send this action despite the failed review, subject to its usual approvals"
 	case SidecarActionProgramSchedule:
 		if meaning, ok := self.deviceActionMeaning(); ok {
 			return meaning

@@ -309,8 +309,9 @@ type sidecarHarness struct {
 	addErr    error
 	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
 	// watch.
-	finishes        *ProgramFinishNotifier
-	unwatchFinishes func()
+	finishes             *ProgramFinishNotifier
+	unwatchFinishes      func()
+	removeDeliveryLookup func()
 }
 
 // The Harness over sidecar's settings, log, router, run store, gate and approvals, and the registered sources.
@@ -373,6 +374,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
 		unwatchFinishes: func() {}}
+	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
@@ -389,6 +391,9 @@ func (self *sidecarHarness) close() {
 		self.finishes.close()
 	}
 	self.harness.Close()
+	if self.removeDeliveryLookup != nil {
+		self.removeDeliveryLookup()
+	}
 }
 
 // This Sidecar's Harness, its component added to the Sidecar at first use so an open run keeps the daemon up; an
