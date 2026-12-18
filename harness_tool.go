@@ -56,6 +56,8 @@ const (
 
 // What a call returns (§7.5).
 type HarnessToolResult struct {
+	// The local file actually changed by a native write, edit or patch.
+	writtenPath string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.

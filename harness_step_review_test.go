@@ -43,9 +43,9 @@ func TestHarnessAmplifierAdvisoryWait(t *testing.T) {
 		wait  string
 		holds HarnessWaitHolds
 	}{
-		{harnessAdvisoryMentor, "K-91", HarnessWaitHoldsCall},
-		{harnessAdvisoryDelivery, "K-92", HarnessWaitHoldsAgent},
-		{harnessAdvisoryJudge, "K-6", HarnessWaitHoldsAgent},
+		{mode: harnessAdvisoryMentor, wait: "K-91", holds: HarnessWaitHoldsCall},
+		{mode: harnessAdvisoryDelivery, wait: "K-92", holds: HarnessWaitHoldsAgent},
+		{mode: harnessAdvisoryJudge, wait: "K-6", holds: HarnessWaitHoldsAgent},
 	} {
 		t.Run(row.wait, func(t *testing.T) {
 			world := newHarnessTestWorld(t, nil, nil, nil)

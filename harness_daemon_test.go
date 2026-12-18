@@ -1116,6 +1116,9 @@ func TestHarnessDaemonDeadlineRefusesStaleOrAgentActions(t *testing.T) {
 	agent := world.agent(t, nil)
 	world.router.script(harnessTextCall("Ready"))
 	harnessPromptIdle(t, agent, "Please finish in 20 minutes")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	method := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})[HarnessDaemonMethodDeadline]
 	person := &testHarnessCaller{pid: 100, confirmed: true}
 	params := &HarnessDeadlineParams{Agent: agent.Id().String()}
