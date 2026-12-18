@@ -363,14 +363,15 @@ func (self *InferDirectPath) plan(ctx context.Context, call *InferCall) (*inferD
 		return nil, newInferError(InferErrorEngineFailed, "%s", err)
 	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
-		Call:            &saltedCall,
-		ProviderModelId: policyModel.ProviderModelId,
-		EffortParameter: effortParameter,
-		ZeroRetention:   policyModel.ZeroRetention,
-		Upstreams:       slices.Clone(policyModel.Upstreams),
-		CacheSaltLine:   saltLine,
-		CacheRoutingKey: routingKey,
-		CallerValue:     callerValue,
+		Call:             &saltedCall,
+		ProviderModelId:  policyModel.ProviderModelId,
+		EffortParameter:  effortParameter,
+		ZeroRetention:    policyModel.ZeroRetention,
+		Upstreams:        slices.Clone(policyModel.Upstreams),
+		CacheSaltLine:    saltLine,
+		CacheRoutingKey:  routingKey,
+		CacheWriteOptOut: self.settings.CacheForm.optOut(saltedRequest, policyModel.ProviderModelId, self.clock.Now()),
+		CallerValue:      callerValue,
 	})
 	if err != nil {
 		return nil, err
