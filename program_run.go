@@ -140,6 +140,8 @@ type ProgramRunCeilings struct {
 
 // What a ProgramRun reads and starts on.
 type ProgramRunSources struct {
+	// Resolves only the owner's private preference. A manifest has no field for it.
+	refinement func(context.Context, Id, *Harness) (*InferCatalogResolution, error)
 	// Required: the member's newest definition of a program, ErrProgramNotFound where they have none.
 	Program func(ctx context.Context, id Id) (*ProgramVersion, error)
 	// Required: this device's Harness, which runs the entry agent and the checks.
@@ -241,6 +243,12 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	programId := program.Id
 	spec.Program = &programId
 	start := &harnessAgentStart{}
+	if self.sources.refinement != nil {
+		start.refinement, err = self.sources.refinement(ctx, program.Id, harness)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}
@@ -420,6 +428,7 @@ func (self *Sidecar) ProgramRun() (*ProgramRun, error) {
 	}
 	return NewProgramRun(&ProgramRunSources{
 		Program:    store.Get,
+		refinement: self.programRefiningModel,
 		Harness:    self.Harness,
 		Ceilings:   self.programCeilingsSource(),
 		SupportLog: self.settings.SupportLog,

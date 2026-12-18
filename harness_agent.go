@@ -139,19 +139,23 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	reader       *harnessReaderSchema
-	harness      *Harness
-	id           Id
-	statusCardId Id
-	name         string
-	spec         *HarnessAgentSpec
-	profile      HarnessProfile
-	run          *HarnessRun
-	workspace    *harnessWorkspace
-	toolSet      *harnessToolSet
-	subscribers  *harnessSubscribers
-	workEvents   harnessWorkEvents
-	maxTurns     int
+	// Active in the program's entry agent alone. Never copied into a manifest or a continuation.
+	refinement        *InferCatalogResolution
+	refinementStarted bool
+	refinedText       string
+	reader            *harnessReaderSchema
+	harness           *Harness
+	id                Id
+	statusCardId      Id
+	name              string
+	spec              *HarnessAgentSpec
+	profile           HarnessProfile
+	run               *HarnessRun
+	workspace         *harnessWorkspace
+	toolSet           *harnessToolSet
+	subscribers       *harnessSubscribers
+	workEvents        harnessWorkEvents
+	maxTurns          int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -287,6 +291,8 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	// Set by the program runner only after checking consent against the live catalog.
+	refinement   *InferCatalogResolution
 	reader       *harnessReaderSchema
 	continuation *HarnessContinuation
 	parent       *harnessAgent
@@ -408,6 +414,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
+		refinement:   start.refinement,
 		reader:       start.reader,
 		enclaveDir:   spec.attemptDir,
 		harness:      self,

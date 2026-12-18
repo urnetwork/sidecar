@@ -25,6 +25,8 @@ const (
 	harnessAdvisoryMentor
 	harnessAdvisoryDelivery
 	harnessAdvisoryJudge
+	harnessAdvisoryProbe
+	harnessAdvisoryRefine
 )
 
 // Save only bounded bytes of a successfully fetched page, scoped to the

@@ -22,6 +22,10 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
+	RefineByteCount int
+	// Upper bound on copy-only worker turns for each reference or probe.
+	RefineTurnCount int
 	// Compactions between session handoffs. Non-positive disables this trigger.
 	RotationCompactionCount int
 	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
@@ -306,6 +310,8 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
+		RefineByteCount:             16 * 1024,
+		RefineTurnCount:             3,
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
 		RubricCriterionCount:        8,

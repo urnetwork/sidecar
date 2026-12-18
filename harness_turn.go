@@ -130,7 +130,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	if !plan && len(input.images) == 0 {
-		if err := self.parallelAttempts(ctx, input.text, &newMessages); err != nil {
+		if err := self.programAttempts(ctx, input.text, &newMessages); err != nil {
 			self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
 		}
@@ -734,6 +734,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		// Injected journals can return a request independently of the render parameters.
 		request.Model = model
 		request.Budget = budget
+	}
+	if err := self.applyRefinement(request); err != nil {
+		return nil, nil, err
 	}
 	if err := self.checkLoadedToolsRendered(request); err != nil {
 		return nil, nil, err

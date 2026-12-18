@@ -205,6 +205,8 @@ type ProgramListShare struct {
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
 type ProgramListSources struct {
+	// Read only for an owner's program page, separate from the manifest.
+	refineSetting func(ctx context.Context, id Id) (*programRefinement, error)
 	// The member's newest verified definitions, from their own vault alone (ProgramStore.List).
 	Definitions func(ctx context.Context) ([]*ProgramVersion, error)
 	// Every card of the member's agents repo with its status, retired ones too.
@@ -323,6 +325,8 @@ type ProgramPageRun struct {
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
+	// Present when the owner enabled refined runs for this program.
+	Refinement  *ProgramRefineView `json:"refinement,omitempty"`
 	Program     *ProgramListRow    `json:"program"`
 	Description string             `json:"description"`
 	Entry       string             `json:"entry"`
@@ -792,6 +796,15 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	}
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)
+	if self.sources.refineSetting != nil && !self.tagged() {
+		choice, err := self.sources.refineSetting(ctx, id)
+		if err != nil {
+			read.missing("refinement", err)
+			page.Unavailable = read.unavailable
+		} else if choice != nil {
+			page.Refinement = &ProgramRefineView{Program: id, Enabled: true, Model: choice.Model, Label: choice.Label}
+		}
+	}
 	for _, share := range read.shares {
 		if share != nil && share.ProgramId == id {
 			page.Shares = append(page.Shares, share)
@@ -1020,15 +1033,16 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		return nil, ErrProgramVaultUnavailable
 	}
 	sources := &ProgramListSources{
-		Definitions: store.List,
-		Agents:      self.programListAgents,
-		LocalAgents: self.programLocalAgents,
-		Spend:       self.programListSpend(),
-		Put:         store.Put,
-		Tagged:      func() bool { return listenersSidecarTagged(self) },
-		SidecarId:   identity.SidecarId,
-		Now:         self.settings.ClockOrReal().Now,
-		SupportLog:  self.settings.SupportLog,
+		Definitions:   store.List,
+		Agents:        self.programListAgents,
+		refineSetting: self.programRefineSetting,
+		LocalAgents:   self.programLocalAgents,
+		Spend:         self.programListSpend(),
+		Put:           store.Put,
+		Tagged:        func() bool { return listenersSidecarTagged(self) },
+		SidecarId:     identity.SidecarId,
+		Now:           self.settings.ClockOrReal().Now,
+		SupportLog:    self.settings.SupportLog,
 	}
 	return NewProgramList(sources, self.settings.Program)
 }

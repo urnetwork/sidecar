@@ -31,7 +31,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		}
 	}
 	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite,
-		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
+		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramRefine, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
 	program := NewId().String()
@@ -43,6 +43,9 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		code    int
 		text    string
 	}{
+		{mode: DaemonModeMcp, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramShow, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "local control session"},

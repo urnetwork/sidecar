@@ -410,7 +410,12 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 	})
 	for _, node := range nodes {
 		entry := node.Entry
-		if entry.Type() == HarnessPiEntryUsage && (entry.object.str("kind") == harnessCompactionUsageKind || entry.object.str("kind") == "mentor") {
+		if entry.Type() == HarnessPiEntryUsage {
+			switch entry.object.str("kind") {
+			case harnessCompactionUsageKind, "mentor", "judge", "protocol", "probe":
+			default:
+				continue
+			}
 			usage := &InferUsage{}
 			if entry.object.decode(harnessResponseUsageMember, usage) {
 				meter.add(usage)
