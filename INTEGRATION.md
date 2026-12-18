@@ -6404,22 +6404,37 @@ bills them directly.
 
 1. Sam picks a cloud, signs in or opens the quick-create page, sees the price, creates, and approves the machine once
    it matches its serial console. Sam makes it the store indexer.
-2. Sam stops, starts and resizes it, gives the laptop its own key, revokes the phone, and deletes the machine.
+2. Sam stops, starts and resizes it, signs in on the laptop, revokes the phone, and deletes the machine.
 3. The cloud stops it for a billing problem, and quota refuses a second one.
 
 **Holds**
 
 - The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
   data holds one.
+- Run local and daemon setup on fake clouds. Projects lists billing and exposes no redirect or token.
+  Reject a project outside that sign-in and a selection after expiry. Neither leaves a stack credential.
+  Keep the first Create callback’s ResourceId. Close and reopen the app while a step is blocked. Resume
+  watches the running create and continues a stopped one by that id, only on its confirmed creator device.
+  Two requests produce one stack. The one-use plan stays spent. Other stacks remain visible if a VM read
+  fails or a record was deleted (QD-1857 to QD-1859, QD-2013).
+- Neither device can give the other a credential. A confirmed `cloud.share` returns `CLOUD_NOT_SHARED`.
+  On a laptop without a credential, use Sign in here with the existing stack id. Try local and control
+  calls. Read the member’s record, never VM status, before sign-in. Reject a stale or missing record, a
+  different member’s stack or a mismatched region before opening the browser. After sign-in Resource can
+  read the VM. Revoking the phone leaves the laptop’s access intact (QD-1670, QD-2042).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
   it.
+- Request the default cloud invite with a synthetic client and VM. Check the 300 and 900 second bounds,
+  one enrollment and separate admission. Refuse other durations, another owner’s id, tags, preapproval,
+  revoked or stale bindings, replay and reuse. Cancel before confirmation and check no key is minted.
+  No bearer reaches an app reply, daemon response or log (QD-2030).
 - A failed run finds what it made and makes only what is missing. Deleting a holder asks for the move first.
 
 **Also:** The app is killed at each step. The first image is slow to boot: a new invite is written.
 
-*Uses* sdk: `CloudSetup` (Clouds, SignIn, Plan, Create, Status, Start, Stop, Resize, Delete, Share),
+*Uses* sdk: `CloudSetup` (Clouds, SignIn, SignInTo, Projects, SignInProject, Plan, Create, Resume, Resource, Status, Start, Stop, Resize, Delete),
 `Storage.SetStoreIndexer`, `GetApprovals`, `GetDevices`; services: api, sockets, connect; outside: the cloud fakes.
 
 *In* `user_enclave_test.go`, `TestE2eUserEnc5`. *Builds on* FS-143, FS-144.
@@ -6443,6 +6458,9 @@ safely.
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
 - The update is a planned move that keeps the store on its disk and loses no push.
+- On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
+  owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
+  at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
 - A store holder is deleted only after the move, or with an export offered and "delete the store too" said out loud.
 
 **Also:** The region has none. The report's collateral is old. The disk is attached to a second machine.
