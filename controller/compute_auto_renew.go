@@ -1,57 +1,8 @@
-// Auto-renew (DESIGN-COMPUTE §9.5, §9.8, §14.3, §14.5, D-BAL-9, CF-5; BAL-M12-11): §9.8's two modes per network, set
-// by a person who may buy (the route's frame checks §9.10), each charging only a card its own holder saved for it.
-//
-//	threshold  when the balance, holds left out (D-BAL-9), falls below T, an off-session PaymentIntent for pack P on the
-//	           card its payer saved, at most the settings' 3 a UTC day and L a calendar month, Stripe only. A failure
-//	           retries after 1 h and 6 h and emails the billing contacts each time; the third turns threshold off. An
-//	           authentication_required answer emails a link and turns threshold off until its holder buys again with
-//	           it on. Before each charge the payer is checked to be a member whose role or grant still lets them buy,
-//	           and otherwise their card is detached, which stops threshold until another is saved.
-//	monthly    a compute tier (§48.5, §48.6; D-TIER-12, D-TIER-18), §9.8's monthly plan as entry 23 remade it:
-//	           Compute Mini, Pro or Ultra, a Stripe subscription made by Checkout in subscription mode that replaces
-//	           the network's Pro subscription with proration, its invoice.paid crediting the tier's month's grant
-//	           (ComputeTierGrant: the mail enclave's month on the cheapest verified cpu-1 plus the tier's compute
-//	           credits) as a kind-2 lot under the invoice's PaymentIntent; or a store subscription in Pro's group, the
-//	           App Store's or Play's, whose grants their paths credit and whose plan they report here; unused credits
-//	           carry over and last until the balance expires (Q-TIER-7, D-TIER-39). The row is the plan that renews
-//	           next, recorded by its tier's compute credits, one to one with the tiers; compute_tier holds the tier its
-//	           current period paid for, its period and its state (§48.17, compute_tier.go), which each path below
-//	           writes beside the row.
-//
-// What runs here, and who calls it:
-//
-//	ComputeAutoRenew            both modes as they stand: GET api/compute/auto-renew, and the balance route
-//	ComputeSetAutoRenew         one mode's change: POST api/compute/auto-renew; a mode turned on, or threshold's
-//	                            figures changed, by anyone but the card's own holder is refused card_required, so no
-//	                            one's change charges another person's card (R1-31); turning one off cancels only what
-//	                            was not yet sent to Stripe
-//	ComputeAutoRenewRun         compute_auto_renew, every minute: the networks with threshold on, by an indexed cursor,
-//	                            each charged at most once a run under an idempotency key of network, UTC day, attempt
-//	                            and pack, so a retried run charges once
-//	ComputeTopUpCredit          a top-up's money final, from the job's own answer or the webhook's
-//	                            payment_intent.succeeded: its lot credited once by its PaymentIntent, and the day's and
-//	                            month's counts moved in the same transaction, so whichever comes first counts it
-//	ComputeMonthlySubscribed    the webhook's checkout.session.completed of a tier's subscription
-//	ComputeMonthlyGrant         the webhook's invoice.paid: the tier's month's grant, and its period in compute_tier
-//	ComputeMonthlyEnded         the webhook's customer.subscription.deleted: the plan off and its tier ended
-//	ComputeMonthlyPaymentFailed the webhook's invoice.payment_failed: the billing contacts told and the tier in its
-//	                            retry, Stripe's own billing retry following
-//	ComputeMonthlyStoreReport   the App Store's and Play's compute paths (server's compute_store_apple.go and
-//	                            compute_store_play.go): a store subscription's grant, plan change or change of renewal,
-//	                            so its plan shows as the network's and a closure finds it to stop (compute_close.go),
-//	                            and its period and state in compute_tier where it is the network's plan
-//
-// A network holds one monthly plan. A Stripe plan subscribing over a store's that renews is cancelled at once, since
-// the store's cannot be (only its holder cancels an App Store subscription); a store's reported over another plan that
-// renews leaves that plan the network's, but for a Play subscription over an App Store one, which takes the row, since a
-// closure finds an App Store subscription from its grants and a Play subscription only from the row.
-//
-// It registers at init BAL-M12-08's two seams, so a pack's checkout with threshold turned on saves its payer's card
-// (RegisterComputeAutoRenewCards) and a compute tier opens through Checkout (RegisterComputeTierCheckout). Stripe's
-// API is the host's (ComputeStripeRenew, server's ComputeServerStripe), and whether a payer may still buy is the host's
-// too (ComputeAutoRenewPayers); a host that registered neither charges no card: every threshold run waits, failing
-// closed. A call that costs a cent fires no top-up, since the balance leaves holds out (R1-33).
-
+// Subscription grants and billing history. The threshold mode is retired
+// (§48.9). No checkout enables it and no worker charges a saved card. Its
+// rows and final payment notifications remain readable while clients migrate
+// and for detachment during account closure. The existing scheduled job now
+// meters pay-as-you-go blocks. Setup is exclusively on /compute/paygo.
 package controller
 
 import (
@@ -386,7 +337,7 @@ func computeAutoRenewStateOf(settings *model.ComputeLedgerSettings, threshold *m
 		Monthly: &ComputeMonthlyState{},
 	}
 	if threshold != nil {
-		state.Threshold.On = threshold.Enabled
+		state.Threshold.On = false
 		state.Threshold.OffReason = threshold.OffReason
 		if threshold.StripePaymentMethodId != nil {
 			state.Threshold.PayerMemberId = threshold.PayerMemberId
@@ -455,12 +406,12 @@ type ComputeAutoRenewChangeAnswer struct {
 // Makes change (see the file header). A refusal is an answer, never an error.
 func ComputeSetAutoRenew(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, change *ComputeAutoRenewChange) (*ComputeAutoRenewChangeAnswer, error) {
 	var zero operator.Id
-	if change.NetworkId == zero || !change.Mode.Valid() || change.BelowNanoUsd < 0 || change.PackCredits < 0 ||
+	if change == nil || change.NetworkId == zero || change.Mode != model.ComputeAutoRenewModeMonthly || change.BelowNanoUsd < 0 || change.PackCredits < 0 ||
 		change.MonthLimitNanoUsd < 0 || change.Credits < 0 {
 		return nil, fmt.Errorf("%w: a change names its network and a mode §9.8 names, with no negative figure", ErrComputeAutoRenewArgs)
 	}
 	thresholdSet := change.BelowNanoUsd != 0 || change.PackCredits != 0 || change.MonthLimitNanoUsd != 0
-	if (change.Mode == model.ComputeAutoRenewModeThreshold && change.Credits != 0) || (change.Mode == model.ComputeAutoRenewModeMonthly && thresholdSet) {
+	if thresholdSet {
 		return nil, fmt.Errorf("%w: one mode's figures on the other", ErrComputeAutoRenewArgs)
 	}
 	if _, ok := computeTierProductOfCredits(settings, change.Credits); change.Mode == model.ComputeAutoRenewModeMonthly && change.Credits != 0 && !ok {
@@ -475,55 +426,7 @@ func ComputeSetAutoRenew(env operator.Env, ctx context.Context, settings *model.
 		return nil, err
 	}
 	now := clock.Now()
-	if change.Mode == model.ComputeAutoRenewModeMonthly {
-		return computeSetMonthly(env, ctx, settings, db, change, now)
-	}
-	var refusal ComputeAutoRenewRefusal
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		refusal = ""
-		row, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, change.NetworkId, model.ComputeAutoRenewModeThreshold, true)
-		if err != nil {
-			return err
-		}
-		if !change.On {
-			// anyone who may buy turns it off; the card stays its holder's, for them to turn it on again
-			if row == nil || !row.Enabled {
-				return nil
-			}
-			row.Enabled = false
-			row.NextRetryTime = nil
-			return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now)
-		}
-		// turned on, or its figures changed: only by the holder of the card it charges (R1-31)
-		if row == nil || row.PayerMemberId == nil || row.StripePaymentMethodId == nil || row.StripeCustomerId == nil ||
-			change.MemberId == nil || *change.MemberId != *row.PayerMemberId {
-			refusal = ComputeAutoRenewRefusalCardRequired
-			return nil
-		}
-		figures, err := computeThresholdFiguresOf(settings, computeThresholdFiguresOfRow(settings, row), change.BelowNanoUsd, change.PackCredits, change.MonthLimitNanoUsd)
-		if err != nil {
-			return err
-		}
-		figures.into(row)
-		if !row.Enabled {
-			row.Enabled = true
-			row.OffReason = nil
-			row.FailureRunCount = 0
-			row.NextRetryTime = nil
-		}
-		return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now)
-	}, operator.DbIsolationReadCommitted)
-	if err != nil {
-		return nil, err
-	}
-	if refusal != "" {
-		return &ComputeAutoRenewChangeAnswer{Refusal: refusal}, nil
-	}
-	state, err := ComputeAutoRenew(env, ctx, settings, change.NetworkId)
-	if err != nil {
-		return nil, err
-	}
-	return &ComputeAutoRenewChangeAnswer{State: state}, nil
+	return computeSetMonthly(env, ctx, settings, db, change, now)
 }
 
 // The monthly mode's change: turning a Stripe plan off cancels its subscription first, so no invoice follows; turning
@@ -590,10 +493,8 @@ func computeSetMonthly(env operator.Env, ctx context.Context, settings *model.Co
 // Auto-renew's taker of the card a pack's checkout saved with threshold turned on (BAL-M12-08's seam).
 type computeAutoRenewCardTaker struct{}
 
-// Takes saved (see ComputeAutoRenewCards): threshold turned on with the card, its payer the member who saved it, so
-// their card is the one it charges; a card another member saved before is detached. A delivery that names the card
-// the row holds already changes nothing, so a webhook delivered again after its person turned threshold off leaves
-// it off.
+// Retain a card from an old checkout only for subsequent detachment. A
+// late webhook cannot turn the retired mode back on.
 func (self computeAutoRenewCardTaker) CardSaved(env operator.Env, ctx context.Context, saved *ComputeCardSaved) error {
 	var zero operator.Id
 	if saved.Mode != model.ComputeAutoRenewModeThreshold || saved.NetworkId == zero || saved.PayerMemberId == zero ||
@@ -633,7 +534,7 @@ func (self computeAutoRenewCardTaker) CardSaved(env operator.Env, ctx context.Co
 		}
 		figures.into(row)
 		payer, customer, card := saved.PayerMemberId, saved.StripeCustomerId, saved.StripePaymentMethodId
-		row.Enabled = true
+		row.Enabled = false
 		row.Market = model.ComputeMarketStripe
 		row.PayerMemberId, row.StripeCustomerId, row.StripePaymentMethodId = &payer, &customer, &card
 		row.OffReason = nil
@@ -1170,17 +1071,13 @@ type ComputeAutoRenewRunResult struct {
 
 // What one network's turn of a run came to, as the auto-renew metric counts it: identifiers.
 const (
-	computeAutoRenewResultAbove          = "above"
-	computeAutoRenewResultLimited        = "limited"
-	computeAutoRenewResultWaiting        = "waiting"
-	computeAutoRenewResultUnavailable    = "unavailable"
-	computeAutoRenewResultCharged        = "charged"
-	computeAutoRenewResultProcessing     = "processing"
-	computeAutoRenewResultFailed         = "failed"
-	computeAutoRenewResultOff            = "off"
-	computeAutoRenewResultAuthentication = "authentication_required"
-	computeAutoRenewResultPayerLeft      = "payer_left"
-	computeAutoRenewResultSkipped        = "skipped"
+	computeAutoRenewResultAbove       = "above"
+	computeAutoRenewResultLimited     = "limited"
+	computeAutoRenewResultWaiting     = "waiting"
+	computeAutoRenewResultUnavailable = "unavailable"
+	computeAutoRenewResultCharged     = "charged"
+	computeAutoRenewResultFailed      = "failed"
+	computeAutoRenewResultSkipped     = "skipped"
 )
 
 // The auto-renew metric, by result, which §14.7's ledger family reads.
@@ -1206,15 +1103,19 @@ func ParseComputeAutoRenewCursor(args []byte) (*operator.Id, error) {
 	return &id, nil
 }
 
-// Runs one batch of compute_auto_renew from cursor (see the file header): each network with threshold on whose
-// balance, holds left out, is below T is charged P once, within its limits. A network whose turn fails is left for the
-// next run; the batch goes on.
+// Read one page of subscriptions and unsent meter records. Each network
+// adds at most one block. A failure leaves the event for the next pass.
 func ComputeAutoRenewRun(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, cursor *operator.Id) (*ComputeAutoRenewRunResult, error) {
-	clock, err := env.Clock()
+	db, err := env.Db()
 	if err != nil {
 		return nil, err
 	}
-	networkIds, err := model.ComputeAutoRenewThresholdNetworks(env, ctx, cursor, settings.AutoRenewBatchCount)
+	var networkIds []operator.Id
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		networkIds, err = model.ComputePaygoNetworks(ctx, tx, cursor, settings.AutoRenewBatchCount)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -1226,7 +1127,7 @@ func ComputeAutoRenewRun(env operator.Env, ctx context.Context, settings *model.
 	}
 	var firstErr error
 	for _, networkId := range networkIds {
-		outcome, err := computeAutoRenewNetwork(env, ctx, settings, networkId, clock.Now())
+		outcome, err := ComputePaygoStep(env, ctx, settings, networkId, ComputeRegisteredPaygoStripe())
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -1242,224 +1143,6 @@ func ComputeAutoRenewRun(env operator.Env, ctx context.Context, settings *model.
 		result.Cursor = &last
 	}
 	return result, firstErr
-}
-
-// One network's turn of a run at now (see the file header).
-func computeAutoRenewNetwork(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, now time.Time) (string, error) {
-	db, err := env.Db()
-	if err != nil {
-		return "", err
-	}
-	var row *model.ComputeAutoRenew
-	var balance *model.ComputeAccountBalance
-	chargeback := false
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		var err error
-		if row, err = model.ComputeAutoRenewGetInTx(env, ctx, tx, networkId, model.ComputeAutoRenewModeThreshold, false); err != nil {
-			return err
-		}
-		if balance, err = model.ComputeAccountBalanceInTx(env, ctx, tx, settings, networkId); err != nil {
-			return err
-		}
-		chargeback, err = model.ComputeChargebackSuspendedInTx(env, ctx, tx, networkId)
-		return err
-	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
-	if err != nil {
-		return "", err
-	}
-	// a closed account takes no credit, and a chargeback's suspension charges no saved card until a person's review lifts
-	// it: the credit would land on an account the states hold suspended (§9.9, §9.11's chargeback row; a reading)
-	if row == nil || !row.Enabled || row.PayerMemberId == nil || row.StripeCustomerId == nil || row.StripePaymentMethodId == nil ||
-		(balance.Account != nil && balance.Account.State == model.ComputeAccountStateClosed) || chargeback {
-		return computeAutoRenewResultSkipped, nil
-	}
-	figures := computeThresholdFiguresOfRow(settings, row)
-	if figures.belowNanoUsd <= balance.BalanceNanoUsd {
-		return computeAutoRenewResultAbove, nil
-	}
-	counts := computeThresholdCountsOf(row, now)
-	amount := figures.packCredits * model.ComputeCreditNanoUsd
-	if int32(settings.ThresholdDayMaxCount) <= counts.topUpsToday || figures.monthLimitNanoUsd < counts.monthNanoUsd+amount {
-		return computeAutoRenewResultLimited, nil
-	}
-	if row.NextRetryTime != nil && now.Before(*row.NextRetryTime) {
-		return computeAutoRenewResultWaiting, nil
-	}
-	stripe := ComputeRegisteredStripeRenew()
-	payers := ComputeRegisteredAutoRenewPayers()
-	secrets := ComputeRegisteredLedgerSecrets()
-	if stripe == nil || payers == nil {
-		// no Stripe or no payer check on the host: no card is charged
-		return computeAutoRenewResultUnavailable, nil
-	}
-	payer, card := *row.PayerMemberId, *row.StripePaymentMethodId
-	mayBuy, err := payers.MayBuy(env, ctx, networkId, payer)
-	if err != nil {
-		return "", err
-	}
-	if !mayBuy {
-		return computeAutoRenewResultPayerLeft, computeThresholdDetach(env, ctx, stripe, networkId, payer, card, now)
-	}
-	fingerprint, err := stripe.CardFingerprint(ctx, card)
-	if err != nil {
-		return "", err
-	}
-	var payerHash []byte
-	if fingerprint != "" {
-		if payerHash, err = ComputePayerHash(secrets, ComputePayerStripeCard, fingerprint); err != nil {
-			// no key to hash the payer with: every purchase refuses, top-ups among them
-			return computeAutoRenewResultUnavailable, nil
-		}
-	}
-	limits, err := ComputePurchaseCheck(env, ctx, settings, secrets, &ComputePurchaseRequest{NetworkId: networkId, PayerHash: payerHash, AmountNanoUsd: amount})
-	if errors.Is(err, ErrComputeLedgerSecretsUnset) {
-		return computeAutoRenewResultUnavailable, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if !limits.Allowed {
-		return computeAutoRenewResultLimited, nil
-	}
-	attempt := counts.topUpsToday + counts.failuresToday + 1
-	testHookBarrier("compute_auto_renew.charge.before", networkId.String())
-	charged, err := stripe.ChargeOffSession(ctx, &ComputeOffSessionCharge{
-		NetworkId: networkId, PayerMemberId: payer, StripeCustomerId: *row.StripeCustomerId, StripePaymentMethodId: card,
-		PackCredits: figures.packCredits, AmountNanoUsd: amount, IdempotencyKey: computeTopUpKey(networkId, now, attempt, figures.packCredits),
-	})
-	testHookBarrier("compute_auto_renew.charge.after", networkId.String())
-	if err != nil {
-		// Stripe did not answer: no count moved, so the next run sends the same key
-		return "", err
-	}
-	switch charged.Outcome {
-	case ComputeOffSessionSucceeded:
-		if _, err := ComputeTopUpCredit(env, ctx, settings, &ComputeTopUpCreditRequest{
-			NetworkId: networkId, PaymentIntentId: charged.PaymentIntentId, AmountNanoUsd: amount, PayerHash: payerHash,
-		}); err != nil {
-			return "", err
-		}
-		return computeAutoRenewResultCharged, nil
-	case ComputeOffSessionProcessing:
-		// not final: the webhook's success credits and counts it, and the job waits a retry's interval meanwhile
-		return computeAutoRenewResultProcessing, computeThresholdWait(env, ctx, settings, networkId, row, now)
-	case ComputeOffSessionAuthenticationRequired, ComputeOffSessionFailed:
-		return computeThresholdFailed(env, ctx, settings, networkId, row, attempt, amount, charged.Outcome, now)
-	}
-	return "", fmt.Errorf("compute auto-renew: an off-session charge answered %q", charged.Outcome)
-}
-
-// Whether row stands at the attempt the job read: its card and counts unmoved, so a failure is recorded once.
-func computeThresholdSameAttempt(read *model.ComputeAutoRenew, locked *model.ComputeAutoRenew, now time.Time) bool {
-	if locked == nil || !locked.Enabled || locked.StripePaymentMethodId == nil || read.StripePaymentMethodId == nil ||
-		*locked.StripePaymentMethodId != *read.StripePaymentMethodId {
-		return false
-	}
-	before, after := computeThresholdCountsOf(read, now), computeThresholdCountsOf(locked, now)
-	return *before == *after && locked.FailureRunCount == read.FailureRunCount
-}
-
-// Records a failed top-up (§9.8): the day's failures and the run of them counted; under the settings' third in a row a
-// retry after 1 h then 6 h and its notice, at the third threshold off and its notice; an authentication_required answer
-// turns threshold off at once, its notice the link. A row moved since the job read it records nothing.
-func computeThresholdFailed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, read *model.ComputeAutoRenew, attempt int32, amount int64, outcome ComputeOffSessionOutcome, now time.Time) (string, error) {
-	db, err := env.Db()
-	if err != nil {
-		return "", err
-	}
-	result := computeAutoRenewResultFailed
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		result = computeAutoRenewResultFailed
-		row, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, networkId, model.ComputeAutoRenewModeThreshold, true)
-		if err != nil {
-			return err
-		}
-		if !computeThresholdSameAttempt(read, row, now) {
-			return nil
-		}
-		counts := computeThresholdCountsOf(row, now)
-		counts.failuresToday += 1
-		counts.into(row, now)
-		row.FailureRunCount += 1
-		notice := &ComputeNotice{
-			NetworkId: networkId, AmountNanoUsd: amount, FailureCount: int(row.FailureRunCount),
-			Key: fmt.Sprintf("top_up/%s/%s/%d", networkId, model.ComputeUtcDay(now).Format("20060102"), attempt),
-		}
-		switch {
-		case outcome == ComputeOffSessionAuthenticationRequired:
-			reason := model.ComputeAutoRenewOffAuthenticationRequired
-			row.Enabled, row.OffReason, row.NextRetryTime = false, &reason, nil
-			notice.Kind = ComputeNoticeAuthenticationRequired
-			result = computeAutoRenewResultAuthentication
-		case settings.ThresholdFailureMaxCount <= int(row.FailureRunCount) || len(settings.ThresholdRetryIntervals) < int(row.FailureRunCount):
-			reason := model.ComputeAutoRenewOffFailed
-			row.Enabled, row.OffReason, row.NextRetryTime = false, &reason, nil
-			notice.Kind = ComputeNoticeTopUpOff
-			result = computeAutoRenewResultOff
-		default:
-			retry := now.Add(settings.ThresholdRetryIntervals[row.FailureRunCount-1])
-			row.NextRetryTime = &retry
-			notice.Kind = ComputeNoticeTopUpFailed
-			notice.RetryTime = &retry
-		}
-		if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now); err != nil {
-			return err
-		}
-		return computeNoticeInTx(env, ctx, tx, notice)
-	}, operator.DbIsolationReadCommitted)
-	return result, err
-}
-
-// Holds threshold's next charge a retry's interval while a top-up's money is not final, its count unmoved.
-func computeThresholdWait(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, read *model.ComputeAutoRenew, now time.Time) error {
-	if len(settings.ThresholdRetryIntervals) == 0 {
-		return nil
-	}
-	db, err := env.Db()
-	if err != nil {
-		return err
-	}
-	return db.Tx(ctx, func(tx operator.DbTx) error {
-		row, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, networkId, model.ComputeAutoRenewModeThreshold, true)
-		if err != nil || !computeThresholdSameAttempt(read, row, now) {
-			return err
-		}
-		retry := now.Add(settings.ThresholdRetryIntervals[0])
-		row.NextRetryTime = &retry
-		return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now)
-	}, operator.DbIsolationReadCommitted)
-}
-
-// Detaches the card of a payer who may no longer buy (§9.5): threshold off, payer_left, the card dropped from the row,
-// and the notice; then the card detached at Stripe. A row whose card has changed since is left.
-func computeThresholdDetach(env operator.Env, ctx context.Context, stripe ComputeStripeRenew, networkId operator.Id, payer operator.Id, card string, now time.Time) error {
-	db, err := env.Db()
-	if err != nil {
-		return err
-	}
-	detached := false
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		detached = false
-		row, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, networkId, model.ComputeAutoRenewModeThreshold, true)
-		if err != nil || row == nil || row.PayerMemberId == nil || *row.PayerMemberId != payer ||
-			row.StripePaymentMethodId == nil || *row.StripePaymentMethodId != card {
-			return err
-		}
-		reason := model.ComputeAutoRenewOffPayerLeft
-		row.Enabled, row.OffReason, row.NextRetryTime = false, &reason, nil
-		row.StripePaymentMethodId = nil
-		if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now); err != nil {
-			return err
-		}
-		detached = true
-		return computeNoticeInTx(env, ctx, tx, &ComputeNotice{
-			NetworkId: networkId, Kind: ComputeNoticeCardDetached, Key: "card_detached/" + networkId.String() + "/" + card,
-		})
-	}, operator.DbIsolationReadCommitted)
-	if err != nil || !detached {
-		return err
-	}
-	return stripe.DetachCard(ctx, card)
 }
 
 // The off reason's code for an answer, "" for none.

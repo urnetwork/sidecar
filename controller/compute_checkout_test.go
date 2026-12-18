@@ -32,7 +32,7 @@ func TestComputeCreditsSoldInFiveDollarSteps(t *testing.T) {
 }
 
 // TIER-5's refusals before checkout: $12, $0 and $505 never reach the limits or Stripe, while $5, $35 and $500, alone or
-// with threshold turned on in the same act, pass the shape check.
+// pass the shape check. The retired threshold mode refuses every amount.
 func TestComputeCheckoutRefusesCreditsOffTheSteps(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	networkId, memberId := sidecar.NewId(), sidecar.NewId()
@@ -49,8 +49,8 @@ func TestComputeCheckoutRefusesCreditsOffTheSteps(t *testing.T) {
 		err := computeCheckoutCheck(settings, &ComputeCheckoutRequest{
 			NetworkId: networkId, MemberId: memberId, Credits: credits, AutoRenew: model.ComputeAutoRenewModeThreshold,
 		})
-		if err != nil {
-			t.Errorf("$%d with threshold: %v", credits, err)
+		if !errors.Is(err, ErrComputeCheckoutArgs) {
+			t.Errorf("$%d with the retired mode: %v", credits, err)
 		}
 	}
 }

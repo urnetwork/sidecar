@@ -301,16 +301,22 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "ttl: \"life + 90 days; a reserve 400 days; the lease while its orchestrator renews it\"",
 	},
 	{
+		// The web setup replaces the threshold route (QD-1948).
+		question: "tier-paygo-team-meter-evidence",
+		block:    "api (the auto-renew and budget raise routes)",
+		list:     "api (the pay as you go and budget raise routes)",
+	},
+	{
 		// compute-6 stores compute_tier and compute_paygo, MG-C1's (§48.17, §48.19).
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "store: compute_auto_renew and compute_budget_raise (MG-C1);",
-		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier and compute_paygo (MG-C1);",
+		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup and compute_paygo_usage (MG-C1);",
 	},
 	{
 		// compute-6 sees the tier and pay as you go (entry 23 item 40); auto-renew settings stay while compute_auto_renew does.
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "sees: \"auto-renew settings and budget amounts by subject id (from the projection),",
-		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); budget amounts by subject id (from the projection),",
+		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection),",
 	},
 	{
 		// compute-6's why: the compute tiers and pay as you go.

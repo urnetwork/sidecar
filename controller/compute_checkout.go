@@ -1,37 +1,6 @@
-// Stripe purchases (DESIGN-COMPUTE §9.5, §9.8, §9.11, §14.3, §48.6, §48.17, D-BAL-10, CF-4, D-TIER-18; BAL-M12-08):
-// POST api/compute/checkout's ledger half, and what the Stripe webhooks' compute branch (server's ComputeStripeWebhook)
-// asks of the ledger beside ComputePurchaseCheck, ComputeCreditLot and ComputeReverseLot.
-//
-//	ComputeCheckout               a compute tier (§48.6): Checkout in subscription mode, replacing the network's Pro
-//	                              subscription on Stripe with proration, which auto-renew's tier mode makes
-//	                              (RegisterComputeTierCheckout); or credits in §48.7's steps of $5, from $5 to $500 at a
-//	                              dollar a credit (D-TIER-3, D-TIER-13), for a person who may buy (the frame's check),
-//	                              refused off the steps before anything is read, and refused
-//	                              while sales are closed (Q-BAL-13) and past the network's limits or the balance cap
-//	                              (ComputePurchaseCheck, before any card is known), then a Checkout session from the
-//	                              host's ComputeStripeCheckout: mode payment, the PaymentIntent captured by hand only
-//	                              once its card passes its payer's limits (the webhook's), 3-D Secure asked for on the
-//	                              network's first purchase above $50, and the card saved for off-session use only
-//	                              where its payer turns threshold top-up on in this act
-//	ComputeRecordPurchaseTerms    the compute terms' version a purchase accepts (§21.9), recorded with the first
-//	                              purchase and again where a later one accepts a newer version
-//	ComputeCardSavedForAutoRenew  hands auto-renew the card a payment saved for the mode its payer turned on
-//
-// Two parts are auto-renew's (BAL-M12-11) and answer not_built until it registers them, so no card is saved for a mode
-// nothing can run and no subscription opens that nothing credits: a compute tier, a Checkout in subscription mode
-// (RegisterComputeTierCheckout), and the card a threshold checkout saves (RegisterComputeAutoRenewCards). §9.8's
-// monthly plan is the tiers now (§48.5): a checkout naming the monthly mode is refused.
-//
-// On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the
-// checkout takes the network credential, the owner's own sign-in, which names the network's owner as the paying member;
-// nothing here reads the tier: the mount resolves the payer, and the ledger's limits and caps are the network's either
-// way.
-//
-// Stripe's API and its webhooks are server's (server/controller/compute_stripe.go), since this repository links no
-// Stripe client (§4.7): server registers its ComputeStripeCheckout at its start, and a host with none answers
-// ErrComputeStripeUnavailable. Nothing here sees a card: the payer hash is made from the card's fingerprint by the
-// webhook (ComputePayerHash), and a session's url is answered to the person and logged nowhere.
-
+// Stripe Checkout for a single purchase or recurring tier. Pay-as-you-go
+// billing has its own web-only setup mode. The old card callback remains
+// available solely to settle pre-migration purchases.
 package controller
 
 import (
@@ -257,19 +226,19 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 		return nil
 	}
 	switch request.AutoRenew {
-	case 0, model.ComputeAutoRenewModeThreshold:
+	case 0:
 		if !ComputeCreditsSold(settings, request.Credits) {
 			return fmt.Errorf("%w: credits are bought in steps of $%d, from $%d to $%d", ErrComputeCheckoutArgs,
 				settings.CreditStepNanoUsd/model.ComputeCreditNanoUsd, settings.CreditMinNanoUsd/model.ComputeCreditNanoUsd,
 				settings.CreditMaxNanoUsd/model.ComputeCreditNanoUsd)
 		}
-		if request.AutoRenew == 0 && thresholdSet {
+		if thresholdSet {
 			return fmt.Errorf("%w: threshold settings without the threshold mode", ErrComputeCheckoutArgs)
 		}
 	case model.ComputeAutoRenewModeMonthly:
 		return fmt.Errorf("%w: the monthly plan is a compute tier (§48.5)", ErrComputeCheckoutArgs)
 	default:
-		return fmt.Errorf("%w: an auto-renew mode is threshold", ErrComputeCheckoutArgs)
+		return fmt.Errorf("%w: pay as you go requires web setup", ErrComputeCheckoutArgs)
 	}
 	return nil
 }
@@ -289,9 +258,6 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalNotBuilt}, nil
 		}
 		return tier.TierCheckout(env, ctx, settings, request)
-	}
-	if request.AutoRenew == model.ComputeAutoRenewModeThreshold && computeRegisteredAutoRenewCards() == nil {
-		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalNotBuilt}, nil
 	}
 	if stripe == nil {
 		return nil, ErrComputeStripeUnavailable
@@ -315,16 +281,11 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 		return nil, err
 	}
 	session, err := stripe.CreateCheckout(ctx, &ComputeStripeCheckoutRequest{
-		NetworkId:         request.NetworkId,
-		MemberId:          request.MemberId,
-		Credits:           request.Credits,
-		AmountNanoUsd:     amount,
-		SaveCard:          request.AutoRenew != 0,
-		AutoRenew:         request.AutoRenew,
-		BelowNanoUsd:      request.BelowNanoUsd,
-		TopUpPackCredits:  request.TopUpPackCredits,
-		MonthLimitNanoUsd: request.MonthLimitNanoUsd,
-		ThreeDSecure:      first && settings.ThreeDSecureAboveNanoUsd < amount,
+		NetworkId:     request.NetworkId,
+		MemberId:      request.MemberId,
+		Credits:       request.Credits,
+		AmountNanoUsd: amount,
+		ThreeDSecure:  first && settings.ThreeDSecureAboveNanoUsd < amount,
 	})
 	if err != nil {
 		return nil, err

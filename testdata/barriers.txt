@@ -219,8 +219,6 @@ barrier compute.tunnel.upgrade.after computeservice/tunnel.go
 barrier compute.tunnel.upgrade.before computeservice/tunnel.go
 barrier compute_abuse_hold.commit.after controller/compute_abuse_hold.go
 barrier compute_abuse_hold.commit.before controller/compute_abuse_hold.go
-barrier compute_auto_renew.charge.after controller/compute_auto_renew.go
-barrier compute_auto_renew.charge.before controller/compute_auto_renew.go
 barrier compute_book.commit.after controller/compute_book.go
 barrier compute_book.commit.before controller/compute_book.go
 barrier compute_book.drop.after controller/compute_book.go

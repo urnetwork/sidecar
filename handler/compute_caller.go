@@ -56,7 +56,9 @@ const (
 // Who calls a route, as the mount verified it. The zero value is no one: every right refuses.
 type ComputeApiCaller struct {
 	Credential ComputeApiCredential
-	NetworkId  operator.Id
+	// A signed-in network login from the web setup page, never a client or API key.
+	WebSignedIn bool
+	NetworkId   operator.Id
 	// The calling sidecar; nil for the network's credential.
 	SidecarId *operator.Id
 	// The member the sidecar's admission names, or the network credential's member; nil for a tagged sidecar.
