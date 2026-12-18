@@ -7,6 +7,7 @@ package sidecar
 // and is never written over. Synthetic values only.
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -20,6 +21,47 @@ func newTestStorageSidecar(t *testing.T, instance *SidecarInstance, sidecarId Id
 	sidecar.networkId = &networkId
 	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: sidecarId})
 	return sidecar
+}
+
+// CO-125 applies the island rule to a local Pro network only when api explicitly reports
+// zero hosted storage. Use the ordinary Open entry point and count actual listener requests.
+func TestStoragePairProRequiresAnExplicitLocalIsland(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	id := NewId()
+	device := newTestStorageSidecar(t, instance, id)
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: id, NetworkId: testNetworkId})
+	defer device.closeIslandPairings()
+	listen := 0
+	device.islandPairings().deps.listen = func(_ context.Context, wanted bool) error {
+		if wanted {
+			listen++
+		}
+		return nil
+	}
+	pro := func(bytes int64) *QuotaLimits {
+		return &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: bytes}}
+	}
+	refused := func(limits *QuotaLimits) {
+		t.Helper()
+		device.setStorageLimits(limits)
+		before := listen
+		if _, err := device.OpenIslandPairing(SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) || before != listen {
+			t.Fatalf("an ineligible store reached pairing: %v with %d new listeners", err, listen-before)
+		}
+	}
+	refused(&QuotaLimits{Tier: storageTierPro})
+	refused(pro(-1))
+	refused(pro(1))
+	refused(&QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	refused(&QuotaLimits{Tier: "unknown", Limits: map[string]int64{storageLimitsHostedKey: 0}})
+
+	device.setStorageLimits(pro(0))
+	if until, err := device.OpenIslandPairing(SidecarActConfirmed); err != nil || until.IsZero() || listen != 1 {
+		t.Fatalf("local Pro island: %v %v, %d listener requests", until, err, listen)
+	}
+	holder := NewId()
+	device.setStorageHolderSource(func() (*Id, string, bool) { return &holder, "network store", true })
+	refused(pro(0))
 }
 
 func TestStorageStateSurvivesARestart(t *testing.T) {
