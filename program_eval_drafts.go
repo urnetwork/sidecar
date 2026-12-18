@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -60,13 +61,17 @@ type ProgramEvalTrajectory struct {
 // Owner-approved providers. A marked run needs an explicit crossing to the selected drafting
 // model. The template binds the labels, disclosures, taint and protocol charges on its calls.
 type ProgramEvalDraftSources struct {
-	AsWritten func(context.Context, ProgramEvalTask, int) (*ProgramEvalTrajectory, error)
-	Cross     func(context.Context, Id, string) error
-	Draft     func(ctx context.Context, model, scope, rule, evidence string) (string, error)
+	// Check the additional cost using the program's current budget and, if necessary, kind 21.
+	AdmitSpend func(context.Context, ProgramEvalDraftPreview) error
+	AsWritten  func(context.Context, ProgramEvalTask, int) (*ProgramEvalTrajectory, error)
+	Cross      func(context.Context, Id, string) error
+	Draft      func(ctx context.Context, model, scope, rule, evidence string) (string, error)
 }
 
 // The immutable task partition and predeclared margin used for all drafts of one rule.
 type ProgramEvalDraftPlan struct {
+	// Reserve the plan before invoking any callback, including when approval is declined.
+	used     atomic.Bool
 	model    string
 	rule     string
 	settings ProgramSettings
@@ -157,8 +162,11 @@ func (self *ProgramEvalDraftPlan) Drafts(ctx context.Context, sources *ProgramEv
 	if self.model == "" {
 		return nil, nil
 	}
-	if sources == nil || sources.AsWritten == nil || sources.Draft == nil {
+	if sources == nil || sources.AdmitSpend == nil || sources.AsWritten == nil || sources.Draft == nil || !self.used.CompareAndSwap(false, true) {
 		return nil, ErrProgramEvalEvidence
+	}
+	if err := sources.AdmitSpend(ctx, self.Preview()); err != nil {
+		return nil, err
 	}
 	var body strings.Builder
 	runs := map[Id]bool{}

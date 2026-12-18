@@ -50,7 +50,15 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 		}
 	}
 	draftsMade, crossings, reads := 0, 0, 0
+	budgetChecks := 0
 	source := &ProgramEvalDraftSources{
+		AdmitSpend: func(ctx context.Context, estimate ProgramEvalDraftPreview) error {
+			budgetChecks++
+			if estimate.AdditionalRuns != 162 || estimate.DraftSessions != 2 {
+				t.Fatal("wrong cost projection")
+			}
+			return nil
+		},
 		AsWritten: func(ctx context.Context, task ProgramEvalTask, index int) (*ProgramEvalTrajectory, error) {
 			if !slices.Contains(preview.DraftedFrom, task.Name) || index >= 3 {
 				t.Fatal("read beyond the source arm")
@@ -112,7 +120,15 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 	if _, err := drafts[1].Compare(rows); !errors.Is(err, ErrProgramEvalEvidence) {
 		t.Fatalf("source grade: %v", err)
 	}
+	if _, err := plan.Drafts(t.Context(), source); !errors.Is(err, ErrProgramEvalEvidence) || budgetChecks != 1 || draftsMade != 2 {
+		t.Fatal("a replay spent twice")
+	}
 	source.Cross = nil
+	plan, err = NewProgramEvalDraftPlan(tasks, rule, "scripted", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview = plan.Preview()
 	if _, err := plan.Drafts(t.Context(), source); !errors.Is(err, ErrHarnessApprovalRefused) || draftsMade != 2 {
 		t.Fatal("a private trajectory crossed without approval")
 	}
@@ -140,6 +156,7 @@ func TestProgramEvalSnapshotAndNoDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	drafts, err := plan.Drafts(t.Context(), &ProgramEvalDraftSources{
+		AdmitSpend: func(context.Context, ProgramEvalDraftPreview) error { return nil },
 		AsWritten: func(ctx context.Context, task ProgramEvalTask, i int) (*ProgramEvalTrajectory, error) {
 			return &ProgramEvalTrajectory{Snapshot: testEvalSnapshot(task), Run: NewId(), Trajectory: "read", Output: "output"}, nil
 		},
