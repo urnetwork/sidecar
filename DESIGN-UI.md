@@ -1023,6 +1023,10 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 - **QD-1971 · Android file screens (T43–T46).** Include the navigation entries and localization keys with the screens. Merge each shared list with the other features’ entries intact. Regenerate resources and verify that the file card, editor, drafts and conflict views resolve their labels and routes alongside existing destinations.
 - **QD-1981 · Connected apps confirmation (A5, AN-90).** For a Team, match its explicit `member_id`. A personal network omits that claim and uses its owner’s `user_id` as the sole member (§7.5). Reject malformed explicit claims and never substitute a user ID for a Team membership. `StateForMember` returns an opaque `confirmation_scope` with the displayed sites. `RevokeForMember` and `ForgetForMember` require that scope and the displayed member. A changed API, sign-in, local enrollment or displayed snapshot invalidates the dialog, even for the same member on the same network. An unchanged refresh may preserve it. On a mismatch dismiss and refresh without sending. Send only the confirmed grant ID or origin under the captured credential. Suppress an old receipt after a switch and never replay the operation. Preserve existing public methods.
 
+### Implementation decisions of 2026-12-18
+
+- **QD-1994 · Manual beta admissions (QD-1942, SIDECAR-BETA §3, HANDOFF §5).** Refuse a waitlisted account at preview and again in the admission transaction. Serialize the check with joins so a racing request cannot bypass the daily draw. Preserve every waiting row, place and count. An eligible account outside the list can still enter under QD-1942 with digest confirmation, subject to the pause and membership cap. Count it separately without spending a daily place. Leaving the list remains an explicit account action.
+
 ## Next
 
 1. Apply the changes listed under "What this changes in other documents": DESIGN-COMPUTE.md's in this repo, the site's in mmm, and DESIGN.md's through DESIGN.md's own track.
