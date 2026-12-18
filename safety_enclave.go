@@ -65,7 +65,7 @@ func (self *SafetyAutoApprover) checkEnclaveAuto(ctx context.Context, args *Appr
 	readCtx, cancel := context.WithTimeout(ctx, safety.settings.ModeReadTimeout)
 	defer cancel()
 	action := args.Request.Action.Action
-	if SidecarActionKind(action.GetKind()) == SidecarActionTaintedSend && !actor.sameDestination(readCtx, daemon, action) {
+	if SidecarActionKind(action.GetKind()) == SidecarActionTaintedSend && !actor.sameDestination(readCtx, daemon, scope, action) {
 		return false
 	}
 	if len(verdict) != 0 {
@@ -142,26 +142,22 @@ func safetyNativeEnclaveRun(file *RunFile, run Id) bool {
 
 // Only a text message to a same-sponsor agent with a current card,
 // sponsor-written incarnation and active signed admission is eligible.
-func (self *approvalEnclaveActor) sameDestination(ctx context.Context, daemon *Sidecar, action *protocol.CanonicalAction) bool {
+func (self *approvalEnclaveActor) sameDestination(ctx context.Context, daemon *Sidecar, scope safetyApprovalScope, action *protocol.CanonicalAction) bool {
 	models, err := daemon.models()
-	if err != nil || models.enclaves == nil || models.enclaves.args.Vault == nil {
+	if err != nil || models.enclaves == nil {
 		return false
 	}
-	store := models.enclaves
-	authority, err := store.args.Authority()
-	if err != nil || authority == nil {
+	// Use the vault and verified writer set that own this decision.
+	// A replacement client cannot supply a destination for the old run.
+	place := scope.enclaveModePlace(models.store, self)
+	if place == nil || daemon.observeDaemonApprovalEvs(scope) != nil {
 		return false
 	}
-	vault := store.args.Vault(self.vault)
-	if vault == nil {
-		return false
-	}
-	place := &enclaveSettingsPlace{authority: authority, sidecarId: self.daemon, memberId: self.member, vaultId: self.vault, vault: vault}
 	enclave := recordIdOf(action.GetEnclave().GetEnclaveId())
 	if enclave == (Id{}) {
 		return false
 	}
-	read, err := store.readAt(ctx, place, enclave)
+	read, err := models.enclaves.readAt(ctx, (*enclaveSettingsPlace)(place), enclave)
 	if err != nil || read == nil || read.File == nil {
 		return false
 	}
