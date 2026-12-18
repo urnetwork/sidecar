@@ -1,6 +1,6 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
-// The device candidates for the native remote Harness list (§7.10, QD-1415 and QD-1416), and the views the sdk's
+// The device candidates for the member’s remote Harness list (§7.10, QD-1415 and QD-1416), and the views the sdk's
 // RemoteHarnesses() answers for them.
 // A registration alone says nothing about an answering daemon or permission to attach.
 package sidecar
@@ -14,7 +14,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// RemoteHarnessView.Reach's only value while CACL-M14-02's own-device ssh rule is unbuilt: an app offers no attach.
+// An unobserved candidate grants no permission to attach.
 const RemoteHarnessReachUnknown = "unknown"
 
 // One remote Harness the member's apps list (§7.10, §15.3's RemoteHarnesses()), as the sdk answers it.
@@ -23,11 +23,11 @@ type RemoteHarnessView struct {
 	Id string `json:"id"`
 	// Untrusted display text from the signed config's names. Empty while those names are not verified.
 	Name string `json:"name"`
-	// device. Enclaves join the list with ENC-M14-28's SidecarEnclaves.List.
+	// A device or an agents' enclave.
 	Kind string `json:"kind"`
-	// unknown until a probe answers (QD-1416). No probe is built, so every row reads unknown.
+	// Unknown until an admitted observation answers (QD-1416).
 	State string `json:"state"`
-	// Whether this device may attach (§16.2's ssh). RemoteHarnessReachUnknown on every row for now.
+	// Whether this device may attach under the current rule.
 	Reach string `json:"reach"`
 }
 

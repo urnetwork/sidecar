@@ -36,7 +36,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -225,32 +224,6 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 		sources.Catalog = sidecar.computeCatalogNames
 	}
 	return sources
-}
-
-// The verified config state and the head its base names, cached on this device, for the config's names; false while
-// either is not held, or the log is forked.
-func (self *Sidecar) computeConfigHead() (*ConfigState, *ConfigHead, bool) {
-	authority, ok := self.authority().(*ConfigAuthority)
-	if !ok || authority.client == nil || authority.client.Fork() != nil {
-		return nil, nil, false
-	}
-	client := authority.client
-	state := client.State()
-	if state == nil || state.Base() == nil {
-		return nil, nil, false
-	}
-	base := state.Base()
-	var head *ConfigHead
-	if held := client.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
-		head = held.head
-	} else if client.args != nil {
-		if local, ok := client.args.Heads.(interface {
-			CachedConfigHead(uint64, []byte) *ConfigHead
-		}); ok {
-			head = local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
-		}
-	}
-	return state, head, head != nil
 }
 
 // The members the config names: this device's own member as you, from its verified admission, and each member the

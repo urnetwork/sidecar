@@ -8,45 +8,8 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
-	"strings"
-	"sync"
 )
-
-// One target from the member's verified enclave settings. The indexer
-// has no Harness. The host supplies only this member's agents' enclaves.
-type RemoteHarnessEnclave struct {
-	// The verified current agents' admission, if observed. No other device's cards are listed.
-	SidecarId   Id
-	Name        string
-	EnclaveId   Id
-	Incarnation uint64
-	State       string
-}
-
-// An admission belongs to this exact enrolled caller and target, including
-// the current incarnation when addressing an enclave.
-type RemoteHarnessTarget struct {
-	// The writer eligible for agent cards when verified by this list.
-	writer      Id
-	NetworkId   Id
-	MemberId    Id
-	CallerId    Id
-	scope       *MemberTeamScope
-	Name        string
-	DeviceId    Id
-	EnclaveId   Id
-	Incarnation uint64
-}
-
-// Only the host that knows the current grant and the verified endpoint
-// may supply an observation. A missing observation gives no permission.
-type RemoteHarnessObservation struct {
-	Allowed  bool
-	Answered bool
-	Agents   []HarnessManageAgent
-}
 
 // The file editor's optional person-only session binding (§39.18).
 // The editor owns the selected workspace and all file operations.
@@ -68,184 +31,9 @@ type RemoteHarnessHost struct {
 	Watch      func(func()) func()
 }
 
-// The local host is optional. The signed device roster needs no host.
-type remoteHarnessComponent struct {
-	stateLock sync.Mutex
-	host      *RemoteHarnessHost
-}
-
-// Per-device controller component.
-const remoteHarnessComponentName = "remote-harnesses"
-
-// An attachment cannot be attempted without the host authorization checks.
-var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available for this target")
-
-// Each enrolled device owns its binding.
-func init() {
-	registerComputeComponent(remoteHarnessComponentName, func(*Sidecar) (*remoteHarnessComponent, error) {
-		return &remoteHarnessComponent{}, nil
-	}, nil)
-}
-
-// Bind one source of local observations. A late detach cannot clear a
-// new host and outstanding sessions recheck the current binding.
-func (self *Sidecar) InstallRemoteHarnessHost(host RemoteHarnessHost) (func(), error) {
-	if (host.Open != nil || host.Manage != nil || host.ListAgents != nil) && host.Observe == nil {
-		return nil, ErrRemoteHarnessUnavailable
-	}
-	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
-	if err != nil {
-		return nil, err
-	}
-	component.stateLock.Lock()
-	defer component.stateLock.Unlock()
-	if component.host != nil {
-		return nil, ErrRemoteHarnessUnavailable
-	}
-	component.host = &host
-	return func() {
-		component.stateLock.Lock()
-		defer component.stateLock.Unlock()
-		if component.host == &host {
-			component.host = nil
-		}
-	}, nil
-}
-
-// Take a snapshot before invoking callbacks.
-func (self *remoteHarnessComponent) current() *RemoteHarnessHost {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.host
-}
-
-// A device or enclave together with verified agent metadata. Keep
-// member-only roster rows independent of this optional observation.
-type RemoteHarnessListEntry struct {
-	RemoteHarnessView
-	Agents []HarnessManageAgent `json:"agents,omitempty"`
-	Live   bool                 `json:"live,omitempty"`
-}
-
-// A merged, read-only list and the parts missing from this device.
-type RemoteHarnessList struct {
-	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
-	NotBuilt  []string                  `json:"not_built"`
-}
-
-// Resolve the current signed member without accepting one from a remote
-// command. CaptureMemberTeamScope rechecks enrollment and the signed head.
-func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
-	list, _, _, err := self.remoteHarnessList(ctx)
-	return list, err
-}
-
-// The current member's identities and observations travel together up to
-// dispatch. A change to either the verified scope or host discards them.
-func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	identity := self.currentIdentity()
-	state, err := self.verifiedConfigState()
-	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
-		return nil, nil, nil, ErrMemberTeamScopeRefused
-	}
-	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
-	if !ok {
-		return nil, nil, nil, ErrMemberTeamScopeRefused
-	}
-	scope, err := self.CaptureMemberTeamScope(ctx, member)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
-		return nil, nil, nil, ErrMemberTeamScopeRefused
-	}
-	rows, err := self.RemoteHarnessesForMember(ctx, member)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	host := component.current()
-	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
-	targets := map[string]RemoteHarnessTarget{}
-	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope}
-	for _, row := range rows {
-		target := owner
-		target.Name = row.Id
-		target.DeviceId, err = ParseId(strings.TrimPrefix(row.Id, "device:"))
-		if err != nil {
-			return nil, nil, nil, ErrMemberTeamScopeRefused
-		}
-		target.writer = target.DeviceId
-		targets[row.Id] = target
-		list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: *row})
-	}
-	if host == nil || host.Enclaves == nil {
-		list.NotBuilt = append(list.NotBuilt, "enclaves")
-	} else {
-		enclaves, err := host.Enclaves(ctx, member)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		for _, enclave := range enclaves {
-			target := owner
-			target.Name, target.EnclaveId, target.Incarnation = "enclave:"+enclave.Name, enclave.EnclaveId, enclave.Incarnation
-			_, duplicate := targets[target.Name]
-			if duplicate || enclave.EnclaveId == (Id{}) || enclave.Incarnation == 0 || enclave.Name == "" ||
-				strings.TrimSpace(enclave.Name) != enclave.Name || strings.ContainsAny(enclave.Name, "/\\\r\n\x00") {
-				return nil, nil, nil, ErrRemoteHarnessUnavailable
-			}
-			if enclave.SidecarId != (Id{}) {
-				acl, err := state.Acl()
-				admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(enclave.SidecarId))
-				if err != nil || !ok || !admission.Agents || admission.MemberId != member ||
-					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, clockOrReal(self.clock).Now()) {
-					return nil, nil, nil, ErrMemberTeamScopeRefused
-				}
-				target.writer = enclave.SidecarId
-			}
-			targets[target.Name] = target
-			list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: RemoteHarnessView{
-				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
-			}})
-		}
-	}
-	if host == nil || host.Observe == nil {
-		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
-	} else {
-		for _, row := range list.Harnesses {
-			observation, err := host.Observe(ctx, targets[row.Id])
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if observation == nil {
-				continue
-			}
-			if !observation.Allowed {
-				row.Reach = "denied"
-				continue
-			}
-			row.Reach = "allowed"
-			if row.Kind == "device" {
-				row.State = "not answering"
-				if observation.Answered {
-					row.State = "reachable"
-				}
-			}
-			if observation.Answered {
-				row.Agents = slices.Clone(observation.Agents)
-			}
-		}
-	}
-	if !scope.Current() || component.current() != host {
-		return nil, nil, nil, ErrMemberTeamScopeRefused
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, err
-	}
-	return list, targets, host, nil
+// A read or a session must be admitted by the current observation.
+func (self *RemoteHarnessHost) valid() bool {
+	return self.Observe != nil || self.Open == nil && self.Manage == nil && self.ListAgents == nil
 }
 
 // Restrict the opening request to a known target and an existing session.
@@ -350,24 +138,6 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		}
 	}
 	return NewHarnessRemoteSession(ctx, &options)
-}
-
-// Forward local inventory notifications. A listener names no target and
-// must read a new verified list to observe a change.
-func (self *Sidecar) WatchRemoteHarnesses(changed func()) func() {
-	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
-	if err != nil || changed == nil {
-		return func() {}
-	}
-	host := component.current()
-	if host == nil || host.Watch == nil {
-		return func() {}
-	}
-	return host.Watch(func() {
-		if component.current() == host {
-			changed()
-		}
-	})
 }
 
 // A live list is an explicit, read-only request. Keep nonanswering rows
