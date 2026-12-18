@@ -16,8 +16,17 @@
 //	         not_receiver, and the paired device looks at its place again
 //	acts     flags as the person's own Confirm call; alias_create and alias_delete under the effect key the paired
 //	         device's gate reserved, their approval its own (the act gate, mail_remote.go); a send to members alone,
-//	         through this device's own Send, untainted since its approval stays with the paired device (an internet
-//	         recipient answers internet_send until storage-mail-remote-send); each written into this island
+//	         untainted, through this device's own Send with no gate; each written into this island
+//	sends    an outward send, an internet recipient or a tainted run's, carries the mail_send use's key the paired
+//	         device's gate reserved, and runs as that device's act through this device's own Send or Reply under it,
+//	         this device's gate asked nothing (owner decision 816's answer 25; STORAGE-814.md T77). Its route is
+//	         mailRemoteSendModeFor's alone, from whether this device proves (provesSends) and whether the paired one
+//	         does: receiver_outbox, send, queues an o/ entry this device signs; paired_proves, file_sent, keeps the
+//	         sent copy and deposits the member part as any send does, files or/ queued under the key naming the send,
+//	         and answers the message as it leaves for the paired desktop to prove, which then files each outcome
+//	         (file_outcomes) and DSN (file_dsn) for that key alone, never an o/ entry's. A send whose route is no
+//	         longer the one the call assumed answers send_mode, nothing kept. check_send and send_result are this
+//	         device's CheckSend and SendResult
 //	reply    mail_remote_wire.go's frame, a read's text as its body
 //	wake     a successful call marks the device's view open for the paired wake (mail_remote_wake.go).
 //	         Only mail filed before the call is covered.
@@ -35,11 +44,16 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -96,6 +110,10 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 			return
 		}
 		recordPoll()
+		if closer, ok := replyBody.(io.Closer); ok {
+			// a proved send's message, kept in a blob until it has gone
+			defer closer.Close()
+		}
 		writeMailRemoteReply(w, payload, replyBody)
 	})
 }
@@ -240,19 +258,11 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
 			return nil, nil, ErrMailClientInvalid
 		}
-		sent, err := self.serveRemoteSend(ctx, &MailSendArgs{
-			From:      request.From,
-			To:        request.To,
-			Cc:        request.Cc,
-			Bcc:       request.Bcc,
-			Subject:   request.Subject,
-			Text:      request.Text,
-			InReplyTo: request.InReplyTo,
-		})
+		sent, err := self.serveRemoteSend(ctx, request, nil)
 		if err != nil {
 			return nil, nil, err
 		}
-		return mailRemoteServeJson(&mailRemoteSendResult{SendId: sent.SendId, Recipients: sent.Recipients, SentCopy: sent.SentCopy}, nil)
+		return mailRemoteServeJson(&mailRemoteSendResult{SendId: sent.SendId, Recipients: sent.Recipients, SentCopy: sent.SentCopy, EffectKey: sent.EffectKey}, nil)
 	case MailRemoteCallStatus:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid
@@ -281,6 +291,14 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
 			return nil, nil, ErrMailClientInvalid
 		}
+		if request.Kind == SidecarActionMail {
+			// a send's use: the member's outbox and or/ under the key, else this device's checkpoint of the act
+			outcome, err := self.outboxLookup(ctx, request.Canonical, request.EffectKey)
+			if err != nil {
+				return nil, nil, err
+			}
+			return mailRemoteServeJson(&mailRemoteLookupResult{Found: true, State: outcome.State, EffectRef: outcome.EffectRef}, nil)
+		}
 		if request.Kind != SidecarActionAliasCreate {
 			// besides a creation, a removal is the one remote alias act: its action names the record's repo, path and
 			// head as alias_record read them, which this mailcfg's lookup reads (MailConfig.Lookup)
@@ -304,6 +322,9 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 	}
 	if mailRemoteAppCallKnown(call) {
 		return self.serveRemoteApp(ctx, call, body)
+	}
+	if mailRemoteSendCallKnown(call) {
+		return self.serveRemoteSendCall(ctx, call, body)
 	}
 	return nil, nil, ErrMailClientInvalid
 }
@@ -599,17 +620,77 @@ func (self *mailRemoteAct) effectRef() []byte {
 	return self.outcome.EffectRef
 }
 
-// A paired device's send: to members alone, through this device's own Send with no run, its approval the paired
-// device's (D-MAIL-22). An internet recipient refuses before anything is kept or deposited.
-func (self *MailClient) serveRemoteSend(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
-	plan, err := self.planSend(ctx, args)
+// A paired device's send or burner reply (the file header's acts and sends rows), its approval the paired device's
+// (D-MAIL-22): with no effect key, to members alone through this device's own Send with no run; with one, the act of
+// the use the paired device's gate reserved, under that key, by the route filing names: nil the outbox's
+// (receiver_outbox), else the paired desktop's proving (paired_proves). A route mailRemoteSendModeFor no longer
+// answers is refused with ErrMailRemoteSendModeChanged before anything is kept or deposited.
+func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemoteSendRequest, filing *mailRemoteFiling) (*MailSendResult, error) {
+	args := request.args()
+	label := ""
+	if request.Reply {
+		var err error
+		if label, err = self.replyBurner(ctx, args.From); err != nil {
+			return nil, err
+		}
+	}
+	plan, err := self.planSendDraft(ctx, args, label)
 	if err != nil {
 		return nil, err
 	}
-	if 0 < len(plan.outsideRecipients()) {
-		return nil, ErrMailRemoteSendInternet
+	outside := plan.outsideRecipients()
+	if len(request.EffectKey) == 0 {
+		if 0 < len(outside) || filing != nil {
+			// an outward send comes with the use its own gate reserved, never without
+			return nil, fmt.Errorf("%w: an outward send with no use", ErrMailClientInvalid)
+		}
+	} else {
+		if len(request.EffectKey) != mailEffectKeyByteCount || !self.remoteEffectKeyValid(request.EffectKey) {
+			return nil, ErrMailClientInvalid
+		}
+		if filing != nil && len(outside) == 0 {
+			// nothing to prove: a send to members alone goes by send
+			return nil, fmt.Errorf("%w: a proved send with no internet recipient", ErrMailClientInvalid)
+		}
+		if 0 < len(outside) {
+			mode, err := mailRemoteSendModeFor(self.provesSends(), filing != nil)
+			want := MailRemoteSendReceiverOutbox
+			if filing != nil {
+				want = MailRemoteSendPairedProves
+			}
+			if err != nil || mode != want {
+				return nil, ErrMailRemoteSendModeChanged
+			}
+		}
+		peer, ok := StoragePeerOf(ctx)
+		if !ok {
+			return nil, ErrMailRemoteRefused
+		}
+		data, err := mailRemoteJson(request)
+		if err != nil {
+			return nil, err
+		}
+		act := &mailRemoteAct{kind: SidecarActionMail, effectKey: request.EffectKey, origin: &mailRemoteSendOrigin{
+			SidecarId: peer.SidecarId, KeyHash: bridge.SigningKeyHash(peer.IdentityPublicKey),
+			RequestHash: sha256.Sum256(data), Proves: filing != nil,
+		}}
+		if 0 < request.ApprovalNotAfterMillis {
+			act.notAfter = time.UnixMilli(request.ApprovalNotAfterMillis)
+		}
+		if filing != nil {
+			filing.effectKey = request.EffectKey
+			act.filing = filing
+		}
+		ctx = withMailRemoteAct(ctx, act)
 	}
-	sent, err := self.Send(ctx, args)
+	var sent *MailSendResult
+	if request.Reply {
+		sent, err = self.Reply(ctx, &MailReplyArgs{
+			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text, InReplyTo: args.InReplyTo,
+		})
+	} else {
+		sent, err = self.Send(ctx, args)
+	}
 	self.noteRemoteServed()
 	return sent, err
 }
@@ -674,4 +755,340 @@ func (self *Sidecar) judgeMailRemote(ctx context.Context, peer *StoragePeer, cal
 		return nil
 	}
 	return ErrMailRemoteRefused
+}
+
+// Whether this device proves internet mail itself, the input mailRemoteSendModeFor reads of the receiver: a sender is
+// bound (MailBinding.Sender, a prover host's composition), or its host injects a prover (a desktop). A phone does
+// neither, so a paired desktop proves its sends (QD-1683).
+func (self *MailClient) provesSends() bool {
+	if binding, _, err := self.bound(); err == nil && binding.Sender != nil {
+		return true
+	}
+	sidecar := self.sidecar
+	return sidecar != nil && sidecar.settings != nil && sidecar.settings.Connect != nil && sidecar.settings.Connect.SmtpProver != nil
+}
+
+// One of the send calls (the file header's sends row): the reply's JSON, and file_sent's body, the message as it
+// leaves, which the handler closes once written.
+func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
+	switch call {
+	case MailRemoteCallSendMode:
+		request := &mailRemoteSendModeRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		mode, err := mailRemoteSendModeFor(self.provesSends(), request.Proves)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(&mailRemoteSendModeResult{Mode: mode}, nil)
+	case MailRemoteCallCheckSend:
+		request := &mailRemoteSendRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Reply || len(request.EffectKey) != 0 {
+			return nil, nil, ErrMailClientInvalid
+		}
+		check, err := self.CheckSend(ctx, request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(check, nil)
+	case MailRemoteCallSendResult:
+		request := &mailRemoteSendResultRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.SendId == (Id{}) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		result, err := self.SendResult(ctx, request.SendId)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
+	case MailRemoteCallFileSent:
+		request := &mailRemoteSendRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) == 0 {
+			return nil, nil, ErrMailClientInvalid
+		}
+		filing := &mailRemoteFiling{client: self}
+		sent, err := self.serveRemoteSend(ctx, request, filing)
+		if err != nil {
+			filing.close()
+			return nil, nil, err
+		}
+		reply := &mailRemoteSendResult{SendId: sent.SendId, Recipients: sent.Recipients, SentCopy: sent.SentCopy, EffectKey: sent.EffectKey}
+		message := filing.fill(reply)
+		payload, err := mailRemoteJson(reply)
+		if err != nil {
+			if message != nil {
+				message.Close()
+			}
+			return nil, nil, err
+		}
+		if message == nil {
+			// a retry's, filed before: nothing new to prove
+			return payload, nil, nil
+		}
+		return payload, message, nil
+	case MailRemoteCallOutcomes, MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
+		request := &mailRemoteFilingRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) != mailEffectKeyByteCount {
+			return nil, nil, ErrMailClientInvalid
+		}
+		return self.serveRemoteFiling(ctx, call, request)
+	}
+	return nil, nil, ErrMailClientInvalid
+}
+
+// A filing belongs to the paired desktop that made it. The effect key alone is public to other paired devices
+// through send_result. Require the same authenticated peer, a completed file_sent and its original set of domains.
+func (self *MailClient) serveRemoteFiling(ctx context.Context, call string, request *mailRemoteFilingRequest) ([]byte, io.Reader, error) {
+	checkpoint, err := self.readSendCheckpoint(mailSendCheckpointName(request.EffectKey))
+	if err != nil {
+		return nil, nil, err
+	}
+	peer, ok := StoragePeerOf(ctx)
+	if !ok || checkpoint == nil || !checkpoint.Complete || !checkpoint.Queued || checkpoint.Remote == nil ||
+		!checkpoint.Remote.Proves || checkpoint.Remote.SidecarId != peer.SidecarId ||
+		checkpoint.Remote.KeyHash != bridge.SigningKeyHash(peer.IdentityPublicKey) || !self.clock.Now().Before(checkpoint.Expires) {
+		return nil, nil, ErrMailRemoteNotFiled
+	}
+	mailbox, err := self.filingMailbox()
+	if err != nil {
+		return nil, nil, err
+	}
+	sendId, standing, err := mailbox.ReadSendOutcomes(ctx, request.EffectKey)
+	switch {
+	case errors.Is(err, ErrSmtpMailboxNotFound):
+		if call == MailRemoteCallOutcomes {
+			return mailRemoteServeJson(&mailRemoteOutcomesResult{}, nil)
+		}
+		return nil, nil, ErrMailRemoteNotFiled
+	case err != nil:
+		return nil, nil, err
+	}
+	if sendId != checkpoint.SendId || sendId != checkpoint.EffectRef {
+		return nil, nil, ErrMailRemoteNotFiled
+	}
+	if file, err := mailbox.ReadOutbox(ctx, request.EffectKey); err == nil {
+		file.Close()
+		return nil, nil, ErrMailRemoteNotFiled
+	} else if !errors.Is(err, ErrSmtpMailboxNotFound) {
+		return nil, nil, err
+	}
+	switch call {
+	case MailRemoteCallOutcomes:
+		record, err := mailRemoteOutcomeRecordBytes(sendId, standing)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(&mailRemoteOutcomesResult{Found: true, Record: record}, nil)
+	case MailRemoteCallFileOutcomes:
+		_, outcomes, err := mailDecodeSendOutcomes(request.Record)
+		if err != nil || len(outcomes) == 0 || len(outcomes) != len(standing) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		domains := make(map[string]bool, len(standing))
+		for _, filed := range standing {
+			domains[filed.Domain] = true
+		}
+		for _, outcome := range outcomes {
+			if !domains[outcome.Domain] {
+				return nil, nil, fmt.Errorf("%w: a repeated or unfiled domain", ErrMailClientInvalid)
+			}
+			delete(domains, outcome.Domain)
+		}
+		err = mailbox.WriteOutcomes(ctx, request.EffectKey, outcomes)
+		self.noteRemoteServed()
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(struct{}{}, nil)
+	}
+	if len(request.Dsn) == 0 {
+		return nil, nil, ErrMailClientInvalid
+	}
+	err = mailbox.DepositDsn(ctx, request.EffectKey, request.Dsn)
+	self.noteRemoteServed()
+	if err != nil {
+		return nil, nil, err
+	}
+	return mailRemoteServeJson(struct{}{}, nil)
+}
+
+// The member's mailbox as the filing calls read and write it (MailClient.SmtpMailbox).
+func (self *MailClient) filingMailbox() (*mailSmtpMailbox, error) {
+	mailbox, err := self.SmtpMailbox()
+	if err != nil {
+		return nil, err
+	}
+	smtpMailbox, ok := mailbox.(*mailSmtpMailbox)
+	if !ok {
+		return nil, ErrMailUnbound
+	}
+	return smtpMailbox, nil
+}
+
+// A proved send's filing at this device (file_sent; the file header's sends row): the queue that takes its internet
+// part in place of the outbox, filing or/ queued under the use's key naming the send, and the message it keeps for
+// the reply. Safe for concurrent use.
+type mailRemoteFiling struct {
+	client    *MailClient
+	effectKey []byte
+
+	stateLock  sync.Mutex
+	message    *Blob
+	sender     string
+	recipients []string
+	flags      uint32
+	createTime time.Time
+}
+
+// See mailRemoteSendFiling: the outbox's queue, whose envelope sender it keeps, becomes the filing's own. Any other
+// queue refuses, nothing filed.
+func (self *mailRemoteFiling) queueFor(queue mailSendQueue) mailSendQueue {
+	outboxQueue, ok := queue.(*mailSendOutboxQueue)
+	if !ok {
+		return &mailRemoteFilingQueue{filing: self}
+	}
+	return &mailRemoteFilingQueue{filing: self, sender: outboxQueue.sender}
+}
+
+// What the reply names beside the result, the body the message, nil where this call filed nothing new (a retry's):
+// the reply then says filed false.
+func (self *mailRemoteFiling) fill(reply *mailRemoteSendResult) io.ReadCloser {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.message == nil {
+		return nil
+	}
+	reply.Filed = true
+	reply.Sender = self.sender
+	reply.Internet = slices.Clone(self.recipients)
+	reply.Flags = self.flags
+	reply.CreateTimeMillis = self.createTime.UnixMilli()
+	message := self.message
+	self.message = nil
+	return &mailRemoteBlobBody{reader: NewBlobReader(message), blob: message}
+}
+
+// Closes a message kept and never answered.
+func (self *mailRemoteFiling) close() {
+	self.stateLock.Lock()
+	message := self.message
+	self.message = nil
+	self.stateLock.Unlock()
+	if message != nil {
+		message.Close()
+	}
+}
+
+// A kept message as a reply's body, its blob closed with it.
+type mailRemoteBlobBody struct {
+	reader *BlobReader
+	blob   *Blob
+}
+
+// See io.Reader.
+func (self *mailRemoteBlobBody) Read(p []byte) (int, error) {
+	return self.reader.Read(p)
+}
+
+// See io.Closer.
+func (self *mailRemoteBlobBody) Close() error {
+	self.reader.Close()
+	return self.blob.Close()
+}
+
+// The filing's queue (mailSendQueue): the message kept in a blob of this device's sealed store first, then or/ queued
+// at each internet recipient's domain, created under the key only where none stands, so a retry finds the record and
+// answers it, filing nothing twice and keeping no message.
+type mailRemoteFilingQueue struct {
+	filing *mailRemoteFiling
+	// the envelope sender the edge derives now (MailClient.BounceSender); "" where the outbox's queue named none
+	sender string
+}
+
+// See mailSendQueue.
+func (self *mailRemoteFilingQueue) queue(ctx context.Context, args *mailSendQueueArgs) (*MailOutboxQueued, MailSendOutcome, error) {
+	filing := self.filing
+	client := filing.client
+	if self.sender == "" || len(args.effectKey) != mailEffectKeyByteCount || !bytes.Equal(args.effectKey, filing.effectKey) {
+		return nil, MailSendFailed, nil
+	}
+	sendId, ok := mailOutboxSendIdOfSource(args.message)
+	if !ok {
+		return nil, MailSendFailed, nil
+	}
+	mailbox, err := client.filingMailbox()
+	if err != nil {
+		return nil, MailSendFailed, nil
+	}
+	now := client.clock.Now().UTC()
+	kept, err := writeBlob(client.store, client.newBlobBudget(), func(writer *BlobWriter) error {
+		reader := NewBlobReader(args.message)
+		defer reader.Close()
+		_, err := writer.ReadFrom(reader)
+		return err
+	})
+	if err != nil {
+		return nil, MailSendFailed, nil
+	}
+	queued := []*SmtpDomainOutcome{}
+	for _, recipient := range args.recipients {
+		_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
+		if !ok {
+			kept.Close()
+			return nil, MailSendFailed, nil
+		}
+		if !slices.ContainsFunc(queued, func(outcome *SmtpDomainOutcome) bool { return outcome.Domain == domain }) {
+			queued = append(queued, &SmtpDomainOutcome{Domain: domain, Outcome: SmtpOutcomeQueued, UpdateTime: now})
+		}
+	}
+	standingId, created, err := mailbox.createSendOutcomes(ctx, args.effectKey, sendId, queued)
+	if err != nil {
+		kept.Close()
+		return nil, "", err
+	}
+	if !created {
+		kept.Close()
+		return &MailOutboxQueued{EffectKey: bytes.Clone(args.effectKey), SendId: standingId}, MailSendQueued, nil
+	}
+	filing.stateLock.Lock()
+	previous := filing.message
+	filing.message, filing.sender, filing.recipients, filing.flags, filing.createTime = kept, self.sender, slices.Clone(args.recipients), args.flags, now
+	filing.stateLock.Unlock()
+	if previous != nil {
+		previous.Close()
+	}
+	return &MailOutboxQueued{EffectKey: bytes.Clone(args.effectKey), SendId: sendId, Created: true}, MailSendQueued, nil
+}
+
+// Creates or/ under effectKey with outcomes, naming sendId, only where no record stands: true where this call wrote
+// it, else the send the standing record names. A record created between the read and the write is read again.
+func (self *mailSmtpMailbox) createSendOutcomes(ctx context.Context, effectKey []byte, sendId Id, outcomes []*SmtpDomainOutcome) (Id, bool, error) {
+	path, err := MailOutcomePath(effectKey)
+	if err != nil {
+		return Id{}, false, err
+	}
+	content, err := mailRemoteOutcomeRecordBytes(sendId, outcomes)
+	if err != nil {
+		return Id{}, false, err
+	}
+	if self.settings.OutcomeRecordMaxByteCount < len(content) {
+		return Id{}, false, ErrMailStoreTooLarge
+	}
+	for attempt := 0; ; attempt += 1 {
+		standingId, _, err := self.ReadSendOutcomes(ctx, effectKey)
+		if err == nil {
+			return standingId, false, nil
+		}
+		if !errors.Is(err, ErrSmtpMailboxNotFound) {
+			return Id{}, false, err
+		}
+		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: 0}})
+		if err == nil {
+			return sendId, true, nil
+		}
+		if !mailStoreConflictOn(err, path) || self.settings.WriteRetryCount <= attempt {
+			return Id{}, false, err
+		}
+	}
 }

@@ -285,7 +285,8 @@ func directoryReadRefused(err error) bool {
 }
 
 // One sync of the directory: see the file's header.
-func (self *DirectoryClient) Sync(ctx context.Context) error {
+func (self *DirectoryClient) Sync(ctx context.Context) (err error) {
+	defer func() { self.support.directoryRefresh(err) }()
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
 	directoryId, err := self.readableDirectory()
