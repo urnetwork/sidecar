@@ -642,3 +642,36 @@ func TestHarnessHostsMeasuredEngineCompanions(t *testing.T) {
 		t.Fatal("single-call engine did not become available")
 	}
 }
+
+// DUE-20. A report does not authorize a remote launch. Retain only
+// additional eligible builders that actually shorten the first pass.
+func TestHarnessHostsForecastAdmittedBuilders(t *testing.T) {
+	clock := newHarnessTestClock()
+	a, b, c := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2}), testHarnessHostSample(clock, Id{3})
+	for _, sample := range []*HarnessHostSample{&a, &b, &c} {
+		sample.Physical, sample.Logical = 1, 1
+	}
+	h := testHarnessHostPool(t, clock, &a, &b, &c)
+	plan := &AgentWorkPlan{Goal: "build", Steps: []AgentWorkStep{{Id: "src", Estimate: 6}, {Id: "docs", Estimate: 5}, {Id: "test", Estimate: 3, After: []string{"src", "docs"}}}}
+	check := func(cores, minutes int) {
+		t.Helper()
+		forecast, err := h.hosts.forecast(plan, true)
+		if err != nil || forecast.Cores != cores || forecast.Minutes != minutes {
+			t.Fatalf("wanted %d cores over %d minutes, got %+v, %v", cores, minutes, forecast, err)
+		}
+	}
+	check(1, 14)
+	for _, host := range h.hosts.hosts {
+		host.source.launch = func(context.Context, *harnessAgent, *HarnessLaunchSpec) (harnessPlacedChild, error) {
+			t.Fatal("forecast started a child")
+			return nil, nil
+		}
+	}
+	check(2, 9)
+	h.hosts.hosts[b.SidecarId].source.Enclave = false
+	h.hosts.hosts[c.SidecarId].sample.Pressure = true
+	check(1, 14)
+	h.hosts.hosts[c.SidecarId].sample.Pressure = false
+	h.hosts.hosts[c.SidecarId].source.Allowed = func(context.Context) bool { return false }
+	check(1, 14)
+}
