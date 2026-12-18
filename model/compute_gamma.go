@@ -23,7 +23,7 @@ var ErrComputeTreasuryArgs = errors.New("compute treasury: arguments refused")
 
 // Whether text is words an operator or a job may keep in a treasury row: from 1 to maxByteCount bytes of UTF-8 with
 // no control character and no space at either end. Never content: a reference, a name, a reason, a job's summary.
-func computeTreasuryTextValid(text string, maxByteCount int) bool {
+func ComputeTreasuryTextValid(text string, maxByteCount int) bool {
 	if text == "" || maxByteCount < len(text) || !utf8.ValidString(text) {
 		return false
 	}
@@ -91,7 +91,7 @@ func computeProviderLedgerCheck(entry *ComputeProviderLedgerEntry, textMaxByteCo
 			return fmt.Errorf("%w: a balance read names no day or note", ErrComputeTreasuryArgs)
 		}
 	case ComputeProviderLedgerReview:
-		if entry.Day == nil || entry.Note == nil || !computeTreasuryTextValid(*entry.Note, textMaxByteCount) {
+		if entry.Day == nil || entry.Note == nil || !ComputeTreasuryTextValid(*entry.Note, textMaxByteCount) {
 			return fmt.Errorf("%w: a review names its day and a note of at most %d bytes", ErrComputeTreasuryArgs, textMaxByteCount)
 		}
 	default:
@@ -224,7 +224,7 @@ func ComputeProviderLedgerOf(env operator.Env, ctx context.Context, provider int
 // A review already closed keeps its first close. A reference that is not words of at most textMaxByteCount bytes
 // refuses.
 func ComputeProviderReviewClose(env operator.Env, ctx context.Context, provider int16, day time.Time, reference string, textMaxByteCount int, now time.Time) (bool, error) {
-	if provider <= 0 || !computeTreasuryTextValid(reference, textMaxByteCount) {
+	if provider <= 0 || !ComputeTreasuryTextValid(reference, textMaxByteCount) {
 		return false, fmt.Errorf("%w: a close names its provider and a reference of at most %d bytes", ErrComputeTreasuryArgs, textMaxByteCount)
 	}
 	db, err := env.Db()
@@ -343,7 +343,7 @@ func computeGammaOpCheck(op *ComputeGammaOp, textMaxByteCount int) error {
 	if venueStep != (op.Venue != nil && op.VenueRef != nil) {
 		return fmt.Errorf("%w: a buy or a withdrawal, and only they, name the venue and its reference", ErrComputeTreasuryArgs)
 	}
-	if venueStep && (*op.Venue != ComputeGammaVenuePrime || !computeTreasuryTextValid(*op.VenueRef, textMaxByteCount)) {
+	if venueStep && (*op.Venue != ComputeGammaVenuePrime || !ComputeTreasuryTextValid(*op.VenueRef, textMaxByteCount)) {
 		return fmt.Errorf("%w: a venue step's venue is Prime and its reference words of at most %d bytes", ErrComputeTreasuryArgs, textMaxByteCount)
 	}
 	chainStep := op.Kind == ComputeGammaOpMint || op.Kind == ComputeGammaOpCap || op.Kind == ComputeGammaOpSpend

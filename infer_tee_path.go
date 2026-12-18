@@ -54,15 +54,16 @@
 // name, a host, an id or a refusal's text.
 //
 // The broker's TEE routes, POST compute/v1/infer/prepare and POST compute/v1/infer (teep-m12b-broker-relay's), reach
-// the path through inferTeeBroker, which the device client of those routes registers with registerInferTeeBroker. Until
-// one does, the path does not construct on a Sidecar, and the router refuses every TEE model before any evidence read or
-// prompt leaves.
+// the path through inferTeeBroker, which the device client of those routes (infer_tee_broker_client.go) registers with
+// registerInferTeeBroker. A build with no client registered does not construct the path on a Sidecar, and its router
+// refuses every TEE model before any evidence read or prompt leaves.
 //
 // Safe for concurrent use: a call's state is its own.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/binary"
@@ -94,6 +95,13 @@ type InferTeeSettings struct {
 	// The most provider nonces the device's durable record holds at once, each until its call's deadline passes
 	// (infer_tee_nonce_store.go): past it, a send waits for one to lapse and the call ends capacity.
 	NonceRecordMaxCount int
+	// The longest event of the broker's TEE stream the device's client of its routes reads (infer_tee_broker_client.go),
+	// its lines and the blank line that ends it, a buffered call's answer event aside: 1 MiB, the broker's
+	// FrameMaxByteCount, a format limit both ends read at one default. A longer one fails the answer's read.
+	RelayFrameMaxByteCount int
+	// The most of one relayed answer the client takes: a buffered call's answer decoded, or a streamed call's provider
+	// frames together: 64 MiB, the broker's AnswerMaxByteCount. A longer one fails the answer's read.
+	RelayAnswerMaxByteCount int64
 	// The most runs whose TEE instance the path keeps in memory (the TEE pin, infer_tee_pin.go; DESIGN-SECOND-PASS.md
 	// entry 25 §50.6, D-CACHE-20): past it, the run whose pin was used longest ago is forgotten, and its next call draws
 	// anew. 0 or less keeps none, so every call draws.
@@ -112,6 +120,8 @@ func DefaultInferTeeSettings() *InferTeeSettings {
 		CapacityMoveCount:       3,
 		LoadWeightMaxRatio:      2,
 		NonceRecordMaxCount:     4096,
+		RelayFrameMaxByteCount:  1024 * 1024,
+		RelayAnswerMaxByteCount: 64 * 1024 * 1024,
 		PinMaxCount:             1024,
 		AheadTimeout:            30 * time.Second,
 	}
@@ -128,6 +138,9 @@ type inferTeePrepareRequest struct {
 	ProviderModelId string
 	// The signed instance-list endpoint, its model segment resolved, that the broker reads keys and nonces from.
 	InstanceList ComputePolicyTeeEndpoint
+	// The agent whose budget pays for the call, nil without an agent: the broker grants prepare's nonces to this
+	// selection, so the invoke names the same one.
+	AgentId *Id
 }
 
 // One sealed call as the path hands it to the broker (§6.6's step 5): ComputeInferHeader's fields, the signed route and
@@ -136,6 +149,9 @@ type inferTeeInvokeRequest struct {
 	// The call's canonical name and its request id.
 	Name      string
 	RequestId Id
+	// The catalog version prepare was asked under (inferTeePrepareAnswer.CatalogVersion), which the broker's grants are
+	// bound to.
+	CatalogVersion uint64
 	// The signed policy's version, and the provider and model id it pins.
 	PolicyVersion   uint64
 	Provider        string
@@ -314,6 +330,8 @@ type inferTeePlan struct {
 	envelope  InferProviderEnvelope
 	request   *InferProviderRequest
 	requestId Id
+	// the catalog version prepare's answer was asked under, which every send repeats; set once prepare answered
+	catalogVersion uint64
 }
 
 // See InferRemotePath: §6.6's TEE path, the file header's steps. A refusal writes its class to the support log before
@@ -341,9 +359,10 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 		if err := self.pins.waitAhead(ctx, pinKey); err != nil {
 			return inferErrorOf(err)
 		}
-		if ahead := self.pins.takeAhead(pinKey, plan.scope, plan.verifier.clock.Now()); ahead != nil {
-			// sealed at once: the invoke names the request id the ahead prepare was asked under
-			invocation, plan.requestId = ahead.invocation, ahead.requestId
+		if ahead := self.pins.takeAhead(pinKey, plan.scope, plan.verifier.clock.Now()); ahead != nil &&
+			bytes.Equal(inferTeeAgentBytes(ahead.agentId), inferTeeAgentBytes(call.Request.agentForBilling())) {
+			// A child can keep the instance but cannot spend another agent's grant.
+			invocation, plan.requestId, plan.catalogVersion = ahead.invocation, ahead.requestId, ahead.catalogVersion
 		}
 	}
 	if invocation == nil {
@@ -572,6 +591,19 @@ func (self *inferTeePath) newRequestId() (Id, error) {
 	return requestId, nil
 }
 
+// Both immediate and prefetched grants bind the same billing agent and signed model.
+func (self *inferTeePath) prepare(ctx context.Context, scope *inferTeeScope, requestId Id, agentId *Id) (*inferTeePrepareAnswer, error) {
+	return self.broker.Prepare(ctx, &inferTeePrepareRequest{
+		Name:            scope.name,
+		RequestId:       requestId,
+		PolicyVersion:   scope.policy.Version,
+		Provider:        scope.provider,
+		ProviderModelId: scope.providerModelId,
+		InstanceList:    scope.instanceList,
+		AgentId:         agentId,
+	})
+}
+
 // Steps 3 to 5: the device's own evidence read, the broker's prepare and the device's selection, under the nonce
 // authority prepare's answer names. What leaves the device is the evidence read's nonce and prepare's names; no prompt
 // does, whatever fails.
@@ -581,16 +613,12 @@ func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *infe
 		return nil, err
 	}
 	scope := admission.scope
-	answer, err := self.broker.Prepare(ctx, &inferTeePrepareRequest{
-		Name:            scope.name,
-		RequestId:       plan.requestId,
-		PolicyVersion:   scope.policy.Version,
-		Provider:        scope.provider,
-		ProviderModelId: scope.providerModelId,
-		InstanceList:    scope.instanceList,
-	})
+	answer, err := self.prepare(ctx, scope, plan.requestId, call.Request.agentForBilling())
 	if err != nil {
 		return nil, inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalPrepare, err, plan.verifier.clock.Now())
+	}
+	if answer != nil {
+		plan.catalogVersion = answer.CatalogVersion
 	}
 	route := ComputePolicyTeeEndpoint{Host: scope.invoke.Host, Path: plan.request.Path}
 	return admission.takePrepared(ctx, answer, plan.request.Method, route, plan.envelope.Id())
@@ -626,6 +654,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	invoke := &inferTeeInvokeRequest{
 		Name:            call.Name,
 		RequestId:       plan.requestId,
+		CatalogVersion:  plan.catalogVersion,
 		PolicyVersion:   scope.policy.Version,
 		Provider:        scope.provider,
 		ProviderModelId: scope.providerModelId,
@@ -823,8 +852,9 @@ func init() {
 }
 
 // The TEE path over sidecar's registered broker client, policy gate, run salts, verifier, charge watch and its network's
-// nonce record, each looked up at use, its limits settings' Tee, writing to the process's support log. With no broker client registered it does
-// not construct, so the router refuses every TEE model before any evidence read or prompt leaves.
+// nonce record, each looked up at use, its limits settings' Tee, writing to the process's support log. With no broker
+// client registered it does not construct, so the router refuses every TEE model before any evidence read or prompt
+// leaves.
 func newSidecarInferTeePath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	if inferTeeBrokerRegistration == nil {
 		return nil, errInferTeeNoBroker

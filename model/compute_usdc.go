@@ -344,3 +344,24 @@ func ComputeUsdcObserveBalance(env operator.Env, ctx context.Context, account Co
 		return err
 	})
 }
+
+// The original reserve and current disposition read from the primary. A served or absent row
+// cannot prove that a release succeeded (QD-1966).
+func ComputeUsdcReservation(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, requestId operator.Id) (int64, bool, error) {
+	var units int64
+	var state int16
+	err := computeUsdcAccountTx(env, ctx, account, false, func(tx operator.DbTx, _ *ComputeUsdcAccountState) error {
+		found, err := computeUsdcQueryOne(ctx, tx, []any{&units, &state}, `
+            SELECT held_units, state FROM compute_usdc_request
+            WHERE request_id = $1 AND provider = $2 AND account_id = $3 AND unit_id = $4
+        `, requestId, account.Provider, account.AccountId, account.UnitId)
+		if err != nil {
+			return err
+		}
+		if !found || (state != computeUsdcHeld && state != computeUsdcReleased) {
+			return ErrComputeUsdcRequestNotReserved
+		}
+		return nil
+	})
+	return units, state == computeUsdcReleased, err
+}

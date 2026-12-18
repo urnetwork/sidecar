@@ -24,7 +24,9 @@ func init() {
 	RegisterComputeMigrationPart(ComputeMigrationGroupC2, ComputeMigrationOwnerInfer, computeCatalogMigrations())
 }
 
-// The part's statements, in order.
+// The catalog followed by the broker's TEE grants (compute-1, QD-1966). A nonce digest spans
+// all callers. The request digest is unique within its network even when the provider offered
+// several instances. Neither the nonce, the public key nor the encrypted body belongs here.
 func computeCatalogMigrations() []*operator.Migration {
 	return []*operator.Migration{
 		{
@@ -40,6 +42,38 @@ func computeCatalogMigrations() []*operator.Migration {
 					PRIMARY KEY (version)
 				)
 			`,
+		},
+		{
+			Id: "compute_tee_grant",
+			Sql: `
+				CREATE TABLE compute_tee_grant (
+					nonce_digest bytea PRIMARY KEY CHECK (octet_length(nonce_digest) = 32),
+					admission_digest bytea NOT NULL CHECK (octet_length(admission_digest) = 32),
+					key_digest bytea NOT NULL CHECK (octet_length(key_digest) = 32),
+					issued timestamptz NOT NULL,
+					expires timestamptz NOT NULL CHECK (expires > issued),
+					request_digest bytea UNIQUE CHECK (octet_length(request_digest) = 32),
+					lookup_id uuid UNIQUE,
+					op_key uuid UNIQUE,
+					operation bytea,
+					dispatched boolean NOT NULL DEFAULT false,
+					decision bytea,
+					finished timestamptz,
+					CHECK ((request_digest IS NULL) = (lookup_id IS NULL)),
+					CHECK (lookup_id IS NOT NULL OR op_key IS NULL),
+					CHECK ((op_key IS NULL) = (operation IS NULL)),
+					CHECK (op_key IS NOT NULL OR (NOT dispatched AND decision IS NULL)),
+					CHECK (decision IS NOT NULL OR finished IS NULL)
+				)
+			`,
+		},
+		{
+			Id:  "compute_tee_grant_unused",
+			Sql: `CREATE INDEX compute_tee_grant_unused ON compute_tee_grant (expires) WHERE op_key IS NULL`,
+		},
+		{
+			Id:  "compute_tee_grant_finished",
+			Sql: `CREATE INDEX compute_tee_grant_finished ON compute_tee_grant (finished) WHERE finished IS NOT NULL`,
 		},
 	}
 }

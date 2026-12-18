@@ -1,17 +1,23 @@
 // Relays the complete SSE frames from a TEE provider through an already open ComputeStream (§6.6). The provider's
-// ciphertext is opaque. The broker owns ur_usage and the stream's writer owns its keepalives.
+// ciphertext is opaque. The broker owns ur_usage and the stream's writer owns its keepalives. A buffered call's answer
+// (QD-1832) is read whole and carried as one e2e_buffered event (relayComputeInferBuffered).
 package computeservice
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 )
 
-// The broker's settlement event (§6.6).
-const computeInferUsageEvent = "ur_usage"
+// The broker's settlement event (§6.6), and a buffered call's one answer event (QD-1832): identifiers of the TEE
+// stream's wire, which the device's client (the root's infer_tee_broker_client.go) reads.
+const (
+	computeInferUsageEvent    = "ur_usage"
+	computeInferBufferedEvent = "e2e_buffered"
+)
 
 // The relay's framing contract for a policy-pinned codec.
 type computeInferSseWireFormat uint8
@@ -182,4 +188,49 @@ func (self *computeInferFrameReader) readFrame() ([]byte, error) {
 		}
 		lineStart = len(frameBytes)
 	}
+}
+
+// A buffered call's answer (QD-1832): body, the provider's octet-stream answer bounded by the caller (computeTeeAnswer),
+// read whole and carried through the already open stream as one e2e_buffered event whose data is the answer's unpadded
+// base64url, unread. Takes ownership of body, whose Close must unblock a concurrent Read; it is closed when the stream,
+// the request or ctx ends. An empty answer, one the bound cut, or a stream that ended sends nothing and is an error, so
+// no ur_usage follows it.
+func relayComputeInferBuffered(ctx context.Context, stream *ComputeStream, body io.ReadCloser) error {
+	if body == nil {
+		return errors.New("missing provider inference answer body")
+	}
+	if stream == nil || stream.request == nil || stream.request.writer == nil {
+		body.Close()
+		return ErrComputeStreamEnded
+	}
+	if _, ok := stream.request.writer.ResponseWriter.(*computeInferWriter); !ok {
+		body.Close()
+		return errComputeInferWriterUnsupported
+	}
+	read := make(chan struct{})
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		select {
+		case <-ctx.Done():
+		case <-stream.request.Ctx.Done():
+		case <-stream.closed:
+		case <-stream.Done():
+		case <-read:
+		}
+		body.Close()
+	}()
+	answer, readErr := io.ReadAll(body)
+	close(read)
+	<-closed
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if len(answer) == 0 {
+		return errors.New("provider sent an empty buffered answer")
+	}
+	return stream.Send(computeInferBufferedEvent, []byte(base64.RawURLEncoding.EncodeToString(answer)))
 }

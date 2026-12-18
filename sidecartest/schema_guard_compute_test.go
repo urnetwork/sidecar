@@ -25,6 +25,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_direct_mismatch"},
 		// a call's reservation against a prepaid USDC account (QD-1793)
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_tee_grant"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},
@@ -58,6 +60,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_catalog_version"}, {Kind: MetadataFamilyTable, Name: "compute_provider_ledger"},
 		{Kind: MetadataFamilyTable, Name: "compute_gamma_op"}, {Kind: MetadataFamilyTable, Name: "compute_payout"},
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_account"},
+		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_account"},
+		{Kind: MetadataFamilyTable, Name: "compute_chain_stop"},
 	},
 	"compute-8": {{Kind: MetadataFamilyTable, Name: "compute_dispute"}},
 	"compute-9": {{Kind: MetadataFamilyRedis, Name: "{cmpc_}"}},

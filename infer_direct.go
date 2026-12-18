@@ -728,6 +728,8 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 		retryAtMs = now.Add(refusal.RetryAfter).UnixMilli()
 	}
 	switch refusal.Code {
+	case ComputeRefusalPaused:
+		return &InferError{Code: InferErrorPaused, Model: call.Name, RetryAtMs: retryAtMs, Message: "Paid models are paused. Choose a local model or your plan."}
 	case "insufficient_quota":
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
 			Message: "the broker refused the hold: " + refusal.Reason}

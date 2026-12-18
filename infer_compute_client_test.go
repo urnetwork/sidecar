@@ -53,7 +53,9 @@ type testComputeRequest struct {
 	authorization string
 	dpop          string
 	contentType   string
-	body          []byte
+	// every header it carried
+	header http.Header
+	body   []byte
 }
 
 // A broker over TLS that answers each request by script, recording what it saw.
@@ -75,6 +77,7 @@ func newTestComputeBroker(t *testing.T, answer func(index int, request *testComp
 			authorization: request.Header.Get("Authorization"),
 			dpop:          request.Header.Get(computeServiceDpopHeader),
 			contentType:   request.Header.Get("Content-Type"),
+			header:        request.Header.Clone(),
 			body:          body,
 		}
 		broker.stateLock.Lock()
@@ -246,5 +249,65 @@ func TestComputeClientRenewsTokenRetriesAndBounds(t *testing.T) {
 	before := len(broker.seen())
 	if err := client.Get(context.Background(), "/v1/renew", answer, 0); !errors.Is(err, ErrSidecarServiceTokenLocked) || len(broker.seen()) != before {
 		t.Errorf("with no token: %v, %d requests sent", err, len(broker.seen())-before)
+	}
+}
+
+// A stop comes straight back to the device, with the original retry time and no automatic retries.
+func TestComputeClientPaused(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	settings := DefaultInferSettings()
+	settings.ComputeServiceRetryAfterMaxDuration = 0
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		testComputeRefuse(writer, http.StatusServiceUnavailable, `{"code":"paused","retry_after_ms":900000}`)
+	})
+	client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, settings, clock)
+	err := client.Get(t.Context(), "/v1/paused", &protocol.InferCatalogAnswer{}, 0)
+	if !errors.Is(err, &ComputeServiceError{Code: ComputeRefusalPaused}) || len(broker.seen()) != 1 {
+		t.Fatalf("refusal %v, calls %d", err, len(broker.seen()))
+	}
+	call := &InferCall{Name: "test"}
+	for _, refusal := range []*InferError{inferDirectBrokerError(call, err, clock.Now()), inferTeeBrokerError(call, err, clock.Now())} {
+		if refusal.Code != InferErrorPaused || refusal.RetryAtMs != clock.Now().Add(15*time.Minute).UnixMilli() || refusal.Reason != "" || !strings.Contains(refusal.Message, "local model or your plan") {
+			t.Fatalf("inference pause %+v", refusal)
+		}
+	}
+	if refusal, ok := webSearchBrokerRefusal(err); !ok || refusal.Code != WebSearchCodePaused || refusal.RetryAfter != 15*time.Minute {
+		t.Fatalf("search pause %+v", refusal)
+	}
+}
+
+// A paid refusal is terminal for that call. The device can still take a local model chosen by the person.
+func TestPausedLocalAndPlanGoOn(t *testing.T) {
+	world := newTestInferRouterWorld(t, nil)
+	world.direct.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
+		return newInferError(InferErrorPaused, "paused")
+	}
+	events, err := world.router.Infer(t.Context(), testInferRequest("engy-glm-5.2-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := testInferDrain(t, events)
+	last := all[len(all)-1]
+	if last.Kind != InferEventError || last.Error.Code != InferErrorPaused || len(world.engine.called()) != 0 {
+		t.Fatal("a paused call fell back without a choice")
+	}
+	events, err = world.router.Infer(t.Context(), testInferRequest("local-gemma-4-e4b-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer := testInferText(testInferDrain(t, events)); answer != "local" || len(world.direct.called()) != 1 || len(world.tee.called()) != 0 {
+		t.Fatalf("local answer %q", answer)
+	}
+	_, _, _, desktop := newTestPlanWorld(t)
+	if _, err := desktop.plans.Save(t.Context(), testPlanChatGptSave("renewal-canary", "access-canary", testPlanHostIdDesktop)); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := desktop.plans.Open(t.Context(), PlanIdChatGpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Clear()
+	if string(opened.AccessToken()) != "access-canary" {
+		t.Fatal("the person's own plan did not open")
 	}
 }

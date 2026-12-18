@@ -1,2 +1,5 @@
 # compute owns identifiers 36000–36999. Bump version when adding definitions.
-version: 1
+version: 2
+codes:
+  # The broker refused new paid work. Record no operator, incident, balance or model.
+  - {code: payment_paused, number: 36000, severity: degraded, fields: []}

@@ -24,6 +24,10 @@
 //	                         recorded twice is kept once
 //	compute_usdc_account     a prepaid account's newest balance and exposure in its own unit (compute-7, QD-1793)
 //	compute_usdc_request     a call's reservation, served units and billing-id claim on that account (compute-1, QD-1793)
+//	compute_direct_usd_account    a directly paid account's balance, exposure and payment pause (compute-7, QD-1797)
+//	compute_direct_usd_request    a call's hold and served cost on that account (compute-1, QD-1797)
+//
+//	compute_chain_stop       the current payment stop, two operator clears and last signer acknowledgment (QD-1738)
 //
 // Every provider column is the provider's fixed code (compute_charge.provider's, §9.4). No row names a user, network,
 // sidecar or device. The balance, hold and served units of a prepaid account use the unit that account declares.
@@ -223,6 +227,92 @@ func ComputeGammaMigrations() []*operator.Migration {
 			Id: "compute_usdc_request_settle",
 			Sql: `
 				CREATE INDEX compute_usdc_request_settle ON compute_usdc_request (settle_time) WHERE settle_time IS NOT NULL
+			`,
+		},
+		{
+			Id: "compute_direct_usd_account",
+			Sql: `
+				CREATE TABLE compute_direct_usd_account (
+					provider smallint NOT NULL CHECK (provider > 0),
+					account_id text NOT NULL CHECK (account_id <> ''),
+					balance_nano_usd bigint CHECK (balance_nano_usd >= 0),
+					balance_read_time timestamptz,
+					held_nano_usd bigint NOT NULL DEFAULT 0 CHECK (held_nano_usd >= 0),
+					unreflected_nano_usd bigint NOT NULL DEFAULT 0 CHECK (unreflected_nano_usd >= 0),
+					pause_payment_id uuid,
+					pause_time timestamptz,
+					PRIMARY KEY (provider, account_id),
+					CHECK ((balance_nano_usd IS NULL) = (balance_read_time IS NULL)),
+					CHECK (pause_payment_id IS NULL OR pause_time IS NOT NULL)
+				)
+			`,
+		},
+		{
+			Id: "compute_direct_usd_request",
+			Sql: `
+				CREATE TABLE compute_direct_usd_request (
+					request_id uuid NOT NULL PRIMARY KEY CHECK (request_id <> '00000000-0000-0000-0000-000000000000'),
+					provider smallint NOT NULL,
+					account_id text NOT NULL,
+					held_nano_usd bigint NOT NULL CHECK (held_nano_usd > 0),
+					served_nano_usd bigint NOT NULL DEFAULT 0 CHECK (served_nano_usd >= 0),
+					state smallint NOT NULL CHECK (state IN (1, 2, 3)),
+					hold_time timestamptz NOT NULL,
+					settle_time timestamptz,
+					reflected_time timestamptz,
+					FOREIGN KEY (provider, account_id) REFERENCES compute_direct_usd_account (provider, account_id),
+					CHECK ((state = 1) = (settle_time IS NULL)),
+					CHECK (state = 2 OR (served_nano_usd = 0 AND reflected_time IS NULL))
+				)
+			`,
+		},
+		{
+			Id: "compute_direct_usd_request_reflect",
+			Sql: `
+				CREATE INDEX compute_direct_usd_request_reflect ON compute_direct_usd_request (provider, account_id, settle_time)
+				WHERE state = 2 AND reflected_time IS NULL
+			`,
+		},
+		{
+			Id: "compute_direct_usd_request_settle",
+			Sql: `
+				CREATE INDEX compute_direct_usd_request_settle ON compute_direct_usd_request (settle_time)
+				WHERE settle_time IS NOT NULL
+			`,
+		},
+		{
+			// Seed with the DDL. A missing row after this migration means unreadable, never running.
+			Id: "compute_chain_stop",
+			Sql: `
+				CREATE TABLE compute_chain_stop (
+					singleton boolean NOT NULL,
+					revision bigint NOT NULL,
+					incident_id text NOT NULL,
+					recorded_by text NOT NULL,
+					reason text NOT NULL,
+					set_time timestamptz,
+					first_by text NOT NULL,
+					first_key bytea,
+					first_time timestamptz,
+					second_by text NOT NULL,
+					second_time timestamptz,
+					signer_revision bigint NOT NULL,
+					PRIMARY KEY (singleton),
+					CHECK (singleton),
+					CHECK (revision >= 0 AND signer_revision BETWEEN -1 AND revision),
+					CHECK ((revision = 0) = (set_time IS NULL)),
+					CHECK ((revision = 0) = (incident_id = '')),
+					CHECK ((revision = 0) = (recorded_by = '')),
+					CHECK ((revision = 0) = (reason = '')),
+					CHECK ((first_by = '') = (first_time IS NULL)),
+					CHECK ((first_key IS NULL) = (first_time IS NULL)),
+					CHECK (first_key IS NULL OR octet_length(first_key) = 32),
+					CHECK (first_time IS NULL OR (set_time IS NOT NULL AND set_time <= first_time)),
+					CHECK ((second_by = '') = (second_time IS NULL)),
+					CHECK ((revision > 0 AND revision % 2 = 0) = (second_time IS NOT NULL)),
+					CHECK (second_time IS NULL OR (first_time IS NOT NULL AND first_by <> second_by))
+				);
+				INSERT INTO compute_chain_stop (singleton, revision, incident_id, recorded_by, reason, first_by, second_by, signer_revision) VALUES (true, 0, '', '', '', '', '', -1)
 			`,
 		},
 	}
