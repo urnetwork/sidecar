@@ -2,7 +2,7 @@ package model
 
 // Credit expiry's settings, kinds and step (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140; tier-credit-expiry):
 // the year's defaults, the date a credit carries the balance to, the terms' floor, the kinds that restart the year,
-// and compute_account's new column as the last step of BAL's part.
+// and compute_account's new column immediately after compute_paygo.
 
 import (
 	"slices"
@@ -109,14 +109,36 @@ func TestComputeLotKindsThatRestartTheYear(t *testing.T) {
 	}
 }
 
-// compute_account's date is the step before the top-up index, nullable, a column of its own after compute_paygo, and the account's
-// columns read it.
+// Add the account's nullable credit expiry before indexing x402 top-ups.
 func TestComputeCreditExpireColumnPrecedesTopupIndex(t *testing.T) {
 	steps := ComputeLedgerMigrations()
-	last := steps[len(steps)-2]
-	if last.Id != "compute_account_credit_expire" ||
-		strings.TrimSpace(last.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
-		t.Errorf("the step before the top-up index is %s: %q", last.Id, last.Sql)
+	for i, step := range steps {
+		if step.Id != "compute_account_credit_expire" {
+			continue
+		}
+		if strings.TrimSpace(step.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
+			t.Errorf("the credit expiry step is %q", step.Sql)
+		}
+		if i+1 >= len(steps) || steps[i+1].Id != "compute_op_x402_topup" {
+			t.Error("credit expiry must immediately precede the x402 index")
+		}
+		return
+	}
+	t.Fatal("missing credit expiry step")
+}
+
+// Expiry follows paygo and respects both open and monthly reserves.
+func TestComputeCreditExpireColumnFollowsPaygo(t *testing.T) {
+	steps := ComputeLedgerMigrations()
+	index := -1
+	for i, step := range steps {
+		if step.Id == "compute_account_credit_expire" {
+			index = i
+			break
+		}
+	}
+	if index < 1 || steps[index-1].Id != "compute_paygo" {
+		t.Fatal("credit expiry must immediately follow paygo")
 	}
 	if !strings.HasSuffix(strings.TrimSpace(computeAccountColumns), "credit_expire_time") {
 		t.Errorf("the account's columns do not end with its date: %q", computeAccountColumns)
