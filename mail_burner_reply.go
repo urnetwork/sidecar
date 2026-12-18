@@ -18,6 +18,9 @@
 //	          other device of the member retires its own once it reads the burned record
 //	          (MailClient.RetireBurnedSelectors), the server deleting the copies with the last
 //	quota     each reply is a connection, against the network's daily connection quota at smtpedge (owner decision 30)
+//	paired    on a Community device paired with the receiver, whose mailcfg holds the burner, the reply goes through
+//	          the receiver as a send does (mail_remote_client.go), the receiver holding the burner live and marking
+//	          it replying, and with a phone receiver a paired desktop proving it under this device's DKIM keys
 //
 // Nothing here logs an address or a label (I-13). Off the page Worker's leg, which writes no mailcfg.
 
@@ -80,6 +83,17 @@ func (self *MailClient) replyBurner(ctx context.Context, from string) (string, e
 func (self *MailClient) Reply(ctx context.Context, args *MailReplyArgs) (*MailSendResult, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no reply", ErrMailSendInvalid)
+	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// a paired device's reply goes through the receiver, whose mailcfg holds the burner, by a send's route
+		// (mail_remote_client.go's send row; STORAGE-814.md T77)
+		return remote.sendDraft(ctx, &MailSendArgs{
+			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
+			InReplyTo: args.InReplyTo, Action: args.Action,
+		}, true)
 	}
 	label, err := self.replyBurner(ctx, args.From)
 	if err != nil {

@@ -160,11 +160,12 @@ func TestInstallHarnessReleaseInventoryConsent(t *testing.T) {
 		}
 		settings.Skill = sidecar.DefaultSkillSettings()
 		settings.Support.ServiceEnabled = false
+		set := sidecar.SkillSet(settings)
 		log := run("n")
-		for _, name := range []string{sidecar.SkillName, sidecar.SkillGitName} {
-			at := strings.Index(log, "+++ b"+filepath.ToSlash(path(name)))
+		for _, skill := range set {
+			at := strings.Index(log, "+++ b"+filepath.ToSlash(path(skill.Name)))
 			if at < 0 || at > strings.Index(log, "[y/N]") {
-				t.Fatalf("missing preview of %s before consent", name)
+				t.Fatalf("missing preview of %s before consent", skill.Name)
 			}
 		}
 		for _, dir := range []string{home, state, base} {
@@ -172,12 +173,17 @@ func TestInstallHarnessReleaseInventoryConsent(t *testing.T) {
 				t.Fatalf("refused install wrote to %s: %v %v", dir, entries, err)
 			}
 		}
-		settings.Skill.Installed = append(settings.Skill.Installed, sidecar.SupportSkillName)
 		if log := run("y"); strings.Contains(log, filepath.ToSlash(path(sidecar.SupportSkillName))) || strings.Count(log, "[y/N]") != 1 {
 			t.Fatal("disabled Support was offered or extra consent requested")
 		}
-		if _, err := os.Stat(path(sidecar.SkillGitName)); err != nil {
-			t.Fatal(err)
+		for _, skill := range set {
+			want, err := skill.Text(sidecar.SkillProfileInstalled, set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if file, err := os.ReadFile(path(skill.Name)); err != nil || string(file) != want {
+				t.Fatalf("wrong installed text for %s: %v", skill.Name, err)
+			}
 		}
 		if _, err := os.Stat(path(sidecar.SupportSkillName)); !os.IsNotExist(err) {
 			t.Fatal("disabled support written")

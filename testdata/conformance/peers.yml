@@ -434,17 +434,13 @@ compute:
   - row: The Harness
     design:
       - "event JSON goldens against Pi 1.5.0"
-      - "RPC interop with pinned `pig --mode rpc`"
-    owners: [HARN-M11-01, HARN-M14-07]
+    owners: [HARN-M11-01]
     milestone: M11
     tests: []
     peers:
       - peer: Pi
         pin: "1.5.0"
         source: "§18's Harness row: event JSON goldens against Pi 1.5.0"
-        runs: []
-      - peer: pig --mode rpc
-        unpinned: "HARN-M14-07 pins PiG's module version and hash (main at 40b509fb read for the design, Appendix E)"
         runs: []
 
   - row: The local engine
