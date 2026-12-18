@@ -96,6 +96,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, newMessages, self.aborted())
 		return
 	}
+	if !input.wake {
+		if err := self.freezeCheckout(ctx); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true

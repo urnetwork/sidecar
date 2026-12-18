@@ -198,6 +198,14 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	}
 	for _, claim := range harnessFileClaim.FindAllStringSubmatch(report, -1) {
 		name := claim[1]
+		if self.profile == HarnessProfileEnclave && self.delivery.checkout != nil {
+			if self.checkoutClaim(ctx, name, claim[2]) {
+				checked = append(checked, "confirmed "+name)
+			} else {
+				failures = append(failures, "no verified write to "+name)
+			}
+			continue
+		}
 		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
 		if err != nil || !guard.files[name] {
 			failures = append(failures, "no recorded write to "+name)

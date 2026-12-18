@@ -58,7 +58,9 @@ func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, synt
 	}
 	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, Profile: self.profile, ToolName: harnessToolBash})
 	call.commandSyntax = syntax
+	self.stateLock.Lock()
 	call.enclaveDir = self.enclaveDir
+	self.stateLock.Unlock()
 	data, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		return nil, err
