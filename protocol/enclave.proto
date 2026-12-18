@@ -83,6 +83,8 @@ message EnclaveCreateRequest {
   bytes bootstrap_sha256 = 5;           // SHA-256 of bootstrap
   repeated bytes decisions = 6;         // each ApprovalDecision's Signed as stored
   bytes action = 7;                     // the stored CanonicalAction of kind 19 at version 5
+  uint32 start_authority = 8;           // 0 kind 19, 1 explicit personal start, 2 designated keeper (QD-2076).
+                                        // 1 and 2 never carry fields 6 or 7. Each needs independent proof.
 }
 
 // GET compute/v1/enclaves' and GET …/{id}'s answer for one enclave (§14.3): what compute-4 holds of it, never its
@@ -128,6 +130,7 @@ message EnclaveEvidenceAnswer {
                                         // VLEK-signed report needs; empty under TDX and where the host gives none; the
                                         // device passes it to ATTEST as AttestEvidence.CertificateTable
                                         // (ctest-m14-01-enclave-vlek-table, QD-1627)
+  bytes identity_public_key = 7;        // brokered provisioning only (QD-2075), bound by keys.identity_public_key
 }
 
 // What step 7 seals to P (EnclaveProvisionBundle's seal, enclave_formats.go): the client's single-use auth key, the
@@ -207,4 +210,24 @@ message EnclaveVmEvidencePoll {
   bytes sealed_bundle = 2;              // step 7's bundle sealed to P, as the device sealed it
   bytes bootstrap = 3;                  // B as the device encoded it, answering the first post of a VM launched with
                                         // its per-VM token, enclave id and broker url alone (QD-1703)
+}
+
+// QD-2076. An authorized list and the two distinct /provision posts. The device relays an opaque sealed bundle
+// first. Only a separate live observation of readiness can advance the state to running. Never combine the posts.
+message EnclaveList {
+  repeated EnclaveView enclaves = 1;
+}
+message EnclaveProvisionRequest {
+  uint64 incarnation = 1;
+  bytes bootstrap_sha256 = 2;
+  bytes sealed_bundle = 3;
+  EnclaveReadyReport ready = 4;
+}
+message EnclaveReadyReport {
+  EnclaveRole role = 1;
+  bool host_key_verified = 2;
+  bool harness_serving = 3;
+  bool cards_taken_over = 4;
+  bool mail_receiver_up = 5;
+  bool search_up = 6;
 }

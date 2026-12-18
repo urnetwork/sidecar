@@ -41,8 +41,12 @@ export SOURCE_DATE_EPOCH
 
 work=$(mktemp -d)
 publish=
+publish_root=
 cleanup() {
     rm -rf "$work"
+    if test -n "$publish_root"; then
+        rm -f "$publish_root"
+    fi
     if test -n "$publish"; then
         rm -f "$publish"
     fi
@@ -141,6 +145,9 @@ install -D -m 0644 "$recipe/dracut/ur-enclave.conf" "$guest/etc/dracut.conf.d/90
 mkdir -p "$output"
 publish=$(mktemp "$output/.ur-enclave.raw.XXXXXX")
 install -m 0644 "$work/guest/ur-enclave.raw" "$publish"
-python3 "$recipe/verify-built-uki.py" "$publish" "$recipe" "$work/guest/ur-enclave-boot-reference.json"
+publish_root=$(mktemp "$output/.ur-enclave.roothash.XXXXXX")
+python3 "$recipe/verify-built-uki.py" "$publish" "$recipe" "$work/guest/ur-enclave-boot-reference.json" > "$publish_root"
+mv -fT -- "$publish_root" "$output/ur-enclave.roothash"
+publish_root=
 mv -fT -- "$publish" "$output/ur-enclave.raw"
 publish=

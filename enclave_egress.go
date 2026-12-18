@@ -276,6 +276,11 @@ type EnclaveEgressRequest struct {
 // first, which narrows; then the BridgeEgress for tag:enclave-<id> is filed as a person's confirmed act through §5.4's
 // gate (kind 5). direct refuses here: it is Direct's, kind 20's.
 func (self *EnclaveEgress) Set(ctx context.Context, origin *BridgeFileOrigin, request *EnclaveEgressRequest) (*BridgeFiling, error) {
+	return self.set(ctx, origin, request, nil)
+}
+
+// Bind a device review to the actual filing as well as the initial prompt.
+func (self *EnclaveEgress) set(ctx context.Context, origin *BridgeFileOrigin, request *EnclaveEgressRequest, recheck func(context.Context, *EnclaveSettingsRead) error) (*BridgeFiling, error) {
 	if request == nil || request.EnclaveId == (Id{}) {
 		return nil, fmt.Errorf("%w: no enclave", ErrEnclaveEgressRefused)
 	}
@@ -287,10 +292,11 @@ func (self *EnclaveEgress) Set(ctx context.Context, origin *BridgeFileOrigin, re
 	if err != nil {
 		return nil, err
 	}
+	var narrowed *EnclaveSettingsRead
 	if current.Mode == EnclaveEgressDirect {
 		file := *read.File
 		file.Egress, file.EgressOffEffectKey = string(request.Mode), ""
-		if _, err := self.args.Settings.Write(ctx, read, &file); err != nil {
+		if narrowed, err = self.args.Settings.Write(ctx, read, &file); err != nil {
 			return nil, err
 		}
 		current, _, err = self.Current(ctx, request.EnclaveId)
@@ -306,6 +312,12 @@ func (self *EnclaveEgress) Set(ctx context.Context, origin *BridgeFileOrigin, re
 		RequireDefaultEgress: request.RequireDefaultEgress,
 		// field 49 is an enclave's leaving none (§16.3)
 		TookTainted: request.TookTainted && current.Mode == EnclaveEgressNone && request.Mode != EnclaveEgressNone,
+	}
+	if recheck != nil {
+		filing.recheck = func(ctx context.Context) error { return recheck(ctx, narrowed) }
+		if err := filing.recheck(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return self.args.Filer.SetEgress(ctx, origin, filing)
 }
@@ -333,15 +345,38 @@ type EnclaveEgressDirectRequest struct {
 // Refused before anything is filed where the network requires default egress for the enclave's tags (owner decision
 // 607). Answers approval_pending's *ApprovalPendingError while the person decides.
 func (self *EnclaveEgress) Direct(ctx context.Context, request *EnclaveEgressDirectRequest) error {
-	if request == nil || request.EnclaveId == (Id{}) || request.IncarnationId == (Id{}) || request.Incarnation == 0 {
-		return fmt.Errorf("%w: no enclave or incarnation", ErrEnclaveEgressRefused)
-	}
-	current, _, err := self.Current(ctx, request.EnclaveId)
+	return self.direct(ctx, request, nil)
+}
+
+// Device-specific policy has priority over a network or enclave tag. Under
+// none, only a verified current review can establish that no warning is due.
+func (self *EnclaveEgress) checkDirect(ctx context.Context, enclaveId Id, deviceId Id, file *EnclaveSettingsFile, reviewed bool) error {
+	specs, err := self.args.Filer.EgressSpecs(ctx)
 	if err != nil {
 		return err
 	}
-	if current.RequireDefaultEgress {
+	current := EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, deviceId), file)
+	if current.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, Id{}), file).RequireDefaultEgress {
 		return fmt.Errorf("%w: the network requires default egress for its enclaves", ErrEnclaveEgressRefused)
+	}
+	if current.Mode == EnclaveEgressNone && !reviewed {
+		return fmt.Errorf("%w: missing current input evidence for this incarnation", ErrEnclaveEgressRefused)
+	}
+	return nil
+}
+
+// A review from the sponsor's device also rechecks the exact target and
+// input state when a delayed kind 20 decision would take effect.
+func (self *EnclaveEgress) direct(ctx context.Context, request *EnclaveEgressDirectRequest, recheck func(context.Context) error) error {
+	if request == nil || request.EnclaveId == (Id{}) || request.IncarnationId == (Id{}) || request.Incarnation == 0 {
+		return fmt.Errorf("%w: no enclave or incarnation", ErrEnclaveEgressRefused)
+	}
+	read, err := self.args.Settings.Read(ctx, request.EnclaveId)
+	if err != nil {
+		return err
+	}
+	if err := self.checkDirect(ctx, request.EnclaveId, request.IncarnationId, read.File, recheck != nil); err != nil {
+		return err
 	}
 	stored, err := NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:    uint32(SidecarActionEnclaveEgressDirect),
@@ -365,14 +400,16 @@ func (self *EnclaveEgress) Direct(ctx context.Context, request *EnclaveEgressDir
 		return err
 	}
 	action.Summary = request.Summary
-	action.Effect = &enclaveEgressDirectEffect{store: self.args.Settings, enclaveId: request.EnclaveId}
+	action.Effect = &enclaveEgressDirectEffect{egress: self, enclaveId: request.EnclaveId, deviceId: request.IncarnationId, recheck: recheck}
 	return self.args.Gate.Authorize(ctx, action, nil)
 }
 
 // Kind 20's effect: a version of enclaves/<id>.json naming the use's effect key, once per key.
 type enclaveEgressDirectEffect struct {
-	store     EnclaveEgressSettingsStore
+	egress    *EnclaveEgress
 	enclaveId Id
+	deviceId  Id
+	recheck   func(context.Context) error
 }
 
 // Writes the file's direct with effectKey, on the version read, a compare-and-set read again once where another
@@ -385,7 +422,7 @@ func (self *enclaveEgressDirectEffect) Run(ctx context.Context, effectKey []byte
 	}
 	key := hex.EncodeToString(effectKey)
 	for attempt := 0; attempt < 2; attempt += 1 {
-		read, err := self.store.Read(ctx, self.enclaveId)
+		read, err := self.egress.args.Settings.Read(ctx, self.enclaveId)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
@@ -398,7 +435,15 @@ func (self *enclaveEgressDirectEffect) Run(ctx context.Context, effectKey []byte
 		file := *read.File
 		file.Egress, file.EgressOffEffectKey = string(EnclaveEgressDirect), key
 		testHookBarrier("enclave.egress.direct.before", key)
-		_, err = self.store.Write(ctx, read, &file)
+		if err := self.egress.checkDirect(ctx, self.enclaveId, self.deviceId, read.File, self.recheck != nil); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
+		if self.recheck != nil {
+			if err := self.recheck(ctx); err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+			}
+		}
+		_, err = self.egress.args.Settings.Write(ctx, read, &file)
 		testHookBarrier("enclave.egress.direct.after", key)
 		switch {
 		case err == nil:

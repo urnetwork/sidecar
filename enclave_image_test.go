@@ -610,8 +610,9 @@ esac
 			"UR_ENCLAVE_TEST_UKI="+filepath.Join(fixture, "uki-"+example.name+".efi"), "UR_ENCLAVE_TEST_INITRD="+filepath.Join(fixture, "initrd"))
 		output, err := command.CombinedOutput()
 		if example.refusal == "" {
-			if err != nil {
-				t.Errorf("%s was refused: %v: %s", example.name, err, output)
+			want := strings.Repeat("1", 32) + strings.Repeat("2", 32) + "\n"
+			if err != nil || string(output) != want {
+				t.Errorf("%s did not return the verified root: %v: %s", example.name, err, output)
 			}
 		} else if err == nil || !strings.Contains(string(output), example.refusal) {
 			t.Errorf("%s: expected %q refusal, got %v: %s", example.name, example.refusal, err, output)
