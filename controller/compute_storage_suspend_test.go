@@ -1,11 +1,10 @@
-package controller
-
 // A suspended network's hosted storage as far as the sidecar repo sees it (DESIGN-SECOND-PASS.md §48.11's "When the
 // balance runs out", Q-TIER-22; tier-storage-suspend-warnings): the deletion's day is 30 days after the suspension and
 // never before the 1-day warning has had its day; the warnings go out at 14, 7 and 1 days, each once, the shortest
 // whose time has come, so a lead a stopped job passed over is never sent late; and a run warns only the suspended
 // networks of the hour's sample, a page at a time. The warning's transaction, its notice and the balance route's day
 // on PostgreSQL run in server/computet3/compute_storage_suspend_t3_test.go.
+package controller
 
 import (
 	"context"

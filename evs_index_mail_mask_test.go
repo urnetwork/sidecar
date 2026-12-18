@@ -1,5 +1,6 @@
 //go:build !ios_extension
 
+// Exercise masking across MIME and index block boundaries while keeping the original message readable.
 package sidecar
 
 import (

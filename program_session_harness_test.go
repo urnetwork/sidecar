@@ -36,6 +36,7 @@ func (self *testHarnessPrograms) PromptProgramName(text string, fallback string)
 	return programPromptLine(fallback, DefaultProgramSettings())
 }
 
+// Keep the input text separate from the derived display name in this capture fixture.
 func (self *testHarnessPrograms) CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error) {
 	return &ProgramPromptStart{Name: self.PromptProgramName(text, fallback), startingPrompt: text}, nil
 }
@@ -459,6 +460,7 @@ func TestHarnessReopenAfterRecordAsksNoMore(t *testing.T) {
 	}
 }
 
+// Reopening a legacy run must leave its original first turn in place.
 func TestHarnessReopenDoesNotReplaceLegacyFirstTurn(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	programs := &testHarnessPrograms{errs: []error{ErrProgramJournalUnavailable}}
