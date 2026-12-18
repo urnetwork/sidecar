@@ -154,6 +154,14 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 		}
 	}
 	agent := &harnessAgent{harness: self, run: run, spec: &HarnessAgentSpec{}, profile: HarnessProfileLocal, strength: HarnessStrengthWeak}
+	if command.tool == "mentor_ask" {
+		// Only the nearest live run's own declaration can express a pairing. The daemon's
+		// asserted agent label is not an authority for this call.
+		if len(runs.ids) != 1 || !self.bindTerminalMentor(agent) {
+			return nil, errHarnessCommandNoRun
+		}
+		name = agent.name
+	}
 	input, err := json.Marshal(map[string]any{"command": harnessTerminalLine(params.Words), "stdin": params.Stdin})
 	if err != nil {
 		return nil, err
@@ -172,4 +180,30 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 	}
 	result := ran.result
 	return &HarnessCommandReply{Text: result.Text, Details: result.Details, Trust: result.Trust}, nil
+}
+
+// Bind only the declaration and caller snapshot, retaining the terminal's own run and taint
+// handling. A closed run, another profile or a different run of the same name cannot be used.
+func (self *Harness) bindTerminalMentor(terminal *harnessAgent) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return false
+	}
+	for _, current := range self.agents {
+		if current.run.Id() != terminal.run.Id() || current.profile != terminal.profile {
+			continue
+		}
+		current.stateLock.Lock()
+		defer current.stateLock.Unlock()
+		if current.closed {
+			return false
+		}
+		terminal.name = current.name
+		terminal.run.agentId = current.id
+		terminal.toolSet = current.toolSet
+		terminal.spec.Tools = slices.Clone(current.spec.Tools)
+		return true
+	}
+	return false
 }
