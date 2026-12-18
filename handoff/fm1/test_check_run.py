@@ -275,5 +275,230 @@ wait "$!"
         self.assertFalse((self.out / "result.json").exists())
 
 
+class DetachedTest(unittest.TestCase):
+    """The terminal may disappear after a finite command has been admitted."""
+
+    def setUp(self):
+        """Keep all process observations and interruptions inside this fixture."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.runner = [sys.executable, "-I", Path(__file__).with_name("check-run").resolve()]
+        self.out = self.root / "one"
+        self.start = [*self.runner, "--detach", self.out]
+        self.hold = [sys.executable, "-I", "-c", """
+import os, sys, time
+from pathlib import Path
+assert not sys.stdin.isatty() and sys.stdin.read(1) == ""
+assert not sys.stdout.isatty() and not sys.stderr.isatty()
+with open("ready.tmp", "x") as f:
+    print(os.getpid(), file=f)
+Path("ready.tmp").replace("ready")
+end = time.monotonic() + 30
+while not Path("release").exists():
+    assert time.monotonic() < end
+    time.sleep(0.025)
+print(os.environ["CHECK_FIXTURE"], sys.argv[1], flush=True)
+print("last line", file=sys.stderr)
+Path("ended").touch()
+sys.exit(19)
+""", "exact argument"]
+        self.env = dict(os.environ, CHECK_FIXTURE="retained")
+        self.addCleanup(self.release)
+
+    def release(self):
+        """On failure release any synthetic command before its files are removed."""
+        (self.root / "release").touch()
+        if (self.root / "ready").exists():
+            self.wait_for(self.root / "ended")
+
+    def wait_for(self, path):
+        """Bound missing evidence without assuming a particular scheduler."""
+        end = time.monotonic() + 20
+        while not path.exists():
+            self.assertLess(time.monotonic(), end, path)
+            time.sleep(0.025)
+
+    def call(self, argv):
+        """The submitter must exit and close both host pipes before work is released."""
+        return subprocess.run(argv, cwd=self.root, env=self.env, capture_output=True, text=True, timeout=15)
+
+    def status(self):
+        """Use the same durable status query that a later caller would use."""
+        return json.loads(self.call([*self.runner, "--status", self.out]).stdout)
+
+    def test_fresh_session_and_exact_receipt(self):
+        """A busy child owns no terminal pipes, preserves its inputs and returns its real code."""
+        ack = self.call([*self.start, *self.hold])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        accepted = json.loads(ack.stdout)
+        self.assertEqual(accepted["state"], "accepted")
+        self.assertNotIn("exit", accepted)
+        self.wait_for(self.root / "ready")
+        report = self.status()
+        self.assertEqual(report["state"], "running")
+        self.assertTrue(report["detached"])
+        self.assertEqual(report["reporter"], accepted["reporter"])
+        self.assertEqual(report["pid"], int((self.root / "ready").read_text()))
+        supervisor = report["reporter"]["pid"]
+        self.assertEqual(os.getsid(report["pid"]), supervisor)
+        self.assertEqual(os.getpgid(report["pid"]), supervisor)
+        self.assertNotEqual(os.getsid(0), supervisor)
+        self.assertEqual(report["argv"], self.hold)
+        self.assertEqual(Path(report["cwd"]), self.root)
+        for command in (self.start, [*self.runner, self.out]):
+            self.assertNotEqual(self.call([*command, "/usr/bin/true"]).returncode, 0)
+        self.assertFalse((self.out / "result.json").exists())
+        self.release()
+        self.wait_for(self.out / "result.json")
+        result = self.status()
+        self.assertEqual(result["state"], "finished")
+        self.assertEqual(result["exit"], 19)
+        self.assertEqual(result["pid"], report["pid"])
+        self.assertEqual((self.out / "output.log").read_text(), "retained exact argument\nlast line\n")
+        self.assertEqual((self.out / "supervisor.log").read_text(), "")
+
+    def test_lost_terminal_and_signal(self):
+        """An abandoned acknowledgment must not kill the reporter or hide a signal."""
+        with subprocess.Popen([*self.start, *self.hold], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              env=self.env, cwd=self.root) as caller:
+            caller.stdout.close()
+            self.assertEqual(caller.wait(timeout=15), 0)
+        self.wait_for(self.root / "ready")
+        self.release()
+        self.wait_for(self.out / "result.json")
+        self.assertEqual(self.status()["exit"], 19)
+        other = self.root / "signal"
+        self.assertEqual(self.call([*self.runner, "--detach", other, "/bin/bash", "-c",
+                                    "kill -TERM $$"]).returncode, 0)
+        self.wait_for(other / "result.json")
+        result = json.loads((other / "result.json").read_text())
+        self.assertEqual((result["state"], result["exit"], result["signal"]), ("finished", 143, 15))
+
+    def test_interrupted_submitter(self):
+        """Kill the local client during startup and recover the real result from disk."""
+        tools = self.root / "bin"
+        tools.mkdir()
+        marker = self.root / "inspecting"
+        resume = self.root / "resume"
+        ps = tools / "ps"
+        ps.write_text(f"""#!/bin/bash
+if [ ! -f inspecting ]; then
+    echo "$PPID" > inspecting.tmp
+    mv inspecting.tmp inspecting
+    while [ ! -f resume ]; do (( SECONDS < 30 )) || exit 1; sleep .05; done
+fi
+exec "{shutil.which('ps')}" "$@"
+""")
+        ps.chmod(0o755)
+        env = dict(self.env, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+        with subprocess.Popen([*self.start, *self.hold], env=env, cwd=self.root,
+                              start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as caller:
+            try:
+                self.wait_for(marker)
+                self.assertIsNone(caller.poll())
+                reporter = int(marker.read_text())
+                self.assertEqual(os.getsid(reporter), reporter)
+                self.assertNotEqual(reporter, os.getsid(caller.pid))
+                caller.kill()
+                caller.wait(timeout=10)
+            finally:
+                resume.touch()
+        self.wait_for(self.root / "ready")
+        self.wait_for(self.out / "running.json")
+        self.assertEqual(self.status()["reporter"]["pid"], reporter)
+        self.release()
+        self.wait_for(self.out / "result.json")
+        self.assertEqual(self.status()["exit"], 19)
+
+    def test_simultaneous_admission(self):
+        """Two competing callers can accept only one command in an attempt."""
+        argv = [*self.start, *self.hold]
+        opts = dict(cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        with subprocess.Popen(argv, **opts) as first, subprocess.Popen(argv, **opts) as second:
+            replies = [job.communicate(timeout=15)[0] for job in (first, second)]
+            codes = [first.returncode, second.returncode]
+            self.assertEqual(codes.count(0), 1, replies)
+            self.assertIn(b"already exists", replies[1 - codes.index(0)])
+        self.wait_for(self.root / "ready")
+        self.release()
+        self.wait_for(self.out / "result.json")
+        self.assertEqual(self.status()["exit"], 19)
+
+    def test_missing_command_is_not_accepted(self):
+        """A command that never started has an explicit failed-launch result."""
+        failed = self.call([*self.start, self.root / "missing"])
+        self.assertEqual(failed.returncode, 127)
+        self.assertNotIn("accepted", failed.stdout)
+        self.assertEqual(self.status()["state"], "launch-failed")
+
+    def test_missing_start_time(self):
+        """Missing ps data gives an uncertain start and never launches a replacement."""
+        unavailable = self.root / "empty"
+        unavailable.mkdir()
+        self.env["PATH"] = str(unavailable)
+        reply = self.call([*self.start, *self.hold])
+        self.assertNotEqual(reply.returncode, 0)
+        notice = json.loads(reply.stderr)
+        self.assertEqual(notice["state"], "unknown")
+        self.assertIsNone(notice["started"])
+        self.assertIsNone(notice["reporter"]["started"])
+        self.assertNotIn("exit", notice)
+        self.wait_for(self.root / "ready")
+        self.env["PATH"] = os.environ["PATH"]
+        self.assertEqual(self.status()["state"], "unknown")
+        self.assertNotEqual(self.call([*self.start, *self.hold]).returncode, 0)
+        self.assertFalse((self.out / "result.json").exists())
+        self.release()
+        self.wait_for(self.out / "result.json")
+        result = self.status()
+        self.assertEqual((result["state"], result["exit"]), ("finished", 19))
+        self.assertEqual(result["pid"], int((self.root / "ready").read_text()))
+
+    def test_lost_supervisor(self):
+        """A surviving ordinary command without a reporter has no verdict."""
+        self.assertEqual(self.call([*self.start, *self.hold]).returncode, 0)
+        self.wait_for(self.root / "ready")
+        report = self.status()
+        self.assertEqual(report["pid"], int((self.root / "ready").read_text()))
+        self.assertEqual(os.getsid(report["pid"]), report["reporter"]["pid"])
+        os.kill(report["reporter"]["pid"], signal.SIGKILL)
+        end = time.monotonic() + 15
+        while (lost := self.status())["state"] == "running":
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.025)
+        self.assertEqual(lost["state"], "incomplete")
+        self.assertTrue(lost["command_active"])
+        self.assertNotIn("exit", lost)
+        self.assertNotEqual(self.call([*self.start, "/usr/bin/true"]).returncode, 0)
+        self.release()
+        self.assertFalse((self.out / "result.json").exists())
+
+    def test_shard_admission_is_shared(self):
+        """Direct shards retain their existing admission lock under either interface."""
+        tool = self.root / ".stack/tools/tip-shard"
+        tool.parent.mkdir(parents=True)
+        tool.write_text("#!/bin/bash\necho $$ > ready\n"
+                        "while [ ! -f release ]; do (( SECONDS < 30 )) || exit 1; sleep .05; done\ntouch ended\n")
+        tool.chmod(0o755)
+        argv = [tool, "root-plain"]
+        logs = self.root / ".stack/scratch/tip-shards/root-plain"
+        logs.mkdir(parents=True)
+        with (logs / ("a" * 40 + ".log")).open("w"):
+            self.assertNotEqual(self.call([*self.start, *argv]).returncode, 0)
+            self.assertFalse(self.out.exists())
+        self.assertEqual(self.call([*self.start, *argv]).returncode, 0)
+        self.wait_for(self.root / "ready")
+        other = self.root / "other"
+        for args in ([], ["--detach"]):
+            retry = self.call([*self.runner, *args, other, *argv])
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("active", retry.stderr)
+            self.assertFalse(other.exists())
+        self.release()
+        self.wait_for(self.out / "result.json")
+        self.assertEqual(self.status()["exit"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

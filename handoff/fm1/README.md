@@ -96,7 +96,25 @@ attempt="$S/scratch/$track/module-vet-1"
 
 The command runs in the calling directory and uses the normal environment. Use non-sensitive check arguments. The directory records the argument list, process ID, OS start time, combined log and final exit code. `--status` reads the result or checks the process. A command that finishes still needs its exit code, selectors, input revisions and log reviewed. Inspect a missing result before retrying. The wrapper never overwrites an attempt or resubmits a job.
 
+#### Run a finite check without keeping a terminal open
+
+Use QD-2081 for a single noninteractive command or one script that runs all required steps. Place the usual wrappers and gates inside the submitted command. Supply the attempt directory once and keep it for recovery.
+
+```sh
+attempt="$S/scratch/$track/module-vet-2"
+"$F/check-run" --detach "$attempt" "$T/lowgo" vet .
+"$F/check-run" --status "$attempt"
+```
+
+A successful submission returns `accepted` after recording both process identities. It releases the caller's pipes and starts a separate session with closed input. The supervisor writes diagnostics to `supervisor.log`, command output to `output.log` and the actual outcome to `result.json`. The launch exit code covers admission only. Require a `finished` result, the expected command exit code and the usual evidence before advancing. Keep the default blocking call in any chain that depends on the command's outcome.
+
+If a process start time is unavailable, the submitter reports `unknown` and exits nonzero. The command has started. Inspect the original attempt and let the supervisor report its actual outcome.
+
+Between events use long interruptible waits and inspect the saved status when needed. If the caller disappears before acknowledgment, check the original attempt and the processes before retrying. An `incomplete` ordinary attempt with `command_active` set to true has a live command without its reporter. Let it finish and reconcile the missing verdict. An inactive child can still have descendants. Check the logs, gates and process identities before any further launch. An attempt directory admits only one command. Generic jobs in different directories are independent. The direct shard protection below also covers different directories and revisions. Neither mode restarts or stops work automatically.
+
 ### Shard recovery
+
+A successful tip-shard keeps polling for later revisions. Verify each completed revision against its exact `.green`, `.siblings` and `.log` files. A running supervisor gives no per-revision verdict. A failed shard can exit before a green receipt exists. Preserve its failure evidence.
 
 Under QD-2007 use `"$F/check-run" "$attempt" "$T/tip-shard" "$profile"` directly for each shard. Start from a fresh attempt path. A surrounding shell command hides the profile from check-run. The direct path serializes launches on the profile's scratch directory before inspecting log writers across all revisions. The command inherits that advisory lock. The shard and heavy-slot gates retain their own locks and limits.
 

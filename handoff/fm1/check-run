@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """Keep a long check's output and exit status independent of the caller's terminal."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -118,7 +118,7 @@ def shard_status(record, directory, state):
     if state == "running" and reporter:
         started = identity(reporter["pid"])
         if not started or started != reporter["started"]:
-            state = "unknown" if started is None else "incomplete"
+            state = "unknown" if started is None or not reporter["started"] else "incomplete"
     if state == "running":
         return dict(record, state=state)
     try:
@@ -151,37 +151,91 @@ def inspect(out):
         record = json.loads(submitted.read_text()) if submitted.exists() else {}
         state = "incomplete"
     directory = profile(record.get("argv", []), record.get("cwd", ""))
-    observed = shard_status(record, directory, state) if directory else dict(record, state=state)
+    if directory:
+        observed = shard_status(record, directory, state)
+    elif record.get("detached"):
+        reporter = record["reporter"]
+        started = identity(reporter["pid"])
+        active = None if state == "unknown" else state == "running"
+        if started is None or not reporter["started"] or state == "unknown":
+            state = "unknown"
+        elif started == reporter["started"]:
+            state = "running"
+        else:
+            state = "incomplete"
+        observed = dict(record, state=state, command_active=active)
+    else:
+        observed = dict(record, state=state)
     if finished.exists():
         return json.loads(finished.read_text())
     return observed
 
 
-def run(out, argv):
+def write_reply(fd, payload):
+    """A lost terminal may drop the acknowledgment. The supervisor must still finish."""
+    try:
+        os.write(fd, payload)
+    except OSError:
+        # The caller may have closed the descriptor or its entire process group.
+        pass
+
+
+def detach(out, argv):
+    """Start the same guarded runner in a fresh session. Release the pipe after admission."""
+    command = [sys.executable, "-I", "-B", __file__, "--supervise", out, *argv]
+    job = subprocess.Popen(command, start_new_session=True, close_fds=True, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with job.stdout:
+        reply = job.stdout.read()
+    try:
+        state = json.loads(reply).get("state")
+    except (ValueError, AttributeError):
+        state = None
+    if state in ("accepted", "unknown"):
+        accepted = state == "accepted"
+        write_reply(1 if accepted else 2, reply)
+        return 0 if accepted else 1
+    write_reply(2, reply or b"Missing launch acknowledgment. Inspect the attempt before retrying.\n")
+    return job.wait() or 1
+
+
+@contextmanager
+def launch_pipe(out):
+    """Reserve the log and close all host descriptors except one startup acknowledgment."""
+    with (out / "supervisor.log").open("xb") as log, os.fdopen(os.dup(1), "wb") as reply:
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+        yield reply
+
+
+def run(out, argv, detached=False):
     """Refuse duplicate direct shards across revisions, including during supervisor loss."""
     directory = profile(argv, os.getcwd())
     if directory is None:
-        return execute(out, argv)
+        return execute(out, argv, detached)
     try:
         with activity(directory, launch=True) as (fd, busy, active):
             if busy or active:
                 sys.exit(f"Shard {directory.name} active. Inspect its current writers before retrying. {active}")
-            return execute(out, argv, (fd,))
+            return execute(out, argv, detached, (fd,))
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         sys.exit(f"Shard {directory.name} needs reconciliation. {error}")
 
 
-def execute(out, argv, inherited=()):
+def execute(out, argv, detached, inherited=()):
     """Run the supplied argv exactly once in this directory with its existing controls."""
     try:
         out.mkdir(mode=0o700)
     except FileExistsError:
         sys.exit(f"Check directory already exists. Inspect {out} before another attempt.")
     record = dict(argv=argv, cwd=os.getcwd(), submitted=now())
-    if inherited:
+    if detached:
+        record["detached"] = True
+    if detached or inherited:
         record["reporter"] = dict(pid=os.getpid(), started=identity(os.getpid()))
         save(out / "submission.json", record)
-    with (out / "output.log").open("xb") as log:
+    pipe = launch_pipe(out) if detached else nullcontext()
+    with (out / "output.log").open("xb") as log, pipe as reply:
         try:
             job = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, pass_fds=inherited)
         except OSError as error:
@@ -190,6 +244,14 @@ def execute(out, argv, inherited=()):
         else:
             record.update(pid=job.pid, started=identity(job.pid))
             save(out / "running.json", record)
+            if detached:
+                notice = dict(state="accepted", directory=str(out), pid=job.pid, started=record["started"],
+                              reporter=record["reporter"])
+                if not record["started"] or not record["reporter"]["started"]:
+                    notice.update(state="unknown", inspection="Missing process start time. "
+                                  "The command started. Inspect the original attempt before any retry.")
+                write_reply(reply.fileno(), (json.dumps(notice) + "\n").encode())
+                reply.close()
             code = job.wait()
             if code < 0:
                 record["signal"] = -code
@@ -197,6 +259,8 @@ def execute(out, argv, inherited=()):
             state = "finished"
         log.flush()
         os.fsync(log.fileno())
+        if detached and state == "launch-failed":
+            write_reply(reply.fileno(), f"Launch failed. Inspect {out / 'output.log'}.\n".encode())
     save(out / "result.json", dict(record, state=state, exit=code, ended=now()))
     return code
 
@@ -204,7 +268,11 @@ def execute(out, argv, inherited=()):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--status":
         print(json.dumps(inspect(Path(sys.argv[2]))))
-    elif len(sys.argv) >= 3 and sys.argv[1] != "--status":
+    elif len(sys.argv) >= 4 and sys.argv[1] == "--detach":
+        sys.exit(detach(Path(sys.argv[2]), sys.argv[3:]))
+    elif len(sys.argv) >= 4 and sys.argv[1] == "--supervise":
+        sys.exit(run(Path(sys.argv[2]), sys.argv[3:], detached=True))
+    elif len(sys.argv) >= 3 and sys.argv[1] not in ("--status", "--detach", "--supervise"):
         sys.exit(run(Path(sys.argv[1]), sys.argv[2:]))
     else:
-        sys.exit("Usage: check-run DIRECTORY COMMAND [ARGS...] or check-run --status DIRECTORY")
+        sys.exit("Usage: check-run [--detach] DIRECTORY COMMAND [ARGS...] or check-run --status DIRECTORY")
