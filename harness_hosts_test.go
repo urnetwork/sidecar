@@ -337,3 +337,71 @@ func TestHarnessHostsWithholdSamples(t *testing.T) {
 		t.Fatal(line)
 	}
 }
+
+// DUE-18. Nested prompts keep one signal subscription. A warning delivered
+// while reading a periodic sample must survive that sample and its save.
+func TestHarnessHostsPressureSubscription(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool := h.hosts
+	id := sample.SidecarId
+	source := pool.sources[id]
+	var warn func()
+	var starts, stops, joins int
+	source.openPressure = func(notify func()) *harnessPressureWatch {
+		starts++
+		warn = notify
+		exit := make(chan struct{})
+		finished := false
+		return newHarnessPressureWatch(func() {
+			<-exit
+			finished = true
+		}, func() {
+			stops++
+			close(exit)
+		}, func() {
+			if finished {
+				joins++
+			}
+		})
+	}
+	pool.sources[id] = source
+	first := pool.watchPressure()
+	second := pool.watchPressure()
+	defer second()
+	first()
+	first()
+	if starts != 1 || stops != 0 || warn == nil {
+		t.Fatalf("start=%d stop=%d", starts, stops)
+	}
+	notify := true
+	source.Sample = func(context.Context) (*HarnessHostSample, error) {
+		if notify {
+			warn()
+		}
+		return &sample, nil
+	}
+	var saved HarnessHostSample
+	source.Save = func(_ context.Context, sample HarnessHostSample) error {
+		saved = sample
+		return nil
+	}
+	observed, err := pool.refresh(t.Context(), source, true)
+	if err != nil || !observed.Pressure || !pool.hosts[id].sample.Pressure || !saved.Pressure || sample.Pressure {
+		t.Fatalf("warning lost or mutated source: observed=%+v saved=%+v err=%v", observed, saved, err)
+	}
+	notify = false
+	observed, err = pool.refresh(t.Context(), source, true)
+	if err != nil || observed.Pressure || pool.hosts[id].sample.Pressure || saved.Pressure {
+		t.Fatalf("fresh observation failed to clear: observed=%+v saved=%+v err=%v", observed, saved, err)
+	}
+	second()
+	if stops != 1 || joins != 1 {
+		t.Fatalf("stops=%d joins=%d", stops, joins)
+	}
+	pool.watchPressure()()
+	if starts != 2 || stops != 2 || joins != 2 {
+		t.Fatalf("restart: starts=%d stops=%d joins=%d", starts, stops, joins)
+	}
+}

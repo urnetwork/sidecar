@@ -33,8 +33,12 @@ func (self *harnessAgent) reportHosts(ctx context.Context) func() {
 	}
 	active, cancel := context.WithCancel(ctx)
 	reporter := &harnessHostReporter{agent: self, ctx: active, cancel: cancel}
+	unwatch := self.harness.hosts.watchPressure()
 	reporter.tick()
-	return reporter.close
+	return func() {
+		reporter.close()
+		unwatch()
+	}
 }
 
 // Capture a single generation. A callback closing the run cannot rearm it.

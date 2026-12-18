@@ -149,27 +149,32 @@ func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
 // Only the native transport supplies eligibility, profile and the current
 // sponsor check. Neither a command's arguments nor a status file can set them.
 type HarnessHostSource struct {
-	attachment *harnessHostAttachment
-	SidecarId  Id
-	Local      bool
-	Phone      bool
-	Enclave    bool
-	Sample     func(context.Context) (*HarnessHostSample, error)
-	Allowed    func(context.Context) bool
-	Save       func(context.Context, HarnessHostSample) error
+	attachment   *harnessHostAttachment
+	openPressure func(func()) *harnessPressureWatch
+	SidecarId    Id
+	Local        bool
+	Phone        bool
+	Enclave      bool
+	Sample       func(context.Context) (*HarnessHostSample, error)
+	Allowed      func(context.Context) bool
+	Save         func(context.Context, HarnessHostSample) error
 }
 
 // One scheduler per host shared by its own Harness instances.
 type HarnessHostPool struct {
-	links     map[Id][]HarnessHostSource
-	stateLock sync.Mutex
-	settings  HarnessHostSettings
-	clock     Clock
-	sources   map[Id]HarnessHostSource
-	hosts     map[Id]*harnessHost
-	queue     []*harnessHostRequest
-	changed   chan struct{}
-	next      uint64
+	pressureLock    sync.Mutex
+	pressureUsers   int
+	pressureWatch   *harnessPressureWatch
+	pressureVersion uint64
+	links           map[Id][]HarnessHostSource
+	stateLock       sync.Mutex
+	settings        HarnessHostSettings
+	clock           Clock
+	sources         map[Id]HarnessHostSource
+	hosts           map[Id]*harnessHost
+	queue           []*harnessHostRequest
+	changed         chan struct{}
+	next            uint64
 }
 
 // Only this host's observations can displace the fallback for a new kind.
@@ -230,6 +235,9 @@ func (self *HarnessHostPool) changedWithLock() {
 
 // Bind the sample to its transport and recheck the grant after the read.
 func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSource, save bool) (*HarnessHostSample, error) {
+	self.stateLock.Lock()
+	version := self.pressureVersion
+	self.stateLock.Unlock()
 	var sample *HarnessHostSample
 	var err error
 	if ctx.Err() == nil && source.Allowed(ctx) {
@@ -252,6 +260,13 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 	var stop []context.CancelFunc
 	if ok {
 		previous := host.sample
+		if source.Local && self.pressureVersion != version && previous.Pressure {
+			// A notification that arrived during the read is newer than
+			// the sampled counters. Only a later observation can clear it.
+			fresh := sample.clone()
+			fresh.Pressure = true
+			sample = &fresh
+		}
 		host.sample = sample.clone()
 		if host.sample.FirstToken == 0 {
 			host.sample.FirstToken = previous.FirstToken
@@ -262,7 +277,10 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		for lease := range host.active {
 			lease.observeWithLock(host.sample)
 		}
-		stop = host.brakeWithLock()
+		// A racing notification already interrupted its youngest job.
+		// Act again only if a new observation still reports pressure.
+		fresh := !source.Local || version == self.pressureVersion
+		stop = host.brakeWithLock(fresh && host.sample.Pressure && (!previous.Pressure || sample.At.After(previous.At)))
 	}
 	self.changedWithLock()
 	self.stateLock.Unlock()

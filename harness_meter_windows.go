@@ -24,6 +24,7 @@ func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) e
 	if ok, _, err := kernel.NewProc("GlobalMemoryStatusEx").Call(uintptr(unsafe.Pointer(memory))); ok == 0 {
 		return err
 	}
+	sample.Pressure = harnessWindowsPressure()
 	sample.Total, sample.Available = int64(memory.totalPhys), int64(memory.availPhys)
 	var idle, system, user uint64
 	if ok, _, err := kernel.NewProc("GetSystemTimes").Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&system)), uintptr(unsafe.Pointer(&user))); ok == 0 {
