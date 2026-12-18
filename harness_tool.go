@@ -57,6 +57,9 @@ const (
 
 // What a call returns (§7.5).
 type HarnessToolResult struct {
+	// A native command writes its untrusted-input witness before releasing
+	// bytes. Count that same input only once.
+	commandTainted *HarnessRun
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.
@@ -108,6 +111,10 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	// A native agent command shares its progress and one-shot completion
+	// with its own before-hook only. A parked call gets a fresh binding.
+	commandUpdate func(*HarnessToolUpdate)
+	commandResult func(context.Context, *SidecarOutcome) (*HarnessToolResult, error)
 	// Only the exact successful tool execution transfers these links.
 	files      atomic.Pointer[fileCallActivity]
 	run        *HarnessRun
@@ -364,6 +371,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
 	if tier == HarnessToolTierOutward {
+		call.commandUpdate = update
 		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
 		if !ok {
@@ -378,6 +386,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		}
 		if call.run == nil {
 			return nil, ErrSidecarGateDenied
+		}
+		if call.commandResult != nil {
+			ctx = harnessCallContext(ctx, call)
 		}
 		outcome, err := call.run.authorize(ctx, request, call)
 		if err != nil {
@@ -407,8 +418,10 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if call.run == nil {
 			return nil, fmt.Errorf("%w: an untrusted result with no run to taint", ErrHarnessRunInvalid)
 		}
-		if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
-			return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
+		if result.commandTainted != call.run || !call.run.Tainted() {
+			if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
+			}
 		}
 		result.Trust = HarnessToolUntrusted
 	}

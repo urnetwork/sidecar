@@ -82,3 +82,35 @@ func (self *Sidecar) taintedSendLookup(ctx context.Context, canonical []byte, ef
 	}
 	return lookup(ctx, canonical, effectKey)
 }
+
+// A previously reserved SSH command never enters the generic retry
+// path, even on a build with no registered command transport.
+func approvalIsCommand(stored *StoredCanonicalAction) bool {
+	if stored == nil || stored.Action.GetKind() != uint32(SidecarActionTaintedSend) {
+		return false
+	}
+	switch stored.Action.GetTool() {
+	case "ssh_exec", "enclave_exec", "ur ssh", "ur enclave ssh":
+		return true
+	}
+	return false
+}
+
+// The sender comes from the exact signed request, never the lookup
+// caller, an old process id or names inside the command itself.
+type approvalCommandOrigin struct {
+	run, agent, device Id
+}
+
+// This request binding lives only for the current use or an
+// independent lookup of a reservation from the sealed ledger.
+type approvalCommandOriginKey struct{}
+
+// Dismiss an inherited purpose even if a nested gate has no request.
+func approvalCommandContext(ctx context.Context, request *StoredApprovalRequest) context.Context {
+	origin := approvalCommandOrigin{}
+	if request != nil && approvalIsCommand(request.Action) && !request.Action.Action.GetScope() {
+		origin = approvalCommandOrigin{run: recordIdOf(request.Request.GetRunId()), agent: recordIdOf(request.Request.GetAgentId()), device: recordIdOf(request.Request.GetRequesterSidecarId())}
+	}
+	return context.WithValue(ctx, approvalCommandOriginKey{}, origin)
+}

@@ -75,7 +75,7 @@ func (self *ApprovalGate) reconcileReserve(ctx context.Context, item *ApprovalUn
 			for _, decision := range kept {
 				spend.Decisions = append(spend.Decisions, decision.stored)
 			}
-			answer, err := lookup(withApprovalSpend(ctx, spend), canonical, bytes.Clone(item.Reserve.EffectKey))
+			answer, err := lookup(approvalCommandContext(withApprovalSpend(ctx, spend), request), canonical, bytes.Clone(item.Reserve.EffectKey))
 			if err == nil && answer != nil && answer.State.final() {
 				found = &SidecarOutcome{State: answer.State, EffectRef: bytes.Clone(answer.EffectRef)}
 			}

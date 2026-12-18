@@ -1,0 +1,348 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A native command never takes an SSH user or an origin from a model.
+// All callers share the same proof, limits and effect path.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The only arguments a tool can supply. Optional timeout is in seconds.
+type SshExecInput struct {
+	Host    string `json:"host"`
+	Command string `json:"command"`
+	Stdin   string `json:"stdin,omitempty"`
+	Cwd     string `json:"cwd,omitempty"`
+	Timeout *int64 `json:"timeout,omitempty"`
+}
+
+// No channel, receipt, access token or resolved host address escapes.
+type SshExecResult struct {
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	ExitCode  uint32 `json:"exit_code"`
+	Truncated bool   `json:"truncated"`
+	TimedOut  bool   `json:"timed_out,omitempty"`
+}
+
+// The command and effective bound as the review card shows them.
+// Stdin and cwd have dedicated signed fields.
+type sshCommandText struct {
+	Command string `json:"command"`
+	Timeout uint32 `json:"timeout"`
+}
+
+// Resolve and validate arguments before interaction with any guest.
+// Secret and dialog stand-ins may only reach a separately authorized
+// sealed-input implementation. They never become literal command text.
+func (self SshExecInput) operation(settings *HarnessSettings) (*sshOperation, error) {
+	if settings == nil || !enclaveLaunchWord(self.Host) || self.Command == "" {
+		return nil, ErrSshCommandRefused
+	}
+	for _, value := range []string{self.Host, self.Command, self.Stdin, self.Cwd} {
+		if !utf8.ValidString(value) || strings.Contains(value, "⟦") || strings.Contains(value, "⟧") {
+			return nil, ErrSshCommandRefused
+		}
+	}
+	var option json.RawMessage
+	if self.Timeout != nil {
+		option, _ = json.Marshal(*self.Timeout)
+	}
+	d, err := harnessBashTimeout(settings, option)
+	if err != nil || d%time.Second != 0 || d/time.Second > math.MaxUint32 || !sshCommandLimit(settings, uint32(d/time.Second)) {
+		return nil, ErrSshCommandRefused
+	}
+	return &sshOperation{operation: "exec", user: "agent", exec: sshExecFields{Command: self.Command, Cwd: self.Cwd, Stdin: []byte(self.Stdin)}, timeout: uint32(d / time.Second)}, nil
+}
+
+// An effect and its ephemeral result are private to this invocation.
+// A stored outcome has no output and never reconstructs an invocation.
+type SshExecTool struct {
+	tools      *EnclaveTools
+	route      *sshCommandRoute
+	reach      *harnessCrossingView
+	op         sshOperation
+	run        *RunFile
+	disclosure uint32
+	request    *StoredCanonicalAction
+	tool       string
+	progress   func()
+	lock       sync.Mutex
+	started    atomic.Bool
+	read       atomic.Bool
+	result     *SshExecResult
+}
+
+// File and admission state must refer to precisely the same boot.
+func (self *sshCommandRoute) reach(ctx context.Context) (*harnessCrossingView, error) {
+	if !self.current(ctx) {
+		return nil, ErrSshCommandRefused
+	}
+	view, err := self.core.childReach(ctx, self.target)
+	if err != nil || !view.valid() || view.read == nil || view.read.Version != self.read.Version || view.read.vaultId != self.read.vaultId ||
+		view.read.WriterSidecarId != self.read.WriterSidecarId || !self.current(ctx) {
+		return nil, ErrSshCommandRefused
+	}
+	return view, nil
+}
+
+// An active service route also counts while Internet egress is off.
+// Untagged sponsor proof on this transport excludes other members.
+func sshExecOutward(file *RunFile, view *harnessCrossingView) bool {
+	return file == nil || !view.valid() || (file.Tainted || file.Scheduled) && view.reaches()
+}
+
+// Reconstruct the exact signed content including target, cwd and
+// stdin. No user-entered secret or expanded credential enters it.
+func (self *SshExecTool) action() (*StoredCanonicalAction, error) {
+	view := self.reach
+	if !view.valid() || self.run == nil || !sshExecOutward(self.run, view) || !view.reaches() {
+		return nil, ErrSshCommandRefused
+	}
+	mode, ok := enclaveEgressBridgeMode(view.mode)
+	egress := uint32(mode)
+	if view.mode == EnclaveEgressDirect {
+		egress = approvalComputeEgressModeDirect
+	} else if !ok {
+		return nil, ErrSshCommandRefused
+	}
+	text, err := json.Marshal(sshCommandText{Command: self.op.exec.Command, Timeout: self.op.timeout})
+	if err != nil {
+		return nil, err
+	}
+	send := &protocol.SendFields{TargetMemberId: view.sponsor.Bytes(), Text: string(text), Cwd: self.op.exec.Cwd, Stdin: string(self.op.exec.Stdin)}
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(send)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(raw)
+	reasons := []string{}
+	for _, reason := range self.run.TaintReasons {
+		if reason == "" || reason == RunTaintFileMissing {
+			return nil, ErrSshCommandRefused
+		}
+		reasons = append(reasons, string(reason))
+	}
+	if self.run.Scheduled && len(reasons) == 0 {
+		reasons = []string{approvalScheduledScopeReason}
+	}
+	if len(reasons) == 0 {
+		return nil, ErrSshCommandRefused
+	}
+	facts := &SafetyAutoFacts{Text: self.op.exec.Command + "\n" + send.Cwd + "\n" + send.Stdin}
+	return NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionTaintedSend), Version: canonicalActionVersionCompute,
+		Tool: self.tool, Subject: view.guest.Bytes(), Enclave: view.enclave, EgressMode: egress, Send: send, BodySha256: digest[:],
+		TaintReasons: reasons, Auto: SafetyAutoFields(SidecarActionTaintedSend, facts, nil)})
+}
+
+// Before hashing any command, reject values that match this device's
+// protected credential material even if entered literally.
+func (self *EnclaveTools) safeCommand(op *sshOperation) bool {
+	matcher, err := self.core.SecretMatcher()
+	return err == nil && matcher != nil && !matcher.Matches([]byte(op.exec.Command)) && !matcher.Matches([]byte(op.exec.Cwd)) && !matcher.Matches(op.exec.Stdin)
+}
+
+// Review without sending. Only the registered caller selects the entry
+// point. Neither a proxy nor a weaker transport is a usable fallback.
+func (self *EnclaveTools) PrepareSshExec(ctx context.Context, tool string, args SshExecInput, progress func()) (*SshExecTool, error) {
+	switch tool {
+	case "ssh_exec", "enclave_exec", "ur ssh", "ur enclave ssh":
+	default:
+		return nil, ErrSshCommandRefused
+	}
+	file := self.current(ctx)
+	if file == nil || self.agent == (Id{}) || self.core.settings.Ssh == nil {
+		return nil, ErrSshCommandRefused
+	}
+	op, err := args.operation(self.core.settings.Harness)
+	if err != nil || !self.safeCommand(op) {
+		return nil, ErrSshCommandRefused
+	}
+	route, err := self.core.resolveSshCommand(ctx, args.Host, "agent")
+	if err != nil || route.target.MemberId != self.place.memberId || route.target.CallerId != self.place.sidecarId {
+		return nil, ErrSshCommandRefused
+	}
+	view, err := route.reach(ctx)
+	if err != nil {
+		return nil, err
+	}
+	version, err := self.disclosure(ctx, view.enclave.Provider)
+	if err != nil {
+		return nil, err
+	}
+	op.egress, op.dials = view.mode, view.dials
+	op.key = make([]byte, sha256.Size)
+	if _, err := rand.Read(op.key); err != nil {
+		return nil, err
+	}
+	if _, err := op.scope(self.core.settings.Ssh, HarnessRunOrigin(self.run, self.agent, file.Tainted)); err != nil {
+		return nil, err
+	}
+	cmd := &SshExecTool{tools: self, tool: tool, route: route, reach: view, run: file, op: *op, disclosure: version, progress: progress}
+	if sshExecOutward(file, view) {
+		cmd.request, err = cmd.action()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return cmd, nil
+}
+
+// No automatic upgrade to a different role, setting, ACL pin or reach.
+func (self *SshExecTool) current(ctx context.Context) bool {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	file := self.tools.current(ctx)
+	if file == nil || file.Tainted != self.run.Tainted || file.Scheduled != self.run.Scheduled || !slices.Equal(file.TaintReasons, self.run.TaintReasons) ||
+		!self.tools.safeCommand(&self.op) {
+		return false
+	}
+	v, err := self.tools.disclosure(ctx, self.reach.enclave.Provider)
+	if err != nil || v != self.disclosure {
+		return false
+	}
+	view, err := self.route.reach(ctx)
+	return err == nil && view.guest == self.reach.guest && view.sponsor == self.reach.sponsor && view.mode == self.op.egress && view.dials == self.op.dials &&
+		proto.Equal(view.pin, self.reach.pin) && proto.Equal(view.enclave, self.reach.enclave) &&
+		sshExecOutward(file, view) == (self.request != nil)
+}
+
+// A nil request means a verified write, never permission to retry.
+func (self *SshExecTool) Approval() *HarnessAuthorizeRequest {
+	if self.request == nil {
+		return nil
+	}
+	return &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: self.request, Uses: 1, PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Effect: self}
+}
+
+// Require the actual one-use gate to supply this command's unique key.
+func sshCommandSpend(ctx context.Context, stored *StoredCanonicalAction, key []byte) (approvalCommandOrigin, bool) {
+	zero := approvalCommandOrigin{}
+	spend, ok := ApprovalSpendFromContext(ctx)
+	origin, has := ctx.Value(approvalCommandOriginKey{}).(approvalCommandOrigin)
+	if !ok || !has || origin.run == (Id{}) || origin.agent == (Id{}) || origin.device == (Id{}) || spend.ApprovalId == (Id{}) || len(spend.Decisions) == 0 ||
+		!approvalIsCommand(stored) || stored.Action.GetScope() || !bytes.Equal(spend.Action, stored.Bytes) {
+		return zero, false
+	}
+	expected := ApprovalEffectKey(spend.ApprovalId, stored.ActionId(spend.ApprovalId))
+	return origin, bytes.Equal(expected[:], key)
+}
+
+// The single reservation may only name this same active call.
+func (self *SshExecTool) Run(ctx context.Context, key []byte) ([]byte, error) {
+	origin, ok := sshCommandSpend(ctx, self.request, key)
+	if !ok || origin.run != self.tools.run || origin.agent != self.tools.agent || origin.device != self.route.target.CallerId || !self.current(ctx) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	stored, err := self.action()
+	if err != nil || !bytes.Equal(self.request.Bytes, stored.Bytes) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	if err := self.invoke(ctx, key); err != nil {
+		return nil, err
+	}
+	return self.route.target.writer.Bytes(), nil
+}
+
+// Bound the caller's wait, including allowance for the guest's final
+// stop and stream drain. Only a verified reply can report a timeout.
+func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
+	if !self.started.CompareAndSwap(false, true) {
+		return ErrSshCommandRefused
+	}
+	if !self.current(ctx) {
+		return ErrSidecarEffectNotDone
+	}
+	core := self.tools.core
+	settings := core.settings.Ssh
+	timeout := time.Duration(self.op.timeout) * time.Second
+	cleanup := core.settings.Harness.BashStopTimeout
+	if cleanup <= 0 || cleanup > time.Duration(math.MaxInt64)-timeout || settings.ExecStreamMaxByteCount <= 0 {
+		return ErrSidecarEffectNotDone
+	}
+	clock := clockOrReal(core.clock)
+	deadline := clock.Now().Add(timeout + cleanup)
+	life, cancel := context.WithCancel(ctx)
+	defer cancel()
+	owner := &Harness{clock: clock}
+	wait := &HarnessWait{Row: "K-22", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall,
+		On: "the guest to finish or confirm the stopped command", Deadline: deadline, RunId: self.tools.run, AgentId: self.tools.agent}
+	if call, ok := HarnessCallFromContext(ctx); ok && call.agent != nil {
+		owner = call.agent.harness
+		wait.CallId = call.ToolCallId()
+	}
+	client := &sshCommandClient{op: self.op, settings: settings, origin: HarnessRunOrigin(self.tools.run, self.tools.agent, self.run.Tainted),
+		current: func() bool { return life.Err() == nil && clock.Now().Before(deadline) && self.current(life) }}
+	client.op.key = bytes.Clone(key)
+	progress := func() {
+		if self.progress != nil && life.Err() == nil {
+			self.progress()
+		}
+	}
+	output := &sshExecOutput{limit: settings.ExecStreamMaxByteCount, progress: progress}
+	client.onStart = progress
+	client.onOutput = output.append
+	done := make(chan struct{})
+	var invokeErr error
+	go func() { defer close(done); invokeErr = self.route.invoke(life, client) }()
+	if err := owner.Wait(ctx, wait, done, nil); err != nil {
+		return err
+	}
+	if invokeErr != nil || !client.current() {
+		return ErrSshCommandRefused
+	}
+	self.lock.Lock()
+	self.result = &SshExecResult{Stdout: output.stdout.String(), Stderr: output.stderr.String(), ExitCode: client.exit,
+		Truncated: output.truncated, TimedOut: client.timedOut}
+	self.lock.Unlock()
+	return nil
+}
+
+// Release the result at most once. Write the local and inherited taint
+// before any part of either stream can reach the caller.
+func (self *SshExecTool) Finish(ctx context.Context, outcome *SidecarOutcome) (*SshExecResult, error) {
+	if self == nil || self.tools == nil || !self.read.CompareAndSwap(false, true) {
+		return nil, ErrSshCommandRefused
+	}
+	if self.request == nil {
+		if outcome != nil {
+			return nil, ErrSshCommandRefused
+		}
+		if err := self.invoke(ctx, self.op.key); err != nil {
+			return nil, err
+		}
+	} else if outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !bytes.Equal(outcome.EffectRef, self.reach.guest.Bytes()) {
+		return nil, ErrSshCommandRefused
+	}
+	self.lock.Lock()
+	result := self.result
+	self.result = nil
+	self.lock.Unlock()
+	if result == nil || !self.current(ctx) {
+		return nil, ErrSshCommandRefused
+	}
+	if err := self.tools.taint(ctx, RunTaintUntrustedData); err != nil {
+		return nil, err
+	}
+	file := self.tools.current(ctx)
+	if file == nil || !file.Tainted || !slices.Contains(file.TaintReasons, RunTaintUntrustedData) || !self.route.current(ctx) {
+		return nil, ErrSshCommandRefused
+	}
+	return result, nil
+}

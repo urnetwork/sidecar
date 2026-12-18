@@ -1,0 +1,140 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+)
+
+// The sender derives the one genuine measured destination. The fake
+// guest does no work other than count attempted commands.
+func testSshExecRequest(t *testing.T) (*testSshCommand, *sshCommandClient, *SshExecTool) {
+	t.Helper()
+	test := newTestSshCommand(t)
+	client := test.client("exec")
+	view := test.reach(t, client)
+	view.mode, client.op.egress = EnclaveEgressAuto, EnclaveEgressAuto
+	file := &RunFile{RunId: *client.origin.RunId, Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData}}
+	cmd := &SshExecTool{tool: "ssh_exec", run: file, reach: view, op: client.op}
+	var err error
+	cmd.request, err = cmd.action()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return test, client, cmd
+}
+
+// A tainted command goes outward even with Internet egress off when
+// the target can still dial services. The review covers all fields.
+func TestSshExecTaintedAutoEnclaveIsKind24(t *testing.T) {
+	test, client, cmd := testSshExecRequest(t)
+	r := cmd.Approval()
+	if r == nil || r.Uses != 1 || r.Kind != SidecarActionTaintedSend || !approvalIsCommand(r.Action) {
+		t.Fatal("missing kind 24")
+	}
+	body := r.Action.Action.GetSend()
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+	sum := sha256.Sum256(raw)
+	if err != nil || body.GetText() != `{"command":"synthetic command","timeout":120}` || body.GetCwd() != "/fixture" || body.GetStdin() != "input" ||
+		!bytes.Equal(r.Action.Action.GetBodySha256(), sum[:]) || !bytes.Equal(r.Action.Action.GetSubject(), test.host.device.Bytes()) {
+		t.Fatal("incomplete review", err)
+	}
+	if _, err := cmd.Run(t.Context(), client.op.key); err == nil {
+		t.Fatal("dispatch without spend")
+	}
+	if !sshExecOutward(cmd.run, cmd.reach) {
+		t.Fatal("routed write")
+	}
+	cmd.reach.mode = EnclaveEgressNone
+	if sshExecOutward(cmd.run, cmd.reach) {
+		t.Fatal("same sponsor and isolated")
+	}
+	cmd.reach.dials = true
+	if !sshExecOutward(cmd.run, cmd.reach) {
+		t.Fatal("a dial is reach")
+	}
+	cmd.reach.mode, cmd.reach.dials = EnclaveEgressAuto, false
+	if err := test.invoke(t, client, nil); err != nil {
+		t.Fatal(err)
+	}
+	lookup := test.client("lookup")
+	lookup.origin = client.origin
+	if err := test.invoke(t, lookup, nil); err != nil || !lookup.claimed || test.backend.calls != 1 {
+		t.Fatal("claim only", err)
+	}
+}
+
+// No repeat of a reserved command within the ordinary retry window.
+// Only the matching immutable request can identify a claim.
+func TestSshExecReservedLookupOnly(t *testing.T) {
+	_, _, cmd := testSshExecRequest(t)
+	world := newTestApprovalWorld(t)
+	if err := world.runs.Taint(t.Context(), world.runId, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	world.lookups[SidecarActionTaintedSend] = func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
+		who, ok := sshCommandSpend(ctx, cmd.request, key)
+		if !ok || who.run != world.runId || who.agent != world.agentId || who.device != world.spend.laptop || !bytes.Equal(canonical, cmd.request.Bytes) {
+			t.Fatal("lost sender")
+		}
+		calls++
+		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
+	}
+	request := world.approved(cmd.request)
+	world.reserveDirect(request, cmd.request)
+	action := world.action(cmd.request)
+	err := world.gate.Authorize(t.Context(), action, nil)
+	if count, ran := world.effect.counts(); count != 0 || ran != 0 || calls != 1 || err != nil && action.Outcome == nil {
+		t.Fatal("reservation repeated or omitted lookup", count, ran, calls, err)
+	}
+	if action.Outcome != nil && action.Outcome.State != ApprovalOutcomeUncertain {
+		t.Fatal("incomplete proof")
+	}
+}
+
+// A progress update is an activity notice without command or output.
+func TestSshExecProgressEvents(t *testing.T) {
+	test, client, _ := testSshExecRequest(t)
+	calls := 0
+	progress := sshExecProgress(func(update *HarnessToolUpdate) {
+		if update == nil || update.Text == "" || bytes.Contains([]byte(update.Text), []byte("input")) || len(update.Details) != 0 {
+			t.Error("unexpected progress")
+		}
+		calls++
+	})
+	out := &sshExecOutput{limit: 4, progress: progress}
+	client.onStart = progress
+	client.onOutput = out.append
+	test.backend.check = func(op *sshOperation, streams *sshCommandStreams) error {
+		_, err := streams.output.Write([]byte("input"))
+		return err
+	}
+	if err := test.invoke(t, client, nil); err != nil || calls < 2 || !out.truncated {
+		t.Fatal("progress", err, calls)
+	}
+}
+
+// A rejected or ambiguous input never enters a terminal or a shell.
+func TestSshExecInputBounds(t *testing.T) {
+	for _, raw := range []string{`{"host":"a","command":"x","user":"root"}`, `{"host":"a","command":"x","timeout":0}`,
+		`{"host":"a","command":"x","timeout":86401}`, `{"host":"a","command":"x","timeout":null}`,
+		`{"host":"a","command":"x","command":"y"}`, `{"host":"a","command":"x","stdin":"⟦secret:key⟧"}`} {
+		var in SshExecInput
+		if sshControlFields([]byte(raw), &in, "host", "command", "cwd", "stdin", "timeout") {
+			if _, err := in.operation(DefaultHarnessSettings()); err == nil {
+				t.Fatal("accepted", raw)
+			}
+		}
+	}
+	in := SshExecInput{Host: "a", Command: "x"}
+	if op, err := in.operation(DefaultHarnessSettings()); err != nil || op.timeout != 120 || op.user != "agent" || !json.Valid(new(harnessSshExec).Schema()) {
+		t.Fatal("default", err)
+	}
+}

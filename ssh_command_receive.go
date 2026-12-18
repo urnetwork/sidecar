@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -31,7 +30,7 @@ func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDevic
 		return false
 	}
 	acl, err := state.Acl()
-	return err == nil && acl.harnessDeviceMember(login.source, time.UnixMilli(at)) == view.sponsor && state == sshKeyConfigState(login.local.registry.client)
+	return err == nil && acl != nil && acl.harnessDeviceMember(login.source, at) == view.sponsor && state == sshKeyConfigState(login.local.registry.client)
 }
 
 // Only the private, admitted guest may supply this host. An unavailable

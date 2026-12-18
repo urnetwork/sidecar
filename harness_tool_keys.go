@@ -185,14 +185,18 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 			}
 			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: tool.Name() != "agent_wait"}}
 		}
-	case "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
+	case "ssh_exec", "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
 		var target struct {
 			Name    string `json:"name"`
+			Host    string `json:"host"`
 			Enclave string `json:"enclave"`
 		}
 		if json.Unmarshal(args, &target) == nil {
 			if target.Name == "" {
 				target.Name = target.Enclave
+				if tool.Name() == "ssh_exec" {
+					target.Name = target.Host
+				}
 			}
 			return []HarnessToolKey{{Kind: "enclave", Name: target.Name, Writes: tool.Name() != "enclave_list"}}
 		}
