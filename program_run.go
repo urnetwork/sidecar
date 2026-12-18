@@ -419,6 +419,14 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 			}
 		}
 	}
+	// Only an attended run can recover from an inconclusive model
+	// check at the next prompt. An unattended one must stop here.
+	if scheduled != nil && err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return refuse(ProgramRunRefusedModel, "The selected model is unavailable for this scheduled run. Check its access and limits.", err)
+	}
 	resolution, err := self.modelEntry(ctx, spec.Model)
 	if err != nil {
 		return refuse(ProgramRunRefusedModel, fmt.Sprintf("%s: the catalog does not name the model", spec.Model), err)
