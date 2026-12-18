@@ -183,7 +183,7 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 	}
 	client, err := self.http(ctx, id, access.Egress)
 	if err != nil || client == nil {
-		return false, newInferError(InferErrorEgressUnavailable, "the selected exit could not open")
+		return false, newInferError(InferErrorEgressUnavailable, "%s", (&ModelEgressUnavailable{Choice: access.Egress}).Error())
 	}
 	if call != nil {
 		if err := self.checker.checkPlan(ctx, call); err != nil {
@@ -229,7 +229,7 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 		if ctx.Err() != nil {
 			return false, newInferError(InferErrorCanceled, "the plan request ended")
 		}
-		return false, newInferError(InferErrorEgressUnavailable, "the selected exit could not reach the plan")
+		return false, newInferError(InferErrorEgressUnavailable, "%s", (&ModelEgressUnavailable{Choice: access.Egress}).Error())
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
