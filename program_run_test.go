@@ -423,6 +423,19 @@ func TestTrustedProgramRunStartsClean(t *testing.T) {
 	}
 }
 
+// A confirmed call cannot silently drop the person's requested deadline.
+func TestProgramRunEnclaveRefusesUncarriedDeadline(t *testing.T) {
+	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
+	_, err := world.run.Start(t.Context(), &ProgramRunArgs{
+		Program: world.program.Id, Inputs: testRunInputs(), Enclave: "build-box", Confirmed: true,
+		Deadline: time.Date(2030, 5, 2, 19, 0, 0, 0, time.UTC),
+	})
+	if !errors.Is(err, ErrProgramInvalid) || world.reads != 0 {
+		t.Fatalf("mixed start read %d versions, returned %v", world.reads, err)
+	}
+	world.nothingStarted(t, "a manual deadline on a remote target")
+}
+
 // A run in an enclave is not built: refused before the program is read, with nothing started.
 func TestProgramRunEnclaveNotBuilt(t *testing.T) {
 	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
