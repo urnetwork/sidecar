@@ -361,6 +361,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
 			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
+			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
 		},
 		Deadline: HarnessDeadlineSettings{
 			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,

@@ -213,6 +213,8 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 		return nil, err
 	}
 	go capture.own(process, self.clock)
+	finish := call.prefetchBuild(ctx, self.container, argv)
+	defer finish()
 	outcome, err := capture.wait(ctx, self.clock, timeout, self.settings.BashStopTimeout)
 	if err != nil {
 		return nil, err
