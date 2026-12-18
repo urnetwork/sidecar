@@ -34,6 +34,7 @@ type urEnclaveHarness struct {
 
 func init() {
 	urEnclaveBootJoin = runUrEnclaveDaemon
+	urContainerSocketPath = sidecar.DefaultEnclaveContainerSocketSettings().MountPath
 	// the incarnation's own row, read with its admitted identity over the boot's marked client (QD-1808)
 	urEnclaveBootManagedLifecycle = (*sidecar.Sidecar).EnclaveIncarnationLifecycle
 }

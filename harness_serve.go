@@ -24,6 +24,7 @@ type enclaveHarnessService struct {
 	ctx       context.Context
 	container HarnessContainer
 	check     func(context.Context) error
+	read      func(context.Context) (*MemberHarnessConfigRead, error)
 	mark      func()
 }
 
@@ -89,4 +90,26 @@ func (self *sshEnclaveInstance) checkSponsorSettings(settings *EnclaveDaemonSpon
 		return ErrEnclaveSettingsUnavailable
 	}
 	return nil
+}
+
+// Inference can read the two settings covered by the current sponsor.
+// The role supplies no member store and exposes no write operation.
+func (self *enclaveHarnessRole) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service == nil || service.read == nil || service.ctx.Err() != nil || ctx.Err() != nil {
+		return nil, ErrHarnessConfigUnavailable
+	}
+	read, err := service.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.active != service || service.ctx.Err() != nil || ctx.Err() != nil || read == nil ||
+		(read.Source != MemberHarnessConfigSourceFile && read.Source != MemberHarnessConfigSourceMissing) {
+		return nil, ErrHarnessConfigUnavailable
+	}
+	return read, nil
 }

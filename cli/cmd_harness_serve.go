@@ -35,7 +35,11 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 	}
 	server := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
 	ingest := mcp.NewIngest(&mcp.IngestArgs{Server: server, Record: settings.Record})
+	var gateway *sidecar.GatewayContainerListener
 	closeHost := sync.OnceFunc(func() {
+		if gateway != nil {
+			gateway.Close()
+		}
 		cancel()
 		stop, finish := context.WithTimeout(context.Background(), settings.Enclave.Container.StopTimeout)
 		defer finish()
@@ -56,8 +60,14 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 			return nil, err
 		}
 	}
+	gateway, err = binding.ContainerGateway(daemon, server.Binder().GatewayRunBinder(), container)
+	if err != nil {
+		closeHost()
+		return nil, err
+	}
 	return &urEnclaveHarness{
-		Host: sidecar.NewEnclaveContainerDaemonHost(daemon, identity.NetworkId),
+		Gateway: gateway,
+		Host:    sidecar.NewEnclaveContainerDaemonHost(daemon, identity.NetworkId),
 		InboxGuard: func(ctx context.Context, repo, path string) bool {
 			id, err := sidecar.ParseId(repo)
 			return err != nil || ctx.Err() != nil || boot.Sidecar.AgentsInboxRepo(id)
@@ -66,7 +76,15 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 			if !address.IsValid() || dispatch.Err() != nil {
 				return nil, sidecar.ErrEnclaveDaemonUnavailable
 			}
-			return binding.StartHarness(ctx, container, read, mark)
+			service, err := binding.StartHarness(ctx, container, read, mark)
+			if err != nil {
+				return nil, err
+			}
+			if err := gateway.Start(); err != nil {
+				service.Close()
+				return nil, err
+			}
+			return service, nil
 		},
 		Close: closeHost,
 	}, nil

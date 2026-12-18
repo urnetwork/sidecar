@@ -106,8 +106,11 @@ type EnclaveContainerCaller struct {
 
 // What `ur install <h> --gateway` asks for in the container (§8.7).
 type EnclaveContainerGrantRequest struct {
-	Harness string `json:"harness"`
-	Agent   string `json:"agent,omitempty"`
+	Preview  bool   `json:"preview,omitempty"`
+	Existing bool   `json:"existing,omitempty"`
+	Network  string `json:"network,omitempty"`
+	Harness  string `json:"harness"`
+	Agent    string `json:"agent,omitempty"`
 }
 
 // What `ur gateway token` asks for in the container (§8.6).
@@ -121,7 +124,30 @@ type EnclaveContainerGrant struct {
 	Harness string `json:"harness"`
 	Agent   string `json:"agent,omitempty"`
 	// Made for the container, through the socket: a token is minted only for such a grant.
-	Container bool `json:"container"`
+	Container bool                       `json:"container"`
+	NetworkId Id                         `json:"network_id"`
+	Port      int                        `json:"port"`
+	Tiers     map[string]string          `json:"tiers,omitempty"`
+	Models    []*EnclaveContainerModel   `json:"models,omitempty"`
+	Challenge *EnclaveContainerChallenge `json:"challenge,omitempty"`
+}
+
+// Only the fields the named harness needs to render its tier mapping.
+type EnclaveContainerModel struct {
+	Name          string `json:"name"`
+	ContextWindow int64  `json:"context_window"`
+	MaxOutput     int64  `json:"max_output"`
+	Tools         bool   `json:"tools"`
+	Effort        string `json:"effort"`
+	Images        bool   `json:"images"`
+}
+
+// The proof contains only digests of the answers. The daemon alone holds
+// the listener key, and it answers once on each named loopback address.
+type EnclaveContainerChallenge struct {
+	KeyId   string            `json:"key_id"`
+	Nonce   []byte            `json:"nonce"`
+	Digests map[string][]byte `json:"digests"`
 }
 
 // An hour-long gateway token (§8.6, IC-11): the one credential a container process may hold.

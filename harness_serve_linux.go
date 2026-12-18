@@ -52,15 +52,22 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 	if local == nil || !local.active() {
 		return nil, ErrEnclaveDaemonUnavailable
 	}
-	check := func(ctx context.Context) error {
+	current := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
 		if !local.active() || !self.host.matchesKey(local.registry, local.device, local.signer.PublicKey()) {
-			return ErrSshDeviceKeyRefused
+			return nil, ErrSshDeviceKeyRefused
 		}
 		settings, err := read(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return self.host.checkSponsorSettings(settings)
+		if err := self.host.checkSponsorSettings(settings); err != nil {
+			return nil, err
+		}
+		return settings.Harness, nil
+	}
+	check := func(ctx context.Context) error {
+		_, err := current(ctx)
+		return err
 	}
 	if err := check(ctx); err != nil {
 		return nil, err
@@ -77,7 +84,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		return nil, ErrHarnessContainerUnavailable
 	}
 	serve, cancel := context.WithCancel(ctx)
-	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, mark: mark, check: check})
+	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, mark: mark, check: check, read: current})
 	if err != nil {
 		cancel()
 		return nil, err

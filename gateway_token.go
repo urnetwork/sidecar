@@ -154,6 +154,10 @@ func (self *GatewayServer) authenticate(request *http.Request) (*GatewayCaller, 
 		grant, record, err := store.Authenticate(hash)
 		switch {
 		case err == nil:
+			if grant.Container != (self.container != nil) ||
+				self.container != nil && !self.container.permits(request.Context(), hosted.NetworkId, grant, record) {
+				return nil, http.StatusUnauthorized, ErrGatewayTokenUnknown
+			}
 			return &GatewayCaller{NetworkId: hosted.NetworkId, Network: hosted.Network, Store: store, Grant: grant, Token: record}, 0, nil
 		case errors.Is(err, ErrGatewayTokenUnknown):
 		case errors.Is(err, ErrGatewayTokenExpired), errors.Is(err, ErrGatewayGrantUnknown):

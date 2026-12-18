@@ -70,6 +70,10 @@ func gatewayCreditCount(ctx context.Context, host gatewayCreditHost, agentId, to
 // normal API transport. A quote takes no budget. Once a payment has been
 // presented, only the payee knows whether the debit can safely be undone.
 func (self *GatewayServer) credits(writer http.ResponseWriter, request *http.Request, caller *GatewayCaller) {
+	if self.container != nil {
+		writer.WriteHeader(http.StatusForbidden)
+		return
+	}
 	host, ok := caller.Network.(gatewayCreditHost)
 	if !ok || caller.Grant == nil || caller.Grant.AgentId == (Id{}) {
 		writer.WriteHeader(http.StatusForbidden)
