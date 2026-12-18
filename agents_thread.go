@@ -573,6 +573,8 @@ type AgentMessageRead struct {
 	Rewritten []uint64
 	// The verified origin before Team inbox delivery removes text trust, for reply routing and notifications.
 	teamOwnPerson bool
+	// A direct signed push with no imported or limited-use provenance.
+	attachedOrigin bool
 }
 
 // Whether this member's person authored the message, including Team delivery where the verified
@@ -635,6 +637,11 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 	read := &AgentMessageRead{
 		Message: message, RepoId: repoId, Version: first.version.Version, PushId: first.version.PushId,
 		SignerSidecarId: first.version.SignerSidecarId, Time: first.version.Time,
+	}
+	if provenance := first.provenance; provenance != nil {
+		read.attachedOrigin = !provenance.Imported && !provenance.Refused && !provenance.LimitedUse &&
+			(provenance.State == EvsProvenanceVerified && provenance.AgentId != nil ||
+				provenance.State == EvsProvenanceUnattributed && provenance.AgentId == nil && !provenance.Tainted)
 	}
 	for _, later := range first.later {
 		read.Rewritten = append(read.Rewritten, later.Version)

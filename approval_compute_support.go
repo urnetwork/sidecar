@@ -48,6 +48,7 @@ const supportClientRefByteCount = 16
 const (
 	approvalComputeAutoRulePrivateData uint32 = 15
 	approvalComputeAutoRuleAttachment  uint32 = 16
+	approvalComputeAutoRuleHarnessRun  uint32 = 17
 )
 
 // SupportFields.kind: FB section 4's hints in its order, 0 for none.
@@ -106,9 +107,12 @@ var supportSendActionKindRow = &CanonicalActionKindFields{
 }
 
 // Whether field 70 may name rule on kind's action: §27.7's rules that follow from the action alone, 1 to 10, and for
-// kind 27 private_data and attachment too.
+// kind 27 private_data and attachment, for kind 24 harness_run.
 func approvalComputeAutoRuleAllowed(kind SidecarActionKind, rule uint32) bool {
 	if approvalComputeAutoRuleFirst <= rule && rule <= approvalComputeAutoRuleLast {
+		return true
+	}
+	if kind == SidecarActionTaintedSend && rule == approvalComputeAutoRuleHarnessRun {
 		return true
 	}
 	return kind == SidecarActionSupportSend && (rule == approvalComputeAutoRulePrivateData || rule == approvalComputeAutoRuleAttachment)
