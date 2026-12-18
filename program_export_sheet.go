@@ -130,7 +130,7 @@ type ProgramExport struct {
 	host      *Sidecar
 	limits    programExportSettings
 	binaryKey [sha256.Size]byte
-	project   func([]byte) ([]byte, int, error)
+	project   programHistoryProjector
 	// The program's definition as a review reads it.
 	read func(ctx context.Context, id Id) (*programExportSource, error)
 
@@ -163,7 +163,7 @@ func newProgramExportOver(host *Sidecar, read func(ctx context.Context, id Id) (
 	exporter := &ProgramExport{host: host, binaryKey: sha256.Sum256([]byte(rand.Text())), limits: defaultProgramExportSettings(), read: read, reviews: map[string]*programExportHeld{}, editors: map[string]*programEditorHeld{},
 		model: host.programEditorModel, runEditor: host.runProgramEditor, saveEditor: host.saveProgramEditor}
 	if guard, ok := any(host).(programEditorRedactor); ok {
-		exporter.project = guard.programHistoryText
+		exporter.project = guard
 	}
 	return exporter
 }

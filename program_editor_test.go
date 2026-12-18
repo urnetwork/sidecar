@@ -69,9 +69,7 @@ func newTestProgramEditor(t *testing.T) *testProgramEditor {
 		return src, nil
 	}
 	exporter.model = func(context.Context) (*ProgramEditorReview, error) { model := world.model; return &model, nil }
-	exporter.project = func(data []byte) ([]byte, int, error) {
-		return bytes.ReplaceAll(data, []byte("personal code"), []byte("[removed]")), bytes.Count(data, []byte("personal code")), nil
-	}
+	exporter.project = testProgramEditorProjector{}
 	exporter.history = func(context.Context, *programExportReview) (*programHistorySet, error) {
 		world.reads++
 		return world.history, nil
@@ -90,6 +88,45 @@ func newTestProgramEditor(t *testing.T) *testProgramEditor {
 		return version, nil
 	}
 	return world
+}
+
+// A synthetic list with the same keyed spelling as a private redaction.
+type testProgramEditorProjector struct{}
+
+// Neither the editor nor the archive should ever receive this key.
+func (self testProgramEditorProjector) programHistoryText(data []byte) ([]byte, int, error) {
+	return bytes.ReplaceAll(data, []byte("personal code"), []byte("[REDACTED:personal:c0ffee01]")), bytes.Count(data, []byte("personal code")), nil
+}
+
+// Stand in for the authenticated decoder to prove it runs even when no literal marker was found.
+func (self testProgramEditorProjector) programHistoryUnsafeMarker(raw []byte) bool {
+	return bytes.Contains(raw, []byte("%5BREDACTED"))
+}
+
+// Only the generic substitution leaves the projection. A malformed or hidden marker, an
+// exhausted review budget or a missing personal list cannot start the editor or read history.
+func TestProgramEditorPrivateMarkers(t *testing.T) {
+	world := newTestProgramEditor(t)
+	for _, word := range []string{"personal code", "[REDACTED:token]", "[REDACTED:token:0123abcd]", "[REDACTED]", "[REDACTED:list-unavailable]"} {
+		world.args.Goal = "report " + word
+		world.review(t)
+	}
+	for _, word := range []string{"[REDACTED", "[REDACTED:token:unknown]", "%5BREDACTED%3Atoken%5D"} {
+		world.args.Goal = "report " + word
+		if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); err == nil || review != nil {
+			t.Fatal("unverified private marker reached a goal review")
+		}
+	}
+	world.args.Goal = "report [REDACTED]"
+	world.controller.limits.matchMaxCount = 0
+	if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); err == nil || review != nil {
+		t.Fatal("uncounted private marker reached a goal review")
+	}
+	world.controller.limits.matchMaxCount = 1
+	world.controller.project = nil
+	if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); err == nil || review != nil || world.reads != 0 || len(world.router.made()) != 0 {
+		t.Fatal("missing list allowed an editor review or read")
+	}
 }
 
 // Record a model review. Neither the model nor history may be touched by this request.

@@ -14,11 +14,18 @@ import (
 	"unicode/utf8"
 )
 
+// A personal list that can both mask source text and reject any private markers left in a
+// detached projection, including encoded forms. A missing operation disables the projection.
+type programHistoryProjector interface {
+	programHistoryText(data []byte) ([]byte, int, error)
+	programHistoryUnsafeMarker(raw []byte) bool
+}
+
 // One bounded traversal. Credential and personal list scans cover joined visible text as well as
 // detached text parts. A projection never returns the bytes which were signed.
 type programHistoryScan struct {
 	matcher   *SecretMatcher
-	project   func([]byte) ([]byte, int, error)
+	project   programHistoryProjector
 	remaining int
 	bytes     int64
 	nodes     int
@@ -95,7 +102,7 @@ func (self *programHistoryScan) text(ctx context.Context, value string, removed 
 	if err != nil {
 		return "", errProgramExportUnavailable
 	}
-	masked, count, err := self.project(data)
+	masked, count, err := self.project.programHistoryText(data)
 	var decoded []string
 	if err != nil || count < 0 || count > self.remaining || json.Unmarshal(masked, &decoded) != nil || len(decoded) != 1 {
 		return "", errProgramExportUnavailable
@@ -104,7 +111,33 @@ func (self *programHistoryScan) text(ctx context.Context, value string, removed 
 		removed["personal"] += count
 		self.remaining -= count
 	}
-	return programExportText(ctx, self.matcher, decoded[0], &self.remaining, removed)
+	// The live personal list uses a keyed marker to recognize the same words again.
+	// A detached history, editor or goal review carries only the generic replacement.
+	// Scan across existing markers before replacing them and recheck the final text, so
+	// untrusted marker-shaped input cannot hide a credential or create a new one.
+	clean, err := programExportText(ctx, self.matcher, decoded[0], &self.remaining, removed)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(clean, "[REDACTED") {
+		if extra := strings.Count(clean, "[REDACTED") - count; extra > 0 {
+			if extra > self.remaining {
+				return "", errProgramExportUnavailable
+			}
+			removed["personal"] += extra
+			self.remaining -= extra
+		}
+		plain := redactMarkerPattern.ReplaceAllString(clean, "[removed]")
+		plain = strings.ReplaceAll(plain, "[REDACTED]", "[removed]")
+		if strings.Contains(plain, "[REDACTED") {
+			return "", errProgramExportUnavailable
+		}
+		clean, err = programExportText(ctx, self.matcher, plain, &self.remaining, removed)
+	}
+	if err != nil || self.project.programHistoryUnsafeMarker([]byte(clean)) {
+		return "", errProgramExportUnavailable
+	}
+	return clean, nil
 }
 
 // Keep eligible images outside the projected text. Their digest is part of the choice, so a changed

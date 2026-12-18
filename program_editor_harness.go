@@ -13,7 +13,7 @@ import (
 
 // The member's history projection and live pre-model check. A configuration without either refuses.
 type programEditorRedactor interface {
-	programHistoryText(data []byte) ([]byte, int, error)
+	programHistoryProjector
 	programEditorRedactions(args *HarnessArgs) bool
 }
 

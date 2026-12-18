@@ -133,7 +133,7 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 	if err != nil {
 		return nil, err
 	}
-	return store.projectHistory(ctx, review, vault, runs, cards, redactor.programHistoryText)
+	return store.projectHistory(ctx, review, vault, runs, cards, redactor)
 }
 
 // Recover live-only safety marks too. A run can be marked in memory even when a local durable
@@ -149,7 +149,7 @@ func programHistoryRunFile(runs *RunStore, id Id) (*RunFile, error) {
 }
 
 // Separate the local enrollment from verification of the personal vault, cards and source runs.
-func (self *ProgramStore) projectHistory(ctx context.Context, review *programExportReview, vault programVaultScope, runs *RunStore, cards []*ProgramListAgent, project func([]byte) ([]byte, int, error)) (*programHistorySet, error) {
+func (self *ProgramStore) projectHistory(ctx context.Context, review *programExportReview, vault programVaultScope, runs *RunStore, cards []*ProgramListAgent, project programHistoryProjector) (*programHistorySet, error) {
 	store := self
 	agents := map[Id]string{}
 	for _, card := range cards {

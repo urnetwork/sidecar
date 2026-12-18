@@ -95,7 +95,7 @@ func TestProgramHistorySelection(t *testing.T) {
 		t.Fatal("selected file did not carry its reviewed bytes")
 	}
 	for _, raw := range [][]byte{included, excluded} {
-		for _, word := range []string{"withheld web answer", "private-file-link", "nested-signed-opening", "tool-detail", "personal code", "synthetic editor credential"} {
+		for _, word := range []string{"withheld web answer", "private-file-link", "nested-signed-opening", "[REDACTED:", "c0ffee01", "tool-detail", "personal code", "synthetic editor credential"} {
 			if bytes.Contains(raw, []byte(word)) {
 				t.Fatalf("archive retained %q", word)
 			}
