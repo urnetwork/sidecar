@@ -476,7 +476,13 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if problem.Untrusted {
 			trust = " (untrusted text)"
 		}
-		cli.printf("Problem%s: %s — %s (%d runs)\n", trust, sidecar.HarnessSanitizeLine(problem.Title), sidecar.HarnessSanitizeLine(problem.Why), len(problem.ProblemRunIds))
+		runs := ""
+		if count := len(problem.ProblemRunIds); count == 1 {
+			runs = " (1 run)"
+		} else if count > 1 {
+			runs = fmt.Sprintf(" (%d runs)", count)
+		}
+		cli.printf("Problem%s: %s — %s%s\n", trust, sidecar.HarnessSanitizeLine(problem.Title), sidecar.HarnessSanitizeLine(problem.Why), runs)
 	}
 	if page.Program.Source != "" {
 		cli.printf("Source: %s\n", sidecar.HarnessSanitizeLine(page.Program.Source))

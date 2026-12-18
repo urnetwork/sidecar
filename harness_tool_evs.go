@@ -395,6 +395,7 @@ type harnessEvsEntryOut struct {
 
 // evs_list's data, MCP's.
 type harnessEvsListOut struct {
+	Guidance    string                `json:"repository_guidance,omitempty"`
 	Path        string                `json:"path"`
 	HeadVersion uint64                `json:"head_version"`
 	Entries     []*harnessEvsEntryOut `json:"entries"`
@@ -423,6 +424,7 @@ type harnessEvsVersionOut struct {
 
 // evs_history's data, MCP's.
 type harnessEvsHistoryOut struct {
+	Guidance    string                  `json:"repository_guidance,omitempty"`
 	Path        string                  `json:"path"`
 	HeadVersion uint64                  `json:"head_version"`
 	Versions    []*harnessEvsVersionOut `json:"versions"`
@@ -438,6 +440,7 @@ type harnessEvsReadIn struct {
 
 // evs_read's data, MCP's.
 type harnessEvsReadOut struct {
+	Guidance        string `json:"repository_guidance,omitempty"`
 	Path            string `json:"path"`
 	Version         uint64 `json:"version"`
 	CommitVersion   uint64 `json:"commit_version"`
@@ -559,6 +562,10 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 		return harnessEvsTarget(ctx, network, repoId, harnessRepoList, harnessEvsJoin(path, string(entry.Name)))
 	})
 	out := &harnessEvsListOut{Path: path, HeadVersion: listing.HeadVersion, Entries: []*harnessEvsEntryOut{}}
+	out.Guidance, err = result.guidance(ctx, network, repo, repoId, "")
+	if err != nil {
+		return nil, err
+	}
 	for _, entry := range entries {
 		full := harnessEvsJoin(path, string(entry.Name))
 		if !in.IncludeIndex && (full == harnessEvsIndexName || strings.HasPrefix(full, harnessEvsIndexName+"/")) {
@@ -605,6 +612,10 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 		return nil, harnessEvsError(err)
 	}
 	out := &harnessEvsHistoryOut{Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
+	out.Guidance, err = result.guidance(ctx, network, repo, repoId, "")
+	if err != nil {
+		return nil, err
+	}
 	for _, version := range history.Versions {
 		state := version.State
 		if state == "" {
@@ -827,9 +838,14 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		text = result.Fence(text)
 	}
 	out.Content = text
+	out.Guidance, err = result.guidance(ctx, network, repo, ref.RepoId, ref.RefName)
+	if err != nil {
+		return nil, err
+	}
 	// the UI's view of a read holds its metadata, its content once, in the text the model reads
 	details := *out
 	details.Content = ""
+	details.Guidance = ""
 	return result.toolResult(network, out, &details)
 }
 

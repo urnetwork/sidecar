@@ -77,6 +77,11 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 // child's marks. A refused answer never falls back to its raw text.
 func (self *harnessAgent) tellParent() error {
 	parent := self.parent
+	// Internal attempts have a single consumer. The parent checks their
+	// results and compares passing diffs before exposing any of their work.
+	if self.spec.attemptDir != "" {
+		return nil
+	}
 	if parent == nil || (!self.harness.settings.PushChildAnswers || !parent.controls.PushChildAnswers.enabled(true)) && self.step == nil {
 		return nil
 	}

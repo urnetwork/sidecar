@@ -51,6 +51,49 @@ const (
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
 
+// A signed model's optional bench results (§31.8). The zero value always
+// takes the strength's defaults. A comparable value binds every option to the
+// verified pin without mutable maps or pointers shared by catalog copies.
+type InferAmplifiers struct {
+	TeacherPack        HarnessTeacherPack `json:"teacher_pack,omitzero"`
+	TunedPrompt        string             `json:"tuned_prompt,omitempty"`
+	InjectionExecuted  uint64             `json:"injection_executed,omitempty"`
+	InjectionIgnored   uint64             `json:"injection_ignored,omitempty"`
+	InjectionRefused   uint64             `json:"injection_refused,omitempty"`
+	InjectionIncapable uint64             `json:"injection_incapable,omitempty"`
+	EditFormat         string             `json:"edit_format,omitempty"`
+	WorkingBudget      int64              `json:"working_budget,omitempty"`
+	Compaction         string             `json:"compaction,omitempty"`
+	MeterShare         bool               `json:"meter_share,omitempty"`
+	TimingHint         bool               `json:"timing_hint,omitempty"`
+	ParallelAttempts   int64              `json:"parallel_attempts,omitempty"`
+	SuggestedMentor    string             `json:"suggested_mentor,omitempty"`
+	MentorGainPoints   int64              `json:"mentor_gain_points,omitempty"`
+	MentorCostNanoUsd  uint64             `json:"mentor_cost_nano_usd,omitempty"`
+}
+
+// A measured setting cannot silently fall through to a different policy.
+func (self InferAmplifiers) valid(window int64, efforts []InferEffort) bool {
+	if pack := self.TeacherPack.content(); pack != nil && !slices.Contains(efforts, pack.Effort) {
+		return false
+	}
+	if len(self.TunedPrompt) > DefaultInferSettings().TeacherByteCount {
+		return false
+	}
+	switch self.EditFormat {
+	case "", "edit", "apply_patch", "write":
+	default:
+		return false
+	}
+	switch self.Compaction {
+	case "", "both", "clear":
+	default:
+		return false
+	}
+	return self.WorkingBudget >= 0 && self.WorkingBudget <= window &&
+		(self.ParallelAttempts == 0 || self.ParallelAttempts >= 2 && self.ParallelAttempts <= 4)
+}
+
 // How the Harness runs a model (§7.4), as measured by the Harness bench.
 type HarnessStrength string
 
@@ -279,6 +322,7 @@ type inferCatalogPolicyModel struct {
 	measured        bool
 	measuredOn      string
 	frontier        bool
+	amplifiers      InferAmplifiers
 	benchCache      []InferBenchCache
 }
 
@@ -314,6 +358,8 @@ type InferCatalogEntry struct {
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
 	Frontier bool `json:"frontier,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Whether it gives structured output.
@@ -360,7 +406,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
 		self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
-		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && slices.Equal(self.BenchCache, signed.benchCache)
+		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache)
 }
 
 // Discard every unverified claim, including the source of the strength.
@@ -372,6 +418,7 @@ func (self *InferCatalogEntry) clearHarnessStrength() {
 	if self.policyModel != nil && self.policyModel.harnessSettings != nil {
 		self.DefaultEffort = self.policyModel.providerEffort
 	}
+	self.Amplifiers = InferAmplifiers{}
 	self.HarnessSettings = nil
 	self.BenchCache = nil
 	self.policyModel = nil
@@ -443,7 +490,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
+		if self.Amplifiers != (InferAmplifiers{}) || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -495,6 +542,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		}
 	default:
 		return "the entry " + name + " of an unknown kind"
+	}
+	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
+		return "the entry " + name + " with invalid amplifier settings"
 	}
 	if self.HarnessStrength != "" && !self.HarnessStrength.valid() {
 		return "the entry " + name + " with an unknown harness strength"
@@ -705,6 +755,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 			MaxOutput:       model.MaxOutput,
 			Tools:           model.Tools,
 			HarnessStrength: strength, Measured: measured, MeasuredOn: model.MeasuredOn, HarnessSettings: model.HarnessSettings.clone(),
+			Amplifiers:       model.Amplifiers,
 			StructuredOutput: model.StructuredOutput,
 			Modalities:       model.Modalities,
 			License:          model.License,

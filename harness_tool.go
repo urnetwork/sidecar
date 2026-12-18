@@ -107,17 +107,24 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
-	job        *harnessJob
-	run        *HarnessRun
-	agentId    Id
-	agentName  string
-	profile    HarnessProfile
-	toolCallId string
-	toolName   string
-	emit       func(event *HarnessEvent) error
-	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached   func() bool
-	workspace  *harnessWorkspace
+	job      *harnessJob
+	readback harnessReadback
+	// A plan-first turn may execute only reads.
+	planFirst     bool
+	enclaveDir    string
+	guidance      *harnessRepositoryGuidance
+	guidanceBytes int64
+	run           *HarnessRun
+	agentId       Id
+	agentName     string
+	profile       HarnessProfile
+	toolCallId    string
+	toolName      string
+	emit          func(event *HarnessEvent) error
+	ask           func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached      func() bool
+	workspace     *harnessWorkspace
+	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
 	// Frozen from this run's strength and per-model measurements before the call.
@@ -329,6 +336,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err
+	}
+	if call.planFirst && tier != HarnessToolTierRead {
+		return nil, errHarnessPlanning
 	}
 	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
 		return nil, ErrHarnessToolTierInvalid

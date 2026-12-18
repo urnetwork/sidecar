@@ -213,9 +213,11 @@ type ComputePolicyModelChange struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
-	Measured        bool                  `json:"measured,omitempty"`
-	MeasuredOn      string                `json:"measured_on,omitempty"`
-	Frontier        bool                  `json:"frontier,omitempty"`
+	// Omission keeps the signed settings on the same pin. An empty object explicitly clears them.
+	Amplifiers *InferAmplifiers `json:"amplifiers,omitempty"`
+	Measured   bool             `json:"measured,omitempty"`
+	MeasuredOn string           `json:"measured_on,omitempty"`
+	Frontier   bool             `json:"frontier,omitempty"`
 	// Replacing a model pin requires measurements for that pin. No count
 	// from its predecessor follows it onto a different model.
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
@@ -709,6 +711,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
 			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
+		if change.Amplifiers != nil {
+			entry.Amplifiers = *change.Amplifiers
+		}
 		if entry.HarnessSettings != nil {
 			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
 		}
@@ -728,6 +733,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				}
 				if change.HarnessSettings == nil {
 					entry.HarnessSettings = provider.Models[index].HarnessSettings.clone()
+				}
+				if change.Amplifiers == nil {
+					entry.Amplifiers = provider.Models[index].Amplifiers
 				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)

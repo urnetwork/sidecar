@@ -157,8 +157,11 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 
 // One call as the core sees it: who makes it, its run's taint, and the run's gate.
 type CalendarToolEnv struct {
-	AgentId Id
-	RunId   Id
+	readback *harnessReadback
+	// A typed reader named the calendar, outside this run's general taint.
+	readerValues func(...string) bool
+	AgentId      Id
+	RunId        Id
 	// The tool call's id, which keys an addition's UIDs (CalendarWriteKey).
 	ToolCallId string
 	// Whether the run reads tainted now: a Harness run's own; for MCP, every session (Q-CONN-14).
@@ -566,10 +569,11 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 	}
 	run := call.Run()
 	env := &CalendarToolEnv{
+		readback:   &call.readback,
 		AgentId:    call.AgentId(),
 		RunId:      run.Id(),
 		ToolCallId: call.ToolCallId(),
-		Tainted:    run.Tainted(),
+		Tainted:    run.Tainted(), readerValues: run.readerValues,
 		Taint: func(ctx context.Context) error {
 			return run.Taint(ctx, RunTaintUntrustedData)
 		},

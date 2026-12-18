@@ -1044,6 +1044,7 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		}
 		spec := HarnessAgentSpec{
 			Hedge: definition.Hedge, Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
+			SingleAttempt: definition.SingleAttempt, PlanFirst: definition.PlanFirst, Mentor: definition.Mentor, Fallback: definition.Fallback, Test: definition.Test, MentorLabelAcknowledged: definition.MentorLabelAcknowledged,
 			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
 		}
 		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole()})

@@ -233,6 +233,35 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	switch event.Type {
 	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd:
 	case HarnessEventAgentEnd:
+		var attempts []HarnessAttempt
+		if event.Decode("attempts", &attempts) {
+			for _, attempt := range attempts {
+				self.noteWithLock(prefix, fmt.Sprintf("Attempt %d · %s · %s", attempt.Index, HarnessSanitizeLine(attempt.Status), harnessMeterMoney(attempt.NanoUsd)))
+			}
+		}
+		var remembered []HarnessMemoryEntry
+		if event.Decode("remembered", &remembered) {
+			for _, entry := range remembered {
+				if entry.Kind == harnessMemoryPreference {
+					self.noteWithLock(prefix, "Remembered: "+HarnessSanitizeLine(entry.Text)+" · Undo in Settings › Memory")
+				}
+			}
+		}
+		var status, detail string
+		if event.Decode("check", &status) {
+			event.Decode("checkDetail", &detail)
+			label := "Not checked"
+			switch status {
+			case "passed":
+				label = "Checked"
+			case "failed":
+				label = "Check failed"
+			}
+			if detail != "" {
+				label += ": " + HarnessSanitizeLine(detail)
+			}
+			self.noteWithLock(prefix, label)
+		}
 		var views []*HarnessThreadView
 		if event.Decode(harnessThreadsLeftOpenMember, &views) {
 			for _, view := range views {
@@ -266,6 +295,8 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			text += " · " + output
 		}
 		self.noteWithLock(prefix, text)
+	case HarnessEventLoop:
+		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:
 		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.blocks = map[int]*harnessTerminalBlock{}

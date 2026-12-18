@@ -187,12 +187,17 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 // Execute with the same private-mark check and write-ahead taint already made by Execute.
 // Both passes run only in the agents' container under a single command timeout.
 func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, timeout time.Duration) (*harnessEnclaveProcessOutcome, error) {
+	var directory string
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		directory = call.enclaveDir
+	}
 	capture := newHarnessEnclaveProcess(self.settings)
 	if call.job != nil {
 		call.job.watch(capture.snapshot)
 	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
+		Dir:    directory,
 		Argv:   argv,
 		Env:    []string{harnessBashHome},
 		Stdout: &capture.stdout,

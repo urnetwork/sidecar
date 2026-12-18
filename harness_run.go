@@ -131,6 +131,7 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
+	readerTargets  harnessReaderTargets
 	harness        *Harness
 	runId          Id
 	agentId        Id

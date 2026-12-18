@@ -339,9 +339,13 @@ func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList,
 		},
 		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return nil, nil },
 		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
-		Tagged:      func() bool { return false },
-		SidecarId:   self,
-		Now:         func() time.Time { return now },
+		Threads: func(ctx context.Context) ([]*sidecar.ThreadVersion, error) {
+			thread := &sidecar.Thread{Id: sidecar.NewId(), State: sidecar.ThreadStateOpen, Kind: sidecar.ThreadKindProblem, Title: "Compiler missing", Why: "Cannot build", Where: sidecar.ThreadWhere{Message: program.Id.String()}}
+			return []*sidecar.ThreadVersion{{Thread: thread, Flagged: true, ProblemRunIds: []sidecar.Id{runId}}}, nil
+		},
+		Tagged:    func() bool { return false },
+		SidecarId: self,
+		Now:       func() time.Time { return now },
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +377,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		t.Fatalf("ls exit %d, stderr %q", code, stderr.String())
 	}
 	if want := "  ● Working  [########--] 1 of 2 steps finished  needs you (1)\n"; !strings.Contains(stdout.String(), want) ||
-		!strings.Contains(stdout.String(), program.Id.String()+"  prompt  Repo migration  1 of 1 running") {
+		!strings.Contains(stdout.String(), "1 problem") || !strings.Contains(stdout.String(), program.Id.String()+"  prompt  Repo migration  1 of 1 running") {
 		t.Fatalf("ls = %q", stdout.String())
 	}
 
@@ -383,6 +387,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 	}
 	text := stdout.String()
 	for _, want := range []string{
+		"Problem (untrusted text): Compiler missing — Cannot build (1 run)\n",
 		"Status: ● Working  [########--] 1 of 2 steps finished  needs you (1)  running go test\n",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",

@@ -19,7 +19,8 @@ func harnessJobEligible(name string) bool {
 		return false
 	// These operations commit on the owning turn or already have an
 	// asynchronous receipt. The call never detaches its journal mutation.
-	case AgentToolWorkPlan, AgentToolWorkItems, HarnessToolAskPerson, "context_edit", "tools_load":
+	case AgentToolWorkPlan, AgentToolWorkItems, HarnessToolAskPerson, "context_edit", "tools_load",
+		harnessToolUr, HarnessToolMemoryNote, "mentor_ask", HarnessToolReportProblem:
 		return false
 	}
 	return true

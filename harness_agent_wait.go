@@ -133,9 +133,21 @@ func harnessWaitAnswer(ctx context.Context, caller *harnessAgent, target *harnes
 			return nil, "", err
 		}
 	}
+	// A reader can release only its validated answer. In particular,
+	// neither authored status text nor open threads cross this boundary.
+	if target.reader != nil && target.parent == caller {
+		if stopReason != HarnessStopEnded || message == nil {
+			return nil, "", errHarnessReaderAnswer
+		}
+		answer, err := target.readerAnswer(ctx, caller, out.Message)
+		if err != nil {
+			return nil, "", err
+		}
+		return &harnessAgentOut{Agent: out.Agent, Status: out.Status, StopReason: stopReason, Message: answer}, HarnessToolTrusted, nil
+	}
 	trust := HarnessToolTrusted
 	for _, thread := range out.LeftOpen {
-		if thread.Untrusted {
+		if thread.Untrusted && thread.Kind != "problem" {
 			trust = HarnessToolUntrusted
 		}
 	}

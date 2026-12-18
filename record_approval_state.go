@@ -962,7 +962,7 @@ func (self *ApprovalRouter) FindOrFile(ctx context.Context, action *SidecarActio
 	if err != nil {
 		return nil, err
 	}
-	tainted := action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
+	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
 	return self.findOrFile(ctx, action, stored, tainted)
 }
 

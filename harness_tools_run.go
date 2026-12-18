@@ -36,6 +36,7 @@ type harnessCallResult struct {
 	resumeError error
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
+	readback    harnessReadback
 	toolCall    *HarnessPiToolCall
 	text        string
 	details     json.RawMessage
@@ -164,6 +165,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		result.isError = true
 		return result
 	}
+	result.readback = call.readback
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -200,6 +202,8 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		Workspace: self.workspace,
 	})
 	strong := !self.weakHarness()
+	call.guidance = &self.guidance
+	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self
@@ -389,6 +393,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			result := results[i]
+			if self.planning.required && toolCall.Name == AgentToolWorkItems && result == nil {
+				result = &harnessCallResult{toolCall: toolCall, isError: true, text: errHarnessPlanning.Error(), keep: true}
+			}
 			if work, ok := tool.(*harnessWorkTool); ok && result == nil {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
@@ -489,6 +496,7 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
+	self.amplifier.readback.add(result.readback)
 	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {

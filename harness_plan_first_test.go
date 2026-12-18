@@ -1,0 +1,59 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A write in the same batch as a plan must fail, even if the model says Go.
+// Only a later turn following the person's native Go response may write.
+func TestHarnessPlanFirstWaitsForPerson(t *testing.T) {
+	for _, choice := range []string{"Stop", "Go"} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], "write": harnessToolSpecs["write"],
+		}, nil)
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+		detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
+		t.Cleanup(detach)
+		log := harnessCollect(t, agent)
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Go","steps":[{"id":"files","title":"Create the report","state":"doing"}]}`},
+			[3]string{"early", "write", `{"path":"report.txt","content":"early"}`}),
+			harnessToolsCall([3]string{"late", "write", `{"path":"report.txt","content":"approved"}`}), harnessTextCall("Created report.txt"))
+		if err := agent.Prompt(t.Context(), "/plan Make a report", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventUiRequest)
+		request := events[len(events)-1].UiRequest()
+		if request.Method != HarnessUiSelect || !strings.Contains(request.Title, "Create the report") || !slices.Equal(request.Options, []string{"Go", "Steer", "Stop"}) {
+			t.Fatalf("plan request %+v", request)
+		}
+		workspace := agent.(*harnessAgent).workspace
+		if _, _, err := workspace.ReadFile("report.txt", 128); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("early write, %v", err)
+		}
+		if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &choice}); err != nil {
+			t.Fatal(err)
+		}
+		events = log.until(t, HarnessEventAgentSettled)
+		data, _, err := workspace.ReadFile("report.txt", 128)
+		if choice == "Go" {
+			if err != nil || string(data) != "approved" {
+				t.Fatalf("after Go %q, %v", data, err)
+			}
+			requests := router.made()
+			seen, err := json.Marshal(requests[1])
+			if err != nil || !strings.Contains(string(seen), "planning is read-only") {
+				t.Fatalf("first refusal %s, %v", seen, err)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) || harnessStopReason(events[len(events)-1]) != HarnessStopPlanPending {
+			t.Fatalf("after Stop %q, %v", data, err)
+		}
+	}
+}

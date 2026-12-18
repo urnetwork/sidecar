@@ -12,11 +12,31 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// Native settings share the paired-daemon vocabulary across app targets.
+const (
+	HarnessDaemonMethodInstructionsShow = "harness.instructions.show"
+	HarnessDaemonMethodInstructionsSet  = "harness.instructions.set"
+)
+
+// The network selected for a standing-instructions read.
+type HarnessInstructionsShowParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// The editor's vault, its starting text and the confirmed replacement.
+type HarnessInstructionsSetParams struct {
+	Network string  `json:"network,omitempty"`
+	VaultId Id      `json:"vault"`
+	Before  *string `json:"before"`
+	Text    *string `json:"text"`
+}
 
 // The owner of one native read or write of the instructions and how to check it still holds.
 type harnessInstructionsOwner struct {
@@ -111,22 +131,40 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if place.vaultId != vaultId {
 		return ErrHarnessInstructionsChanged
 	}
+	_, err = self.writeHarnessMemberFile(ctx, owner, store, place, MemberHarnessConfigPath, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
+	return err
+}
+
+// A memory write acquires a fresh owner and keeps its exact vault pin
+// through the last submission. Other member fields use the same guard.
+func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+	owner, err := self.harnessInstructionsOwner()
+	if err != nil {
+		return nil, err
+	}
+	return self.writeHarnessMemberFile(ctx, owner, storage.store, storage.place, harnessMemoryPath, change)
+}
+
+// Bind every retry and signature to the same owner and config pin.
+func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessInstructionsOwner, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+	if !owner.scope.owns(place) {
+		return nil, ErrHarnessConfigUnavailable
+	}
 	writeCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
 	defer cancel()
 	check := func() error {
 		return self.withHarnessInstructionsBinding(writeCtx, owner, nil)
 	}
 	if err := check(); err != nil {
-		return err
+		return nil, err
 	}
-	guard := self.harnessInstructionsWriteGuard(writeCtx, cancel, owner, vaultId)
-	_, err = store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	guard := self.harnessInstructionsWriteGuard(writeCtx, cancel, owner, place.vaultId)
+	return store.updateFileAt(writeCtx, place, path, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}
 		return change(config)
 	}, guard)
-	return err
 }
 
 // Checks the authorized vault, signer and pin at signing and again before each
@@ -195,4 +233,20 @@ func harnessInstructionsChange(maxByteCount int, vaultId Id, before, text string
 		}
 		return []*MemberHarnessConfigEdit{{Path: []string{harnessInstructionsKey}, Value: value}}, nil
 	}, nil
+}
+
+// Store the edit time alongside the actual change. Edits of unrelated
+// settings and an unchanged save leave the displayed date intact.
+func harnessInstructionsAt(change MemberHarnessConfigChange, when time.Time) MemberHarnessConfigChange {
+	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		edits, err := change(config)
+		if err != nil || len(edits) == 0 {
+			return edits, err
+		}
+		stamp, err := json.Marshal(when.UTC())
+		if err != nil {
+			return nil, err
+		}
+		return append(edits, &MemberHarnessConfigEdit{Path: []string{harnessInstructionsChangedKey}, Value: stamp}), nil
+	}
 }

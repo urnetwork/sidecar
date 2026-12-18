@@ -127,6 +127,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventWorkUpdate:       {origin: harnessEventOriginSidecar},
 	HarnessEventDeadline:         {origin: harnessEventOriginSidecar},
 	HarnessEventFirstPass:        {origin: harnessEventOriginSidecar},
+	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
 	HarnessEventJobStart:         {origin: harnessEventOriginSidecar},
 	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
 	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
@@ -349,7 +350,9 @@ const (
 	// Abort ended the turn.
 	HarnessStopAborted = "aborted"
 	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted weak run's WeakMaxTurnCount backstop.
-	HarnessStopMaxTurns = "max_turns"
+	HarnessStopMaxTurns    = "max_turns"
+	HarnessStopLoop        = "loop"
+	HarnessStopCheckFailed = "check_failed"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"
 	// A none model waits for a disclosure no attached person acknowledged (§2.8): the reason names it.

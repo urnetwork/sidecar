@@ -220,7 +220,10 @@ const (
 
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
-	Kind SidecarActionKind
+	// A typed value from a tainted reader selected this action's destination.
+	// Applies only to this action and never grants authority or changes its bytes.
+	readerTarget bool
+	Kind         SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
