@@ -236,6 +236,12 @@ func (self *pageHarnessRemote) Call(ctx context.Context, raw json.RawMessage) (a
 	}
 	// The native T9 Join grant is deliberately absent (QD-2098).
 	switch input.Operation {
+	case "register_key_preview", "register_key":
+		// Registration always names this control's enrolled device.
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields["harness"] != nil || fields["view"] != nil {
+			return nil, ErrHarnessSpecInvalid
+		}
 	case "manage", "attach", "list", "watch", "launch", "command", "respond_ui", "events", "unmanage":
 	default:
 		return nil, ErrHarnessSpecInvalid
@@ -297,7 +303,7 @@ func pageHarnessFields(raw json.RawMessage, group string) bool {
 			}
 		case "body":
 			switch name {
-			case "session", "agent", "text", "mode", "name", "model", "tools", "instructions", "agents", "level", "id", "value", "confirmed", "cancelled", "live", "enclave":
+			case "reference", "session", "agent", "text", "mode", "name", "model", "tools", "instructions", "agents", "level", "id", "value", "confirmed", "cancelled", "live", "enclave":
 			case "from", "budget":
 				if !pageHarnessFields(value, name) {
 					return false

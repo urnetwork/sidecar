@@ -7,7 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
@@ -53,7 +53,9 @@ func testPageHarnessClient(t *testing.T, devices *testSshDevices) (*Sidecar, *pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	testFileSshKey(team, page, testConfigId("page key"), ed25519.PublicKey(signer.public))
+	idBody := append([]byte("urnetwork-sidecar-v1/ssh-client-key\x00"), page.sidecarId[:]...)
+	keyId := sha256.Sum256(append(idBody, signer.public...))
+	team.mustPost(page, bridge.SignedType_SIGNED_KEY_REGISTER, &protocol.KeyRegister{Header: team.header(), KeyId: keyId[:], MemberId: page.memberId.Bytes(), PublicKey: bytes.Clone(signer.public), Alg: bridge.KeyAlg_KEY_ALG_SSH_ED25519, Purpose: bridge.KeyPurpose_KEY_PURPOSE_SSH, NotAfter: team.timeMs + time.Hour.Milliseconds()})
 	devices.local, err = core.sshAttachIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -276,5 +278,46 @@ func TestPageRemoteClosedOperations(t *testing.T) {
 	host.Close()
 	if _, err := remote.Call(t.Context(), json.RawMessage(`{"operation":"list"}`)); !errors.Is(err, ErrHarnessPageClosed) {
 		t.Fatal("closed page accepted a view", err)
+	}
+}
+
+// Only the original enrolled page can confirm its own SSH key. The
+// standing key from this device’s signed log needs no network post.
+func TestPageAttachDeviceKey(t *testing.T) {
+	devices := newTestSshDevices(t)
+	core, remote, _ := testPageHarnessClient(t, devices)
+	snapshot := devices.net.log.State()
+	result, err := remote.Call(t.Context(), []byte(`{"operation":"register_key_preview"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := result.(*HarnessRemoteReply)
+	if reply.Key == nil || reply.Key.Purpose != "ssh" || reply.Key.Device != core.Identity().SidecarId.String() || reply.Key.Fingerprint == "" {
+		t.Fatal("unbound page key")
+	}
+	command, err := json.Marshal(map[string]any{"operation": "register_key", "body": HarnessRemoteKeyConfirmation{Reference: reply.Key.Reference, Confirmed: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := core.NewHarnessRemoteControl(t.Context())
+	defer foreign.Close()
+	if testHarnessConfirmKey(t, foreign, reply.Key, true) == nil {
+		t.Fatal("accepted foreign control")
+	}
+	if _, err := remote.Call(t.Context(), command); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.Call(t.Context(), command); err == nil || snapshot != devices.net.log.State() {
+		t.Fatal("page replay or duplicate filing")
+	}
+	for _, raw := range []string{
+		`{"operation":"register_key_preview","view":""}`,
+		`{"operation":"register_key_preview","network":""}`,
+		`{"operation":"register_key_preview","body":{"key":"injected"}}`,
+		`{"operation":"register_key","body":{"reference":"unknown","confirmed":false,"confirmed":true}}`,
+	} {
+		if _, err := remote.Call(t.Context(), []byte(raw)); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
 	}
 }
