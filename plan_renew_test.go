@@ -545,3 +545,60 @@ func TestPlanRenewalFollowsThePolicy(t *testing.T) {
 		t.Fatalf("the plan back on: %v", result.err)
 	}
 }
+
+// Another device's synced selection takes effect even when a shared access
+// token needs no renewal. A route change never reuses the previous pin.
+func TestModelEgressPlanChoiceFollowsThePerson(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	first, second := fixture.device(nil), fixture.device(nil)
+	login := fixture.signIn(first, testPlanHostIdA)
+	second.Device.Sync(login.RepoId)
+	first.Device.Sync(login.RepoId)
+	id := sidecar.NewId()
+	if _, err := first.Plans.Update(t.Context(), login.RepoId, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		connection.Plan.Egress = "auto:ca"
+		connection.Exit = &sidecar.ServiceExit{ClientId: id, Country: "ca", ChosenMs: fixture.world.Clock().Now().UnixMilli()}
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range []sidecar.ModelEgress{"auto:ca", "exit:home"} {
+		second.SetModelChoiceForTest(choice)
+		access, err := second.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access.Clear()
+		if access.Egress != choice || fixture.transport.Renewals() != 0 {
+			t.Fatal("the shared token did not follow the choice")
+		}
+		current, err := first.Plans.Get(t.Context(), sidecar.PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := current.Connection.Exit
+		if choice == "auto:ca" && (pin == nil || pin.ClientId != id) || choice == "exit:home" && pin != nil {
+			t.Fatalf("incorrect pin after choosing %s", choice)
+		}
+	}
+}
+
+// Recovery after a crash before the note still claims the old attempt
+// exactly once when the person selected a different exit meanwhile.
+func TestModelEgressPlanChangesBeforeRenewalRecovery(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	desktop.Device.Notes.FailNoteWrites(1)
+	if result := testPlanToken(t.Context(), desktop); result.err == nil || fixture.world.Connection(entry.RepoId).Refresh == nil {
+		t.Fatal("attempt missing")
+	}
+	desktop.Restart()
+	desktop.SetModelChoiceForTest("auto:ca")
+	result := testPlanToken(t.Context(), desktop)
+	connection := fixture.world.Connection(entry.RepoId)
+	if result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 || connection.Refresh != nil || connection.Plan.Egress != "auto:ca" {
+		t.Fatalf("recovery after changing exit: %v", result.err)
+	}
+}
