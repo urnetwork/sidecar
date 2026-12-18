@@ -721,6 +721,9 @@ func (self *cloudAwsAdapter) RemoveIdentity(ctx context.Context, stack *CloudSta
 	slices.Sort(roles)
 	for _, role := range roles {
 		anchor, err := cloudAwsGetTrustAnchor(ctx, self.client, self.config, session, stack.Region, stack.Names[role], now)
+		if cloudAwsIsNotFound(err) {
+			continue
+		}
 		if err != nil {
 			return cloudAwsRefusal(err)
 		}
