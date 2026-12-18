@@ -4,7 +4,8 @@
 // carry no requester, repo or query label (I-13). Each path a mirror journalled as ignored under a repo's prefix rules,
 // and not yet repaired, is listed with its version, kind and signer (DESIGN-DETAILS 16.2.5, 16.2.8): the device's own
 // plaintext, shown to its person and in no log. The daemon's reply never holds a token, a key or the pass, which its
-// reply walk refuses (daemon_rpc.go). Then §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
+// reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
+// cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
 
 package main
 
@@ -31,21 +32,35 @@ func init() {
 }
 
 func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.statusNeedsDoctor = false
 	stats, _ := options.Bool("--stats")
 	reply := &urStatusReply{}
 	callErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{Stats: stats}, false, reply)
 	if callErr == nil {
+		if reply.Version != "" && reply.Version != sidecar.Version {
+			cli.statusNeedsDoctor = true
+		}
 		printUrStatus(cli, reply)
 		for _, section := range urStatusSections {
 			section(ctx, cli)
 		}
 	}
+	// DESIGN-COMPUTE §45.10's update line from the person's update state, and a daemon of another release named in place
+	// of its status (cmd_update_status.go)
+	callErr = printUrUpdateStatus(ctx, cli, callErr)
 	// §18.9's probes run whether or not a daemon answered, since a host out of reach is often why none did
 	list, err := cli.hostList()
 	if err != nil {
 		fmt.Fprintf(cli.stdout, "hosts:      not probed: %s\n", err)
 	} else {
-		printUrHostReport(cli, cli.reportHosts(ctx, list))
+		report := cli.reportHosts(ctx, list)
+		printUrHostReport(cli, report)
+		if len(urDoctorHostFailures(report)) > 0 {
+			cli.statusNeedsDoctor = true
+		}
+	}
+	if callErr != nil || err != nil || cli.statusNeedsDoctor {
+		fmt.Fprintln(cli.stdout, "ur doctor checks this computer's setup and fixes what it can")
 	}
 	return callErr
 }

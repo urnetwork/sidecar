@@ -334,6 +334,8 @@ type InferSettings struct {
 	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
 	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
 	CacheShare *InferCacheShareSettings
+	// The provider limits and Gemini write transition, nil for the provider defaults.
+	CacheForm *InferCacheFormSettings
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -447,6 +449,7 @@ func DefaultInferSettings() *InferSettings {
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
 		CacheShare:                     DefaultInferCacheShareSettings(),
+		CacheForm:                      DefaultInferCacheFormSettings(),
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",
