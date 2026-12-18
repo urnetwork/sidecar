@@ -9,6 +9,23 @@ import sys
 stack = Path("/Users/builder/urnetwork-sidecar/.stack")
 
 
+def plain_options(stem, text):
+    """Read one numbered paragraph followed by a single explicit recommendation."""
+    marker = "I recommend option "
+    if text.count(marker) != 1:
+        sys.exit(f"{stem}: missing or ambiguous recommendation")
+    before, rationale = text.split(marker)
+    prefix, _, options = before.rstrip().rpartition("\n\n")
+    lines = options.splitlines()
+    if not before.endswith("\n\n") or len(lines) < 2 or re.search(
+            r"^\d+[.)][ \t]", prefix + "\n" + rationale.partition("\n")[2], re.M):
+        sys.exit(f"{stem}: ambiguous list")
+    for index, line in enumerate(lines, 1):
+        if not re.match(rf"^{index}[.)][ \t]+\S", line):
+            sys.exit(f"{stem}: ambiguous option {index}")
+    return options, rationale
+
+
 def record(stem):
     """Match a named option to its recommendation before recording the decision."""
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", stem):
@@ -17,11 +34,14 @@ def record(stem):
     heading = re.compile(
         r"^[ \t]*(?:#{1,6}[ \t]+|\*\*)(Options|Recommendation)\.?\*{0,2}:?(?=[ \t\n]|$)", re.M)
     headings = list(heading.finditer(text))
-    if [match[1] for match in headings] != ["Options", "Recommendation"]:
+    if not headings:
+        options, rationale = plain_options(stem, text)
+    elif [match[1] for match in headings] == ["Options", "Recommendation"]:
+        start, end = headings
+        options = text[start.end():end.start()].strip()
+        rationale = text[end.end():]
+    else:
         sys.exit(f"{stem}: missing or ambiguous headings")
-    start, end = headings
-    options = text[start.end():end.start()]
-    rationale = text[end.end():]
     recommendation = re.match(r"\s*(?:Option[ \t]+)?(\d+|[A-Z])\b", rationale)
     if not recommendation:
         sys.exit(f"{stem}: missing recommendation")
@@ -30,6 +50,17 @@ def record(stem):
     if re.match(r"[ \t]*(?:or\b|and\b|/|,)[ \t]*(?:[Oo]ption[ \t]+)?(?:\d+|[A-Z])\b", remainder):
         sys.exit(f"{stem}: ambiguous recommendation")
     labels = list(re.finditer(r"^(\d+|[A-Z])[.)][ \t]*", options, re.M))
+    if "\n" not in options:
+        inline = list(re.finditer(r"(?<!\S)([0-9]+)[.)](?=[ \t]|$)", options))
+        if len(inline) > 1:
+            # Require consecutive labels at sentence boundaries. A decimal in a
+            # product name or section number must remain within its own option.
+            for index, label in enumerate(inline):
+                prefix = options[:label.start()].rstrip()
+                if label[1] != str(index + 1) or (not index and prefix) or (
+                        index and not prefix.endswith((".", "?", "!"))):
+                    sys.exit(f"{stem}: ambiguous inline options")
+            labels = inline
     choices = {}
     for i, match in enumerate(labels):
         stop = labels[i + 1].start() if i + 1 < len(labels) else len(options)

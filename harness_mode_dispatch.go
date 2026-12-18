@@ -205,6 +205,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		cacheBreak = InferCacheBreakSettingChange
 	}
 	if mode == current {
+		inBand := previous != selection.Name && cacheBreak == InferCacheBreakSettingChange && self.harness.apiForm(selection).changesSettingsInBand()
 		change := newHarnessModeChangeEntry(leaf, now, modelChange, mode)
 		if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 			return err
@@ -212,7 +213,9 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.model = selection.Name
-		self.noteCacheBreakWithLock(cacheBreak)
+		if !inBand {
+			self.noteCacheBreakWithLock(cacheBreak)
+		}
 		return nil
 	}
 	transitionId := NewHarnessPiEntryId()
