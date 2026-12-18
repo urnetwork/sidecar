@@ -550,7 +550,7 @@ func TestSearchMailScanMasksSignInTerms(t *testing.T) {
 // A code from outside the snippet must not displace the subject's code. Only the match fields lose the copies.
 func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
 	address := "765042@example.org"
-	snippet := "Lisbon. 76-50-42. 548293. 31415."
+	snippet := "Lisbon. 76-50-42. 548293. " + strings.Repeat("ordinary ", 12) + "31415."
 	display := searchMailDisplay("Your code is 548293", "765042", address, snippet)
 	if strings.Contains(display.matchAddress, "765042") || strings.Contains(display.matchSnippet, "76-50-42") ||
 		strings.Contains(display.matchSnippet, "548293") || !strings.Contains(display.matchSnippet, "31415") ||
