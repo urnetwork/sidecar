@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Public comparison files and replay against frozen prices.
 package sidecar
 

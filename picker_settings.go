@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Public dimensions of a complete release and the spending limits for its measurements.
 package sidecar
 
