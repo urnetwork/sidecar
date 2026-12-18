@@ -39,7 +39,7 @@ const (
 	// Past its validity.
 	TlsCertStateExpired TlsCertState = "expired"
 
-	// A Team custom host's rows (DESIGN-DETAILS 17.2.4): one certificate per device and custom host, ordered under the
+	// A custom host's rows (DESIGN-DETAILS 17.2.4): one certificate per device and custom host, ordered under the
 	// customer's own ACME account by an ordering desktop, in states no pass of certs reads. A reader that knows none
 	// of the four treats each as no certificate, the right answer for an old reader.
 	//
@@ -145,7 +145,7 @@ type TlsCertRecord struct {
 	// What the CA is to be told, while State is revoking. Empty in any other state: the row drops it once the CA
 	// has taken the revocation.
 	RevocationReason TlsCertRevocationReason `json:"revocation_reason,omitempty"`
-	// A Team custom row's host and its domain (DESIGN-DETAILS 17.2.5). Empty on every other row.
+	// A custom row's host and its domain (DESIGN-DETAILS 17.2.5). Empty on every other row.
 	CustomHost   string `json:"custom_host,omitempty"`
 	CustomDomain string `json:"custom_domain,omitempty"`
 	// Why a custom row failed, or went back to custom_queued (17.2.3's custom_reason): a TlsCustomReason.
