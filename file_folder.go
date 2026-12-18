@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 	"sync"
 )
@@ -14,6 +15,9 @@ import (
 type fileFolderSet struct {
 	stateLock sync.Mutex
 	folders   map[string]*fileFolder
+	// Original spellings name a registered watch, never a new target
+	// selected by a later change to a parent directory.
+	spellings map[string]*fileFolder
 }
 
 // One mounted folder. Only its watcher mutates the published snapshots.
@@ -23,6 +27,7 @@ type fileFolder struct {
 	cancel    context.CancelFunc
 	deviceId  Id
 	root      string
+	anchor    fs.FileInfo
 	names     *workspaceNames
 	stateLock sync.Mutex
 	ready     bool

@@ -190,3 +190,44 @@ func TestFileFindFolderParentAlias(t *testing.T) {
 		t.Error("repeated removal followed a changed parent")
 	}
 }
+
+// Replacing a directory in place preserves its spelling, not its watch.
+func TestFileFindFolderReplacement(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(home, "project")
+	if err := os.Mkdir(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name, anchor, err := fileFolderAnchor(work, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestRemoteHarnessRoster(t)
+	held := &fileFolder{root: name, anchor: anchor, deviceId: core.Identity().SidecarId, names: &workspaceNames{}, ready: true}
+	registry := core.folderSet()
+	if _, err := registry.register(name, held); err != nil {
+		t.Fatal(err)
+	}
+	if core.FileFolderIds(work) == nil {
+		t.Fatal("active directory missing")
+	}
+	if err := os.Rename(work, work+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if core.FileFolderIds(work) != nil {
+		t.Fatal("new directory inherited the old identity")
+	}
+	_, replacement, err := fileFolderAnchor(work, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.register(name, &fileFolder{root: name, anchor: replacement, deviceId: held.deviceId}); err == nil {
+		t.Fatal("new directory redirected active watch")
+	}
+}
