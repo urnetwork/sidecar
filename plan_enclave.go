@@ -152,6 +152,13 @@ func (self *planDeviceSealHost) self() (*deviceSealSelf, error) {
 	if err != nil {
 		return nil, err
 	}
+	if modelEgressInPage {
+		if !self.sidecar.planPageMember(me) {
+			return nil, ErrDeviceSealRefused
+		}
+		me.Platform = DeviceSealPlatformPage
+		return me, nil
+	}
 	if me.MemberId == nil {
 		state, err := self.sidecar.enclaveDaemonState()
 		if err != nil {
@@ -204,7 +211,11 @@ func planSealer(ctx context.Context, base *DeviceSealer) *DeviceSealer {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &DeviceSealer{host: &planDeviceSealHost{deviceSealSidecarHost: host, ctx: ctx}, settings: base.settings, clock: base.clock}
+	sealer := &DeviceSealer{host: &planDeviceSealHost{deviceSealSidecarHost: host, ctx: ctx}, settings: base.settings, clock: base.clock}
+	if planPageLeg {
+		sealer.pagePurpose = planPagePurpose
+	}
+	return sealer
 }
 
 // Keep credential custody registration for this store, just as for the
