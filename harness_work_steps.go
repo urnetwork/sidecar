@@ -224,10 +224,14 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 		return ErrHarnessToolOutsideProfile
 	}
 	child := step.Agent
-	_, err := self.harness.launchStep(ctx, self.id, &HarnessLaunchSpec{
+	specification := &HarnessLaunchSpec{
 		Name: "step-" + receipt.Launch, Model: child.Model, Instructions: child.Instructions,
 		Tools: slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
-	}, receipt)
+	}
+	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
+		return err
+	}
+	_, err := self.harness.launchStep(ctx, self.id, specification, receipt)
 	return err
 }
 
