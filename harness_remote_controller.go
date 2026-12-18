@@ -53,7 +53,7 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 // The host binds the transport to the current target and admission. A
 // detached binding must not authorize a later operation.
 func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx)
+	list, targets, host, err := self.remoteHarnessList(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,11 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 // visible without substituting cached agent data for an unavailable reply.
 // Never open an unrelated target when the user selected one enclave.
 func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx)
+	selected := ""
+	if enclave != "" {
+		selected = "enclave:" + enclave
+	}
+	list, targets, host, err := self.remoteHarnessList(ctx, selected)
 	if err != nil {
 		return nil, err
 	}

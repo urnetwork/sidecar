@@ -48,6 +48,9 @@ func (self *Sidecar) InstallSshDeviceHarnesses(host RemoteHarnessHost, dial SshD
 
 // Use the same caller, member and network observed during the listing.
 func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarnessTarget, sessionId Id, dial SshDeviceDial) (*HarnessRemoteSessionArgs, error) {
+	if _, agent := HarnessCallFromContext(ctx); agent {
+		return nil, ErrHarnessRpcRefused
+	}
 	if target.scope == nil || !target.scope.Current() || target.DeviceId == (Id{}) ||
 		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
 		return nil, ErrHarnessRpcRefused
@@ -69,6 +72,13 @@ func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarn
 // Sign only the carried person's origin for this authenticated channel.
 func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
 	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) (*HarnessRemoteSessionArgs, error) {
+	return self.openDeviceChannel(ctx, conn, deviceId, sessionId, sign, HarnessPersonOrigin(), false)
+}
+
+// A probe stops immediately after the carried origin is accepted. A
+// signed run origin grants only the restricted management list.
+func (self *sshDeviceIdentity) openDeviceChannel(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error), origin *HarnessOrigin, probe bool) (*HarnessRemoteSessionArgs, error) {
 	if conn == nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
@@ -81,7 +91,7 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 		}
 	}()
 	idle := self.settings.SessionIdleTimeout
-	if idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(time.Now().Add(idle)) != nil {
+	if !sshDeviceOriginAllowed(origin, sessionId) || idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(time.Now().Add(idle)) != nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
 	grant := &sshDeviceGrant{
@@ -120,7 +130,7 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 	go ssh.DiscardRequests(requests)
 	statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
 		NetworkId: self.network, SidecarId: self.device, DeviceSidecarId: deviceId, ExchangeHash: client.SessionID(),
-		Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin(),
+		Mode: HarnessAttachModeCarried, Origin: origin,
 	})
 	if err != nil {
 		return nil, err
@@ -136,6 +146,9 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 	if accepted, err := channel.SendRequest("origin@ur.io", true, body); err != nil || !accepted {
 		return nil, ErrHarnessAttachOriginRefused
 	}
+	if probe {
+		return nil, grant.verify()
+	}
 	command := "ur harness rpc --manage"
 	if sessionId != (Id{}) {
 		command = "ur harness rpc --session " + sessionId.String()
@@ -148,7 +161,7 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 	}
 	link := &sshDeviceLink{
 		channel: channel, conn: conn, stop: stop, idle: idle,
-		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()},
+		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
 	}
 	keep = true
 	return link.sessionArgs(grant), nil

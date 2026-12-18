@@ -163,6 +163,14 @@ func (self *sshDeviceLink) Header() *HarnessAttachHeader {
 	header := self.header
 	if header.Origin != nil {
 		copy := *header.Origin
+		if copy.RunId != nil {
+			id := *copy.RunId
+			copy.RunId = &id
+		}
+		if copy.AgentId != nil {
+			id := *copy.AgentId
+			copy.AgentId = &id
+		}
 		header.Origin = &copy
 	}
 	return &header

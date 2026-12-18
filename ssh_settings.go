@@ -14,6 +14,8 @@ type SshSettings struct {
 	EnclaveSessionMaxCount int
 	// A session idle for this long closes.
 	SessionIdleTimeout time.Duration
+	// QD-1416 bounds the origin-only handshake on a roster read.
+	RemoteHarnessProbeInterval time.Duration
 	// The bytes retained per stream and the default deadline for ssh_exec.
 	ExecStreamMaxByteCount int
 	ExecTimeout            time.Duration
@@ -28,13 +30,14 @@ type SshSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultSshSettings() *SshSettings {
 	return &SshSettings{
-		ClientSessionMaxCount:  16,
-		EnclaveSessionMaxCount: 64,
-		SessionIdleTimeout:     12 * time.Hour,
-		ExecStreamMaxByteCount: 256 * 1024,
-		ExecTimeout:            30 * time.Second,
-		CheckPeriod:            12 * time.Hour,
-		EvidenceTimeout:        30 * time.Second,
-		AgentSocketPath:        ".local/state/ur/ssh-agent.sock",
+		ClientSessionMaxCount:      16,
+		EnclaveSessionMaxCount:     64,
+		SessionIdleTimeout:         12 * time.Hour,
+		RemoteHarnessProbeInterval: time.Minute,
+		ExecStreamMaxByteCount:     256 * 1024,
+		ExecTimeout:                30 * time.Second,
+		CheckPeriod:                12 * time.Hour,
+		EvidenceTimeout:            30 * time.Second,
+		AgentSocketPath:            ".local/state/ur/ssh-agent.sock",
 	}
 }

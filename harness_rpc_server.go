@@ -61,7 +61,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	header := codec.Header()
 	peer := header.SidecarId
 	if peer == (Id{}) || header.Mode != HarnessAttachModeCarried || harnessOriginCheck(header.Origin) != nil ||
-		header.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, link, peer) {
+		(header.Origin.Kind != HarnessOriginPerson && !sshDeviceRunList(link, header.Origin)) || !self.mayListAgents(ctx, link, peer) {
 		codec.RefuseHello(harnessRpcManageRefusal)
 		return ErrHarnessRpcRefused
 	}
@@ -109,7 +109,7 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	if len(command.fields) != 0 {
 		return refuse("ur_list_agents takes no parameters")
 	}
-	if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
+	if command.Origin == nil || (command.Origin.Kind != HarnessOriginPerson && !sshDeviceRunList(codec.link, command.Origin)) || !self.mayListAgents(ctx, codec.link, peer) {
 		return refuse("the agent list is not authorized")
 	}
 	listing, err := self.harness.manageListAgents()

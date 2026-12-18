@@ -125,13 +125,14 @@ type RemoteHarnessList struct {
 // Resolve the current signed member without accepting one from a remote
 // command. CaptureMemberTeamScope rechecks enrollment and the signed head.
 func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
-	list, _, _, err := self.remoteHarnessList(ctx)
+	list, _, _, err := self.remoteHarnessList(ctx, "")
 	return list, err
 }
 
 // The current member's identities and observations travel together up to
 // dispatch. A change to either the verified scope or host discards them.
-func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+// When a target was chosen, never probe another host on its behalf.
+func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
@@ -205,6 +206,9 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList,
 		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
 	} else {
 		for _, row := range list.Harnesses {
+			if selected != "" && selected != row.Id {
+				continue
+			}
 			target := targets[row.Id]
 			if target.DeviceId != (Id{}) {
 				acl, err := state.Acl()

@@ -829,6 +829,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
+		DaemonBridges:  network.sharedDaemonBridges,
 		Settings:       settings,
 		Log:            log,
 		// each network's listeners list the daemon's forwards for it (cmd_listeners_wire.go)

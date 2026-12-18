@@ -95,7 +95,12 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 	if !ok || call == nil || call.Run() == nil || call.Profile() != HarnessProfileLocal {
 		return nil, ErrHarnessToolOff
 	}
-	list, targets, host, err := self.sidecar.remoteHarnessList(ctx)
+	ctx = context.WithValue(ctx, sshDeviceLiveList{}, args.Live)
+	selected := ""
+	if args.Enclave != "" {
+		selected = "enclave:" + args.Enclave
+	}
+	list, targets, host, err := self.sidecar.remoteHarnessList(ctx, selected)
 	if err != nil {
 		return nil, err
 	}

@@ -32,6 +32,7 @@ type HarnessRemoteSession struct {
 	codec     *HarnessRpcCodec
 	authorize func(context.Context, HarnessAttachLink, Id) error
 	peer      Id
+	runList   bool
 	busy      chan struct{}
 	closed    chan struct{}
 
@@ -45,7 +46,8 @@ func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
 	header := self.codec.Header()
 	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
 		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
-		harnessOriginCheck(header.Origin) == nil && header.Origin.Kind == HarnessOriginPerson &&
+		harnessOriginCheck(header.Origin) == nil &&
+		(header.Origin.Kind == HarnessOriginPerson || self.runList && sshDeviceRunList(self.codec.link, header.Origin)) &&
 		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
 }
 
@@ -57,7 +59,8 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	codec := NewHarnessRpcCodec(args.Link, role, args.Settings)
 	session := &HarnessRemoteSession{
 		codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
-		busy: make(chan struct{}, 1), closed: make(chan struct{}),
+		runList: mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
+		busy:    make(chan struct{}, 1), closed: make(chan struct{}),
 	}
 	session.stateLock.Lock()
 	session.stop = context.AfterFunc(ctx, func() { session.Close() })

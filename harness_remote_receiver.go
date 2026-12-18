@@ -50,7 +50,8 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 	defer args.Link.Close()
 	header := args.Link.Header()
 	if self == nil || header == nil || header.Mode != HarnessAttachModeCarried || header.SidecarId == (Id{}) ||
-		harnessOriginCheck(header.Origin) != nil || header.Origin.Kind != HarnessOriginPerson ||
+		harnessOriginCheck(header.Origin) != nil ||
+		(header.Origin.Kind != HarnessOriginPerson && (sessionId != (Id{}) || !sshDeviceRunList(args.Link, header.Origin))) ||
 		args.Authorize == nil || args.Authorize(ctx, args.Link, header.SidecarId) != nil {
 		return ErrHarnessRpcRefused
 	}
