@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
@@ -25,6 +26,7 @@ type mailRemoteWakeRouteSends struct {
 	topics     []string
 }
 
+// Captures the recipients and topic of a single batch.
 func (self *mailRemoteWakeRouteSends) send(ctx context.Context, sidecarIds []Id, topic string, version uint64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -33,6 +35,7 @@ func (self *mailRemoteWakeRouteSends) send(ctx context.Context, sidecarIds []Id,
 	return nil
 }
 
+// Reads the immutable batches captured so far.
 func (self *mailRemoteWakeRouteSends) list() ([][]Id, []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -116,6 +119,7 @@ func mailRemoteWakeRoutePassAfter(t *testing.T, wake *MailRemoteWake, clock *tes
 	})
 }
 
+// Only a successful call can silence a wake for this device.
 func TestMailRemoteWakeRouteMarksTheCallsItServes(t *testing.T) {
 	ctx := context.Background()
 	pair, wake, clock, sends := newMailRemoteWakeRoutePair(t)
@@ -171,6 +175,7 @@ func TestMailRemoteWakeRouteMarksTheCallsItServes(t *testing.T) {
 	}
 }
 
+// Check the single change request, local short circuit and receiver refusals.
 func TestMailRemoteWakeRemoteAsksTheReceiverOnce(t *testing.T) {
 	ctx := context.Background()
 	pair := newMailRemoteTestPair(t)
@@ -316,5 +321,55 @@ func TestMailRemoteWakePollInFlightDoesNotCoverNewMail(t *testing.T) {
 	mailRemoteWakeRoutePassAfter(t, wake, clock, DefaultMailRemoteWakeSettings().PollQuietInterval)
 	if ids, _ := sends.list(); len(ids) != 1 || !slices.Equal(ids[0], []Id{device}) {
 		t.Fatalf("new mail during a read: %v", ids)
+	}
+}
+
+// A successful call after an offline read can restore the online state before an app
+// examines it. The daemon's unread reply records the origin of this particular count.
+func TestMailRemoteWakeUnreadFreshnessSurvivesReconnect(t *testing.T) {
+	pair := newMailRemoteTestPair(t)
+	device := pair.paired.client
+	ctx := t.Context()
+	first, err := device.Unread(ctx)
+	if err != nil || first.Inboxes != 1 {
+		t.Fatalf("live count: %+v, %v", first, err)
+	}
+	pair.link.set(false, true)
+	cached, err := device.Unread(ctx)
+	if err != nil || cached.Inboxes != 1 {
+		t.Fatalf("cached count: %+v, %v", cached, err)
+	}
+	pair.link.set(true, true)
+	if _, err := device.WakeRemote(ctx); err != nil {
+		t.Fatal(err)
+	}
+	place, err := device.Place(ctx)
+	if err != nil || !place.Online {
+		t.Fatalf("after reconnect: %+v, %v", place, err)
+	}
+	for _, count := range []struct {
+		unread *MailInboxUnread
+		fresh  bool
+	}{
+		{unread: cached, fresh: false},
+		{unread: first, fresh: true},
+	} {
+		encoded, err := json.Marshal(count.unread)
+		var reply struct {
+			Fresh *bool `json:"fresh"`
+		}
+		if err != nil || json.Unmarshal(encoded, &reply) != nil || reply.Fresh == nil || *reply.Fresh != count.fresh {
+			t.Errorf("want fresh %t in the daemon reply: %s, %v", count.fresh, encoded, err)
+		}
+	}
+	// This is a local read decision. The receiver's wire reply is unchanged.
+	reply, err := mailRemoteTestPost(ctx, pair.handler, pair.peer, MailRemoteCallUnread, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reply.Close()
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(reply.Json, &fields) != nil || fields["fresh"] != nil {
+		t.Fatalf("unexpected paired reply: %s", reply.Json)
 	}
 }

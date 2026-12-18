@@ -178,6 +178,8 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		if err != nil {
 			return nil, nil, err
 		}
+		// Only the paired reader can determine whether its own read fell back to cache.
+		unread.Fresh = nil
 		return mailRemoteServeJson(unread, nil)
 	case MailRemoteCallFlags:
 		request := &mailRemoteFlagsRequest{}

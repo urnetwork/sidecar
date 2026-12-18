@@ -1,5 +1,7 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
+// The paired wake's public contract with controlled admissions, sends and clock changes.
+
 package sidecar_test
 
 import (
@@ -67,18 +69,21 @@ func mailRemoteWakeTestNew(t *testing.T, settings *sidecar.MailRemoteWakeSetting
 	return world
 }
 
+// Gives the worker a stable copy of the current admissions.
 func (self *mailRemoteWakeTestWorld) listPeers() []sidecar.Id {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.peers)
 }
 
+// Replaces the admissions for the next wake pass.
 func (self *mailRemoteWakeTestWorld) setPeers(peers ...sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.peers = peers
 }
 
+// Records each attempted delivery, including refused ones.
 func (self *mailRemoteWakeTestWorld) send(ctx context.Context, sidecarIds []sidecar.Id, topic string, version uint64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -86,12 +91,14 @@ func (self *mailRemoteWakeTestWorld) send(ctx context.Context, sidecarIds []side
 	return self.sendErr
 }
 
+// Selects the outcome of subsequent sends.
 func (self *mailRemoteWakeTestWorld) setSendErr(err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.sendErr = err
 }
 
+// Takes a stable snapshot of the recorded attempts.
 func (self *mailRemoteWakeTestWorld) sendList() []mailRemoteWakeTestSend {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -158,6 +165,7 @@ func mailRemoteWakeTestSorted(ids ...sidecar.Id) []sidecar.Id {
 	return slices.SortedFunc(slices.Values(ids), func(a sidecar.Id, b sidecar.Id) int { return bytes.Compare(a[:], b[:]) })
 }
 
+// Several messages for a sleeping device share the next wake.
 func TestMailRemoteWakeWakesAClosedPairedDeviceOncePerInterval(t *testing.T) {
 	phone := sidecar.NewId()
 	tablet := sidecar.NewId()
@@ -208,6 +216,7 @@ func TestMailRemoteWakeWakesAClosedPairedDeviceOncePerInterval(t *testing.T) {
 	}
 }
 
+// A live view silences its own wake without delaying a sleeping sibling.
 func TestMailRemoteWakeWaitsWhileTheViewPolls(t *testing.T) {
 	phone := sidecar.NewId()
 	tablet := sidecar.NewId()
@@ -242,6 +251,7 @@ func TestMailRemoteWakeWaitsWhileTheViewPolls(t *testing.T) {
 	}
 }
 
+// Recheck admissions after a wait and exclude the receiver itself.
 func TestMailRemoteWakeLeavesOutAnUnpairedAndItsOwnDevice(t *testing.T) {
 	phone := sidecar.NewId()
 	tablet := sidecar.NewId()
@@ -277,6 +287,7 @@ func TestMailRemoteWakeLeavesOutAnUnpairedAndItsOwnDevice(t *testing.T) {
 	}
 }
 
+// Only the existing repo change form reaches the hint sender.
 func TestMailRemoteWakeHintCarriesNothingOfTheMail(t *testing.T) {
 	mailbox := sidecar.NewId()
 	topic := sidecar.PushTopicEvs(mailbox)
@@ -320,6 +331,7 @@ func TestMailRemoteWakeHintCarriesNothingOfTheMail(t *testing.T) {
 	}
 }
 
+// A failed send still consumes the interval.
 func TestMailRemoteWakeCountsAFailedSendAndTriesAgainAtTheNextMail(t *testing.T) {
 	phone := sidecar.NewId()
 	world := mailRemoteWakeTestNew(t, nil, phone)
@@ -339,6 +351,7 @@ func TestMailRemoteWakeCountsAFailedSendAndTriesAgainAtTheNextMail(t *testing.T)
 	}
 }
 
+// Evict the least recently named device once the table fills.
 func TestMailRemoteWakeKeepsAtMostItsDevices(t *testing.T) {
 	settings := sidecar.DefaultMailRemoteWakeSettings()
 	settings.DeviceMaxCount = 2
@@ -367,6 +380,7 @@ func TestMailRemoteWakeKeepsAtMostItsDevices(t *testing.T) {
 	}
 }
 
+// Missing callbacks and invalid limits prevent startup.
 func TestMailRemoteWakeRefusesAWakeItCannotRun(t *testing.T) {
 	send := func(ctx context.Context, sidecarIds []sidecar.Id, topic string, version uint64) error { return nil }
 	peers := func() []sidecar.Id { return nil }
@@ -392,6 +406,7 @@ func TestMailRemoteWakeRefusesAWakeItCannotRun(t *testing.T) {
 	}
 }
 
+// Repeated teardown and late filings are harmless.
 func TestMailRemoteWakeClosedWakesNoOne(t *testing.T) {
 	phone := sidecar.NewId()
 	world := mailRemoteWakeTestNew(t, nil, phone)

@@ -136,30 +136,38 @@ func (self *mailRemoteCallBody) Close() error {
 // A read: the receiver's answer kept and read back from the cache, else the cache's copy while the receiver is away,
 // else the offline error. message names a message's read for the cache, "" for a view.
 func (self *mailRemoteCall) read(ctx context.Context, call string, value any, message string) (*MailRemoteReply, error) {
+	reply, _, err := self.readWithFreshness(ctx, call, value, message)
+	return reply, err
+}
+
+// Reports whether this read obtained a live answer. A different call may already have
+// restored the receiver's online status by the time a wake uses these counts.
+func (self *mailRemoteCall) readWithFreshness(ctx context.Context, call string, value any, message string) (*MailRemoteReply, bool, error) {
 	request, err := mailRemoteJson(value)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	cache := self.client.remoteCache()
 	reply, err := self.send(ctx, call, request)
 	if err != nil {
 		if _, offline := EvsHolderOfflineOf(err); offline && cache != nil {
 			if cached, found := cache.Get(call, request); found {
-				return cached, nil
+				return cached, false, nil
 			}
 		}
-		return nil, err
+		return nil, false, err
 	}
 	if cache == nil {
-		return reply, nil
+		return reply, true, nil
 	}
 	kept, keepErr := cache.Put(call, request, message, reply)
 	reply.Close()
 	if keepErr == nil {
-		return kept, nil
+		return kept, true, nil
 	}
 	// past the cache, or a store that failed: read it again, uncached
-	return self.send(ctx, call, request)
+	reply, err = self.send(ctx, call, request)
+	return reply, err == nil, err
 }
 
 // The offline error, where the binding does not list the receiver: an act then asks nothing, reserves no use of this
