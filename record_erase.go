@@ -319,6 +319,7 @@ type recordEraseJournalDocument struct {
 
 // One run card the re-entry folds again: its stream and run.
 type recordEraseJournalCard struct {
+	Turn            bool   `json:"turn,omitempty"`
 	Key             []byte `json:"key"`
 	StreamSidecarId Id     `json:"stream_sidecar_id"`
 	RefId           Id     `json:"ref_id"`
@@ -759,6 +760,10 @@ func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseInde
 	streamRefIds := read.refs
 	sources := indexRunCardSources(logKind)
 	keyDocuments := map[[indexIdByteCount]byte]*recordEraseJournalDocument{}
+	var turnEntries []*RecordReadEntry
+	if logKind == protocol.RepoKind_REPO_KIND_VAULT && read.current == nil && self.record.reader != nil {
+		turnEntries, _ = self.record.reader.EntriesOfKinds(logId, 0, RecordKindSessionEntry, RecordKindTranscript, RecordKindToolCall)
+	}
 	cards := []*recordEraseJournalCard{}
 	for _, entryId := range entryIds {
 		point, err := read.point(entryId)
@@ -807,6 +812,16 @@ func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseInde
 					return nil, nil, err
 				}
 				if keyDocuments[key] == nil {
+					for _, name := range indexRecordTurnNames(turnEntries, entryCopy.StreamSidecarId, runId) {
+						turnKey, err := index.DocKey(refId, name)
+						if err := read.checked(err); err != nil {
+							return nil, nil, err
+						}
+						if keyDocuments[turnKey] == nil {
+							keyDocuments[turnKey] = &recordEraseJournalDocument{Key: bytes.Clone(turnKey[:]), ThroughEpoch: true}
+							cards = append(cards, &recordEraseJournalCard{Key: bytes.Clone(turnKey[:]), StreamSidecarId: entryCopy.StreamSidecarId, RefId: refId, RunId: runId, Turn: true})
+						}
+					}
 					keyDocuments[key] = &recordEraseJournalDocument{Key: bytes.Clone(key[:]), ThroughEpoch: true}
 					cards = append(cards, &recordEraseJournalCard{
 						Key: bytes.Clone(key[:]), StreamSidecarId: entryCopy.StreamSidecarId, RefId: refId, RunId: runId,
@@ -1379,7 +1394,7 @@ func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEra
 		}
 		streamSidecarId := card.StreamSidecarId
 		stream := newIndexRecordReaderStream(reader, logId, index.LogKind(), streamSidecarId, card.RefId)
-		input := &IndexReenterCard{
+		input := &IndexReenterCard{Turn: card.Turn,
 			Key:    [indexIdByteCount]byte(card.Key),
 			Stream: stream,
 			RunId:  card.RunId,

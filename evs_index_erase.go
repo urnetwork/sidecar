@@ -970,6 +970,8 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 
 // One run card a re-entry folds again.
 type IndexReenterCard struct {
+	// A vault turn uses the same source fold, with its own document key.
+	Turn bool
 	// Its doc_key, as the CUT listed it through its epoch.
 	Key [indexIdByteCount]byte
 	// Its stream, which this device holds, and the run.
@@ -1131,6 +1133,34 @@ func (self *IndexEraser) reenterAttempt(ctx context.Context, args *IndexReenterA
 			// a fold with no entry is no document, and the card is gone from search
 			result.SkippedCount += 1
 			continue
+		}
+		if card.Turn {
+			if card.Stream.LogKind() != protocol.RepoKind_REPO_KIND_VAULT {
+				return 0, errIndexEraseArgs
+			}
+			entries, err := card.Stream.Entries(ctx, head)
+			if err != nil {
+				return 0, err
+			}
+			turns, err := indexTurnDocuments(&indexRunCardArgs{logKind: card.Stream.LogKind(), entries: entries, runId: card.RunId, epoch: epoch, erasedAtEpoch: erasedAtEpoch, settings: recordSettings, format: self.args.format}, document)
+			if err != nil {
+				return 0, err
+			}
+			document = nil
+			for _, turn := range turns {
+				turnKey, err := indexDocKey(self.args.refKey, card.Stream.RefId(), turn.Name, turn.Chunk)
+				if err != nil {
+					return 0, err
+				}
+				if turnKey == card.Key {
+					document = turn
+					break
+				}
+			}
+			if document == nil {
+				result.SkippedCount++
+				continue
+			}
 		}
 		key, err := indexDocKey(self.args.refKey, card.Stream.RefId(), document.Name, document.Chunk)
 		if err != nil {

@@ -71,7 +71,7 @@ type inferDirectResult struct {
 // Steps 2 to 5 on a new connection: the result of an authorized attempt, beside errInferDirectWindowMissed for a window
 // missed or the call's error; no result where the attempt ended before an authorization.
 func (self *InferDirectPath) attempt(ctx context.Context, call *InferCall, plan *inferDirectPlan, attempt int, emit InferEmit) (*inferDirectResult, error) {
-	conn, err := self.open(ctx, plan.direct.ApiHost)
+	conn, err := self.open(ctx, call, plan.direct.ApiHost)
 	if err != nil {
 		return nil, err
 	}
@@ -188,25 +188,28 @@ func (self *inferDirectConn) close() {
 	self.session.Close()
 }
 
-// Step 2's connection to host, through auto egress, preferring an exit other than the last call's: capacity where no
-// window opens, the host does not resolve or the dial or the TLS handshake fails.
-func (self *InferDirectPath) open(ctx context.Context, host string) (*inferDirectConn, error) {
-	args := &ServiceEgressDialArgs{Egress: AclComputeEgressAuto}
+// Step 2's connection to host, by the choice checked at admission. Auto
+// prefers an exit other than the last call's, in the same selected country.
+func (self *InferDirectPath) open(ctx context.Context, call *InferCall, host string) (*inferDirectConn, error) {
+	choice := call.Egress
+	if choice == "" {
+		choice = ModelEgressAuto
+	}
 	lastExit := func() *Id {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.lastExit
 	}()
-	if lastExit != nil {
-		args.Exclude = []Id{*lastExit}
-	}
-	session, err := self.egress.Session(ctx, args)
-	if err != nil && lastExit != nil {
-		// no other exit: any, rather than none
-		session, err = self.egress.Session(ctx, &ServiceEgressDialArgs{Egress: AclComputeEgressAuto})
-	}
+	session, err := self.egress.open(ctx, &modelEgressRequest{choice: choice, provider: call.Entry.Provider, avoid: lastExit})
 	if err != nil {
-		return nil, newInferError(InferErrorCapacity, "no egress reaches the provider: %s", err)
+		if ctx.Err() != nil {
+			return nil, inferErrorOf(ctx.Err())
+		}
+		if call.Egress != "" {
+			return nil, newInferError(InferErrorEgressUnavailable, "%s", err)
+		}
+		// A legacy caller with no bound choice reports provider capacity.
+		return nil, newInferError(InferErrorCapacity, "%s", err)
 	}
 	connectCtx, cancel := context.WithTimeout(ctx, self.settings.DirectConnectTimeout)
 	defer cancel()
