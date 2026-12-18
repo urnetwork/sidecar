@@ -95,8 +95,20 @@ func (self *Sidecar) islandPairingCandidates(ctx context.Context) ([]*IslandPair
 
 // GET /sidecar/identity?client_id=<id>'s answer as pairing reads it: the sidecar it names and api's tagged word.
 type islandPairingIdentityReply struct {
-	SidecarId *Id   `json:"sidecar_id"`
-	Tagged    *bool `json:"tagged"`
+	SidecarId         *Id    `json:"sidecar_id"`
+	Tagged            *bool  `json:"tagged"`
+	IdentityPublicKey []byte `json:"identity_public_key"`
+	IdentityAlg       string `json:"identity_alg"`
+	Status            string `json:"status"`
+}
+
+// A joiner must also match the client's current active identity at api. Neither a missing tagged
+// flag nor an old sidecar id under a different key is sufficient.
+func (self *islandPairingIdentityReply) matchesJoiner(peer *StoragePeer) bool {
+	return self != nil && peer != nil && self.Tagged != nil && !*self.Tagged &&
+		self.SidecarId != nil && *self.SidecarId == peer.SidecarId && peer.SidecarId != (Id{}) &&
+		self.Status == "active" && self.IdentityAlg == configIdentityAlgDouble &&
+		configIdentityKeyValid(self.IdentityPublicKey) && bytes.Equal(self.IdentityPublicKey, peer.IdentityPublicKey)
 }
 
 // Whether api lists clientId as tagged. An api that cannot be asked, or that answers without the field, is an error,
@@ -112,7 +124,7 @@ func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool
 // API may narrow a verified stream's eligibility. It cannot establish a store designation or a key.
 func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StoragePeer) bool {
 	reply, err := self.storagePairingIdentity(ctx, peer.ClientId)
-	if err != nil || *reply.Tagged || *reply.SidecarId != peer.SidecarId {
+	if err != nil || !reply.matchesJoiner(peer) {
 		return false
 	}
 	mode, holder, _ := self.storageModeAndHolder()

@@ -504,3 +504,35 @@ func TestStoragePairRouteMountsOnAnIslandAlone(t *testing.T) {
 		}
 	}
 }
+
+// A verified stream that outlives the client's active binding cannot use an old pairing to join.
+func TestStoragePairRouteJoinRequiresActiveClientBinding(t *testing.T) {
+	id, other := NewId(), NewId()
+	peer := &StoragePeer{SidecarId: id, IdentityPublicKey: bridge.TestSigningKey("pair-join-client").PublicKey()}
+	untagged, tagged := false, true
+	active := islandPairingIdentityReply{
+		SidecarId: &id, Tagged: &untagged, Status: "active",
+		IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: peer.IdentityPublicKey,
+	}
+	if !active.matchesJoiner(peer) {
+		t.Fatal("the active same-key client was refused")
+	}
+	for _, change := range []func(*islandPairingIdentityReply){
+		func(reply *islandPairingIdentityReply) { reply.Tagged = nil },
+		func(reply *islandPairingIdentityReply) { reply.Tagged = &tagged },
+		func(reply *islandPairingIdentityReply) { reply.Status = "revoked" },
+		func(reply *islandPairingIdentityReply) { reply.Status = "" },
+		func(reply *islandPairingIdentityReply) { reply.SidecarId = &other },
+		func(reply *islandPairingIdentityReply) { reply.IdentityAlg = "" },
+		func(reply *islandPairingIdentityReply) { reply.IdentityPublicKey = nil },
+		func(reply *islandPairingIdentityReply) {
+			reply.IdentityPublicKey = bridge.TestSigningKey("replacement").PublicKey()
+		},
+	} {
+		reply := active
+		change(&reply)
+		if reply.matchesJoiner(peer) {
+			t.Fatal("an unverified or superseded client binding matched")
+		}
+	}
+}
