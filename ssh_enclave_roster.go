@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Sponsor inventory and attach for one measured agents' incarnation.
 // Neither the list nor the dialer accepts addresses or key material

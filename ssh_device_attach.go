@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The device endpoint's common checks (QD-1417, QD-1418, QD-2006).
 // A device has no attestation. Its SSH host key must be live in the

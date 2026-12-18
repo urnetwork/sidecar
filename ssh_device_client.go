@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The calling end of a native device attach. Dial the selected device
 // through the overlay, check its registered key before sending a signed
