@@ -204,6 +204,8 @@ func sessionHarnessRender(context *SessionRenderContext, id string, meterShare b
 		}
 		if message != nil {
 			request.Messages = append(request.Messages, message)
+		} else if entry, err := sessionHarnessEntryOf(node.Item); err == nil && entry.Type() == HarnessPiEntryModelChange {
+			request.noteCacheEffort(entry.object.str("previousModelId"), entry.object.str("modelId"))
 		}
 	}
 	return request, nil
@@ -357,7 +359,9 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 	switch entry.Type() {
 	case HarnessPiEntryCompaction:
 		summary, _, _, _ := entry.Compaction()
-		return userText(sessionHarnessCompactionLead + summary), nil
+		m := userText(sessionHarnessCompactionLead + summary)
+		m.cacheSummary = true
+		return m, nil
 	case HarnessPiEntryBranchSummary:
 		summary := ""
 		json.Unmarshal(entry.Field("summary"), &summary)
@@ -365,7 +369,9 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 	case HarnessPiEntryCustomMessage:
 		content := ""
 		json.Unmarshal(entry.Field("content"), &content)
-		return userText(content), nil
+		m := userText(content)
+		m.cacheSummary = harnessIsCustomMessageOf(entry, harnessCompactionSummaryCustomType)
+		return m, nil
 	case HarnessPiEntryMessage:
 	default:
 		// model and effort changes, usage, custom state and links render nothing
@@ -440,7 +446,9 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 		json.Unmarshal(message.Field("command"), &command)
 		return userText("$ " + command + "\n" + message.Text()), nil
 	case HarnessPiRoleCompactionSummary:
-		return userText(sessionHarnessCompactionLead + message.Text()), nil
+		m := userText(sessionHarnessCompactionLead + message.Text())
+		m.cacheSummary = true
+		return m, nil
 	case HarnessPiRoleBranchSummary:
 		return userText(sessionHarnessBranchLead + message.Text()), nil
 	}

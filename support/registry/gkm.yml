@@ -1,2 +1,8 @@
 # gkm owns identifiers 6000–6999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: group_joined, number: 6000, severity: info, fields: [count]}
+  - {code: rekeyed, number: 6001, severity: info, fields: [count]}
+  - {code: welcome_late, number: 6002, severity: degraded, fields: [count]}
+  - {code: delivery_refused, number: 6003, severity: failed, fields: [count]}
