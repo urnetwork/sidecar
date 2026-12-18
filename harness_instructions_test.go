@@ -727,7 +727,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := &harnessToolSet{coreSkill: "core skill", skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
-	sections := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "Person's rule.", false)
+	sections := harnessModeSections(HarnessModeGuided, saltLine, "", set.coreSkill, set, "Person's rule.", false)
 	now := time.UnixMilli(1_765_000_000_000)
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
 	item, err := entry.Json()
@@ -767,7 +767,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 
 	// a continuation writes the section even when it is empty, so the continued run's text is cleared, and the empty
 	// section counts nothing against the budget
-	cleared := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", true)
+	cleared := harnessModeSections(HarnessModeGuided, saltLine, "", set.coreSkill, set, "", true)
 	held := false
 	for _, section := range cleared {
 		if section.Name == harnessPersonInstructionsSection {
@@ -777,7 +777,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	if !held {
 		t.Fatalf("a continuation's sections: %v", cleared)
 	}
-	if fresh := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", false); len(fresh) != 2 {
+	if fresh := harnessModeSections(HarnessModeGuided, saltLine, "", set.coreSkill, set, "", false); len(fresh) != 2 {
 		t.Fatalf("a new run without standing instructions wrote %d sections", len(fresh))
 	}
 }
