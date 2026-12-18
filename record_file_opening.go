@@ -16,7 +16,7 @@ import (
 // Only these kinds can carry a FileLink directly or inside an opening.
 func recordFileBodyKind(kind RecordKind) bool {
 	switch kind {
-	case RecordKindTranscript, RecordKindToolCall, RecordKindSessionEntry, RecordKindCopy:
+	case RecordKindTranscript, RecordKindToolCall, RecordKindSessionEntry, RecordKindCopy, RecordKindDisclosure:
 		return true
 	}
 	return false
@@ -124,6 +124,10 @@ func recordFileOpeningAllowed(auth RecordAuthView, opened *RecordOpened, fields 
 		return len(typed.Links) == 0
 	case *protocol.SessionEntryBody:
 		return len(typed.Links) == 0
+	case *protocol.DisclosureBody:
+		// A file transfer approves its own plaintext handoff. It does
+		// not also approve sharing the linked proof of that handoff.
+		return typed.Act != RecordDisclosureActFile && typed.File == nil && recordDisclosureValidate(typed) == nil
 	}
 	return false
 }
