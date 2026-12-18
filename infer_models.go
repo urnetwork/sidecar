@@ -383,7 +383,10 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
-	Default string `json:"default,omitempty"`
+	// Retention is part of the member harness config beside the models key.
+	CacheLonger     string `json:"cache_longer,omitempty"`
+	CacheLongerLine string `json:"cache_longer_line,omitempty"`
+	Default         string `json:"default,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
@@ -414,6 +417,10 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		Egress:     key.Egress,
 		Harness:    key.Harness,
 	}
+	if read != nil && read.Config != nil {
+		settings.CacheLonger = harnessCacheLongerMode(read.Config)
+		settings.CacheLongerLine = HarnessCacheLongerLine
+	}
 	if 0 < len(key.Agents) {
 		settings.Agents = map[string]string{}
 		for label, agent := range key.Agents {
@@ -443,6 +450,8 @@ func (self *InferModelEgressChange) Check() error {
 // A change to the person's models key (§16.4), ur models set's and an app's Models().SetSettings: each set field
 // changes, each nil or empty one stays.
 type InferModelsChange struct {
+	// A single confirmation changes this retention setting alone.
+	CacheLonger *string `json:"cache_longer,omitempty"`
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
 	TeeOnly *bool   `json:"tee_only,omitempty"`
@@ -462,12 +471,15 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+	return self.CacheLonger == nil && self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
 // Applies the change to key; CACL's writer checks the key whole after.
 func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
+	if self.CacheLonger != nil {
+		return ErrModelsKeyInvalid
+	}
 	if egress := self.Egress; egress != nil {
 		if err := egress.Check(); err != nil {
 			return err
@@ -524,6 +536,17 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChange) (*InferModelsSettings, error) {
 	if change == nil || change.Empty() {
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
+	}
+	if mode := change.CacheLonger; mode != nil {
+		rest := *change
+		rest.CacheLonger = nil
+		if !rest.Empty() {
+			return nil, ErrModelsKeyInvalid
+		}
+		if err := self.SetHarnessCacheLonger(ctx, *mode, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}); err != nil {
+			return nil, err
+		}
+		return self.InferModelsSettings(ctx)
 	}
 	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, change.Apply)
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // How an engine or a path hands the router its events. It never blocks: the router holds what its reader has not
@@ -50,6 +51,8 @@ type InferCall struct {
 	Floor ComputeLabel
 	// The router consumes this check before an ordinary remote call reaches its path or Check returns.
 	recheckRemoteAdmission *inferRemoteAdmission
+	// The head retention which paid for this call. Zero means shortest.
+	cacheRetention time.Duration
 }
 
 // A pending remote admission check. Its pointer keeps InferCall comparable.

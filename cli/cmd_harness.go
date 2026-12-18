@@ -550,7 +550,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessLeave, nil
 	case trimmed == "/help":
 		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
-			"/abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
+			"/cache-longer [auto|off] shows or changes provider retention. /abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
 			"/quit leaves it open"
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
@@ -577,6 +577,8 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil
+	case trimmed == "/cache-longer" || strings.HasPrefix(trimmed, "/cache-longer "):
+		return urHarnessContinue, self.cacheLonger(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/cache-longer")))
 	case trimmed == "/read":
 		return urHarnessContinue, self.markRead(ctx)
 	case trimmed == "/abort":

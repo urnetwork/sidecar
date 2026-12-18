@@ -1,0 +1,170 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// A provider counter counts only shared heads whose first token has been
+// emitted. Setup, accounting and attestation events cannot unlock followers.
+func TestInferCacheFanout(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		tokens    int
+		minTokens int64
+		p95       time.Duration
+		timeout   time.Duration
+		wait      bool
+	}{
+		{name: "shared", tokens: 60000, wait: true},
+		{name: "short", tokens: 2000},
+		{name: "provider minimum", tokens: 6000, minTokens: 8000},
+		{name: "catalog p95", tokens: 60000, p95: 3 * time.Second, timeout: 3 * time.Second, wait: true},
+		{name: "upper bound", tokens: 60000, p95: time.Minute, timeout: 30 * time.Second, wait: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clock := newHarnessTestClock()
+			settings := DefaultInferSettings()
+			router := &inferRouter{settings: settings, fanout: newInferCacheFanout(settings.CacheFanout, clock), background: newInferBackground(settings, clock)}
+			var attempts, misses, hits, committed atomic.Int32
+			var warm atomic.Bool
+			run := NewId()
+			opened := make(chan struct{}, 3)
+			issue := make(chan struct{})
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			provider := func(ctx context.Context, call *InferCall, emit InferEmit) error {
+				attempts.Add(1)
+				if warm.Load() {
+					hits.Add(1)
+				} else {
+					misses.Add(1)
+				}
+				emit(&InferEvent{Kind: InferEventStart})
+				opened <- struct{}{}
+				select {
+				case <-issue:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				warm.Store(true)
+				emit(&InferEvent{Kind: InferEventText, Text: "answer"})
+				return nil
+			}
+			finished := make(chan error, 3)
+			launch := func(input string) {
+				call := testInferCacheFanoutCall(run, test.tokens, input)
+				call.Entry.Remote.Cache.MinPrefixTokens = test.minTokens
+				call.Request.cacheFirstTokenP95 = test.p95
+				call.recheckRemoteAdmission = &inferRemoteAdmission{check: func(ctx context.Context) *InferError { committed.Add(1); return nil }}
+				go func() {
+					stream, err := router.dispatch(ctx, call, provider, false)
+					if err == nil {
+						for event := range stream {
+							if event.Kind == InferEventError {
+								err = event.Error
+							}
+						}
+					}
+					finished <- err
+				}()
+			}
+			launch("A")
+			select {
+			case <-opened:
+			case <-ctx.Done():
+				t.Fatal("provider failed to open")
+			}
+			launch("B")
+			launch("C")
+			if test.wait {
+				if err := clock.AwaitTimers(ctx, 2); err != nil {
+					t.Fatal(err)
+				}
+				if attempts.Load() != 1 || committed.Load() != 1 {
+					t.Fatal("followers went out before a token")
+				}
+				if test.timeout > 0 {
+					clock.Advance(test.timeout - time.Nanosecond)
+					if attempts.Load() != 1 {
+						t.Fatal("timeout too early")
+					}
+					clock.Advance(time.Nanosecond)
+				}
+			}
+			if !test.wait || test.timeout > 0 {
+				select {
+				case <-opened:
+				case <-ctx.Done():
+					t.Fatal("provider failed to open")
+				}
+				select {
+				case <-opened:
+				case <-ctx.Done():
+					t.Fatal("provider failed to open")
+				}
+			}
+			close(issue)
+			for range 3 {
+				if err := <-finished; err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := int32(0)
+			if test.wait && test.timeout == 0 {
+				want = 2
+			}
+			if hits.Load() != want || misses.Load() != 3-want || committed.Load() != 3 || clock.TimerCount() != 0 {
+				t.Fatalf("hits %d misses %d admissions %d timers %d", hits.Load(), misses.Load(), committed.Load(), clock.TimerCount())
+			}
+		})
+	}
+}
+
+// Construct calls with a common system message and distinct user input.
+func testInferCacheFanoutCall(run Id, tokens int, input string) *InferCall {
+	message := func(role InferRole, text string) *InferMessage {
+		return &InferMessage{Role: role, Parts: []*InferPart{{Kind: InferPartText, Text: text}}}
+	}
+	return &InferCall{Name: "test-example-high", Entry: &InferCatalogEntry{Kind: InferCatalogKindTee, Remote: &InferRemoteModel{ProviderModelId: "pin", Cache: &InferRemoteCache{Mode: InferCacheModeAutomatic}}}, Request: &InferRequest{affinity: &InferAffinity{RunId: run}, Messages: []*InferMessage{message(InferRoleSystem, strings.Repeat("head", tokens)), message(InferRoleUser, input)}}}
+}
+
+// Cancellation affects only its own waiter. A different run, provider
+// pin, or changed fixed text never uses another head's wait.
+func TestInferCacheFanoutIsolation(t *testing.T) {
+	clock := newHarnessTestClock()
+	table := newInferCacheFanout(nil, clock)
+	run := NewId()
+	one := testInferCacheFanoutCall(run, 60000, "first")
+	release, err := table.enter(t.Context(), one, 0)
+	if err != nil || release == nil {
+		t.Fatal("missing leader")
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if next, err := table.enter(ctx, one, 0); err != context.Canceled || next != nil {
+		t.Fatal("cancelled wait did not end")
+	}
+	changed := testInferCacheFanoutCall(run, 60000, "first")
+	changed.Entry.Remote.ProviderModelId = "other"
+	for _, call := range []*InferCall{testInferCacheFanoutCall(NewId(), 60000, "first"), testInferCacheFanoutCall(run, 60001, "first"), changed} {
+		end, err := table.enter(t.Context(), call, 0)
+		if err != nil || end == nil {
+			t.Fatal("separate prefix did not open")
+		}
+		end()
+	}
+	if len(table.active) != 1 {
+		t.Fatal("wrong head released")
+	}
+	release()
+	if len(table.active) != 0 {
+		t.Fatal("completed head retained")
+	}
+}

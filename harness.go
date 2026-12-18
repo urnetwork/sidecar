@@ -441,6 +441,7 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger

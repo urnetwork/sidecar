@@ -124,6 +124,8 @@ type ComputePolicyBuildSettings struct {
 	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
 	// and production alike.
 	TeeTransportSignable bool
+	// Whether every release still in use reads the cache policy. Held by default.
+	CacheSignable bool
 	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
 	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
 	// as TeeTransportSignable, a release from before the reader refusing the whole policy. A sitting turns it on once
@@ -141,6 +143,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		PolicyExpiryWarning:      14 * 24 * time.Hour,
 		TicketHorizonWarning:     7 * 24 * time.Hour,
 		TeeTransportSignable:     false,
+		CacheSignable:            false,
 		CloudEndorsementSignable: false,
 	}
 }
@@ -181,6 +184,8 @@ type ComputePolicyChangeSet struct {
 	Models []*ComputePolicyModelChange `json:"models,omitempty"`
 	// The direct line, replaced whole: its providers and limited_use.
 	Direct *ComputePolicyDirectLine `json:"direct,omitempty"`
+	// Whole signed cache policy.
+	Cache *ComputePolicyCache `json:"cache,omitempty"`
 	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
 	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
 	Search   json.RawMessage `json:"search,omitempty"`
@@ -443,6 +448,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkPlans(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkCachePublication(parsed); err != nil {
+		return nil, err
+	}
 	if err := self.checkTeeTransport(parsed); err != nil {
 		return nil, err
 	}
@@ -513,6 +521,10 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	if changes.Tcb != nil {
 		policy.Tcb = *changes.Tcb
 		note("tcb replaced")
+	}
+	if changes.Cache != nil {
+		policy.Cache = changes.Cache
+		note("cache limits replaced")
 	}
 	if changes.Direct != nil {
 		policy.Direct = *changes.Direct
@@ -1068,6 +1080,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkPlans(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkCachePublication(policy); err != nil {
 		return nil, err
 	}
 	if err := self.checkTeeTransport(policy); err != nil {

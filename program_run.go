@@ -240,7 +240,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	programId := program.Id
 	spec.Program = &programId
-	start := &harnessAgentStart{}
+	start := &harnessAgentStart{programVersion: version.EntryId}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}

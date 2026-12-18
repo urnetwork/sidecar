@@ -127,6 +127,7 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	cacheBurst   *harnessCacheBurst
 	harness      *Harness
 	id           Id
 	statusCardId Id
@@ -258,11 +259,13 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
-	continuation *HarnessContinuation
-	parent       *harnessAgent
-	depth        int
-	taintReasons []RunTaintReason
-	marks        HarnessMark
+	programVersion Id
+	cacheBurst     *harnessCacheBurst
+	continuation   *HarnessContinuation
+	parent         *harnessAgent
+	depth          int
+	taintReasons   []RunTaintReason
+	marks          HarnessMark
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -337,6 +340,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agentId, runId := NewId(), NewId()
+	if start.programVersion != (Id{}) && spec.Program != nil && continuation == nil && start.parentHead == nil {
+		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
+	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program}
 	name, err := self.skill.Register(ctx, registration)
@@ -367,6 +373,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
+		cacheBurst:   start.cacheBurst,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -423,11 +430,17 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if start.parentHead != nil {
 		parentSaltLine = start.parentHead.saltLine
 	}
+	if start.cacheBurst != nil {
+		parentSaltLine = start.cacheBurst.salt
+	}
 	saltLine, err := harnessCacheSaltLine(continuation, parentSaltLine)
 	if err != nil {
 		return err
 	}
 	self.saltLine = saltLine
+	if self.cacheBurst != nil {
+		self.cacheBurst.salt = saltLine
+	}
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the head's
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
