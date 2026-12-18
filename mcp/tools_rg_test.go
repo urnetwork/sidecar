@@ -12,6 +12,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Mirror the ref version the synthetic listing exposes.
@@ -41,16 +42,23 @@ func (self *testRgMcpNetwork) EvsRepo(id sidecar.Id) McpEvsRepo {
 // sees the trusted count and only a fenced include shows outside lines.
 func TestEvsRgPinnedTaint(t *testing.T) {
 	env := newTestEvsRepoEnv(t)
-	spool, err := sidecar.NewSpool(env.network.LocalStore(), sidecar.DefaultSidecarSettings().Ingest)
+	// The fixture's catalog uses an in-memory file store. Use a synthetic
+	// enrollment for the spool so it has the real sealed personal list.
+	net := sidecartest.NewNet(t.Context(), sidecartest.DefaultNetSettings())
+	defer net.Close()
+	device, err := net.AddSidecar("reader", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, err := device.Sidecar().Spool()
 	if err != nil {
 		t.Fatal(err)
 	}
 	env.network.spool = spool
-	list, err := sidecar.NewRedactionList(nil)
+	list, err := device.Sidecar().Redactions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spool.Redactor().SetList(list, func() bool { return true })
 	env.daemon.hostNetwork(env.networkId, &testRgMcpNetwork{fakeMcpEvsNetwork: env.evs})
 	catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
 	addEvsRg(catalog)
