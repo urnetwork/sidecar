@@ -32,10 +32,14 @@ func init() {
 }
 
 func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.statusNeedsDoctor = false
 	stats, _ := options.Bool("--stats")
 	reply := &urStatusReply{}
 	callErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{Stats: stats}, false, reply)
 	if callErr == nil {
+		if reply.Version != "" && reply.Version != sidecar.Version {
+			cli.statusNeedsDoctor = true
+		}
 		printUrStatus(cli, reply)
 		for _, section := range urStatusSections {
 			section(ctx, cli)
@@ -49,7 +53,14 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		fmt.Fprintf(cli.stdout, "hosts:      not probed: %s\n", err)
 	} else {
-		printUrHostReport(cli, cli.reportHosts(ctx, list))
+		report := cli.reportHosts(ctx, list)
+		printUrHostReport(cli, report)
+		if len(urDoctorHostFailures(report)) > 0 {
+			cli.statusNeedsDoctor = true
+		}
+	}
+	if callErr != nil || err != nil || cli.statusNeedsDoctor {
+		fmt.Fprintln(cli.stdout, "ur doctor checks this computer's setup and fixes what it can")
 	}
 	return callErr
 }
