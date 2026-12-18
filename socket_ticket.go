@@ -14,14 +14,26 @@
 // its config decides a dial (§9.6's step 6). Errors never repeat a name, which may be a private one
 // (I-13). No key is created, derived or unwrapped here, so nothing calls testHookSecret: a signing key
 // comes from whatever loads it.
+//
+// What admits a ticket is its MAC (owner decision 821; §9.6's step 1, D-SOCK-23): HMAC-SHA256 under the ticket_key
+// the listener's own lease holds, which the service drew for that listen and gives the listener in each registration
+// answer, over "urnetwork-sidecar-v1/socket-ticket", a 0x00 and the ticket's bytes as received. Only the service and
+// that listener hold the key, so whoever finds the service's Ed25519 key forges no ticket, and a MAC keeps a ticket
+// inside StreamOpen.ticket's 512 B, where a double signature would not fit. The signature stays beside it as reach
+// evidence, the service's word and no more (§2.6's Algorithms): AdmitSocketTicket checks the MAC and then the
+// evidence, failing closed on either, and VerifySocketTicket checks the evidence alone, for a dialer and for anyone
+// else who holds no lease key, and admits nothing.
 
 package sidecar
 
 import (
 	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -46,6 +58,17 @@ const (
 	socketTicketIdByteCount = 16
 )
 
+// §9.6's ticket MAC (owner decision 821; D-SOCK-23): cryptographic constants, the key and the tag of HMAC-SHA256, and
+// the label every MAC begins with, so no other HMAC under a lease key reads as a ticket's.
+const (
+	// A lease's ticket_key: 32 random bytes the service draws for one listen.
+	SocketTicketKeyByteCount = 32
+	// SignedSocketTicket.mac: one HMAC-SHA256 tag.
+	SocketTicketMacByteCount = sha256.Size
+	// What the MAC covers first, then a 0x00 and the ticket's bytes as received.
+	SocketTicketMacLabel = "urnetwork-sidecar-v1/socket-ticket"
+)
+
 var (
 	// Past a bound, undecodable, or a ticket §9.6 does not allow, such as one with both a name and a
 	// token path.
@@ -54,6 +77,9 @@ var (
 	ErrSocketTicketKeyUnknown = errors.New("socket ticket key unknown")
 	// The named key has passed its expiry.
 	ErrSocketTicketKeyExpired = errors.New("socket ticket key expired")
+	// The MAC does not verify under any ticket_key the holder was given for the listen, or there is none (§9.6's
+	// step 1, D-SOCK-23).
+	ErrSocketTicketMac = errors.New("socket ticket MAC does not verify")
 )
 
 // A service key, as registration responses and GET /socket/keys publish it (§9.8). Keys rotate every
@@ -148,9 +174,10 @@ func checkSocketTicket(ticket *protocol.SocketTicket) error {
 	return fmt.Errorf("%w: a plaintext name outside the edge namespaces and evs/store", ErrSocketTicketMalformed)
 }
 
-// What StreamOpen.ticket carries once marshaled, for a key the service holds under keyId. Signs exactly
-// the bytes it returns, so nothing downstream re-encodes them. Refuses what VerifySocketTicket would and
-// a ticket past §9.6's bounds, so a Find never hands out what a listener must refuse.
+// The ticket's evidence, for a key the service holds under keyId: a SignedSocketTicket with no MAC yet, which
+// MacSocketTicket completes for the listener's lease (IssueSocketTicket does both). Signs exactly the bytes it
+// returns, so nothing downstream re-encodes them. Refuses what VerifySocketTicket would and a ticket that would be
+// past §9.6's bounds once its MAC is added, so a Find never hands out what a listener must refuse.
 func SignSocketTicket(keyId string, privateKey ed25519.PrivateKey, ticket *protocol.SocketTicket) (*protocol.SignedSocketTicket, error) {
 	if keyId == "" {
 		return nil, fmt.Errorf("%w: no key id", ErrSocketTicketMalformed)
@@ -177,16 +204,117 @@ func SignSocketTicket(keyId string, privateKey ed25519.PrivateKey, ticket *proto
 			bridge.SignedBytes(SocketTicketPurpose, bridge.SignedType_SIGNED_SOCKET_TICKET, ticketBytes),
 		),
 	}
-	if size := proto.Size(signedTicket); signedSocketTicketMaxByteCount < size {
+	// the MAC MacSocketTicket adds counts against StreamOpen.ticket's 512 B already
+	if size := proto.Size(signedTicket) + socketTicketMacFieldByteCount(); signedSocketTicketMaxByteCount < size {
 		return nil, fmt.Errorf("%w: a signed ticket of %d bytes", ErrSocketTicketMalformed, size)
 	}
 	return signedTicket, nil
 }
 
-// The ticket in received, StreamOpen.ticket's bytes or a SocketFindTicket's, once it verifies under the
-// key it names. keys is the holder's newest set, and nowMillis the holder's clock as the service's:
-// local time plus the server_time offset, or for the service its own. Any error is admission step 1's
-// invalid (§9.6).
+// The bytes SignedSocketTicket.mac takes on the wire: its tag, its length and the tag of HMAC-SHA256.
+func socketTicketMacFieldByteCount() int {
+	return protowire.SizeTag(4) + protowire.SizeBytes(SocketTicketMacByteCount)
+}
+
+// §9.6's MAC of ticketBytes, the SocketTicket as signed and received, under a lease's ticketKey (D-SOCK-23):
+// HMAC-SHA256(ticket_key, "urnetwork-sidecar-v1/socket-ticket" || 0x00 || ticket).
+func socketTicketMac(ticketKey []byte, ticketBytes []byte) []byte {
+	mac := hmac.New(sha256.New, ticketKey)
+	mac.Write([]byte(SocketTicketMacLabel))
+	mac.Write([]byte{0})
+	mac.Write(ticketBytes)
+	return mac.Sum(nil)
+}
+
+// Puts the MAC under ticketKey, the ticket_key of the lease the ticket names, on signedTicket, which SignSocketTicket
+// made (§9.6, D-SOCK-23). Refuses a key of another length than SocketTicketKeyByteCount, so no ticket goes out under a
+// key a listener was never given, and a ticket past StreamOpen.ticket's 512 B.
+func MacSocketTicket(signedTicket *protocol.SignedSocketTicket, ticketKey []byte) error {
+	if signedTicket == nil {
+		return fmt.Errorf("%w: no ticket", ErrSocketTicketMalformed)
+	}
+	if len(ticketKey) != SocketTicketKeyByteCount {
+		return fmt.Errorf("%w: a ticket key of %d bytes", ErrSocketTicketMac, len(ticketKey))
+	}
+	signedTicket.Mac = socketTicketMac(ticketKey, signedTicket.GetTicket())
+	if size := proto.Size(signedTicket); signedSocketTicketMaxByteCount < size {
+		return fmt.Errorf("%w: a signed ticket of %d bytes", ErrSocketTicketMalformed, size)
+	}
+	return nil
+}
+
+// What a Find hands out for one listener: the ticket signed under the service's key keyId as evidence and MACed under
+// ticketKey, the ticket_key of the listener's lease (§9.6, D-SOCK-23). SignSocketTicket and MacSocketTicket's
+// refusals.
+func IssueSocketTicket(keyId string, privateKey ed25519.PrivateKey, ticketKey []byte, ticket *protocol.SocketTicket) (*protocol.SignedSocketTicket, error) {
+	signedTicket, err := SignSocketTicket(keyId, privateKey, ticket)
+	if err != nil {
+		return nil, err
+	}
+	if err := MacSocketTicket(signedTicket, ticketKey); err != nil {
+		return nil, err
+	}
+	return signedTicket, nil
+}
+
+// Whether signedTicket's MAC verifies under one of ticketKeys. A MAC of another length, and a key of another length,
+// verify nothing. Compared in constant time.
+func socketTicketMacHolds(signedTicket *protocol.SignedSocketTicket, ticketKeys [][]byte) bool {
+	mac := signedTicket.GetMac()
+	if len(mac) != SocketTicketMacByteCount {
+		return false
+	}
+	holds := false
+	for _, ticketKey := range ticketKeys {
+		if len(ticketKey) != SocketTicketKeyByteCount {
+			continue
+		}
+		if hmac.Equal(mac, socketTicketMac(ticketKey, signedTicket.GetTicket())) {
+			holds = true
+		}
+	}
+	return holds
+}
+
+// Admission's step 1 (§9.6, D-SOCK-23): the ticket in received, StreamOpen.ticket's bytes, once its MAC verifies under
+// one of ticketKeys, the ticket_keys this listen's registration answers gave and it holds now (the newest of each
+// lease, and the one before it for TicketKeyOverlap), and then its evidence verifies as VerifySocketTicket checks it,
+// under evidenceKeys at nowMillis. The MAC is what admits: a true signature beside a false MAC is ErrSocketTicketMac.
+// A true MAC beside evidence that does not verify is refused too, since the listener keeps the ticket as reach
+// evidence (step 7) and keeps none it could not check. Any error is step 1's invalid.
+func AdmitSocketTicket(received []byte, ticketKeys [][]byte, evidenceKeys []*SocketTicketKey, nowMillis uint64) (*protocol.SocketTicket, error) {
+	if signedSocketTicketMaxByteCount < len(received) {
+		return nil, fmt.Errorf("%w: %d bytes", ErrSocketTicketMalformed, len(received))
+	}
+	signedTicket := &protocol.SignedSocketTicket{}
+	if err := proto.Unmarshal(received, signedTicket); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSocketTicketMalformed, err)
+	}
+	if !socketTicketMacHolds(signedTicket, ticketKeys) {
+		return nil, ErrSocketTicketMac
+	}
+	return VerifySocketTicket(received, evidenceKeys, nowMillis)
+}
+
+// Whether the MAC on received, StreamOpen.ticket's bytes as a Find gave them, verifies under ticketKey: what the
+// service holds a failed ticket to, by the lease key its listener's lease holds now (§9.6's dialer paragraph). The
+// evidence is VerifySocketTicket's to check.
+func SocketTicketMacHolds(received []byte, ticketKey []byte) bool {
+	if signedSocketTicketMaxByteCount < len(received) {
+		return false
+	}
+	signedTicket := &protocol.SignedSocketTicket{}
+	if err := proto.Unmarshal(received, signedTicket); err != nil {
+		return false
+	}
+	return socketTicketMacHolds(signedTicket, [][]byte{ticketKey})
+}
+
+// The ticket in received, StreamOpen.ticket's bytes or a SocketFindTicket's, once its evidence verifies under the
+// service key it names. keys is the holder's newest set, and nowMillis the holder's clock as the service's:
+// local time plus the server_time offset, or for the service its own. This is the service's word and no more
+// (D-SOCK-23): it admits nothing, and a listener admits through AdmitSocketTicket, whose MAC check comes first. A
+// dialer, which holds no lease key, reads a ticket's listener and claim through it.
 //
 // Only the signature and the key are checked against the world here. The ticket's own expiry, its
 // listener, its dialer and the rest are the caller's, in step order, because a later step's refusal
@@ -220,8 +348,8 @@ func VerifySocketTicket(received []byte, keys []*SocketTicketKey, nowMillis uint
 		Signature: signedTicket.GetSignature(),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_TICKET),
 	}
-	// The service's Ed25519 signature, which §2.6 keeps as evidence: until the lease key's MAC is built (D-SOCK-23,
-	// track sig-tickets), a ticket is still admitted on it alone.
+	// The service's Ed25519 signature, which §2.6 keeps as evidence and which admits nothing: AdmitSocketTicket
+	// checks the lease key's MAC before it (D-SOCK-23).
 	if err := bridge.VerifyTicketEvidence(signed, SocketTicketPurpose, key.PublicKey); err != nil {
 		return nil, err
 	}

@@ -1227,6 +1227,8 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		name   string
 		want   string
 		mutate func(fileProtos testFileProtos)
+		// the owner decision 821 lines the case reads in place of testOwner821Fields; nil keeps that list
+		owner821 []testOwner821Field
 	}{
 		{
 			name: "ReaderKey's numbers swapped",
@@ -1327,11 +1329,12 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "declaring a planned owner decision 821 field with its exception still listed",
-			want: "SignedSocketTicket.mac is declared and not written",
-			mutate: func(fileProtos testFileProtos) {
-				message := testPlantedMessage(t, fileProtos, "protocol/socket.proto", "SignedSocketTicket")
-				message.Field = append(message.Field, testNewField("mac", 4, bytesKind))
+			// SignedSocketTicket.mac is declared since sig-tickets, so its old line stands in for one left behind
+			name:   "declaring a planned owner decision 821 field with its exception still listed",
+			want:   "SignedSocketTicket.mac is declared and not written",
+			mutate: func(fileProtos testFileProtos) {},
+			owner821: []testOwner821Field{
+				{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 			},
 		},
 		{
@@ -1451,8 +1454,15 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 	if differences := testWireDifferences(fences, control); len(differences) != 0 {
 		t.Fatalf("the unplanted copy differs: %v", differences)
 	}
+	owner821 := testOwner821Fields
+	defer func() { testOwner821Fields = owner821 }()
 	for _, c := range cases {
+		testOwner821Fields = owner821
+		if c.owner821 != nil {
+			testOwner821Fields = c.owner821
+		}
 		differences := testWireDifferences(fences, testPlantedFiles(t, c.mutate))
+		testOwner821Fields = owner821
 		if !testHasDifference(differences, c.want) {
 			t.Errorf("%s: wanted %q, found %v", c.name, c.want, differences)
 		}

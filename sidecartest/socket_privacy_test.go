@@ -15,6 +15,10 @@
 // which keeps them; a Find's server name by the service for the request alone (sock-2), which no store keeps. No log,
 // metric or hint holds any of them (I-13). The schema guard holds 17.2.16's clauses of sock-1 and sock-2 to the
 // fields that carry them, both ways.
+//
+// Each lease's ticket_key (owner decision 821, D-SOCK-23) is a secret the engine draws, which sidecar_testhooks hands
+// the capture: the registration answer gives it to its own listener, and sock-1's lease keeps it (metadata_list v81),
+// so it is declared in the handler and in Redis under sock-1, and nowhere else.
 
 package sidecartest_test
 
@@ -37,11 +41,26 @@ import (
 	"github.com/urnetwork/sidecar/socketsservice"
 )
 
+// The kind testHookSecret names each lease's ticket_key by, which socketsservice's registrations draw (D-SOCK-23).
+const socketPrivacyLeaseTicketKeyKind = "socket_ticket_lease_key"
+
+// Declares where §2.8 lets the service see each lease's ticket_key (D-SOCK-23; metadata_list v81's sock-1 note): in
+// the registration answer to its own listener, the handler, and in the lease sock-1's group keeps, Redis.
+func socketPrivacyDeclareLeaseTicketKeys(t *testing.T, capture *sidecartest.PrivacyCapture) {
+	t.Helper()
+	for _, class := range []sidecartest.PrivacyClass{sidecartest.PrivacyClassHandler, sidecartest.PrivacyClassRedis} {
+		if err := capture.Declare("sock-1", socketPrivacyLeaseTicketKeyKind, class); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Registers, lists and dials canary names through the engine, with the store's contents joining the capture. The
 // canaries.
 func socketPrivacyRun(t *testing.T, world *socketSuiteWorld) []string {
 	t.Helper()
 	capture := world.net.Capture()
+	socketPrivacyDeclareLeaseTicketKeys(t, capture)
 	names := []string{}
 	registrations := []*sidecar.SocketRegistration{}
 	for _, kind := range []string{"socket name one", "socket name two"} {
@@ -255,6 +274,7 @@ func socketPrivacyCustomRun(t *testing.T, world *socketSuiteCustomWorld) *socket
 			t.Fatal(err)
 		}
 	}
+	socketPrivacyDeclareLeaseTicketKeys(t, capture)
 	capture.AddSource(world.store.PrivacyItems)
 	now := world.net.Clock().Now()
 	sidecarId := connect.Id(world.listener.device.SidecarId)

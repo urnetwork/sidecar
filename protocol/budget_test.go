@@ -61,6 +61,8 @@ var testFieldWidths = map[string]int{
 	// §9.6 gives a service key's id no width, so this only stands well past any name a key would take.
 	"SignedSocketTicket.key_id":    64,
 	"SignedSocketTicket.signature": testSignatureSize,
+	// HMAC-SHA256 under the listener's lease key (owner decision 821, D-SOCK-23)
+	"SignedSocketTicket.mac": testHashSize,
 
 	"GkmHint.group_id": testIdSize,
 	// d: and a delegation_id, the longest recipient 10.6 names, its hex form the longest it could take.

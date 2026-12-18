@@ -19,8 +19,8 @@ import (
 // key of another length than Ed25519's (ed25519.Verify panics on one) and a signature that does not verify.
 //
 // A nil says the service signed these bytes, which is a record's reach evidence and the service's word (§9.6's step 7).
-// It is not what admits a ticket: the lease key's MAC is (D-SOCK-23). Until that MAC is built (track sig-tickets),
-// VerifySocketTicket still admits a ticket on this signature alone, the last single-signature admission there is.
+// It is not what admits a ticket: the lease key's MAC is (D-SOCK-23), which sidecar's AdmitSocketTicket checks before
+// this signature, so no ticket is admitted on it alone.
 func VerifyTicketEvidence(signed *Signed, purpose string, publicKey []byte) error {
 	if signed == nil {
 		return ErrSignedMissing

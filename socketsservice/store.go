@@ -32,6 +32,14 @@
 // above both its numbers clears it. Positions and set versions are compared as numbers, never through a float.
 // Fences only refuse writes: no ticket is ever signed on a stored position, only on the signer's own state (X3).
 //
+// Lease keys (owner decision 821, D-SOCK-23). Every lease keeps a ticket_key, 32 random bytes the engine draws and a
+// page carries for each allowed entry. A put keeps the key the live lease already holds when that lease is of the same
+// listen_id, and otherwise takes the page's fresh one, so a heartbeat gives the listener the same key again, while a
+// new listen of the name and a lease the store lost or let expire take a fresh one. A Find's tickets are MACed under
+// the picked leases' keys, and its failed tickets are checked against the keys their leases hold now (LeaseTicketKeys).
+// A lease written before keys were kept reads as holding none, which signs no ticket until its next heartbeat writes
+// one.
+//
 // An error means the store did not answer, so the caller does not know what a write did: the engine
 // answers unavailable, and the next call heals it. Safe for concurrent use.
 
@@ -92,6 +100,10 @@ type SocketStorePage struct {
 	KeyEnd   []byte
 	// The entries the engine allows: sorted by name key, each inside the range, at most one per name key.
 	Registrations []*sidecar.SocketRegistration
+	// One fresh ticket_key per Registrations, in its order, sidecar.SocketTicketKeyByteCount random bytes each, which a
+	// put takes unless the live lease of the same listen_id holds one already (D-SOCK-23). A put with none here, past
+	// the list's end, keeps what the lease holds or writes none.
+	TicketKeys [][]byte
 	// The name keys of the entries the engine refused: sorted, each inside the range, none also in
 	// Registrations. Each lease of one is removed for cause at PolicyVersion, unless a newer page or a newer
 	// position wrote it. Whatever else the client's set holds in the range is unlistened.
@@ -119,6 +131,9 @@ type SocketStoreEntryOutcome struct {
 	// The position the lease stood at before the call, 0 when it held none. Above the page's
 	// PolicyVersion, a fresher process admitted it.
 	PriorPolicyVersion uint64
+	// The ticket_key the written lease holds once the call is done: the one it held for the same listen_id, or the
+	// page's fresh one (D-SOCK-23). Empty with Fenced, Stale or Taken.
+	TicketKey []byte
 }
 
 // What a removal for cause did to one lease. Neither Removed nor Kept: there was no live lease.
@@ -182,6 +197,16 @@ type SocketStoreListener struct {
 	SidecarId     *connect.Id
 	PolicyVersion uint64
 	SetVersion    uint64
+	// The lease's ticket_key, which a Find MACs this listener's ticket under (§9.6, D-SOCK-23). Empty for a lease
+	// written before keys were kept, which takes no ticket until its next heartbeat writes one.
+	TicketKey []byte
+}
+
+// What a lease's ticket_key is, for a failed ticket's check (§9.6's dialer paragraph, D-SOCK-23): the listen the live
+// lease is of, and its key.
+type SocketStoreLeaseKey struct {
+	ListenId  connect.Id
+	TicketKey []byte
 }
 
 // A network's revocation sweep claim (DESIGN-DETAILS 13.2.3): the position swept and when the claim lapses,
@@ -264,6 +289,10 @@ type SocketStore interface {
 	Pick(ctx context.Context, request *SocketStorePickRequest) (*SocketStorePickResult, error)
 	// A group's live listeners, in listener client id order: the revocation sweep's read (§9.8).
 	ListListeners(ctx context.Context, networkId connect.Id, nameKey []byte) ([]*SocketStoreListener, error)
+	// The ticket_keys of the named listeners' live leases in one group, which a Find's failed tickets are held to (§9.6,
+	// D-SOCK-23): one answer per id, in order, nil where the listener holds no live lease, a lease the store lost among
+	// them, whose failed tickets then go unverified. Writes nothing.
+	LeaseTicketKeys(ctx context.Context, networkId connect.Id, nameKey []byte, listenerClientIds []connect.Id) ([]*SocketStoreLeaseKey, error)
 	// One page of a network's listing, {sn_<network_id>}names (§2.8's sock-4), from cursor, "" first.
 	// The next cursor comes back, "" once done. A name may come back on two pages, and a lister keeps
 	// one. count bounds what one call examines, so a page may come back short or empty with a cursor.

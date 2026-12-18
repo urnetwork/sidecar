@@ -1097,6 +1097,10 @@ type SidecarSocketSettings struct {
 	// retry (§9.6's step 6): 2 s, a reading, inside the dialer's 5 s accept timeout so the dialer still has time for
 	// its backup.
 	ListenPositionWait time.Duration
+	// How long a listener still takes a ticket under a lease's previous ticket_key once an answer gives it a new one:
+	// 60 s (§9.6, owner decision 821, D-SOCK-23), so a ticket a Find made under the old key just before the lease took
+	// its new one still opens within its 30 s.
+	TicketKeyOverlap time.Duration
 	// How long a listen whose approval has just activated its grant waits for this device's engine to hold the grant
 	// before it registers, on the network's config up to the GrantActivate's receipt (Sidecar.Listen's tls/ and smtp/
 	// listens, socket_listen.go, and MCP's socket_listen, socket_listen_grant.go; acl_grant_keep.go's landed row): 30 s,
@@ -1192,6 +1196,7 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		DialQuotaMaxWait:        30 * time.Second,
 		ListenDrainTimeout:      30 * time.Second,
 		ListenPositionWait:      2 * time.Second,
+		TicketKeyOverlap:        60 * time.Second,
 		ListenGrantLandTimeout:  30 * time.Second,
 		ReceiverMaxStreams:      16,
 		Forward: &SidecarSocketForwardSettings{
