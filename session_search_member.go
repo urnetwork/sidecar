@@ -1,11 +1,10 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || (wasm && sidecar_page))
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -44,7 +43,7 @@ func (self *Sidecar) SearchSessionsForMember(ctx context.Context, expectedNetwor
 	answer := ""
 	if err == nil {
 		var encoded []byte
-		encoded, err = json.Marshal(result)
+		encoded, err = encodeMemberSessionSearch(result)
 		answer = string(encoded)
 	}
 	testHookBarrier("session.search.member.delivery.before", "")
