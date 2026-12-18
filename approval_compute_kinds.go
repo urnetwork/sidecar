@@ -256,6 +256,25 @@ var approvalComputeVersion5Refused = []protoreflect.FieldNumber{
 	canonicalActionFieldVersioning, canonicalActionFieldShareNetworkId, canonicalActionFieldRequireDefaultEgress,
 }
 
+// Select the same exclusive send shape for a newly constructed review
+// and for stored bytes. Adding device fields to an ordinary send would
+// let an extra recipient travel beside the reviewed task.
+func approvalComputeSendShape(action *protocol.CanonicalAction, row *CanonicalActionKindFields) (*CanonicalActionKindFields, error) {
+	kind := SidecarActionKind(action.GetKind())
+	// Kind 24 has two disjoint wire shapes. A harness review carries
+	// DeviceActionFields plus field 70. It cannot mix in legacy SendFields.
+	if kind == SidecarActionTaintedSend {
+		harness := slices.Contains(action.GetAuto().GetRules(), approvalComputeAutoRuleHarnessRun)
+		if harness != (action.GetDeviceAction() != nil) {
+			return nil, fmt.Errorf("%w: a harness review needs both rule 17 and field 90", ErrCanonicalActionInvalid)
+		}
+		if harness {
+			row = &CanonicalActionKindFields{Kind: kind, Versions: row.Versions, Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction, canonicalActionFieldAuto}}
+		}
+	}
+	return row, nil
+}
+
 // Holds a version-5 action to its version's rules, the file header's, given the fields it sets: its kind takes
 // version 5, it sets its kind's fields and no other, it is no template, and each field holds what §16.3 lets it.
 // The values stay out of every error, which a log may carry (I-13).
@@ -265,16 +284,9 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 	if !ok || !slices.Contains(row.Versions, canonicalActionVersionCompute) {
 		return fmt.Errorf("%w: kind %d at version 5", ErrCanonicalActionInvalid, kind)
 	}
-	// Kind 24 has two disjoint wire shapes. A harness review carries
-	// DeviceActionFields plus field 70. It cannot mix in legacy SendFields.
-	if kind == SidecarActionTaintedSend {
-		harness := slices.Contains(action.GetAuto().GetRules(), approvalComputeAutoRuleHarnessRun)
-		if harness != (action.GetDeviceAction() != nil) {
-			return fmt.Errorf("%w: a harness review needs both rule 17 and field 90", ErrCanonicalActionInvalid)
-		}
-		if harness {
-			row = &CanonicalActionKindFields{Kind: kind, Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction, canonicalActionFieldAuto}}
-		}
+	row, err := approvalComputeSendShape(action, row)
+	if err != nil {
+		return err
 	}
 	if action.GetScope() {
 		// every use is its own approval
