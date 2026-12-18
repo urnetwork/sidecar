@@ -28,7 +28,6 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
-	"time"
 )
 
 // A local agent's cap on this leg, where no app's host names a phone: the desktop's.
@@ -38,6 +37,7 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 
 // One agent's workspace.
 type harnessWorkspace struct {
+	clock        Clock
 	names        workspaceNames
 	hostPath     string
 	root         *os.Root
@@ -65,6 +65,7 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 		return nil, err
 	}
 	return &harnessWorkspace{
+		clock:        clockOrReal(args.Clock),
 		hostPath:     hostPath,
 		root:         root,
 		capByteCount: args.CapByteCount,
@@ -259,7 +260,7 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 		return harnessWorkspaceError(err)
 	}
 	info, _ := self.root.Lstat(harnessWorkspaceHostName(held))
-	self.names.publishFile(held, data, time.Now(), info)
+	self.names.publishFile(held, data, self.clock.Now(), info)
 	return nil
 }
 
