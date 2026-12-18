@@ -619,67 +619,10 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 	return []string{fmt.Sprintf("Parked %s (%s): %s", call.ToolName, call.CallId, call.Outcome)}, nil
 }
 
-// Hands text to the agent between turns (§34.6's message): a steer while it runs, else a follow-up that starts a run on
-// it. A run that ends before it takes the steer is resumed on it once idle. The text is the run's own, trusted while
-// the run is untainted.
+// A late approval or answer uses the same wake as jobs and children.
+// The idle transition claims a queued result exactly once.
 func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
-	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
-	for {
-		err := self.PromptAs(ctx, origin, text, nil)
-		if !errors.Is(err, ErrHarnessAgentRunning) {
-			return err
-		}
-		if err := self.admit(ctx, origin); err != nil {
-			return err
-		}
-		queued := &harnessQueued{text: text, origin: origin}
-		idle, steered := func() (chan struct{}, bool) {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.closed {
-				return nil, true
-			}
-			if !self.running {
-				return nil, false
-			}
-			self.steering = append(self.steering, queued)
-			return self.idle, true
-		}()
-		if !steered {
-			continue
-		}
-		if idle == nil {
-			return ErrHarnessAgentClosed
-		}
-		steering, followUps := self.queues()
-		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
-		go self.resumeOnLater(ctx, idle, queued)
-		return nil
-	}
-}
-
-// Once the run that took a later message's steer is idle, a steer it never took starts a run of its own.
-func (self *harnessAgent) resumeOnLater(ctx context.Context, idle chan struct{}, queued *harnessQueued) {
-	// a watcher, holding no one's work: the steer waits in the queue meanwhile
-	harnessAwaitUnseen(ctx, idle)
-	if ctx.Err() != nil {
-		return
-	}
-	left := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		index := slices.Index(self.steering, queued)
-		if index < 0 {
-			return false
-		}
-		self.steering = slices.Delete(self.steering, index, index+1)
-		return true
-	}()
-	if left {
-		if err := self.deliverLater(ctx, queued.text); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
-			self.harness.log.Warningf("[harness]a later message did not reach its agent: %v", err)
-		}
-	}
+	return self.deliverRunMessage(ctx, HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()), text)
 }
 
 // A confirmation belongs to exactly one call, for the request the broker showed.

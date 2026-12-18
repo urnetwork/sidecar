@@ -108,6 +108,14 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
 	newMessages = append(newMessages, message)
+	// Late replies queued before the idle transition belong in this first
+	// request together, even when the first one claims the run on its own.
+	if input.wake {
+		if err := self.deliver(ctx, self.takeSteering(), &newMessages, false); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	self.settle(ctx, newMessages, self.turns(ctx, &newMessages, nil))
 }
 

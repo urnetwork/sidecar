@@ -418,15 +418,6 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	return answer
 }
 
-// A detached watcher checks that a steer was consumed once the prompt ends.
-// It holds no call, agent or run, and never waits after the agent closes.
-func harnessAwaitUnseen(ctx context.Context, ready <-chan struct{}) {
-	select {
-	case <-ready:
-	case <-ctx.Done():
-	}
-}
-
 // Emits a wait event as agentId's; one that does not emit is logged, never fatal to the wait.
 func (self *Harness) emitWait(agentId Id, record *HarnessWaitRecord) {
 	if _, err := self.publishEvent(agentId, NewHarnessWaitEvent(record), nil); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {

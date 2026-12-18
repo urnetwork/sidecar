@@ -1066,6 +1066,7 @@ func (self *harnessAgent) waitWorkClosed() {
 
 // What a run was started on, and where it came from.
 type harnessInput struct {
+	wake   bool
 	job    string
 	step   *harnessStepReceipt
 	text   string

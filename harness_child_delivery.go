@@ -48,7 +48,7 @@ func (self *harnessAgent) deliverResultMessage(ctx context.Context, origin *Harn
 	if err != nil {
 		return err
 	}
-	go self.runPrompt(runCtx, &harnessInput{text: text, origin: origin, step: step, job: job})
+	go self.runPrompt(runCtx, &harnessInput{wake: true, text: text, origin: origin, step: step, job: job})
 	return nil
 }
 
@@ -68,7 +68,7 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 			return nil, nil
 		}
 		self.steering = append(self.steering[:i], self.steering[i+1:]...)
-		return runCtx, &harnessInput{text: item.text, origin: item.origin, step: item.step, job: item.job}
+		return runCtx, &harnessInput{wake: true, text: item.text, origin: item.origin, step: item.step, job: item.job}
 	}
 	return nil, nil
 }

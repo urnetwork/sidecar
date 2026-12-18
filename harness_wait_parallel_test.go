@@ -149,7 +149,10 @@ func TestHarnessParallelKeys(t *testing.T) {
 		completed = append(completed, call.ToolCallId())
 		return &HarnessToolResult{Text: call.ToolCallId(), Trust: HarnessToolTrusted}, nil
 	})
-	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": tool}, nil)
+	// Keep this call foreground through the full minute of key contention.
+	settings := DefaultHarnessSettings()
+	settings.JobForegroundLimit = 2 * time.Minute
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": tool}, &HarnessArgs{Settings: settings})
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"a1", "write", `{"path":"a.txt"}`}, [3]string{"b", "write", `{"path":"b.txt"}`},

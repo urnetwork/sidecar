@@ -65,8 +65,6 @@ var harnessWaitExceptions = map[string]string{
 	"harness_tools_run.go:runTools:group.Wait()":                               "Join all dispatched workers before recording results.",
 	"harness_tools_run.go:runTools:read.finished.Wait()":                       "Join reads started during streaming.",
 	"harness_tools_run.go:runTools:early[i].finished.Wait()":                   "Join early reads before recording ordered turn edits.",
-	"harness_wait.go:harnessAwaitUnseen:<-ready":                               "Detached watcher of an already delivered steer.",
-	"harness_wait.go:harnessAwaitUnseen:<-ctx.Done()":                          "End a detached watcher when its owner closes.",
 }
 
 // A nonblocking select's communication clauses poll readiness. Receives inside
