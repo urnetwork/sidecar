@@ -149,17 +149,19 @@ func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
 // Only the native transport supplies eligibility, profile and the current
 // sponsor check. Neither a command's arguments nor a status file can set them.
 type HarnessHostSource struct {
-	SidecarId Id
-	Local     bool
-	Phone     bool
-	Enclave   bool
-	Sample    func(context.Context) (*HarnessHostSample, error)
-	Allowed   func(context.Context) bool
-	Save      func(context.Context, HarnessHostSample) error
+	attachment *harnessHostAttachment
+	SidecarId  Id
+	Local      bool
+	Phone      bool
+	Enclave    bool
+	Sample     func(context.Context) (*HarnessHostSample, error)
+	Allowed    func(context.Context) bool
+	Save       func(context.Context, HarnessHostSample) error
 }
 
 // One scheduler per host shared by its own Harness instances.
 type HarnessHostPool struct {
+	links     map[Id][]HarnessHostSource
 	stateLock sync.Mutex
 	settings  HarnessHostSettings
 	clock     Clock
@@ -237,7 +239,11 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 	ok := err == nil && sample != nil && sample.valid() && sample.SidecarId == source.SidecarId &&
 		!sample.At.After(now) && now.Sub(sample.At) <= self.settings.MaximumAge && ctx.Err() == nil && source.Allowed(ctx)
 	self.stateLock.Lock()
-	host := self.hosts[source.SidecarId]
+	host := self.activeHostWithLock(source)
+	if host == nil {
+		self.stateLock.Unlock()
+		return nil, errors.New("host connection changed")
+	}
 	if ok && host.sample.At.After(sample.At) {
 		self.stateLock.Unlock()
 		return nil, errors.New("stale host sample")

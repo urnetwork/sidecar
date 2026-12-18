@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"cmp"
+	"context"
 	"math"
 	"slices"
 	"time"
@@ -155,10 +156,20 @@ func harnessSimulatePlan(plan *AgentWorkPlan, cores, passes int) (HarnessHostFor
 // Add capacity only when the schedule improves. Stale or sleeping hosts
 // and devices unable to execute enclave-only work add no cores.
 func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (HarnessHostForecast, error) {
+	eligible := self.sourceSnapshot()
+	for id, source := range eligible {
+		if !source.Allowed(context.Background()) {
+			delete(eligible, id)
+		}
+	}
 	self.stateLock.Lock()
 	now := self.clock.Now()
 	var capacities []int
-	for _, host := range self.hosts {
+	for _, source := range eligible {
+		host := self.activeHostWithLock(source)
+		if host == nil {
+			continue
+		}
 		sample := host.sample
 		if !host.reachable || now.Sub(sample.At) > self.settings.MaximumAge || enclave && !host.source.Enclave ||
 			sample.Pressure || sample.Thermal == "critical" || host.source.Phone && !sample.Foreground {
