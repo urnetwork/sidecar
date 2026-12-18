@@ -403,7 +403,7 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 			return nil, ErrProgramImportChanged
 		}
 		if update.After.Offer == nil {
-			return ErrProgramImportChanged
+			return nil, ErrProgramImportChanged
 		}
 		gate := &reviewedImportGate{ProgramImportGate: host, shown: *update.After.Offer}
 		fresh, createErr := self.getProgramImport(ctx, gate, host, update.After.Reference, update.Before)
