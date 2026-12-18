@@ -570,6 +570,8 @@ type TlsFront struct {
 	charges   *tlsChargeBinds
 	reach     *tlsReachReceipts
 	http      *tlsHttpFront
+	// Successful visitor handshakes using an older group, for Publish (§13.7).
+	olderTlsSessionCount atomic.Uint64
 	// a visitor's dial failed, so the probe runs early
 	probeWake chan struct{}
 	// closed once runProbe has returned
@@ -934,6 +936,12 @@ func (self *TlsFront) run() {
 	}
 }
 
+// The number of visitor sessions on this front that negotiated an older TLS
+// group (§13.7). No visitor or request data accompanies this local count.
+func (self *TlsFront) OlderTlsSessionCount() uint64 {
+	return self.olderTlsSessionCount.Load()
+}
+
 // One stream, from step 1 to its end.
 func (self *TlsFront) serve(socketConn *SocketConn) {
 	open, code := self.trust(socketConn)
@@ -958,6 +966,9 @@ func (self *TlsFront) serve(socketConn *SocketConn) {
 	defer conn.close()
 	if !conn.handshake(self.ctx) {
 		return
+	}
+	if conn.route != tlsFrontRouteAcme && !isServiceKeyExchangeGroup(conn.ConnectionState().CurveID) {
+		self.olderTlsSessionCount.Add(1)
 	}
 	switch conn.route {
 	case tlsFrontRouteRaw:

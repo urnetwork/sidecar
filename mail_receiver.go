@@ -59,6 +59,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -235,6 +236,9 @@ type MailReceiverStatus struct {
 
 // §15.5's receiver. See the file header.
 type MailReceiver struct {
+	// Shared by the direct listener and the edge's streams (§22.8, FS-150).
+	olderTlsSessionCount atomic.Uint64
+
 	// The direct-MX listener shares the lifetime of the approved registration.
 	runDirect func(context.Context)
 	// Closed after the registration, key worker and every registered or direct session have exited.
@@ -385,6 +389,19 @@ func (self *MailReceiver) keepCertificate(spkiSha256 [sha256.Size]byte, certific
 	defer self.stateLock.Unlock()
 	if self.served != nil && self.served.spkiSha256 == spkiSha256 {
 		self.served.certificate = certificate
+	}
+}
+
+// The number of successful sender sessions on this receiver that negotiated an
+// older TLS group (§22.8, FS-150). The local count keeps no sender information.
+func (self *MailReceiver) OlderTlsSessionCount() uint64 {
+	return self.olderTlsSessionCount.Load()
+}
+
+// Count once after a successful handshake, before the SMTP session begins.
+func (self *MailReceiver) noteSenderHandshake(state tls.ConnectionState) {
+	if !isServiceKeyExchangeGroup(state.CurveID) {
+		self.olderTlsSessionCount.Add(1)
 	}
 }
 
@@ -604,6 +621,7 @@ func (self *MailReceiver) serve(ctx context.Context, listener MailReceiverListen
 		tlsConn.Close()
 		return
 	}
+	self.noteSenderHandshake(tlsConn.ConnectionState())
 	if self.args.Serve == nil {
 		tlsConn.Close()
 		return
