@@ -154,9 +154,9 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 			params:  map[string]any{"pack_credits": float64(10), "auto_renew": "threshold"},
 		},
 		{
-			args:    []string{"buy", "--monthly=50"},
+			args:    []string{"buy", "--tier=pro"},
 			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"auto_renew": "monthly", "monthly_credits": float64(50)},
+			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
 		{args: []string{"auto-renew"}, methods: []string{sidecar.DaemonMethodComputeAutoRenew}, params: map[string]any{}},
@@ -220,6 +220,8 @@ func TestUrComputeRefusesBadArgumentsBeforeSending(t *testing.T) {
 	cli, _ := testUrComputeCli(t, stand)
 	for _, args := range [][]string{
 		{"buy", "ten"},
+		{"buy", "--monthly=50"},
+		{"buy", "--tier=unknown"},
 		{"buy", "25", "--auto-renew=monthly"},
 		{"auto-renew", "threshold", "--below=5.001"},
 		{"auto-renew", "monthly", "0"},

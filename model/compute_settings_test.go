@@ -127,16 +127,10 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		}
 	}
 	for name, credits := range map[string][]int64{
-		"StripePackCredits":        {10, 25, 50, 100, 250, 500},
-		"StoreConsumableCredits":   {10, 25, 50, 100},
-		"StoreSubscriptionCredits": {10, 25, 50, 100},
-		"MonthlyPlanCredits":       {10, 25, 50, 100, 250},
+		"StripePackCredits": {10, 25, 50, 100, 250, 500},
 	} {
 		got := map[string][]int64{
-			"StripePackCredits":        settings.StripePackCredits,
-			"StoreConsumableCredits":   settings.StoreConsumableCredits,
-			"StoreSubscriptionCredits": settings.StoreSubscriptionCredits,
-			"MonthlyPlanCredits":       settings.MonthlyPlanCredits,
+			"StripePackCredits": settings.StripePackCredits,
 		}[name]
 		if !slices.Equal(got, credits) {
 			t.Errorf("%s defaults to %v, want %v", name, got, credits)

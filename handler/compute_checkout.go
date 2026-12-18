@@ -5,12 +5,16 @@
 // size with no query beside it.
 //
 //	request   the device's ComputeCheckoutArgs, no other field: {"pack_credits", "auto_renew", "below_nano_usd",
-//	          "top_up_pack_credits", "month_limit_nano_usd", "monthly_credits"}, a pack with threshold turned on in the
-//	          same act or not, or the monthly plan alone
-//	answer    {"url", "expire_time_ms"}: Stripe Checkout's hosted url, which the person opens in their browser
-//	refusal   409 sales_closed, balance_cap, daily_limit; 400 bad_request for a pack or plan §9.5 does not sell; 501
-//	          not_built for what auto-renew (BAL-M12-11) builds; 403 credential_refused for a caller whose mount names
-//	          no paying member; 503 unavailable where the host holds no Stripe checkout or no payer key
+//	          "top_up_pack_credits", "month_limit_nano_usd", "tier"}, a pack with threshold turned on in the same act or
+//	          not, or a compute tier alone (§48.6, §48.17: 1 mini, 2 pro, 3 ultra), which replaces the network's Pro
+//	          subscription on Stripe with proration
+//	answer    {"url", "expire_time_ms"}: Stripe Checkout's hosted url, which the person opens in their browser; or
+//	          {"changed": true} where the network's tier on Stripe moved to the one asked for in place, prorated
+//	refusal   409 sales_closed, balance_cap, daily_limit, monthly_on (the tier is on already), store_tier (the tier
+//	          renews in a store, where it is changed); 400 bad_request for a pack or tier not sold, or the monthly
+//	          mode, which is the tiers now; 501 not_built for what auto-renew (BAL-M12-11) builds; 403
+//	          credential_refused for a caller whose mount names no paying member; 503 unavailable where the host holds
+//	          no Stripe checkout or no payer key
 //
 // The session's url is answered once and logged nowhere; the card is Stripe's alone.
 
@@ -25,6 +29,7 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
@@ -52,7 +57,7 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 			BelowNanoUsd      int64  `json:"below_nano_usd"`
 			TopUpPackCredits  int64  `json:"top_up_pack_credits"`
 			MonthLimitNanoUsd int64  `json:"month_limit_nano_usd"`
-			MonthlyCredits    int64  `json:"monthly_credits"`
+			Tier              int16  `json:"tier"`
 		}{}
 		decoder := json.NewDecoder(bytes.NewReader(request.Body))
 		decoder.DisallowUnknownFields()
@@ -81,7 +86,7 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 			BelowNanoUsd:      body.BelowNanoUsd,
 			TopUpPackCredits:  body.TopUpPackCredits,
 			MonthLimitNanoUsd: body.MonthLimitNanoUsd,
-			MonthlyCredits:    body.MonthlyCredits,
+			Tier:              sidecar.ComputeTier(body.Tier),
 		})
 		switch {
 		case errors.Is(err, controller.ErrComputeCheckoutArgs):
@@ -97,6 +102,11 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 			return nil, computeApiRefusal(http.StatusNotImplemented, ComputeApiRefusalNotBuilt)
 		default:
 			return nil, computeApiRefusal(http.StatusConflict, string(answer.Refusal))
+		}
+		if answer.Changed {
+			return &struct {
+				Changed bool `json:"changed"`
+			}{Changed: true}, nil
 		}
 		session := answer.Session
 		if session == nil || session.Url == "" || session.ExpireTime.IsZero() {
