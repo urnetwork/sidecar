@@ -62,6 +62,11 @@ func (self *evsFormat2Rules) contentGone(ctx context.Context, repo *EvsRepo, res
 // Reads an older version of a file by its number (§18.5), verified and reconstructed as ReadHead's is. A replaced
 // versionless version answers ErrEvsCollected, after the fresh read that shows its replacement.
 func (self *EvsRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	if args.Version == 0 {
 		return nil, fmt.Errorf("%w: ReadVersion reads a version by its number", ErrEvsTokenInvalid)
 	}

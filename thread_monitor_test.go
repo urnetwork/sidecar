@@ -65,7 +65,7 @@ func TestThreadMonitorStableAddedFolders(t *testing.T) {
 	advance(15*time.Minute, 0)
 	advance(45*time.Minute, 0)
 	advance(15*time.Minute, 1)
-	if err := monitor.RemoveFolder(t.Context(), folder); err != nil {
+	if err := monitor.RemoveFolder(t.Context(), resolved); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(folder, "note")); err != nil {
@@ -182,7 +182,7 @@ func TestThreadMonitorRestoresLocalFolders(t *testing.T) {
 	if folders, err := watch.Folders(t.Context()); err != nil || !slices.Equal(folders, []string{resolved}) {
 		t.Fatalf("restore: %v %v", folders, err)
 	}
-	if err := watch.RemoveFolder(t.Context(), folder); err != nil {
+	if err := watch.RemoveFolder(t.Context(), resolved); err != nil {
 		t.Fatal(err)
 	}
 	second.threads.close()
@@ -300,5 +300,51 @@ func TestThreadMonitorConnectedSessionInSubdirectory(t *testing.T) {
 	threadTestGit(t, nested, "init", "-q", "-b", "main")
 	if roots, err := threadSessionRepositories(t.Context(), outer); err != nil || len(roots) != 0 {
 		t.Fatalf("unexpected nested scan: %+v %v", roots, err)
+	}
+}
+
+// A replaced folder can never transfer a choice to another registration on the same device.
+func TestThreadMonitorRemoveRequiresOriginalRegistration(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	m, err := world.harness.ThreadMonitor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := filepath.Join(root, "a"), filepath.Join(root, "b")
+	for _, folder := range []string{first, second} {
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.AddFolder(t.Context(), folder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(second, first); err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range []string{first, second + "/.", root + "/a/../b"} {
+		if err := m.RemoveFolder(t.Context(), choice); !errors.Is(err, ErrThreadFolderRefused) {
+			t.Fatalf("accepted alias %q %v", choice, err)
+		}
+	}
+	if folders, err := m.Folders(t.Context()); err != nil || !slices.Equal(folders, []string{first, second}) {
+		t.Fatalf("mutated %v %v", folders, err)
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveFolder(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	if folders, err := m.Folders(t.Context()); err != nil || !slices.Equal(folders, []string{second}) {
+		t.Fatalf("removed another registration %v %v", folders, err)
 	}
 }

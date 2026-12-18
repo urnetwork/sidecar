@@ -48,6 +48,11 @@ import (
 // Commits a path's write or removal on a shared git-mode ref's tip through the local tier, or the bundled git where
 // this client has none: see the file header.
 func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	mounts := func() *EvsMounts {
 		self.client.stateLock.Lock()
 		defer self.client.stateLock.Unlock()

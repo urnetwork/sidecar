@@ -158,6 +158,8 @@ type ThreadTipState struct {
 
 // What one scan found.
 type ThreadScanResult struct {
+	// Git committer times, for first-scan grouping only.
+	commitTimes map[EvsGitOid]int64
 	// The repository's folder: its main worktree's, as threads name it.
 	Repository string
 	// The default branch, "" where none could be named.
@@ -463,6 +465,14 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			return nil, err
 		}
 		result.Tips[tip] = state
+	}
+	result.commitTimes = map[EvsGitOid]int64{}
+	for _, finding := range result.Findings {
+		if oid := finding.Where.Oid; oid != nil {
+			if commit := self.commits[*oid]; commit != nil {
+				result.commitTimes[*oid] = commit.time
+			}
+		}
 	}
 	return result, nil
 }

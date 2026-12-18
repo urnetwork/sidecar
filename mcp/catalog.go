@@ -253,6 +253,8 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "skill_read", tier: McpTierRead, owner: "harness-skill-read", compute: true},
 	{name: "agent_register", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_summary", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
+	{name: "threads_list", tier: McpTierRead, owner: "AU-62", compute: true},
+	{name: "thread_file", tier: McpTierWrite, owner: "AU-62", compute: true},
 	{name: "agent_list", tier: McpTierRead, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_find", tier: McpTierRead, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_send", tier: McpTierWrite, mayAct: true, owner: "SKILL-M11-07", compute: true},

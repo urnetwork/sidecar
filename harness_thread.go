@@ -69,9 +69,12 @@ type harnessThreads struct {
 
 	stateLock sync.Mutex
 	// by run id
-	stopped map[Id][]HarnessQuestionRequest
-	monitor *ThreadMonitor
-	closed  bool
+	stopped   map[Id][]HarnessQuestionRequest
+	monitor   *ThreadMonitor
+	work      threadWorkHost
+	reminders threadReminders
+	changed   chan struct{}
+	closed    bool
 }
 
 // A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
@@ -102,6 +105,11 @@ func newHarnessThreads(harness *Harness, store HarnessThreads) *harnessThreads {
 		return nil
 	}
 	self := &harnessThreads{harness: harness, store: store, stopped: map[Id][]HarnessQuestionRequest{}}
+	self.changed = make(chan struct{})
+	self.installWorkHost()
+	self.reminders.local, _ = store.(threadFoldersLocal)
+	self.reminders.changed = make(chan struct{}, 1)
+	self.reminders.wake = self.notifyReview
 	self.unlisten = store.AddListener(self.emit)
 	return self
 }
@@ -113,6 +121,10 @@ func (self *harnessThreads) close() {
 	}
 	self.stateLock.Lock()
 	self.closed = true
+	if self.changed != nil {
+		close(self.changed)
+		self.changed = nil
+	}
 	monitor, unlisten := self.monitor, self.unlisten
 	self.unlisten = nil
 	self.stateLock.Unlock()
@@ -169,7 +181,9 @@ type HarnessThreadView struct {
 	Found      bool     `json:"found,omitempty"`
 	Unverified bool     `json:"unverified,omitempty"`
 	// its words come from a tainted run: shown as untrusted text
-	Untrusted bool `json:"untrusted,omitempty"`
+	Untrusted     bool     `json:"untrusted,omitempty"`
+	Count         uint32   `json:"count,omitempty"`
+	ProblemRunIds []string `json:"problemRunIds,omitempty"`
 }
 
 // The names a thread's fields show by.
@@ -201,16 +215,27 @@ func harnessThreadViewOf(version *ThreadVersion) *HarnessThreadView {
 		Paths: slices.Clone(thread.Where.Paths), Worktree: thread.Where.Worktree, Message: thread.Where.Message,
 		Default: thread.DefaultChoice, State: harnessThreadStateNames[thread.State], WaitsOn: harnessThreadWaitsOnNames[thread.WaitsOn],
 		OpenedMs: thread.OpenedMillis, ActivityMs: thread.ActivityMillis, AtRisk: thread.Where.AtRisk, Found: thread.Found,
-		Unverified: thread.Unverified, Untrusted: version.Flagged,
+		Unverified: thread.Unverified, Untrusted: version.Flagged || thread.Source.Kind == ThreadSourceSession,
 	}
 	if thread.Close != nil {
 		view.Closed = thread.Close.Text
+	}
+	view.Count = thread.Where.Count
+	if thread.Kind == ThreadKindProblem {
+		seen := map[Id]bool{}
+		for _, run := range version.ProblemRunIds {
+			if !seen[run] {
+				view.ProblemRunIds = append(view.ProblemRunIds, threadReviewId(run))
+				seen[run] = true
+			}
+		}
 	}
 	return view
 }
 
 // Emits a version as a thread event on the stream of the agent that filed it, where that agent is this Harness's.
 func (self *harnessThreads) emit(version *ThreadVersion) {
+	self.notifyReview()
 	agentId := version.Thread.Source.AgentId
 	if agentId == nil {
 		return
@@ -506,6 +531,10 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 			}
 			where = host
 		}
+		if workspace := call.Workspace(); workspace == nil || workspace.HostPath() == "" ||
+			!harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: where}}, []string{workspace.HostPath()}) || filepath.Clean(where) != where {
+			return nil, ErrThreadFolderRefused
+		}
 		prefixes = append(prefixes, where)
 	} else if workspace := call.Workspace(); workspace != nil && workspace.HostPath() != "" {
 		prefixes = append(prefixes, workspace.HostPath())
@@ -521,13 +550,15 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 	shown := 0
 	for _, version := range versions {
 		thread := version.Thread
-		dropped := thread.State == ThreadStateDropped && thread.Close != nil &&
-			now.Sub(time.UnixMilli(thread.Close.AtMillis)) <= settings.DroppedKept
+		if thread.What == ThreadWhatRedacted || thread.What == ThreadWhatEditorDraft {
+			continue
+		}
+		dropped := thread.State == ThreadStateDropped && threadRestorable(thread, now, settings)
 		if !thread.State.Counted() && !dropped {
 			continue
 		}
 		inRun := thread.Source.RunId != nil && *thread.Source.RunId == runId
-		if (!inRun || request.Where != "") && !harnessThreadUnder(thread, prefixes) {
+		if (!inRun || request.Where != "") && (len(prefixes) == 0 || !threadScoped(thread, prefixes[0])) {
 			continue
 		}
 		if settings.ListMaxCount <= shown {

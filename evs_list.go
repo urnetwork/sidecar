@@ -56,10 +56,28 @@ type evsListCacheFunction func(ctx context.Context, result *evsReadResult, verif
 
 // A directory's children, verified.
 func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
-	return self.list(ctx, args)
+	listing, err := self.list(ctx, args)
+	if err != nil || listing == nil || args.Path != "harness" {
+		return listing, err
+	}
+	// Filter a copy even on a cache hit. Offline views cannot reveal a private child's existence.
+	filtered := *listing
+	filtered.Entries = nil
+	for _, entry := range listing.Entries {
+		name := args.Path + "/" + string(entry.Name)
+		if self.checkThreadArchive(ctx, name) == nil {
+			filtered.Entries = append(filtered.Entries, entry)
+		}
+	}
+	return &filtered, nil
 }
 
 // List's reading, past the listeners kind's refusal of a generic view, for a caller that takes no listed entry as a

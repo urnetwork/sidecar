@@ -59,6 +59,8 @@ type ThreadMonitor struct {
 	folders    map[string]map[string]threadFolderFinding
 	sessions   map[string]*threadSessionPending
 	nextFolder time.Time
+	drops      *threadDrops
+	reminders  *threadReminders
 }
 
 // One request handed to the scanner with the caller's cancellation.
@@ -85,6 +87,8 @@ func (self *Harness) ThreadMonitor() (*ThreadMonitor, error) {
 		monitor := &ThreadMonitor{store: threads.store, foreground: self.inForeground, clock: self.clock, log: self.log, ctx: ctx, cancel: cancel,
 			done: make(chan struct{}), requests: make(chan threadMonitorRequest), reports: make(chan ThreadSessionActivity, threads.store.Settings().SessionQueueCount), folders: map[string]map[string]threadFolderFinding{}, sessions: map[string]*threadSessionPending{}}
 		monitor.local, _ = threads.store.(threadFoldersLocal)
+		monitor.drops = threads.work.drops
+		monitor.reminders = &threads.reminders
 		threads.monitor = monitor
 		go monitor.run()
 	}
@@ -111,8 +115,26 @@ func (self *ThreadMonitor) run() {
 	if err := self.loadFolders(); err != nil {
 		self.log.Warningf("[harness]registered work folders could not be read")
 	}
+	var digest time.Time
+	var scheduled <-chan struct{}
+	if self.reminders != nil {
+		digest = self.clock.Now()
+		scheduled = self.reminders.changed
+	}
+	var cleanup time.Time
+	var changed <-chan struct{}
+	if self.drops != nil {
+		cleanup = self.clock.Now()
+		changed = self.drops.wake
+	}
 	for {
 		next := self.nextFolder
+		if !digest.IsZero() && (next.IsZero() || digest.Before(next)) {
+			next = digest
+		}
+		if !cleanup.IsZero() && (next.IsZero() || cleanup.Before(next)) {
+			next = cleanup
+		}
 		for _, session := range self.sessions {
 			if next.IsZero() || session.due.Before(next) {
 				next = session.due
@@ -131,6 +153,16 @@ func (self *ThreadMonitor) run() {
 				stop()
 			}
 			return
+		case <-scheduled:
+			if stop != nil {
+				stop()
+			}
+			digest = self.clock.Now()
+		case <-changed:
+			if stop != nil {
+				stop()
+			}
+			cleanup = self.clock.Now()
 		case report := <-self.reports:
 			if stop != nil {
 				stop()
@@ -155,6 +187,12 @@ func (self *ThreadMonitor) run() {
 			request.result <- err
 		case <-wake:
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
+			if !cleanup.IsZero() && !self.clock.Now().Before(cleanup) {
+				cleanup = self.drops.nextCleanup(ctx)
+			}
+			if !digest.IsZero() && !self.clock.Now().Before(digest) {
+				digest = self.reminders.poll(ctx, self.store)
+			}
 			if err := self.poll(ctx); err != nil && self.ctx.Err() == nil {
 				self.log.Warningf("[harness]an open thread check could not finish")
 			}
@@ -217,9 +255,9 @@ func (self *ThreadMonitor) AddFolder(ctx context.Context, folder string) error {
 
 // Stop watching even if the registered directory is gone. Existing threads still need evidence.
 func (self *ThreadMonitor) RemoveFolder(ctx context.Context, folder string) error {
-	path := filepath.Clean(folder)
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
+	path := folder
+	if !filepath.IsAbs(path) || path != filepath.Clean(path) {
+		return ErrThreadFolderRefused
 	}
 	return self.request(ctx, func(ctx context.Context) error {
 		if err := self.loadFolders(); err != nil {
@@ -227,7 +265,30 @@ func (self *ThreadMonitor) RemoveFolder(ctx context.Context, folder string) erro
 		}
 		held, ok := self.folders[path]
 		if !ok {
-			return nil
+			return ErrThreadFolderRefused
+		}
+		// A missing directory can still be forgotten. A replacement link must never select a
+		// different registration, even when it appears in an enclosing directory.
+		for part := path; ; part = filepath.Dir(part) {
+			info, err := os.Lstat(part)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					return ErrThreadFolderRefused
+				}
+			} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return ErrThreadFolderRefused
+			}
+			if filepath.Dir(part) == part {
+				break
+			}
+		}
+		backlogs, err := readThreadBacklogs(self.local)
+		if err != nil {
+			return err
+		}
+		delete(backlogs, path)
+		if err := backlogs.save(self.local); err != nil {
+			return err
 		}
 		delete(self.folders, path)
 		if err := self.saveFolders(); err != nil {
@@ -407,6 +468,17 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 	if err != nil {
 		return err
 	}
+	var backlogs threadBacklogs
+	var historical map[string]bool
+	if source.Kind == ThreadSourceFolder && self.local != nil {
+		backlogs, err = readThreadBacklogs(self.local)
+		if err != nil {
+			return err
+		}
+		if _, already := backlogs[folder]; !already {
+			historical = map[string]bool{}
+		}
+	}
 	prior := self.folders[folder]
 	held := map[string]threadFolderFinding{}
 	now := self.clock.Now()
@@ -431,6 +503,9 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		if err != nil {
 			return err
 		}
+		if historical != nil {
+			result.backlog(now, counted, historical)
+		}
 		args := &ThreadReconcileArgs{Store: self.store, Scan: result, Source: source}
 		if source.Kind == ThreadSourceFolder {
 			args.FileIf = func(thread *Thread) bool {
@@ -448,6 +523,12 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		}
 	}
 	if source.Kind == ThreadSourceFolder {
+		if historical != nil {
+			backlogs[folder] = historical
+			if err := backlogs.save(self.local); err != nil {
+				return err
+			}
+		}
 		self.folders[folder] = held
 	}
 	return nil

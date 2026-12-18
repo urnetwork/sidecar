@@ -282,8 +282,8 @@ var mcpGuardRows = []mcpGuardRow{
 	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never writes the vault's harness config: run ur install in your own terminal", false),
 		refuses: func(target *McpTarget) bool {
-			return target.Kind == McpTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
-				strings.HasPrefix(target.Path, mcpVaultHarnessPrefix)
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(sidecar.ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, mcpVaultHarnessPrefix))
 		},
 	},
 	{

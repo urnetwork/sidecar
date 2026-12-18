@@ -25,6 +25,9 @@ import (
 
 // The path's newest queued change: see the file header. false where none waits, and on a client that queues nothing.
 func (self *EvsRepo) QueuedVersion(refName []byte, path string) (*EvsQueued, bool, error) {
+	if err := self.checkThreadArchive(context.Background(), path); err != nil {
+		return nil, false, err
+	}
 	record, count, err := self.queuedRecord(refName, path)
 	if err != nil || record == nil {
 		return nil, false, err
@@ -89,6 +92,11 @@ func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path 
 
 // The path's newest version with the write queue's changes over the holder's: see the file header.
 func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	if args.RefId != nil || args.Version != 0 {
 		// a ref by id or a version by number names the holder's history, which no queued change is part of
 		return self.ReadHead(ctx, args, out)

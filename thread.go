@@ -379,6 +379,8 @@ type ThreadSettings struct {
 	FileMaxCount int
 	// The most threads threads_list answers: 200; the rest are counted.
 	ListMaxCount int
+	// The newest open pulls to include from the repository connection (§36.14).
+	ContextPullCount int
 	// How often a thread seen again by a scan writes a version only for its seen time: a day.
 	SeenRefresh time.Duration
 	// How long a thread closed on evidence stays under the review's Recently closed: 7 days (§36.9's seen).
@@ -407,6 +409,10 @@ type ThreadSettings struct {
 	ProseParagraphCharCount int
 	// The longest the end check takes at a run's end before it files what it read and lets the run end: 2 minutes.
 	EndCheckTimeout time.Duration
+	// Independent repositories checked at once during one Finish all.
+	FinishParallel int
+	// Total buffered archive contents, beyond which Drop refuses without removing anything.
+	ArchiveByteCount int64
 	// The scan's bounds (thread_scan.go).
 	Scan *ThreadScanSettings
 }
@@ -422,6 +428,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		PathMaxCount:        64,
 		FileMaxCount:        20,
 		ListMaxCount:        200,
+		ContextPullCount:    20,
 		SeenRefresh:         24 * time.Hour,
 		RecentlyClosed:      7 * 24 * time.Hour,
 		DroppedKept:         30 * 24 * time.Hour,
@@ -438,6 +445,8 @@ func DefaultThreadSettings() *ThreadSettings {
 		},
 		ProseParagraphCharCount: 4096,
 		EndCheckTimeout:         2 * time.Minute,
+		FinishParallel:          4,
+		ArchiveByteCount:        128 * 1024 * 1024,
 		Scan:                    DefaultThreadScanSettings(),
 	}
 }

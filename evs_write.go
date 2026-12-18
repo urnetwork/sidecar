@@ -119,6 +119,11 @@ type EvsWritePathsResult struct {
 
 // Writes or removes one file on a file-mode ref: see the file header.
 func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	switch args.Versioning {
 	case EvsVersioningKeepSetting, EvsVersioningOn:
 	case EvsVersioningOff:
@@ -320,6 +325,15 @@ func evsWrittenConflict(err error, writes []*EvsPathWrite, plan *EvsWritePlan) e
 
 // writePaths' attempts, with the plan whose push an error answers, nil when none was made.
 func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, *EvsWritePlan, error) {
+	if args != nil {
+		for _, write := range args.Writes {
+			if write != nil {
+				if err := self.checkThreadArchive(ctx, write.Path); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
 	if args.budget == nil {
 		// the write's one blob budget, which every attempt's plan, its reads and its diffs share (owner decision 815)
 		budgeted := *args

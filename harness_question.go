@@ -616,6 +616,7 @@ func (self *harnessQuestions) stopPaused(ctx context.Context, prompt harnessQues
 
 // Publishes an event from the native question broker.
 func (self *harnessQuestions) emit(agentId Id, event *HarnessEvent) {
+	self.harness.threads.notifyReview()
 	if _, err := self.harness.publishEvent(agentId, event, nil); err != nil {
 		self.harness.log.Warningf("[harness]a question event did not emit: %v", err)
 	}

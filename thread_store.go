@@ -407,6 +407,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if args == nil || args.Thread == nil {
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
 	}
+	if args.Agent && args.Thread.What == ThreadWhatWorkspace {
+		return nil, fmt.Errorf("%w: only an observed workspace can identify a preserved branch", ErrThreadInvalid)
+	}
 	if args.Thread.What == ThreadWhatEditorDraft && (args.Agent || !args.Thread.isEditorDraft()) {
 		return nil, fmt.Errorf("%w: a draft must name the person's own sealed document", ErrThreadInvalid)
 	}
@@ -572,6 +575,12 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 // Writes a change to one thread's newest version: change edits a copy, and a change that leaves it as it was writes
 // nothing.
 func (self *ThreadStore) Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error) {
+	return self.changeReviewed(ctx, id, nil, source, change)
+}
+
+// Pin a person's decision to the complete, unsplit version they actually saw. Observations from the scanner
+// may still be filed while offline. A destructive action always needs a fresh read, including its sync result.
+func (self *ThreadStore) changeReviewed(ctx context.Context, id Id, revision *Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error) {
 	var notify func()
 	defer func() {
 		if notify != nil {
@@ -580,13 +589,19 @@ func (self *ThreadStore) Change(ctx context.Context, id Id, source RecordSource,
 	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	newest, _, err := self.newest(ctx)
+	newest, syncErr, err := self.newest(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if revision != nil && syncErr != nil {
+		return nil, syncErr
 	}
 	held := newest[id]
 	if held == nil {
 		return nil, ErrThreadNotFound
+	}
+	if revision != nil && (held.Forked || held.EntryId != *revision || held.Thread.What == ThreadWhatRedacted) {
+		return nil, ErrThreadReviewChanged
 	}
 	changed := held.Thread.Clone()
 	if err := change(changed); err != nil {

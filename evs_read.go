@@ -961,6 +961,11 @@ func (self *EvsClient) refEpoch(repoId Id, refId Id) *protocol.EvsPathEpoch {
 // replaced mid-read is read again from the new head (§18.5), a fresh one, at most
 // EvsSettings.ReadReplacedRestartCount times; an older version that was replaced answers ErrEvsCollected.
 func (self *EvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	return self.readHeadContent(ctx, args, out, false)
 }
 

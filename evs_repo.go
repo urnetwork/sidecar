@@ -747,3 +747,40 @@ func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, ver
 	}
 	return nil
 }
+
+// QD-2064 reserves this subtree on the owner's vault. The same name in a general repository remains ordinary.
+const threadArchiveRoot = "harness/threads"
+
+// A raw vault path a generic caller must never read, list, search, share or write.
+func ThreadArchiveProtectedPath(name string) bool {
+	return name == threadArchiveRoot || strings.HasPrefix(name, threadArchiveRoot+"/")
+}
+
+// The archive actor narrows access to one owner-verified repository and path for the duration of one operation.
+type threadArchiveAccess struct {
+	repo Id
+	path string
+}
+
+// An absent or unknown repository kind cannot release the owner-only namespace.
+func (self *EvsRepo) checkThreadArchive(ctx context.Context, name string) error {
+	if !ThreadArchiveProtectedPath(name) {
+		return nil
+	}
+	view, err := self.client.verifier.config()
+	if err != nil {
+		return err
+	}
+	row := view.Repo(self.repoId)
+	if row == nil || !aclRepoKindKnown(row.GetKind()) {
+		return ErrEvsNoConfig
+	}
+	if row.GetKind() != protocol.RepoKind_REPO_KIND_VAULT {
+		return nil
+	}
+	allowed, ok := ctx.Value(threadArchiveAccess{}).(threadArchiveAccess)
+	if !ok || allowed.repo != self.repoId || allowed.path != name {
+		return ErrEvsPathAbsent
+	}
+	return nil
+}

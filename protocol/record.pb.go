@@ -154,6 +154,7 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SHARE         SidecarActionKind = 28
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE      SidecarActionKind = 29
 	SidecarActionKind_SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE      SidecarActionKind = 30 // a person's confirmed one-click unsubscribe (QD-1753)
+	SidecarActionKind_SIDECAR_ACTION_KIND_THREADS_FINISH        SidecarActionKind = 32 // the person approves one plan or a repository policy (§36.12)
 )
 
 // Enum value maps for SidecarActionKind.
@@ -190,6 +191,7 @@ var (
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
+		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
 	}
 	SidecarActionKind_value = map[string]int32{
 		"SIDECAR_ACTION_KIND_UNSPECIFIED":              0,
@@ -223,6 +225,7 @@ var (
 		"SIDECAR_ACTION_KIND_PROGRAM_SHARE":            28,
 		"SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE":         29,
 		"SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE":         30,
+		"SIDECAR_ACTION_KIND_THREADS_FINISH":           32,
 	}
 )
 
@@ -1002,7 +1005,7 @@ type CanonicalAction struct {
 	ServiceCall      *ServiceCallFields     `protobuf:"bytes,60,opt,name=service_call,json=serviceCall,proto3" json:"service_call,omitempty"`                // 26 (§25.10)
 	Auto             *AutoFields            `protobuf:"bytes,70,opt,name=auto,proto3" json:"auto,omitempty"`                                                 // 23 to 27 (§27.9): daemon-built, rendered on the card
 	Support          *SupportFields         `protobuf:"bytes,80,opt,name=support,proto3" json:"support,omitempty"`                                           // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
-	DeviceAction     *DeviceActionFields    `protobuf:"bytes,90,opt,name=device_action,json=deviceAction,proto3" json:"device_action,omitempty"`             // 28 and 29 (QD-1675): rendered whole as untrusted text
+	DeviceAction     *DeviceActionFields    `protobuf:"bytes,90,opt,name=device_action,json=deviceAction,proto3" json:"device_action,omitempty"`             // 28, 29 and 32 (QD-1675, QD-1923): rendered whole as untrusted text
 	// A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
 	// setting either takes, or at a version-7 re-file: unset reads as false and as off.
 	OpenRoutes  bool   `protobuf:"varint,120,opt,name=open_routes,json=openRoutes,proto3" json:"open_routes,omitempty"`    // tls_publish: some route of the endpoint's table is optional or public
@@ -9872,7 +9875,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x1a\n" +
 	"\bevidence\x18\x03 \x01(\rR\bevidence\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x10\n" +
-	"\x03who\x18\x05 \x01(\tR\x03who*\xb8\t\n" +
+	"\x03who\x18\x05 \x01(\tR\x03who*\xe0\t\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -9905,7 +9908,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	" SIDECAR_ACTION_KIND_SUPPORT_SEND\x10\x1b\x12%\n" +
 	"!SIDECAR_ACTION_KIND_PROGRAM_SHARE\x10\x1c\x12(\n" +
 	"$SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE\x10\x1d\x12(\n" +
-	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e*[\n" +
+	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e\x12&\n" +
+	"\"SIDECAR_ACTION_KIND_THREADS_FINISH\x10 *[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIDECAR_RISK_NORMAL\x10\x01\x12\x15\n" +

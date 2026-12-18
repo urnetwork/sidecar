@@ -443,7 +443,7 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
-	case SidecarActionProgramShare, SidecarActionProgramSchedule:
+	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
 	}
@@ -543,6 +543,8 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			return meaning
 		}
 		return "Share a program"
+	case SidecarActionThreadsFinish:
+		return "Finish open work as shown in this plan"
 	case SidecarActionProgramSchedule:
 		if meaning, ok := self.deviceActionMeaning(); ok {
 			return meaning

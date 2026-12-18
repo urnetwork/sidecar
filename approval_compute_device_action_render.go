@@ -174,6 +174,8 @@ type ProgramStandingAgent struct {
 // The outward scope (QD-1511's ProgramScopeFields): who the agents may mail, which calendars they may write, which
 // connections by method, and which hosts they may fetch from. Domains and hosts in punycode.
 type ProgramStandingScope struct {
+	// QD-2072. Omit for every existing approval. Presence names each permitted source branch and its exact effect.
+	FinishThreads []ProgramStandingFinish `json:"finish_threads,omitempty"`
 	// local@domain.
 	MailRecipients []string `json:"mail_recipients"`
 	// Any address at these.
@@ -386,6 +388,7 @@ func (self *ProgramStandingApproval) normalized() *ProgramStandingApproval {
 		}
 	}
 	copied.Scope.FetchHosts = orEmpty(copied.Scope.FetchHosts)
+	copied.Scope.FinishThreads = slices.Clone(copied.Scope.FinishThreads)
 	if len(copied.Widens) == 0 {
 		copied.Widens = nil
 	}
@@ -472,6 +475,14 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		return programActionDomain("the fetch hosts", host, settings)
 	}); err != nil {
 		return err
+	}
+	if len(scope.FinishThreads) > settings.ListMaxCount {
+		return fmt.Errorf("%w: too many Finish grants", ErrProgramActionInvalid)
+	}
+	for i, row := range scope.FinishThreads {
+		if !row.valid(settings) || i > 0 && programStandingFinishOrder(scope.FinishThreads[i-1], row) >= 0 {
+			return fmt.Errorf("%w: invalid or duplicate program branch", ErrProgramActionInvalid)
+		}
 	}
 	if settings.ListMaxCount < len(scope.Calendars) || settings.ListMaxCount < len(scope.Connections) {
 		return fmt.Errorf("%w: more calendars or connections than %d", ErrProgramActionInvalid, settings.ListMaxCount)
@@ -600,6 +611,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 		"Fetch from hosts: "+programActionJoin(self.Scope.FetchHosts),
 		fmt.Sprintf("Budget %s a run and %s a month", approvalComputeUsd(self.RunBudget.Amount), approvalComputeUsd(self.MonthBudget.Amount)),
 	)
+	for _, grant := range self.Scope.FinishThreads {
+		lines = append(lines, grant.line())
+	}
 	for _, widens := range self.Widens {
 		lines = append(lines, "Widens: "+widens)
 	}
@@ -803,6 +817,13 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	var lines []string
 	var domains map[string]string
 	switch {
+	case kind == SidecarActionThreadsFinish:
+		plan, err := readThreadFinishAction(device)
+		if err != nil {
+			self.withhold("the Finish preview does not match its action")
+			return
+		}
+		lines = plan.Lines()
 	case kind == SidecarActionProgramSchedule && device.GetTool() == ProgramScheduleTool:
 		approval, err := ParseProgramStandingBody(device.GetBody(), settings)
 		if err != nil {

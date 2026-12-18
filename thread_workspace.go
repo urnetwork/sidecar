@@ -215,3 +215,51 @@ func (self *harnessAgent) threadScanEvs() ThreadScanEvs {
 		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error { return self.run.Taint(ctx, RunTaintUntrustedData) }}, nil
 	}
 }
+
+// The original member's verified writer, the exact listed URL and current read and write grants
+// are all required. The ordinary git provenance gate refuses untrusted data with no taint receiver.
+func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) (*GitEvsArgs, Id, error) {
+	refused := func() (*GitEvsArgs, Id, error) { return nil, Id{}, ErrSidecarApprovalAuthority }
+	host, ok := self.store.(*harnessSidecarThreads)
+	if !ok || self.harness.network == nil || v == nil || v.Pending || v.Forked || v.Flagged {
+		return refused()
+	}
+	place, _, err := host.archivePlace()
+	if err != nil || !host.practiceWriter(place, v.WriterSidecarId) {
+		return refused()
+	}
+	t := v.Thread
+	remote, err := ParseGitRemoteUrl(t.Where.Repository)
+	if err != nil {
+		return refused()
+	}
+	network := self.harness.network
+	id := remote.RepoId
+	kind := network.RepoKind(id)
+	if kind != protocol.RepoKind_REPO_KIND_GENERAL || network.AgentsInboxRepo(id) {
+		return refused()
+	}
+	for _, permission := range []protocol.AclAction{protocol.AclAction_ACL_ACTION_READ, protocol.AclAction_ACL_ACTION_WRITE} {
+		if err := harnessDesignAllow(network, self.harness.clock.Now(), harnessDesignRepoAccess(id, permission)); err != nil {
+			return refused()
+		}
+	}
+	info, ok := network.EvsRepoRemotes(map[Id]protocol.RepoKind{id: kind})[id]
+	if !ok || info.Url != t.Where.Repository {
+		return refused()
+	}
+	registered, _, ok := self.harness.tools.Tool(HarnessToolGit, HarnessProfileLocal)
+	tool, git := registered.(*GitTool)
+	if !ok || !git || tool == nil {
+		return refused()
+	}
+	client, err := tool.evsOf(ctx, nil, remote)
+	if err != nil || client == nil {
+		return refused()
+	}
+	identity := network.Identity()
+	if identity == nil || identity.SidecarId != place.Holder {
+		return refused()
+	}
+	return &GitEvsArgs{Evs: client}, identity.ClientId, nil
+}
