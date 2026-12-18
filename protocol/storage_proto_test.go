@@ -1,8 +1,9 @@
 // The storage family's wire (owner decisions 816 and 817; storage-wire): storage.proto held to the fields and values
 // written here, every new message and field round-tripped with the values its readers depend on, the new field numbers
 // pinned in bytes, and §6.11's two new signed types each verifying only under its own purpose. design_fence_test.go
-// holds the same declarations to testUnfencedFence, which moves with the design until store format 1 freezes at M2, so
-// this keeps the numbers as written, and a change to both at once still fails.
+// holds storage.proto's declarations to DESIGN.md §11.13.1's storage wire fence and the evs route bodies to
+// testUnfencedFence, each of which moves with the design until store format 1 freezes at M2, so this keeps the numbers
+// as written, and a change to both at once still fails.
 
 package protocol
 
