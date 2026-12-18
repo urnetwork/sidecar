@@ -42,7 +42,8 @@
 //
 // A write whose new slots' bodies pass what one push carries, EvsSettings.PushSlotBodiesByteCount, the seal's bound
 // (QD-819), is the one write that is not one push: sealed and found past it before anything is uploaded, it goes as
-// its halves, each its own write, splitting again in turn (evs_write_split.go).
+// its halves, each its own write, splitting again in turn (evs_write_split.go). A journaled write or a writer
+// requiring one push refuses the oversized write instead, including a mailbox's sent copy with its envelope.
 //
 // A write made in a run names the run's tainted bit, and one made for an agent names it (EvsWritePathsArgs.Tainted,
 // AgentId): every push of the write seals both in its provenance, on format 1 too (§11.6's Records, from M3; QD-042,
@@ -101,9 +102,10 @@ type EvsWritePathsArgs struct {
 	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
 	// attempt is kept SENT before anything of it may commit; its error ends the write there, nothing posted. Nil for
-	// none. A write split into halves (evs_write_split.go) sends its halves with none, the queue's writes being one
-	// path each, which never split
+	// none. A journaled write never splits, including one with several paths.
 	sent func(plan *EvsWritePlan, attempt *evsPushAttempt) error
+	// A writer requiring all paths to become visible together refuses an oversized push before any upload.
+	singlePush bool
 	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
 	guard *evsFileWriteGuard
 }
@@ -397,6 +399,9 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			// another writer created a path this write created: the write's content would replace theirs
 			return nil, creationPlan, creationErr
 		case errors.Is(err, errEvsWriteSplits):
+			if args.singlePush {
+				return nil, plan, ErrEvsSlotBodiesTooLarge
+			}
 			if args.sent != nil {
 				return nil, plan, fmt.Errorf("%w: a journaled write cannot split into separate pushes", ErrEvsWriteInvalid)
 			}
