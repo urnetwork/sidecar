@@ -17,7 +17,14 @@ import (
 // URL, a redirect given by the requesting app or an install command here.
 func googlePlanSignInUrl(text string) bool {
 	address, err := url.Parse(text)
-	return err == nil && address.Scheme == "https" && address.Host == "accounts.google.com" &&
+	if err != nil {
+		return false
+	}
+	query, err := url.ParseQuery(address.RawQuery)
+	if err != nil || query.Has("code") || query.Has("access_token") || query.Has("refresh_token") || query.Has("id_token") {
+		return false
+	}
+	return address.Scheme == "https" && address.Host == "accounts.google.com" &&
 		address.User == nil && address.Fragment == "" && address.Path != "" && !strings.ContainsAny(text, "\r\n\t")
 }
 

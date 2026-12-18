@@ -1,0 +1,27 @@
+//go:build (linux || darwin) && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// Synthetic PTY output. This test never starts a real terminal or client.
+package sidecar
+
+import (
+	"strings"
+	"testing"
+)
+
+// Refuse alternate origins, secret-bearing replies and command injection.
+func TestGooglePlanPrivatePty(t *testing.T) {
+	const address = "https://accounts.google.com/fixture?state=synthetic"
+	got := googlePlanReadAddress(strings.NewReader("Sign in at "+address+"\r\nThen type the code: "), 2048)
+	if got != address {
+		t.Fatal("lost the challenge")
+	}
+	for _, text := range []string{"https://accounts.google.com.attacker.example/fixture", address + "&code=answer",
+		address + "&access_token=sample", "https://name@accounts.google.com/fixture", address + "#fragment", "\u001b" + address} {
+		if googlePlanReadAddress(strings.NewReader(text+"\n"), 2048) != "" {
+			t.Fatal("a forbidden presentation left the terminal")
+		}
+	}
+	if googlePlanCode("x\nother") || googlePlanCode("x\x1b") || !googlePlanCode("short-answer") {
+		t.Fatal("unbounded terminal input")
+	}
+}

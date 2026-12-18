@@ -363,7 +363,8 @@ func (self *GooglePlanMachine) Run(ctx context.Context, device Id, task *GoogleP
 		return nil, err
 	}
 	release, err := self.args.Runtime.Probe(run)
-	if err != nil || !googlePlanAtLeast(release.Version, grant.Policy.LeastVersion) || !release.Acp && !release.ReadOnly {
+	offer := self.snapshot()
+	if err != nil || offer == nil || offer.Version != release.Version || offer.ReadOnly == release.Acp || !googlePlanAtLeast(release.Version, grant.Policy.LeastVersion) || !release.Acp && !release.ReadOnly {
 		return nil, ErrGooglePlanVersion
 	}
 	self.refreshUsage(run)
@@ -443,7 +444,7 @@ func (self *GooglePlanMachine) Run(ctx context.Context, device Id, task *GoogleP
 	return event, turn.record(event)
 }
 
-// Stop a waiting or running turn without any implicit follow-up.
+// Withdraw a waiting or running turn without any implicit follow-up.
 func (self *GooglePlanMachine) Stop(ctx context.Context, device, run Id) error {
 	if _, err := self.admit(ctx, device, run, false); err != nil {
 		return err
@@ -458,7 +459,7 @@ func (self *GooglePlanMachine) Stop(ctx context.Context, device, run Id) error {
 	return nil
 }
 
-// Steer is a message in this one live session, never a new run or a
+// The new message belongs to the live session, without opening a run or a
 // shortcut around the agent wake limit.
 func (self *GooglePlanMachine) Steer(ctx context.Context, device, run Id, text string) error {
 	self.stateLock.Lock()

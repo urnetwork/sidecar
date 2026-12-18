@@ -101,6 +101,8 @@ type GooglePlanRuntime interface {
 // attached run thread. The host checks an authenticated sender in Admit
 // and performs redaction before any record or notification is emitted.
 type GooglePlanMachineArgs struct {
+	// The latest config pin, checked in addition to the thread grant.
+	Verified    func() *ConfigState
 	MachineId   Id
 	Owner       Id
 	Host        string
@@ -165,6 +167,9 @@ func NewGooglePlanMachine(parent context.Context, args *GooglePlanMachineArgs) (
 	if !googlePlanReleaseEnabled {
 		return nil, ErrPlanSigninDark
 	}
+	if args == nil || args.Verified == nil {
+		return nil, ErrGooglePlanOwner
+	}
 	return newGooglePlanMachine(parent, args)
 }
 
@@ -193,6 +198,14 @@ func newGooglePlanMachine(parent context.Context, args *GooglePlanMachineArgs) (
 
 // A fresh request always begins with authenticated device ownership.
 func (self *GooglePlanMachine) admit(ctx context.Context, device, run Id, personal bool) (*GooglePlanGrant, error) {
+	if self.args.Verified != nil {
+		state := self.args.Verified()
+		now := self.clock.Now()
+		if !GooglePlanOwnDevice(state, device, self.args.Owner, now) || !GooglePlanOwnDevice(state, self.args.MachineId, self.args.Owner, now) ||
+			self.args.Enclave != configRowEnclave(state.SidecarRow(self.args.MachineId)) {
+			return nil, ErrGooglePlanOwner
+		}
+	}
 	grant, err := self.args.Admit(ctx, device, run)
 	if err != nil || grant == nil || device == (Id{}) || grant.Device != device || grant.Owner != self.args.Owner ||
 		personal && (grant.Origin != SidecarActConfirmed || grant.Agent || grant.Program || grant.Scheduled) {
@@ -426,7 +439,7 @@ func (self *GooglePlanMachine) heartbeat() {
 	}
 }
 
-// Disconnect leaves a desktop login alone. The private enclave container
+// The desktop login stays in place. The private enclave container
 // is deleted. The caller can retry deletion even after the offer is gone.
 func (self *GooglePlanMachine) Disconnect(ctx context.Context, device Id) error {
 	if _, err := self.admit(ctx, device, Id{}, true); err != nil {
@@ -482,7 +495,7 @@ func (self *GooglePlanMachine) reset(stopped, restarted bool) {
 	}
 }
 
-// Close a daemon without detaching the person's desktop account.
+// End this daemon without detaching the person's desktop account.
 func (self *GooglePlanMachine) Close() {
 	self.stateLock.Lock()
 	if self.closed {
