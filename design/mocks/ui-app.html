@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3771,6 +3771,291 @@ ns2.ur.example.</code>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-departed-title">After a domain leaves</strong>Show cleanup only, until these records are gone or 90 days pass. No setup, repair or management action is available.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="overruns">
+<header>
+<h2>Provider overruns</h2>
+<p>Compare an Owner’s and a member’s view of the same charge. Open Model providers to see the effect of a signed stop and the separate, automatic pause after an unanswered question.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Provider overruns">
+<a href="#overruns-owner"><b>T7</b>An Owner can answer</a>
+<a href="#overruns-member"><b>T7</b>The affected member</a>
+<a href="#overruns-paused"><b>T7</b>Two unanswered overruns</a>
+<a href="#overruns-charge"><b>T7</b>The call’s charge</a>
+<a href="#overruns-status"><b>T60</b>An Owner’s controls</a>
+<a href="#overruns-member-list"><b>T60</b>A member’s list</a>
+<a href="#overruns-preview"><b>T60</b>Before a signed stop</a>
+<a href="#overruns-picker"><b>T4</b>Unavailable providers</a>
+<a href="#overruns-lock"><b>T7</b>A phone notification</a>
+<a href="#overruns-repeat"><b>T7</b>After Keep using</a>
+<a href="#overruns-console"><b>CN6</b>The console question</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="overruns-owner" aria-labelledby="overruns-owner-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<span class="ex-tag">Team · Owner</span>
+<div class="ex-chunk ex-warn">
+<h4>SayGM charged past a budget</h4>
+<p>It served deepseek-r2, not deepseek-v4.1-flash, and charged $2.00. build-helper’s daily budget is $1.95 over.</p>
+<h4>Keep using SayGM?</h4>
+<div class="ex-ops"><span>Keep using</span><a href="#overruns-preview">Stop using</a></div>
+<small>Stop using moves your network’s calls off SayGM. Its models go to the other providers you set, or stop.</small>
+</div>
+<div class="ex-chunk">
+<small>Available balance</small>
+<h4>8.16 credits</h4>
+<div class="ex-row"><span>Compute Pro<small>15 compute credits each month</small></span><b>Jan 14</b></div>
+<div class="ex-row"><span>Model providers<small>Direct and verified routes</small></span><b>›</b></div>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-status">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-owner-title">An Owner can answer</strong>Also shown under Needs you. An Owner, Admin or Network admin answers from their own untagged device. Both actions carry equal weight. The charge stands.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-member" aria-labelledby="overruns-member-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<span class="ex-tag">Team · Member</span>
+<div class="ex-chunk ex-warn">
+<h4>SayGM charged past your budget</h4>
+<p>It served deepseek-r2, not deepseek-v4.1-flash, and charged $2.00. build-helper’s daily budget is $1.95 over.</p>
+<p>Your network’s admins were asked whether to keep using SayGM.</p>
+</div>
+<div class="ex-row"><span>Your usage<small>Last 30 days</small></span><b>3.24 credits</b></div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-member-list">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-member-title">The affected member</strong>Members see only their own calls and the question state. A billing role alone cannot answer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-paused" aria-labelledby="overruns-paused-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<div class="ex-chunk ex-warn">
+<h4>SayGM is paused for your network</h4>
+<p>It charged past a budget again before anyone answered. Keep using SayGM?</p>
+<div class="ex-ops"><span>Keep using</span><a href="#overruns-preview">Stop using</a></div>
+<small>Stop using moves your network’s calls off SayGM. Its models go to the other providers you set, or stop.</small>
+</div>
+<div class="ex-chunk">
+<small>Available balance</small>
+<h4>8.16 credits</h4>
+<div class="ex-row"><span>Compute Pro<small>15 compute credits each month</small></span><b>Jan 14</b></div>
+<div class="ex-row"><span>Model providers<small>Direct and verified routes</small></span><b>›</b></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-paused-title">Two unanswered overruns</strong>A second overrun within 30 days of the unanswered first pauses direct calls until someone answers. An open question by itself allows calls to continue.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-charge" aria-labelledby="overruns-charge-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute balance</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Call details</h3>
+<span class="ex-tag">build-helper</span>
+<div class="ex-row"><span>Declared<small>deepseek-v4.1-flash</small></span></div>
+<div class="ex-row"><span>Served<small>deepseek-r2</small></span></div>
+<div class="ex-row"><span>Budget remaining</span><b>$0.05</b></div>
+<div class="ex-row"><span>Charge</span><b>$2.00</b></div>
+<div class="ex-chunk ex-warn">
+<p>SayGM charged $2.00: $1.95 past build-helper’s daily budget. It served deepseek-r2, not deepseek-v4.1-flash.</p>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-status">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-charge-title">The call’s charge</strong>Show the declared and served models even when the reservation covers the cost. A mismatch within the reservation opens no question.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-status" aria-labelledby="overruns-status-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute balance</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Model providers</h3>
+<span class="ex-tag">Owner</span>
+<p>Direct calls · overruns in the last 30 days</p>
+<div class="ex-chunk">
+<h4>North</h4>
+<p>In use</p>
+<small>0 · $0.00 past budget</small>
+<div class="ex-ops"><span>Stop using</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Sky</h4>
+<p>Kept after an overrun · Dana, Dec 9</p>
+<small>1 · $1.11 past budget</small>
+<div class="ex-ops"><span>Stop using</span></div>
+</div>
+<div class="ex-chunk">
+<h4>SayGM</h4>
+<p>Paused · it charged past a budget twice before anyone answered</p>
+<small>2 · $3.15 past budget</small>
+<div class="ex-ops"><span>Keep using</span><a href="#overruns-preview">Stop using</a></div>
+</div>
+<div class="ex-chunk">
+<h4>West</h4>
+<p>Stopped · Dana, Dec 9</p>
+<small>1 · $0.42 past budget</small>
+<div class="ex-ops"><span>Use again</span></div>
+</div>
+<h4>Verified hardware</h4>
+<p>Never charged past a budget</p>
+<div class="ex-row"><span>Verified models<small>Private route</small></span><b>In use</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T60 · UI-52 · CO-103, CO-104</small><strong id="overruns-status-title">An Owner’s controls</strong>Only a direct provider can be stopped here. The other providers and verified hardware are unaffected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-member-list" aria-labelledby="overruns-member-list-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute balance</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Model providers</h3>
+<span class="ex-tag">Member</span>
+<p>Your network’s admins decide</p>
+<div class="ex-chunk">
+<h4>North</h4>
+<p>In use</p>
+
+
+</div>
+<div class="ex-chunk">
+<h4>Sky</h4>
+<p>Kept after an overrun · Dana, Dec 9</p>
+
+
+</div>
+<div class="ex-chunk">
+<h4>SayGM</h4>
+<p>Paused · it charged past a budget twice before anyone answered</p>
+
+
+</div>
+<div class="ex-chunk">
+<h4>West</h4>
+<p>Stopped · Dana, Dec 9</p>
+
+
+</div>
+<h4>Verified hardware</h4>
+<p>Never charged past a budget</p>
+<div class="ex-row"><span>Verified models<small>Private route</small></span><b>In use</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T60 · UI-52 · CO-103, CO-104</small><strong id="overruns-member-list-title">A member’s list</strong>This view shows state only. The choices to change network policy stay with its administrators.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-preview" aria-labelledby="overruns-preview-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Model providers</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Stop using SayGM?</h3>
+<p>deepseek-r2 moves to engy · 2 models stop</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>deepseek-r2<small>Changes to engy</small></span><b>Moves</b></div>
+<div class="ex-row"><span>Atlas<small>No other allowed provider</small></span><b>Stops</b></div>
+<div class="ex-row"><span>Pine<small>No other allowed provider</small></span><b>Stops</b></div>
+</div>
+<p>Changes your network’s direct calls. Your past charges stay the same.</p>
+<div class="ex-ops"><span class="ex-delete">Stop using</span><a href="#overruns-status">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T60 · UI-52 · CO-103, CO-104</small><strong id="overruns-preview-title">Before a signed stop</strong>Preview every affected model before the person signs the provider-specific stop. Use again removes that stop.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-picker" aria-labelledby="overruns-picker-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a model</h3>
+<span class="ex-tag">For · Files and data</span>
+<span class="ex-tag ex-selected">Show all · on</span>
+<div class="ex-row"><span>Gemma<small>On this device</small></span><b>Local</b></div>
+<div class="ex-row ex-dim"><span>deepseek-r2<small>SayGM is paused for your network</small></span><b>Paused</b></div>
+<div class="ex-row ex-dim"><span>Atlas<small>Your network stopped using West</small></span><b>Stopped</b></div>
+<div class="ex-ops"><a class="ex-link" href="#overruns-status">Model providers</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · UI-52 · CO-103, CO-104</small><strong id="overruns-picker-title">Unavailable providers</strong>Disabled rows explain both refusals. Show the policy link to people who can answer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-lock" aria-labelledby="overruns-lock-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Locked</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>9:41</h3>
+<small>Tuesday, December 9</small>
+<div class="ex-chunk">
+<small>URnetwork · now</small>
+<h4>SayGM charged past a budget</h4>
+<p>$2.00 for a call build-helper’s budget had $0.05 left for. Keep using SayGM?</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-lock-title">A phone notification</strong>A content-free wake prompts the device to compose this message locally. Open the app and unlock before answering.</figcaption>
+</figure>
+<figure class="ex-sheet" id="overruns-repeat" aria-labelledby="overruns-repeat-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Compute balance</h3>
+<div class="ex-chunk ex-warn">
+<h4>SayGM charged past a budget again</h4>
+<p>2 overruns since you chose Keep using.</p>
+<div class="ex-ops"><a href="#overruns-preview">Stop using</a></div>
+</div>
+<div class="ex-chunk">
+<small>Available balance</small>
+<h4>8.16 credits</h4>
+<div class="ex-row"><span>Compute Pro<small>15 compute credits each month</small></span><b>Jan 14</b></div>
+<div class="ex-row"><span>Model providers<small>Direct and verified routes</small></span><b>›</b></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · UI-52 · CO-103, CO-104</small><strong id="overruns-repeat-title">After Keep using</strong>At most one reminder a day per kept provider. No repeat question.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="overruns-console" aria-labelledby="overruns-console-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Needs you</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Needs you</h3>
+<pre class="ex-term">Work · Owner                                      /dev/tty
+
+SayGM charged past a budget: $2.00, $1.95 past build-helper’s daily budget.
+Keep using SayGM?
+
+  › Keep using
+    Stop using
+
+↑ ↓ Choose  ·  Enter Review  ·  Esc Return to prompt</pre>
+</div>
+</div>
+<figcaption><small>CN6 · UI-52 · CO-103, CO-104</small><strong id="overruns-console-title">The console question</strong>The arrow marks keyboard focus only. Stop using opens the model preview before any policy change. Only the person can reply on the controlling terminal.</figcaption>
 </figure>
 </div>
 </div>
