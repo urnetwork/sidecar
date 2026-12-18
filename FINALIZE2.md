@@ -562,10 +562,17 @@ in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>
 | `companions` | server, sdk and minio checks | 4-12 h |
 
 **Start a shard** under the coordinator’s supervision after confirming no existing copy is active.
+Use the direct command with [check-run](handoff/fm1/README.md#shard-recovery) and a fresh attempt path.
+Set S to ROOT/.stack and F to S/scratch/lanes/fm1. Check status from another terminal.
 
+```sh
+"$F/check-run" "$attempt" "$S/tools/tip-shard" root-plain
+"$F/check-run" --status "$attempt"
 ```
-ROOT/.stack/tools/tip-shard root-plain
-```
+
+QD-2007 protects each profile across revisions. A lost reporting process leaves its attempt unverified.
+While the profile remains active or inspection is uncertain, preserve the logs and worktree and monitor them
+before any restart. A later writer may belong to a different attempt.
 
 Each shard takes a slot from its own heavy-slot pool, `tip` (2 slots, `ROOT/.stack/state/heavy-slots-tip`), so shards
 never wait behind the lanes and the lanes never wait behind them. Run all five. Only two test at once and the others

@@ -87,6 +87,23 @@ attempt="$S/scratch/$track/module-vet-1"
 
 The command runs in the calling directory and uses the normal environment. Use non-sensitive check arguments. The directory records the argument list, process ID, OS start time, combined log and final exit code. `--status` reads the result or checks the process. A command that finishes still needs its exit code, selectors, input revisions and log reviewed. Inspect a missing result before retrying. The wrapper never overwrites an attempt or resubmits a job.
 
+### Shard recovery
+
+Under QD-2007 use `"$F/check-run" "$attempt" "$T/tip-shard" "$profile"` directly for each shard. Start from a fresh attempt path. A surrounding shell command hides the profile from check-run. The direct path serializes launches on the profile's scratch directory before inspecting log writers across all revisions. The command inherits that advisory lock. The shard and heavy-slot gates retain their own locks and limits.
+
+Read `"$F/check-run" --status "$attempt"` separately. A submitted shard records the reporting process and the command's identity. A completed receipt always retains its exact result. For unfinished attempts, use the following evidence.
+
+| State | Action |
+|---|---|
+| running | Monitor the recorded live command. |
+| shard-active | The profile has an active admission or open log writers. The attempt field describes the original run. Writer PIDs, OS start times and log names describe the whole profile. They may belong to another attempt. Preserve the worktree and continue monitoring. |
+| unknown | Resolve failed process inspection, unavailable lsof or uncertain evidence before retrying. |
+| incomplete | Reconcile the missing result against the pinned inputs, shard state and logs. Check for surviving commands before a new attempt. |
+
+Profile activity blocks a fresh direct launch, even for a different revision. Missing or unreliable inspection also blocks a fresh launch. None of these states establish a passing test, authorize reusing an attempt directory or create a missing result. Legacy direct attempts with a recorded command can use the same status check.
+
+### Heavy checks and installation
+
 The heavy job wrapper gives each pool its own admission queue. New callers reserve the next available slot in registration order. Registration ends as soon as the existing wrapper reserves a slot, so other jobs can use the remaining slots. The kernel releases a cancelled waiter's reservation. Existing processes from before installation finish independently. Slot limits, pressure checks and compile limits are unchanged.
 
 For an older installation, copy the current heavy-slot into a scratch directory and apply heavy-order.patch there using `patch -p0`. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for test_heavy.py. Keep a backup of the current wrapper. Install heavy-order.py beside it in .stack/tools and replace the wrapper by atomic rename. Preserve the wrapper’s executable mode. The test runs on private slot files. It verifies order, cancellation, competing jobs, separate pools, command status and pressure handling.
