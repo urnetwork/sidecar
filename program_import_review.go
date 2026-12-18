@@ -47,6 +47,7 @@ type ProgramImportOptions struct {
 
 // Display rows are rebuilt from the pinned source on receipt and during setup.
 type ProgramPackReview struct {
+	Offer     *ProgramImportOffer     `json:"offer,omitempty"`
 	Reference *ProgramImportReference `json:"reference"`
 	Items     []ProgramImportItem     `json:"items"`
 	Hosts     map[string]string       `json:"setup_host_reasons"`

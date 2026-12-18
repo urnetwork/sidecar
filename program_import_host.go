@@ -33,6 +33,7 @@ const (
 
 // Parameters shared by the person's CLI and SDK. Get accepts a pinned preview only.
 type ProgramPackRequest struct {
+	Offer     *ProgramImportOffer     `json:"offer,omitempty"`
 	Network   string                  `json:"network,omitempty"`
 	Input     string                  `json:"input,omitempty"`
 	Ref       string                  `json:"ref,omitempty"`
@@ -40,12 +41,24 @@ type ProgramPackRequest struct {
 	Reference *ProgramImportReference `json:"reference,omitempty"`
 }
 
-// Resolves a branch only on initial detection. A second ref cannot override one embedded by the caller.
+// After resolving the public source, price its exact shape for this member.
 func (self *ProgramSettings) DetectPack(ctx context.Context, request *ProgramPackRequest) (*ProgramPackReview, error) {
+	review, err := self.detectPack(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if err := review.quote(ctx, self.ImportHost); err != nil {
+		return nil, err
+	}
+	return review, nil
+}
+
+// Resolve a branch only on initial detection. A second ref cannot override one embedded by the caller.
+func (self *ProgramSettings) detectPack(ctx context.Context, request *ProgramPackRequest) (*ProgramPackReview, error) {
 	if self == nil || self.ImportHost == nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	if request == nil || request.Reference != nil {
+	if request == nil || request.Reference != nil || request.Offer != nil {
 		return nil, ErrProgramImportTree
 	}
 	source, err := parseImportSource(request.Input)
@@ -67,10 +80,14 @@ func (self *ProgramSettings) DetectPack(ctx context.Context, request *ProgramPac
 
 // Rebuilds a caller-supplied preview from its pinned source and checks every choice
 // before any approval is filed. Get never persists a failed or unverified snapshot.
-func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImportReference, confirmed bool) (*ProgramImportProgress, error) {
+func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImportReference, shown *ProgramImportOffer, confirmed bool) (*ProgramImportProgress, error) {
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
+	if shown == nil || shown.Provider == "" || shown.PricePerHour == 0 {
+		return nil, ErrProgramImportChanged
+	}
+	offer := *shown
 	if self == nil || self.ImportHost == nil {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -81,7 +98,7 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if !proto.Equal(review.Reference.detail(), reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
-	state, err := self.GetProgramImport(ctx, self.ImportHost, self.ImportHost, review.Reference)
+	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, review.Reference)
 	if err != nil {
 		return state, err
 	}

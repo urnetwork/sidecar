@@ -20,6 +20,11 @@ func TestUrImportReviewAndGet(t *testing.T) {
 	gets := 0
 	commit := strings.Repeat("a", 40)
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodComputeDisclosureList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{{Id: "import:enclave", Version: 1, Asks: true, Covered: true}, {Id: "enclave:hippius", Version: 1, Asks: true, Covered: true}}}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
 		for _, name := range []string{sidecar.DaemonMethodPackDetect, sidecar.DaemonMethodPackGet} {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				var request sidecar.ProgramPackRequest
@@ -27,7 +32,7 @@ func TestUrImportReviewAndGet(t *testing.T) {
 					return nil, sidecar.ErrProgramImportTree
 				}
 				if name == sidecar.DaemonMethodPackGet {
-					if !call.Confirmed || request.Input != "" || request.Reference == nil || request.Reference.Fields.GetCommit() != commit {
+					if !call.Confirmed || request.Input != "" || request.Reference == nil || request.Reference.Fields.GetCommit() != commit || request.Offer == nil || request.Offer.Provider != "hippius" || request.Offer.PricePerHour != 120_000_000 {
 						return nil, sidecar.ErrProgramImportTree
 					}
 					gets++
@@ -38,7 +43,7 @@ func TestUrImportReviewAndGet(t *testing.T) {
 					return nil, sidecar.ErrProgramImportTree
 				}
 				previews++
-				return &sidecar.ProgramPackReview{Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Source: "https://example.org/folding.git", Harness: "claude", Commit: commit}}, Notices: []string{"note\u202e"}}, nil
+				return &sidecar.ProgramPackReview{Offer: &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}, Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Source: "https://example.org/folding.git", Harness: "claude", Commit: commit}}, Notices: []string{"note\u202e"}}, nil
 			}})
 			if err != nil {
 				t.Fatal(err)
@@ -59,5 +64,30 @@ func TestUrImportReviewAndGet(t *testing.T) {
 	}
 	if previews != 3 || !strings.Contains(stdout.String(), "ready") {
 		t.Fatal(previews, stdout.String())
+	}
+}
+
+// A missing policy or an unanswered first-use notice cannot turn a typed
+// answer for the import into an acknowledgment of its reach.
+func TestUrImportNotices(t *testing.T) {
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodComputeDisclosureList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{
+				{Id: "import:enclave", Version: 1, Asks: true, Summary: "This import can read your repositories."},
+			}}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, _ := newTestUrCli(started.socketPath)
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	offer := &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}
+	if err := urImportNotices(t.Context(), cli, "", nil); err == nil || tty.written.Len() != 0 {
+		t.Fatal("no offer")
+	}
+	if err := urImportNotices(t.Context(), cli, "", offer); err != errUrDisclosuresNotNow ||
+		!strings.Contains(tty.written.String(), "This import can read your repositories.") {
+		t.Fatal("first-use answer", err, tty.written.String())
 	}
 }

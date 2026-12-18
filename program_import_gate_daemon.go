@@ -48,7 +48,7 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 			case DaemonMethodPackDetect:
 				return settings.DetectPack(ctx, request)
 			case DaemonMethodPackGet:
-				return settings.GetPack(ctx, request.Reference, call.Confirmed)
+				return settings.GetPack(ctx, request.Reference, request.Offer, call.Confirmed)
 			default:
 				return settings.InstalledPacks(ctx, request.Input)
 			}

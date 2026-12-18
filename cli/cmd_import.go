@@ -83,6 +83,9 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 	fields := ref.Fields
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s  %s\n%s  %s\nCommit %s\nTree %x\n", ref.Name, strings.Join(fields.Formats, ", "), fields.Source, fields.Ref, fields.Commit, fields.TreeSha256)
+	if review.Offer != nil {
+		fmt.Fprintf(&text, "%s  %s  %s per running hour\n", review.Offer.Provider, review.Offer.Label, urProgramBudgetUsd(review.Offer.PricePerHour))
+	}
 	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth))
 	for _, item := range review.Items {
 		state := "off"
@@ -153,6 +156,9 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s", urImportText(review))
 		return nil
 	}
+	if err := urImportNotices(ctx, cli, request.Network, review.Offer); err != nil {
+		return err
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -167,7 +173,7 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	state := &sidecar.ProgramImportProgress{}
-	exact := &sidecar.ProgramPackRequest{Network: request.Network, Reference: review.Reference}
+	exact := &sidecar.ProgramPackRequest{Network: request.Network, Reference: review.Reference, Offer: review.Offer}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, exact, true, state); err != nil {
 		return err
 	}
@@ -175,5 +181,19 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return printUrProgramJson(cli, state)
 	}
 	cli.printf("%s\n", sidecar.HarnessSanitizeLine(state.Phase))
+	return nil
+}
+
+// Only a verified current policy can supply either first-use notice. The
+// enclave gate independently checks coverage at the time of the action.
+func urImportNotices(ctx context.Context, cli *urCli, network string, offer *sidecar.ProgramImportOffer) error {
+	if offer == nil || offer.Provider == "" || offer.PricePerHour == 0 {
+		return sidecar.ErrProgramImportChanged
+	}
+	for _, id := range []string{"import:enclave", "enclave:" + offer.Provider} {
+		if err := urAskDisclosureOnTty(ctx, cli, network, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }

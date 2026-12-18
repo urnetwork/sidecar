@@ -286,16 +286,24 @@ func TestProgramImportMemberService(t *testing.T) {
 	if err != nil || review.Reference.Fields.Ref != "release" || len(host.saved) != 0 || len(host.broker) != 0 {
 		t.Fatal(review, err)
 	}
-	if _, err := settings.GetPack(ctx, review.Reference, false); !errors.Is(err, ErrProgramConfirmationRequired) || len(host.broker) > 0 {
+	if review.Offer == nil || review.Offer.Provider != "hippius" || review.Offer.PricePerHour != 120_000_000 {
+		t.Fatal("missing verified offer", review.Offer)
+	}
+	for _, stale := range []*ProgramImportOffer{nil, {Provider: "different", Label: review.Offer.Label, PricePerHour: review.Offer.PricePerHour}, {Provider: review.Offer.Provider, Label: review.Offer.Label, PricePerHour: 1}} {
+		if _, err := settings.GetPack(ctx, review.Reference, stale, true); !errors.Is(err, ErrProgramImportChanged) || len(host.broker) > 0 || len(host.disclosures) > 0 {
+			t.Fatal("changed offer reached approval", err)
+		}
+	}
+	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, false); !errors.Is(err, ErrProgramConfirmationRequired) || len(host.broker) > 0 {
 		t.Fatal("unconfirmed", err)
 	}
 	manifest := host.files["LICENSE"]
 	delete(host.files, "LICENSE")
-	if _, err := settings.GetPack(ctx, review.Reference, true); !errors.Is(err, ErrProgramImportShared) || len(host.broker) > 0 || len(host.saved) > 0 {
+	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, true); !errors.Is(err, ErrProgramImportShared) || len(host.broker) > 0 || len(host.saved) > 0 {
 		t.Fatal("changed licence", err)
 	}
 	host.files["LICENSE"] = manifest
-	installed, err := settings.GetPack(ctx, review.Reference, true)
+	installed, err := settings.GetPack(ctx, review.Reference, review.Offer, true)
 	if err != nil || installed.Phase != "ready" || len(host.saved) != 1 || len(host.broker) != 1 || host.resolves != 1 {
 		t.Fatal(installed, err)
 	}
