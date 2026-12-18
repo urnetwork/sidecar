@@ -76,6 +76,8 @@ type HarnessAgentRegistration struct {
 // session_entry, with the run's taint and marks at capture, and, for text an untrusted writer wrote, its trust and
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
+	// The owning workspace at journal time, outside the rendered item.
+	names   *workspaceNames
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -112,6 +114,8 @@ type HarnessJournalNode struct {
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
 // in, whether its details said keep: false, which only a built-in's honors, and SRCH's stub of a web search.
 type HarnessJournalTool struct {
+	// In-memory links for this execution only.
+	files      *fileCallActivity
 	Name       string
 	BuiltIn    bool
 	KeepFalse  bool
@@ -266,6 +270,9 @@ type HarnessArgs struct {
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
 	// a new session, so no run names a program that could never be recorded.
 	Programs HarnessPrograms
+	// The person's open threads (DESIGN-COMPUTE §36, harness_thread.go): nil leaves thread_file and threads_list
+	// failing closed and the end check filing nothing.
+	Threads HarnessThreads
 	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
 	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
 	Container HarnessContainer
@@ -464,6 +471,8 @@ type Harness struct {
 	runReader       HarnessRunReader
 	untaken         HarnessUntaken
 	programs        HarnessPrograms
+	// the person's open threads, nil for none (harness_thread.go)
+	threads *harnessThreads
 	// the agents' container, nil on a device (harness_container.go)
 	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
@@ -546,6 +555,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.threads = newHarnessThreads(harness, args.Threads)
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
@@ -734,6 +744,7 @@ func (self *Harness) Close() {
 	}()
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
+	self.threads.close()
 	for _, agent := range agents {
 		agent.Close()
 		agent.waitWorkClosed()

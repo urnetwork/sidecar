@@ -96,6 +96,8 @@ type SessionRun struct {
 
 // One node to journal.
 type SessionNode struct {
+	// The owning workspace at journal time, outside the rendered item.
+	names *workspaceNames
 	// The node's key within its run, by which later nodes name it as their parent: the Harness's Pi entry id. Unique in
 	// the run; a key journaled already is refused.
 	Key string
@@ -164,7 +166,7 @@ func SessionNodeOfHarness(node *HarnessJournalNode, tool *SessionToolResult) (*S
 	}
 	agentId := node.AgentId
 	run := &SessionRun{RunId: node.RunId, AgentId: &agentId, Tainted: node.Tainted || node.Untrusted, Marks: uint32(node.Marks)}
-	sessionNode := &SessionNode{Key: node.Entry.Id(), Type: SessionNodeTypeOfPi(node.Entry.Type()), Item: item, Tool: tool,
+	sessionNode := &SessionNode{names: node.names, Key: node.Entry.Id(), Type: SessionNodeTypeOfPi(node.Entry.Type()), Item: item, Tool: tool,
 		ProgramId: node.ProgramId}
 	if parentId, ok := node.Entry.ParentId(); ok && node.ParentRunId == nil {
 		sessionNode.ParentKey = parentId

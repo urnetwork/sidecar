@@ -28,6 +28,7 @@ import (
 func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor) {
 	state := run.state
 	if state.TranscriptPath == "" {
+		run.threadAssistant = ""
 		if !state.TranscriptGapped {
 			state.TranscriptGapped = true
 			run.dirty = true
@@ -37,6 +38,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 	}
 	file, err := os.Open(state.TranscriptPath)
 	if err != nil {
+		run.threadAssistant = ""
 		if !state.TranscriptGapped {
 			state.TranscriptGapped = true
 			run.dirty = true
@@ -47,10 +49,12 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
+		run.threadAssistant = ""
 		return
 	}
 	if info.Size() < state.TranscriptAt {
 		// rewritten under us: what stood before the rewrite is gone
+		run.threadAssistant = ""
 		state.TranscriptAt = 0
 		state.TranscriptLine = 1
 		run.dirty = true
@@ -62,10 +66,12 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 	cap := self.settings.PayloadByteCount
 	for {
 		if err := ctx.Err(); err != nil {
+			run.threadAssistant = ""
 			return
 		}
 		chunk, err := ingestReadChunk(file, state.TranscriptAt, cap+1)
 		if err != nil {
+			run.threadAssistant = ""
 			return
 		}
 		lines, consumed, lineCount, truncated := ingestFrameLines(chunk, cap)
@@ -76,6 +82,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 			// the rest of the long line goes unseen: skip to its end
 			skipped, err := ingestSkipLine(file, state.TranscriptAt+consumed, self.settings.TranscriptSkipByteCount)
 			if err != nil {
+				run.threadAssistant = ""
 				return
 			}
 			consumed += skipped
@@ -83,6 +90,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 		}
 		stubbed, ok := self.stubLinesWithLock(run, lines)
 		if !ok {
+			run.threadAssistant = ""
 			// the matcher could not read: nothing of a chunk that may hold a result is kept (§24.9), and the tail moves on
 			self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 			state.TranscriptAt += consumed
@@ -100,7 +108,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 			self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
 		}
 		firstLine := state.TranscriptLine
-		appended := self.appendWithLock(ctx, run, &ingestEntry{
+		sealed, _ := self.appendEntryWithLock(ctx, run, &ingestEntry{
 			kind:   sidecar.RecordKindTranscript,
 			source: sidecar.RecordSourceHook,
 			body: &protocol.TranscriptBody{
@@ -113,7 +121,11 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 			coverageSource: sidecar.RecordCoverageSourceTranscript,
 		})
 		// consumed either way: a dropped chunk is the oversize gap appendWithLock counted, and the tail moves on
-		_ = appended
+		if sealed != nil && !truncated {
+			run.threadAssistant = ingestThreadLastMessage(state.Harness, redacted, run.threadAssistant)
+		} else {
+			run.threadAssistant = ""
+		}
 		state.TranscriptAt += consumed
 		state.TranscriptLine += uint64(lineCount)
 		run.dirty = true
@@ -220,6 +232,10 @@ func (self *Ingest) tailTick(run *ingestRun) {
 	if err != nil {
 		return
 	}
+	before := run.threadAssistant
 	self.tailTranscriptWithLock(ctx, run, redactor)
+	if run.threadAssistant != before {
+		self.reportSessionWithLock(run, "", "")
+	}
 	self.armTailWithLock(run)
 }
