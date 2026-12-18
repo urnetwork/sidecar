@@ -246,3 +246,12 @@ func TestSearchEngineMemberAndSidecarFilters(t *testing.T) {
 		t.Fatalf("a member that is no id: %v", err)
 	}
 }
+
+// Agent searches are present in sidecar_http even though the MCP tools are absent.
+func TestSearchAgentsIdentifyMailByKindOrPath(t *testing.T) {
+	path := MailMessagePath(MailYearMonth(202611), Id{1})
+	if !searchHitIsMail(SearchHit{DocKind: int(IndexDocMail), Path: "other"}) ||
+		!searchHitIsMail(SearchHit{Path: path}) || searchHitIsMail(SearchHit{DocKind: int(IndexDocFile), Path: "notes/file"}) {
+		t.Fatal("agent mail filtering depends on both a declared kind and a message path")
+	}
+}

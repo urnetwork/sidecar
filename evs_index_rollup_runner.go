@@ -50,13 +50,14 @@ func DefaultIndexRollerSettings() *IndexRollerSettings {
 
 // What a roller reads its ref and writes its pushes with.
 type indexRollerArgs struct {
-	store     indexRefStore
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
-	isAdmin   func(file *indexFileVersion) bool
-	format    *IndexFormatSettings
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
+	isAdmin    func(file *indexFileVersion) bool
+	format     *IndexFormatSettings
 	// Nil takes DefaultIndexRollerSettings.
 	settings *IndexRollerSettings
 	padKey   func(ctx context.Context) (*indexPadKey, error)
@@ -126,10 +127,10 @@ func (self *IndexRoller) barrierKey() string {
 // The ref's index at its head.
 func (self *IndexRoller) loadView(ctx context.Context) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     self.args.store,
-		repoId:    self.args.repoId,
-		refId:     self.args.refId,
-		repoKind:  self.args.repoKind,
+		store:    self.args.store,
+		repoId:   self.args.repoId,
+		refId:    self.args.refId,
+		repoKind: self.args.repoKind, groupInbox: self.args.groupInbox,
 		companion: self.args.companion,
 		isAdmin:   self.args.isAdmin,
 		settings:  self.args.format,

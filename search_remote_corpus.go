@@ -371,6 +371,10 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		}
 		return searchRemoteRefRow{}, nil, err
 	}
+	if !snapshot.manifest.readyForRoot(indexRepoRoot(repo.Kind, repo.GroupInbox)) {
+		snapshot.Release()
+		return refuse(protocol.SearchServed_REFUSED_ALL_ABSENT)
+	}
 	held, err := engine.args.Cache.Ref(repo.RepoId, ref.indexId())
 	if err != nil {
 		snapshot.Release()
@@ -463,7 +467,7 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		for _, file := range snapshot.Files() {
 			files[file.Path] = file
 		}
-		paths := indexNewPaths(companion, indexRootNumber)
+		paths := indexPaths{root: snapshot.manifest.Root}
 		for _, planStep := range plan.steps {
 			if planStep.partition != searchPartitionAll || !planStep.held {
 				continue

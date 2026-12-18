@@ -230,7 +230,7 @@ func TestSearchLeavesOutMailWhileMailOff(t *testing.T) {
 	env.tools.repoKinds[general] = protocol.RepoKind_REPO_KIND_GENERAL
 	env.tools.stateLock.Unlock()
 	conn := env.conn("2025-06-18")
-	admitOf := func() func(repoId sidecar.Id, path string) bool {
+	admitOf := func(off bool) func(repoId sidecar.Id, path string) bool {
 		t.Helper()
 		if response := env.callTool(conn, "2025-06-18", "search", map[string]any{"query": "order"}); response.Error != nil {
 			t.Fatalf("search: %s", response.Error.Message)
@@ -239,10 +239,13 @@ func TestSearchLeavesOutMailWhileMailOff(t *testing.T) {
 		if len(envs) == 0 || envs[len(envs)-1].Admit == nil {
 			t.Fatal("the search ran with no guard on its hits")
 		}
+		if envs[len(envs)-1].ExcludeMail != off {
+			t.Fatal("the switch did not govern exclusion by document kind")
+		}
 		return envs[len(envs)-1].Admit
 	}
 	env.tools.setMcpMail(errMcpMailOff)
-	admit := admitOf()
+	admit := admitOf(true)
 	for _, path := range []string{"m/202611/01/x", "r/202611/x", "i/x", "f/x"} {
 		if admit(mailbox, path) || admit(general, path) {
 			t.Errorf("a mail hit at %s was admitted while off", path)
@@ -252,7 +255,7 @@ func TestSearchLeavesOutMailWhileMailOff(t *testing.T) {
 		t.Error("a hit that is no mail was left out while off")
 	}
 	env.tools.setMcpMail(nil)
-	if admit := admitOf(); !admit(mailbox, "m/202611/01/x") {
+	if admit := admitOf(false); !admit(mailbox, "m/202611/01/x") {
 		t.Error("a mail hit was left out while on")
 	}
 }

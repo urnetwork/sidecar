@@ -34,10 +34,11 @@ var errIndexViewSettings = errors.New("index view without its format settings")
 
 // What loading a view reads.
 type indexViewArgs struct {
-	store    indexRefStore
-	repoId   Id
-	refId    Id
-	repoKind protocol.RepoKind
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
 	// ur/index, rather than a file-mode ref's .ur-index/.
 	companion bool
 	// 0 reads the head.
@@ -75,11 +76,12 @@ type indexViewAlarm struct {
 
 // One ref's index at a ref version.
 type indexView struct {
-	store     indexRefStore
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
 	// As of the listed version.
 	head  *indexRefHead
 	roots []*indexViewRoot
@@ -169,10 +171,10 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 		return nil, err
 	}
 	view := &indexView{
-		store:     args.store,
-		repoId:    args.repoId,
-		refId:     args.refId,
-		repoKind:  args.repoKind,
+		store:    args.store,
+		repoId:   args.repoId,
+		refId:    args.refId,
+		repoKind: args.repoKind, groupInbox: args.groupInbox,
 		companion: args.companion,
 		head:      listing.head,
 		settings:  args.settings,
@@ -551,12 +553,24 @@ func (self *indexView) root(number uint32) *indexViewRoot {
 	return nil
 }
 
-// The root format 1 writes, as an empty one where nothing is written yet, so a first writer has paths to write.
+// The root this repo writes. A mailbox or group inbox inherits the admin's last settings during migration,
+// including off and the retention window. Never copy a posting or lock from the legacy root.
 func (self *indexView) writeRoot() *indexViewRoot {
-	if root := self.root(indexRootNumber); root != nil {
-		return root
+	number := indexRepoRoot(self.repoKind, self.groupInbox)
+	root := self.root(number)
+	if root == nil {
+		root = &indexViewRoot{number: number, paths: indexNewPaths(self.companion, number)}
 	}
-	return &indexViewRoot{number: indexRootNumber, paths: indexNewPaths(self.companion, indexRootNumber)}
+	if number == indexMailRootNumber {
+		legacy := self.root(indexRootNumber)
+		if legacy != nil && legacy.settings != nil && (root.settings == nil ||
+			legacy.settingsFile != nil && root.settingsFile != nil && root.settingsFile.commitVersion < legacy.settingsFile.commitVersion) {
+			inherited := *root
+			inherited.settings = legacy.settings
+			return &inherited
+		}
+	}
+	return root
 }
 
 // Whether the index is off: the counted settings say so. Absent, it is on (§11.14's settings row).
@@ -696,8 +710,9 @@ func (self *indexView) shard(ctx context.Context, shard *indexViewShard) (*index
 	case err != nil:
 		return nil, err
 	}
-	if header := decoded.header; shard.path.kind == indexPathBucketShard &&
-		(header.Type != indexFileBucketShard || header.BucketStartDay != shard.path.bucketStartDay) ||
+	if header := decoded.header; shard.path.rootNumber == indexMailRootNumber && header.Extractor != indexMailExtractorId ||
+		shard.path.kind == indexPathBucketShard &&
+			(header.Type != indexFileBucketShard || header.BucketStartDay != shard.path.bucketStartDay) ||
 		(shard.path.kind == indexPathAllShard || shard.path.kind == indexPathNamesShard) && header.Type != indexFileAllShard {
 		self.alarm(indexViewAlarmMalformed, shard.file)
 		return nil, nil
