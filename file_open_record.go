@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A person's act never borrows an agent or a run. The redacted record,
+// A person's act uses the person's attribution. The redacted record,
 // and only that record, receives the redacted contents and their hashes.
 package sidecar
 
@@ -79,7 +79,7 @@ func filePersonLink(revision *fileEditorVersion, kind uint32, redactor *Redactor
 
 // A person opening a file outside a session still leaves an opened link
 // in the vault. Neither a prompt nor an agent tool call is scheduled.
-func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVersion) error {
+func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVersion, target fileOpenTarget) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -92,8 +92,34 @@ func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVer
 		return err
 	}
 	now := self.clock.Now().UnixMilli()
-	_, err = record.Writer().Append(&RecordDraft{Kind: RecordKindToolCall, Source: RecordSourceApprover, NoSession: true, Body: &protocol.ToolCallBody{ToolName: "open", ToolClass: 5, StartedMillis: now, EndedMillis: now, Links: []*protocol.FileLink{link}}})
+	draft, err := fileOpenedDraft(target, link, now)
+	if err != nil {
+		return err
+	}
+	_, err = record.Writer().Append(draft)
 	return err
+}
+
+// Only the workspace that authorized this read can supply its run.
+// The header identifies that session while the link identifies the person.
+func fileOpenedDraft(target fileOpenTarget, link *protocol.FileLink, now int64) (*RecordDraft, error) {
+	draft := &RecordDraft{Kind: RecordKindToolCall, Source: RecordSourceApprover, NoSession: true, Body: &protocol.ToolCallBody{ToolName: "open", ToolClass: 5, StartedMillis: now, EndedMillis: now, Links: []*protocol.FileLink{link}}}
+	workspace, ok := target.(*fileWorkspaceTarget)
+	if !ok {
+		return draft, nil
+	}
+	if workspace == nil || workspace.agent == nil || workspace.agent.run == nil {
+		return nil, errHarnessDesignNotAllowed
+	}
+	run := workspace.agent.run
+	runId, agentId := run.Id(), run.AgentId()
+	if agentId != workspace.agent.id || agentId == (Id{}) || runId == (Id{}) {
+		return nil, errHarnessDesignNotAllowed
+	}
+	draft.NoSession = false
+	draft.RunId = &runId
+	draft.AgentId = &agentId
+	return draft, nil
 }
 
 // Redaction precedes hashing, the blob and the change. The written file

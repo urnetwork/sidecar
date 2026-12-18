@@ -347,7 +347,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 			}
 		}
 	}
-	if err := self.recordFileOpen(ctx, revision); err != nil {
+	if err := self.recordFileOpen(ctx, revision, target); err != nil {
 		return nil, err
 	}
 	key := newFileIdentity()
