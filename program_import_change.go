@@ -53,6 +53,7 @@ type ProgramImportLicenceChange struct {
 // The review's digest covers the previous incarnation, all values, the new
 // commit and every public change, including unselected scripts and hooks.
 type ProgramImportUpdate struct {
+	File               *ProgramImportFilePreview    `json:"file,omitempty"`
 	EntryId            string                       `json:"entry_id,omitempty"`
 	Before             *ProgramImportReference      `json:"before"`
 	After              *ProgramPackReview           `json:"after"`
@@ -196,6 +197,7 @@ func (self *ProgramImportUpdate) digest() (ProgramSha256, error) {
 	}
 	value := *self
 	value.Digest = ProgramSha256{}
+	value.File = nil
 	before, err := self.Before.reviewIdentity()
 	if err != nil {
 		return ProgramSha256{}, err
@@ -243,7 +245,7 @@ func validImportCommitList(commits []ProgramImportCommit, source *importSource, 
 
 // The current default branch is resolved once per comparison. A featured
 // name always comes from a verified release, even if its old pin is pulled.
-func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host ProgramImportUpdateReader, prior *ProgramImportReference, keep []string) (*ProgramImportUpdate, error) {
+func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host ProgramImportUpdateReader, prior *ProgramImportReference, keep []string, file *ProgramImportFilePreview) (*ProgramImportUpdate, error) {
 	if self == nil || host == nil || prior == nil || prior.Removed || prior.Task != "build" || prior.Enclave == "" || prior.Snapshot == "" ||
 		CheckCanonicalActionDetail5(nil, prior.detail()) != nil {
 		return nil, ErrProgramImportChanged
@@ -318,6 +320,11 @@ func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host Progra
 	if !validImportCommitList(update.Commits, source, fields.Commit, checkout.commit) {
 		return nil, ErrProgramImportChanged
 	}
+	if file != nil {
+		if err := file.read(update.Files, old, checkout.tree); err != nil {
+			return nil, err
+		}
+	}
 	update.Digest, err = update.digest()
 	if err != nil {
 		return nil, err
@@ -336,6 +343,10 @@ type ProgramImportUpdateHost interface {
 
 // A user can inspect the change without filing or accepting anything.
 func (self *ProgramSettings) ReviewPackUpdate(ctx context.Context, name string, keep []string) (*ProgramImportUpdate, error) {
+	return self.packUpdate(ctx, name, keep, nil)
+}
+
+func (self *ProgramSettings) packUpdate(ctx context.Context, name string, keep []string, file *ProgramImportFilePreview) (*ProgramImportUpdate, error) {
 	if self == nil || name == "" {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -354,7 +365,7 @@ func (self *ProgramSettings) ReviewPackUpdate(ctx context.Context, name string, 
 	if err != nil {
 		return nil, err
 	}
-	update, err := self.reviewImportUpdate(ctx, host, entries[0].Reference, keep)
+	update, err := self.reviewImportUpdate(ctx, host, entries[0].Reference, keep, file)
 	if err != nil {
 		return nil, err
 	}

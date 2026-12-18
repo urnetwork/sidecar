@@ -21,6 +21,7 @@ const (
 
 // The caller never chooses the origin, licence or approval-capable device.
 type ProgramPackChange struct {
+	Path            string        `json:"path,omitempty"`
 	Network         string        `json:"network,omitempty"`
 	Input           string        `json:"input,omitempty"`
 	Category        string        `json:"category,omitempty"`

@@ -22,11 +22,14 @@ func programPackChangeMethods(underHarness func(context.Context, *DaemonCall) bo
 			if err != nil {
 				return nil, err
 			}
+			if name != DaemonMethodPackChanges && request.Path != "" {
+				return nil, ErrProgramImportChanged
+			}
 			switch name {
 			case DaemonMethodPackFeatured:
 				return settings.FeaturedCards(ctx, request.Category)
 			case DaemonMethodPackChanges:
-				return settings.ReviewPackUpdate(ctx, request.Input, request.Keep)
+				return settings.PackChanges(ctx, request)
 			case DaemonMethodPackUpdate:
 				return settings.UpdatePack(ctx, request.Input, request.Keep, request.Reviewed, request.LicenceReviewed, call.Confirmed)
 			case DaemonMethodPackRemoval:

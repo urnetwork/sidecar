@@ -160,3 +160,40 @@ func TestProgramImportUpdateRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A file tap has no effect. Only a changed path from this exact review opens.
+func TestProgramImportUpdateFile(t *testing.T) {
+	ctx := t.Context()
+	settings, host, name := testImportUpdate(t)
+	request := &ProgramPackChange{Input: name}
+	review, err := settings.PackChanges(ctx, request)
+	if err != nil || review.File != nil {
+		t.Fatal("review", err)
+	}
+	request.Path = "LICENSE"
+	if _, err := settings.PackChanges(ctx, request); !errors.Is(err, ErrProgramImportChanged) {
+		t.Fatal("unbound read", err)
+	}
+	request.Reviewed = review.Digest
+	shown, err := settings.PackChanges(ctx, request)
+	if err != nil || shown.Digest != review.Digest || shown.File == nil || shown.File.Path != "LICENSE" || shown.File.Before == nil ||
+		shown.File.After == nil || !strings.Contains(*shown.File.Before, "MIT") || !strings.Contains(*shown.File.After, "Apache-2.0") {
+		t.Fatal("exact licence comparison", err)
+	}
+	request.Reviewed[0] ^= 1
+	if _, err := settings.PackChanges(ctx, request); !errors.Is(err, ErrProgramImportChanged) {
+		t.Fatal("wrong review", err)
+	}
+	request.Reviewed = review.Digest
+	for _, path := range []string{"../LICENSE", "/LICENSE", "not-present"} {
+		request.Path = path
+		if _, err := settings.PackChanges(ctx, request); !errors.Is(err, ErrProgramImportChanged) {
+			t.Fatal("unlisted path", path, err)
+		}
+	}
+	tree := importTree{"binary": {data: []byte{0, 1}}}
+	file := &ProgramImportFilePreview{Path: "binary"}
+	if err := file.read(importChanges(nil, tree), nil, tree); err != nil || !file.Binary || file.After != nil || len(host.broker) > 0 {
+		t.Fatal("binary or effect", err)
+	}
+}
