@@ -258,7 +258,9 @@ func DefaultConfigClientSettings() *ConfigClientSettings {
 
 // What a ConfigClient runs on.
 type ConfigClientArgs struct {
-	NetworkId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	NetworkId  Id
 	// A_0 = SHA-256(Signed Genesis) this device trusts, from an invite's or a bundle's hash (plan-TEAM-genesis-custody
 	// #4); the genesis api serves must hash to it.
 	GenesisChain [sha256.Size]byte
@@ -756,7 +758,10 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 // follow recorded one or its start met one: the position a fork leaves where it was wakes none. Under followLock, on
 // the way out of each follow, the one applier of either log and the one start, so no fork a follow finds goes unseen.
 func (self *ConfigClient) noteStopped() {
-	self.stopped.Set(self.Fork())
+	fork := self.Fork()
+	if self.stopped.Set(fork) && fork != nil {
+		vaultSupport{log: self.args.SupportLog}.configStopped(fork)
+	}
 }
 
 // follow's pages, under followLock: a joining device's two passes until a base is confirmed, then pages after the
@@ -1161,6 +1166,7 @@ func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 		self.withheldSince = time.Time{}
 	}()
 	if alarm {
+		vaultSupport{log: self.args.SupportLog}.configWithheld()
 		self.log.Warningf("[config]%s api serves through %d of what this device holds proof of", self.args.NetworkId, projection.Tip.GetVersion())
 		local := self.Pin()
 		if unconfirmed := self.UnconfirmedPin(); unconfirmed != nil && local.GetVersion() < unconfirmed.GetVersion() {
@@ -1428,6 +1434,9 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 		testHookBarrier("config_client.confirm.before", self.args.NetworkId.String())
 	}
 	self.configLog.Store(log)
+	if state.base != nil && (before == nil || before.base == nil || before.base.n != state.base.n) {
+		vaultSupport{log: self.args.SupportLog}.configBase()
+	}
 	if confirming {
 		self.unconfirmed.Store(nil)
 		testHookBarrier("config_client.confirm.after", self.args.NetworkId.String())

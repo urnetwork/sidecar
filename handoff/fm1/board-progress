@@ -118,34 +118,94 @@ class Board:
             filename = track + ".json"
             if not handoff.is_file() or not handoff.read_text().strip():
                 raise ValueError(f"{track}: missing handoff")
-            if not any((d / filename).is_file() and read(d / filename)["track"] == track
-                       for d in (q, q / "claimed")):
+            locations = [d / filename for d in (q, q / "claimed") if (d / filename).is_file()]
+            if len(locations) > 1:
+                raise ValueError(f"{track}: both queued and claimed")
+            if not locations or read(locations[0])["track"] != track:
                 raise ValueError(f"{track}: missing queue entry")
         elif status in DONE:
             commits = record.get("commits") or []
             if not record.get("line", "").strip() or (status == "landed" and not commits):
                 raise ValueError(f"{track}: missing evidence")
-            for ref in commits:
-                repo, rev = ref.split("@")
-                if not ancestor(self.root, repo, rev):
-                    raise ValueError(f"{track}: {ref} is not on sidecar")
+            for group in commits:
+                if not isinstance(group, str) or not group.strip():
+                    raise ValueError(f"{track}: empty revision")
+                for ref in group.split():
+                    repo, _, rev = ref.partition("@")
+                    if not ancestor(self.root, repo, rev):
+                        raise ValueError(f"{track}: {ref} is not on sidecar")
         else:
             raise ValueError(f"{track}: {status}")
         return status
+
+    def audit(self):
+        """Distinguish Git ancestry, outcomes requiring human review and invalid evidence."""
+        result = dict(ancestry=[], notes=[], errors={})
+        for track, status in self.tracks.items():
+            if status not in DONE:
+                continue
+            record = self.records[track]
+            if not record.get("commits") and record.get("line", "").strip():
+                result["notes"].append(track)
+                continue
+            try:
+                self.verify(track)
+                result["ancestry"].append(track)
+            except (ValueError, OSError) as error:
+                result["errors"][track] = str(error)
+        return result
+
+    def pipeline(self):
+        """Classify each outstanding receipt once without inferring that its tests passed."""
+        groups = dict(claimed=[], queued=[], committed=[], waiting_with_commits=[],
+                      incomplete_receipt=[], held=[], other=[])
+        for track, status in self.tracks.items():
+            if status in DONE:
+                continue
+            commits = self.records[track].get("commits") or []
+            if status in {"queued", "claimed"}:
+                try:
+                    stage = self.verify(track)
+                except (KeyError, ValueError, OSError):
+                    stage = "incomplete_receipt"
+            elif status == "committed-not-landed":
+                stage = "committed" if commits else "incomplete_receipt"
+            elif status == "waiting" and commits:
+                stage = "waiting_with_commits"
+            elif status in {"blocked", "deferred"}:
+                stage = "held"
+            else:
+                stage = "other"
+            groups[stage].append(track)
+        return groups
 
     def render(self, args):
         """Keep the existing summary and launch formats available alongside structured output."""
         left = self.total - self.done
         details = ", ".join(f"{n} {s}" for s, n in self.counts.most_common() if s not in DONE)
+        pipeline = self.pipeline() if args.pipeline else None
+        if pipeline is not None:
+            close = len(pipeline["claimed"]) + len(pipeline["queued"])
         if args.json:
-            print(json.dumps(dict(done=self.done, total=self.total, remaining=left,
-                                  counts=self.counts, lanes={l: self.work(l) for l in self.items})))
+            summary = dict(done=self.done, total=self.total, remaining=left, counts=self.counts,
+                           lanes={l: self.work(l) for l in self.items})
+            if pipeline is not None:
+                summary.update(pipeline=pipeline, close=close)
+            print(json.dumps(summary))
             return
         if args.bar:
             fill = 20 * self.done // self.total
             print("[" + "█" * fill + "░" * (20 - fill) + "]", end=" ")
         print(f'{self.done} of {self.total} tracks done ({self.counts["landed"]} landed, '
-              f'{self.counts["verified"]} verified); {left} remaining' + (": " + details if left else ""))
+              f'{self.counts["verified"]} verified); {left} remaining'
+              + (f' · {close} close to landing' if pipeline is not None else '')
+              + (": " + details if left else ""))
+        if pipeline is not None:
+            for stage, tracks in pipeline.items():
+                detail = ""
+                if stage in {"claimed", "queued", "committed", "incomplete_receipt"} and tracks:
+                    detail = " — " + ", ".join(tracks)
+                print(len(tracks), stage.replace("_", " ") + detail)
         for lid in sorted(self.items):
             if args.open:
                 print(lid + ": " + " ".join(f"{t}:{self.tracks[t]}"
@@ -167,8 +227,10 @@ def main():
     """Poll only on request. A lane can wait for its next ready item without tying up a worker."""
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--root", type=Path, default=Path("/Users/builder/urnetwork-sidecar"))
-    for flag in ("bar", "open", "launch", "ready", "json"):
+    for flag in ("bar", "open", "launch", "ready", "json", "audit"):
         cli.add_argument("--" + flag, action="store_true")
+    cli.add_argument("--pipeline", action="store_true",
+                     help="group remaining tracks by receipt and queue evidence")
     cli.add_argument("--lane", help="show outstanding items for one workflow")
     cli.add_argument("--verify", nargs="+", metavar="TRACK", help="verify receipt or queue evidence")
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
@@ -181,7 +243,19 @@ def main():
         cli.error("watch interval must be positive")
     while True:
         board = Board(args.root)
-        if args.lane:
+        if args.audit:
+            result = board.audit()
+            if args.json:
+                print(json.dumps(result))
+            else:
+                print(len(result["ancestry"]), "tracks with confirmed ancestry")
+                for track in result["notes"]:
+                    print(track, "has no commit, review its recorded outcome")
+                for track, reason in result["errors"].items():
+                    print(track, "failed verification", reason)
+            if result["errors"]:
+                sys.exit(1)
+        elif args.lane:
             lane = board.lanes[args.lane]
             rows = board.work(args.lane)
             remaining = deadline - time.monotonic()

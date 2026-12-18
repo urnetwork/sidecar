@@ -36,6 +36,69 @@ class BoardTest(unittest.TestCase):
         """Write a lane using the live board schema."""
         (self.lanes / (lid + ".json")).write_text(json.dumps(dict(id=lid, items=items)))
 
+    def test_pipeline_is_a_partition(self):
+        """A saved revision cannot advance the completed count or hide a wait."""
+        record(self.status, "child", "committed-not-landed", "checking", "example@1234567")
+        record(self.status, "move", "waiting", "child first", "example@abcdef0")
+        result = json.loads(subprocess.check_output(
+            [str(directory / "board-progress"), "--root", str(self.root), "--json", "--pipeline"]))
+        self.assertEqual(result["remaining"], 3)
+        self.assertEqual(result["done"], 1)
+        groups = result["pipeline"]
+        self.assertEqual(groups["committed"], ["child"])
+        self.assertEqual(groups["waiting_with_commits"], ["move"])
+        self.assertEqual(groups["held"], ["hold"])
+        self.assertCountEqual(sum(groups.values(), []), ["child", "move", "hold"])
+
+    def test_pipeline_requires_queue_evidence(self):
+        """A missing handoff or lost receipt is a recovery item, even after a status write."""
+        record(self.status, "child", "queued", "recorded only")
+        queue = self.state / "landq"
+        queue.mkdir()
+        self.assertEqual(board(self.root).pipeline()["incomplete_receipt"], ["child"])
+        (queue / "child.json").write_text('{"track":"child"}')
+        self.assertEqual(board(self.root).pipeline()["incomplete_receipt"], ["child"])
+        handoff = self.root / ".stack/scratch/child/LAND-HANDOFF.md"
+        handoff.parent.mkdir()
+        handoff.write_text("Checked commits")
+        self.assertEqual(board(self.root).pipeline()["queued"], ["child"])
+        (queue / "claimed").mkdir()
+        (queue / "child.json").rename(queue / "claimed/child.json")
+        self.assertEqual(board(self.root).pipeline()["claimed"], ["child"])
+
+    def test_pipeline_does_not_assume_a_commit(self):
+        """A missing revision at handoff needs follow-up."""
+        record(self.status, "child", "committed-not-landed", "unconfirmed")
+        snapshot = board(self.root)
+        self.assertEqual(snapshot.pipeline()["incomplete_receipt"], ["child"])
+        self.assertEqual(snapshot.pipeline()["other"], ["move"])
+
+    def test_close_count_requires_a_handoff_and_unique_queue_location(self):
+        """Keep work in integration visible without claiming it has landed."""
+        for stage, track in [("claimed", "child"), ("", "move")]:
+            directory_path = self.state / "landq" / stage
+            directory_path.mkdir(parents=True, exist_ok=True)
+            (directory_path / (track + ".json")).write_text(json.dumps(dict(track=track)))
+            handoff = self.root / ".stack/scratch" / track / "LAND-HANDOFF.md"
+            handoff.parent.mkdir()
+            handoff.write_text("Verified candidate")
+        command = [str(directory / "board-progress"), "--root", str(self.root), "--pipeline"]
+
+        def check(count):
+            """Check numeric and human-facing readings of the same queue."""
+            data = json.loads(subprocess.check_output(command + ["--json"]))
+            self.assertEqual(data["close"], count)
+            self.assertEqual((data["done"], data["remaining"]), (1, 3))
+            bar = subprocess.check_output(command + ["--bar"], text=True).splitlines()[0]
+            self.assertIn(f"{count} close to landing", bar)
+
+        check(2)
+        handoff.write_text(" ")
+        check(1)
+        (self.state / "landq/child.json").write_text('{"track":"child"}')
+        check(0)
+        self.assertCountEqual(board(self.root).pipeline()["incomplete_receipt"], ["child", "move"])
+
     def test_group_and_moved_item(self):
         """A finished first member cannot hide its open sibling or schedule a second writer."""
         snapshot = board(self.root)
@@ -96,6 +159,34 @@ class BoardTest(unittest.TestCase):
         git("switch", "-q", "sidecar")
         git("merge", "-q", "--ff-only", rev)
         self.assertEqual(snapshot.verify("child"), "landed")
+
+    def test_batch_manifest_checks_every_revision(self):
+        """Older batches list multiple repo heads in one receipt field."""
+        repo = self.root / "example"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "sidecar", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@unit.example", "commit", "-qm",
+                        "receipt", "--allow-empty"], check=True)
+        rev = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        ref = "example@" + rev
+        record(self.status, "child", "landed", "batch", ref + " " + ref)
+        self.assertEqual(board(self.root).verify("child"), "landed")
+        record(self.status, "move", "landed", "batch", ref + " other@1234567")
+        result = board(self.root).audit()
+        self.assertEqual(result["ancestry"], ["child"])
+        self.assertEqual(result["notes"], ["head"])
+        self.assertIn("other@1234567", result["errors"]["move"])
+
+    def test_blank_or_unrecorded_revision(self):
+        """Distinguish a non-code outcome from a malformed revision."""
+        record(self.status, "child", "landed", "stack change")
+        record(self.status, "move", "landed", "no proof", "   ")
+        result = board(self.root).audit()
+        self.assertEqual(result["notes"], ["head", "child"])
+        self.assertIn("move", result["errors"])
+        with self.assertRaisesRegex(ValueError, "missing evidence"):
+            board(self.root).verify("child")
 
     def test_corrupt_status_is_not_new_work(self):
         """Surface damaged evidence rather than dispatch a duplicate writer."""
