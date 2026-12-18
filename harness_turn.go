@@ -182,6 +182,7 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastStopReason = end.stopReason
+		self.lastCheckPassed = self.amplifier.checks.status == "passed"
 		for i := len(newMessages) - 1; 0 <= i; i-- {
 			if newMessages[i].Role() == HarnessPiRoleAssistant {
 				self.lastMessage = newMessages[i]
