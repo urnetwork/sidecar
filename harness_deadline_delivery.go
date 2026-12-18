@@ -306,6 +306,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	}
 	event := newHarnessEventOf(HarnessEventFirstPass, "first_pass", result)
 	event.SetField("stage", result.Stage)
+	event.SetField("run", self.run.Id())
 	self.emitClockEvent(event)
 	if result.Notice && self.harness.firstPassWake != nil {
 		self.harness.firstPassWake()

@@ -200,7 +200,11 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 		switch event.Type {
 		case HarnessEventFirstPass:
 			var result HarnessPassResult
-			if green != 0 || !event.Decode("first_pass", &result) || result.Stage != "delivered" || result.Checkpoint == "" || world.journal.node(agent.run.Id(), result.Checkpoint) == nil {
+			var run string
+			if !event.Decode("run", &run) || run != agent.run.Id().String() || event.Agent != agent.id.String() {
+				t.Fatalf("notice crossed run or agent: %s %s", run, event.Agent)
+			}
+			if green != 0 || !event.Decode("first_pass", &result) || !result.Notice || result.Stage != "delivered" || result.Checkpoint == "" || world.journal.node(agent.run.Id(), result.Checkpoint) == nil {
 				t.Fatalf("delivery %+v", result)
 			}
 			green = i
