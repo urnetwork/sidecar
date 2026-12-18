@@ -4340,7 +4340,13 @@ A person signs up to a site with a fresh address, a strong password and a passke
 - Only Sam's consented devices open the vault entries. An agent sees none of it, and a sign-in code is never copied by
   one.
 
-**Also:** The phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
+- On a Community island, try the paired fill with and without current consent. Cancel during selection.
+  A lost grant, absent receiver or cancellation releases no credential and creates no substitute address.
+- Open the authenticated app separately. Challenge the paired daemon. Refuse a phone, wrong peer or
+  nonce, unavailable service, changed identity and stale admission. Recheck the Owner and target at
+  confirmation. Verify Pair, approval and migration stay separate (QD-2037, QD-2039).
+
+**Also:** With writable local storage the phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
 same site at once.
 
 *Uses* sdk: `GetMail` (burner, vault and one-time-code methods), `GetSearch`; services: mxedge, sockets, evs, gkm;
