@@ -30,8 +30,8 @@ var harnessFileClaim = regexp.MustCompile("(?i)\\b(?:wrote|created|saved|updated
 // A definite report of test success, checked only against an actual test.
 var harnessTestClaim = regexp.MustCompile("(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b")
 
-// Record successful mutations only. Argument paths from refused tools do not
-// expand the set the checker opens.
+// Remember successful fetches and commands. The native workspace tools
+// report their completed mutations separately when the result is journaled.
 func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*HarnessPiMessage) {
 	for index, call := range message.ToolCalls() {
 		if index >= len(results) || results[index].IsError() {
@@ -45,15 +45,7 @@ func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*H
 			if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
 				self.amplifier.commands[sha256.Sum256([]byte(*in.Command))] = true
 			}
-		case "apply_patch":
-			if edit, err := harnessParsePatch(call.Arguments); err == nil {
-				self.amplifier.files[edit.Path] = true
-			}
-		case "write", "edit":
-			var in struct{ Path string }
-			if json.Unmarshal(call.Arguments, &in) == nil && in.Path != "" {
-				self.amplifier.files[in.Path] = true
-			}
+
 		}
 	}
 }

@@ -38,6 +38,7 @@ func TestHarnessDeadlineWeakLaterWork(t *testing.T) {
 		world := newHarnessTestWorld(t, scripted, map[string]*HarnessToolSpec{
 			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], inspect.Name: inspect,
 		}, &HarnessArgs{Router: router})
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, nil).(*harnessAgent)
 		agent.strength = HarnessStrengthWeak
 		if strict {

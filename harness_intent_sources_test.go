@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A worker cannot bypass the review by batching its write with work_plan.
@@ -17,13 +18,14 @@ func TestHarnessPlanFirstReview(t *testing.T) {
 		tools := testWorkPlanReminderTools()
 		tools["write"] = harnessToolSpecs["write"]
 		world := newHarnessTestWorld(t, nil, tools, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, nil)
 		var detach func()
 		if choice != "" {
 			detach = world.harness.UiBroker().AttachPerson(agent.Run().Id())
 		}
 		world.router.script(
-			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Write a sample","open_ended":true,"asks":[{"text":"Save the notes"},{"text":"Add the date","answered":"header"}]}`}, [3]string{"early", "write", `{"path":"early.txt","content":"blocked"}`}),
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Write a sample","done":"Notes saved","first_pass":["notes"],"steps":[{"id":"notes","title":"Save notes","state":"doing"}],"open_ended":true,"asks":[{"text":"Save the notes"},{"text":"Add the date","answered":"header"}]}`}, [3]string{"early", "write", `{"path":"early.txt","content":"blocked"}`}),
 			harnessToolsCall([3]string{"later", "write", `{"path":"later.txt","content":"accepted"}`}),
 			harnessTextCall("Finished."))
 		log := harnessCollect(t, agent)
@@ -120,12 +122,13 @@ func TestHarnessPlanFirstSteer(t *testing.T) {
 	tools := testWorkPlanReminderTools()
 	tools["write"] = harnessToolSpecs["write"]
 	world := newHarnessTestWorld(t, nil, tools, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, nil)
 	detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
 	defer detach()
 	world.router.script(
-		harnessToolsCall([3]string{"one", AgentToolWorkPlan, `{"goal":"Write an example","open_ended":true}`}),
-		harnessToolsCall([3]string{"two", AgentToolWorkPlan, `{"goal":"Use a table","open_ended":true}`},
+		harnessToolsCall([3]string{"one", AgentToolWorkPlan, `{"goal":"Write an example","done":"Example saved","first_pass":["sample"],"steps":[{"id":"sample","title":"Write the sample","state":"doing"}],"open_ended":true}`}),
+		harnessToolsCall([3]string{"two", AgentToolWorkPlan, `{"goal":"Use a table","done":"Example saved","first_pass":["sample"],"steps":[{"id":"sample","title":"Make a table","state":"doing"}],"open_ended":true}`},
 			[3]string{"early", "write", `{"path":"early.txt","content":"blocked"}`}),
 		harnessToolsCall([3]string{"after", "write", `{"path":"table.txt","content":"confirmed"}`}),
 		harnessTextCall("Saved."))

@@ -166,7 +166,9 @@ func TestHarnessAskPersonCapsAndFollowUp(t *testing.T) {
 		first.release = make(chan struct{})
 		router.script(first)
 		for i := 1; i <= questionCap; i++ {
-			router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, testHarnessAskArguments}))
+			// Distinct questions exercise the question cap independently of the repeated-call stop.
+			question := strings.Replace(testHarnessAskArguments, "the report", fmt.Sprintf("report %d", i+1), 1)
+			router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, question}))
 		}
 		router.script(harnessTextCall("First done."), harnessToolsCall([3]string{"ask-after-follow-up", HarnessToolAskPerson, testHarnessAskArguments}),
 			harnessTextCall("Follow-up done."))
@@ -227,7 +229,9 @@ func TestHarnessAskPersonCapFollowsTheAgentMode(t *testing.T) {
 		}
 		log := harnessCollect(t, agent)
 		for i := 0; i <= questionCap; i++ {
-			router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, testHarnessAskArguments}))
+			// Distinct questions exercise the question cap independently of the repeated-call stop.
+			question := strings.Replace(testHarnessAskArguments, "the report", fmt.Sprintf("report %d", i+1), 1)
+			router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, question}))
 		}
 		router.script(harnessTextCall("Done."))
 		if err := agent.Prompt(t.Context(), "Draft the report.", nil); err != nil {

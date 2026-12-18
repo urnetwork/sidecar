@@ -23,6 +23,7 @@ func TestHarnessDeadlinePersonBeforeFirstWrite(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], edit.Name: edit,
 	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, nil).(*harnessAgent)
 	log := harnessCollect(t, agent)
 	started := world.clock.Now()
@@ -179,6 +180,7 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
 	}, &HarnessArgs{FirstPassWake: func() { notices.Add(1) }})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, nil).(*harnessAgent)
 	log := harnessCollect(t, agent)
 	const plan = `{"goal":"Prepare the report","done":"The report parses","first_pass":["report"],"estimate":8,"deadline":"20 minutes","later":[{"text":"Index","kind":"do","why":"navigation"},{"text":"Archive","kind":"offer","why":"backup"}],"steps":[{"id":"report","title":"Report","state":"doing","makes":["report.json"],"estimate":8},{"id":"index","title":"Index","state":"todo","pass":"later","estimate":1,"makes":["index.json"]}]}`
@@ -194,6 +196,13 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 	events := log.until(t, HarnessEventAgentSettled)
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("expected six model calls, got %d", len(calls))
+	}
+	if result := testHarnessAskToolText(t, calls[5], "write-index"); !strings.Contains(result, "Successfully wrote") {
+		t.Fatalf("index write failed: %s", result)
 	}
 	green, later := 0, 0
 	for i, event := range events {
@@ -216,7 +225,7 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 			later = i
 		}
 	}
-	if green == 0 || green >= later || notices.Load() != 1 || len(world.router.made()) != 6 {
+	if green == 0 || green >= later || notices.Load() != 1 {
 		t.Fatalf("first=%d later=%d notices=%d calls=%d", green, later, notices.Load(), len(world.router.made()))
 	}
 	for name, want := range map[string]string{"report.json": "{}", "index.json": "[]"} {

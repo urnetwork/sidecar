@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A write in the same batch as a plan must fail, even if the model says Go.
@@ -19,11 +20,12 @@ func TestHarnessPlanFirstWaitsForPerson(t *testing.T) {
 		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
 			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], "write": harnessToolSpecs["write"],
 		}, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
 		detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
 		t.Cleanup(detach)
 		log := harnessCollect(t, agent)
-		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Go","steps":[{"id":"files","title":"Create the report","state":"doing"}]}`},
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Go","done":"Report saved","first_pass":["files"],"steps":[{"id":"files","title":"Create the report","state":"doing"}]}`},
 			[3]string{"early", "write", `{"path":"report.txt","content":"early"}`}),
 			harnessToolsCall([3]string{"late", "write", `{"path":"report.txt","content":"approved"}`}), harnessTextCall("Created report.txt"))
 		if err := agent.Prompt(t.Context(), "/plan Make a report", nil); err != nil {
