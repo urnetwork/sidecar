@@ -152,10 +152,18 @@ process     the run file keeps the harness process's identity (pid and start tim
             SessionEnd clears nothing (§16.6's rejoin row; owner decision 448); a process that leaves the harness's
             tree (setsid, a launchd or systemd job, a second harness started detached) inherits nothing and can use
             what §5.5 leaves to any local process, so I-9 binds runs, not all of a user's processes (§16.17)
+gateway     a call under a gateway handle binds the session in its headers, like the first hook of its
+            token's harness process. Before routing, check the marks and taint of all runs of the process
+            and its harness ancestors. With no handle bind no process, record harness, agent and time as
+            an inference, and check the union across the grant's live harness processes (section 21).
 continue    the first handoff entry a run reads, if it names this run's member or agent label, sets
             continues_run_id and continues_entry_id in a stage 2 context entry; a continuing run starts untainted
             unless a run of its harness process is tainted (§16.6's monotone row), and reading the handoff follows
             §16.10's trust rule
+fork        a Harness continuation or fork and a gateway session reported resumed name the run and node
+            they continue in both fields. Start tainted if any node taken into context is flagged or
+            untrusted, including a node written on a tagged sidecar outside the member's own enclave or
+            recorded under an inferred binding (section 21).
 ```
 
 DESIGN-COMPUTE.md amends this section; section 21 holds its additions.

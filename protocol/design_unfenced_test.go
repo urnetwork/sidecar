@@ -1402,6 +1402,8 @@ var testSecondPassFields = []struct {
 	future  testFenceField
 	entry   string
 }{
+	// Entry 15, the approved import in version 5's sealed detail (QD-1950).
+	{"CanonicalActionDetail5", testFenceField{name: "import", number: 5, typeName: "ImportFields"}, "entry 15"},
 	// entry 9, files: links from history to files (DESIGN-COMPUTE.md §39.8, §39.9; RECORD.md section 6.4), and a file
 	// the person shared or exported (§39.19); SessionEntryBody's at 15, past QD-1516's program_id and schedule_id
 	{"TranscriptBody", testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, "entry 9"},
@@ -1419,6 +1421,11 @@ var testSecondPassMessages = []struct {
 	path  string
 	entry string
 }{
+	// Entry 15, import details (QD-1950). The corresponding field above moves with these messages.
+	{"ImportFields", "protocol/record.proto", "entry 15"},
+	{"ImportEnv", "protocol/record.proto", "entry 15"},
+	{"ImportLicence", "protocol/record.proto", "entry 15"},
+	{"FeaturedRef", "protocol/record.proto", "entry 15"},
 	// Entry 6, QD-1937 and QD-2021. RECORD.md sections 6.3 and 6.4 reserve these for the private vault.
 	{"RedactionBody", "protocol/record.proto", "entry 6"},
 	{"RedactionPosting", "protocol/record.proto", "entry 6"},
