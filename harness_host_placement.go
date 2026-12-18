@@ -249,7 +249,15 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		}
 		if lease.volume == volume.Name {
 			free -= held.bytes
-			bandwidth -= held.bandwidth
+			if !lease.retained {
+				// Until the first measured transfer, let one writer copy
+				// establish throughput without competing with another.
+				if volume.BytesPerSecond == 0 && work.writer && held.writer && work.bytes > 0 && held.bytes > 0 {
+					fit.resource = "storage"
+					return fit
+				}
+				bandwidth -= held.transferRate(volume.BytesPerSecond, settings.SampleInterval)
+			}
 			if free < 0 || volume.BytesPerSecond > 0 && bandwidth < 0 {
 				fit.resource = "storage"
 				return fit
@@ -277,7 +285,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	switch {
 	case available < memory:
 		fit.resource = "memory"
-	case free < work.bytes || volume.BytesPerSecond > 0 && bandwidth < work.bandwidth:
+	case free < work.bytes || volume.BytesPerSecond > 0 && bandwidth < work.transferRate(volume.BytesPerSecond, settings.SampleInterval):
 		fit.resource = "storage"
 	case host.source.Phone && !sample.Foreground:
 		fit.resource = "foreground"

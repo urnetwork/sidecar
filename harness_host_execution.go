@@ -260,6 +260,8 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 		return err
 	}
 	self.workspaceRef.storage = lease
+	volume := self.harness.workspaceArgs().volume
+	started := volume.begin()
 	harnessPriorityWorker(lease.priority(), func() { err = self.copyParentBranches(ctx, parent) })
 	if err != nil {
 		return err
@@ -271,6 +273,7 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	if actual > size {
 		return errors.New("workspace grew past its storage reservation")
 	}
+	volume.end(started, actual)
 	lease.keepCopy(actual)
 	return nil
 }

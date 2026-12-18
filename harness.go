@@ -443,6 +443,7 @@ func (self *harnessSubscribers) close() {
 type Harness struct {
 	tokens          harnessJobTokens
 	hosts           *HarnessHostPool
+	workspaceRate   harnessVolumeRate
 	firstPassWake   func()
 	durations       harnessDurationHistory
 	settings        *HarnessSettings

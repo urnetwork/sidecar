@@ -70,7 +70,8 @@ func (self *Harness) inForeground() bool {
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
-		return &harnessWorkspaceArgs{Parent: self.workspaceParent, CapByteCount: self.workspaceCap}
+		return &harnessWorkspaceArgs{Parent: self.workspaceParent, CapByteCount: self.workspaceCap,
+			volume: harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
 	}
 	args := &harnessWorkspaceArgs{Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
 	if args.Parent == "" {
@@ -79,6 +80,7 @@ func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	if host.Mobile() {
 		args.CapByteCount = self.settings.WorkspacePhoneByteCount
 	}
+	args.volume = harnessVolumeObserver{rate: &self.workspaceRate, parent: args.Parent, clock: self.clock}
 	return args
 }
 

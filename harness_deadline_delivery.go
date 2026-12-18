@@ -360,7 +360,9 @@ func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
 	if self.delivery.checkout != nil {
 		return self.openCheckout(ctx)
 	}
-	w, err := newHarnessWorkspace(&harnessWorkspaceArgs{Parent: self.harness.workspaceParent, CapByteCount: self.workspace.CapByteCount()})
+	args := self.harness.workspaceArgs()
+	args.CapByteCount = self.workspace.CapByteCount()
+	w, err := newHarnessWorkspace(args)
 	if err != nil {
 		return err
 	}
