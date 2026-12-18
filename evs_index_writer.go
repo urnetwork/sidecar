@@ -40,7 +40,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -168,7 +167,7 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		}
 	}
 	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: self.args.store(repo, plan.refName), repoId: plan.RepoId, refId: plan.RefId, repoKind: plan.repoKind,
+		store: self.args.store(repo, plan.refName), repoId: plan.RepoId, refId: plan.RefId, repoKind: plan.repoKind, groupInbox: groupInbox,
 		refVersion: plan.BaseVersion, isAdmin: self.args.isAdmin(plan.RepoId), settings: self.args.settings,
 	})
 	if err != nil {
@@ -352,7 +351,7 @@ func (self *indexWriterDocuments) enter(ctx context.Context, change *indexWriter
 	return true, tombstones(extraction.count, count, planned.Version)
 }
 
-// One pass over a version's content: its documents as key sets and rows, by the mail extractor for a mailbox's m/ and
+// One version's content: its documents as key sets and rows, by the mail extractor for a mailbox's m/ and
 // the file extractor for the rest. outside is the write's mark, which each document's row carries.
 func (self *indexWriterDocuments) extract(path string, version uint64, content EvsGitDeltaSource, outside bool) (*indexWriterExtraction, error) {
 	settings := self.writer.args.settings
@@ -375,22 +374,7 @@ func (self *indexWriterDocuments) extract(path string, version uint64, content E
 		},
 	}
 	if kind == IndexDocMail {
-		stream := indexExtractMailStream(streamArgs)
-		block := make([]byte, settings.ExtractReadByteCount)
-		size := content.Size()
-		for offset := int64(0); offset < size; {
-			byteCount, err := content.ReadAt(block[:min(int64(len(block)), size-offset)], offset)
-			if 0 < byteCount {
-				if _, err := stream.Write(block[:byteCount]); err != nil {
-					return nil, err
-				}
-				offset += int64(byteCount)
-			}
-			if err != nil && !(errors.Is(err, io.EOF) && offset == size) {
-				return nil, err
-			}
-		}
-		if err := stream.Close(); err != nil {
+		if err := indexExtractMailAt(streamArgs, content); err != nil {
 			return nil, err
 		}
 		return extraction, nil

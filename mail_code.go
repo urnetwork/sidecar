@@ -96,20 +96,23 @@ func mailCodeIn(text string) string {
 		return ""
 	}
 	for _, candidate := range mailCodeCandidates(text) {
-		near := false
-		for _, span := range wordSpans {
-			after := span[1] <= candidate.start && candidate.start-span[1] <= mailCodeAfterByteCount
-			before := candidate.end <= span[0] && span[0]-candidate.end <= mailCodeBeforeByteCount
-			if after || before {
-				near = true
-				break
-			}
-		}
-		if near && !mailCodeRefused(lower, candidate) {
+		if mailCodeAccepted(lower, wordSpans, candidate) {
 			return candidate.code
 		}
 	}
 	return ""
+}
+
+// The code finder takes the first accepted candidate. The search index must mask every one.
+func mailCodeAccepted(lower string, wordSpans [][2]int, candidate mailCodeCandidate) bool {
+	for _, span := range wordSpans {
+		after := span[1] <= candidate.start && candidate.start-span[1] <= mailCodeAfterByteCount
+		before := candidate.end <= span[0] && span[0]-candidate.end <= mailCodeBeforeByteCount
+		if after || before {
+			return !mailCodeRefused(lower, candidate)
+		}
+	}
+	return false
 }
 
 // Where each code word sits in lower, as [start, end), but a word that a "not" word comes just before.

@@ -685,6 +685,16 @@ func (self *MailView) decode(ctx context.Context, viewMonth *mailViewMonth, key 
 	if err != nil {
 		return nil, err
 	}
+	entry := mailViewDecodeEntry(segment, key)
+	if entry == nil {
+		return nil, nil
+	}
+	flags := viewMonth.flags.flags(key.id)
+	return &MailViewEntry{RepoId: repoId, Entry: entry, Flags: flags, Spam: self.spam(key, flags)}, nil
+}
+
+// Decodes the exact record of a previously read key. The segment is immutable.
+func mailViewDecodeEntry(segment []byte, key mailViewKey) *protocol.IndexEntry {
 	var entry *protocol.IndexEntry
 	mailSegmentRecords(segment, func(index int, record []byte) error {
 		if index != int(key.record) {
@@ -696,11 +706,56 @@ func (self *MailView) decode(ctx context.Context, viewMonth *mailViewMonth, key 
 		}
 		return errMailViewRecordFound
 	})
-	if entry == nil {
-		return nil, nil
+	return entry
+}
+
+// A search can use an entry the list kept. Never fill a cache, touch its eviction order, refresh flags or ask the
+// store which messages exist because of a hit. Segment and month evictions are independent.
+func (self *MailView) retainedEntry(repoId Id, month MailYearMonth, id Id) *protocol.IndexEntry {
+	if self == nil || self.knownErased(repoId, id) {
+		return nil
 	}
-	flags := viewMonth.flags.flags(key.id)
-	return &MailViewEntry{RepoId: repoId, Entry: entry, Flags: flags, Spam: self.spam(key, flags)}, nil
+	self.stateLock.Lock()
+	months := slices.Clone(self.months)
+	segments := slices.Clone(self.segments)
+	self.stateLock.Unlock()
+	for _, kept := range months {
+		if kept.month != month {
+			continue
+		}
+		key, ok := kept.key(id)
+		if !ok || kept.sources[key.source] != repoId {
+			return nil
+		}
+		for _, segment := range segments {
+			if segment.source == repoId && segment.month == month && segment.n == key.segment {
+				return mailViewDecodeEntry(segment.content, key)
+			}
+		}
+		return nil
+	}
+	// A segment may outlive its month's key table. Check the record id and time again when decoding.
+	for _, segment := range segments {
+		if segment.source != repoId || segment.month != month {
+			continue
+		}
+		var entry *protocol.IndexEntry
+		mailSegmentRecords(segment.content, func(index int, record []byte) error {
+			found, millis, ok := mailIndexRecordKey(record)
+			if !ok || found != id || MailYearMonthOf(millis) != month {
+				return nil
+			}
+			decoded := &protocol.IndexEntry{}
+			if proto.Unmarshal(record, decoded) == nil && bytes.Equal(decoded.GetId(), id[:]) && decoded.GetTime() == millis {
+				entry = decoded
+			}
+			return errMailViewRecordFound
+		})
+		if entry != nil {
+			return entry
+		}
+	}
+	return nil
 }
 
 // Stops a segment walk at the record sought.

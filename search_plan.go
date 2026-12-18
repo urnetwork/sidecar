@@ -234,7 +234,7 @@ func searchAllNewestEndMs(holding *searchIndexHolding, present []indexBucketWind
 // shard a/m names, held. Its tables are its slots' headers', where it has a slot.
 func searchHoldingOf(view *indexView) *searchIndexHolding {
 	holding := &searchIndexHolding{repoId: view.repoId, refId: view.refId, newerFormat: view.newerFormat}
-	root := view.root(indexRootNumber)
+	root := view.root(indexRepoRoot(view.repoKind, view.groupInbox))
 	if root == nil {
 		holding.off = true
 		return holding
