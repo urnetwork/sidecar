@@ -19,6 +19,7 @@ const harnessReleaseTool = "enclave_release"
 // local display, never placed in a public status or the signed request.
 type approvalReleaseVersion struct {
 	RepoId   Id
+	PushId   Id
 	Path     string
 	Version  uint64
 	WriterId Id
@@ -50,7 +51,7 @@ func (self *approvalComputeRenderer) release(request *StoredApprovalRequest, lin
 	seen := map[approvalReleaseKey]bool{}
 	for index, version := range versions {
 		ref := refs[index]
-		if version == nil || version.Version == 0 || version.RepoId == (Id{}) || version.WriterId == (Id{}) ||
+		if version == nil || version.Version == 0 || version.PushId == (Id{}) || version.RepoId == (Id{}) || version.WriterId == (Id{}) ||
 			version.RunId == (Id{}) || version.AgentId == (Id{}) || !version.Tainted ||
 			!bytes.Equal(version.RepoId.Bytes(), ref.GetRepoId()) || version.Path != ref.GetPath() || version.Version != ref.GetVersion() ||
 			!bytes.Equal(version.RunId.Bytes(), request.Request.GetRunId()) || !bytes.Equal(version.AgentId.Bytes(), request.Request.GetAgentId()) ||

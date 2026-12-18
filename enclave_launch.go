@@ -154,6 +154,16 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return nil, err
 		}
 	}
+	var unregisterRelease func()
+	if controls, ok := host.(HarnessReleaseHost); ok {
+		unregisterRelease, err = self.installHarnessRelease(store, controls)
+		if err != nil {
+			if unregisterRemoval != nil {
+				unregisterRemoval()
+			}
+			return nil, err
+		}
+	}
 	var unregisterEgress func()
 	if launch.egress != nil {
 		unregisterEgress = launch.egress.egress.Register()
@@ -166,6 +176,9 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if client.launch == launch {
 			client.launch = nil
 			unregister()
+			if unregisterRelease != nil {
+				unregisterRelease()
+			}
 			if unregisterEgress != nil {
 				unregisterEgress()
 			}

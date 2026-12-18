@@ -98,8 +98,8 @@ type HarnessHold struct {
 
 // A held version listed to a person. Content and private settings are absent.
 type HarnessHeldVersion struct {
-	push Id
 	HarnessHoldVersion
+	PushId          Id     `json:"push_id"`
 	Ref             string `json:"ref"`
 	WriterId        Id     `json:"writer_id"`
 	AgentId         Id     `json:"agent_id"`
@@ -198,7 +198,7 @@ func (self *HarnessHold) judge(ctx context.Context, view *HarnessHoldView, path 
 	if known && !provenance.Tainted {
 		return nil
 	}
-	held := &HarnessHeldVersion{push: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
+	held := &HarnessHeldVersion{PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
 	if proof := self.writer(ctx, path.RepoId, version); proof != nil {
 		if proof.SponsorId == view.SponsorId && proof.Container && proof.ReachesOut && !proof.Private {
 			return nil

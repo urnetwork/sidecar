@@ -83,7 +83,7 @@ type harnessReleasePrepared struct {
 // Recheck ownership against the signed actor and running guest independent
 // of the host's hints. No tagged caller or legacy reader may file a release.
 func (self *HarnessRelease) current(ctx context.Context, id Id) (*harnessReleaseCurrent, error) {
-	if self == nil || !self.installed() || id == (Id{}) {
+	if self == nil || self.installed == nil || !self.installed() || id == (Id{}) {
 		return nil, ErrHarnessHoldUnavailable
 	}
 	place, err := self.store.place()
@@ -103,7 +103,7 @@ func (self *HarnessRelease) current(ctx context.Context, id Id) (*harnessRelease
 		return nil, ErrHarnessHoldUnavailable
 	}
 	guest := file.Incarnations[len(file.Incarnations)-1]
-	if guest.Step != EnclaveStepRunning || guest.SidecarId == nil || *guest.SidecarId == (Id{}) {
+	if guest == nil || guest.Step != EnclaveStepRunning || guest.SidecarId == nil || *guest.SidecarId == (Id{}) {
 		return nil, ErrHarnessHoldUnavailable
 	}
 	state, err := self.state()
@@ -167,24 +167,44 @@ func (self *HarnessRelease) Held(ctx context.Context, id Id) (*HarnessReleaseLis
 	return current.list, nil
 }
 
+// Match the selected device and reject an incomplete or ambiguous inventory.
+// Missing provenance remains visible. It grants no right to release.
+func (self *HarnessReleaseList) Matches(name string, id Id) bool {
+	if self == nil || id == (Id{}) || id != self.EnclaveId || name == "" || name != self.Name ||
+		self.GuestId == (Id{}) || self.Incarnation == 0 || self.Version == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, held := range self.Held {
+		if held == nil || held.Version == 0 || !(HarnessHoldPath{RepoId: held.RepoId, Path: held.Path}).valid() ||
+			held.Ref != held.HarnessHoldVersion.Ref() || seen[held.Ref] {
+			return false
+		}
+		seen[held.Ref] = true
+	}
+	return true
+}
+
+// Unknown provenance stays held, including after the person confirms.
+func (self *HarnessHeldVersion) CanReview() bool {
+	return self != nil && self.PushId != (Id{}) && self.Attributed && self.ProvenanceKnown && self.Tainted &&
+		self.WriterId != (Id{}) && self.AgentId != (Id{}) && self.RunId != (Id{})
+}
+
 // Select only distinct refs in the displayed inventory from a single
 // authenticated writer, agent and run. Never expand an empty selection.
 func (self *HarnessReleaseList) Select(refs []string) ([]*HarnessHeldVersion, error) {
-	if self == nil || len(refs) == 0 || len(refs) > DefaultApprovalComputeRenderSettings().ListMaxCount {
+	if self == nil || !self.Matches(self.Name, self.EnclaveId) || len(refs) == 0 || len(refs) > DefaultApprovalComputeRenderSettings().ListMaxCount {
 		return nil, ErrHarnessHoldUnavailable
 	}
 	available := map[string]*HarnessHeldVersion{}
 	for _, version := range self.Held {
-		if version == nil || version.Version == 0 || version.Ref != version.HarnessHoldVersion.Ref() || available[version.Ref] != nil {
-			return nil, ErrHarnessHoldUnavailable
-		}
 		available[version.Ref] = version
 	}
 	selected := make([]*HarnessHeldVersion, 0, len(refs))
 	for _, ref := range refs {
 		version := available[ref]
-		if version == nil || !version.Attributed || !version.ProvenanceKnown || !version.Tainted || version.WriterId == (Id{}) ||
-			version.AgentId == (Id{}) || version.RunId == (Id{}) {
+		if !version.CanReview() {
 			return nil, ErrHarnessHoldUnavailable
 		}
 		if len(selected) != 0 && (version.RunId != selected[0].RunId || version.AgentId != selected[0].AgentId || version.WriterId != selected[0].WriterId) {
@@ -200,7 +220,7 @@ func (self *HarnessReleaseList) Select(refs []string) ([]*HarnessHeldVersion, er
 // untrusted bytes never come from a command, model or guest request.
 func (self *harnessReleaseCurrent) readVersion(ctx context.Context, held *HarnessHeldVersion) (*approvalReleaseVersion, []RunTaintReason, error) {
 	limit := DefaultApprovalComputeRenderSettings().TextMaxByteCount
-	data, info, err := harnessHoldContent(ctx, self.hold.Repo(held.RepoId), held.HarnessHoldVersion, held.WriterId, held.push, int64(limit))
+	data, info, err := harnessHoldContent(ctx, self.hold.Repo(held.RepoId), held.HarnessHoldVersion, held.WriterId, held.PushId, int64(limit))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -211,7 +231,7 @@ func (self *harnessReleaseCurrent) readVersion(ctx context.Context, held *Harnes
 	if proof == nil || proof.AgentId != held.AgentId || proof.RunId != held.RunId || proof.SponsorId != self.sponsor || len(proof.TaintReasons) == 0 {
 		return nil, nil, ErrHarnessHoldUnavailable
 	}
-	return &approvalReleaseVersion{RepoId: held.RepoId, Path: held.Path, Version: held.Version, WriterId: held.WriterId,
+	return &approvalReleaseVersion{RepoId: held.RepoId, PushId: held.PushId, Path: held.Path, Version: held.Version, WriterId: held.WriterId,
 		AgentId: held.AgentId, RunId: held.RunId, Tainted: true, Text: string(data)}, slices.Clone(proof.TaintReasons), nil
 }
 
@@ -320,9 +340,7 @@ func (self *HarnessRelease) Release(ctx context.Context, list *HarnessReleaseLis
 		return err
 	}
 	for i, reviewed := range selected {
-		now := *fresh[i]
-		now.push = reviewed.push
-		if now != *reviewed {
+		if *fresh[i] != *reviewed {
 			return ErrEnclaveSettingsConflict
 		}
 	}
@@ -365,6 +383,8 @@ func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]
 	fresh, err := self.owner.prepare(ctx, id, previous.refs)
 	if err != nil || !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) || fresh.current.device != previous.current.device ||
 		fresh.current.sponsor != previous.current.sponsor || fresh.current.read.Version != previous.current.read.Version ||
+		fresh.current.list.DialsServices != previous.current.list.DialsServices || fresh.current.read.vaultId != previous.current.read.vaultId ||
+		fresh.current.read.WriterSidecarId != previous.current.read.WriterSidecarId ||
 		fresh.current.read.base != previous.current.read.base || !proto.Equal(fresh.current.pin, previous.current.pin) ||
 		!slices.EqualFunc(fresh.versions, previous.versions, func(a, b *approvalReleaseVersion) bool { return *a == *b }) {
 		return nil, ErrSidecarEffectNotDone
