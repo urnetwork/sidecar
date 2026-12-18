@@ -420,3 +420,38 @@ func (self *Redactor) projectDetached(text []byte) ([]byte, int, error) {
 	}
 	return clean, n, nil
 }
+
+// A choice recovered from an old question must still identify the original
+// choice. projectDetached leaves earlier masks intact, so check for them in
+// the written and decoded spellings before trusting an unchanged projection.
+func (self *Redactor) unsafeDetachedMarker(raw []byte) bool {
+	masked := func(text []byte) bool {
+		return bytes.Contains(text, []byte("[REDACTED:")) || bytes.Contains(text, []byte("[REDACTED]"))
+	}
+	if self == nil || masked(raw) {
+		return true
+	}
+	list := self.activeList()
+	if list == nil {
+		return true
+	}
+	list.stateLock.Lock()
+	if err := list.loadWithLock(); err != nil {
+		list.stateLock.Unlock()
+		return true
+	}
+	settings := list.decodeSettingsWithLock()
+	list.stateLock.Unlock()
+
+	settings.includeLength(len("[REDACTED]"))
+	decoded, complete := scrubDecodeChecked(raw, settings)
+	if !complete {
+		return true
+	}
+	for _, candidate := range decoded {
+		if masked(candidate.data) {
+			return true
+		}
+	}
+	return self.activeList() != list
+}

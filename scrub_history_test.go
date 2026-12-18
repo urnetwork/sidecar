@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"strings"
@@ -214,5 +215,70 @@ func TestScrubDetachedMemory(t *testing.T) {
 	redactor.SetList(nil, nil)
 	refused()
 	redactor.SetList(newTestRedactionList(t, &testRedactionListStore{fail: ErrSidecarStoreLocked}, 110), func() bool { return true })
+	refused()
+}
+
+// An earlier redaction can be encoded, or already have replaced a choice
+// before the journal was sealed. Reading never starts a new sighting.
+func TestScrubDetachedMarker(t *testing.T) {
+	redactor := newTestRedactor(t)
+	list := newTestRedactionList(t, nil, 111)
+	redactor.SetList(list, func() bool { return true })
+	for _, spelling := range []string{
+		"[REDACTED]",
+		"choose [REDACTED:token]",
+		"[REDACTED:token:1234abcd]",
+		"[REDACTED:list-unavailable]",
+		"%5BREDACTED%3Atoken%5D",
+		"\\u005bREDACTED\\u005d",
+		"&#91;REDACTED:token&#93;",
+		hex.EncodeToString([]byte("[REDACTED]")),
+		base64.RawStdEncoding.EncodeToString([]byte("[REDACTED]")),
+		base64.StdEncoding.EncodeToString([]byte("%5BREDACTED%3Atoken%5D")),
+	} {
+		if !redactor.unsafeDetachedMarker([]byte(spelling)) {
+			t.Fatalf("accepted masked choice %q", spelling)
+		}
+	}
+	plain := []byte("Choose the blue folder")
+	if redactor.unsafeDetachedMarker(plain) ||
+		redactor.unsafeDetachedMarker([]byte(base64.StdEncoding.EncodeToString(plain))) {
+		t.Fatal("refused an unchanged choice")
+	}
+	view, err := list.List()
+	if err != nil || len(view.Entries) != 0 || len(view.Asks) != 0 {
+		t.Fatal("recorded a question during recovery")
+	}
+	refused := func() {
+		t.Helper()
+		if !redactor.unsafeDetachedMarker(plain) {
+			t.Fatal("accepted a choice without a current personal list")
+		}
+	}
+	eligible := true
+	redactor.SetList(list, func() bool {
+		was := eligible
+		eligible = false
+		return was
+	})
+	refused()
+	redactor.SetList(nil, nil)
+	refused()
+	redactor.SetList(list, func() bool { return false })
+	refused()
+	redactor.SetList(newTestRedactionList(t, &testRedactionListStore{fail: ErrSidecarStoreLocked}, 112), func() bool { return true })
+	refused()
+	settings := DefaultScrubSettings()
+	settings.DecodeByteMultiple = 1
+	encoded := base64.StdEncoding.EncodeToString([]byte("%5BREDACTED%3Atoken%5D"))
+	limited, err := NewRedactionList(&RedactionListArgs{Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor.SetList(limited, func() bool { return true })
+	if !redactor.unsafeDetachedMarker([]byte(encoded)) {
+		t.Fatal("accepted a partial decode")
+	}
+	redactor = nil
 	refused()
 }
