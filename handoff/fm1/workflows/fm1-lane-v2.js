@@ -78,6 +78,7 @@ async function ask(prompt, options) {
 
 phase('Load')
 let after = ''
+let lastWait = ''
 let sequence = 0
 while (true) {
   const state = await ask(`Run ${fm}/board-progress --lane ${lane}${after} and return the JSON exactly. Read only.`,
@@ -103,12 +104,16 @@ while (true) {
   if (!state.items.length) break
   if (!ready.length) {
     if (stalled.length) return {lane, results, stalled, waiting: state.items}
-    log(lane + ' waiting for ' + [...new Set(state.items.flatMap(item => item.waitFor))].join(', '))
+    const blockers = [...new Set(state.items.flatMap(item => item.waitFor))].sort()
+    const message = lane + ' waiting for ' + blockers.join(', ')
+    if (message !== lastWait) log(message)
+    lastWait = message
     if (!settings.waitMinutes) return {lane, results, stalled, waiting: state.items}
     after = ' --wait-minutes ' + settings.waitMinutes
     continue
   }
   after = ''
+  lastWait = ''
   // Resume from actual member status, even if startAt or the group's first member is stale.
   for (const item of ready) {
     for (const track of item.tracks) {
@@ -123,7 +128,7 @@ while (true) {
 Finish ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
 
 Deliverables
-Implement the item through its real entry points and tests. Repair failed checks and verify again. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result.
+Implement the item through its real entry points and tests. Repair failed checks and verify again. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Acceptance
 Meet the item's requirements and the applicable checks in LANES.md. Hand off committed work for batch landing, or prove it is already present. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.

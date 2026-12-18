@@ -11,6 +11,10 @@ The objective is working, tested behavior on the local sidecar branches. ROOT is
 
 For shared lists, include the feature’s own entries and preserve other writers’ entries. This includes Android navigation and localizations (lane 11), server routes and migrations, wire declarations and SDK exports. Add a required repository to the track with track-new before editing it. Identify shared changes in the handoff. Regenerate outputs after merging and verify the combined result.
 
+## Progress reports
+
+Relay meaningful results and changed blockers to the coordinator. Summarize the log briefly and give the full evidence path. Keep the evidence and all checks, reviews and recovery steps intact. The coordinator owns the combined bar in BRIEF.md. Continue independent work while jobs run. When waiting, use long interruptible waits and resume on a result, a change in dependencies or a message. Skip repeat reports of an unchanged wait.
+
 ## Acceptance checks
 
 Record commands, selectors, profiles, actual exit codes and log paths. Confirm expected tests executed. A missing result, skipped test or empty selector provides no evidence.

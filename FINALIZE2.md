@@ -15,7 +15,9 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 - Every open track is in section 13, lane by lane, with the work already on its branch.
 - Assign ready **lanes** in Codex using Astra 6.3 xhigh for every role. Follow the
   [execution guide](handoff/fm1/README.md#continuous-execution). Continue independently, repair failures and
-  verify results by default. Send regular progress bars from `board-progress --bar` with done and remaining counts.
+  verify results by default. Follow [QD-2068 reporting](handoff/fm1/README.md#progress-reports).
+  Send a concise bar with completed and remaining counts when counts move, a meaningful result arrives
+  or a blocker changes. Keep full evidence on disk.
 - The lander merges everything queued into one batch, build-checks it once, and lands it on the `sidecar` branches.
 - Five **tip shards** test the newest `sidecar` tip in bulk, beside the lanes and the lander. A red shard is fixed
   forward by a small fix track.
@@ -426,7 +428,7 @@ The coordinator checks the live system from `ROOT/sidecar`. Reuse active helpers
 4. **ROOT checkouts.** Check each named repo in section 2.1 with `git -C ROOT/<repo> status --short --branch`.
    Expect clean checkouts on `sidecar`, except the four read-only main repos above. Identify any other writer
    through RUNS.md. Leave unrelated files and branch selections intact.
-5. **Progress.** Send the current bar from `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`.
+5. **Progress.** Read the initial counts with `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`.
 6. **Tip state.** Run `ROOT/.stack/scratch/lanes/fm1/tip-red`. Section 3.4 lists the reds open at the pause.
 7. **Questions.** Run `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions` and record what it lists (section 11).
 8. **Log.** Append a dated status and recovery record to RUNS.md.
