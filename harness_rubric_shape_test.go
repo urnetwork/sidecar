@@ -82,3 +82,25 @@ func TestHarnessRubricWrongShapeGetsOneCorrection(t *testing.T) {
 		}
 	}
 }
+
+// Only a completed native read of a requested, retained source can support
+// grading. The launch receipt or a non-retained result cannot fill its place.
+func TestHarnessRubricCompletedSource(t *testing.T) {
+	agent := &harnessAgent{harness: &Harness{settings: DefaultHarnessSettings()}}
+	agent.memory.task.text = "Review vendors.md"
+	call := &HarnessPiToolCall{Id: "read-1", Name: "read", Arguments: []byte(`{"path":"vendors.md"}`)}
+	result := &harnessCallResult{builtIn: true, text: "retained vendor"}
+	agent.recordOutcome(result)
+	result.executed = call
+	agent.recordOutcome(result)
+	result.builtIn, result.keep = false, true
+	agent.recordOutcome(result)
+	if len(agent.amplifier.rubricSources) != 0 {
+		t.Fatal("credited a pending, withheld or non-native source")
+	}
+	result.builtIn = true
+	agent.recordOutcome(result)
+	if got := agent.amplifier.rubricSources["vendors.md"]; got != result.text {
+		t.Fatalf("completed source %q", got)
+	}
+}

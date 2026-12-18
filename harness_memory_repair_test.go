@@ -67,3 +67,20 @@ func TestHarnessMemoryRepairRedaction(t *testing.T) {
 		t.Fatal("cut a secret before redaction")
 	}
 }
+
+// Both a direct ur result and a background job wake carry the resolved native
+// operation. The launch text and failed attempts are never evidence of a fix.
+func TestHarnessMemoryRepairCompletedMutation(t *testing.T) {
+	agent := &harnessAgent{}
+	agent.memory.repair.failed = "check failed"
+	launch := &HarnessPiToolCall{Id: "save", Name: harnessToolUr, Arguments: []byte(`{"command":"write draft.go"}`)}
+	agent.recordOutcome(&harnessCallResult{toolCall: launch, text: "Wrote draft.go"})
+	agent.recordOutcome(&harnessCallResult{toolCall: launch, isError: true, writtenPath: "draft.go"})
+	if len(agent.memory.repair.edits) != 0 || len(agent.amplifier.files) != 0 {
+		t.Fatal("a launch or failed write was credited with a repair")
+	}
+	agent.recordOutcome(&harnessCallResult{toolCall: launch, writtenPath: "draft.go"})
+	if len(agent.memory.repair.edits) != 1 || agent.memory.repair.edits[0] != "draft.go" || !agent.amplifier.files["draft.go"] {
+		t.Fatal("the native completion did not feed repair and file verification together")
+	}
+}
