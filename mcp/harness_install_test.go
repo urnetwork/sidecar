@@ -259,7 +259,7 @@ func TestGrokInstallWritesCursorFilesAndAgentsSkills(t *testing.T) {
 		if err := json.Unmarshal(mcpBytes, &mcpDocument); err != nil {
 			t.Fatal(err)
 		}
-		if entry := mcpDocument.McpServers[urMcpServerName]; entry == nil || entry.Type != "" || entry.Command != testHarnessUrPath || !slices.Equal(entry.Args, []string{"mcp"}) {
+		if entry := mcpDocument.McpServers[urMcpServerName]; entry == nil || entry.Type != "" || entry.Command != testHarnessUrPath || !slices.Equal(entry.Args, []string{"mcp", "--harness", "grok", "--agent", "grok"}) {
 			t.Fatalf("%s: the legacy-format MCP entry: %+v", scope, entry)
 		}
 		version, hooks := readTestGrokHooks(t, hookPath)

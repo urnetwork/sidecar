@@ -78,6 +78,8 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_DIRECTORY, Operation: harnessRepoRead, Path: path}, row: harnessGuardRowDirectory},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILCFG, Operation: harnessRepoWrite, Path: path}, row: harnessGuardRowWrites},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "harness/" + path}, row: harnessGuardRowHarnessConfig},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoWrite, Path: "offers/" + path}, row: harnessGuardRowOffers},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "offers"}, row: harnessGuardRowOffers},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "vault"}, row: harnessGuardRowMailboxVault},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoWrite, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
