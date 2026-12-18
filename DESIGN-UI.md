@@ -1026,6 +1026,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 ### Implementation decisions of 2026-12-18
 
 - **QD-1994 · Manual beta admissions (QD-1942, SIDECAR-BETA §3, HANDOFF §5).** Refuse a waitlisted account at preview and again in the admission transaction. Serialize the check with joins so a racing request cannot bypass the daily draw. Preserve every waiting row, place and count. An eligible account outside the list can still enter under QD-1942 with digest confirmation, subject to the pause and membership cap. Count it separately without spending a daily place. Leaving the list remains an explicit account action.
+- **QD-1995 · Unread counts for paired mail wakes (QD-1684, §§15.4, 18.5, 18.7).** The optional `fresh` field on local `mail.unread` describes that count. A wake requires `true` from a live read. The SDK rejects `false` from the sealed cache with `EVS_HOLDER_OFFLINE` and missing evidence from an older daemon with `MAIL_UNAVAILABLE`. Publish neither count nor snapshot on refusal. A later online `mail.place` response cannot validate an earlier count. Verify recovery on a fresh read and preserve ordinary offline reads, pairing messages, vendor payloads, server hints and app state shape.
 
 ## Next
 
