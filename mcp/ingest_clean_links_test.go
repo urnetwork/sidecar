@@ -5,7 +5,10 @@
 package mcp
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -65,6 +68,14 @@ func TestFileLinkIngestCleanWatched(t *testing.T) {
 		}
 	}
 	check(calls[0].Body.(*protocol.ToolCallBody).Links, 2, 3)
+	long := strings.Repeat("x", sidecar.DefaultRecordBodySettings().FileLinkPathByteCount+1)
+	if err := harness.ToolCall("s1", false, "Read", map[string]any{"file_path": filepath.Join(env.cwd, long)}); err != nil {
+		t.Fatal(err)
+	}
+	calls = env.writer.of(sidecar.RecordKindToolCall)
+	if len(calls) != 2 || len(calls[1].Body.(*protocol.ToolCallBody).Paths) != 0 {
+		t.Fatal("unbounded path retained")
+	}
 	run, err := env.ingest.runFor(t.Context(), host, env.networkId, runId)
 	if err != nil {
 		t.Fatal(err)
@@ -74,9 +85,29 @@ func TestFileLinkIngestCleanWatched(t *testing.T) {
 	transcript := &protocol.TranscriptBody{Lines: []byte(`{"role":"assistant","content":"committed.txt .git/HEAD .ur-index/private ../outside @` + ingestTestSecret + `"}`)}
 	env.ingest.linkEntryWithLock(run, transcript)
 	check(transcript.Links, 1, 3)
+	if len(transcript.Links) == 1 && (len(transcript.Links[0].Sha256) != 0 || transcript.Links[0].Version != 0) {
+		t.Fatal("watch invented a digest or EVS version")
+	}
+	if len(run.fileIds) != 1 || run.fileIds[name] != id {
+		t.Fatal("hidden or redacted names entered the sealed map")
+	}
+	host.files[ingestTestSecret+"/committed.txt"] = sidecar.NewId()
+	env.ingest.linkEntryWithLock(run, transcript)
+	if len(transcript.Links) != 0 || len(run.fileIds) != 1 {
+		t.Fatal("a filtered duplicate selected another file by basename")
+	}
 	host.files = nil
 	env.ingest.linkEntryWithLock(run, transcript)
 	if len(transcript.Links) != 0 || len(run.fileIds) != 0 {
 		t.Fatal("a revoked watch supplied stale names")
+	}
+	// A later independent scan knows a digest, even without a watch.
+	sum := sha256.Sum256([]byte("scanned"))
+	point.stateLock.Lock()
+	point.ledger.Paths[name] = []*RestoreObservation{{Kind: RestoreObservationScan, After: &RestoreFileState{Kind: RestoreKindFile, Sha256: sum[:]}}}
+	point.stateLock.Unlock()
+	env.ingest.linkEntryWithLock(run, transcript)
+	if len(transcript.Links) != 1 || !bytes.Equal(transcript.Links[0].Sha256, sum[:]) || transcript.Links[0].Version != 0 {
+		t.Fatal("verified digest lost or EVS version invented")
 	}
 }

@@ -7,6 +7,8 @@ package mcp
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +22,21 @@ import (
 // Current files only, beneath the run's own working directory. A hook's
 // edit claim alone never establishes a file.
 func (self *RestorePoint) linkPaths() []string {
+	return self.linkPathsWithWatch(nil, nil)
+}
+
+// The opening restore manifest covers only dirty paths. Clean tracked
+// files come from the host's own verified snapshot. A later scan still
+// takes precedence over either source, including a removal or a symlink.
+func (self *RestorePoint) linkPathsWithWatch(watched map[string]sidecar.Id, digests map[string][]byte) []string {
 	relative, err := filepath.Rel(self.root, self.cwd)
+	if len(watched) > 0 && (err != nil || !filepath.IsLocal(relative)) {
+		canonical, resolveErr := filepath.EvalSymlinks(self.cwd)
+		if resolveErr != nil {
+			return nil
+		}
+		relative, err = filepath.Rel(self.root, canonical)
+	}
 	if err != nil || !filepath.IsLocal(relative) || self.root == "" {
 		return nil
 	}
@@ -34,6 +50,12 @@ func (self *RestorePoint) linkPaths() []string {
 		return nil
 	}
 	current := map[string]*RestoreFileState{}
+	verified := &RestoreFileState{Kind: RestoreKindFile}
+	for name, id := range watched {
+		if id != (sidecar.Id{}) && name != "." && fs.ValidPath(name) && !strings.Contains(name, "\\") {
+			current[prefix+name] = verified
+		}
+	}
 	for name, base := range self.manifest.Files {
 		current[name] = base.State
 	}
@@ -44,11 +66,18 @@ func (self *RestorePoint) linkPaths() []string {
 	}
 	names := []string{}
 	for name, state := range current {
-		if state == nil || state.Kind != RestoreKindFile || restoreHiddenPath(name) || strings.Contains(strings.ToLower("/"+name+"/"), "/.git/") {
+		folded := strings.ToLower("/" + name + "/")
+		if state == nil || state.Kind != RestoreKindFile || restoreHiddenPath(name) || strings.Contains(folded, "/.git/") || strings.Contains(folded, "/.ur-index/") {
 			continue
 		}
 		if inside, ok := strings.CutPrefix(name, prefix); ok {
 			names = append(names, inside)
+			// An edit after the last scan invalidates the held digest
+			// until another independent scan confirms the content.
+			observations := self.ledger.Paths[name]
+			if digests != nil && len(state.Sha256) == sha256.Size && (len(observations) == 0 || observations[len(observations)-1].Kind == RestoreObservationScan) {
+				digests[inside] = state.Sha256
+			}
 		}
 	}
 	return names
@@ -88,7 +117,9 @@ func (self *Ingest) linkEntryWithLock(run *ingestRun, body proto.Message) {
 	}
 	current := map[string]sidecar.Id{}
 	index := &sidecar.FileLinkIndex{}
-	for _, name := range point.linkPaths() {
+	digests := map[string][]byte{}
+	names := point.linkPathsWithWatch(watched, digests)
+	for _, name := range names {
 		if _, matches := redactor.Redact([]byte(name)); len(matches) != 0 {
 			continue
 		}
@@ -101,12 +132,13 @@ func (self *Ingest) linkEntryWithLock(run *ingestRun, body proto.Message) {
 			run.dirty, run.fileIdsDirty = true, true
 		}
 		current[name] = id
-		index.AddFolderFile(identity.SidecarId, &sidecar.FileName{Path: name, FileId: id, Kind: "file"})
+		index.AddFolderFileDigest(identity.SidecarId, &sidecar.FileName{Path: name, FileId: id, Kind: "file"}, digests[name])
 	}
 	if len(current) != len(run.fileIds) {
 		run.dirty, run.fileIdsDirty = true, true
 	}
 	run.fileIds = current
+	index.CheckBareFolderNames(names)
 	switch held := body.(type) {
 	case *protocol.TranscriptBody:
 		index.LinkTranscript(held)
