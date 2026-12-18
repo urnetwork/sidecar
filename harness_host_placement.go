@@ -71,6 +71,9 @@ type harnessHostLease struct {
 	cpuSamples   int
 	retained     bool
 	firstPending bool
+	firstAt      time.Time
+	slowFirst    bool
+	shared       bool
 	pool         *HarnessHostPool
 	host         *harnessHost
 	request      *harnessHostRequest
@@ -226,7 +229,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	var load float64
 	writers := 0
 	engineBusy := false
-	firstModel, awaitingToken, otherWork := false, false, false
+	firstModel, protectModel, otherWork := false, false, false
 	for lease := range host.active {
 		held := lease.request.work
 		if work.readAhead > 0 && held.readAhead > 0 {
@@ -261,7 +264,10 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		}
 		engineBusy = engineBusy || held.localEngine
 		firstModel = firstModel || held.localEngine && held.rank == harnessHostFirst
-		awaitingToken = awaitingToken || lease.firstPending
+		if held.localEngine && held.rank == harnessHostFirst {
+			history := host.history[held.kind]
+			protectModel = protectModel || lease.firstPending || lease.slowFirst || history != nil && history.slowSharing
+		}
 		otherWork = otherWork || !lease.retained && held.rank != harnessHostFirst
 	}
 	if work.writer {
@@ -282,7 +288,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	// Until the active call sends a first token, an older good latency
 	// cannot justify sharing its engine. One successful measurement
 	// permits one companion, never an unmeasured burst of other work.
-	case firstModel && work.rank != harnessHostFirst && (awaitingToken || otherWork || sample.SoloFirstToken <= 0 || sample.FirstToken <= 0 || float64(sample.FirstToken) > float64(sample.SoloFirstToken)*(1+settings.EngineSlowdown)):
+	case firstModel && work.rank != harnessHostFirst && (protectModel || otherWork || sample.SoloFirstToken <= 0 || sample.FirstToken <= 0 || float64(sample.FirstToken) > float64(sample.SoloFirstToken)*(1+settings.EngineSlowdown)):
 		fit.resource = "first pass model speed"
 	case work.writer && writers >= min(settings.WriterLimit, max(1, int(math.Floor(cores*settings.WriterFraction)))):
 		fit.resource = "CPU for writer"
@@ -419,6 +425,14 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 			run, cancel := context.WithCancel(ctx)
 			lease := &harnessHostLease{pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
 				firstPending: work.localEngine && work.rank == harnessHostFirst}
+			// An overlap ends an isolated speed sample even if the other
+			// call completes before this one produces its next token.
+			for other := range host.active {
+				if !other.retained {
+					lease.shared = true
+					other.shared = true
+				}
+			}
 			host.active[lease] = true
 			pool.stateLock.Unlock()
 			if !host.source.Allowed(ctx) || ctx.Err() != nil {

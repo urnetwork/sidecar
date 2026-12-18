@@ -103,10 +103,13 @@ func (self *harnessHostLease) completed(oom bool) {
 	self.peak = max(self.peak, heap-self.initialHeap)
 	peak := self.peak
 	cpu := self.cpuSum / float64(max(1, self.cpuSamples))
-	self.pool.stateLock.Unlock()
-	if peak > 0 || oom {
-		_ = self.pool.measure(self.host.source.SidecarId, self.request.work.kind, peak, cpu, oom)
+	// The success path releases capacity before the tool batch. Its
+	// deferred cleanup must not account for the following work a second time.
+	self.started = time.Time{}
+	if (peak > 0 || oom) && self.pool.hosts[self.host.source.SidecarId] == self.host {
+		self.pool.measureWithLock(self.host, self.request.work.kind, peak, cpu, oom)
 	}
+	self.pool.stateLock.Unlock()
 }
 
 // Include only the bounded native workspace tools and the already
@@ -195,20 +198,49 @@ func (self *harnessHostLease) firstToken(at time.Time) {
 	self.pool.stateLock.Lock()
 	defer self.pool.stateLock.Unlock()
 	elapsed := at.Sub(self.started)
-	if elapsed <= 0 {
+	if elapsed <= 0 || !self.firstPending || self.started.IsZero() {
 		return
 	}
 	self.firstPending = false
+	self.firstAt = at
 	self.host.sample.FirstToken = elapsed
-	alone := true
-	for other := range self.host.active {
-		if other != self && !other.retained {
-			alone = false
-			break
-		}
+	kind := self.request.work.kind
+	history := self.host.history[kind]
+	if history == nil {
+		history = &harnessHostHistory{}
+		self.host.history[kind] = history
 	}
-	if alone {
+	baseline := history.soloFirst
+	if baseline == 0 {
+		baseline = self.host.sample.SoloFirstToken
+	}
+	self.slowFirst = baseline > 0 && float64(elapsed) > float64(baseline)*(1+self.pool.settings.EngineSlowdown)
+	if !self.shared {
+		history.soloFirst = elapsed
 		self.host.sample.SoloFirstToken = elapsed
+	}
+	self.pool.changedWithLock()
+}
+
+// Compare output speed using this completed first pass's actual token
+// count and generation interval. A startup measurement alone cannot clear
+// a slowdown while sharing. Only a fresh isolated stream can do that.
+func (self *harnessHostLease) generated(usage *InferUsage, last time.Time) {
+	if self == nil || usage == nil || usage.OutputTokens <= 1 || self.request.work.rank != harnessHostFirst {
+		return
+	}
+	self.pool.stateLock.Lock()
+	defer self.pool.stateLock.Unlock()
+	if self.firstAt.IsZero() || !last.After(self.firstAt) || self.started.IsZero() {
+		return
+	}
+	history := self.host.history[self.request.work.kind]
+	speed := float64(usage.OutputTokens-1) / last.Sub(self.firstAt).Seconds()
+	if !self.shared {
+		history.soloTokensPerSecond = speed
+		history.slowSharing = false
+	} else if history.soloTokensPerSecond > speed*(1+self.pool.settings.EngineSlowdown) {
+		history.slowSharing = true
 	}
 	self.pool.changedWithLock()
 }

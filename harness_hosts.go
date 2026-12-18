@@ -201,9 +201,12 @@ type harnessHostPeak struct {
 
 // A memory kill raises the floor until the next series of observations.
 type harnessHostHistory struct {
-	windows  []harnessHostPeak
-	raised   int64
-	raisedAt time.Time
+	soloFirst           time.Duration
+	soloTokensPerSecond float64
+	slowSharing         bool
+	windows             []harnessHostPeak
+	raised              int64
+	raisedAt            time.Time
 }
 
 // Construct after the sidecar identifies the signer. Never admit another
@@ -373,6 +376,12 @@ func (self *HarnessHostPool) measure(id Id, kind string, memory int64, cpu float
 	if host == nil {
 		return fmt.Errorf("unknown host %s", id)
 	}
+	self.measureWithLock(host, kind, memory, cpu, oom)
+	return nil
+}
+
+// Validate the exact attachment before applying a measurement from its lease.
+func (self *HarnessHostPool) measureWithLock(host *harnessHost, kind string, memory int64, cpu float64, oom bool) {
 	history := host.history[kind]
 	if history == nil {
 		history = &harnessHostHistory{}
@@ -398,5 +407,4 @@ func (self *HarnessHostPool) measure(id Id, kind string, memory int64, cpu float
 		history.raisedAt = now
 	}
 	self.changedWithLock()
-	return nil
 }
