@@ -108,6 +108,10 @@ func (self *threadDecision) stoppedCard(h *Harness, choice *ThreadChoice) error 
 			labels = append(labels, request.Questions[0].Options[index].Label)
 		}
 		self.message = strings.Join(labels, "\n")
+		// A custom exclusion can span the newline between two separately safe labels.
+		if !self.store.permitsCard(request, self.message) {
+			return ErrThreadReviewChanged
+		}
 		self.origin = HarnessUnknownOrigin("the earlier question's options")
 	}
 	return nil
@@ -122,7 +126,7 @@ type threadCardProjection interface {
 
 // Display the original options only when the authenticated owner can still see every word.
 // Labels and recommendation indices are operational and cannot be substituted or partially masked.
-func (self *ThreadStore) permitsCard(card *HarnessQuestionRequest) bool {
+func (self *ThreadStore) permitsCard(card *HarnessQuestionRequest, continuation ...string) bool {
 	projection, _ := self.log.(threadCardProjection)
 	if log, ok := self.log.(*threadRecordLog); ok {
 		projection, _ = any(log.redactor).(threadCardProjection)
@@ -131,7 +135,7 @@ func (self *ThreadStore) permitsCard(card *HarnessQuestionRequest) bool {
 		return false
 	}
 	for _, q := range card.Questions {
-		words := []string{q.Question, q.Header}
+		words := append([]string{q.Question, q.Header}, continuation...)
 		for _, option := range q.Options {
 			words = append(words, option.Label, option.Description, option.Preview)
 		}

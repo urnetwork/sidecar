@@ -55,6 +55,14 @@ func TestThreadStoppedCardRecoversOnlyTheExactCanceledQuestion(t *testing.T) {
 	if err != nil || card.Question == nil || !card.Untrusted || len(card.Question.Questions) != 1 || card.Question.Questions[0].Options[1].Label != "128 MiB" || card.Need != "answers" || card.Digest != "" {
 		t.Fatal("wrong card", card, err)
 	}
+	doc.Records[0].Request.Questions[1].MultiSelect = true
+	save()
+	choice.Answers = []HarnessQuestionAnswer{{Question: 0, Choices: []int{0, 1}}}
+	if _, err := harness.PreviewThread(ctx, choice); err == nil {
+		t.Fatal("combined labels disclosed protected words")
+	}
+	doc.Records[0].Request.Questions[1].MultiSelect = false
+	save()
 	own := "My own answer"
 	choice.Answers = []HarnessQuestionAnswer{{Question: 0, Other: &own}}
 	decision, err := harness.threadDecision(ctx, choice)
@@ -98,7 +106,7 @@ func TestThreadStoppedCardRecoversOnlyTheExactCanceledQuestion(t *testing.T) {
 	}
 }
 func (self *threadTestLog) projectDetached(text []byte) ([]byte, int, error) {
-	if strings.Contains(string(text), "suppressed option") {
+	if strings.Contains(string(text), "suppressed option") || string(text) == "64 MiB\n128 MiB" {
 		return nil, 1, nil
 	}
 	return text, 0, nil
