@@ -616,3 +616,41 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 		t.Error("a target with no Sidecars serves the compute methods")
 	}
 }
+
+// A Stop decision must print each destination and every model that would stop
+// on the terminal, and carry exactly the displayed route revision.
+func TestUrComputeProviderStopPreview(t *testing.T) {
+	stand := newTestUrComputeStand()
+	target := "engy"
+	preview := &sidecar.ComputeProviderStopPreview{PolicyRevision: strings.Repeat("b", 64),
+		Models: []string{"saygm-glm-5.2-high", "saygm-glm-5.2-low"},
+		Moves:  []sidecar.ComputeProviderMove{{Model: "saygm-glm-5.2-high", Destination: &target}, {Model: "saygm-glm-5.2-low"}},
+	}
+	provider := &sidecar.ComputeProviderStatus{Provider: "saygm", State: "paused", Revision: 8, Open: true, StopPreview: preview}
+	stand.replies[sidecar.DaemonMethodComputeOverruns] = []any{&sidecar.ComputeOverrunsView{CanAnswer: true, Providers: []*sidecar.ComputeProviderStatus{provider}, VerifiedHardware: []string{"chutes"}}}
+	cli, output := testUrComputeCli(t, stand)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	args := []string{"ur", "compute", "providers", "stop", "saygm"}
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	prompt := tty.written.String()
+	if !strings.Contains(prompt, "saygm-glm-5.2-high moves to engy\nsaygm-glm-5.2-low stops\nStop using SayGM") {
+		t.Fatalf("preview %q", prompt)
+	}
+	calls, confirmed, params := stand.recorded()
+	var posted sidecar.DaemonComputeOverrunParams
+	if len(calls) != 2 || !confirmed[1] || json.Unmarshal(params[1], &posted) != nil || posted.PolicyRevision != preview.PolicyRevision || posted.Revision != 8 || posted.Answer != "stop" {
+		t.Fatalf("posted %+v, calls %v", posted, calls)
+	}
+	stand.reset()
+	provider.StopPreview = nil
+	cli.openTty = func() (urTty, error) { t.Fatal("asked for a stop without a complete preview"); return nil, nil }
+	if code := cli.main(t.Context(), args); code == urExitOk {
+		t.Fatal("stopped without the impact")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 1 {
+		t.Fatalf("a missing preview reached %v", calls)
+	}
+}

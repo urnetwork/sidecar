@@ -119,6 +119,9 @@ func runUrComputeProviders(ctx context.Context, cli *urCli, options docopt.Opts)
 				cli.printf("  answered by %s at %s, %d overruns since\n", urComputeName(p.AnsweredByName), time.UnixMilli(p.AnswerTimeMs).UTC().Format(time.RFC3339), p.SinceAnswer)
 			}
 		}
+		for _, name := range view.VerifiedHardware {
+			cli.printf("%s  verified hardware, never charged past a budget\n", sidecar.HarnessSanitizeLine(name))
+		}
 		return nil
 	}
 	if !view.CanAnswer {
@@ -131,13 +134,26 @@ func runUrComputeProviders(ctx context.Context, cli *urCli, options docopt.Opts)
 		name := urComputeProviderName(provider)
 		answer := ""
 		prompt := ""
+		policyRevision := ""
 		if keep, _ := options["keep"].(bool); keep && p.Open {
 			answer = "keep"
 			prompt = fmt.Sprintf("Keep using %s for this network and allow direct calls?", name)
 		}
 		if stop, _ := options["stop"].(bool); stop && p.State != "stopped" {
+			if !p.StopPreview.Complete(provider) {
+				return errors.New("refresh model providers to see what will move or stop before confirming")
+			}
 			answer = "stop"
-			prompt = fmt.Sprintf("Stop using %s? This network's direct calls will use configured alternatives or stop.", name)
+			policyRevision = p.StopPreview.PolicyRevision
+			var impact strings.Builder
+			for _, move := range p.StopPreview.Moves {
+				if move.Destination == nil {
+					fmt.Fprintf(&impact, "%s stops\n", move.Model)
+				} else {
+					fmt.Fprintf(&impact, "%s moves to %s\n", move.Model, *move.Destination)
+				}
+			}
+			prompt = impact.String() + fmt.Sprintf("Stop using %s for direct calls on this network?", name)
 		}
 		if resume, _ := options["resume"].(bool); resume && p.State == "stopped" {
 			answer = "resume"
@@ -153,8 +169,8 @@ func runUrComputeProviders(ctx context.Context, cli *urCli, options docopt.Opts)
 		if !confirmed {
 			return errors.New("provider choice cancelled")
 		}
-		params := &sidecar.DaemonComputeOverrunParams{Network: network, ComputeProviderDecision: sidecar.ComputeProviderDecision{Provider: provider, Answer: answer, Revision: p.Revision}}
+		params := &sidecar.DaemonComputeOverrunParams{Network: network, ComputeProviderDecision: sidecar.ComputeProviderDecision{Provider: provider, Answer: answer, Revision: p.Revision, PolicyRevision: policyRevision}}
 		return callUrCompute(ctx, cli, sidecar.DaemonMethodComputeAnswerOverrun, params, true, &struct{}{})
 	}
-	return sidecar.ErrComputeProviderChoice
+	return errors.New("choose a direct provider, engy or saygm")
 }

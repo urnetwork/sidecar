@@ -24,16 +24,17 @@ var ErrComputeProviderChoice = errors.New("refresh model providers and confirm t
 
 // Counts are scoped to the caller's own charges unless their role sees the network.
 type ComputeProviderStatus struct {
-	Provider       string              `json:"provider"`
-	State          string              `json:"state"`
-	Open           bool                `json:"open"`
-	Revision       int64               `json:"revision"`
-	Count          int64               `json:"count"`
-	OverrunNanoUsd int64               `json:"overrun_nano_usd"`
-	SinceAnswer    int64               `json:"since_answer,omitempty"`
-	AnswerTimeMs   int64               `json:"answer_time_ms,omitempty"`
-	AnsweredBy     *Id                 `json:"answered_by,omitempty"`
-	AnsweredByName *ComputeDisplayName `json:"answered_by_name,omitempty"`
+	Provider       string                      `json:"provider"`
+	State          string                      `json:"state"`
+	Open           bool                        `json:"open"`
+	Revision       int64                       `json:"revision"`
+	Count          int64                       `json:"count"`
+	OverrunNanoUsd int64                       `json:"overrun_nano_usd"`
+	SinceAnswer    int64                       `json:"since_answer,omitempty"`
+	AnswerTimeMs   int64                       `json:"answer_time_ms,omitempty"`
+	AnsweredBy     *Id                         `json:"answered_by,omitempty"`
+	AnsweredByName *ComputeDisplayName         `json:"answered_by_name,omitempty"`
+	StopPreview    *ComputeProviderStopPreview `json:"stop_preview,omitempty"`
 }
 
 // The amounts describe one settled call. They never contain prompt text.
@@ -53,10 +54,11 @@ type ComputeOverrunItem struct {
 
 // Provider choices with a page of the evidence the current caller may see.
 type ComputeOverrunsView struct {
-	CanAnswer  bool                     `json:"can_answer"`
-	Providers  []*ComputeProviderStatus `json:"providers"`
-	Overruns   []*ComputeOverrunItem    `json:"overruns"`
-	NextCursor string                   `json:"next_cursor,omitempty"`
+	CanAnswer        bool                     `json:"can_answer"`
+	Providers        []*ComputeProviderStatus `json:"providers"`
+	Overruns         []*ComputeOverrunItem    `json:"overruns"`
+	NextCursor       string                   `json:"next_cursor,omitempty"`
+	VerifiedHardware []string                 `json:"verified_hardware,omitempty"`
 }
 
 // The revision identifies the choice the user confirmed. It remains fixed on retries.
@@ -64,6 +66,8 @@ type ComputeProviderDecision struct {
 	Provider string `json:"provider"`
 	Answer   string `json:"answer"`
 	Revision int64  `json:"revision"`
+	// A local stop confirmation also names the exact preview displayed.
+	PolicyRevision string `json:"policy_revision,omitempty"`
 }
 
 // Older charges omit the binding budget. A new one carries only the
@@ -101,12 +105,15 @@ func (self *SidecarApi) computeOverruns(ctx context.Context, cursor string) (*Co
 	if result.Providers == nil || result.Overruns == nil || len(result.Overruns) > settings.AnswerMaxRowCount || !computeCursorValid(result.NextCursor, settings) {
 		return nil, computeReplyError(route, "invalid page")
 	}
+	// A broker cannot propose a model move or designate a trusted route.
+	result.VerifiedHardware = nil
 	seen := map[string]bool{}
 	for _, p := range result.Providers {
 		if p == nil || !computeDirectProvider(p.Provider) || seen[p.Provider] || p.Count < 0 || p.OverrunNanoUsd < 0 || p.Revision < 0 || p.SinceAnswer < 0 {
 			return nil, computeReplyError(route, "invalid provider")
 		}
 		seen[p.Provider] = true
+		p.StopPreview = nil
 		if !slices.Contains([]string{"in_use", "kept", "paused", "stopped"}, p.State) || (p.State == "paused" && !p.Open) || (p.Open && (p.State == "kept" || p.State == "stopped")) {
 			return nil, computeReplyError(route, "invalid provider state")
 		}
@@ -151,13 +158,27 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
-func (self *Sidecar) setDirectStopped(ctx context.Context, provider string, stopped bool) error {
+func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
 	writer, state, tip, err := self.aclSaveContext(ctx, false)
 	if err != nil {
 		return err
 	}
+	stopped := decision.Answer == "stop"
+	if stopped {
+		// Check the same dispositions again at the exact head the writer will edit.
+		status := &ComputeProviderStatus{Provider: decision.Provider}
+		self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, state, tip)
+		if !status.confirmsStop(decision) {
+			return ErrComputeProviderChoice
+		}
+	}
 	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
-	return actor.setDirectStopped(ctx, provider, stopped)
+	return actor.setDirectStopped(ctx, decision.Provider, stopped)
+}
+
+// A stop must describe exactly the routes shown at confirmation.
+func (self *ComputeProviderStatus) confirmsStop(decision ComputeProviderDecision) bool {
+	return self.Provider == decision.Provider && decision.Answer == "stop" && self.StopPreview.Complete(decision.Provider) && self.StopPreview.PolicyRevision == decision.PolicyRevision
 }
 
 // The writer compiles the before and after policy at one verified head.
@@ -228,6 +249,24 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 	if cursor == "" {
 		self.observeOverruns(result, identity.NetworkId)
 	}
+	if ok {
+		state, _, _ := device.computePolicySnapshot()
+		var tip *ConfigHeadTip
+		if result.CanAnswer {
+			if _, writable, head, err := device.aclSaveContext(ctx, true); err == nil {
+				state, tip = writable, head
+			}
+		}
+		if state != nil {
+			device.computeProviderPreviews(ctx, result, state, tip)
+		}
+		current = self.host.currentIdentity()
+		if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
+			current.ClientId != identity.ClientId || current.Generation != identity.Generation ||
+			!device.overrunReader(ctx, current) || result.CanAnswer && !device.mayAnswerOverrun() {
+			return nil, ErrComputeProviderChoice
+		}
+	}
 	return result, nil
 }
 
@@ -269,7 +308,10 @@ func (self *ComputeClient) AnswerOverrun(ctx context.Context, decision ComputePr
 			if (decision.Answer == "resume") != (p.State == "stopped") {
 				return ErrComputeProviderChoice
 			}
-			if err := device.setDirectStopped(ctx, p.Provider, decision.Answer == "stop"); err != nil {
+			if decision.Answer == "stop" && !p.confirmsStop(decision) {
+				return ErrComputeProviderChoice
+			}
+			if err := device.setDirectStopped(ctx, decision); err != nil {
 				return err
 			}
 		default:
@@ -289,6 +331,8 @@ func (self *ComputeClient) postOverrun(ctx context.Context, decision ComputeProv
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
 	const route = "POST /compute/overruns"
+	// The local routing observation never leaves this device.
+	decision.PolicyRevision = ""
 	var reply struct {
 		Revision int64 `json:"revision"`
 	}
