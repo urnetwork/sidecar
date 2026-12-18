@@ -110,6 +110,11 @@ type ListenersHost struct {
 	// Whether this device can send into the overlay now: ur tun up on a desktop, the app's VPN on. Nil reads it cannot,
 	// so the viewer shows every overlay entry not from here.
 	Overlay func() bool
+	// The LAN devices each host shares that this viewer may reach, by the host's sidecar id, as DESIGN §17.7.1's
+	// discovery holds its watch answers now (BridgeDiscoveryComponent.LanDevices; QD-1863): a ur daemon's, which List
+	// joins into its device rows as lan_devices. Called as List answers; it must not block. Nil on a phone, which holds
+	// no DNS-SD view, so its rows carry none.
+	LanDevices func() map[Id][]*ListenersAppLanDevice
 }
 
 // What NewListenersComponent takes.

@@ -6,9 +6,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/md5"
-	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,14 +106,39 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 		t.Fatal("the guest enables io_uring")
 	}
 
-	lock := strings.Split(strings.TrimSpace(read("pig.lock")), "\n")
-	if len(lock) != 3 || lock[0] != "module=github.com/MichaelKinsy/PiG" ||
-		!regexp.MustCompile(`^version=v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(lock[1]) || !strings.HasPrefix(lock[2], "sum=h1:") {
-		t.Fatal("pig.lock must name a released module and its checksum")
+	// HIMP-12: the image carries no PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20). Its staged inputs are ur, the
+	// Rust toolchain, the kernel package and the two package locks alone, no pin is left, and no file of the recipe or
+	// of the containers' definitions, the package lists among them, names it.
+	requires("build.sh", script,
+		"for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
+		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 5`)
+	if _, err := os.Stat(filepath.Join("enclave/image", "pig.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the image still pins PiG: %v", err)
 	}
-	digest, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(lock[2], "sum=h1:"))
-	if err != nil || len(digest) != 32 {
-		t.Fatalf("invalid PiG checksum: %v", err)
+	pig := regexp.MustCompile(`(?i)\bpig\b`)
+	for _, root := range []string{"enclave/image", "enclave/container"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if pig.MatchString(entry.Name()) {
+				t.Errorf("%s names PiG", path)
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if pig.Match(content) {
+				t.Errorf("%s names PiG", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
