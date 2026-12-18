@@ -54,7 +54,7 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 | DESIGN-COMPUTE.md's rows of that table | The design owner | The designer's handoff says "The design owner, next". Until DESIGN-COMPUTE.md carries them, DESIGN-UI.md governs the screens, and the sdk surfaces follow DESIGN-COMPUTE.md as it reads. |
 | windows | Neither | It belongs to other people. Do not touch it unless the owner says so. |
 | server/sidecare2e, the end-to-end suite | The integration developer | See INTEGRATION.md. |
-| DESIGN-NAMES.md | The build, after compute | A draft awaiting the owner's answers. It is identity work in server and sidecar, not UI. |
+| DESIGN-NAMES.md | The build, after compute | [All 31 decisions](DESIGN-NAMES.md#owner-decisions) and the [UI-22 screens](DESIGN-UI.md#network-names-and-sign-in) are ready. Identity implementation, case operations and live provider setup remain separate follow-ups. |
 
 **The v1 launch work (the owner's v1 handoff of 2026-11-27, item 5; assigned by repo on 2026-11-30, QD-1482 and QD-1498).**
 The campaigns after the mid-December merge depend on it. Each piece belongs to whoever owns its repo.

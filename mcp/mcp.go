@@ -107,7 +107,7 @@ func McpSessionOf(ctx context.Context) *McpSession {
 }
 
 // A tools/call or resources/read's call, which the server puts in its context once its network resolves and is
-// ready. Nil outside one.
+// ready, or, for a tool that resolves none (McpToolSpec.Release), with its session alone. Nil outside one.
 func McpCallOf(ctx context.Context) *McpCall {
 	call, _ := ctx.Value(mcpCallContextKey{}).(*McpCall)
 	return call

@@ -140,13 +140,16 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	if self.effortChangeOnly(ctx, previous, selection) {
 		cacheBreak = InferCacheBreakSettingChange
 	}
+	inBand := previous != selection.Name && cacheBreak == InferCacheBreakSettingChange && self.harness.apiForm(selection).changesSettingsInBand()
 	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.model = selection.Name
-	self.noteCacheBreakWithLock(cacheBreak)
+	if !inBand {
+		self.noteCacheBreakWithLock(cacheBreak)
+	}
 	return nil
 }
 
