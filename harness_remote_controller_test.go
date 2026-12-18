@@ -40,7 +40,7 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	net.registerRemoteHarnessKey(desktop, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	net.registerRemoteHarnessKey(phone, "phone", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	id := NewEnclaveId()
-	opened, changes := 0, 0
+	opened, changes, observed := 0, 0, 0
 	var notify func()
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
 		Watch: func(changed func()) func() {
@@ -54,6 +54,7 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: id, Incarnation: 3, State: "running"}}, nil
 		},
 		Observe: func(ctx context.Context, target RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			observed++
 			if target.CallerId != net.sponsorDevice.sidecarId || target.MemberId != net.member || target.NetworkId != net.networkId {
 				return nil, ErrRemoteHarnessUnavailable
 			}
@@ -79,6 +80,15 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	stop()
 	if changes != 1 || notify != nil {
 		t.Fatal("listener lifetime", changes)
+	}
+	for _, member := range []Id{Id{}, NewId()} {
+		if got, err := core.RemoteHarnessListForMember(t.Context(), member); !errors.Is(err, ErrMemberTeamScopeRefused) || got != nil || observed != 0 {
+			t.Fatalf("wrong account triggered an observation: %v", err)
+		}
+	}
+	bound, err := core.RemoteHarnessListForMember(t.Context(), net.member)
+	if err != nil || len(bound.Harnesses) != 3 || len(bound.NotBuilt) != 0 || observed != 3 {
+		t.Fatalf("expected account: %v", err)
 	}
 	list, err := core.RemoteHarnessList(t.Context())
 	if err != nil || len(list.Harnesses) != 3 || len(list.NotBuilt) != 0 {
@@ -222,5 +232,26 @@ func TestRemoteHarnessesLiveListOneEnclave(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The paired app's member is an additional restriction. It grants no
+// power to open a live session or select another account.
+func TestRemoteHarnessesPairedMember(t *testing.T) {
+	core, team := testRemoteHarnessController(t)
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	request := func(body string) (*HarnessRemoteReply, error) {
+		return control.Call(t.Context(), &HarnessRemoteParams{Operation: "list", Body: []byte(body)})
+	}
+	expected := team.member.String()
+	body := `{"expected_member_id":"` + expected + `"}`
+	if reply, err := request(body); err != nil || reply.List == nil {
+		t.Fatalf("expected member: %v", err)
+	}
+	for _, bad := range []string{`{"expected_member_id":"other","expected_member_id":"` + expected + `"}`, `{"expected_member_id":null}`, `{"expected_member_id":""}`, `{"expected_member_id":"` + NewId().String() + `"}`, `{"expected_member_id":"` + expected + `","live":true}`} {
+		if reply, err := request(bad); err == nil || reply != nil {
+			t.Fatal("broadened paired control")
+		}
 	}
 }

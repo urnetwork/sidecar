@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -29,13 +30,14 @@ type HarnessRemoteParams struct {
 // Remote output contains a view reference, registered agents, their
 // events or an authorized roster. Never return credentials or the grant.
 type HarnessRemoteReply struct {
-	Joined       bool                 `json:"joined,omitempty"`
-	Reconnecting bool                 `json:"reconnecting,omitempty"`
-	View         string               `json:"view,omitempty"`
-	Agent        string               `json:"agent,omitempty"`
-	Agents       []HarnessManageAgent `json:"agents,omitempty"`
-	List         *RemoteHarnessList   `json:"list,omitempty"`
-	Events       []json.RawMessage    `json:"events,omitempty"`
+	Joined       bool                     `json:"joined,omitempty"`
+	Key          *HarnessRemoteKeyPreview `json:"key,omitempty"`
+	Reconnecting bool                     `json:"reconnecting,omitempty"`
+	View         string                   `json:"view,omitempty"`
+	Agent        string                   `json:"agent,omitempty"`
+	Agents       []HarnessManageAgent     `json:"agents,omitempty"`
+	List         *RemoteHarnessList       `json:"list,omitempty"`
+	Events       []json.RawMessage        `json:"events,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -58,8 +60,11 @@ type HarnessRemoteCommand struct {
 // One UI connection. The active operations and caller teardown share
 // no locks with the transport's event callback.
 type HarnessRemoteControl struct {
+	key      *sshKeyReview
+	presence func(*Sidecar) SidecarPresenceCheck
 	settings *HarnessSettings
 	owner    context.Context
+	end      context.CancelFunc
 	core     *Sidecar
 	lock     sync.Mutex
 	closed   bool
@@ -100,7 +105,8 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 	if self != nil && self.settings != nil && self.settings.Harness != nil {
 		settings = self.settings.Harness
 	}
-	result := &HarnessRemoteControl{settings: settings, core: self, owner: ctx, views: map[Id]*harnessRemoteControlView{}}
+	life, end := context.WithCancel(ctx)
+	result := &HarnessRemoteControl{settings: settings, core: self, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
 	context.AfterFunc(ctx, result.Close)
 	return result
 }
@@ -109,6 +115,10 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 func (self *HarnessRemoteControl) Close() {
 	self.lock.Lock()
 	self.closed = true
+	self.key = nil
+	if self.end != nil {
+		self.end()
+	}
 	entries := self.views
 	self.views = nil
 	self.lock.Unlock()
@@ -144,6 +154,23 @@ func harnessRemoteBody(body json.RawMessage, dst any) bool {
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return false
+	}
+	// A second spelling must not overwrite a scope or decision. The typed
+	// decoder below additionally rejects fields not in the operation.
+	keys := json.NewDecoder(bytes.NewReader(body))
+	if _, err := keys.Token(); err != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for keys.More() {
+		field, err := keys.Token()
+		name, ok := field.(string)
+		canonical := strings.ToLower(name)
+		var raw json.RawMessage
+		if err != nil || !ok || seen[canonical] || keys.Decode(&raw) != nil {
+			return false
+		}
+		seen[canonical] = true
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -310,7 +337,30 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return nil, ErrHarnessRpcClosed
 	}
 	switch p.Operation {
+	case "register_key_preview", "register_key":
+		return self.deviceKey(ctx, p)
 	case "list":
+		var fields map[string]json.RawMessage
+		if harnessRemoteBody(p.Body, &fields) && fields["expected_member_id"] != nil {
+			// Only the paired account check. Keep the separate live,
+			// enclave-filtered and run-origin operations unchanged.
+			if len(fields) != 1 || p.Harness != "" || p.View != "" {
+				return nil, ErrHarnessRpcRefused
+			}
+			var text string
+			if json.Unmarshal(fields["expected_member_id"], &text) != nil {
+				return nil, ErrHarnessRpcRefused
+			}
+			member, ok := harnessWatchId(text)
+			if !ok || member.String() != text {
+				return nil, ErrHarnessRpcRefused
+			}
+			list, err := self.core.RemoteHarnessListForMember(ctx, member)
+			if err != nil || self.owner.Err() != nil || ctx.Err() != nil {
+				return nil, ErrHarnessRpcRefused
+			}
+			return &HarnessRemoteReply{List: list}, nil
+		}
 		var filter struct {
 			Enclave   string `json:"enclave,omitempty"`
 			Live      bool   `json:"live,omitempty"`

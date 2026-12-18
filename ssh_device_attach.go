@@ -46,7 +46,7 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 	if err != nil {
 		return nil, err
 	}
-	signer, err := keys.Signer()
+	signer, err := keys.readSigner(false)
 	if err != nil {
 		return nil, err
 	}
