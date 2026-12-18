@@ -10963,6 +10963,8 @@ Tokens never enter an agent's context, a tool's result, a container, MCP, a log 
 
 **Enclave relay (QD-1737, QD-1740, QD-1775).** For the person’s own enclave, its daemon outside the agents’ container relays one private stream per call, only from that person’s devices to signed-policy plan and direct-provider hosts on port 443 through its own exit. Encryption runs from device to company. The relay sees the host, times and sizes. Show the choice as unavailable until implemented.
 
+**Stream opening (QD-2023).** Reserve `ENCLAVE_MODEL_OPEN` at `0x140A` for the data-class stream. Opening metadata contains only the selected company hostname. Refuse an unlisted host, a stopped enclave or any client other than the sponsor's own authenticated device. Carry only the device's TLS stream after the opening. Refusal never selects another route. The per-enclave Cathedral copy permission (QD-1769) stays separate.
+
 A person's choice, made in the model picker or in settings, for every remote model or for one provider:
 
 | Choice | What the company sees | Offered when |
