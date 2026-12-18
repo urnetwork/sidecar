@@ -444,56 +444,54 @@ func TestHarnessWaitValidationAndCancellation(t *testing.T) {
 // A refusal or a scheduled pause limit ends the parked action without consuming a use.
 func TestHarnessParallelParkedWithoutApproval(t *testing.T) {
 	for _, outcome := range []HarnessParkedOutcome{HarnessParkedDenied, HarnessParkedExpired} {
-		t.Run(string(outcome), func(t *testing.T) {
-			approval := newHarnessApprovalWorld(t, nil)
-			request := approval.request(t)
-			spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "post", tier: HarnessToolTierOutward,
-				outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
-			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
-			approval.gate.runs = world.runs
-			agent := world.agent(t, nil)
-			log := harnessCollect(t, agent)
-			until := world.clock.Now().Add(time.Hour)
-			if err := agent.Run().ParkUnder("K-19", until); !errors.Is(err, ErrHarnessWaitInvalid) {
-				t.Fatalf("wrong schedule row %v", err)
-			}
-			if outcome == HarnessParkedExpired {
-				if err := agent.Run().ParkUnderFor("K-86", time.Hour); err != nil {
-					t.Fatal(err)
-				}
-				// Time spent before the first action parks does not count.
-				world.clock.Advance(2 * time.Hour)
-				until = world.clock.Now().Add(time.Hour)
-			} else if err := agent.Run().ParkUnder("K-86", until); err != nil {
+		approval := newHarnessApprovalWorld(t, nil)
+		request := approval.request(t)
+		spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "post", tier: HarnessToolTierOutward,
+			outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
+		approval.gate.runs = world.runs
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		until := world.clock.Now().Add(time.Hour)
+		if err := agent.Run().ParkUnder("K-19", until); !errors.Is(err, ErrHarnessWaitInvalid) {
+			t.Fatalf("wrong schedule row %v", err)
+		}
+		if outcome == HarnessParkedExpired {
+			if err := agent.Run().ParkUnderFor("K-86", time.Hour); err != nil {
 				t.Fatal(err)
 			}
-			world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("closed"))
-			harnessPromptIdle(t, agent, "post this")
-			events := log.until(t, HarnessEventCallParked)
-			view := events[len(events)-1].ParkedCall()
-			if view == nil || view.Row != "K-86" || !view.Expires.Equal(until) {
-				t.Fatalf("schedule %+v", view)
-			}
-			log.until(t, HarnessEventAgentSettled)
-			if err := agent.WaitForIdle(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if outcome == HarnessParkedExpired {
-				world.clock.Advance(time.Hour)
-			} else {
-				approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusDenied)
-			}
-			events = log.until(t, HarnessEventCallResumed)
-			got := events[len(events)-1].ParkedCall()
-			if got == nil || got.Outcome != outcome || got.Id != view.Id {
-				t.Fatalf("resolution %+v", got)
-			}
-			log.until(t, HarnessEventAgentSettled)
-			approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
-			if presentations, reserves := approval.gate.counts(); presentations != 1 || reserves != 0 || approval.effect.count() != 0 {
-				t.Fatalf("effect after %s, %d presentations and %d uses", outcome, presentations, reserves)
-			}
-		})
+			// Time spent before the first action parks does not count.
+			world.clock.Advance(2 * time.Hour)
+			until = world.clock.Now().Add(time.Hour)
+		} else if err := agent.Run().ParkUnder("K-86", until); err != nil {
+			t.Fatal(err)
+		}
+		world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("closed"))
+		harnessPromptIdle(t, agent, "post this")
+		events := log.until(t, HarnessEventCallParked)
+		view := events[len(events)-1].ParkedCall()
+		if view == nil || view.Row != "K-86" || !view.Expires.Equal(until) {
+			t.Fatalf("schedule %+v", view)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if outcome == HarnessParkedExpired {
+			world.clock.Advance(time.Hour)
+		} else {
+			approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusDenied)
+		}
+		events = log.until(t, HarnessEventCallResumed)
+		got := events[len(events)-1].ParkedCall()
+		if got == nil || got.Outcome != outcome || got.Id != view.Id {
+			t.Fatalf("resolution %+v", got)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+		if presentations, reserves := approval.gate.counts(); presentations != 1 || reserves != 0 || approval.effect.count() != 0 {
+			t.Fatalf("effect after %s, %d presentations and %d uses", outcome, presentations, reserves)
+		}
 	}
 }
 

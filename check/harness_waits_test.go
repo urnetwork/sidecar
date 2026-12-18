@@ -19,6 +19,7 @@ import (
 // Exceptions bind one operation to a specific file and function. A second receive
 // added to the function still needs its own reason.
 var harnessWaitExceptions = map[string]string{
+	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",

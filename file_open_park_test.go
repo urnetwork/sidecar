@@ -20,9 +20,9 @@ type fileEditTestNetwork struct {
 func (self *fileEditTestNetwork) activeFileEdits() *fileEditors { return self.registry }
 
 // An editor release wakes exactly the requested write. The original
-// deadline blocks a late release, even without an approval provider.
+// deadline and an explicit withdrawal both block a late release.
 func TestFileEditorParkedWriter(t *testing.T) {
-	for _, expire := range []bool{false, true} {
+	for _, want := range []HarnessParkedOutcome{HarnessParkedRan, HarnessParkedExpired, HarnessParkedWithdrawn} {
 		var effects atomic.Int32
 		tool := harnessLoopTool("write", "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
 			effects.Add(1)
@@ -47,19 +47,28 @@ func TestFileEditorParkedWriter(t *testing.T) {
 		if err := agent.WaitForIdle(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		want := HarnessParkedRan
-		count := int32(1)
-		if expire {
+		var count int32
+		switch want {
+		case HarnessParkedRan:
+			count = 1
+		case HarnessParkedExpired:
 			world.clock.Advance(limit)
-			want = HarnessParkedExpired
-			count = 0
+		case HarnessParkedWithdrawn:
+			if !world.harness.parked.withdraw(view.AgentId, view.RunId, view.Id, Id{}) {
+				t.Fatal("parked write could not be withdrawn")
+			}
 		}
 		network.registry.hold(held, false)
 		resumed := log.until(t, HarnessEventCallResumed)
 		answer := resumed[len(resumed)-1].ParkedCall()
+		if want == HarnessParkedWithdrawn {
+			agent.(*harnessAgent).parkedWorkers.Wait()
+		}
 		if answer == nil || answer.Id != view.Id || answer.Outcome != want || effects.Load() != count {
 			t.Fatalf("resolution %+v with %d effects", answer, effects.Load())
 		}
-		log.until(t, HarnessEventAgentSettled)
+		if want != HarnessParkedWithdrawn {
+			log.until(t, HarnessEventAgentSettled)
+		}
 	}
 }

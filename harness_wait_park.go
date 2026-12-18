@@ -176,15 +176,20 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
-	file     *fileHoldWait
-	tier     string
-	dialog   *HarnessUiRequest
-	answer   *harnessDialogAnswer
-	view     HarnessParkedCall
-	agent    *harnessAgent
-	spec     *HarnessToolSpec
-	tool     HarnessTool
-	toolCall *HarnessPiToolCall
+	file *fileHoldWait
+	// Drop cancels only this watch. The registry lock protects thread and execution ownership.
+	pending   context.Context
+	cancel    context.CancelFunc
+	threadId  Id
+	executing bool
+	tier      string
+	dialog    *HarnessUiRequest
+	answer    *harnessDialogAnswer
+	view      HarnessParkedCall
+	agent     *harnessAgent
+	spec      *HarnessToolSpec
+	tool      HarnessTool
+	toolCall  *HarnessPiToolCall
 }
 
 // Every agent's parked calls.
@@ -290,8 +295,10 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		}
 		expires = policy.expiresAt(now, expires)
 	}
+	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
-		file: parked.File,
+		file:    parked.File,
+		pending: pending, cancel: cancel,
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
@@ -303,8 +310,8 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		self.agents[agent.id] = map[Id]*harnessParkedCall{}
 	}
 	self.agents[agent.id][entry.view.Id] = entry
-	self.stateLock.Unlock()
 	view := entry.view
+	self.stateLock.Unlock()
 	self.emit(agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
 	agent.parkedWorkers.Go(func() { self.watch(entry) })
 
@@ -330,7 +337,8 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
-	ctx := entry.agent.workContext(entry.agent.lifeCtx)
+	ctx := entry.agent.workContext(entry.pending)
+	defer entry.cancel()
 	defer self.forget(entry)
 	for entry.file != nil || entry.dialog != nil {
 		if entry.file != nil {
@@ -462,6 +470,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.settle(ctx, entry, HarnessParkedExpired, expired)
 		return true
 	}
+	if !self.beginRemake(entry) {
+		return true
+	}
+	defer self.endRemake(entry)
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
 	call.parkable = func() bool { return true }
 	call.resumingTier = entry.tier
@@ -545,6 +557,10 @@ func harnessParkedResultText(text string, limit int) string {
 // Ends entry with outcome: call_resumed, and the message.
 func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
 	self.stateLock.Lock()
+	if entry.view.Outcome == HarnessParkedWithdrawn {
+		self.stateLock.Unlock()
+		return
+	}
 	entry.view.Outcome = outcome
 	view := entry.view
 	self.stateLock.Unlock()
@@ -566,11 +582,13 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 // Drops entry from the parked calls.
 func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	threadId := entry.threadId
 	delete(self.agents[entry.agent.id], entry.view.Id)
 	if len(self.agents[entry.agent.id]) == 0 {
 		delete(self.agents, entry.agent.id)
 	}
+	self.stateLock.Unlock()
+	self.closeThread(threadId)
 }
 
 // Emits a parked-call event, logging one that does not emit.
