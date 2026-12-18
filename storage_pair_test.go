@@ -835,7 +835,42 @@ func TestStoragePairSubstitutedKeyGivesDifferentNumbers(t *testing.T) {
 	}
 }
 
-// Pro and Team are refused every pairing call and every form of the route, and nothing is posted.
+// The second person took time to confirm. A loss of authority in that interval must not
+// let either island file, even though both people pressed Match.
+func TestStoragePairLosesIslandDuringConfirmation(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	hold := b.engine.deps.hold
+	b.engine.deps.hold = func(ctx context.Context, id Id, key []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (islandPairingHeld, error) {
+		held, err := hold(ctx, id, key, origin, check)
+		b.stateLock.Lock()
+		b.allowedErr = ErrIslandPairingRefused
+		b.stateLock.Unlock()
+		return held, err
+	}
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("the second confirmation: %v", err)
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if holds, files, standing := island.counts(); holds != 1 || files != 0 || standing != 0 {
+			t.Fatalf("authority lost after holding the admission: %d held, %d filed, %d admitted", holds, files, standing)
+		}
+	}
+}
+
+// Hosted Pro and Team are refused every pairing call and every form of the route, and nothing is posted.
 func TestStoragePairRefusesOnProAndTeam(t *testing.T) {
 	ctx := context.Background()
 	world := newIslandPairTestWorld(t)
@@ -1890,9 +1925,14 @@ func TestStoragePairRevokeIsSignedBeforeFiling(t *testing.T) {
 func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 	sidecar, authority, _ := newActTestSidecar(t)
 	identity := sidecar.currentIdentity()
+	networkId := identity.NetworkId
+	sidecar.stateLock.Lock()
+	sidecar.networkId = &networkId
+	sidecar.stateLock.Unlock()
 	setTier := func(limits *QuotaLimits) {
 		sidecar.storage.stateLock.Lock()
 		sidecar.storage.limits.limits = limits
+		sidecar.storage.limits.networkId = &networkId
 		sidecar.storage.stateLock.Unlock()
 	}
 	// no limits read yet, then Pro: refused

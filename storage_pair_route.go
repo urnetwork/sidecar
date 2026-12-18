@@ -10,7 +10,7 @@
 //	reach                    a paired peer's ask: PairReach, never a key, K_sock, the config or the policy
 //
 // A client api lists as tagged is refused (question storage-plan-pair-tagged-client: api's word can only refuse), and
-// so is every form on Pro, Team, a network store and a browser's island (STORAGE_REFUSED, 403). The engine computes
+// so is every form on hosted stores, network stores and a browser's island (STORAGE_REFUSED, 403). The engine computes
 // the pairing number from the identity key the stream's Hello verified (StoragePeer.IdentityPublicKey); the body
 // never carries one.
 //
@@ -127,7 +127,7 @@ func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StorageP
 	if err != nil || !reply.matchesJoiner(peer) {
 		return false
 	}
-	mode, holder, _ := self.storageModeAndHolder()
+	mode, holder, _ := self.storageModeForNetwork(&peer.NetworkId)
 	if mode != StorageModeNetwork || holder == nil {
 		return false
 	}
@@ -164,7 +164,7 @@ func (self *Sidecar) storagePairingIdentity(ctx context.Context, clientId Id) (*
 // Files this already authorized unpairing at the held island. A retry can return a previous, stronger revoke's
 // position, so read the durable entry and require the same Signed bytes before dispatching a hand-off.
 func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, signed []byte) error {
-	if err := self.islandPairingAllowed(); err != nil {
+	if err := self.islandUnpairAllowed(); err != nil {
 		return err
 	}
 	identity := self.currentIdentity()
@@ -517,7 +517,7 @@ func pairReachPolicy(sidecar *Sidecar, askerId Id) ([]string, []*PairReachSocket
 type IslandPairingHost interface {
 	// This device's network, sidecar and identity key.
 	Identity() (networkId Id, sidecarId Id, identityPublicKey []byte)
-	// nil where the island may pair; ErrIslandPairingRefused on Pro, Team or a network store.
+	// nil where the island may pair; ErrIslandPairingRefused on a hosted or network store.
 	Allowed() error
 	// A network store stands: the pairings read retired.
 	Retired() bool

@@ -152,6 +152,12 @@ func (self *Sidecar) PairedBridgeStorageMode() StorageMode {
 
 // Reads current tier evidence and the last saved mode before the first limits answer.
 func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
+	return self.storageModeForNetwork(nil)
+}
+
+// With a required network, use only an answer obtained for this enrollment. The mode saved
+// for offline display cannot authorize a new pairing or a paired device's admission.
+func (self *Sidecar) storageModeForNetwork(required *Id) (StorageMode, *Id, string) {
 	networkId := self.enrolledNetworkId()
 	self.storage.stateLock.Lock()
 	limits := self.storage.limits.limits
@@ -160,6 +166,9 @@ func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
 	self.storage.stateLock.Unlock()
 	if limitsNetwork != nil && (networkId == nil || *limitsNetwork != *networkId) {
 		limits = nil
+	}
+	if required != nil && (*required == (Id{}) || limits == nil || limitsNetwork == nil || *limitsNetwork != *required) {
+		return "", nil, ""
 	}
 	if limits == nil {
 		record, err := self.storageStateRecord()

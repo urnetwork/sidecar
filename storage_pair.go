@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
 // Island pairing (§7.9's pair, unpair and retire rows; §5.8's storage.pairings, storage.pair and storage.unpair;
-// owner decision 816's answer 19; D-TEAM-41, D-TEAM-42, D-ACL-29, D-TRUST-13, D-CORE-27): two Community devices that
+// owner decision 816's answer 19; D-TEAM-41, D-TEAM-42, D-ACL-29, D-TRUST-13, D-CORE-27): two devices that
 // each hold their own island pair, each island admitting the other device with capability bit 5, for reach alone, once
 // the person has compared one pairing number (identity_pairing_number.go) on both and confirmed it on both.
 //
@@ -23,7 +23,7 @@
 //	          unpaired-by/<peer>, refuses the peer locally at once and files its own revocation at its
 //	          person's answer (UnpairIsland on that peer; question storage-plan-unpair-in-turn)
 //	retire    a network store (a store indexer's designation) retires every pairing: they list retired and every
-//	          pairing call answers STORAGE_REFUSED, as on Pro and Team and on a browser's island
+//	          pairing call answers STORAGE_REFUSED, as on hosted stores and on a browser's island
 //
 // A client api lists as tagged is refused, on the side that offers and on the side offered to, and api's word can
 // only refuse: unreachable, or silent on it, is a refusal too (question storage-plan-pair-tagged-client).
@@ -83,7 +83,7 @@ const (
 
 // Why the route refused a form.
 const (
-	// Pro, Team, a network store, a browser's island, a tagged client, or a peer this island does not pair with.
+	// A hosted or network store, a browser's island, a tagged client, or a peer this island does not pair with.
 	IslandPairingRefusalRefused = "STORAGE_REFUSED"
 	// Pairing is not open on the answering device.
 	IslandPairingRefusalClosed = "STORAGE_PAIR_CLOSED"
@@ -101,7 +101,7 @@ const (
 )
 
 var (
-	// Pro, Team, a network store, a browser's island, a tagged client, or a device this island unpaired before
+	// A hosted or network store, a browser's island, a tagged client, or an ineligible peer
 	// (STORAGE_REFUSED).
 	ErrIslandPairingRefused = errors.New("island pairing is refused here")
 	// Pairing is not open on this device, or not on the peer's.
@@ -277,8 +277,10 @@ type islandPairingDeps struct {
 	journalLock *sync.Mutex
 	// this device: its network, sidecar and identity key
 	self func() (networkId Id, sidecarId Id, identityPublicKey []byte, err error)
-	// nil where this device may pair; ErrIslandPairingRefused on Pro, Team, a network store or a browser's island
+	// nil where current limits and the holder show that this device may pair
 	allowed func() error
+	// Offline island state can still end a pairing or finish handing off a signed revocation.
+	unpairAllowed func() error
 	// a network store stands: pairings read retired
 	retired func() bool
 	// what this island's config holds of peerId
@@ -460,6 +462,14 @@ func (self *islandPairingEngine) allowed() error {
 	return self.deps.allowed()
 }
 
+// A retained island may list and revoke existing pairings before a new limits answer arrives.
+func (self *islandPairingEngine) mayUnpair() error {
+	if self.ctx.Err() != nil || self.deps.unpairAllowed == nil {
+		return self.allowed()
+	}
+	return self.deps.unpairAllowed()
+}
+
 // What this island's config holds of peerId: nothing where no reader is set.
 func (self *islandPairingEngine) admission(peerId Id) islandPairingAdmission {
 	if self.deps.admission == nil {
@@ -491,7 +501,7 @@ func (self *islandPairingEngine) syncListen() error {
 	if self.deps.listen == nil || self.ctx.Err() != nil {
 		return nil
 	}
-	if self.allowed() != nil {
+	if self.mayUnpair() != nil {
 		return self.deps.listen(self.ctx, false)
 	}
 	if err := self.resume(); err != nil {
@@ -866,6 +876,12 @@ func (self *islandPairingEngine) confirm(ctx context.Context, peerId Id, match b
 		self.stateLock.Unlock()
 		self.changed()
 	}
+	// The holder or the enrollment may have changed during the presence check. Do not send
+	// the peer a confirmation that it can use to file its own admission in that case.
+	if err := self.allowed(); err != nil {
+		self.cancelEntry(entry)
+		return nil, err
+	}
 	// nothing is filed here before the peer's answer says it confirmed: a second confirm posts again
 	posted, err := self.post(ctx, candidate, &IslandPairingRequest{Form: IslandPairingFormConfirm, Match: true})
 	if err != nil {
@@ -910,6 +926,10 @@ func (self *islandPairingEngine) cancelEntry(entry *islandPairingEntry) {
 
 // Files entry's held admission, once both persons confirmed: paired. An admission the log refuses ends the pairing.
 func (self *islandPairingEngine) fileEntry(ctx context.Context, entry *islandPairingEntry) error {
+	if err := self.allowed(); err != nil {
+		self.cancelEntry(entry)
+		return err
+	}
 	self.stateLock.Lock()
 	if entry.state == IslandPairingPaired {
 		self.stateLock.Unlock()
@@ -1002,7 +1022,7 @@ func (self *islandPairingEngine) unpair(ctx context.Context, peerId Id, origin S
 	if err := islandPairingOriginCheck(origin); err != nil {
 		return err
 	}
-	if err := self.allowed(); err != nil {
+	if err := self.mayUnpair(); err != nil {
 		return err
 	}
 	if err := self.resume(); err != nil {
@@ -1226,7 +1246,7 @@ func (self *islandPairingEngine) handOff(peerId Id, pending islandPairingUnpair,
 	inTurn := pending.flags&islandUnpairInTurn != 0
 	acknowledged := pending.flags&islandUnpairAcknowledged != 0
 	for {
-		if !delayFirst && self.ctx.Err() == nil && self.allowed() == nil && self.applyLocalUnpair(self.ctx, peerId, &pending) {
+		if !delayFirst && self.ctx.Err() == nil && self.mayUnpair() == nil && self.applyLocalUnpair(self.ctx, peerId, &pending) {
 			if !inTurn && !acknowledged {
 				acknowledged = self.tryHandOff(peerId, pending.signed)
 			}
@@ -1287,7 +1307,11 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 	if request == nil || peer == nil || len(peer.identityPublicKey) == 0 || peer.sidecarId == (Id{}) {
 		return refused
 	}
-	if self.allowed() != nil {
+	if request.Form == IslandPairingFormUnpair {
+		if self.mayUnpair() != nil {
+			return refused
+		}
+	} else if self.allowed() != nil {
 		return refused
 	}
 	if _, thisId, _, err := self.deps.self(); err != nil || thisId == peer.sidecarId {
@@ -1552,8 +1576,8 @@ func (self *islandPairingEngine) describe(listed *IslandPairing) {
 // candidates while pairing is allowed. Retired where a network store stands.
 func (self *islandPairingEngine) list(ctx context.Context) (*IslandPairings, error) {
 	retired := self.deps.retired != nil && self.deps.retired()
-	if err := self.allowed(); err != nil && !retired {
-		// Pro, Team and a browser's island: nothing to list
+	if err := self.mayUnpair(); err != nil && !retired {
+		// Hosted storage and a browser's island have no pairs to list.
 		return nil, err
 	}
 	if err := self.resume(); err != nil {
@@ -1699,6 +1723,12 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 			}
 			return self.islandPairingAllowed()
 		},
+		unpairAllowed: func() error {
+			if networkId == (Id{}) || self.islandPairingNetworkId() != networkId {
+				return ErrSidecarNoIdentity
+			}
+			return self.islandUnpairAllowed()
+		},
 		retired:      func() bool { return self.StorageMode() == StorageModeNetwork },
 		admission:    self.islandPairingAdmission,
 		admitted:     self.islandPairingAdmitted,
@@ -1778,19 +1808,37 @@ func (self *Sidecar) islandPairingSelf() (Id, Id, []byte, error) {
 	return identity.NetworkId, identity.SidecarId, bytes.Clone(identity.IdentityPublicKey), nil
 }
 
-// Pairing is Community's islands' alone: refused on Pro and Team, where a network store stands, and on a browser's
-// island, which pairs with none (§18's D-SDK-40).
+// A remembered island can finish a revocation while the next limits read is pending.
+func (self *Sidecar) islandUnpairAllowed() error {
+	identity := self.currentIdentity()
+	if sidecarSettingsLeg == sidecarLegWorker || identity == nil || identity.NetworkId == (Id{}) ||
+		self.islandPairingNetworkId() != identity.NetworkId || self.StorageMode() != StorageModeIsland {
+		return ErrIslandPairingRefused
+	}
+	return nil
+}
+
+// Only a local island with current limits for this enrollment may pair. A browser's island
+// pairs with none (§18's D-SDK-40). A prior run's mode may still be shown offline.
 func (self *Sidecar) islandPairingAllowed() error {
 	if sidecarSettingsLeg == sidecarLegWorker {
 		return islandPairingErr(ErrIslandPairingRefused, "a browser's island pairs with none", nil)
 	}
-	switch self.StorageMode() {
+	identity := self.currentIdentity()
+	if identity == nil || identity.SidecarId == (Id{}) {
+		return ErrIslandPairingRefused
+	}
+	mode, holder, _ := self.storageModeForNetwork(&identity.NetworkId)
+	switch mode {
 	case StorageModeIsland:
+		if holder == nil || *holder != identity.SidecarId {
+			return ErrIslandPairingRefused
+		}
 		return nil
 	case StorageModeNetwork:
 		return islandPairingErr(ErrIslandPairingRefused, "a network store retires the pairings", nil)
 	}
-	return islandPairingErr(ErrIslandPairingRefused, "pairing is between two Community islands", nil)
+	return islandPairingErr(ErrIslandPairingRefused, "pairing requires two local islands", nil)
 }
 
 // What this island's verified config holds of peerId.
