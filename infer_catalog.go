@@ -46,6 +46,8 @@ const (
 	InferCatalogKindTee InferCatalogKind = "tee"
 	// A provider without a TEE, called from the device with the broker's per-request signature (§6.6).
 	InferCatalogKindDirect InferCatalogKind = "direct"
+	// A person's own connected subscription. No broker or price applies.
+	InferCatalogKindPlan InferCatalogKind = "plan"
 	// A search endpoint, not a model (§21).
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
@@ -224,6 +226,10 @@ type inferCatalogPolicyModel struct {
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
 type InferCatalogEntry struct {
+	// Only the owner's plan source can attach a login to an entry.
+	plan       *planSelection
+	PlanName   string `json:"plan_name,omitempty"`
+	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
 	Provider string `json:"provider"`
 	// The model part of its names; empty for a search endpoint.
@@ -347,6 +353,9 @@ func (self *InferCatalogEntry) SearchId() string {
 // The id of the disclosure whose summary line shows beside it (§2.8): inference:<provider> for a model, local's
 // among them, and search:<engine> for a search endpoint. CTRUST renders the text from the signed policy.
 func (self *InferCatalogEntry) DisclosureId() string {
+	if self.Kind == InferCatalogKindPlan {
+		return PlanDisclosureId(self.Provider)
+	}
 	if self.Kind == InferCatalogKindSearch {
 		return searchDisclosurePrefix + self.Provider
 	}
@@ -385,6 +394,10 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		if self.Provider != computeLocalProvider || self.Label != ComputeLabelLocal || self.Local == nil ||
 			self.Remote != nil || self.Search != nil {
 			return "the local entry " + name + " without the local provider, label and fields alone"
+		}
+	case InferCatalogKindPlan:
+		if !planLoginIdKnown(self.Provider) || self.plan == nil || self.Label != ComputeLabelNone || self.Local != nil || self.Remote != nil || self.Search != nil || inferDropTeeMarks(self.Model) != self.Model {
+			return "an invalid personal plan model"
 		}
 	case InferCatalogKindTee, InferCatalogKindDirect:
 		labelFits := (self.Kind == InferCatalogKindTee && self.Label.Tee()) ||
@@ -471,6 +484,9 @@ func NewInferCatalog(entries []*InferCatalogEntry, settings *InferSettings) (*In
 // ErrInferCatalogInvalid where an entry given from outside the release manifest calls itself local.
 func inferRefuseLocalEntries(entries []*InferCatalogEntry) error {
 	for _, entry := range entries {
+		if entry != nil && (entry.Kind == InferCatalogKindPlan || planLoginIdKnown(entry.Provider) || entry.plan != nil || entry.PlanName != "" || entry.ModelsAtMs != 0) {
+			return fmt.Errorf("%w: a plan model outside the person's login", ErrInferCatalogInvalid)
+		}
 		if entry != nil && (entry.Kind == InferCatalogKindLocal || entry.Label == ComputeLabelLocal ||
 			entry.Provider == computeLocalProvider) {
 			return fmt.Errorf("%w: an entry from outside the release manifest calls itself local", ErrInferCatalogInvalid)
@@ -772,7 +788,7 @@ type InferCatalogFilter struct {
 
 // Whether the entry is a remote model.
 func (self *InferCatalogEntry) remote() bool {
-	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect
+	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect || self.Kind == InferCatalogKindPlan
 }
 
 // The entries filter shows, the catalog's device and local view with them. Where the catalog held a remote entry and
