@@ -924,7 +924,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 		defer engine.completed(false)
 	}
-	firstToken := false
+	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)
 	if refused != nil {
@@ -956,9 +956,13 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
 	receive := func(event *InferEvent) {
-		if engine != nil && !firstToken && (event.Kind == InferEventText || event.Kind == InferEventToolCallStart) {
-			firstToken = true
-			engine.firstToken(self.harness.clock.Now())
+		if engine != nil && (event.Kind == InferEventText || event.Kind == InferEventReasoning ||
+			event.Kind == InferEventToolCallStart || event.Kind == InferEventToolCallArgs) {
+			at := self.harness.clock.Now()
+			if lastToken.IsZero() {
+				engine.firstToken(at)
+			}
+			lastToken = at
 		}
 		switch event.Kind {
 		case InferEventEnd:
@@ -1007,6 +1011,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		harnessPriorityWorker(engine.priority(), func() {
 			callErr = self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", receive, observed)
 		})
+	}
+	if failure == nil && callErr == nil {
+		engine.generated(stream.actualUsage, lastToken)
 	}
 	engine.completed(false)
 	if stream.responseEnd != nil {
