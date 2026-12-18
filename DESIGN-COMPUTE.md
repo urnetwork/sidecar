@@ -452,7 +452,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM (DESIGN §2.4, [ow
 
 | Party | Remote inference | Enclaves | Web search |
 |---|---|---|---|
-| URnetwork's broker (`computeservice`) | network, sidecar, agent id, model, provider, instance, token maxima and usage, sizes, times, charges (compute-1, compute-3); for a call without a TEE, also the request's hash, which it signs and keeps only until the call settles; never prompts, outputs or tool calls | network, sidecar, enclave id, shape, provider, VM ids, states and times, the bootstrap hash, which enclave is the network's indexer, for its reserve (§9.9), much as the mail edge's routing to it shows already, sealed provisioning bytes (compute-4, compute-5); never keys, files, commands or traffic | that a network's agent paid for a search, and in which minute, kept 72 hours; the amount, never the payee or nonce, which only the search signer, apart, sees, without the network (§21.5); the charge (compute-10); outcome classes, kept only as hourly counts across all networks (compute-11); never the query, the mode or the results |
+| URnetwork's broker (`computeservice`) | network, sidecar, agent id, model, provider, instance, token maxima and usage, sizes, times, charges (compute-1, compute-3); for a call without a TEE, also the request's hash, which it signs and keeps only until the call settles; never prompts, outputs or tool calls | network, sidecar, enclave id, shape, provider, VM ids, states and times, the bootstrap hash, which enclave is the network's indexer, for its reserve (§9.9), much as the mail edge's routing to it shows already, sealed provisioning bytes, and in transit the bootstrap and per-VM token under §11.7 (compute-4, compute-5); never keys, files, commands or traffic | that a network's agent paid for a search, and in which minute, kept 72 hours; the amount, never the payee or nonce, which only the search signer, apart, sees, without the network (§21.5); the charge (compute-10); outcome classes, kept only as hourly counts across all networks (compute-11); never the query, the mode or the results |
 | URnetwork's api and taskworker | lots, charges and each call's operation row until it is booked, balances, auto-renew settings, payments (compute-1 to compute-3, compute-6) | the same | the charges and operation rows (compute-3, compute-10) |
 | URnetwork's search signer (`searchsigner`), apart from the broker | — | — | each authorization's payee, amount and nonce until it settles or lapses, in memory; the nonces it issued, with their values and windows, a day past them, and each day's totals of them, issued, settled, attributed and unattributed (§21.5); never the network, sidecar or agent, the query, the mode or the results |
 | connect relays | — | the enclave's overlay traffic as Required-mode ciphertext, as for any sidecar (DESIGN §2.5) | — |
@@ -499,6 +499,8 @@ A Google AI plan's runs (§46) add Google, which the person already uses, and fo
 **Customer clouds** ([owner decision 817](DESIGN.md#od-817)). An enclave or cloud indexer that the cloud wizard made in the person's own Google Cloud project or AWS account adds that cloud, the person's own choice and contract. As for any VPS, it can read a plain cloud indexer's memory, its network keys among it; a confidential VM's only within its TEE's limits (§2.6). On SEV-SNP it also vouches for the boot chain, Google by its vTPM and AWS by the boot volume, while on Google's TDX the evidence covers what booted. It sees the persistent disk's ciphertext, sizes and timing, as hosted evs would, and the person's account, billing and the VM's traffic. URnetwork's servers see none of it: no broker row, no charge, and no cloud credential, token or key, only what any device's enrollment and traffic show.
 
 ### 2.4 Compute invariants
+
+**Attached sessions (IC-25, CO-52).** Bind each offer to one verified hook session on one selected network. Only its device daemon can write or delete the offer file (§7.12).
 
 - **IC-1.** A call to a model labeled A1, A2 or AP reaches only an instance that the provider itself lists for the model's pinned provider id, and whose evidence the requesting device read over its own TLS session and verified within 10 minutes against the newest signed policy and a current freshness ticket (§5), and only by the TEE route the policy pins for its provider, never another of the provider's routes (§6.6), on a machine whose holder and place the run's data and residency admit (§4.3.1); a failure refuses, and nothing goes to another model or provider.
 - **IC-2.** Prompts, outputs, tool calls and files leave a device only sealed to a key bound in verified evidence (remote inference in a TEE), as EVS ciphertext, or over connect's Required mode (enclaves, SSH); a call to a model without a TEE leaves only to its provider, over TLS through `auto` egress (§6.6); a web search leaves only to Parallel's gateway, over TLS through `auto` egress, a calendar call only to its link's hosts, over TLS through the network's egress or, under `direct`, from the device's own address, or over the overlay to a private name the person set (§23.7), a connected service's call only to its connection's token and API hosts, over TLS through the network's egress or under `direct` (§25.8), and a fetch only to the site, through the network's egress, over TLS unless the site serves plain `http` (§21.5, §22.4); a support message, its log bundle and its files only to the feedback service's host the signed policy names, over TLS, the support conversation being meant to be fully read by the platform (CO-46, §28.6, IC-24); URnetwork's servers see the compute rows of §14.6 and nothing more, but the support conversation, which §28.15 gives.
@@ -1442,6 +1444,8 @@ Partner P's column waits on its answers (K-104 to K-106, K-109): whether its ser
 
 ### 4.6 The provider adapter
 
+**Room launch (QD-1698, QD-1703, QD-1704).** Use the broker’s newest verified policy for the dedicated host, chip and room image pins (§5.4). At launch pass only §11.7’s three environment fields. Neither adapter settings nor host placement establishes guest evidence.
+
 Every provider is one Go value behind one interface, in `computeservice` (server side) and `infer_`/`enclave_` (device side), so the Harness, the gateway and the ledger never name a provider.
 
 ```go
@@ -1729,6 +1733,8 @@ This section owns what a device checks before it sends a byte to a TEE, for mode
 
 ### 5.3 The checks
 
+**Extended reports (QD-1526).** For an AMD VLEK report, carry the extended certificate table as the host supplied it alongside the report, including attach and setup server reports. Pass it to the verifier in `AttestEvidence.CertificateTable`. Leave the table empty for Intel TDX and a VCEK report. Require the needed table for VLEK. This leaves the separate holds on proof and setup unchanged.
+
 The verifier is `attest_*.go` in the sidecar root, on every leg but the VPN component, built on google/go-tdx-guest and google/go-sev-guest (Apache-2.0, vendored and pinned), and on a GPU verifier of its own (below).
 
 ```text
@@ -1807,6 +1813,8 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 *Answers folded elsewhere that also amend this section:* QD-1254 (Appendix D).
 
 ### 5.4 The policy
+
+**Room policy (QD-1698).** For Cathedral, take the dedicated host, `amd_chip_id` and room image version and digest from the broker’s newest verified policy. The v1 policy builder and `ComputePolicy` need a signed `enclaves` line. Every device must parse that line, with provider contents decoded strictly by the enclave component. The policy authors must publish the pins before the first room. Refuse creation without matching pins. Adapter settings confer no authority. Host pins do not supply a room attestation.
 
 **Production refusal (QD-1792, QD-1794).** A production refusal identifies the registry line and the policy field’s end byte, or the corpus line, without emitting the matching text. In the policy pipeline, `ComputePolicyBuildSettings.TeeTransportSignable` defaults to false. While off, Build and CheckSignable refuse any provider line carrying `transport` and identify the provider. Enable signing deliberately only when the oldest release in use understands the descriptor.
 
@@ -1993,8 +2001,8 @@ message AttestationResult {
 1. `KeyRegister` (DESIGN §7.9) gains the purpose `ssh`, which a sidecar registers for itself under the `enclaves` feature, for the sidecar's own SSH key §12.5 and §11.7 need; DESIGN's purposes are presence and sshsig, and only an approval-capable device may register (config_keys.go).
 2. §11.12's `enclave` record entries take a record kind of their own; kind 29 is code review's.
 3. §12.7's per-session receipt is an SSH session receipt of its own, not `ReachReceipt`, which is coalesced per grant and peer.
-4. `IndexerSet` gains `enclave_id` (field 6), so it can name an enclave.
-5. compute-5 lists, in transit and never stored, the bootstrap B the broker carries to the VM (§11.7's create request carries only SHA-256(B), and the VM reads B from the host) and the per-VM token the VM uses from the host (§14.3), a second host input §11.5 does not mention.
+4. To name an enclave, use `IndexerSet.enclave_id` at 7 and `IndexerRow.enclave_id` at 8. The two `store` fields stay at 6 and 7 respectively (QD-1551 corrects this item of QD-1243).
+5. compute-5 carries bootstrap B and the per-VM token in transit only. Send B and SHA-256(B) at create. Keep the hash in compute-4. For a Cathedral room B arrives in the first evidence reply. Other mounted launch inputs carry B with the token (§11.7, §14.3, QD-1703).
 6. §5.8's `AttestationResult` gains the chip identity, which §11's keeper rule and the indexer's Where row check.
 7. Liveness ("silent for 5 minutes") and the stop signal go through the incarnation's own row, and agents' readiness through the evidence's health bits.
 
@@ -2058,6 +2066,8 @@ message AttestationResult {
 | The host reads without touching the machine (TDXRay; the stream's shape) | medium | prompts on TDX; a conversation's topic | tokenization on the client asked of providers; streams shaped in sidecar's enclaves; disclosed (§4.3.1) |
 
 ## 6. Inference: the catalog, the router, the local engine and the remote path
+
+**Local pull lifetime (QD-1687).** A running model pull keeps an automatically started daemon busy. On shutdown `InferPulls.Close` cancels the derived context and waits for all pulls before the daemon releases the instance lock.
 
 ### 6.1 Purpose and scope
 
@@ -2160,6 +2170,10 @@ The catalog shows only what this device may use: a local entry the device lacks 
 
 ### 6.4 The router
 
+Keep attached runs on §7.12’s task path, separate from the inference gateway and the managed Antigravity plan. Apply the sender and recipient model floors before forwarding a task.
+
+For a goal export, route the program editor through the person’s default model with the ordinary disclosure and budget checks (§29.7).
+
 **Plan calls (QD-1742 through QD-1744).** §30.7 governs signed policy freshness, the hardware proof exception, refusal for `limited_use` and provider-only replay of sealed opaque reasoning. §46 keeps Google AI in Antigravity.
 
 ```go
@@ -2209,6 +2223,8 @@ The router checks a remote model against the policy, the floor, the provider lis
 Exactly one live offer runs. Several are listed for the asker to pick, by harness, device and project, as the owner decided (Q-HARN-20): "You get the matches listed by device and project and pick one. With a single match it just runs." With none, the answer names the harnesses whose offers carried the model before and says no session of theirs is open. A catalog name and a harness model never stand in for each other: where both match, the asker chooses.
 
 ### 6.5 The local engine
+
+For an AMD VLEK report carry §5.3’s exact extended certificate table through verification. Omit it for TDX or VCEK. This includes server reports on attach and setup (QD-1526).
 
 LiteRT-LM v0.19.x (Apache-2.0) has a versioned C API, 1.0.0, that takes OpenAI-style JSON messages and tools and streams through a callback, with cancel, clone and checkpoint calls; it ships as shared libraries only, 23-85 MB a platform, and its GPU plugins are closed binaries ([Rpt:bb]). The sidecar module builds with no cgo (DESIGN CONVENTIONS §8's wasm rule, and `make check`'s legs), so the engine is never linked into `ur` or the sdk's Go archive:
 
@@ -2385,6 +2401,8 @@ load      a load checks the file's size and its whole mark; a file whose size or
 *Answers folded elsewhere that also amend this section:* QD-1247 (§4.6), QD-1370 (§27.5).
 
 ### 6.6 The remote paths
+
+For an AMD VLEK report carry §5.3’s exact extended certificate table through verification. Omit it for TDX or VCEK. This includes server reports on attach and setup (QD-1526).
 
 **Load weighting (QD-1788).** For each verified instance use weight `1/(1 + hint)` floored at the largest weight divided by `InferTeeSettings.LoadWeightMaxRatio` (default 2). At that default the largest possible first-draw share among n verified choices is `2/(n+1)`. A ratio of one is uniform. After a 429 continue in the same weighted order without replacement.
 
@@ -2742,6 +2760,8 @@ So the Harness is sidecar's own code, `harness_*.go`, modeled on Pi's agent core
 
 ### 7.4 The loop
 
+**Manual compaction (QD-1748).** In manual compaction, stop the backward read at `cut == len(nodes)`. An idle run or one ending with a tool result must not index past the last node.
+
 **Mode changes (QD-1785, Q-HARN-33).** A run records its mode in its own record. Every `model_change` the Harness journals, the run’s first included, carries a `harnessMode` member, `"guided"` or `"lean"`. Where only the selected model’s verified record changed its mode, because a signed policy refresh repinned the name or measured another mode, journal a `model_change` of the same name with `changedBy: "policy"`. Where the mode changes, a system message hanging from that `model_change` gives the new mode’s skill section and adds the new mode’s tools. A later system message cannot take a tool back, so the run keeps the tools it had. Reopen reads the newest `model_change` on the path. A record without the member ran guided, as every earlier release did. The next call records any change the current policy makes.
 
 The member is sidecar’s addition to Pi’s entry, which sidecar already extends with `previousModelId` and `changedBy`. harness-2 and the recorder ignore it, so no renderer ID changes and earlier records stay valid. The context owners confirm the member’s name when they review the patch encoding for `tools_load` and `context_edit`. The answer named no entry for an interrupted change. The build’s reading adds one: before a `model_change` that changes the mode, a custom entry `ur-harness-mode-transition` names the change’s last system message, so Reopen can recover the earlier path after an interruption. The mode itself is read only from the `model_change`. §42 calls these the strong (`"guided"`) and weak (`"lean"`) harness. The earlier spellings remain valid in the record.
@@ -2845,6 +2865,10 @@ and say what you produced and where.
 **The harness bench** (Q-HARN-27). A fixed set of about 50 tasks of the Harness's own kinds of work, run in an enclave with test accounts and fakes: code changes with their tests, research with `web_search` and `web_fetch`, mail and calendars against fakes, and work split among sub-agents. Each new model runs every task at both strengths, 3 rounds each, at the effort the bench sweeps first (§42.9). It runs in a weak harness when that costs less per solved task and the bench is 90% sure, by a paired test, that it scores at most 3 points lower there, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs in a strong harness, and a model those rounds leave undecided keeps its default. The result is the model's strength in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either strength. Until it has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, as the owner answered (CO-96, item 1; §42.6). Every other setting it makes per model is decided on score and cost together, effort first (§42.9), and before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding tested here before anything changes (§42.19). It also measures time-token goodput, by task type, for single models and the combinations each release lists, on its held-out tag tasks; the picker's tags come from it, projected until it does (§40.5, §40.10). Its results are kept with §18's conformance runs, and its spend is URnetwork's. §18.1 lists its tasks, and how it runs and scores them.
 
 ### 7.5 Tools
+
+Both profiles put `sidecar` first, list each available area by name and description, and read its body only through `skill_read(name)` when the task needs it (§20.9). The same rule applies to `sidecar-support`.
+
+Only the local goal editor has `program_manifest`, optional authorized `program_history` and `program_propose`. It has no general tool or save authority (§29.7).
 
 ```go
 type HarnessTool interface {
@@ -3002,6 +3026,8 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 **Readers** (CO-59, Q-AMP-9). `agent_launch` also takes `answer_schema`: a JSON schema of closed types only, booleans, numbers within bounds, dates and strings from an enumeration the parent gives, at most 32 values in all. A child launched with one is a reader: its message to the parent, and `agent_wait`, carry only its answer, checked by the Harness against the schema, refusing one that doesn't fit (§34.8). A reader's checked answer does not taint its parent, even when the reader read untrusted text; each value keeps its origin, and an action whose target is a value from a tainted reader is treated, for that action alone, as from a tainted run, so §27.7's `untrusted_target` sends it to the person. Any other answer from a tainted child, free text included, taints the parent as before (§31.13).
 
 ### 7.10 Attaching to a remote Harness
+
+**Device admission (QD-2006).** Only without an explicit policy, and with `enclaves` verified on, may two distinct, standing, unsuspended and untagged devices of one member use the local default. Check both current keys, the verified flow principal, exchange-bound origin, exact grant and receipt. Admit only the designated Harness RPC as `agent` at the device endpoint. Keep the session and management mode restrictions. This grants no shell, general SSH, forwarding or approval authority and changes no signed ACL. An explicit policy displaces the default. Refuse a different member absent a verifiable current grant approved by the owner.
 
 **Holding a session (QD-1759).** One harness at a time runs the agent. Others may join to watch and add prompts. A claim is a sealed record in the session’s own repo. The harness renews its lease while it holds the session. The lease ends shortly after renewals stop. The harness settings contain the lease duration and set its default. Any device with access can see who holds it. A competing claim is refused and the refusal names the holder. Add `claimed_by` only after the lease is implemented. A claim changes no existing rule about which device may resume the original run.
 
@@ -3199,6 +3225,10 @@ Two of the owner's answers decide two sides of one point (CO-52). Q-HARN-14's "R
 
 **Three kinds of harness.** The gateway (§8, §24.8) runs the other way: external harnesses use URnetwork's models. §7.10's remote Harness is sidecar's own Harness, on the person's devices and enclaves, which an app attaches over SSH (CO-48, M14). An attached session is an external harness's own session on one of the person's devices, reached through §20.7's threads and that harness's documented interfaces. A run uses §7.10's command set wherever the harness allows it (the lifecycle, below), and a device that runs both offers both: its Harness through `RemoteHarnesses()`, and its attached sessions' models in every model list.
 
+**Relay and network (QD-1607, QD-1608).** Bind the MCP relay to the session reported by its hooks. Install `ur mcp --harness <binary> --agent <name>`. Default the name to the binary, then use the registered card name including any device suffix. Treat MCP `clientInfo` as a cross-check only. A missing or mismatched harness word leaves ordinary MCP service available but supplies no offer. Reinstall older entries before they can offer a model.
+
+Resolve the session’s network from its directory’s `.ur`, otherwise from the sole hosted network. With several hosted networks and no selection, offer nothing and explain why in `ur status`. List offers and use threads only on the chosen network. Sessions with one label can share a card and inbox. Identify the exact session by the offer `<sidecar id>/<session id>`. Offer only models and efforts the session can run, by switching or through a subagent. Only the device’s daemon writes its vault file `offers/<sidecar_id>.json`. Reject writes and deletes there through the Harness and MCP. Keep ordinary vault read rules.
+
 **Attaching** (DESIGN §16.7; Q-HARN-22):
 
 ```text
@@ -3210,7 +3240,7 @@ harness   named by the installed command line; MCP's clientInfo, in initialize o
           each request's _meta on 2026-07-28, is a cross-check that gives the version: claude-code (claude),
           codex-mcp-client (codex), grok-shell-<its config key> (grok), antigravity-client (agy, any of its
           surfaces), gemini-cli-mcp-client (gemini), copilot-cli (copilot, from a user's report); a mismatch
-          is logged, never trusted, since MCP calls clientInfo self-reported and lets it decide nothing
+          prevents any offer. Ordinary tools still work. The installed word and hooks determine the binding
 session   the id the harness's hooks report at SessionStart (Claude Code's and Codex's session_id, Grok
           Build's sessionId, Antigravity's conversationId), never the stdio process: under MCP 2026-07-28 an
           open connection "is not a conversation or session", Codex's shared daemon starts a session's
@@ -3234,7 +3264,7 @@ folder    the session's working folder, which its hooks report at SessionStart, 
 | `gemini` | Gemini CLI | Gemini Code Assist Standard or Enterprise, or a paid API key: personal Google plans moved to Antigravity's CLI on 2026-06-18 |
 | `copilot` | GitHub Copilot CLI | a Copilot plan |
 
-`ur install` writes claude's, codex's and grok's files today; agy's, gemini's and copilot's join it (Appendix D). With no name, `ur install` finds which of them the computer has and offers them as a checklist, and `ur setup` is `ur login`, then that (§38).
+The install list comes from `Ingest.InstallHarnesses` and requires a passing pinned live session per binary (DESIGN §16.7). The registered adapters for `agy`, `gemini` and `copilot` still have design fixtures only. A checklist offers only the eligible installed harnesses (§38).
 
 **What a session offers** (Q-HARN-23). An offer lists only what the session can actually run. Where a harness can neither switch its model nor give one to a subagent, the offer leaves that model out, and likewise an effort.
 
@@ -3280,6 +3310,10 @@ The session's device answers in the thread, `queued`, `started` or `refused`. A 
 
 **Who may ask** (Q-HARN-15). The session's daemon runs a request only from a push whose provenance shows an untagged consented device of the session's member, or that member's agents' enclave (CO-43). It refuses every other writer with `not_own_device`: other members, their devices and agents, tagged sidecars and cloud agents, and the network's indexer enclave. The request carries its origin as §7.10's commands do: the person, or a run with its taint bit. The session reads the task under that origin: "from your phone, asked by you", or "from dana-laptop, asked by your agent build-helper, which read outside content". A tainted run's request leaves its device only by the person's kind 24, whose card shows the task whole. The session's tools act on its device outside every gate of sidecar's, so the gate must be the sender's, as Q-HARN-7 has it for an enclave that reaches out.
 
+**Sending a task (QD-1602, QD-1605, QD-1606).** Both Harness profiles and MCP offer `harness_models` and `harness_run_wait` as reads, `harness_run`, `harness_run_steer` and `harness_run_stop` as writes. Treat a returned result as untrusted. These tools send a task to the person’s own eligible session. They do not expose a general inference endpoint. The session’s daemon accepts a request only from the same member’s untagged consented devices or agents’ enclave. A session in the enclave container neither offers models nor accepts a run. The enclave may ask through its Harness or container socket as a tainted sender.
+
+A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP requests and steers as tainted for this purpose. For `harness_run`, `harness_run_steer`, `ur run` and `ur run steer`, show the harness, device, session label, target agent, model `harness/<binary>/<model>`, effort, mode and whole task. Apply the offer’s label bound and its own word for effort. Mode 1 requests, 2 steers and 3 follows up. Preserve the review content from QD-1602. Bind these values with the generic `DeviceActionFields` (§16.3, QD-1675). A `limited_use` run receives `service_model` before any push. If it reads a restricted result after sending, it can no longer steer or follow up.
+
 **The floor, at the session** (CO-112). The session's daemon checks a run against its person's `allow` and `tee_only` and its network's `providers` and `assurance_floor` before it delivers it, and a queued run again when it starts, and refuses it, `refused` naming the rule, so a run from a device on an older release, or one queued before the person turned TEE only on, doesn't pass (§47.6).
 
 **The run's lifecycle.** Every step is a message in the run's thread, AgentMessage kind `run` (§20.7), whose `run` object names its `op`:
@@ -3295,7 +3329,7 @@ queued   the session is busy, a turn in progress or a run ahead of it, and the r
 started  delivered into the open session, or, where it was busy and its sender or Auto chose one, into a new
          session of the same harness (§34.11), naming the path that took it and why (Delivery, below)
 progress started, prompt, waiting and result transitions. While running, send “still working” every
-         five minutes, at most about 20 messages a run. Include no tool output (§20.7)
+         five minutes. Leave room for the final result. Include no tool output (§20.7)
 prompt   one of the session's permission prompts for this run, as the harness shows it (Approvals, below)
 answer   allow or deny, for that one prompt, from the person's input path alone
 steer    steer or follow_up: text for the running turn where the harness takes it, else for after the turn
@@ -3305,6 +3339,21 @@ result   the session's last message for the run, its stop reason, and the harnes
 refused  the reason in words: not one of the person's own devices, no such offer, the session closed, the
          disclosure not acknowledged, the queue full, the person's or the network's model settings (§47.6)
 ```
+
+**Message members (QD-1611).** A run uses its thread’s 32-hex id. A prompt uses its message’s 32-hex id. Put the operation in the `run` object. Reject a missing or unknown `op`, a required member that is absent, or a member belonging to another operation. Keep subject, body and message-level refs empty. Bound the text by settings. The Markdown task is at most 32 KiB. The request options follow §34.11. Each row lists the fields beside `op`.
+
+| Operation | Members and meaning |
+|---|---|
+| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
+| `queued` | `device`, `label`, `place`. Show why the run queued under §34.11. |
+| `started` | `path`. Show why that delivery was chosen under §34.11. |
+| `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
+| `prompt` | `tool`, `text` and `at` (relay or session). |
+| `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
+| `steer` | `mode` (steer or follow_up) and `text`. |
+| `stop` | No other member. Withdraw before start or stop where the harness supports it. |
+| `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
+| `refused` | `code` and `reason`. |
 
 A run arriving while the person is using the session goes as its sender picks, `when_busy` (§34.11, Q-PAR-1; CO-68): New session, Queue, or Auto, the default, which starts a new session only for separate work, not a follow-up of the session's current work, that works in another folder or is sent read-only. At most 2 extra sessions that sidecar started run at a time per device, and a new session starts only where the harness documents a way. A run that queues waits until the session is idle, as the owner decided (Q-HARN-18): "The run queues and starts when the session finishes its current work." The card says which and why, with one tap to switch; a queued run shows waiting, with the device and session named, and may be withdrawn at any time before it starts. The device tells the session is idle by what the harness reports: Codex's `thread/status/changed`, Claude Code's Notification hook's `idle_prompt`, and every harness's end-of-turn hook. Runs from runs count toward §20.7's wakes, at most 20 an hour and 5 for one asking device, so two agents cannot keep a session busy for each other.
 
@@ -3320,6 +3369,10 @@ A run arriving while the person is using the session goes as its sender picks, `
 | `gemini` | the AfterAgent hook, at the end of a turn | — | BeforeAgent's `additionalContext` | `experimental.modelSteering`'s wake (undocumented); ACP and A2A (new processes) |
 
 §18 gates each path. A conformance run against each harness's pinned releases turns a path off for any release it fails, and the next rank takes over, down to the fallback. The offer names the path a run would take, and a preview path's offer says what it costs.
+
+**Delivery manifest (QD-1603, QD-1609, QD-1613, QD-1614).** Separate installation conformance from permission to use a delivery path. Embed `harness_attached_paths.json` and sign it with the release as for `infer_manifest.json`. For each binary, pinned version and path list its state and supporting conformance row. Cross-check the version the hooks report. An unlisted version may use only stable paths and the end-of-turn fallback, each still subject to the live conformance gate. Keep preview, experimental and unconfirmed paths off until a live pass for the exact version. Refuse an enabled path without its passing evidence. Restrict adapters to documented interfaces.
+
+`ur hook <binary> --wait [--session <id>] [--follow]` waits on the daemon for a queued run, bounded by settings and ending with the session. A monitor gets lines, a shell gets an exit and a pull gets hook text. For the attached Antigravity App use `ur hook agy --sidecar` with `agentapi send-message` and the conversation id as its only outgoing command. Keep §46’s managed plan path separate.
 
 **Steer and stop.** §7.10's steer and abort reach a running run where its path carries them, and the asker is told where it cannot, as the result says (Q-HARN-14):
 
@@ -3355,6 +3408,8 @@ The relays:
 
 The daemon sends the prompt into the run's thread, and the device the run was sent from shows it as an approval card. The person's answer there, allow or deny for that one prompt, goes back. With no answer in time, the prompt stays at the session's own terminal, and the asker is told it waits there. Grok Build's and Gemini CLI's hooks can deny or ask but never allow, so there a run waits at the prompt on that device, and the asker is told so.
 
+Only the person can answer a relayed prompt. Use `PromptRelayTimeout` with a 70-second default, below the 75-second limit in CA-135. Keep the answer out of the evidence store. On timeout the action stays closed and the unresolved prompt remains at the session. An outward tool still needs its own approval. Preserve §36.12’s narrow Finish all authorization for the exact previewed commands, repository and run. Keep unknown prompts out of that exception.
+
 Nothing is approved on the person's behalf beyond the session's own settings:
 - no run, agent or classifier answers a prompt, and §27 never decides one;
 - an answer never widens what the session allows, so "always allow" is never relayed;
@@ -3372,7 +3427,7 @@ The offer shows the session's permission mode where its hooks report one, so a p
 
 The two clauses that bear on runs, Anthropic's on access "through automated or non-human means" and xAI's on "unauthorized automated" access, are 7.16's risk row.
 
-**The record.** A run lands in the agent record as the session's other work does, through DESIGN §16.7's hooks and transcript (§24.8). As it starts, the daemon writes the session's run a stage-2 `context` entry naming the run's thread, the asking device, and the asker with its taint, in the vault alone (`ContextBody` fields 18 to 21, RECORD.md section 21). The thread, in EVS, keeps the request, the prompts and answers, and the result, for the asker's side.
+**The record.** A run lands in the agent record as the session's other work does, through DESIGN §16.7's hooks and transcript (§24.8). As it starts, the daemon writes the session's run a stage-2 `context` entry naming the run's thread, the asking device, and the asker with its taint, in the vault alone (`ContextBody.run` at 18, RECORD.md §§4.3, 6.3 and 6.4, QD-1604 and QD-1989). The thread, in EVS, keeps the request, the prompts and answers, and the result, for the asker's side.
 
 **Redaction and human-only input** (CO-74, CO-76). A session's transcript and hook payloads pass the redactor at ingest, before seal; its own model's calls count for a redaction's caveat, from what the transcript shows, and since the session's harness calls its own provider, a printed token has usually left before ingest sees it, so its redactions usually carry the caveat; and its many stores, the transcript JSONL among them, are named and offered for redaction each time (§37.13, Q-SCRUB-4). Its agent gets a secret through `ur bash` and ur's MCP tools, which run the command in the person's enclave, not on the device that holds the session, the person typing the value into ur's own dialog where they are, never the session's terminal, and the output coming back redacted (§37.19).
 
@@ -3649,6 +3704,8 @@ Every request passes, in order: the listener check (8.7), the token (8.6) and th
 
 ### 8.5 Translation
 
+**Streaming retries (QD-1525).** Join a retry with the identical body to the original streaming call by its exact SHA-256. Disable Claude Code’s non-streaming fallback to prevent a second tool execution and charge (§8.8).
+
 All three APIs map to one internal request, `InferRequest` (§6.4): messages with roles, content parts (text, image), tool definitions and `tool_choice`, a JSON schema for structured output, a reasoning effort, the token maxima, sampling and stops. The router answers one internal event stream, mapped back to the caller's API:
 
 | Internal event (§6.4) | Responses | Chat Completions | Messages |
@@ -3743,12 +3800,15 @@ args = ["gateway", "token", "--harness", "codex"]
          "ANTHROPIC_DEFAULT_OPUS_MODEL": "<provider>-<model>-high", "ANTHROPIC_DEFAULT_SONNET_MODEL": "<provider>-<model>-medium",
          "ANTHROPIC_DEFAULT_HAIKU_MODEL": "local-<model>-off",
          "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "<the smaller window of the opus and sonnet models>",
+         "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
          "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",     // no attribution block and its fingerprint (8.5)
          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
          "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"}}
 ```
 
 Neither harness's own default changes unless the person asks: Codex gets the `ur` profile (`codex --profile ur`) and Claude Code a separate settings file that `ur claude` passes with `--settings`, so the person's own Anthropic or OpenAI setup keeps working beside the gateway; `ur install <h> --default` makes the gateway that harness's default, keeping the values it replaced so `ur uninstall`, by name or from its checklist, restores them (§38.13). Codex's provider table must live in the user-level file, since a project's `.codex/config.toml` ignores providers ([Rpt:bb]). A canonical name carries its effort, so Codex's `model_reasoning_effort` and Claude Code's effort settings change nothing for it; `ur install` writes one name per tier. `ur gateway config <h>` prints the same for any Chat Completions harness (OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi); one that takes its key from a file or its environment, with no credential command to renew it, runs under `ur gateway run <h> -- <command>`, so no token outlives its hour (Q-GW-6). The install seals a hash of what it wrote, as DESIGN §16.7's config hash does, so an edit that widens a harness's settings shows as a changed config. A harness set to the gateway still runs its own hooks and MCP entry (DESIGN §16.7); the gateway adds the model calls. Claude Code takes one context window for all three of its slots, so the install writes the smaller window of the models in its opus and sonnet slots, and a background request past its haiku model's window gets Messages' own overflow error (8.5).
+
+Write `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK` with the string value `"1"` both in `~/.claude/ur-settings.json` and when merging `--default`. Include this setting in the expected configuration and its seal. DESIGN §16.7 describes separate full and gateway-only uninstall previews.
 
 ### 8.9 Recording
 
@@ -4556,6 +4616,8 @@ Parallel (§21) is not a Bittensor provider and takes no gamma; CO-28 names it, 
 
 ## 11. Secure enclaves
 
+For an AMD VLEK report carry §5.3’s exact extended certificate table through verification. Omit it for TDX or VCEK. This includes server reports on attach and setup (QD-1526).
+
 ### 11.1 Purpose and scope
 
 This section designs enclaves (CO-5, CO-7): what one is, what a provider must offer, the image, the shapes and the lifecycle, how an enclave is attested and given its keys, its networking and default egress, its storage, the software in it, and how it is stopped, moved and removed. SSH is §12; the Harness in it §7; its charges §9; which providers qualify §4. Since [owner decision 817](DESIGN.md#od-817) the apps' cloud wizard also creates enclaves in the person's own Google Cloud project or AWS account, billed there, a provider kind of its own from M8 (11.3).
@@ -4578,6 +4640,8 @@ This section designs enclaves (CO-5, CO-7): what one is, what a provider must of
 | R-ENC-12 | The cloud wizard creates the network's indexer enclave and agents' enclaves, and plain cloud indexers, in the person's own Google Cloud project or AWS account from the device; the app keeps per device only a least-privilege credential for what it created, in the device's keychain, which revoking that device closes in the same act; no cloud credential, token or key reaches URnetwork's servers | [owner decision 817](DESIGN.md#od-817) |
 
 ### 11.3 The enclave platform contract
+
+A room requires the signed provider pins of §5.4 before creation. A match does not qualify any attestation. The provider sees only the launch inputs in §11.7 and the existing Cathedral disclosure still applies.
 
 **Launch exception (CO-143, QD-1632, QD-1769).** For launch, QD-1632 on 2 December clarified “Own cloud + Cathedral as offered”. A person may use their own Google Cloud or AWS account, or choose Cathedral. Only Cathedral gets broker orchestration and charging at launch. The shared work Cathedral needs proceeds. Entry 28 item 4 (QD-1632, QD-1633, QD-1689) supersedes QD-1484 for other Bittensor enclave providers. Their adapters, GPU enclaves and limits, reference provider, gate suite, A2 custody label and Bittensor indexer placement wait for a written provider commitment. Its rooms on the dedicated host are containers sharing one SEV-SNP guest across networks. Rooms restart with the host. No room has an individual attestation. URnetwork’s account key and Cathedral can read all contents. There is no new provider gate for this offering. While command access exists, give it no TEE assurance label. On the create sheet, label, Bot page, trust page and disclosures say “Cathedral: URnetwork and Cathedral can run commands inside”. This is an exception to I-2 and D-TRUST-4. For the mail indexer, disclose that URnetwork’s account key and Cathedral can read indexed mail, including password resets. The indexer gets no plan login. See [the owner’s choices](design/reports/Cathedral%20enclave%20integration.md#what-the-owner-decided).
 
@@ -4633,6 +4697,8 @@ EPC-10, which only Community's store on the network's indexer enclave needs, is 
 
 ### 11.4 What an enclave is
 
+The sponsor’s agents’ enclave can ask for a run through its Harness or container socket as a tainted sender. It cannot offer a model or receive a run (§7.12).
+
 An enclave is a name, its settings and a line of incarnations. Each incarnation is one VM at a provider and one tagged sidecar in the person's network.
 
 | Part | Value |
@@ -4656,7 +4722,7 @@ A key that leaks from one incarnation, by a physical attack on its machine or an
 
 **The image.** For boot proof at launch use EPC-1’s first form, URnetwork’s measured image. Google Cloud retains Intel TDX and AMD SEV-SNP with its Shielded vTPM path. AWS uses SEV-SNP. Separate launch-data and SVSM vTPM proofs, setup over SSH and its statement, and the self-hosted SEV-SNP test host are held until needed. QD-1615 and QD-1616 belong to that held work.
 
- `ur-enclave`: Debian 13, built reproducibly with mkosi from pinned package snapshots; signed releases, versioned with `ur`. It holds `ur` (enclave build), the system git, OpenSSH's client tools, build-essential, Python 3, Node.js LTS, Go, Rust (rustup), the usual network and debugging tools, nothing listening, no login on any console (serial, virtual or vsock), and an init that reads nothing from the host but B (11.7). Its expected measurements are computed offline for each provider's firmware and VM layout (`sev-snp-measure`, TDX measurement tools, or dstack-mr), published with the release in DESIGN §4.10's two-person signed `SHA256SUMS`, and pinned in the policy (§5.4) as `reproduced`; logging them to Sigstore's Rekor waits for the release log, which is Later (DESIGN §2.19). AWS's enclave image is built on Ubuntu 24.04 LTS by the same recipe, since AWS lists no Debian for SEV-SNP (11.3). On a provider that offers EPC-1's second form, the same contents travel as a signed payload the provider's measured init checks against `HOST_DATA` or `MRCONFIGID`.
+ `ur-enclave`: Debian 13, built reproducibly with mkosi from pinned package snapshots; signed releases, versioned with `ur`. It holds `ur` (enclave build), the system git, OpenSSH's client tools, build-essential, Python 3, Node.js LTS, Go, Rust (rustup), the usual network and debugging tools, nothing listening, no login on any console (serial, virtual or vsock), and an init with only §11.7’s launch inputs for its provider. Its expected measurements are computed offline for each provider's firmware and VM layout (`sev-snp-measure`, TDX measurement tools, or dstack-mr), published with the release in DESIGN §4.10's two-person signed `SHA256SUMS`, and pinned in the policy (§5.4) as `reproduced`; logging them to Sigstore's Rekor waits for the release log, which is Later (DESIGN §2.19). AWS's enclave image is built on Ubuntu 24.04 LTS by the same recipe, since AWS lists no Debian for SEV-SNP (11.3). On a provider that offers EPC-1's second form, the same contents travel as a signed payload the provider's measured init checks against `HOST_DATA` or `MRCONFIGID`.
 
 **Shapes.** Prices are the provider's times the 1.20 markup (§9.6), set in the catalog at each gate:
 
@@ -4699,15 +4765,17 @@ Transitions run in the broker's orchestrator (`computeservice`, §14) and on the
 
 ### 11.7 Provisioning
 
+**Launch inputs (QD-1703).** For the mounted provider input the measured init reads B and the per-VM token. For a Cathedral room, limit the room’s launch environment to the per-VM token, enclave id and broker URL. Return bootstrap B on the broker’s reply to the first empty evidence post. Check the enclave id and broker URL against the launch environment before continuing. Reject either mismatch. Keep bootstrap bytes out of the launch environment visible to the provider.
+
 ```text
  1 approval  enclave_create (O, §16.3) is approved on an approval-capable device; that device runs 2-9 (for a start,
              the person's device that asks does)
  2 device    makes the bootstrap bundle B = {enclave_id, incarnation number, network_id, role (agents or indexer,
              11.10), image version, the image's payload root hash, broker url, the device's sidecar_id};
-             POST /v1/enclaves {shape, the provider the person picked (§6.6.1), SHA-256(B)}
+             POST /v1/enclaves {shape, the provider the person picked (§6.6.1), B, SHA-256(B)}
  3 broker    takes the provider the person picked, which must meet the shape and the network's floor and residency (§16.4); creates the VM with the image
              (EPC-1's first form) or the payload, with SHA-256(B) as launch data where the provider sets it
- 4 enclave   its measured init reads B, checks it against the launch data where set, checks the payload against B's
+ 4 enclave   its measured init obtains B as below, checks it against the launch data where set, checks the payload against B's
              root hash before running it (EPC-1's second form), and generates in memory the incarnation's identity
              key, ClientKey seed, X-Wing ReaderKey, SSH host key and a one-use X-Wing provisioning key P
  5 device    sends a 32-byte nonce n through the broker; the enclave answers with its quote or report, GPU evidence
@@ -4794,6 +4862,8 @@ After a crash the creator device can resume the confirmed cloud stack by its rec
 
 ### 11.8 Networking and default egress
 
+**Effective egress (QD-1704).** For enclave egress use the following precedence. Check the sidecar’s own row first, then the network’s `tag:enclave` row, then the sponsor’s `tag:enclave-<id>` row. The sponsor’s choice applies only if the network has no row there.
+
 **Plan relay (QD-1740).** §30.8 limits each private stream to one call to a signed-policy host from the person’s own device. Show unavailable until implemented.
 
 The enclave's network is its sidecar's, set by `ur` (R-ENC-4):
@@ -4803,7 +4873,7 @@ The enclave's network is its sidecar's, set by `ur` (R-ENC-4):
 | Address | a `BridgeAddress` /32 in the network's block, claimed by each incarnation (DESIGN §17.4) and shown by `ur enclave ls`; the private name `<name>.<net>` follows the running incarnation through the overlay resolver, so people and rules use the name |
 | Routes | `ur tun` owns them: the block, granted prefixes and, with default egress on, the default routes, IPv6's too (DESIGN §17.11; owner decisions [479](DESIGN.md#od-479)-[482](DESIGN.md#od-482), [606](DESIGN.md#od-606)) |
 | Default egress | on, to the egress destination of the enclave's mode: `auto` (URnetwork's network, the connect client's destination), `exits` (an exit of the network, a tag's or a named one) or `none` (no internet); the mode is the enclave subject's `BridgeEgress` statement, which its sponsor files with `ur enclave egress`, an `egress_change` action (DESIGN §5.4, kind 5), whose card says so when it moves an enclave off `none` after it took tainted input there (§7.10, §16.3's field 49); a network that requires default egress for `tag:enclave` holds it on ([owner decision 607](DESIGN.md#od-607)) |
-| Default at create | the network's mode for `tag:enclave` if a policy sets one; else `auto` |
+| Default at create | the first applicable row above, else `auto` |
 | Off (`direct`) | default egress off sends traffic out the provider's own network, from the miner's address, its connection metadata visible to the miner: allowed only by `enclave_egress_direct` (§16.3), an outward action each time, recorded |
 | The host's interface | the enclave's init installs nftables rules: no inbound on the host interface but replies; outbound only the daemon's own marked transport (connect, api, evs, the broker) and, under `direct` alone, everything else; so a process cannot route around the tun, and the provider's public address or port mappings carry nothing; agents cannot change the rules: their `CAP_NET_ADMIN` holds only inside their container's own namespace (11.10) |
 | SMTP | outbound TCP 25 refused in every mode, beside the providers' own rule; mail goes through DESIGN §14's edge |
@@ -4823,6 +4893,8 @@ Traffic the enclave sends through URnetwork (overlay flows, `auto`, `exits`) cou
 - **The store's volume** ([owner decision 816](DESIGN.md#od-816)'s answers 11 and 12). The one use is Community's store on the network's indexer enclave (11.10), which needs no key the customer holds: the store's objects are sealed and authenticated already, so the volume is not under the incarnation's in-memory dm-crypt key, and devices' verified heads and pins catch a host that rolls it back. A provider-keyed volume therefore qualifies, if it persists across incarnations and is reattached to the next at restart; Hippius' disks, keyed by its key service, may qualify if they outlive a VM. The volume holds only the store directory, `<state>/store/<network_id>/`, and the scratch volume stays scratch for everything else. Each provider is asked in writing before M11 for a volume that outlives a VM (§19.3), and `enclave_disk` charges it once a provider qualifies (§9.6); until one does, the enclave is offered as Community's store indexer only in the person's own cloud, which meets this from M8 ([owner decision 817](DESIGN.md#od-817)): a Persistent Disk on Google Cloud and an EBS volume on AWS outlive the VM and reattach to the next (11.3), billed by the person's cloud and kept until the person deletes them, never by `enclave_disk`.
 
 ### 11.10 What runs in it
+
+A harness in the enclave container sends only under §7.12’s tainted request rules. The container has no receiving session and advertises no offers.
 
 **Mail tools (QD-1765).** Items 2 and 4 of DESIGN §15.9 have one dependency. The design owner supplies §11.10 and §23’s mail text before the indexer or the SDK’s `Mail().Tools()` is built.
 
@@ -5352,7 +5424,7 @@ What runs on URnetwork's servers for compute, its routes and tables, its jobs, a
 | `POST compute/v1/enclaves` | sidecar, with the approved `enclave_create` decision | create (§11.7), under `Idempotency-Key: <effect_key>`, the use kept with the enclave's row (§16.3) |
 | `GET compute/v1/enclaves`, `GET …/{id}` | sidecar | the network's enclaves the caller may see |
 | `GET …/{id}/evidence?nonce=` | sidecar (a member device of the sponsor) | the VM's evidence for that nonce |
-| `POST …/{id}/evidence` | the VM's init, by a per-VM token the orchestrator gave the provider | the VM posts evidence and reads nonces (long poll) |
+| `POST …/{id}/evidence` | the VM's init, by a per-VM token the orchestrator gave the provider | a room’s first empty post returns B once (`EnclaveVmEvidencePoll.bootstrap` at 3). The guest checks the enclave id and broker URL against the launch environment. The VM posts evidence and reads nonces by long poll |
 | `POST …/{id}/provision` | sidecar (sponsor's device) | the sealed bundle, relayed once to the VM, never stored |
 | `POST …/{id}/stop`, `/start`, `DELETE …/{id}` | sidecar, per §16.2; a start with its approved kind 19 where a tool asked for it (§7.5) | lifecycle; a stop's cause stays in the record, not here (§11.11) |
 | `GET api/compute/balance` | sidecar or network credential | available, holds, state, auto-renew, and whether the caller may buy (§9.10), so the apps offer credit only to one who may |
@@ -5444,7 +5516,7 @@ Added to DESIGN §2.8's list (I-18), by a design-records fold:
 | compute-2 | per lot: network, kind, market, the market's reference, amounts, times, reversal or lapse; per promotion code, a keyed hash of it, its campaign, value, cap, count, last day and who made it; per redemption, the code, the network, the lot, the redeeming sidecar's opaque id and the time; per payer, apart from any network: a keyed hash of a card's fingerprint or an App Store account's `appTransactionId`, its first purchase day and each day's sum (§9.11); a crypto lot's invoice id, never its sender, whom the rail unlinks once final (§48.8) | lots, promotion codes and redemptions 7 years (financial records); a payer's first day 2 years, its days 30 days |
 | compute-3 | per charge: kind, subject ids, the member it counts to, model or shape, units, amount, cost, and for a direct call what was charged past its budget reservation and the model it declared where its receipt named another (§44.4), times; daily and monthly totals, a day's by sidecar, member, agent, model or shape, provider and enclave; lifetime totals by kind, member, model or shape, provider and enclave, with no day, sidecar or agent; per kind, the sums of day rows dropped past 400 days; and the network's first charge day (§9.13) | as compute-1; lifetime totals, the dropped rows' sums and the first charge day for the account's life, deleted with the network |
 | compute-4 | per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times, incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use (§16.3); whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13) | life + 90 days; a reserve 400 days |
-| compute-5 | in transit only: evidence bytes, nonces, sealed provisioning bundles; for the tunnel, the host, sizes and times (its contents are the device's TLS, or its SSH at an enclave's setup) | not stored; relayed within 10 minutes; tunnel counts in metrics only |
+| compute-5 | in transit only: evidence bytes, nonces, sealed provisioning bundles, bootstrap B and the per-VM token (§11.7), plus each admission’s address for the in-memory region check; for the tunnel, the host, sizes and times (its contents are the device's TLS, or its SSH at an enclave's setup) | not stored; relayed within 10 minutes; tunnel counts in metrics only |
 | compute-6 | the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (§16.3); each direct provider's overrun question for the network, its first and latest overrun's times, their count and sum, its answer, `keep` or `stop`, with the answering sidecar's opaque id and time, and its pause; the network's stopped providers, from the projection (§44.7) | while set; a raise until its expiry; a question while its answer stands, else 30 days after its latest overrun |
 | compute-7 | Provider balances and payment records with top-up steps and credit status. Exclude users, networks and devices | 7 years |
 | compute-8 | disputes: request id, the device's and the provider's usage numbers | 400 days |
@@ -5514,6 +5586,8 @@ By inference, this is about one person's full time from M12 and one and a half f
 ## 15. CLI, MCP, sdk and app surfaces
 
 ### 15.1 The `ur` commands
+
+**Model commands (QD-1612).** Parse `ur models` by the first word. The listing form uses `--harness` as a flag. The `set` form takes a value for that option. `pull`, `remove` and `settings` have their own forms. Retain the four M11 harnesses and the gateway exclusion from §7.12. A managed Antigravity session under §46 is a separate path.
 
 | Command | Does |
 |---|---|
@@ -5605,6 +5679,7 @@ Added to DESIGN §16.5's catalog, with its tiers:
 
 | Tool | Tier | Note |
 |---|---|---|
+| `skill_read(name)` | R | the release’s own text on demand, including `sidecar-support` (§20.9, §20.10, harness-skill-read) |
 | `compute_balance` | R | the session agent's budget left and whether the network can pay (§9.9's state); never the network's balance |
 | `compute_spend` | R; labels per §9.13, unsigned ones between untrusted-data markers | §9.13's spend view within the person's role (§9.10), as the Harness's (§7.5); only in a session on the person's consented device (untagged, neither ephemeral nor Delegation-admitted): a tagged sidecar's, an enclave's included, and a CI runner's or server's get none |
 | `enclave_list`, `enclave_status` | R | enclaves in the person's own cloud included (DESIGN's D-MCP-39) |
@@ -5636,6 +5711,8 @@ Every tool whose service needs a disclosure the person has not acknowledged answ
 *Answers folded elsewhere that also amend this section:* QD-1247 (§4.6), QD-1415 (§7.10).
 
 ### 15.3 The sdk
+
+When the corresponding screens are ready, `HarnessRuns()` supplies offers, start, list, steer, stop, answer and a listener for T4 and T19–T22. Multiple matches require a choice. Show where a prompt waits and preserve the full harness disclosure. A planned screen or controller cannot qualify an adapter.
 
 **Planned program controller (CA-120).** DESIGN §18.5 gives the proposed `Programs()` calls and review pairs. They enter the inventory only after SDK declaration.
 
@@ -5858,6 +5935,8 @@ Store purchases are the app's (StoreKit, Play Billing); the sdk only reports the
 
 ### 15.4 The apps and the browser
 
+T4 and T19–T22 use §15.3’s `HarnessRuns()` where available. List device and project for multiple matches and show the receiving session, where to answer, stop behavior, and the full plan disclosure (§7.12).
+
 **First release (CO-48, QD-1672, QD-1674).** Sidecar and compute reach users together. Keep ur.io at parity with the apps for v1. The four authorization formats in §16.6 are present from the first head. Show a person the approvals and disclosures their action requires, without asking an admin to enable a format.
 
 The apps render §7.6's events as components and own their screens (owner rule 6). **The bot tab** (CO-19) is the Harness's home in the apps, and the sdk gives it what it needs: on first open, the local model this device fits (`Models().Recommended()`, then `Pull` with progress), or adding credit (§9.5; the store purchases ship in M12 for this), only where the network's balance cannot pay (§9.9), a member who may not buy (§9.10) being told who can, and picking a model, or a combination of a worker and a mentor, in the picker by task type, each with its label, privacy, price basis and N× tag (`Models().Picker`, §40.13), with the TEE-only switch and the providers allowed beside it (`Models().SetSettings`, §16.4, Q-CACL-3) and a chat's model changed by `SetModel`; a harness selector between the local Harness, with only the bundled tools (CO-6), and an enclave's, with Debian's (§11.10), which the app attaches with `SidecarHarness.Attach` (§7.10) and whose agents have root in their own container (Q-ENC-3), the selector opening the enclave screen's create sheet (§11.7) where there is none and, with an enclave chosen, a model picker of what it may run under its sponsor's settings (§11.4), set over the link (`set_model`); switching back to this device forks the enclave's run here from the vault (§24.7), tainted where its nodes carry the bit, as those of a run that touched the agents' container do (D-CTXH-9), while the enclave's agent keeps its own; and the sidecar view, which opens the agent graph (§20.8). On a Community network with no store indexer the selector's own devices are those paired with this one, each attachable while online under its own island's policy, an unpaired device shown as not reachable with pairing and a store indexer offered (§7.10; DESIGN-UI.md's T2 and ST18; [owner decision 816](DESIGN.md#od-816)'s answer 19). **The compute screen** (CO-22), beside the balance, credits and auto-renew (§9.5, §9.8), a field to redeem a promotion code, shown to one who may buy and answering with the credit and the day it lapses or why the code was refused (`Compute().Redeem`, §9.11), and the web search clause, which an Owner or Admin accepts there (`Compute().AcceptTerms`, §21.9), shows where credits went: a row per service with its total and its last 7 days, net of refunds and saying "after $x refunded" where it has any, each opening its breakdowns as far as the person's role reaches (§9.10), and web fetch, calendar and connected-service calls at no charge, from `Compute().Spend()`; the bot tab answers the same question in words, through `compute_spend` (§7.5). **ur.io's bot tab** (CO-47, CO-48) works as the apps' bot tab does, its page Worker a full member device (§7.5): the browser's own local model where its probe passes, with its size, what an eviction costs and a download with progress by chunks (§6.5); remote models, credit, which ur.io buys through Stripe Checkout (§14.3), and the compute screen; the harness selector, with the person's remote harnesses through the sdk's view controller (§7.10); approvals; and chats in EVS that continue on the person's other devices, on Community those that read the network store, while a page Worker with no store indexer keeps its own island in the browser, which its storage screen says the browser may clear (§7.5; owner decision 816). Where the browser runs no local model, the tab says why and where the same models run, the app on a phone or tablet, with its store's link, and `ur` or the desktop app on a computer, and the rest works as in the apps. Its screens are DESIGN-UI.md's (CO-48). With the extension's Worker (Later), the Harness runs remote-only there, its evidence collateral through the broker's cache (§5.7).
@@ -5910,6 +5989,8 @@ Who may run which model, spend how much, create which enclaves, and log in where
 
 ### 16.2 Resources and actions
 
+Carry a listener destination’s allowed ports from `AclResourceListener` through validation and compilation to the local policy and reach check (DESIGN §§17.6–17.8).
+
 Added to DESIGN §8.4's table (acl.proto numbers new atoms and actions after the existing ones):
 
 ```text
@@ -5931,6 +6012,8 @@ listener:<selector>      dial: each listed socket and map entry of the subjects 
 **Amended by the owner 2026-11-24 (QD-1389, a question the build raised).** What action word does a rule on `compute:buy` take, which §16.2 names none for? *Answer:* `buy`, as acl.proto declares it (`ACL_ACTION_BUY` = 12): `{"src": [...], "dst": ["compute:buy"], "allow": ["buy"]}`, one word for buying credits, redeeming a code and setting auto-renew. Why: one word covers §16.2's one row, and the value is already numbered in its place. DESIGN.md's §8.4 names it since the tenth fold (track dr18-compute-fences).
 
 ### 16.3 Outward actions
+
+**Attached requests.** For kind 24, rule 17 covers both tainted starts and steers, counting MCP sends as tainted. Bind the full review in §7.12 with `DeviceActionFields`, including follow-ups (mode 3).
 
 **Device actions.** Use the requesting daemon’s `DeviceActionFields` for new actions read only by devices, including kinds 28 and 29 and CO-52’s run use. Keep the builder and effect lookup specific to each action. Show tool, target, title, every line, body, body SHA-256 and all taint reasons as untrusted text. Limit the body to 32 KiB by default. Preserve all existing action shapes (entry 27 item 14, QD-1675).
 
@@ -6050,6 +6133,8 @@ kind  effect                                                    Lookup(effect_ke
 *Answers folded elsewhere that also amend this section:* QD-1398 (§28.6).
 
 ### 16.4 Budgets, models and the floor
+
+Goal export uses the ordinary model floor and disclosure, including the applicable `none` disclosure for an attached run (§29.7).
 
 In the ACL document (DESIGN §8.5), a `compute` block the config's writers sign:
 
@@ -6336,6 +6421,8 @@ A demand for compute content gets what URnetwork has: compute-1 to compute-11 an
 **D-CABUSE-2 (proposed).** Mining, scanning and spam are prohibited in the compute terms, with suspension of the network's compute. *Why:* the providers' terms make URnetwork answerable.
 
 ## 18. Testing and verification
+
+**Attached harnesses.** Verify the install list against DESIGN §16.7. Independently check every enabled path in the signed `harness_attached_paths.json` against live evidence for the pinned binary and version (§7.12). Exercise unlisted versions, missing records, disabled paths, stable fallback and end-of-session cancellation (ATTACH-1, ATTACH-8).
 
 DESIGN §22’s tiers and gates apply. Retain every check. In `tip-check` and `landcheck` scale fixed test timeouts with the shared load factor. The package limit follows QD-1795, at least 120 minutes × factor ÷ 2 for factors from 2 to 10 (QD-1673). Service timeouts are independent.
 
@@ -6813,7 +6900,7 @@ The research behind this document is dated 2026-11-23, and the parties it descri
 
 **D-CPHASE-10 (proposed).** The enclave platform lands at M8 with the cloud wizard, for the person's own Google Cloud project or AWS account: the image and its measurements, the CPU verifier, devices' verification and admission, the agents' container, the SSH client and server and both cloud adapters; agents' enclaves there run external harnesses through `ur mcp` at M8, the Harness's own use of them following at M11; the broker's orchestrator and the Bittensor providers stay at M14 on the same platform. *Why:* [owner decision 817](DESIGN.md#od-817): "With the apps at M8"; the platform was M14's first work, before any provider, and the person's own cloud needs no provider's commitment.
 
-**D-CPHASE-11 (proposed).** Models in attached harnesses land at M11 with the Harness, the catalog and `ur models`: the offers, the run tools and `ur run`, §20.7's `run` messages, each harness's documented delivery paths with their conformance switches and fallback, the approvals relay and the `harness:<binary>` disclosures; the apps' picker lists harness models when the picker lands. Nothing they need comes later: §20.7's threads are M11's, and the vault, `ur install`, `ur mcp` and `ur hook` are DESIGN's, before M10's exit, `ur install` reaching `agy`, `gemini` and `copilot` as each passes its conformance tests, all three by then (Q-SKILL-10). *Why:* CO-52's answer on timing (Q-CPHASE-6): "It's free to URnetwork (your plan pays), so it shouldn't wait for M14."
+**D-CPHASE-11 (proposed).** Models in attached harnesses land at M11 with the Harness, the catalog and `ur models`: the offers, the run tools and `ur run`, §20.7's `run` messages, each harness's documented delivery paths with their conformance switches and fallback, the approvals relay and the `harness:<binary>` disclosures; the apps' picker lists harness models when the picker lands. Nothing they need comes later: §20.7's threads are M11's, and the vault, `ur install`, `ur mcp` and `ur hook` are DESIGN's, before M10's exit, with the installation target in Q-SKILL-10 subject to the live evidence in DESIGN §16.7. For M11 offers and delivery follow §7.12’s narrower per-session and path rules. *Why:* CO-52's answer on timing (Q-CPHASE-6): "It's free to URnetwork (your plan pays), so it shouldn't wait for M14."
 
 **D-CPHASE-12 (proposed).** The integration skills land with their features ([owner decision 819](DESIGN.md#od-819), §20.9): the core `sidecar` and `sidecar-git` with `ur install` at DESIGN's M3; `sidecar-models` at M11; `sidecar-calendar` and `sidecar-programs` at M13a, with web fetch's part of `sidecar-search` and the listeners' part of `sidecar-network`; `sidecar-support` at M13a, `sidecar-connections` and web search’s part at M13b; and the rest at DESIGN's milestones (`sidecar-approvals` and `sidecar-network` at M4, `sidecar-sharing` and `sidecar-publish` at M5, `sidecar-mail` at M7, `sidecar-enclaves` at M8, `sidecar-search` at M10); `agy`, `gemini` and `copilot` get every skill their release has when `ur install` reaches each (Q-SKILL-10). *Why:* a skill for a feature that has not shipped would teach an agent tools it does not have.
 
@@ -6966,6 +7053,8 @@ A status or summary push carries the same sealed provenance as an inbox message 
 **Hosts** (CO-70). A host's resources don't go in its status, since the agents repo is also read by the cloud agents a member sponsors (§20.4). Its samples reach the run's Harness over the attach link's management mode (§7.10, `ur_hosts`), and its latest, its host status, sits in the person's vault as `hosts/<sidecar_id>.json`, written only by its daemon, at each run's start and end and every 5 minutes, as offers are (§7.12, §35.14).
 
 ### 20.7 Inboxes and conversations
+
+For an attached task use the thread’s 32-hex id for the run and a message’s 32-hex id for a prompt. Only §7.12’s strict `run` object holds operation fields and request references. Leave subject, body and message-level refs empty. Send state changes and five-minute reminders without tool output, preserving room for the result that closes the thread.
 
 **Attached-session messages (§7.12).** Report starts, prompts, waits and results. Coalesce routine progress into a “still working” update every five minutes, with about 20 messages at most per run. This replaces QD-1610’s limit.
 
@@ -7158,7 +7247,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 - A body stays within its words and 8 KB, inside the standard's advice and the 8,000 bytes at which Codex cuts a chosen skill.
 - A skill carries the authority of instructions, so none holds network content: each is rendered from the release's own template, never from a repo, a message, a page or a model's output. An imported pack's skills aren't sidecar's: they are the person's import, which runs only in its own enclave, by its own harness, never on a device or in a Harness's prompt. In the import's container `ur install` places a pack with its harness's own loader, and bare skill folders beside these, one copy in `~/.agents/skills/<name>/` linked into `~/.claude/skills/` and `~/.gemini/config/skills/`; it refuses a collision: a pack skill named `sidecar` or `sidecar-*`, which would shadow these, is never placed; of two pack skills with one name, the first in the pack's order is on; and a pack skill whose name is already in the image's skill folders is off, the image's skill keeping the name (§43.6, §43.9).
 
-**The Harness** compiles the set in. `sidecar` comes first in every agent's system prompt, as before; the area skills it has follow as a list of names and descriptions, and an area's body enters a run through `skill_read(name)` (R) when a task needs it.
+**The Harness** compiles the set in. `sidecar` comes first in every agent's system prompt, as before; the area skills it has follow as a list of names and descriptions, and an area's body enters a run through `skill_read(name)` (R) when a task needs it. Use the same on-demand read for `sidecar-support` (QD-1596, QD-1599, QD-1600).
 
 **Install** (DESIGN §16.7). `ur install <binary>` writes each skill as `<directory>/<name>/SKILL.md`:
 - `~/.claude/skills/` for `claude`;
@@ -7255,7 +7344,7 @@ All are in-network writes (W), outward only as a tainted run's sends are (§7.8,
 
 **Q-SKILL-9.** Where do the server's instructions go now that MCP 2026-07-28 has no `initialize`? *Options:* (a) `initialize`'s result alone; (b) `initialize`'s result on the legacy revisions and `server/discover`'s on 2026-07-28. *Answer:* (b): 2026-07-28 gives a server's instructions in `server/discover`'s result, "natural-language guidance for LLMs" (https://modelcontextprotocol.io/specification/2026-07-28/server/discover), while Codex and most harnesses still speak a legacy revision. Since the harnesses read them differently, the text is one paragraph whose first 512 characters stand alone, within 2,048 characters, and points at the skills, never standing in for them. *Decider:* peer review.
 
-**Q-SKILL-10.** When do `agy`, `gemini` and `copilot` join `ur install`? Asked of the owner as "`ur install` arrives at M3 with claude, codex and grok. The draft adds the three new harnesses, agy (Antigravity), gemini and copilot, by M10's exit … When should those three be supported?" *Options:* (a) "As each passes, by M10 (Recommended)"; (b) "All six at M3"; (c) "Together at M10's exit". *Answer:* (a), decided by the owner 2026-12-01 ([owner decision 819](DESIGN.md#od-819)), label then text: "As each passes, by M10 (Recommended)": "Each of agy, gemini and copilot ships in the first release after its install code and conformance tests pass, and all three no later than M10's exit." Not taken: "All six at M3"; "Together at M10's exit". So M11's runs (§7.12, Q-CPHASE-6) reach all six harnesses, and each new harness gets the skills its release has when `ur install` reaches it (DESIGN §16.7, §16.18). *Decider:* owner. Decided by owner 2026-12-01 ([owner decision 819](DESIGN.md#od-819)).
+**Q-SKILL-10.** When do `agy`, `gemini` and `copilot` join `ur install`? Asked of the owner as "`ur install` arrives at M3 with claude, codex and grok. The draft adds the three new harnesses, agy (Antigravity), gemini and copilot, by M10's exit … When should those three be supported?" *Options:* (a) "As each passes, by M10 (Recommended)"; (b) "All six at M3"; (c) "Together at M10's exit". *Answer:* (a), decided by the owner 2026-12-01 ([owner decision 819](DESIGN.md#od-819)), label then text: "As each passes, by M10 (Recommended)": "Each of agy, gemini and copilot ships in the first release after its install code and conformance tests pass, and all three no later than M10's exit." Not taken: "All six at M3"; "Together at M10's exit". M10 remains the installation target. The live evidence required by DESIGN §16.7 still gates each adapter (QD-1589). Each new harness gets the skills its release has when `ur install` reaches it. §7.12 governs M11 offers separately. *Decider:* owner. Decided by owner 2026-12-01 ([owner decision 819](DESIGN.md#od-819)).
 
 ### 20.14 Risks
 
@@ -7890,6 +7979,8 @@ So no provider offers a link that alone lets its holder add events. Every read-o
 
 ### 23.4 Reading unread mail
 
+**Sign-in search hits (QD-1617).** Unless `sign_in_mail` is `allow`, a withheld sign-in hit under the person’s mail permissions has the snippet `a sign-in code from <domain> (withheld)`. Keep the subject and other fields with any repeated code or secret link masked. Apply to Harness and MCP hits, including served results as the asking device shapes them. The separate rules for an unavailable local message, protected search indexing and disabled MCP mail still apply.
+
 | Rule | Value |
 |---|---|
 | Tools | DESIGN's `mail_list` and `mail_read`, run in process in the local profile, as §7.5 runs the `evs_*` tools: the same names, arguments, results and tier (R). There is no `mail_unread`: `mail_list(unread: true)` lists the member's mailbox and the group inboxes it reads, newest first, trash left out, without what a flag marks seen. The evs tools, in the Harness and over MCP, refuse the mail families of a mailbox and of a group inbox (`m/`, `r/`, `i/`, `f/`; Appendix D), so mail reaches an agent only through these two, which taint, and no agent opens an attachment or writes a flag |
@@ -7961,7 +8052,7 @@ CalendarLink v1, JSON, the one file (link.json, versionless) of a secret repo wi
 
 **Amended by the owner 2026-11-29 (QD-1468, a question the build raised).** Where does a calendar link keep the certificate pin §23.7 takes at save for a private name, and its plain-http mark, which CalendarLink v1 (§23.6) has no field for? *Answer:* CalendarLink v1 gains one optional field, `pin`: the SHA-256 of the private host's SubjectPublicKeyInfo, 64 lowercase hex, set only when the host the person typed is a private name reached over TLS. Plain http is the url's own `http` scheme, taken only for a host that is a sidecar of the network. The record's checks admit `http` and a pin exactly in those cases, which the save (MAILCAL-M13-04) decides through the egress's overlay seam, and the transport passes both to `ServiceEgressHost` (`Private`, `PinnedSpkiSha256`, `PlainHttp`). Why: the pin is the one datum §23.7 takes at save that no field holds; the transport already reads every host from url and account, which discovery may not move off the typed private host, so a hosts list would only repeat them. DESIGN.md carries nothing it changes.
 
-**Amended by the owner 2026-11-24 (QD-1236, the plan's reading).** What are the bytes of a calendar link's target and of an event UID, which §23.6 and §23.8 give only by their inputs? *Answer:* Each is its fields, u16be length-prefixed, in the order §23.6 and §23.8 list them (a target's stable identity, provider account and selected calendar or collection, after the second review's R2-03; a UID's effect key and index), hashed with SHA-256 where a fixed size is needed. Why: deterministic and unambiguous.
+**Amended by the owner 2026-11-24 (QD-1236, the plan's reading).** What are the bytes of a calendar link's target and of an event UID, which §23.6 and §23.8 give only by their inputs? *Answer:* Each is its fields, u16be length-prefixed, in the order §23.6 and §23.8 list them (a target's stable identity, provider account and selected calendar or collection, after the second review's R2-03; a UID’s action id and original event index under QD-1500), hashed with SHA-256 where a fixed size is needed. Why: deterministic and unambiguous.
 
 ### 23.7 How a calendar is reached
 
@@ -7985,6 +8076,8 @@ CalendarLink v1, JSON, the one file (link.json, versionless) of a secret repo wi
 *Answers folded elsewhere that also amend this section:* QD-1468 (§23.6), QD-1466 (§25.8).
 
 ### 23.8 The tools
+
+Use §23.4’s withheld snippet and masking for local and served search hits in both MCP and the Harness (QD-1617).
 
 ```json
 {"name": "calendar_list",
@@ -8020,7 +8113,7 @@ CalendarLink v1, JSON, the one file (link.json, versionless) of a secret repo wi
 |---|---|
 | Where | the local profile, in the daemon and in the apps (§7.5); MCP, for external harnesses (§15.2); and the person's own enclave, one of their devices (CO-42, CO-43; Q-MAILCAL-9), whose daemon reads the mailbox and the links outside the agents' container, each use giving the run the `private` mark, so that in an enclave that reaches out the run uses no tool of the container but by the person's kind 24 (§7.8) |
 | Tiers | 23.9 |
-| UIDs | an added event's UID is `<32 hex digits>@ur.io`, the digits from SHA-256 over the write's key (the use's effect key for an O write, the tool call's id for a W one) and the event's index in the call as made, which a person's selection does not renumber, so a CalDAV retry writes the same resource and `If-None-Match: *` refuses a second copy (DESIGN AU4); the same digits are Google's client-chosen event `id`, in base32hex, and Graph's `transactionId`, which it uses against retried creates; kind 25's receipts and effect lookup find an added event by them (23.9). A change or removal names its event by uid, and an occurrence by its start; the daemon reads each before it builds the action, which keeps the revision read, CalDAV's ETag, Google's `etag` or Graph's `changeKey`, as the write's precondition (23.9) |
+| UIDs | an added event's UID is `<32 hex digits>@ur.io`, the digits from SHA-256 over the existing action id of the call, including an outward write, and the event's index in the call as made, which a person's selection does not renumber, so a CalDAV retry writes the same resource and `If-None-Match: *` refuses a second copy (DESIGN AU4); the same digits are Google's client-chosen event `id`, in base32hex, and Graph's `transactionId`, which it uses against retried creates; kind 25's receipts and effect lookup find an added event by them (23.9). A change or removal names its event by uid, and an occurrence by its start; the daemon reads each before it builds the action, which keeps the revision read, CalDAV's ETag, Google's `etag` or Graph's `changeKey`, as the write's precondition (23.9) |
 | Duplicates | before writing, the tool looks for an event with the same title, case-folded, and the same start, and answers `exists` without writing; the model learns that one word, no untrusted text |
 | Defaults | no end: an hour, or a day for a date; no zone: the calendar's; reminders: the calendar's own |
 | Sources | `source` is the agent's claim of the message an event came from: the tool refuses one the run did not read (`invalid_source`); the cards and the approval show it as "the agent says this came from", with that message's sender, subject and snippet as the daemon reads them, and flag an event whose title or location URL is not in the message's text; the record keeps the pair as the agent's claim; nothing from the message is copied into the event |
@@ -8033,6 +8126,8 @@ CalendarLink v1, JSON, the one file (link.json, versionless) of a secret repo wi
 *Answers folded elsewhere that also amend this section:* QD-1236 (§23.6).
 
 ### 23.9 Approvals and taint
+
+**Retries and effect lookup (QD-1500).** For every calendar add, including an outward write, use the call’s existing action id and the event’s original index to derive the UID. Keep the index when the person deselects another event. The UID is 32 hex digits from SHA-256 followed by `@ur.io`. A retry within the same use targets the same resource. Preserve CalDAV’s create-only condition, Google’s client-chosen id and Graph’s transaction id from those digits. A new tool call gets new ids. Before writing, check for the same title and start and answer `exists` on a match. For effect lookup read the UIDs on the stored calendar action, never infer them from an effect key.
 
 | Call | Untainted run | Tainted run |
 |---|---|---|
@@ -8170,11 +8265,11 @@ Without a tainted read first ("add lunch Friday at noon"), the add is W and goes
 
 **D-MAILCAL-8.** Keep mail references and the hash of exactly what the model read, whole calendar reads and a record of each write with its prior version when applicable. Exclude link secrets. Open the calendar app for corrections (QD-1662).
 
-**D-MAILCAL-9 (proposed).** Kind 25's action is `CanonicalAction` version 5, fields 50-56, with a repeated `CalendarEventAction` carrying each event whole, a change's or removal's expected revision among its fields, and the link's repo id and target binding its account and calendar, 57-59 reserved; `ApprovalDecision.selected`, field 14, lists the events approved, an empty list approving none. *Why:* D-MCP-17: an approver sees and binds every field the write acts on, and a decision that names no event writes none; a label and a host alone do not name one calendar.
+**D-MAILCAL-9 (proposed).** Kind 25's action is `CanonicalAction` version 5, fields 50-56, with a repeated `CalendarEventAction` carrying each event whole, a change's or removal's expected revision among its fields, and the link's repo id and target binding its account and calendar, 57-59 reserved; `ApprovalDecision.selected`, field 14, lists the events approved, an empty list approving none. Look up an added event by the UID on the stored calendar action (§23.8). *Why:* D-MCP-17: an approver sees and binds every field the write acts on, and a decision that names no event writes none; a label and a host alone do not name one calendar.
 
-**D-MAILCAL-10.** The person controls two independent settings. `mcp_mail` enables MCP mail and calendar access across sessions by default. The tools withhold sign-in codes and links from all models unless `sign_in_mail` is `allow`. Search applies both controls and excludes secret matches (QD-1630, QD-1631, QD-1658).
+**D-MAILCAL-10.** The person controls two independent settings. `mcp_mail` enables MCP mail and calendar access across sessions by default. The tools withhold sign-in codes and links from all models unless `sign_in_mail` is `allow`. Search applies both controls and excludes secret matches (QD-1630, QD-1631, QD-1658). Apply §23.4’s withholding to local and served hits on the asking device.
 
-**D-MAILCAL-11 (proposed).** A kind-25 write goes only to the link and target its decision binds, rechecked with the calendar's audience before each send, and each selected event only under its precondition, an addition's UID absent or a change's or removal's revision the one approved; each keeps a receipt in the approval ledger, fsynced before its request and after its answer, so a restart sends what was never sent, keeps what was answered, and settles a lost answer by the read its provider allows, an event it cannot settle staying uncertain and sent again only by the person's answer. *Why:* a label and a host do not name one calendar, and a person can repoint a link while an approval waits; a change or removal acts on an existing event, whose state after a lost answer shows neither which request changed it nor whom its provider mailed (DESIGN AU3, AU4).
+**D-MAILCAL-11 (proposed).** A kind-25 write goes only to the link and target its decision binds, rechecked with the calendar's audience before each send, and each selected event only under its precondition, an addition's UID absent or a change's or removal's revision the one approved; each keeps a receipt in the approval ledger, fsynced before its request and after its answer, so a restart sends what was never sent, keeps what was answered, and settles a lost answer by the read its provider allows, an event it cannot settle staying uncertain and sent again only by the person's answer. The original action id and event index bind each addition across selection, retry and lookup (§23.8). *Why:* a label and a host do not name one calendar, and a person can repoint a link while an approval waits; a change or removal acts on an existing event, whose state after a lost answer shows neither which request changed it nor whom its provider mailed (DESIGN AU3, AU4).
 
 ### 23.15 Questions
 
@@ -8274,6 +8369,8 @@ The owner's words, 2026-11-23:
 Missing: the request each call was sent and a way to check a rebuild against it; results past the caps; an external harness's calls as the model received them; and storage that does not repeat a session's whole context at every call.
 
 ### 24.4 What is kept
+
+A goal editor can cite only the session nodes it used. The person must grant history access and the nodes keep their taint (§29.7).
 
 **Mode on reopen (QD-1785).** Read `harnessMode` from the newest `model_change` on the path as §7.4 specifies. Earlier records without it ran guided.
 
@@ -8416,6 +8513,8 @@ A continued or forked run starts tainted if any node it takes into its context i
 *Answers folded elsewhere that also amend this section:* QD-1445 (§24.8).
 
 ### 24.8 External harnesses and the gateway
+
+At an attached task’s start the daemon adds the stage-2 provenance in RECORD §6.4. It holds no task text and is removed from the Team projection. Keep the normal ingest redaction for everything else.
 
 **Gateway grants (QD-1741, QD-1770).** §30.10’s device switch and warning apply. Keep the full encrypted record of gateway calls by default (CO-25).
 
@@ -8795,11 +8894,13 @@ The first two:
 
 **Adding a service** (Q-CONN-1). A policy update, never a release: URnetwork registers its public clients with the provider, passes the provider's own review where it has one (the gate, §19.2), writes the definition, its rules and its disclosure text, and the two policy signers sign a new policy, which devices take as they take any (§5.4). Staging's definitions name clients in projects of their own, with their own test users, as Google requires of each deployment tier (25.3), so tests never spend production's quota or touch its verification. A definition only narrows a connection made under an older one: a token goes only to API hosts that both the current definition and the connection's record list (25.6). Typed tools ship in releases; until a service has them, `service_call` serves it (Q-CONN-3). A policy past its `not_after` stops remote inference (§5.4), not connections, since a definition names only the person's own provider's hosts. A network's policy chooses which services its members may connect for agents (§16.4).
 
-**A person's own definition** (Q-CONN-2). On a desktop, `ur connect --issuer <url> --client-id <id> --api-host <host>… --scope <s>…` connects a provider no policy lists, such as a self-hosted Keycloak, Authentik, Forgejo or Nextcloud. The device reads the issuer's OIDC discovery, else RFC 8414's `/.well-known/oauth-authorization-server`; refuses an issuer that is not `https` or does not offer S256 PKCE; shows the issuer, the endpoints' hosts, the scopes and the API hosts on `/dev/tty`; and, once the person confirms, runs 25.5's flow with the loopback redirect the person registered for their own client. The definition lives in the connection's record, which no one else reads; its rules are the defaults alone, so every call that is not a `GET` or `HEAD` is a send, W in an untainted run (CO-40) and kind 26 in a tainted one, where it always goes to the person (25.10, §27.7); its model rule is `any`, and its disclosure `connect:custom` (25.12); a client secret the person's provider issued for that client lives only in the record too (25.6). An issuer at a private name of the network is reached over the overlay with its certificate pinned at save, as §23.7 reaches a calendar at home.
+**A person's own definition** (Q-CONN-2). On a desktop, `ur connect --issuer <url> --client-id <id> --api-host <host>… --scope <s>…` connects a provider no policy lists, such as a self-hosted Keycloak, Authentik, Forgejo or Nextcloud. At discovery, require an HTTPS OpenID provider with an ID token and S256 PKCE. Refuse RFC 8414 metadata alone with the OpenID explanation before opening the browser (QD-1584). The device shows the issuer, the endpoints' hosts, the scopes and the API hosts on `/dev/tty`; and, once the person confirms, runs 25.5's flow with the loopback redirect the person registered for their own client. The definition lives in the connection's record, which no one else reads; its rules are the defaults alone, so every call that is not a `GET` or `HEAD` is a send, W in an untainted run (CO-40) and kind 26 in a tainted one, where it always goes to the person (25.10, §27.7); its model rule is `any`, and its disclosure `connect:custom` (25.12); a client secret the person's provider issued for that client lives only in the record too (25.6). An issuer at a private name of the network is reached over the overlay with its certificate pinned at save, as §23.7 reaches a calendar at home.
 
 *Answers folded elsewhere that also amend this section:* QD-1440 (§25.12).
 
 ### 25.5 Connecting
+
+A custom `ur connect --issuer` requires OpenID discovery with an ID token (§25.4). The member-wide connection scope and removal rules still apply.
 
 | Rule | Value |
 |---|---|
@@ -8967,6 +9068,8 @@ Connection v1, JSON, the one file (connection.json, versionless) of a secret rep
 
 ### 25.10 Approvals and taint
 
+A `limited_use` sender gets `service_model` before any push to an attached session. A later restricted read blocks further steering and follow-up on that thread (§7.12).
+
 **Plan calls (QD-1742 through QD-1744).** §30.7 governs signed policy freshness, the hardware proof exception, refusal for `limited_use` and provider-only replay of sealed opaque reasoning. §46 keeps Google AI in Antigravity.
 
 | Call | Untainted run | Tainted run |
@@ -9121,7 +9224,7 @@ Private
 
 **D-CONN-1 (proposed).** Service definitions are signed in the compute policy's `services`, Google's and Microsoft's first, each naming its issuer and endpoint hosts, URnetwork's public client and redirect per platform, its features and their scopes, its API hosts and `service_call`'s rules; a service is added or narrowed by a policy update, never a release, and a token goes only to hosts that both the current definition and the connection's record list. *Why:* CO-36's "generally"; IC-9: signed, forward-only and never widened by a server; a new service should not wait on every store's review.
 
-**D-CONN-2 (proposed).** Only a person connects, on their own approval-capable device, in the system browser, with PKCE S256, a single-use `state`, a `nonce` and the ID token's checks, RFC 9207's `iss` where the provider sends it and a redirect path per issuer: loopback on desktops, `ASWebAuthenticationSession` on iOS, `AuthorizationClient` for Google on Android and the Auth Tab's App Link otherwise; the code is redeemed through the egress and never reaches a URnetwork server. *Why:* RFC 8252; RFC 9700; the directive; I-8.
+**D-CONN-2 (proposed).** Only a person connects, on their own approval-capable device, in the system browser, with PKCE S256, a single-use `state`, a `nonce` and the ID token's checks, RFC 9207's `iss` where the provider sends it and a redirect path per issuer: loopback on desktops, `ASWebAuthenticationSession` on iOS, `AuthorizationClient` for Google on Android and the Auth Tab's App Link otherwise; the code is redeemed through the egress and never reaches a URnetwork server. Refuse an OAuth-only issuer for `--issuer` before opening the browser (§25.4). *Why:* RFC 8252; RFC 9700; the directive; I-8.
 
 **D-CONN-3 (proposed).** A connection is one `Connection` record in its own owner-bound `secret` repo, with no label in the config and a versionless `connection.json` holding every OAuth credential it has: its refresh tokens, per platform where the provider binds them to a client, and any client secret its client needs, each written before its first use; access tokens live in memory only. *Why:* CO-37; I-7; DESIGN §8.5's `secret` kind; every admitted sidecar reads the config.
 
@@ -9323,6 +9426,8 @@ The `ip` is the host's overlay address as the config gives it (DESIGN §17.4), n
 
 ### 26.6 Publishing, visibility and hiding
 
+Compare labels and hides independently with `LabelMaxCount`. Discovery hides have their own `HideCount`. Return `commitState` errors to the editor and keep the sealed state and hook unchanged on refusal. At the limit, allow an existing hide, whole-device hide, confirmed unhide and label clearing (DESIGN §17.7).
+
 **Tag authorization (QD-1754).** DESIGN §8.8’s direct-admission set creates no tag owner. The mail indexer and enclave tags retain their own authorizers.
 
 **The repo.** One a network, of a new kind, `listeners`, shaped as the team directory is (DESIGN §11.12, §16.11):
@@ -9420,6 +9525,8 @@ Private
 **The network's narrowing.** Those who write the network's policy (DESIGN §7.5's roles) may narrow who publishes with the document's `listeners` block, `{"publish": ["tag:server", "autogroup:member"]}`, every subject by default; a device it leaves out publishes `withheld: "network"`. It never widens past the default.
 
 ### 26.7 Reaching a listed entry
+
+Where the listener resource specifies ports, intersect its reach with that set. Swap a narrowed listing and advance its generation before closing the removed flows. Keep unrelated flows and publications (DESIGN §17.8).
 
 **Tag authorization (QD-1754).** DESIGN §8.8’s direct-admission set creates no tag owner. The mail indexer and enclave tags retain their own authorizers.
 
@@ -9570,7 +9677,7 @@ No new metadata row: api-7's and evs-1's kind lists gain `listeners` (§14.6; Ap
 
 **D-LSTN-4 (proposed).** Every device's list is visible to the whole network; a person's devices publish only once that person has acknowledged `listeners:publish`, again at each new version, and each desktop only once the person has confirmed its own first list on it; tagged sidecars once an Owner or Admin has acknowledged it for the network, by §2.8's `disclosure-ack`, unless the document's `listeners` block leaves them out; a person hides an entry or a device, an opt-out the listeners rule and DESIGN's discovery both honor (D-LSTN-12). *Why:* CO-38, CO-39, CO-33, CO-41; no release or remote tap opens reach (Q-LSTN-8, Q-LSTN-9).
 
-**D-LSTN-5 (proposed).** The `listener:` resource with `dial` opens each listed `socket` and `map` entry of the subjects named, checked by the host against the set it last published; the implicit document carries it for tagged sources while the network's acknowledgment of `listeners:publish` stands, and Team's starting document and every new document for every client; it never opens a forward, rule 0's listeners, a `shared` port or a share's source. *Why:* CO-38, CO-39; owner decisions 50, 105, 120; I-10.
+**D-LSTN-5 (proposed).** The `listener:` resource with `dial` opens each listed `socket` and `map` entry of the subjects named, checked by the host against the set it last published; the implicit document carries it for tagged sources while the network's acknowledgment of `listeners:publish` stands, and Team's starting document and every new document for every client; it never opens a forward, rule 0's listeners, a `shared` port or a share's source. Intersect reach with the named ports. Advance the generation before closing flows for a removed port (§26.7). *Why:* CO-38, CO-39; owner decisions 50, 105, 120; I-10.
 
 **D-LSTN-6 (proposed).** Each entry's badge is the viewer's own evaluation of the host's rules with itself as the source, from the rows and the host's list; it changes nothing, and the host's hook decides every flow. *Why:* R-LSTN-5, R-LSTN-6.
 
@@ -9584,7 +9691,7 @@ No new metadata row: api-7's and evs-1's kind lists gain `listeners` (§14.6; Ap
 
 **D-LSTN-11 (proposed).** On a host that runs `ur daemon`, each entry of the listed set whose service type is known, by its person's label or its port, and on DESIGN §17.7.1's effective list joins the host's DNS-SD view as an own instance, `<description> :<port>`, while the host publishes its list, none where the host's own mDNS record holds its protocol and port; the host's watch answers it to each viewer its hook would admit, never through the `listeners` repo. *Why:* R-LSTN-10: the devices that may reach a listed web server or file share find it where they look; owner decision 778 has the host's hook decide who sees each record; Q-BRIDGE-10's curated types.
 
-**D-LSTN-12 (proposed).** A host keeps one set of hides, which `ur listeners hide` and `ur bridge discovery hide` both write and both views honor, keyed by protocol and port at the host's overlay address, else by instance; a hidden device publishes no instance there; `unhide` by either command is the person's confirmed act; `ur bridge discovery off` withholds Bonjour names alone and says that the list remains. *Why:* R-LSTN-10: no service a person hides in one view may still show in the other, and an unhide reopens an entry to the listeners rule (26.6).
+**D-LSTN-12 (proposed).** A host keeps one set of hides, which `ur listeners hide` and `ur bridge discovery hide` both write and both views honor, keyed by protocol and port at the host's overlay address, else by instance; a hidden device publishes no instance there; `unhide` by either command is the person's confirmed act; `ur bridge discovery off` withholds Bonjour names alone and says that the list remains. Check labels, listener hides and discovery hides independently, keeping shrinking and idempotent edits available at the limit (§26.6). *Why:* R-LSTN-10: no service a person hides in one view may still show in the other, and an unhide reopens an entry to the listeners rule (26.6).
 
 **D-LSTN-13 (proposed).** Two notices stay: DESIGN §17.7.1's tells of the services a computer announces by mDNS, named from the release unless turned off, and `listeners:publish` asks before a person's devices publish their listeners and covers those entries' Bonjour names, which exist only while the list is published; its text says that one hide takes a service from both. *Why:* each covers what its own publication shows, under its own owner decision (Q-BRIDGE-9; Q-LSTN-1, CO-33).
 
@@ -9763,6 +9870,8 @@ inputs      each input's session entry and part, the SHA-256 and size of what wa
 **Amended by the owner 2026-11-24 (QD-1371, the plan's reading).** What numbers do the classifier's verdict reasons and §27.7's always-ask rules take, which `AutoVerdict.reason`, `AutoVerdictBody.rules` and field 70 carry? *Answer:* They are numbered in the order §27.6 and §27.7 list them, zero being UNSPECIFIED, in record.proto beside `AutoVerdict`; `AutoVerdict.reason`, `AutoVerdictBody.rules` and CanonicalAction field 70's rules carry those numbers, and CACL-M12-01 validates field 70 against them. Why: deterministic, and the order is the design's.
 
 ### 27.7 Always ask
+
+Rule 17 applies to tainted attached requests, steers and follow-ups. Relay answers never substitute for this review or for a tool’s approval (§7.12).
 
 Whatever the classifier would say, a taint-driven approval goes to the person when any of these holds. Those that follow from the action alone the daemon writes into the action (field 70, 27.9), so the person's card says why it asks; the rest it checks at the decision and records in its `auto_verdict` entry, since a retried call must rebuild its action byte for byte (DESIGN §16.6) and those change with the member's history and the run:
 
@@ -10077,7 +10186,7 @@ Missing: a way for an agent to reach support at all, a conversation the app and 
 name: sidecar-support
 description: Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
   or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
-  or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.
+  or behaves unexpectedly and you cannot fix it, or when your person asks for support.
 ---
 - what it is: your person's one conversation with URnetwork's support team, the one the app's support tab
   shows; your messages appear there under your name, and your person sees each one and each reply
@@ -10622,6 +10731,10 @@ Missing: a unit above the agent, a file to carry it, a way to share it, schedule
 
 ### 29.4 What a program is
 
+**Approval identity (QD-1514).** The standing approval covers SHA-256 of the RFC 8785 canonical JSON for format 1. Include `format`, `kind`, `entry`, `inputs`, `agents` and `edges`. Preserve each input’s name, kind and prompt. Order agents by name and include their name, model, profile, tools, budget, instructions and role. Order edges by source, destination and kind using `from`, `to` and `kind`.
+
+Changing behavior requires a fresh approval. A program’s display name, description, favorite, trust, source, parent and seen counts stay outside this hash. Host derivation remains as in §29.11. A share id uses 16 random bytes in the same lowercase unpadded RFC 4648 base32 encoding, giving 26 characters. This id and the manifest hash serve different purposes.
+
 ```go
 // program.go; every leg but the VPN component's
 type Program struct {
@@ -10709,6 +10822,8 @@ type ProgramStep struct {
 
 ### 29.6 The program list
 
+Review a goal proposal on the program preview. Only the person can edit, accept or discard it (§29.7).
+
 The Harness screen gains a program list, built from the person's program records (29.13) and the live state of each of their harnesses (§7.10, CO-48):
 
 | Part | Shows |
@@ -10731,7 +10846,17 @@ The same through `ur program` (§15.1) and the sdk's `Programs()`: `List`, `Show
 
 **Verbatim.** The manifest, every agent's sessions as Pi's JSONL v3, exactly as `ur harness export` writes them (§7.7), and the files and blobs they name. A web search stays a stub (§7.7). First a review sheet: its agents and models; sessions and size; and counts of what the history holds that came from elsewhere or is the person's own: outside mail, calendar events, connected services' results, fetched pages, files, runs carrying the `private` mark, and untrusted items. Every text part passes §28.6's secret scan and the record's redaction patterns (§21.6); each match is replaced by `[removed]` and counted on the sheet. The person confirms, then picks where the file goes, or shares it (29.11).
 
-**For a goal.** The person types a goal, "just the part that drafts the weekly report". A Harness agent, `program-editor`, in the local profile under the person's model rules (§6.4) and charged as any run, reads the manifest and, where the person lets it, the history, and writes a `derived` program holding only the agents, instructions and inputs that goal needs, with a description. It is shown as a graph and as a diff of each agent's instructions before it is saved, and carries no history unless the person adds the parts the editor cites. Where the editor's run was tainted, as reading outside mail in the history taints it, the derived program is untrusted (29.9), since injected text could have steered what it wrote.
+**For a goal.** The person types a goal, "just the part that drafts the weekly report". A Harness agent, `program-editor`, in the local profile under the person's model rules (§6.4) and charged as any run, reads the manifest and, where the person lets it, the history, and proposes a `derived` program holding only the agents, instructions and inputs that goal needs, with a description. It is shown as a graph and as a diff of each agent's instructions before it is saved, and carries no history unless the person adds the parts the editor cites. Where the editor's run was tainted, as reading outside mail in the history taints it, the derived program is untrusted (29.9), since injected text could have steered what it wrote.
+
+**Editor authority (QD-1512).** For a goal export, the editor uses the person’s default model through the ordinary router. Apply any required disclosure for a `none` model in the attached run. Use fixed instructions in the binary and the local profile with no general tool. Only this editor has the following tools.
+
+| Tool | Authority |
+|---|---|
+| `program_manifest` | Read the manifest. |
+| `program_history` | Read history only with permission. Preserve the source nodes’ taint. Omit the tool if history was withheld. |
+| `program_propose` | Return a candidate derived program locally for §29.4 validation with citations to the session nodes used. |
+
+Nothing is saved, exported or shared by the editor. The person edits, accepts or discards the proposal on the preview. Reject malformed proposals back to the editor up to `ProgramSettings.EditorProposalMaxCount` (default three), then fail the export. A tainted editor run produces an untrusted derived program.
 
 ### 29.8 The `.agentx` format
 
@@ -10783,7 +10908,7 @@ An import's archive holds `agentx.json` alone, of kind `import`, its `import` ob
 
 **On time or Cheapest by** (CO-113). A schedule runs On time unless the person picks Cheapest by its deadline, which the schedule sheet offers only when some equivalent offer is at least 10% cheaper for the program's last run (§6.6.1): the picked seller's own batch tier or a cheaper later hour, or, for a model the person opened with Any verified seller, another seller's. Its runs take the cheapest offer that meets the deadline (K-137), wait only at a start or between steps that share no context, and move to the interactive tier when a batch call passes its window (K-138) or the run falls behind a steady pace to its deadline. The schedule's card shows what waiting saved this month. Cheapest by changes when a run starts and which equivalent seller serves it, never its model (IC-30), and its standing approval covers it as before.
 
-**The standing approval.** Scheduling is outward kind 29, `program_schedule` (§16.3), approved on an approval-capable device as any O call is (DESIGN §16.6). Its card shows: the program by name and its manifest's SHA-256; the trigger and runner; each agent with its model, and each `none`-labeled provider's disclosure, which this approval acknowledges for these runs (§2.8); the tools the agents may use; the outward scope, mail recipients and domains, calendars by link, connected services by connection and method, and hosts the agents may fetch from; whether its runs may finish their own open threads, merging the program's own branches by each repository's practice and pushing within that scope (§36.16); and the budget per run and per month, within the person's ceilings (§16.4). The approval, recorded as I-8 requires, names the manifest's hash, so a change to the program voids it: the next run pauses at its start until the person approves again.
+**The standing approval.** Scheduling is outward kind 29, `program_schedule` (§16.3), approved on an approval-capable device as any O call is (DESIGN §16.6). Its card shows: the program by name and its manifest's SHA-256; the trigger and runner; each agent with its model, and each `none`-labeled provider's disclosure, which this approval acknowledges for these runs (§2.8); the tools the agents may use; the outward scope, mail recipients and domains, calendars by link, connected services by connection and method, and hosts the agents may fetch from; whether its runs may finish their own open threads, merging the program's own branches by each repository's practice and pushing within that scope (§36.16); and the budget per run and per month, within the person's ceilings (§16.4). The approval, recorded as I-8 requires, names §29.4’s canonical manifest hash, so a change to behavior voids it: the next run pauses at its start until the person approves again.
 
 **A template's standing approval** (§41.12) is narrower. Its outward scope is the repositories it names: branches under `ur/<template>/` there and its own pull requests, and no mail, calendar or other service. Installing or updating a template files it too, and covers the install's first pull request where that holds only the previewed files (§41.7). Its runs never push to a default or protected branch and never merge, whatever §36.16 lets a program's standing approval include. Each of its pull requests comes from a run that read untrusted input, so it is parked for the person as below, as the owner kept (CO-94, item 5).
 
@@ -10792,6 +10917,8 @@ An import's archive holds `agentx.json` alone, of kind `import`, its `import` ob
 **A morning digest** (Q-MAILCAL-12) is now a program the person can schedule: its agent reads unread mail, which taints its run, and writes the summary into the person's vault with a notice, neither of them outward, so it runs unattended to the end; a digest that mailed the summary would pause at the send. The built-in summary stays on request (§23).
 
 ### 29.11 Sharing
+
+The 26-character share id encodes 16 random bytes in lowercase unpadded RFC 4648 base32 (§29.4). Keep the existing host derivation and use the behavior hash only for approvals.
 
 Preserve entry 27’s per-member TLS page, its full audience and host choices including islands, and the ability to approve schedules ahead of time. The manifest-only import rule in §29.8 also applies to a shared file (entry 28 item 10, QD-1639 through QD-1641 and QD-1645).
 
@@ -10847,21 +10974,21 @@ A run names its program in its first session entry (29.5); a scheduled run's ent
 
 ### 29.15 Decisions proposed
 
-**D-PROG-1 (proposed).** A program is the unit above agents: a manifest of agents with roles, edges, an entry agent and inputs, of kind `prompt`, `imported` or `derived`; every agent carries its program's id, a new session's prompt starts a program, and a child takes its parent's (29.4, 29.5). *Why:* CO-50.
+**D-PROG-1 (proposed).** A program is the unit above agents: a manifest of agents with roles, edges, an entry agent and inputs, of kind `prompt`, `imported` or `derived`; every agent carries its program's id, a new session's prompt starts a program, and a child takes its parent's (29.4, 29.5). §29.4 binds format 1 behavior with SHA-256 of its RFC 8785 encoding. *Why:* CO-50.
 
-**D-PROG-2 (proposed).** The Harness screen's program list, `ur program` and the sdk's `Programs()`; export, import, trust, share and schedule are the person's actions on their own devices, and no Harness or MCP tool takes them (29.6). *Why:* CO-50; I-7, I-8; Q-PROG-8.
+**D-PROG-2 (proposed).** The Harness screen's program list, `ur program` and the sdk's `Programs()`; export, import, trust, share and schedule are the person's actions on their own devices, and no Harness or MCP tool takes them (29.6). The goal editor returns a proposal to the person’s preview (§29.7). *Why:* CO-50; I-7, I-8; Q-PROG-8.
 
-**D-PROG-3 (proposed).** Export verbatim writes the manifest, every agent's sessions as Pi's JSONL v3 and the files they name, after a review sheet, the secret scan's and redaction patterns' matches removed; export for a goal writes a `derived` program by a Harness agent under the person's model rules, previewed before it is saved, with no history unless added (29.7). *Why:* CO-50; §7.7, §21.6, §28.6.
+**D-PROG-3 (proposed).** Export verbatim writes the manifest, every agent's sessions as Pi's JSONL v3 and the files they name, after a review sheet, the secret scan's and redaction patterns' matches removed; goal export offers only a candidate, with no history unless permitted (29.7). The local editor uses the default model, cites its sources through `program_propose` and cannot save, export or share the result. *Why:* CO-50; §7.7, §21.6, §28.6.
 
 **D-PROG-4 (proposed).** `.agentx` is a gzip-compressed POSIX tar of `agentx.json`, `agents/`, `graph.json` and, optionally, `schedule.json`, `sessions/`, `files/` and `SIGNATURE`, under fixed limits, and a reader refuses anything else (29.8). *Why:* CO-50; an archive's paths, links and size are the usual ways an import attacks its reader.
 
-**D-PROG-5 (proposed).** An import, and a derived program a tainted run wrote, is untrusted until the person trusts it after reading it: its runs start tainted, its history is untrusted always, its schedule arrives off, it cannot be scheduled, and nothing runs before the person starts it (29.7, 29.9). *Why:* I-9; Q-PROG-6.
+**D-PROG-5 (proposed).** An import, and a derived program a tainted run wrote, is untrusted until the person trusts it after reading it: its runs start tainted, its history is untrusted always, its schedule arrives off, it cannot be scheduled, and nothing runs before the person starts it (29.7, 29.9). History access preserves node taint and the editor’s taint makes the derived program untrusted. *Why:* I-9; Q-PROG-6.
 
 **D-PROG-6 (proposed).** Schedules run daily, weekly, every N hours or once, on a runner among the person's desktops, servers and agents' enclave, with a catch-up window, one run at a time (29.10). *Why:* CO-51 (Q-PROG-1).
 
-**D-PROG-7 (proposed).** A schedule takes a standing approval, kind 29, naming the manifest's hash, tools, outward scope, budgets and providers' disclosures; a scheduled run proceeds inside it, and anything outside it, any action a person decides for another reason and any outward action after untrusted input are parked until the person decides or the pause limit expires them, the run going on with what doesn't need them (§34.6); the safety classifier decides nothing there (29.10). *Why:* CO-51 (Q-PROG-2, Q-PROG-9); I-8, I-9.
+**D-PROG-7 (proposed).** A schedule takes a standing approval, kind 29, naming the manifest's hash, tools, outward scope, budgets and providers' disclosures; a scheduled run proceeds inside it, and anything outside it, any action a person decides for another reason and any outward action after untrusted input are parked until the person decides or the pause limit expires them, the run going on with what doesn't need them (§34.6); the safety classifier decides nothing there (29.10). A behavioral change invalidates the approval. Display and review metadata stay outside the hash (§29.4). *Why:* CO-51 (Q-PROG-2, Q-PROG-9); I-8, I-9.
 
-**D-PROG-8 (proposed).** A share is kind 28 and a system publish of the sidecar's fixed program page at the member's own `programs-<h>` host, served by their devices running `ur daemon` and their agents' enclave, on every plan, until revoked, counting as no endpoint; the description is public, and the graph and file need Sign in with URnetwork (29.11). *Why:* CO-50, CO-51 (Q-PROG-3 to Q-PROG-5, Q-PROG-7); DESIGN §13.7 (owner decision 811).
+**D-PROG-8 (proposed).** A share is kind 28 and a system publish of the sidecar's fixed program page at the member's own `programs-<h>` host, served by their devices running `ur daemon` and their agents' enclave, on every plan, until revoked, counting as no endpoint; the description is public, and the graph and file need Sign in with URnetwork (29.11). A fresh 16-byte share id uses 26 lowercase unpadded base32 characters, independently of the approval hash. *Why:* CO-50, CO-51 (Q-PROG-3 to Q-PROG-5, Q-PROG-7); DESIGN §13.7 (owner decision 811).
 
 **D-PROG-9 (proposed).** A Team's `programs.share` is `anyone`, `team` or `off`, set by an Owner or Admin (29.12). *Why:* a Team's programs hold the team's work, and its admins already choose what the team publishes (DESIGN §8.5).
 
@@ -14944,7 +15071,7 @@ It changes DESIGN §16.7, whose `ur install` and `ur uninstall` take one name ea
 | Its write renames a temporary file over the path, so a file that is a link, as a dotfiles folder makes it, becomes a plain file | `mcp/harness_install.go:698-733` |
 | Grok Build's TUI, `grok`, reads `~/.grok/`, not `~/.cursor/`, which its Agents Window and the legacy Cursor CLI read; the design has `ur install grok` write `~/.cursor`'s files alone, for all three | DESIGN §16.7; §7.12; findings §1 |
 | Today's `uninstall-harness` takes only the gateway's settings out, restoring what `--default` replaced and revoking the grant; the design's `ur uninstall` removes exactly what the install wrote, naming any skill file changed since | `cli/cmd_gateway_uninstall.go:1-10`; DESIGN §16.7's Uninstall |
-| Which harnesses each release sets up: `claude`, `codex` and `grok` now; `agy`, `gemini` and `copilot` each in the first release after its install code and conformance tests pass, all three by M10's exit; the others the gateway serves, through `ur gateway config <h>` and `ur gateway run` | owner decision 819; DESIGN §16.18; §7.12; §8.8 |
+| Which harnesses each release sets up: `claude`, `codex` and `grok` now; `agy`, `gemini` and `copilot` each in its first qualified release after a pinned live pass; the others the gateway serves, through `ur gateway config <h>` and `ur gateway run` | owner decision 819; DESIGN §16.18; §7.12; §8.8 |
 | install.sh takes no arguments, puts `/usr/local/bin/ur` (Linux) or `/usr/local/lib/ur/ur.app` with its links (macOS) in place, and ends by running `ur --version`; the served copy still refuses, its key not yet made; packages install `/usr/bin/ur`; Windows takes the `.zip` by hand; nothing removes ur | DESIGN §4.10; mmm `ur.io/astro/public/app/install.sh` at origin/main 5b6af969f |
 | `ur install-daemon` writes the unit, LaunchAgent `network.ur.ur.<i>`, systemd user unit `ur@<i>` with its socket unit while a gateway grant stands and linger on a headless host, or Task Scheduler task `URnetwork\ur-<i>`, and the native host's manifests for the default instance; `uninstall-daemon [--purge]` retires the device's indexer designations first, with `--purge` signs every network out, then removes the unit, the manifests and, with `--purge`, `<state>` | DESIGN §5.8; `cli/cmd_install_daemon.go:1-10`; `cli/unit.go:92-166`; `cli/native_host_manifest.go:1-12` |
 | `<state>` is `~/Library/Application Support/ur/<i>`, `$XDG_STATE_HOME/ur/<i>` or `%LOCALAPPDATA%\URnetwork\ur\<i>`, holding the keys, the record's spool, restore points, local models and, on Community, a store this device holds; the system's key store holds the item that wraps U | DESIGN §5.9, §11.13.1; `state_dir.go:76-110`; §6.5 |
@@ -20179,7 +20306,7 @@ What the design supports, for every page and email that speaks of the labs (mmm/
 
 ### 47.16 Phasing
 
-- **Before the merge** (D-FL-7, as the owner decided, CO-115): the texts of 47.8, which ride the signed policy as drafts until a release first shows them (§2.8), `harness:<binary>`'s with M11's attached sessions and `plan:chatgpt`'s and `plan:grok`'s with M12a's plans, but for the line on what TEE only keeps; and `ur install <binary>`'s first line of 47.7 above its question, with M3's install (DESIGN §16.7), and Antigravity's, Gemini CLI's and Copilot CLI's with theirs, by M10's exit. FL-7 and FL-9 gate version 0.
+- **Before the merge** (D-FL-7, as the owner decided, CO-115): the texts of 47.8, which ride the signed policy as drafts until a release first shows them (§2.8), `harness:<binary>`'s with M11's attached sessions and `plan:chatgpt`'s and `plan:grok`'s with M12a's plans, but for the line on what TEE only keeps; and `ur install <binary>`'s first line of 47.7 above its question, with M3's install (DESIGN §16.7), and Antigravity's, Gemini CLI's and Copilot CLI's with their live-qualified installs (DESIGN §16.7). FL-7 and FL-9 gate version 0.
 - **The second pass, after entry 19's fold:** D-FL-1 on M11's attached sessions; D-FL-2 on M11's MCP server and M12a's gateway; D-FL-3 on M13a’s support; the checklist's line with entry 8's one preview (§38.8), and on standard output with its `--yes` and `--dry-run` (§38.9); and with D-FL-1 and D-FL-2, the texts' line on what TEE only keeps and the install's second line, each text in a new version, whose grace is 14 days since it narrows what is read (§2.8). FL-1 to FL-6, FL-8 and FL-10 gate it.
 - **ur.io:** the rows of 47.9 with the security page, which the outbound plan's footprint fixes publish before any send (Q-OB-1), and on the Bot page with Bot's.
 - **Effort:** about 1 to 1.5 engineer-months by inference, track H's and the apps', none of it waiting on another company: the asking device's and the session's checks 0.15-0.25; MCP's gate by run handle and `ur status`'s line 0.25-0.4; support's rule 0.05-0.1; the install's line 0.05-0.1; the texts and the conformance run's reading of the labs' pages 0.1-0.2; the FL tests 0.25-0.5.
@@ -21649,7 +21776,7 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-CPHASE-8 | §19 | Each milestone's entry re-checks the outside facts its scope builds on (19.8), dated, recording a change in 19.6 and, where a disclosure states the fact, as a new version (§2.8); facts about outside parties are informative and dated, and what URnetwork requires of a party is normative. |
 | D-CPHASE-9 | §19 | Web search's signer is built only after G-SRCH-parallel's load test passes; Parallel is told the payer address and the volume expected before users search, a notice and not an agreement; Tavily's keyless search over x402 is the named fallback (§21.15); and Parallel's failure rate comes from devices' outcome reports, kept only as hourly counts across all networks (§21.8). |
 | D-CPHASE-10 | §19 | The enclave platform lands at M8 with the cloud wizard, for the person's own Google Cloud project or AWS account: the image and its measurements, the CPU verifier, devices' verification and admission, the agents' container, the SSH client and server and both cloud adapters; agents' enclaves there run external harnesses through `ur mcp` at M8, the Harness's own use of them following at M11; the broker's orchestrator and the Bittensor providers stay at M14 on the same platform. |
-| D-CPHASE-11 | §19 | Models in attached harnesses land at M11 with the Harness, the catalog and `ur models`; the apps' picker lists harness models when the picker lands; nothing they need comes later. |
+| D-CPHASE-11 | §19 | Models in attached harnesses land at M11 with the Harness, the catalog and `ur models`: the offers, the run tools and `ur run`, §20.7's `run` messages, each harness's documented delivery paths with their conformance switches and fallback, the approvals relay and the `harness:<binary>` disclosures; the apps' picker lists harness models when the picker lands. Nothing they need comes later: §20.7's threads are M11's, and the vault, `ur install`, `ur mcp` and `ur hook` are DESIGN's, before M10's exit, with the installation target in Q-SKILL-10 subject to the live evidence in DESIGN §16.7. For M11 offers and delivery follow §7.12’s narrower per-session and path rules. |
 | D-CPHASE-12 | §19 | The integration skills land with their features: the core `sidecar` and `sidecar-git` with `ur install` at DESIGN's M3, `sidecar-models` at M11, `sidecar-calendar` and `sidecar-programs` at M13a, `sidecar-support` at M13a, `sidecar-connections` at M13b, and the rest at DESIGN's milestones, each area's later parts with their features. |
 | D-SKILL-1 | §20 | Two new owner-bound kinds: `agents` (one per member per network, written only by the member's own devices and agents) and `agent` (one per agent, taking deposits). |
 | D-SKILL-2 | §20 | Status is mechanical and versionless; summaries are the agent's, versioned. |
@@ -21694,9 +21821,9 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-MAILCAL-6 | §23 | `calendar_list` is R with an untrusted result; `calendar_add`, `calendar_update` and `calendar_delete` are W in an untainted Harness run and outward kind 25 in a tainted one, an MCP session's run counting as tainted (Q-CONN-14), and for any event with attendees, one approval to a call, each event shown whole as untrusted text and switchable. |
 | D-MAILCAL-7 | §23 | The tools run in the local profile, through MCP, and in the person's own enclave as one of their devices, where a run that uses them takes the `private` mark and, in an enclave that reaches out, uses no tool of the agents' container but by the person's kind 24. |
 | D-MAILCAL-8 | §23 | Keep mail references and the hash of exactly what the model read, whole calendar reads and a record of each write with its prior version when applicable. Exclude link secrets. Open the calendar app for corrections (QD-1662). |
-| D-MAILCAL-9 | §23 | Kind 25's action is `CanonicalAction` version 5, fields 50-56, with a repeated `CalendarEventAction` carrying each event whole, a change's or removal's expected revision among its fields, and the link's repo id and target binding its account and calendar, 57-59 reserved; `ApprovalDecision.selected`, field 14, lists the events approved, an empty list approving none. |
-| D-MAILCAL-10 | §23 | The person controls two independent settings. `mcp_mail` enables MCP mail and calendar access across sessions by default. The tools withhold sign-in codes and links from all models unless `sign_in_mail` is `allow`. Search applies both controls and excludes secret matches (QD-1630, QD-1631, QD-1658). |
-| D-MAILCAL-11 | §23 | A kind-25 write goes only to the link and target its decision binds, rechecked with the calendar's audience before each send, and each selected event only under its precondition, an addition's UID absent or a change's or removal's revision the one approved; each keeps a receipt in the approval ledger, fsynced before its request and after its answer, so a restart sends what was never sent, keeps what was answered, and settles a lost answer by the read its provider allows, an event it cannot settle staying uncertain and sent again only by the person's answer. |
+| D-MAILCAL-9 | §23 | Kind 25's action is `CanonicalAction` version 5, fields 50-56, with a repeated `CalendarEventAction` carrying each event whole, a change's or removal's expected revision among its fields, and the link's repo id and target binding its account and calendar, 57-59 reserved; `ApprovalDecision.selected`, field 14, lists the events approved, an empty list approving none. Look up an added event by the UID on the stored calendar action (§23.8). |
+| D-MAILCAL-10 | §23 | The person controls two independent settings. `mcp_mail` enables MCP mail and calendar access across sessions by default. The tools withhold sign-in codes and links from all models unless `sign_in_mail` is `allow`. Search applies both controls and excludes secret matches (QD-1630, QD-1631, QD-1658). Apply §23.4’s withholding to local and served hits on the asking device. |
+| D-MAILCAL-11 | §23 | A kind-25 write goes only to the link and target its decision binds, rechecked with the calendar's audience before each send, and each selected event only under its precondition, an addition's UID absent or a change's or removal's revision the one approved; each keeps a receipt in the approval ledger, fsynced before its request and after its answer, so a restart sends what was never sent, keeps what was answered, and settles a lost answer by the read its provider allows, an event it cannot settle staying uncertain and sent again only by the person's answer. The original action id and event index bind each addition across selection, retry and lookup (§23.8). |
 | D-CTXH-1 | §24 | Every Harness run keeps its whole context history in the author's vault: one `session_entry` per message of its session tree, large parts as `session_blob` entries referenced by SHA-256, and each `model_call` naming the messages it read and wrote and its request's hash. |
 | D-CTXH-2 | §24 | Deduplication is the tree's, on the device and within a run: each message written once, calls naming it, the gateway matching requests by chain hash and repeated items by `same_as`; nothing is shared across runs or deduplicated on a server. |
 | D-CTXH-3 | §24 | Parts are kept whole up to 64 MiB in 8 MiB blobs, §22.7's 64 KiB fetch cap lifted, under DESIGN §16.7's run-hour budget. |
@@ -21711,7 +21838,7 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-CTXH-12 | §24 | Session entries ride in the pushes their calls' `model_call` entries make, or leave at a turn's end or after 60 s, never in a push of their own at each call; an agents' enclave writes them as any of the member's devices does (CO-43). |
 | D-CTXH-13 | §24 | On Community history lives in the network's current store, the network store or the device's island ([owner decision 816](DESIGN.md#od-816)), and 24.10's caps take the store's size from its holder: the stop at 90% and the warning at 80% are of the holder's cap where its person set one, and on an unbounded store of the holder's disk, whatever filled it; the network's one member's share is all of it; a member's devices enforce them from the vault's totals and the holder's storage service's status, counting a write queue as pushed while the holder is away, so history never queues past a cap; and only what a relay carries between a device and the holder counts toward transfer. |
 | D-CONN-1 | §25 | Service definitions are signed in the compute policy's `services`, Google's and Microsoft's first, each naming its issuer and endpoint hosts, URnetwork's public client and redirect per platform, its features and their scopes, its API hosts and `service_call`'s rules; a service is added or narrowed by a policy update, never a release, and a token goes only to hosts that both the current definition and the connection's record list. |
-| D-CONN-2 | §25 | Only a person connects, on their own approval-capable device, in the system browser, with PKCE S256, a single-use `state`, a `nonce` and the ID token's checks, RFC 9207's `iss` where the provider sends it and a redirect path per issuer: loopback on desktops, `ASWebAuthenticationSession` on iOS, `AuthorizationClient` for Google on Android and the Auth Tab's App Link otherwise; the code is redeemed through the egress and never reaches a URnetwork server. |
+| D-CONN-2 | §25 | Only a person connects, on their own approval-capable device, in the system browser, with PKCE S256, a single-use `state`, a `nonce` and the ID token's checks, RFC 9207's `iss` where the provider sends it and a redirect path per issuer: loopback on desktops, `ASWebAuthenticationSession` on iOS, `AuthorizationClient` for Google on Android and the Auth Tab's App Link otherwise; the code is redeemed through the egress and never reaches a URnetwork server. Refuse an OAuth-only issuer for `--issuer` before opening the browser (§25.4). |
 | D-CONN-3 | §25 | A connection is one `Connection` record in its own owner-bound `secret` repo, with no label in the config and a versionless `connection.json` holding every OAuth credential it has: its refresh tokens, per platform where the provider binds them to a client, and any client secret its client needs, each written before its first use; access tokens live in memory only. |
 | D-CONN-4 | §25 | Google issues grants by platform client. Every consented device receives seals for all tokens. Android takes access tokens for service calls from `AuthorizationClient`; Microsoft's one token serves every device and is written back at each refresh; a strict provider's devices refresh one at a time under a refresh attempt in the repo, which only its written answer or a new connection ends, each generation of a token presented once, a late answer dropped once the person has connected again, and a lost answer recovered only within the provider's grace period, else the connection rejected until the person connects again; no device refreshes an idle connection. |
 | D-CONN-5 | §25 | Agents use connections through typed tools, the calendar's first, and three generic tools: `connections_list` (R), `connection_request` (R, answered only by the person) and `service_call`, whose daemon attaches the token for one call to the connection's API hosts and returns no credential. |
@@ -21728,14 +21855,14 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-LSTN-2 | §26 | Discovery reads only the OS's socket tables and the device's own bridge state, every 15 s and at a live ask, and never connects to a port; program names and labels are capped at 64 characters and stay their writer's word. |
 | D-LSTN-3 | §26 | One `listeners` repo a network, of a kind whose readers are every admitted sidecar and whose writers each write only their own versionless `s/<sidecar_id>`, which no document widens or narrows. |
 | D-LSTN-4 | §26 | Every device's list is visible to the whole network; a person's devices publish only once that person has acknowledged `listeners:publish`, again at each new version, and each desktop only once the person has confirmed its own first list on it; tagged sidecars once an Owner or Admin has acknowledged it for the network, by §2.8's `disclosure-ack`, unless the document's `listeners` block leaves them out; a person hides an entry or a device, an opt-out the listeners rule and DESIGN's discovery both honor (D-LSTN-12). |
-| D-LSTN-5 | §26 | The `listener:` resource with `dial` opens each listed `socket` and `map` entry of the subjects named, checked by the host against the set it last published; the implicit document carries it for tagged sources while the network's acknowledgment of `listeners:publish` stands, and Team's starting document and every new document for every client; it never opens a forward, rule 0's listeners, a `shared` port or a share's source. |
+| D-LSTN-5 | §26 | The `listener:` resource with `dial` opens each listed `socket` and `map` entry of the subjects named, checked by the host against the set it last published; the implicit document carries it for tagged sources while the network's acknowledgment of `listeners:publish` stands, and Team's starting document and every new document for every client; it never opens a forward, rule 0's listeners, a `shared` port or a share's source. Intersect reach with the named ports. Advance the generation before closing flows for a removed port (§26.7). |
 | D-LSTN-6 | §26 | Each entry's badge is the viewer's own evaluation of the host's rules with itself as the source, from the rows and the host's list; it changes nothing, and the host's hook decides every flow. |
 | D-LSTN-7 | §26 | `LISTENERS` and `LISTENERS_RESULT` (0x1901, 0x1902) ride the control class, apart from DESIGN §17.7.1's data-class watch, into which they do not fold: any admitted sidecar of the network asks, at most once in 10 s, and own-view and hidden entries go only to the host's person's own devices. |
 | D-LSTN-8 | §26 | `listeners_list` is R in the local and enclave profiles and through MCP, other devices' words as capped tokens between untrusted-data markers without taint, their free text only with `untrusted: include`, which taints first, and opening an entry stays an ordinary dial under the ACL, with no new outward kind. |
 | D-LSTN-9 | §26 | "Map it" runs `ur bridge expose` on the enclave over its sponsor's own confirmed `root` session, so the enclave signs the map as its host and its `expose` request waits for the sponsor's approval; the map ends with its incarnation. |
 | D-LSTN-10 | §26 | A flow the listeners rule admits is delivered through the host's `ur tun` where it runs (`Deliver`), from the source's overlay address, or from `<block>.0.1` and an allocated port where the flow's source address is not its principal's own, a translated flow's `<block>.0.46` among them; else to a non-loopback address of the host, through its VPN component's map on an app host; never at `127.0.0.1`; a port a second socket binds on a narrower address admits none; a removal reaches the hook at discovery, before the next publish. |
 | D-LSTN-11 | §26 | On a host that runs `ur daemon`, each entry of the listed set whose service type is known, by its person's label or its port, and on DESIGN §17.7.1's effective list joins the host's DNS-SD view as an own instance, `<description> :<port>`, while the host publishes its list, none where the host's own mDNS record holds its protocol and port; the host's watch answers it to each viewer its hook would admit, never through the `listeners` repo. |
-| D-LSTN-12 | §26 | A host keeps one set of hides, which `ur listeners hide` and `ur bridge discovery hide` both write and both views honor, keyed by protocol and port at the host's overlay address, else by instance; a hidden device publishes no instance there; `unhide` by either command is the person's confirmed act; `ur bridge discovery off` withholds Bonjour names alone and says that the list remains. |
+| D-LSTN-12 | §26 | A host keeps one set of hides, which `ur listeners hide` and `ur bridge discovery hide` both write and both views honor, keyed by protocol and port at the host's overlay address, else by instance; a hidden device publishes no instance there; `unhide` by either command is the person's confirmed act; `ur bridge discovery off` withholds Bonjour names alone and says that the list remains. Check labels, listener hides and discovery hides independently, keeping shrinking and idempotent edits available at the limit (§26.6). |
 | D-LSTN-13 | §26 | Two notices stay: DESIGN §17.7.1's tells of the services a computer announces by mDNS, named from the release unless turned off, and `listeners:publish` asks before a person's devices publish their listeners and covers those entries' Bonjour names, which exist only while the list is published; its text says that one hide takes a service from both. |
 | D-LSTN-14 | §26 | On Community the `listeners` repo lives in the network's current store ([owner decision 816](DESIGN.md#od-816)): with a network store it holds every device's file, and `List` shows everyone's as on Pro and Team; on an island it holds its own device's file and those of the sidecars that device admitted, and every peer's entries come only by the live ask, which opening the section and `Refresh` with no device name make toward each online client of the network, and the desktop menu toward each online device at most once a minute and 16 devices an opening, over the one session two unpaired islands of a network hold, which carries that ask and the dials to the entries listed to every client and never a remote Harness's attach (DESIGN §8's D-ACL-28, which the owner's answer 24 keeps open to every enrolled device of the network), or, toward a device paired with this one, over the pairing, under which that device's island admits this one in its own config, so its entries are reached, and its Harness attached (§7.10), as that island's policy allows (DESIGN §7.9's pairing; answer 19), each answer shown as asked live and never stored. A host answers an asker outside its own store, paired or not, with `asker_view` in `LISTENERS_RESULT`: its overlay address and private name as its store's config gives them, and each entry's badge as its own hook would decide that asker's flow; own-view and hidden entries go to no other store's device but one paired with the host, the member's device there. Every surface that lists listeners, the apps' section, the desktop menu (DESIGN-UI.md's D3) and `ur listeners`, reads `Listeners()` and so shows the same, `List` answering 26.8's shape. |
 | D-SAFE-1 | §27 | Once a person has connected a service, every `service_call` from a run that has read nothing untrusted is R or W, sends and calls the definition does not classify included, recorded and rate-limited, with no approval; in a tainted run its writes and sends are kind 26. |
@@ -21759,14 +21886,14 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-SUP-10 | §28 | Support is free; agents' limits are 28.14's; an outbox posts each message under one `client_ref` for up to 7 days; no refusal or outage stops a run. |
 | D-SUP-11 | §28 | Ship the typed log and local preview in M11. M13a includes the support conversation, client and service. G-SUP-service requires a working service with the §28.16 additions, signed host and disclosure. Without the host the outbox retains messages. Human triage is sufficient. The enclave agent keeps its milestone and G5 follows v1. |
 | D-SUP-12 | §28 | Support's triage may give entries to a hosted model, Anthropic's today, whose provider reads them as a subprocessor that `support:urnetwork` names with its retention, under an agreement that bars training on them; triage gives it only entries sent under a disclosure version that names it, and a new provider, or a longer retention, is a new version with no grace. |
-| D-PROG-1 | §29 | A program is the unit above agents: a manifest of agents with roles, edges, an entry agent and inputs, of kind `prompt`, `imported` or `derived`; every agent carries its program's id, a new session's prompt starts a program, and a child takes its parent's (29.4, 29.5). |
-| D-PROG-2 | §29 | The Harness screen's program list, `ur program` and the sdk's `Programs()`; export, import, trust, share and schedule are the person's actions on their own devices, and no Harness or MCP tool takes them (29.6). |
-| D-PROG-3 | §29 | Export verbatim writes the manifest, every agent's sessions as Pi's JSONL v3 and the files they name, after a review sheet, the secret scan's and redaction patterns' matches removed; export for a goal writes a `derived` program by a Harness agent under the person's model rules, previewed before it is saved, with no history unless added (29.7). |
+| D-PROG-1 | §29 | A program is the unit above agents: a manifest of agents with roles, edges, an entry agent and inputs, of kind `prompt`, `imported` or `derived`; every agent carries its program's id, a new session's prompt starts a program, and a child takes its parent's (29.4, 29.5). §29.4 binds format 1 behavior with SHA-256 of its RFC 8785 encoding. |
+| D-PROG-2 | §29 | The Harness screen's program list, `ur program` and the sdk's `Programs()`; export, import, trust, share and schedule are the person's actions on their own devices, and no Harness or MCP tool takes them (29.6). The goal editor returns a proposal to the person’s preview (§29.7). |
+| D-PROG-3 | §29 | Export verbatim writes the manifest, every agent's sessions as Pi's JSONL v3 and the files they name, after a review sheet, the secret scan's and redaction patterns' matches removed; goal export offers only a candidate, with no history unless permitted (29.7). The local editor uses the default model, cites its sources through `program_propose` and cannot save, export or share the result. |
 | D-PROG-4 | §29 | `.agentx` is a gzip-compressed POSIX tar of `agentx.json`, `agents/`, `graph.json` and, optionally, `schedule.json`, `sessions/`, `files/` and `SIGNATURE`, under fixed limits, and a reader refuses anything else (29.8). |
-| D-PROG-5 | §29 | An import, and a derived program a tainted run wrote, is untrusted until the person trusts it after reading it: its runs start tainted, its history is untrusted always, its schedule arrives off, it cannot be scheduled, and nothing runs before the person starts it (29.7, 29.9). |
+| D-PROG-5 | §29 | An import, and a derived program a tainted run wrote, is untrusted until the person trusts it after reading it: its runs start tainted, its history is untrusted always, its schedule arrives off, it cannot be scheduled, and nothing runs before the person starts it (29.7, 29.9). History access preserves node taint and the editor’s taint makes the derived program untrusted. |
 | D-PROG-6 | §29 | Schedules run daily, weekly, every N hours or once, on a runner among the person's desktops, servers and agents' enclave, with a catch-up window, one run at a time (29.10). |
-| D-PROG-7 | §29 | A schedule takes a standing approval, kind 29, naming the manifest's hash, tools, outward scope, budgets and providers' disclosures; a scheduled run proceeds inside it, and anything outside it, any action a person decides for another reason and any outward action after untrusted input are parked until the person decides or the pause limit expires them, the run going on with what doesn't need them (§34.6); the safety classifier decides nothing there (29.10). |
-| D-PROG-8 | §29 | A share is kind 28 and a system publish of the sidecar's fixed program page at the member's own `programs-<h>` host, served by their devices running `ur daemon` and their agents' enclave, on every plan, until revoked, counting as no endpoint; the description is public, and the graph and file need Sign in with URnetwork (29.11). |
+| D-PROG-7 | §29 | A schedule takes a standing approval, kind 29, naming the manifest's hash, tools, outward scope, budgets and providers' disclosures; a scheduled run proceeds inside it, and anything outside it, any action a person decides for another reason and any outward action after untrusted input are parked until the person decides or the pause limit expires them, the run going on with what doesn't need them (§34.6); the safety classifier decides nothing there (29.10). A behavioral change invalidates the approval. Display and review metadata stay outside the hash (§29.4). |
+| D-PROG-8 | §29 | A share is kind 28 and a system publish of the sidecar's fixed program page at the member's own `programs-<h>` host, served by their devices running `ur daemon` and their agents' enclave, on every plan, until revoked, counting as no endpoint; the description is public, and the graph and file need Sign in with URnetwork (29.11). A fresh 16-byte share id uses 26 lowercase unpadded base32 characters, independently of the approval hash. |
 | D-PROG-9 | §29 | A Team's `programs.share` is `anyone`, `team` or `off`, set by an Owner or Admin (29.12). |
 | D-PROG-10 | §29 | Programs, schedules and shares are record kinds 58 to 60 in the member's vault, sealed and owner-bound, and a run names its program in its first session entry (29.13). |
 | D-PROG-11 | §29 | On Community programs, schedules and shares are records in the network's current store ([owner decision 816](DESIGN.md#od-816)), so a schedule's runner and a share's servers are the person's devices running `ur daemon`, and agents' enclaves, that read that store: with a network store any of them, from the store or their caches while the holder is away; on an island only its own device and the enclaves it admitted. An island's shares take a host of their own, `<h>` hashing the member_id with the island's Genesis's SHA-256, so two islands' devices never answer for each other's shares; a share keeps the host its record names through every migration, and every serving device registers each host its readable active shares name, so a link outlives its island. The share sheet names the device that serves the share, and says when none will. Pairing two islands ([owner decision 816](DESIGN.md#od-816)'s answer 19) adds reach and no records: the list shows a paired device's harness with its live state, which this device attaches to under that device's island's policy (§7.10), while that island's programs, schedules and shares stay in its store, run and served by its own devices. |
@@ -23304,17 +23431,17 @@ For a design-records track to fold, each with the section of this document that 
 | §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | also 61 `thread`: an open thread, each change a version naming the one before, written only by the daemon or the sdk, never by `record_append` | §36.5 |
 | §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 |
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
-| §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
+| §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | Applied in entry 29. The MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
 | §16.7 `ur install` with no name | — | finds the harnesses the computer has, running none, and offers them as a checklist; one preview and one approval for all those picked, each sealed on its own; `--all`, `--yes` and `--dry-run`, `--yes` refused to a caller with a harness process among its ancestors; `ur setup`, `ur login` then this (CO-77, CO-79) | §38.6 to §38.12 |
 | §16.7 `ur install grok` | the `~/.cursor` files, which it says the `grok` CLI reads too | also the TUI's own `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, behind its conformance switch: the TUI reads `~/.grok/` (a fix) | §38.6 |
 | §16.7 Uninstall | `ur uninstall <binary> [--project]` removes exactly what `ur install` wrote, naming skill files changed since | also with no name, a checklist of the installs the seals hold, other projects' installs listed and untouched, one preview and one approval; entries found by the seal's own inputs; a changed skill kept and named; `--default`'s values restored (CO-77) | §38.13 |
 | §4.10 CLI distribution | install.sh, and nothing that removes `ur` | `uninstall.sh` and `uninstall.ps1` beside it, in each release's signed sums, linked from the docs' install guide; install.sh's next step, `ur setup`, and its check of the `ur` the shell finds first (CO-77, CO-79, CO-81) | §38.14, §38.17, §38.18 |
 | §5.8 Units, `uninstall-daemon --purge` | revokes the client and `sidecar_id` and deletes the state | also deletes the OS key store's item that wraps U; run by the uninstall scripts for each instance; a unit written again or restarted by `ur doctor` (CO-79, CO-81) | §38.15, §38.16 |
 | §16.16 Provides | `ur install`, `ur uninstall` | also `ur setup` and `ur doctor` (CO-79, CO-81) | §38.12, §38.16 |
-| §16.5 MCP catalog (attached harnesses) | — | `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
-| §16.6 vault writes refused from MCP and the Harness | the vault's `harness/` path | also `offers/`, a device's attached sessions' offers, and `hosts/`, a host's latest resources (§35.14), each written only by its daemon | §7.12, §35.14 |
-| RECORD.md section 6.4 `ContextBody` | fields 1 to 17 | also, for a run another of the member's devices sent into an attached session, in a stage-2 entry and in V alone: 18 `run_thread`, the §20.7 thread's id; 19 `asked_sidecar_id`, the asking device's; 20 `asked_agent_label`, empty when the person asked; 21 `asked_tainted`, the asking run's taint bit | §7.12 |
-| §5.8 the hello, mode `mcp` | the relay's agent | also the harness `ur install` named, so the daemon binds the relay to the session its hooks report | §7.12 |
+| §16.5 MCP catalog (attached harnesses) | — | Applied in entry 29. `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
+| §16.6 vault writes refused from MCP and the Harness | the vault's `harness/` path | Applied in entry 29. Include `offers/`, a device's attached sessions' offers, and `hosts/`, a host's latest resources (§35.14), each written only by its daemon | §7.12, §35.14 |
+| RECORD.md section 6.4 `ContextBody` | fields 1 to 17 | Applied in entry 29. A stage-2 context carries at most one `AttachedRun` at 18, with the thread, device, member, agent and taint. This is vault-only. Numbers 19 to 21 and the old flat names stay reserved (QD-1989). | §7.12 |
+| §5.8 the hello, mode `mcp` | the relay's agent | Applied in entry 29. Include the harness named by `ur install`, so the daemon binds the relay to the session its hooks report | §7.12 |
 | §8.5 the policy's `compute` block | — | `"egress"`: `any`, `exits`, `auto` or `device`, which limits where a Team's members may have their remote model calls leave; `providers` may name `chatgpt`, `grok` and `google` | §30.8, §16.4, §46.8 |
 | §16.6 the secrets rule and the vault's refusals | a connection's tokens | also a plan login's tokens and host ids, kind `plan` | §30.6 |
 | §17.11 exits | the default route's | also a person's choice for their model calls alone, by name, which changes no route (§30.8) | CO-55 |
@@ -23368,6 +23495,8 @@ For a design-records track to fold, each with the section of this document that 
 **Customer clouds (2026-12-01).** Read for §11.3, each cited there: Google Cloud's Confidential VM supported configurations, attestation overview and firmware verification (https://docs.cloud.google.com/confidential-computing/confidential-vm/docs/supported-configurations, …/attestation-overview, …/verify-firmware), and google/gce-tcb-verifier; Compute Engine's resource-level access (https://docs.cloud.google.com/compute/docs/access/granting-access-to-resources); workload identity federation with X.509 certificates and IAM's release notes, which give its general availability on 2025-05-07 (https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-x509-certificates, https://docs.cloud.google.com/iam/docs/release-notes); Google's sensitive-scope verification (https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification); EC2's AMD SEV-SNP pages and its attestation guide (https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/sev-snp.html, …/snp-attestation.html), aws/uefi and virtee/sev-snp-measure; IAM Roles Anywhere's introduction and trust model (https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html, …/trust-model.html) and AWS's announcements of its 12-hour credentials and its charge-free regions; CloudFormation's quick-create links (https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cfn-console-create-stacks-quick-create-links.html); and AWS's public IPv4 charge (https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/). Not confirmed in the clouds' documentation, and so checked at M8's entry: whether NitroTPM quotes the boot chain beside SEV-SNP, the `ec2:Attribute/InstanceType` condition, Roles Anywhere's tag conditions, IAM conditions on workload identity providers, and whether `c4-standard`'s TDX takes a Balanced Persistent Disk.
 
 **Models in attached harnesses (2026-12-01).** Read for §7.12 and §2.8's harness form, each fact from the vendor's own documentation, release notes, source at a named tag or shipped binary:
+
+**Attached path evidence (QD-1609, QD-1824).** Vendor documentation and synthetic session records establish the allowed fields and fixture expectations only. Require the matching live records for the release’s install list and for each delivery path separately (§7.12, §18, DESIGN §16.7). The three initial live manifests remain pending.
 - **MCP.** The 2025-11-25 lifecycle and the 2026-07-28 base protocol, versioning, subscriptions and deprecations (https://modelcontextprotocol.io/specification/2026-07-28/basic/index, …/deprecated); the Events and Tasks extensions and the client matrix (https://modelcontextprotocol.io/extensions/client-matrix).
 - **Claude Code 2.1.334.** Its MCP, channels, channels reference, hooks, env-vars, mods, model-config, sub-agents, skills, remote-control and legal-and-compliance pages (https://code.claude.com/docs/en/channels, …/channels-reference, …/hooks, …/model-config); the cross-session messaging page, whose socket's message format is undocumented (https://code.claude.com/docs/en/cross-session-messaging); Anthropic's Consumer Terms, effective 2025-10-08 (https://www.anthropic.com/legal/consumer-terms).
 - **Codex 0.172.0.** The app-server, hooks, MCP, developer-commands, models and subagents pages (https://learn.chatgpt.com/docs/app-server, …/hooks, …/developer-commands?surface=cli); openai/codex at rust-v0.172.0, its `codex-mcp/src/rmcp_client.rs` and the app-server's protocol and daemon; OpenAI's Terms of Use, effective 2026-01-01, and its account sharing policy.
