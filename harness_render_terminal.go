@@ -266,6 +266,19 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			}
 			self.noteWithLock(prefix, label)
 		}
+		var views []*HarnessThreadView
+		if event.Decode(harnessThreadsLeftOpenMember, &views) {
+			for _, view := range views {
+				if view == nil || view.Kind != "problem" {
+					continue
+				}
+				mark := ""
+				if view.Untrusted {
+					mark = " (untrusted text)"
+				}
+				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
+			}
+		}
 	case HarnessEventLoop:
 		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:

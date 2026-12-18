@@ -286,6 +286,8 @@ type ComputePolicyModel struct {
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -393,6 +395,8 @@ type ComputePolicyDirectModel struct {
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -1028,6 +1032,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model == nil || !inferBenchCacheValid(model.BenchCache) {
+				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
 			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
@@ -1192,6 +1199,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model == nil || !inferBenchCacheValid(model.BenchCache) {
+				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
 			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}

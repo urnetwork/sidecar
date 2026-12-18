@@ -40,6 +40,13 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 	fmt.Fprintln(&card, current.goal)
 	if intent := current.intent; intent != nil {
 		fmt.Fprintf(&card, "Request\n%s\nDone when\n%s\n", intent.Ask, intent.Done)
+		for _, ask := range intent.Asks {
+			if ask.Answered == "" {
+				fmt.Fprintf(&card, "Open request · %s\n", ask.Text)
+			} else {
+				fmt.Fprintf(&card, "Claimed answer · %s · %s\n", ask.Text, ask.Answered)
+			}
+		}
 		for _, also := range intent.Also {
 			fmt.Fprintf(&card, "%s · %s\n", also.Kind, also.Text)
 		}
