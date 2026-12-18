@@ -393,7 +393,7 @@ func (self *Redactor) shared(text []byte, includePii bool) ([]byte, []RedactMatc
 			return scrubUnavailable(text)
 		}
 		windows = list.windowCandidatesWithLock
-		settings = list.settings
+		settings = list.decodeSettingsWithLock()
 	}
 	spans := []scrubSpan{}
 	for _, candidate := range scrubFindCandidates(text, pii, settings, windows) {

@@ -28,3 +28,20 @@ func TestHumanInputSecretsRejectHarnessAncestor(t *testing.T) {
 		t.Fatal("a management call skipped the ancestry check")
 	}
 }
+
+// A handler or notification must never return a nested saved value,
+// a dialog answer or the run's unsealed private fields.
+func TestHumanInputPrivateReplies(t *testing.T) {
+	for _, private := range []any{
+		HumanSecretAddParams{Value: []byte("synthetic input")},
+		&HumanInputAnswer{Values: [][]byte{[]byte("synthetic reply")}},
+		&humanValues{byField: map[HumanInputField][]byte{}},
+	} {
+		if err := checkDaemonReply(map[string]any{"nested": []any{private}}); err == nil {
+			t.Errorf("reply walk accepted %T", private)
+		}
+	}
+	if err := checkDaemonReply(&HumanSecret{Name: "fixture"}); err != nil {
+		t.Errorf("metadata refused: %v", err)
+	}
+}

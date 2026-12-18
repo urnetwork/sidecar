@@ -39,7 +39,7 @@ func (self *RedactionList) redactText(text []byte, pii bool, where *RedactWhere,
 	if err := self.loadWithLock(); err != nil {
 		return nil, nil, err
 	}
-	candidates := scrubFindCandidates(text, pii && !live, self.settings, self.windowCandidatesWithLock)
+	candidates := scrubFindCandidates(text, pii && !live, self.decodeSettingsWithLock(), self.windowCandidatesWithLock)
 	now := self.clock.Now()
 	spans := []scrubSpan{}
 	sent := []*RedactionEntry{}
@@ -202,7 +202,11 @@ func (self *ScrubRunFills) Unfill(text []byte) []byte {
 		}
 	}
 	find(text, nil)
-	for _, decoded := range scrubDecodeAll(text, DefaultScrubSettings()) {
+	settings := DefaultScrubSettings()
+	for _, fill := range self.fills {
+		settings.includeLength(len(fill.value))
+	}
+	for _, decoded := range scrubDecodeAll(text, settings) {
 		find(decoded.data, decoded)
 	}
 	for marker, fill := range self.fills {

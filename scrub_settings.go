@@ -109,6 +109,16 @@ func DefaultScrubSettings() *ScrubSettings {
 	}
 }
 
+// Lower a private decoder's minimum to include a known short value.
+func (self *ScrubSettings) includeLength(length int) {
+	if self.DecodeMinRunByteCount <= 0 {
+		self.DecodeMinRunByteCount = DefaultScrubSettings().DecodeMinRunByteCount
+	}
+	if length > 0 && length < self.DecodeMinRunByteCount {
+		self.DecodeMinRunByteCount = min(self.DecodeMinRunByteCount, (length*8+5)/6)
+	}
+}
+
 // Refuses settings the list cannot work with.
 func (self *ScrubSettings) validate() error {
 	if self == nil {

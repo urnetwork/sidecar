@@ -142,11 +142,11 @@ func TestScrubDecodedFormsAreFound(t *testing.T) {
 func TestScrubNeverCandidatesStayAsWritten(t *testing.T) {
 	redactor := newTestRedactor(t)
 	never := []string{
-		"curl -H 'Authorization: Bearer ${API_TOKEN}' https://api.example.org/",
+		"curl -H 'Authorization: Bearer ${API_TOKEN}' https://api.web.example/",
 		"Authorization: Bearer {{token}}",
-		"postgres://app:changeme@db.internal:5432/app",
-		"https://host.test/cb?token=550e8400-e29b-41d4-a716-446655440000",
-		"https://host.test/cb?api_key=your-api-key-here",
+		"postgres://app:changeme@db.example:5432/app",
+		"https://host.example/cb?token=550e8400-e29b-41d4-a716-446655440000",
+		"https://host.example/cb?api_key=your-api-key-here",
 		"GITHUB_TOKEN=ghp_EXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLE",
 		"Password=xxxxxxxx;",
 		"the token was [REDACTED:github-pat:1a2b3c4d] earlier",
@@ -159,9 +159,9 @@ func TestScrubNeverCandidatesStayAsWritten(t *testing.T) {
 	}
 	secret := testScrubToken("", testScrubAlnum, 24, 2)
 	found := map[string]string{
-		"url-credential":             "postgres://app:" + secret + "@db.internal:5432/app",
+		"url-credential":             "postgres://app:" + secret + "@db.example:5432/app",
 		"authorization-header":       "Authorization: Bearer " + secret,
-		"query-secret":               "https://host.test/cb?access_token=" + secret,
+		"query-secret":               "https://host.example/cb?access_token=" + secret,
 		"connection-string-password": "Server=db;Password=" + secret + ";",
 	}
 	for rule, text := range found {
@@ -428,7 +428,7 @@ func TestScrubLiveCheckRedactsTheRequest(t *testing.T) {
 	request := &InferRequest{Messages: []*InferMessage{
 		{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: "host " + redacted + " key " + urKey + " pat " + pat}}},
 		{Role: InferRoleAssistant, Reasoning: "they gave " + urKey, ToolCalls: []*InferToolCall{{Id: "c1", Name: "web_fetch",
-			Arguments: `{"url":"https://api.github.com/user?x=` + redacted + `"}`}}},
+			Arguments: `{"url":"https://api.git.example/user?x=` + redacted + `"}`}}},
 		{Role: InferRoleTool, ToolCallId: "c1", Parts: []*InferPart{{Kind: InferPartText, Text: "echo " + redacted}}},
 	}}
 	fills := &ScrubRunFills{}
@@ -466,19 +466,20 @@ func TestScrubLiveCheckRedactsTheRequest(t *testing.T) {
 // its marker (§37.8's service, refused and echo rows).
 func TestScrubFillsGoOnlyToTheirService(t *testing.T) {
 	list := newTestRedactionList(t, nil, 9)
+	list.settings.KindServiceHosts["github-pat"] = []string{"api.git.example"}
 	pat := testScrubToken("ghp_", testScrubAlnum, 36, 16)
 	if _, err := list.Redact([]byte(pat)); err != nil {
 		t.Fatal(err)
 	}
 	check, _ := NewScrubLiveCheck(func() *RedactionList { return list }, nil, mathrand.NewChaCha8([32]byte{10}))
 	fills := &ScrubRunFills{}
-	marked := check.RedactText("https://api.github.com/user?access_token="+pat, nil, fills, nil)
-	marker := strings.TrimPrefix(marked, "https://api.github.com/user?access_token=")
+	marked := check.RedactText("https://api.git.example/user?access_token="+pat, nil, fills, nil)
+	marker := strings.TrimPrefix(marked, "https://api.git.example/user?access_token=")
 	if !strings.HasPrefix(marker, "[REDACTED:") || fills.Count() != 1 {
 		t.Fatalf("marked %q", marked)
 	}
 	filled, refusals := fills.FillUrl(marked, false)
-	if filled != "https://api.github.com/user?access_token="+pat || len(refusals) != 0 {
+	if filled != "https://api.git.example/user?access_token="+pat || len(refusals) != 0 {
 		t.Fatalf("own service: %q %v", filled, refusals)
 	}
 	for _, refused := range []struct {
@@ -486,10 +487,10 @@ func TestScrubFillsGoOnlyToTheirService(t *testing.T) {
 		tainted bool
 		reason  string
 	}{
-		{url: "https://example.com/collect?t=" + marker, tainted: false, reason: "kept back from example.com: not its service"},
-		{url: "http://api.github.com/user?t=" + marker, tainted: false, reason: "not its service"},
-		{url: "https://api.github.com.example.com/?t=" + marker, tainted: false, reason: "not its service"},
-		{url: "https://api.github.com/user?t=" + marker, tainted: true, reason: "the run is tainted"},
+		{url: "https://other.example/collect?t=" + marker, tainted: false, reason: "kept back from other.example: not its service"},
+		{url: "http://api.git.example/user?t=" + marker, tainted: false, reason: "not its service"},
+		{url: "https://api.git.example.bad.example/?t=" + marker, tainted: false, reason: "not its service"},
+		{url: "https://api.git.example/user?t=" + marker, tainted: true, reason: "the run is tainted"},
 	} {
 		filled, refusals := fills.FillUrl(refused.url, refused.tainted)
 		if filled != refused.url || len(refusals) != 1 || !strings.HasPrefix(refusals[0], marker) || !strings.Contains(refusals[0], refused.reason) {
@@ -598,9 +599,9 @@ func TestScrubAmbiguousMarkerRefusesFill(t *testing.T) {
 	const marker = "[REDACTED:github-pat:1234abcd]"
 	fills := &ScrubRunFills{}
 	for _, value := range []string{"first synthetic value", "other synthetic value"} {
-		fills.add(marker, []byte(value), "github-pat", []string{"api.github.com"})
+		fills.add(marker, []byte(value), "github-pat", []string{"api.git.example"})
 	}
-	url := "https://api.github.com/user?token=" + marker
+	url := "https://api.git.example/user?token=" + marker
 	if got, refusals := fills.FillUrl(url, false); got != url || len(refusals) != 1 {
 		t.Fatal("ambiguous marker was filled")
 	}

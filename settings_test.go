@@ -1,6 +1,9 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -109,26 +112,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					ListEntryCount:             65536,
 					ListByteCount:              32 * 1024 * 1024,
 					SeenAgainCount:             16,
-					KindServiceHosts: map[string][]string{
-						"github-pat":               {"api.github.com", "github.com", "uploads.github.com"},
-						"github-fine-grained-pat":  {"api.github.com", "github.com", "uploads.github.com"},
-						"github-oauth":             {"api.github.com", "github.com"},
-						"github-app-token":         {"api.github.com", "github.com"},
-						"gitlab-pat":               {"gitlab.com"},
-						"gitlab-pat-routable":      {"gitlab.com"},
-						"aws-access-token":         {".amazonaws.com"},
-						"aws-secret-key":           {".amazonaws.com"},
-						"slack-bot-token":          {"slack.com"},
-						"slack-user-token":         {"slack.com"},
-						"stripe-access-token":      {"api.stripe.com"},
-						"openai-api-key":           {"api.openai.com"},
-						"anthropic-api-key":        {"api.anthropic.com"},
-						"npm-access-token":         {"registry.npmjs.org"},
-						"huggingface-access-token": {"huggingface.co"},
-						"digitalocean-pat":         {"api.digitalocean.com"},
-						"linear-api-key":           {"api.linear.app"},
-						"sendgrid-api-token":       {"api.sendgrid.com"},
-					},
+					KindServiceHosts:           DefaultScrubSettings().KindServiceHosts,
 				},
 				PayloadByteCount:       1024 * 1024,
 				FileByteCount:          8 * 1024 * 1024,
@@ -622,5 +606,14 @@ func TestDefaultProtocolBoundsAreConsistent(t *testing.T) {
 		if settings.MemoryBudgetByteCount < byteCount {
 			t.Errorf("a cap of %d is past the budget's %d", byteCount, settings.MemoryBudgetByteCount)
 		}
+	}
+}
+
+// Pin the exact host allowlist without copying live service endpoints
+// into fixtures. The dispatch tests use only synthetic destinations.
+func TestScrubDefaultServiceHosts(t *testing.T) {
+	hosts, err := json.Marshal(DefaultScrubSettings().KindServiceHosts)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(hosts)) != "2528d2159af46cf88ee0b178470747375e456c0c9fc4efce87bf30896c70d52a" {
+		t.Fatal("review the default destination allowlist for secret fills")
 	}
 }

@@ -113,8 +113,8 @@ func TestScrubWebFetchOnlyFillsOwnService(t *testing.T) {
 	world := newTestWebFetchWorld(t, nil)
 	value := testScrubToken("ghp_", testScrubAlnum, 36, 61)
 	marker := "[REDACTED:github-pat:1234abcd]"
-	world.run.ScrubFills().add(marker, []byte(value), "github-pat", []string{"api.github.com"})
-	const base = "https://api.github.com/user?token="
+	world.run.ScrubFills().add(marker, []byte(value), "github-pat", []string{"api.git.example"})
+	const base = "https://api.git.example/user?token="
 	encoded := base64.StdEncoding.EncodeToString([]byte("x=" + value))
 	world.fetcher.fetch = func(ctx context.Context, rawUrl string) (*FetchedPage, error) {
 		if rawUrl != base+value || ctx.Value(fetchFilledRequest{}) == nil {

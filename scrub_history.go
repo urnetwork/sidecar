@@ -59,7 +59,7 @@ func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
 // A caller holding the list lock can also update earlier question cards.
 func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 	spans := []scrubSpan{}
-	for _, candidate := range scrubFindCandidates(text, false, self.settings, self.windowCandidatesWithLock) {
+	for _, candidate := range scrubFindCandidates(text, false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock) {
 		entry := candidate.entry
 		if entry == nil {
 			entry = self.lookupWithLock(candidate.value)
