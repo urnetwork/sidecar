@@ -138,7 +138,7 @@ func (self *harnessAgent) workCapacity() chan struct{} {
 		if count < harnessHostBackstop() {
 			root.runSlots = self.harness.workSlots
 		} else {
-			root.runSlots = make(chan struct{}, count)
+			root.runSlots = make(chan struct{}, max(count, self.harness.hosts.logicalCores()/2))
 		}
 	})
 	return root.runSlots

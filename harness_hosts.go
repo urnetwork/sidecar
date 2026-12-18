@@ -1,0 +1,359 @@
+//go:build !ios_extension && !sidecar_http
+
+// Device measurements and admission are private to the person's Harness.
+// A sample describes capacity. It never authorizes a placement.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sync"
+	"time"
+)
+
+// §35.14–19. Defaults live in DefaultHarnessSettings. Fractions are in [0,1].
+type HarnessHostSettings struct {
+	// Time between reports while active. Positive to enable reporting.
+	SampleInterval time.Duration
+	// Interval between signed refreshes, at least one sample interval.
+	WriteInterval time.Duration
+	// Age at which a live report stops authorizing placements.
+	MaximumAge time.Duration
+	// Maximum delay for the cache owner. Must be positive.
+	LocalityWait time.Duration
+	// Length of each memory peak window. Must be positive.
+	PeakInterval time.Duration
+	// Age at which peaks expire. At least one window.
+	PeakHistory time.Duration
+	// Fraction of total memory reserved. Zero holds no reserve.
+	MemoryMargin float64
+	// Fraction of each volume reserved. Zero holds no reserve.
+	StorageMargin float64
+	// Extra fraction over observed memory peaks. Zero uses the peak.
+	PeakMargin float64
+	// Minimum fractional raise after a memory kill. Must be positive.
+	OomMargin float64
+	// Minimum additive raise in bytes after a kill. Must be positive.
+	OomExtraBytes int64
+	// Effective fraction of a sibling thread. Zero counts physical cores.
+	ThreadWeight float64
+	// Fractional load above which new work waits. Must be positive.
+	CpuTarget float64
+	// Fractional load for a warm or unplugged host. Must be positive.
+	LowerTarget float64
+	// Charge fraction below which work moves away. Zero disables.
+	BatteryThreshold float64
+	// Equivalent cores reserved for writer copies, as a fraction.
+	WriterFraction float64
+	// Absolute positive bound on private writer copies.
+	WriterLimit int
+	// Time since desktop input before yielding is optional.
+	PersonIdle time.Duration
+	// Extra first-token latency fraction allowed beside a first pass.
+	EngineSlowdown float64
+	// Number of list schedules compared. At least one is run.
+	FitPassCount int
+}
+
+// A workspace volume is identified within one host. No path travels on the link.
+type HarnessHostVolume struct {
+	Name           string `json:"name"`
+	Total          int64  `json:"total"`
+	Free           int64  `json:"free"`
+	BytesPerSecond int64  `json:"bytes_per_second"`
+}
+
+// The device may report no accelerators.
+type HarnessHostAccelerator struct {
+	Kind   string `json:"kind"`
+	Model  string `json:"model"`
+	Memory int64  `json:"memory"`
+}
+
+// The latest report from one authenticated device. CPU and battery are
+// fractions. Physical and logical counts are retained separately for builds.
+type HarnessHostSample struct {
+	SidecarId      Id                       `json:"sidecar_id"`
+	At             time.Time                `json:"at"`
+	Physical       int                      `json:"physical"`
+	Logical        int                      `json:"logical"`
+	Model          string                   `json:"model"`
+	Load           float64                  `json:"load"`
+	Total          int64                    `json:"total"`
+	Available      int64                    `json:"available"`
+	Pressure       bool                     `json:"pressure"`
+	Volumes        []HarnessHostVolume      `json:"volumes"`
+	Accelerators   []HarnessHostAccelerator `json:"accelerators,omitempty"`
+	OnBattery      bool                     `json:"on_battery"`
+	Battery        float64                  `json:"battery"`
+	Thermal        string                   `json:"thermal"`
+	Screen         bool                     `json:"screen"`
+	LastInput      time.Time                `json:"last_input,omitzero"`
+	Foreground     bool                     `json:"foreground"`
+	FirstToken     time.Duration            `json:"first_token,omitempty"`
+	SoloFirstToken time.Duration            `json:"solo_first_token,omitempty"`
+	Speed          float64                  `json:"speed,omitempty"`
+}
+
+// Keep private slices out of caller-owned state.
+func (self HarnessHostSample) clone() HarnessHostSample {
+	self.Volumes = slices.Clone(self.Volumes)
+	self.Accelerators = slices.Clone(self.Accelerators)
+	return self
+}
+
+// Refuse ambiguous or inconsistent measurements, including NaN.
+func (self HarnessHostSample) valid() bool {
+	if self.SidecarId == (Id{}) || self.At.IsZero() || self.Physical < 1 || self.Logical < self.Physical ||
+		self.Total <= 0 || self.Available < 0 || self.Available > self.Total || !(0 <= self.Load && self.Load <= 1) ||
+		!(0 <= self.Battery && self.Battery <= 1) || !(self.Speed >= 0) || math.IsInf(self.Speed, 0) ||
+		self.FirstToken < 0 || self.SoloFirstToken < 0 || len(self.Volumes) == 0 {
+		return false
+	}
+	switch self.Thermal {
+	case "", "unknown", "nominal", "fair", "serious", "critical":
+	default:
+		return false
+	}
+	seen := map[string]bool{}
+	for _, v := range self.Volumes {
+		if seen[v.Name] || v.Name == "" || v.Total <= 0 || v.Free < 0 || v.Free > v.Total || v.BytesPerSecond < 0 {
+			return false
+		}
+		seen[v.Name] = true
+	}
+	for _, a := range self.Accelerators {
+		if a.Memory < 0 || a.Kind != "gpu" && a.Kind != "npu" {
+			return false
+		}
+	}
+	return true
+}
+
+// Count a second thread as a fraction of the physical core.
+func (self HarnessHostSample) cores(settings HarnessHostSettings) float64 {
+	return float64(self.Physical) + float64(self.Logical-self.Physical)*min(1, max(0, settings.ThreadWeight))
+}
+
+// Low charge or heat reduces new admissions without throttling work already running.
+func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
+	if self.OnBattery && self.Battery < settings.BatteryThreshold || self.Thermal == "fair" || self.Thermal == "serious" || self.Thermal == "critical" {
+		return min(settings.LowerTarget, settings.CpuTarget)
+	}
+	return settings.CpuTarget
+}
+
+// Only the native transport supplies eligibility, profile and the current
+// sponsor check. Neither a command's arguments nor a status file can set them.
+type HarnessHostSource struct {
+	SidecarId Id
+	Local     bool
+	Phone     bool
+	Enclave   bool
+	Sample    func(context.Context) (*HarnessHostSample, error)
+	Allowed   func(context.Context) bool
+	Save      func(context.Context, HarnessHostSample) error
+}
+
+// One scheduler per host shared by its own Harness instances.
+type HarnessHostPool struct {
+	stateLock sync.Mutex
+	settings  HarnessHostSettings
+	clock     Clock
+	sources   map[Id]HarnessHostSource
+	hosts     map[Id]*harnessHost
+	queue     []*harnessHostRequest
+	changed   chan struct{}
+	next      uint64
+}
+
+// Only this host's observations can displace the fallback for a new kind.
+type harnessHost struct {
+	sample    HarnessHostSample
+	source    HarnessHostSource
+	active    map[*harnessHostLease]bool
+	history   map[string]*harnessHostHistory
+	reachable bool
+}
+
+// One rolling window's largest observed resident size and average CPU.
+type harnessHostPeak struct {
+	at     time.Time
+	memory int64
+	cpu    float64
+	count  int
+}
+
+// A memory kill raises the floor until the next series of observations.
+type harnessHostHistory struct {
+	windows  []harnessHostPeak
+	raised   int64
+	raisedAt time.Time
+}
+
+// Construct after the sidecar identifies the signer. Never admit another
+// host on the strength of a self-declared Local flag or a stale status file.
+func NewHarnessHostPool(settings HarnessHostSettings, clock Clock, sources ...HarnessHostSource) (*HarnessHostPool, error) {
+	if settings.SampleInterval <= 0 || settings.WriteInterval < settings.SampleInterval || settings.MaximumAge < settings.SampleInterval ||
+		settings.LocalityWait <= 0 || settings.PeakInterval <= 0 || settings.PeakHistory < settings.PeakInterval ||
+		settings.CpuTarget <= 0 || settings.CpuTarget > 1 || settings.LowerTarget <= 0 || settings.LowerTarget > settings.CpuTarget ||
+		settings.MemoryMargin < 0 || settings.MemoryMargin >= 1 || settings.StorageMargin < 0 || settings.StorageMargin >= 1 ||
+		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 {
+		return nil, errors.New("invalid host capacity settings")
+	}
+	pool := &HarnessHostPool{settings: settings, clock: clockOrReal(clock), sources: map[Id]HarnessHostSource{}, hosts: map[Id]*harnessHost{}, changed: make(chan struct{})}
+	local := false
+	for _, source := range sources {
+		if source.SidecarId == (Id{}) || source.Sample == nil || source.Allowed == nil || !source.Local && source.Save != nil || source.Local && local {
+			return nil, errors.New("invalid host access")
+		}
+		if _, ok := pool.sources[source.SidecarId]; ok {
+			return nil, errors.New("duplicate host")
+		}
+		local = local || source.Local
+		pool.sources[source.SidecarId] = source
+		pool.hosts[source.SidecarId] = &harnessHost{source: source, active: map[*harnessHostLease]bool{}, history: map[string]*harnessHostHistory{}}
+	}
+	return pool, nil
+}
+
+// A capacity change wakes waiters to consider every eligible host again.
+func (self *HarnessHostPool) changedWithLock() {
+	close(self.changed)
+	self.changed = make(chan struct{})
+}
+
+// Bind the sample to its transport and recheck the grant after the read.
+func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSource, save bool) (*HarnessHostSample, error) {
+	var sample *HarnessHostSample
+	var err error
+	if ctx.Err() == nil && source.Allowed(ctx) {
+		sample, err = source.Sample(ctx)
+	}
+	now := self.clock.Now()
+	ok := err == nil && sample != nil && sample.valid() && sample.SidecarId == source.SidecarId &&
+		!sample.At.After(now) && now.Sub(sample.At) <= self.settings.MaximumAge && ctx.Err() == nil && source.Allowed(ctx)
+	self.stateLock.Lock()
+	host := self.hosts[source.SidecarId]
+	if ok && host.sample.At.After(sample.At) {
+		self.stateLock.Unlock()
+		return nil, errors.New("stale host sample")
+	}
+	host.reachable = ok
+	var stop []context.CancelFunc
+	if ok {
+		host.sample = sample.clone()
+		stop = host.brakeWithLock()
+	}
+	self.changedWithLock()
+	self.stateLock.Unlock()
+	for _, cancel := range stop {
+		cancel()
+	}
+	if !ok {
+		return nil, errors.New("host sample unavailable")
+	}
+	if save && source.Local && source.Save != nil && source.Allowed(ctx) {
+		if err := source.Save(ctx, sample.clone()); err != nil {
+			return sample, err
+		}
+	}
+	return sample, nil
+}
+
+// Mark a host unavailable before dropping an expired or revoked link.
+func (self *HarnessHostPool) offline(id Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if host := self.hosts[id]; host != nil && host.reachable {
+		host.reachable = false
+		self.changedWithLock()
+	}
+}
+
+// Status is read only by the owner and the management command. Recheck
+// access on each read, including an otherwise fresh cached sample.
+func (self *HarnessHostPool) localSample(ctx context.Context) (*HarnessHostSample, error) {
+	if self != nil {
+		for _, source := range self.sources {
+			if source.Local {
+				return self.refresh(ctx, source, false)
+			}
+		}
+	}
+	return nil, errors.New("no local host")
+}
+
+// Saturate instead of wrapping a large footprint into an admission.
+func harnessHostIncrease(n int64, fraction float64) int64 {
+	delta := math.Ceil(float64(n) * fraction)
+	if delta >= float64(math.MaxInt64-n) {
+		return math.MaxInt64
+	}
+	return n + int64(delta)
+}
+
+// Return the largest still-live window with margin, and average CPU use.
+func (self *harnessHostHistory) demand(now time.Time, settings HarnessHostSettings) (int64, float64) {
+	if self == nil {
+		return 0, 0
+	}
+	var peak int64
+	var cpu float64
+	var n int
+	for _, window := range self.windows {
+		if now.Sub(window.at) < settings.PeakHistory {
+			peak = max(peak, window.memory)
+			cpu += window.cpu
+			n += window.count
+		}
+	}
+	peak = harnessHostIncrease(peak, settings.PeakMargin)
+	if now.Sub(self.raisedAt) < settings.PeakHistory {
+		peak = max(peak, self.raised)
+	}
+	return peak, cpu / float64(max(n, 1))
+}
+
+// Only the running host calls this with observed values. Each completed
+// measurement joins its window, including a partial sample at an OOM.
+func (self *HarnessHostPool) measure(id Id, kind string, memory int64, cpu float64, oom bool) error {
+	if kind == "" || memory < 0 || !(cpu >= 0) || math.IsInf(cpu, 0) {
+		return errors.New("invalid host measurement")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	host := self.hosts[id]
+	if host == nil {
+		return fmt.Errorf("unknown host %s", id)
+	}
+	history := host.history[kind]
+	if history == nil {
+		history = &harnessHostHistory{}
+		host.history[kind] = history
+	}
+	now := self.clock.Now()
+	settings := self.settings
+	windows := history.windows
+	for len(windows) > 0 && now.Sub(windows[0].at) >= settings.PeakHistory {
+		windows = windows[1:]
+	}
+	if len(windows) == 0 || now.Sub(windows[len(windows)-1].at) >= settings.PeakInterval {
+		windows = append(windows, harnessHostPeak{at: now})
+	}
+	window := &windows[len(windows)-1]
+	window.memory = max(window.memory, memory)
+	window.cpu += cpu
+	window.count++
+	history.windows = windows
+	if oom {
+		demand, _ := history.demand(now, settings)
+		history.raised = max(harnessHostIncrease(demand, settings.OomMargin), min(demand, math.MaxInt64-settings.OomExtraBytes)+settings.OomExtraBytes)
+		history.raisedAt = now
+	}
+	self.changedWithLock()
+	return nil
+}

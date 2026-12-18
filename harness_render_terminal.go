@@ -283,6 +283,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				}
 			}
 		}
+	case HarnessEventHosts:
+		if line := harnessHostsLine(event.Hosts(), DefaultHarnessSettings().Hosts); line != "" {
+			self.noteWithLock(prefix, line)
+		}
 	case HarnessEventDeadline:
 		var clock HarnessDeadline
 		if event.Decode("deadline", &clock) {

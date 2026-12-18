@@ -23,6 +23,8 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Per-host sample cadence, headroom and placement settings (§35).
+	Hosts HarnessHostSettings
 	// Per-run limits and the person's preferred zone (§35).
 	Deadline HarnessDeadlineSettings
 	// Compactions between session handoffs. Non-positive disables this trigger.
@@ -353,6 +355,13 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
+		Hosts: HarnessHostSettings{
+			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
+			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
+			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
+			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
+			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
+		},
 		Deadline: HarnessDeadlineSettings{
 			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,

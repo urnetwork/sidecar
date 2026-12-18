@@ -117,8 +117,9 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	settings := self.agent.harness.settings
 	jobs.stateLock.Lock()
 	self.queuedAt = self.agent.harness.clock.Now()
-	preempt := jobs.enqueueWithLock(self, settings.JobConcurrentCount)
-	jobs.fillWithLock(settings.JobConcurrentCount)
+	limit := self.agent.harness.jobLimit()
+	preempt := jobs.enqueueWithLock(self, limit)
+	jobs.fillWithLock(limit)
 	if !self.slot || self.background {
 		self.why = "background"
 		if !self.slot {
@@ -286,7 +287,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 		} else if i := slices.Index(jobs.queued, self); i >= 0 {
 			jobs.queued = slices.Delete(jobs.queued, i, i+1)
 		}
-		jobs.fillWithLock(self.agent.harness.settings.JobConcurrentCount)
+		jobs.fillWithLock(self.agent.harness.jobLimit())
 		if self.id == "" {
 			self.foreground <- result
 			return false

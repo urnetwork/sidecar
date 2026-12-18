@@ -22,7 +22,8 @@ import (
 
 // MCP's refusals by text, and the Harness row each is.
 var harnessParityMcpRows = map[string]string{
-	"MCP never reaches a secret repo": "secret",
+	"host reports are private to the person": "host status",
+	"MCP never reaches a secret repo":        "secret",
 	"MCP never reads or writes the config repo: use team_members, team_agents, acl_grants and acl_check":                    "config",
 	"MCP never reads or writes the search index's files: use the search tools":                                              "index",
 	"MCP never reads or writes the team directory through evs: use the directory tools":                                     "directory",
@@ -83,7 +84,7 @@ func harnessParityCorpus() []*harnessParityCase {
 	refs := []string{"main", "ur/index", "feature"}
 	paths := []string{
 		"", "a", "a/b.txt", ".ur-index", ".ur-index/x", "x/.ur-index/y",
-		"harness", "harness/", "harness/claude.json", "x/harness/y",
+		"hosts", "hosts/a.json", "hosts2/a", "x/hosts/a", "harness", "harness/", "harness/claude.json", "x/harness/y",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",
 		"m", "m/202612/ab/x", "ms", "x/m", "r/202612/ab/x", "i", "i/202612/1", "f/202612/1", "fx",

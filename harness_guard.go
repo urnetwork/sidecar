@@ -141,6 +141,7 @@ const (
 	harnessGuardRowDirectory       = "directory"
 	harnessGuardRowWrites          = "writes"
 	harnessGuardRowHarnessConfig   = "harness config"
+	harnessGuardRowHostStatus      = "host status"
 	harnessGuardRowMailboxVault    = "mailbox vault"
 	harnessGuardRowInboxSettings   = "inbox settings"
 	harnessGuardRowRecipients      = "recipients"
@@ -269,6 +270,12 @@ var harnessGuardRows = []harnessGuardRow{
 		refuses: func(target *harnessGuardTarget) bool {
 			return target.Kind == harnessTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
 				strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix)
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowHostStatus, "host reports are private to the person"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && harnessGuardFamily(target.Path, "hosts")
 		},
 	},
 	{

@@ -1,0 +1,300 @@
+//go:build !ios_extension && !sidecar_http
+
+// The clock and every host measurement are scripted. No test opens a
+// process, invites another host or reads the surrounding machine's load.
+package sidecar
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A desktop with two threads per core and one workspace volume.
+func testHarnessHostSample(clock Clock, id Id) HarnessHostSample {
+	return HarnessHostSample{
+		SidecarId: id, At: clock.Now(), Physical: 16, Logical: 32, Model: "desktop", Load: .25,
+		Total: 32 << 30, Available: 20 << 30, Volumes: []HarnessHostVolume{{Name: "workspace", Total: 100 << 30, Free: 50 << 30, BytesPerSecond: 1 << 30}},
+		Battery: 1, Thermal: "nominal", Foreground: true,
+	}
+}
+
+// Install authorized samples, keeping source and scheduler copies separate.
+func testHarnessHostPool(t *testing.T, clock Clock, samples ...*HarnessHostSample) *Harness {
+	t.Helper()
+	settings := DefaultHarnessSettings()
+	var sources []HarnessHostSource
+	for i, sample := range samples {
+		source := HarnessHostSource{Local: i == 0, SidecarId: sample.SidecarId, Enclave: true,
+			Allowed: func(context.Context) bool { return true }, Sample: func(context.Context) (*HarnessHostSample, error) { return sample, nil }}
+		sources = append(sources, source)
+	}
+	pool, err := NewHarnessHostPool(settings.Hosts, clock, sources...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range sources {
+		if _, err := pool.refresh(t.Context(), source, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Harness{settings: settings, clock: clock, hosts: pool}
+}
+
+// Admission waits are observed by advancing the actual wait helper's
+// timer. A fixture guard is not a substitute for acquiring a slot.
+func testHarnessHostWork(id Id, kind string) harnessHostWork {
+	return harnessHostWork{kind: kind, targets: []harnessHostTarget{{id: id}}, on: HarnessWait{Holds: HarnessWaitHoldsCall, AgentId: Id{10}, RunId: Id{11}, CallId: "call"}}
+}
+
+// DUE-23. Wait for memory while a smaller request passes, then release
+// the waiter and prove that no host can take a still larger job.
+func TestHarnessHostsHeadroomAndAdmission(t *testing.T) {
+	clock := newHarnessTestClock()
+	id := Id{1}
+	sample := testHarnessHostSample(clock, id)
+	sample.Available = 14 << 30
+	h := testHarnessHostPool(t, clock, &sample)
+	for kind, size := range map[string]int64{"large": 10 << 30, "small": 1 << 30, "impossible": 32 << 30} {
+		if err := h.hosts.measure(id, kind, size, .2, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	large := testHarnessHostWork(id, "large")
+	large.on.Deadline = clock.Now().Add(time.Hour)
+	result := make(chan *harnessHostLease, 1)
+	go func() { lease, _ := h.reserveHost(t.Context(), large); result <- lease }()
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	small, err := h.reserveHost(t.Context(), testHarnessHostWork(id, "small"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	small.close()
+	if _, err := h.reserveHost(t.Context(), testHarnessHostWork(id, "impossible")); err == nil || !strings.Contains(err.Error(), "memory") {
+		t.Fatalf("missing impossible admission: %v", err)
+	}
+	select {
+	case <-result:
+		t.Fatal("room promised below 10% reserve")
+	default:
+	}
+	sample.Available = 20 << 30
+	if _, err := h.hosts.refresh(t.Context(), h.hosts.sources[id], false); err != nil {
+		t.Fatal(err)
+	}
+	lease := <-result
+	if lease == nil || lease.memory != harnessHostIncrease(10<<30, .15) {
+		t.Fatalf("room available: %+v", lease)
+	}
+	lease.close()
+	if err := h.hosts.measure(id, "large", 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	peak, _ := h.hosts.hosts[id].history["large"].demand(clock.Now(), h.hosts.settings)
+	if peak != harnessHostIncrease(lease.memory, .20) {
+		t.Fatalf("memory kill did not raise demand: %d", peak)
+	}
+	clock.Advance(time.Hour)
+	peak, _ = h.hosts.hosts[id].history["large"].demand(clock.Now(), h.hosts.settings)
+	if peak != 0 {
+		t.Fatal("peak outlived history")
+	}
+}
+
+// DUE-23. A copy keeps its storage until the lease is released. Unknown
+// jobs run alone and inherit only measured peaks from another host.
+func TestHarnessHostsWriterCopiesAndUnknownDemand(t *testing.T) {
+	clock := newHarnessTestClock()
+	a, b := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+	h := testHarnessHostPool(t, clock, &a, &b)
+	if err := h.hosts.measure(b.SidecarId, "writer", 1<<30, .1, false); err != nil {
+		t.Fatal(err)
+	}
+	work := testHarnessHostWork(a.SidecarId, "writer")
+	work.writer, work.bytes = true, 20<<30
+	l1, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l1.close()
+	l2, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l2.close()
+	host := h.hosts.hosts[a.SidecarId]
+	fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now())
+	if fit.resource != "storage" || fit.impossible {
+		t.Fatal(fit)
+	}
+	l1.close()
+	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "" {
+		t.Fatal(fit)
+	}
+	work.kind = "unknown"
+	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "memory" {
+		t.Fatal(fit)
+	}
+	l2.close()
+	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "" || fit.memory != 0 {
+		t.Fatal(fit)
+	}
+}
+
+// DUE-24. Even when reports change, five seconds is an absolute bound.
+func TestHarnessHostsLocalityUsesOneDeadline(t *testing.T) {
+	clock := newHarnessTestClock()
+	a, b := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+	a.Load = .95
+	h := testHarnessHostPool(t, clock, &a, &b)
+	work := testHarnessHostWork(a.SidecarId, "build")
+	work.shell = true
+	work.targets = append(work.targets, harnessHostTarget{id: b.SidecarId, transfer: 128 << 20})
+	result := make(chan *harnessHostLease, 1)
+	start := func() {
+		go func() { lease, _ := h.reserveHost(t.Context(), work); result <- lease }()
+		if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	clock.Advance(3 * time.Second)
+	a.Load = .8
+	a.At = clock.Now()
+	if _, err := h.hosts.refresh(t.Context(), h.hosts.sources[a.SidecarId], false); err != nil {
+		t.Fatal(err)
+	}
+	lease := <-result
+	if lease == nil || lease.host.source.SidecarId != a.SidecarId {
+		t.Fatal("missed local cache")
+	}
+	lease.close()
+	a.Load = .95
+	if _, err := h.hosts.refresh(t.Context(), h.hosts.sources[a.SidecarId], false); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	clock.Advance(5*time.Second - time.Nanosecond)
+	select {
+	case <-result:
+		t.Fatal("early release")
+	default:
+	}
+	clock.Advance(time.Nanosecond)
+	lease = <-result
+	if lease == nil || lease.host.source.SidecarId != b.SidecarId {
+		t.Fatal("waited too long")
+	}
+	lease.close()
+	work.short = true
+	lease, err := h.reserveHost(t.Context(), work)
+	if err != nil || lease.host.source.SidecarId != b.SidecarId {
+		t.Fatal("short work waited")
+	}
+	lease.close()
+	h.hosts.offline(a.SidecarId)
+	work.short = false
+	lease, err = h.reserveHost(t.Context(), work)
+	if err != nil || lease.host.source.SidecarId != b.SidecarId {
+		t.Fatal("waited on unreachable cache")
+	}
+	lease.close()
+}
+
+// DUE-18. A pressure notification stops only the youngest restartable
+// shard. A pressured host cannot admit even a tiny job until it clears.
+func TestHarnessHostsPressureStopsYoungestShard(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	work := testHarnessHostWork(sample.SidecarId, "test")
+	work.restartable = true
+	work.threads = 1
+	if err := h.hosts.measure(sample.SidecarId, "test", 1<<20, .02, false); err != nil {
+		t.Fatal(err)
+	}
+	var active []*harnessHostLease
+	for range sample.Logical {
+		lease, err := h.reserveHost(t.Context(), work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		active = append(active, lease)
+		defer lease.close()
+	}
+	host := h.hosts.hosts[sample.SidecarId]
+	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "CPU" {
+		t.Fatal(fit)
+	}
+	h.hosts.pressure(sample.SidecarId, true)
+	for i, lease := range active {
+		if lease.interrupted() != (i == len(active)-1) {
+			t.Fatalf("wrong pressure stop %d", i)
+		}
+	}
+	active[len(active)-1].close()
+	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "memory" {
+		t.Fatal(fit)
+	}
+	h.hosts.pressure(sample.SidecarId, false)
+	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "" {
+		t.Fatal(fit)
+	}
+}
+
+// DUE-22 and DUE-30. CPU is soft, engine latency is protected, and
+// device heat and low charge take precedence over throughput.
+func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	host := h.hosts.hosts[sample.SidecarId]
+	work := testHarnessHostWork(sample.SidecarId, "model")
+	work.model, work.localEngine = true, true
+	if err := h.hosts.measure(sample.SidecarId, "model", 1<<20, .2, false); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.close()
+	if sample.cores(h.hosts.settings) != 20 {
+		t.Fatal("counted full hyperthreads")
+	}
+	host.sample.SoloFirstToken = time.Second
+	host.sample.FirstToken = 2 * time.Second
+	work.rank = harnessHostLater
+	check := func(want string) {
+		t.Helper()
+		fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now())
+		if fit.resource != want {
+			t.Fatalf("%q, want %q", fit.resource, want)
+		}
+	}
+	check("first pass model speed")
+	host.sample.FirstToken = time.Second
+	check("")
+	host.sample.OnBattery, host.sample.Battery, host.sample.Load = true, .25, .60
+	check("CPU")
+	host.sample.OnBattery = false
+	check("")
+	host.sample.Thermal = "fair"
+	check("CPU")
+	host.sample.Load = .2
+	work.rank = harnessHostHelp
+	host.sample.Thermal = "serious"
+	check("thermal")
+	work.rank = harnessHostFirst
+	check("")
+	host.sample.Thermal = "critical"
+	check("thermal")
+	work.waiting = true
+	check("")
+	if engine.interrupted() {
+		t.Fatal("throttled existing model")
+	}
+}

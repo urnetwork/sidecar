@@ -125,6 +125,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventUiRequest:        {origin: harnessEventOriginSidecar},
 	HarnessEventUiResponse:       {origin: harnessEventOriginSidecar},
 	HarnessEventWorkUpdate:       {origin: harnessEventOriginSidecar},
+	HarnessEventHosts:            {origin: harnessEventOriginSidecar},
 	HarnessEventDeadline:         {origin: harnessEventOriginSidecar},
 	HarnessEventFirstPass:        {origin: harnessEventOriginSidecar},
 	HarnessEventLaterStep:        {origin: harnessEventOriginSidecar},

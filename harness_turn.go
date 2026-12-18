@@ -73,6 +73,8 @@ type harnessRunEnd struct {
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	self.startDeadline(input)
+	finishReports := self.reportHosts(ctx)
+	defer finishReports()
 	if !input.wake && self.workspace != nil {
 		if err := self.freezeChecks(ctx); err != nil {
 			self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})

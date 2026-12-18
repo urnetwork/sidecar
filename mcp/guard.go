@@ -287,6 +287,12 @@ var mcpGuardRows = []mcpGuardRow{
 		},
 	},
 	{
+		refusal: NewMcpError(McpCodeRefused, "host reports are private to the person", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && (target.Path == "hosts" || strings.HasPrefix(target.Path, "hosts/"))
+		},
+	},
+	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never reaches a mailbox's vault entries", false),
 		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.onMailboxVault()
