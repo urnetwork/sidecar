@@ -30,6 +30,8 @@ type InferEmit func(event *InferEvent)
 
 // One call the router resolved and checked, as an engine or a path receives it.
 type InferCall struct {
+	// The route checked for this call. Empty on a local call.
+	Egress ModelEgress
 	// The request as its caller gave it: read, never changed.
 	Request *InferRequest
 	// The model's catalog entry, a copy.

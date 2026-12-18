@@ -107,6 +107,8 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	// Only the exact successful tool execution transfers these links.
+	files      atomic.Pointer[fileCallActivity]
 	run        *HarnessRun
 	agentId    Id
 	agentName  string
@@ -293,6 +295,7 @@ func harnessToolDetails(spec *HarnessToolSpec, details []byte) ([]byte, bool) {
 
 // What one call came to: the result as the model reads it, whether its details are kept, and whether it failed.
 type harnessToolCallResult struct {
+	files  *fileCallActivity
 	result *HarnessToolResult
 	// false for a built-in's keep: false details, which are held in memory only
 	keep bool
@@ -302,6 +305,9 @@ type harnessToolCallResult struct {
 // the before-hook, Execute run with the call in its context, and an untrusted result's run tainted before it returns.
 // An error fails the call: the model reads it as the tool's error.
 func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
+	// Refusals and failed executions leave no file activity behind.
+	call.files.Store(nil)
+	defer call.files.Store(nil)
 	if spec == nil || tool == nil || !slices.Contains(spec.Profiles, call.profile) {
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
 	}
@@ -353,7 +359,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	}
 	details, keep := harnessToolDetails(spec, result.Details)
 	result.Details = details
-	return &harnessToolCallResult{result: result, keep: keep}, nil
+	return &harnessToolCallResult{result: result, keep: keep, files: call.files.Swap(nil)}, nil
 }
 
 // args decoded into v, refusing what does not decode, for a tool's Execute.

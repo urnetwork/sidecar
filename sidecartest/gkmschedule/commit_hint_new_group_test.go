@@ -1,3 +1,4 @@
+// Check that a verified commit hint follows a re-formed group and publishes its pin.
 package gkmschedule
 
 // A commit hint naming a group a member does not hold yet (v0, owner decision 610), on T2's KeyDelivery world: a re-form
@@ -180,6 +181,11 @@ func awaitHoldsGeneration(t *testing.T, world *FsKeysWorld, device *FsKeysDevice
 		_, changed := device.Client.RepoKeyHeld(world.RepoId)
 		key, err := device.Client.CurrentRepoKey(world.Ctx, world.RepoId)
 		if err == nil && key.Generation() == generation.Rotate.GetGeneration() && bytes.Equal(key.Commitment(), generation.Rotate.GetCommitment()) {
+			// The key wakes readers before the same sync publishes its pin.
+			// This read takes the repo's flow lock without starting another sync.
+			if _, _, err := device.Client.Pending(world.Ctx, world.RepoId); err != nil {
+				t.Fatalf("%s could not read pending changes after key delivery: %v", device.Label, err)
+			}
 			return
 		}
 		select {
@@ -452,8 +458,14 @@ func TestCommitHintLookThatMetFormsFromBeforeTheReformFollowsAtItsRecheck(t *tes
 	}
 	world.Clock.Advance(recheck)
 	awaitHoldsGeneration(t, world, writer, third)
-	if head, held := writer.Client.GenHead(newGroupId); !held || head.GetGeneration() != 3 {
+	if head, held := writer.Client.GenHead(newGroupId); !held || head.GetGeneration() != 3 || !bytes.Equal(head.GetCommitment(), third.Rotate.GetCommitment()) {
 		t.Fatal("the writer's pin is not the new group's generation 3")
+	}
+	if _, held := writer.Client.GenHead(hinted.oldGroupId); held {
+		t.Fatal("the writer still pins the old group")
+	}
+	if !world.Clock.Now().Equal(recheckAt) {
+		t.Fatal("the writer required a later clock advance to publish its pin")
 	}
 	if len(writer.Alarms) != 0 {
 		t.Fatalf("the writer raised %d alarms, the first %s: %s", len(writer.Alarms), writer.Alarms[0].Kind, writer.Alarms[0].Detail)
