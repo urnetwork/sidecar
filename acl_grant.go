@@ -534,7 +534,7 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 		if owner == (Id{}) || !slices.Contains(counted, owner) {
 			return fmt.Errorf("%w: a Harness grant needs the destination owner's decision", ErrConfigAuthority)
 		}
-		return nil
+		// SSH also retains the independent admin clause below (§8.6).
 	}
 	if !adminNeeded || adminApproved {
 		return nil
