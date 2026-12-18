@@ -62,6 +62,10 @@ type HarnessToolSpec struct {
 // Every registration, by name, written only during the package's init.
 var harnessToolSpecs = map[string]*HarnessToolSpec{}
 
+// Native network-bound search upgrades the default local file tools.
+// A replay or caller-provided registry keeps its original schemas.
+var harnessNetworkSearchSpecs map[string]*HarnessToolSpec
+
 // Registers a tool from an init function in its area's own file. A name registered twice, an empty name, no profile,
 // a profile this build does not know or a nil constructor is a build error, which panics at start.
 func RegisterHarnessTool(spec *HarnessToolSpec) {

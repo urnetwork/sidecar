@@ -271,7 +271,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
-			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
+			"read", "write", "edit", "ls", "find", "rg", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 			HarnessToolResultRead,
 		},

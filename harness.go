@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -549,6 +550,10 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
+		if harness.network != nil && len(harnessNetworkSearchSpecs) > 0 {
+			specs = maps.Clone(specs)
+			maps.Copy(specs, harnessNetworkSearchSpecs)
+		}
 	}
 	harness.tools = newHarnessToolRegistry(harness, specs)
 	hooks := args.TurnHooks
