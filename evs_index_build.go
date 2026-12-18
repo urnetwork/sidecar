@@ -26,9 +26,9 @@
 // builder's own head differs, by its writer. One build runs at a time a root, by the lock's CAS.
 //
 // "on" after an admin turned the index on, the build that ends a migration to format 2 (FirstBuild, EVS2-M10-30's
-// clause), `ur evs index rebuild` and a site-loss rebuild from the text all run Build: each writes the root whole. A
-// rebuild under a new normalizer or format writes .ur-index/i2 beside i1 and then removes i1; this build has one
-// normalizer and one format, so it rebuilds the root it reads in place, and the i2 form waits for a second.
+// clause), `ur evs index rebuild` and a site-loss rebuild from the text all run Build. Each writes the current
+// root whole. Mailboxes and group inboxes write i2 beside any legacy i1 root so a rebuild never makes old sign-in
+// postings searchable. Other classes still use i1.
 //
 // Refusals: a 409 on a path or INDEX_EPOCH, a collected input or the life passing reruns from the read with the lock
 // held, renewed at LockRenewAfter; a 409 on the lock stops the build (errIndexLockLost). A 429 and a quota refusal come

@@ -519,7 +519,10 @@ func TestMailIngestIndexCutBetweenBuildAndPushRebuildsWithoutTheDocument(t *test
 	if testMailIndexEntryOf(entries, world.docKey(laterPath)) == nil {
 		t.Fatal("the rebuilt head lacks the later message")
 	}
-	heads := world.files(indexFileModePrefix + "i1/")
+	if stale := world.files(indexFileModePrefix + "i1/"); len(stale) != 0 {
+		t.Fatal("the racing push created a legacy mail root")
+	}
+	heads := world.files(indexFileModePrefix + "i2/")
 	if world.versionCount(laterPath) != 1 || len(heads) != 1 || world.commitVersion(heads[0]) != world.commitVersion(laterPath) {
 		t.Fatalf("the later message, %d versions, and the head %v: not one commit", world.versionCount(laterPath), heads)
 	}
