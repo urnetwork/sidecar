@@ -12,15 +12,18 @@ import (
 )
 
 // A live read of partial output never acknowledges the eventual result.
-func (self *harnessJobs) consume(id string) {
+// A completed invocation is immutable once the job publishes it.
+func (self *harnessJobs) consume(id string) *harnessCallResult {
 	if id == "" {
-		return
+		return nil
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if job := self.idJobs[id]; job != nil && job.result != nil {
 		job.consumed = true
+		return job.result
 	}
+	return nil
 }
 
 // A completed job's own notice, private until journaled for this run.
