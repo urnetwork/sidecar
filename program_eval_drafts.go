@@ -49,13 +49,13 @@ func (self *ProgramEvalSnapshot) Admit(task ProgramEvalTask) error {
 	return nil
 }
 
-// Only the worker's trajectory and output may go to the drafter, before grading.
+// Admission reads the run and its snapshot first. Open the worker's trajectory and output
+// only after a private crossing, where required. No test or grading data is available here.
 type ProgramEvalTrajectory struct {
-	Run        Id
-	Snapshot   ProgramEvalSnapshot
-	Trajectory string
-	Output     string
-	Private    bool
+	Run      Id
+	Snapshot ProgramEvalSnapshot
+	Private  bool
+	Read     func(context.Context) (trajectory string, output string, err error)
 }
 
 // Owner-approved providers. A marked run needs an explicit crossing to the selected drafting
@@ -165,6 +165,9 @@ func (self *ProgramEvalDraftPlan) Drafts(ctx context.Context, sources *ProgramEv
 	if sources == nil || sources.AdmitSpend == nil || sources.AsWritten == nil || sources.Draft == nil || !self.used.CompareAndSwap(false, true) {
 		return nil, ErrProgramEvalEvidence
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := sources.AdmitSpend(ctx, self.Preview()); err != nil {
 		return nil, err
 	}
@@ -181,7 +184,7 @@ func (self *ProgramEvalDraftPlan) Drafts(ctx context.Context, sources *ProgramEv
 			if err != nil {
 				return nil, err
 			}
-			if row == nil || row.Run == (Id{}) || runs[row.Run] || row.Snapshot.Admit(task) != nil || guests[row.Snapshot.Guest] {
+			if row == nil || row.Read == nil || row.Run == (Id{}) || runs[row.Run] || row.Snapshot.Admit(task) != nil || guests[row.Snapshot.Guest] {
 				return nil, ErrProgramEvalEvidence
 			}
 			runs[row.Run], guests[row.Snapshot.Guest] = true, true
@@ -193,10 +196,17 @@ func (self *ProgramEvalDraftPlan) Drafts(ctx context.Context, sources *ProgramEv
 					return nil, err
 				}
 			}
-			if !programEvalDraftText(row.Trajectory, limit) || !programEvalDraftText(row.Output, limit) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			trajectory, output, err := row.Read(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if !programEvalDraftText(trajectory, limit) || !programEvalDraftText(output, limit) {
 				return nil, ErrProgramEvalEvidence
 			}
-			fmt.Fprintf(&body, "%s\n%s\n", HarnessUntrustedText("as-written trajectory", row.Trajectory), HarnessUntrustedText("worker output", row.Output))
+			fmt.Fprintf(&body, "%s\n%s\n", HarnessUntrustedText("as-written trajectory", trajectory), HarnessUntrustedText("worker output", output))
 		}
 	}
 	var drafts []*ProgramEvalDraft
