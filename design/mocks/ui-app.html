@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -9980,6 +9980,81 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T51 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-t51-title">Install a template · review on</strong>The switch and named reviewer stay with the program, schedule and installation decision.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="prompt-cache">
+<header>
+<h2>Prompt caching</h2>
+<p>Compare billing for cache reads and writes with the setting that requests a shorter cache lifetime. These usage amounts are illustrative.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Prompt caching">
+<a href="#prompt-cache-spend"><b>T7</b>Usage by model</a>
+<a href="#prompt-cache-auto"><b>T49</b>Longer cache · Auto</a>
+<a href="#prompt-cache-off"><b>T49</b>Longer cache · Off</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="prompt-cache-spend" aria-labelledby="prompt-cache-spend-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Compute</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Last 30 days</h3>
+<span class="ex-tag ex-selected">By model</span>
+<div class="ex-chunk">
+<h4>Model A · Cached 78%</h4>
+<div class="ex-row"><span>Input<small>1M tokens · 780K read from cache</small></span></div>
+<div class="ex-row"><span>Fresh input</span><b>220K</b></div>
+<div class="ex-row"><span>Cache writes · 5 min</span><b>40K</b></div>
+<div class="ex-row"><span>Cache writes · 1 hour</span><b>10K</b></div>
+<div class="ex-row"><span>Output</span><b>52K</b></div>
+</div>
+<div class="ex-row"><span>Model B<small>500K input · 60K cache reads</small></span><b>Cached 12%</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T7 · CO-135 · COMPUTE §50</small><strong id="prompt-cache-spend-title">Usage by model</strong>Show the share of input actually read from cache over the chosen period. Writes have separate lines by lifetime.</figcaption>
+</figure>
+<figure class="ex-sheet" id="prompt-cache-auto" aria-labelledby="prompt-cache-auto-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Models</h3>
+<div class="ex-chunk">
+<h4>Longer cache where it pays</h4>
+<span class="ex-tag ex-selected">Auto</span><span class="ex-tag">Off</span>
+<p>Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to 24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own. Off asks them for the shortest.</p>
+</div>
+<h4>On this device · 30 days</h4>
+<div class="ex-row"><span>Model A</span><b>Cached 78%</b></div>
+<div class="ex-row"><span>Model B</span><b>Cached 12%</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T49 · CO-135 · COMPUTE §50</small><strong id="prompt-cache-auto-title">Longer cache · Auto</strong>Auto starts selected. A shorter requested lifetime cannot guarantee immediate deletion by the provider.</figcaption>
+</figure>
+<figure class="ex-sheet" id="prompt-cache-off" aria-labelledby="prompt-cache-off-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Models</h3>
+<div class="ex-chunk">
+<h4>Longer cache where it pays</h4>
+<span class="ex-tag">Auto</span><span class="ex-tag ex-selected">Off</span>
+<p>Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to 24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own. Off asks them for the shortest.</p>
+</div>
+<h4>On this device · 30 days</h4>
+<div class="ex-row"><span>Model A</span><b>Cached 78%</b></div>
+<div class="ex-row"><span>Model B</span><b>Cached 12%</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T49 · CO-135 · COMPUTE §50</small><strong id="prompt-cache-off-title">Longer cache · Off</strong>Auto starts selected. A shorter requested lifetime cannot guarantee immediate deletion by the provider.</figcaption>
 </figure>
 </div>
 </div>
