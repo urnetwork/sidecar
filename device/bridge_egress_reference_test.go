@@ -1085,7 +1085,6 @@ func (self *egressGen) flow(state *egressGenState) (*connect.EgressFlow, time.Ti
 	}
 	clientSeed := egressGenPick(self, subject.Sidecar, subject.Sidecar+0x40, byte(0x7F))
 	flow.SourceSubject = sidecartest.BridgeFixtureClientId(clientSeed)
-	flow.SourceSubjectSidecarHeld = self.oneIn(3)
 	if self.oneIn(10) {
 		flow.SourceSubject = connect.Id{}
 	}
@@ -1218,8 +1217,12 @@ func TestBridgeEgressPolicyEqualsTheReference(t *testing.T) {
 		nows := []time.Time{}
 		for range 60 {
 			flow, now := gen.flow(state)
-			flows = append(flows, flow)
-			nows = append(nows, now)
+			// Keep the generator's seed sequence and row counts intact. Compare
+			// both marks on each flow, including every untagged fallback (QD-1872).
+			marked := *flow
+			marked.SourceSubjectSidecarHeld = true
+			flows = append(flows, flow, &marked)
+			nows = append(nows, now, now)
 			decision := egressReferenceResolve(state.profile, state.input, flow, now, 600*time.Second, 5*time.Minute)
 			rows[decision.row+" "+decision.verdict.String()] += 1
 			if decision.untagged {
