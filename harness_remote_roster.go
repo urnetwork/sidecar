@@ -150,17 +150,33 @@ func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList,
 	return list, err
 }
 
+// The selected app account is a restriction on the local signed
+// enrollment. A stale account can neither probe another member's
+// devices nor receive their observations.
+func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMemberId Id) (*RemoteHarnessList, error) {
+	if expectedMemberId == (Id{}) {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	list, _, _, err := self.remoteHarnessListFor(ctx, "", expectedMemberId)
+	return list, err
+}
+
+// Internal calls use the current signed enrollment.
+func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	return self.remoteHarnessListFor(ctx, selected, Id{})
+}
+
 // The current member's identities and observations travel together up to
 // dispatch. A change to either the verified scope or host discards them.
 // When a target was chosen, never probe another host on its behalf.
-func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
 	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
-	if !ok {
+	if !ok || (expected != (Id{}) && member != expected) {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
 	scope, err := self.CaptureMemberTeamScope(ctx, member)
