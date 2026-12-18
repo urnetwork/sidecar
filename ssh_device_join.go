@@ -139,10 +139,6 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 	return NewHarnessRpcSuccess(command.Id, command.Type, nil)
 }
 
-// QD-2098. Only the native Join caller supplies this context marker. The
-// SSH client proves the same exact run on the verified target channel.
-type sshJoinTarget struct{}
-
 // Distinguish the permanently restricted channel independently of the
 // current validity of its grant. Invalidating Join cannot promote it.
 func sshJoinedRun(link HarnessAttachLink) Id {

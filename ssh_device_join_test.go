@@ -109,3 +109,44 @@ func TestSessionJoinOnlyStateMessagesWatchAndPrompt(t *testing.T) {
 		}
 	}
 }
+
+// A roster label alone is never proof of which device holds the lease.
+func TestSessionJoinHolderRoster(t *testing.T) {
+	writer := NewId()
+	selected := "device:" + writer.String()
+	enclave := RemoteHarnessTarget{Name: "enclave:test", writer: writer, EnclaveId: NewId(), Incarnation: 1}
+	targets := map[string]RemoteHarnessTarget{enclave.Name: enclave}
+	if found, err := sshJoinHarnessName(selected, targets); err != nil || found != enclave.Name {
+		t.Fatal("current signed enclave not resolved", err)
+	}
+	if _, err := sshJoinHarnessName(enclave.Name, targets); err == nil {
+		t.Fatal("display name selected a holder")
+	}
+	targets[selected] = RemoteHarnessTarget{Name: selected, writer: NewId(), DeviceId: NewId()}
+	if _, err := sshJoinHarnessName(selected, targets); err == nil {
+		t.Fatal("stale holder alias accepted")
+	}
+	targets[selected] = RemoteHarnessTarget{Name: selected, writer: writer, DeviceId: writer}
+	if _, err := sshJoinHarnessName(selected, targets); err == nil {
+		t.Fatal("ambiguous signed holder")
+	}
+	delete(targets, selected)
+	for _, corrupt := range []RemoteHarnessTarget{
+		{Name: enclave.Name, writer: writer, EnclaveId: enclave.EnclaveId},
+		{Name: enclave.Name, writer: writer, DeviceId: writer, EnclaveId: enclave.EnclaveId, Incarnation: 1},
+		{Name: enclave.Name, writer: writer, DeviceId: writer},
+	} {
+		targets[enclave.Name] = corrupt
+		if _, err := sshJoinHarnessName(selected, targets); err == nil {
+			t.Fatal("invalid roster entry selected")
+		}
+	}
+	delete(targets, enclave.Name)
+	targets[selected] = RemoteHarnessTarget{Name: selected, writer: writer, DeviceId: writer}
+	if found, err := sshJoinHarnessName(selected, targets); err != nil || found != selected {
+		t.Fatal("exact device not resolved", err)
+	}
+	if _, err := sshJoinHarnessName("device:"+NewId().String(), targets); err == nil {
+		t.Fatal("unknown device")
+	}
+}

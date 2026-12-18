@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 )
 
 // The file editor's optional person-only session binding (§39.18).
@@ -66,11 +67,28 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	if err != nil {
 		return nil, err
 	}
+	holder := name
+	_, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining {
+		name, err = sshJoinHarnessName(holder, targets)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
 	if rowIndex < 0 || !list.Harnesses[rowIndex].available() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
-	return self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	if err != nil {
+		return nil, err
+	}
+	if joining {
+		// Keep event delivery bound to the identifier selected in T9. The
+		// authenticated target name is still used for the transport itself.
+		opened.targetName = holder
+	}
+	return opened, nil
 }
 
 // Open only an authorized and answering target.
@@ -106,18 +124,27 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 	options := *args
 	options.targetName, options.sessionId = target.Name, sessionId
 	authorize := options.Authorize
+	// Polls, replies and the subscription run concurrently. Serialize
+	// this session's scope checks so its own readers do not contend on
+	// the nonblocking enrollment guard. An actual change still refuses.
+	var scopeLock sync.Mutex
+	current := func() bool {
+		scopeLock.Lock()
+		defer scopeLock.Unlock()
+		return component.current() == host && target.scope.Current()
+	}
 	options.Authorize = func(ctx context.Context, link HarnessAttachLink, caller Id) error {
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if component.current() != host || !target.scope.Current() {
+		if ctx.Err() != nil || !current() {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)
 	}
 	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
 	if joining || sshJoinedRun(args.Link) != (Id{}) {
-		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) {
+		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) || target.writer == (Id{}) || args.Link.(*sshDeviceLink).grant.target != target.writer {
 			args.Link.Close()
 			return nil, ErrHarnessRpcRefused
 		}
