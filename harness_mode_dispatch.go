@@ -165,7 +165,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 			return harnessSelectionRefusal(selection, "the %s mode's tools do not fit the model: %v", mode, err)
 		}
 		next = toolSet.union(target)
-		sections = []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
+		sections = []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, self.harness.threadsTaught(), skillText))}}
 		for _, skill := range next.skills {
 			if !slices.Contains(toolSet.skills, skill) {
 				sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
@@ -183,7 +183,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		return harnessSelectionRefusal(selection, "the model calls no tools, and the run declares %d", len(next.names))
 	}
 	// the guided small set is taken unchecked at a start, and so here
-	if tokens := next.tokens(settings, harnessModeSkillText(mode, skillText)); !(mode == HarnessModeGuided && next.small) && budget < tokens {
+	if tokens := next.tokens(settings, harnessModeSkillText(mode, self.harness.threadsTaught(), skillText)); !(mode == HarnessModeGuided && next.small) && budget < tokens {
 		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
 	}
 	leaf := func() string {
