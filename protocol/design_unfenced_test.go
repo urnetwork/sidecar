@@ -1204,17 +1204,6 @@ message ProgramShareBody {
   int64 created_millis = 11;
   int64 revoked_millis = 12;
 }
-
-// QD-1675: a device-only action's complete review text and the exact bytes its effect sends.
-message DeviceActionFields {
-  string tool = 1;
-  string target = 2;
-  string title = 3;
-  repeated string lines = 4;
-  bytes body = 5;
-  bytes body_sha256 = 6;
-  repeated string taint_reasons = 7;
-}
 `
 
 // This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
@@ -1239,9 +1228,9 @@ var testComputeEntryNames = []string{
 	"KeyPurpose.KEY_PURPOSE_SSH", "ProposalKind.PROPOSAL_KIND_ENCLAVE",
 	// testFenceValueAdditions' for DESIGN-COMPUTE.md §11.7's steps in the person's own cloud (QD-1543)
 	"MessageType.ENCLAVE_SETTINGS", "MessageType.ENCLAVE_SETTINGS_RESULT",
-	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
+	// Program wire in record.proto (QD-1516, QD-1520).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
-	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
+	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id",
 	"SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SHARE", "SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 	// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (question thr-thread-record-end-check-thread-body)
 	"ThreadBody", "ThreadSource", "ThreadWhere", "ThreadClose",
@@ -1281,7 +1270,6 @@ var testFenceAdditions = []struct {
 	// a version-7 re-file's predecessor and publication (QD-1867)
 	{message: "CanonicalAction", field: testFenceField{name: "predecessor_grant_id", number: 122, typeName: "bytes"}, question: "tls-signin-br5-atomic-refile-action (QD-1867)"},
 	{message: "CanonicalAction", field: testFenceField{name: "publish_generation", number: 123, typeName: "bytes"}, question: "tls-signin-br5-atomic-refile-action (QD-1867)"},
-	{message: "CanonicalAction", field: testFenceField{name: "device_action", number: 90, typeName: "DeviceActionFields"}, question: "simplify-s-gov-6 (QD-1675)"},
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
@@ -1312,13 +1300,7 @@ type testFenceReservedAddition struct {
 // Numbers the owner's answers reserve in messages the design fences, ahead of design-records' fold. Each joins the
 // reservations of the fence it extends, as testFenceAdditions' fields join its fields, and one the design comes to
 // write or reserve fails until its line here leaves.
-var testFenceReservedAdditions = []testFenceReservedAddition{
-	{message: "CanonicalAction", numbers: []int32{
-		91, 92, 93, 94, 95, 96, 97, 98, 99, 100,
-		101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
-		111, 112, 113, 114, 115, 116, 117, 118, 119,
-	}, question: "simplify-s-gov-6 (QD-1675)"},
-}
+var testFenceReservedAdditions = []testFenceReservedAddition{}
 
 // Numbers an owner's answer reserves in an enum the design fences, ahead of design-records' fold, with the question or
 // decision that holds its answer.
