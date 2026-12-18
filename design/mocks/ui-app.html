@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -9199,6 +9199,102 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>CL5 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-cloud-title">Prices and round trips</strong>Pick the lowest eligible price within the 50 ms window. These measurements and prices are synthetic. The approval includes the selected region.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="refine">
+<header>
+<h2>Refining runs</h2>
+<p>See the cost of refining an individual run and compare proposed rules on tasks held out from drafting. The examples use synthetic results.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Refining runs">
+<a href="#refine-runs"><b>T14</b>Refine runs on</a>
+<a href="#refine-drafts"><b>T51</b>Drafts on</a>
+<a href="#refine-helps"><b>T53</b>A draft that helps</a>
+<a href="#refine-unclear"><b>T53</b>An inconclusive draft</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="refine-runs" aria-labelledby="refine-runs-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Program</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Guide review</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>Refine runs<small>Enabled by the program’s owner</small></span><b>On</b></div>
+<div class="ex-row"><span>Refining model<small>Qwen3.8 27B</small></span><b>Change</b></div>
+<p>Adds about $0.08 per run. A refined run asks before it acts.</p>
+</div>
+<div class="ex-row"><span>Most recent run<small>Refined · $0.31</small></span><b>Usual $0.23</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · CO-114 · COMPUTE §31.14.1</small><strong id="refine-runs-title">Refine runs on</strong>Only the owner enables refinement. It starts off. Show the additional estimate before enabling and actual spend afterwards.</figcaption>
+</figure>
+<figure class="ex-sheet" id="refine-drafts" aria-labelledby="refine-drafts-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Templates</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Install eval suite</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>Drafts<small>Compare proposed changes</small></span><b>On</b></div>
+<div class="ex-row"><span>Drafting model<small>Qwen3.8 27B · verified hardware</small></span><b>Change</b></div>
+<p>Adds about $0.16 per evaluation run.</p>
+</div>
+<div class="ex-row"><span>Cost before drafts</span><b>$0.42</b></div>
+<div class="ex-row"><span>Estimated total</span><b>$0.58</b></div>
+<p>Each pull request waits for your tap.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T51 · CO-114 · COMPUTE §31.14.1</small><strong id="refine-drafts-title">Drafts on</strong>Drafts start off. The person picks the model before any drafting cost is incurred.</figcaption>
+</figure>
+<figure class="ex-sheet" id="refine-helps" aria-labelledby="refine-helps-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Eval report</h3>
+<h4>Draft · how the agents work</h4>
+<code>− Test the change.
++ Exercise both success and failure.</code>
+<p>Drafted from 9 tasks, measured on 27.</p>
+<div class="ex-row"><span>Rule as written<small>3 runs per task</small></span><b>69%</b></div>
+<div class="ex-row"><span>Draft<small>3 runs per task</small></span><b>83%</b></div>
+<div class="ex-row"><span>Paired interval<small>95% · margin 2 points</small></span><b>+8 to +20</b></div>
+<h4>Helps · +14 points</h4>
+<div class="ex-chunk">
+<p>Pull request · Update review rule</p>
+<div class="ex-ops"><span class="ex-main">Open pull request</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T53 · CO-114 · COMPUTE §31.14.1</small><strong id="refine-helps-title">A draft that helps</strong>Never assess a draft on its drafting examples. Only a supported improvement can propose a change. A person opens the pull request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="refine-unclear" aria-labelledby="refine-unclear-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Eval report</h3>
+<h4>Draft · what this repository needs</h4>
+<code>− Review links.
++ Run the link checker.</code>
+<p>Drafted from 9 tasks, measured on 27.</p>
+<div class="ex-row"><span>Rule as written<small>3 runs per task</small></span><b>69%</b></div>
+<div class="ex-row"><span>Draft<small>3 runs per task</small></span><b>70%</b></div>
+<div class="ex-row"><span>Paired interval<small>95% · margin 2 points</small></span><b>−7 to +9</b></div>
+<h4>No detectable difference</h4>
+<p>Keep the rule as written.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T53 · CO-114 · COMPUTE §31.14.1</small><strong id="refine-unclear-title">An inconclusive draft</strong>Never assess a draft on its drafting examples. Only a supported improvement can propose a change. A person opens the pull request.</figcaption>
 </figure>
 </div>
 </div>
