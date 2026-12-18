@@ -117,10 +117,14 @@ func newTestCommunityNetwork() *testCommunityNetwork {
 	network.phone = device(false, nil)
 	network.enclave = device(false, func(row *bridge.SidecarRow) {
 		row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+		row.TagIds = [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
+		row.Sponsor = network.memberId.Bytes()
 		row.AdmissionSigners = [][]byte{network.holder.id.Bytes()}
 	})
 	network.desktopEnclave = device(false, func(row *bridge.SidecarRow) {
 		row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+		row.TagIds = [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
+		row.Sponsor = network.memberId.Bytes()
 		row.AdmissionSigners = [][]byte{network.desktop.id.Bytes()}
 	})
 	network.tagged = device(true, func(row *bridge.SidecarRow) {
@@ -164,6 +168,9 @@ func (self *testCommunityNetwork) devices(mode sidecar.StorageMode, members ...t
 		daemons[device.id] = device.daemon
 	}
 	return &sidecar.ProgramCommunityDevices{
+		EnclaveVault: func(id sidecar.Id, member sidecar.Id) bool {
+			return member == self.memberId && (id == self.enclave.id || id == self.desktopEnclave.id)
+		},
 		Ref: ref, MemberId: self.memberId, Rows: rows, Daemon: func(sidecarId sidecar.Id) bool { return daemons[sidecarId] },
 	}
 }
@@ -499,5 +506,27 @@ func TestProgramCommunityRefuseBareEnclave(t *testing.T) {
 	}
 	if err := sidecar.ProgramCommunityMayRun(devices, network.enclave.id); !errors.Is(err, sidecar.ErrProgramCommunityNotReader) {
 		t.Fatal("bare bit 3", err)
+	}
+}
+
+// Neither the row alone nor the sponsor alone determines a vault reader.
+func TestProgramCommunityEnclaveNeedsProof(t *testing.T) {
+	network := newTestCommunityNetwork()
+	devices := network.devices(sidecar.StorageModeHosted, network.enclave)
+	if err := sidecar.ProgramCommunityMayRun(devices, network.enclave.id); err != nil {
+		t.Fatal(err)
+	}
+	devices.EnclaveVault = nil
+	if err := sidecar.ProgramCommunityMayRun(devices, network.enclave.id); !errors.Is(err, sidecar.ErrProgramCommunityNotReader) {
+		t.Fatal("missing vault proof", err)
+	}
+	devices.EnclaveVault = func(id sidecar.Id, member sidecar.Id) bool { return id == network.desktopEnclave.id }
+	if err := sidecar.ProgramCommunityMayRun(devices, network.enclave.id); !errors.Is(err, sidecar.ErrProgramCommunityNotReader) {
+		t.Fatal("proof named a different runner", err)
+	}
+	devices = network.devices(sidecar.StorageModeHosted, network.enclave)
+	network.enclave.row.Sponsor = sidecar.NewId().Bytes()
+	if err := sidecar.ProgramCommunityMayRun(devices, network.enclave.id); !errors.Is(err, sidecar.ErrProgramCommunityNotReader) {
+		t.Fatal("proof named a different sponsor", err)
 	}
 }

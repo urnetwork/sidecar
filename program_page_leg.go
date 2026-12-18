@@ -355,8 +355,13 @@ func (self *Sidecar) programPageDevices() (*ProgramPageDevices, error) {
 			rows = append(rows, row)
 		}
 	}
+	proof := newConfigRecordAuth(state, self.settings.ClockOrReal().Now())
 	return &ProgramPageDevices{
-		Devices:   &ProgramCommunityDevices{Ref: self.headCheckStoreRef(), MemberId: vault.memberId, Rows: rows},
+		Devices: &ProgramCommunityDevices{Ref: self.headCheckStoreRef(), MemberId: vault.memberId, Rows: rows,
+			EnclaveVault: func(candidate Id, sponsor Id) bool {
+				member, id, ok := recordProgramRunnerVault(proof, candidate)
+				return ok && sponsor == member && vault.vaultId == id
+			}},
 		SidecarId: sidecarId,
 	}, nil
 }
