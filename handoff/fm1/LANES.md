@@ -27,6 +27,8 @@ For long checks, persist the entire script’s output and exit status independen
 - Run "$T/heavy-slot" "$T/landcheck" <track> for go.mod, go.sum, check/ or changes without a meaningful quick check. Use heavy-slot for rules, full root suites, gomobile, AAR and Gradle. Ordinary lowgo builds, package vet and focused tests outside those suites use the compile gate directly. Keep root profiles sequential within an item. The compile gate admits 3 big and 6 small compiles. A queued compile may wait.
 - Use $S/scratch/go-toolchain-1-27-5/durable-test.sh for durable-volume tests. For sdk/build export GOMODCACHE=/Volumes/Extend/urnetwork-sidecar/work/gomodcache. For connect/api/bringyour.yml use PYTHONPATH=/Volumes/Extend/urnetwork-sidecar/pydeps/pyyaml-6.0.4/lib with python3 api/test_spec.py and check-routes.sh. For other repos run their named offline checks. Preserve real-device and external evidence holds in FINALIZE2 §11.2.
 
+When an SDK license inventory needs refreshing, run `"$T/lowgo" run ./licenses -skip maven,swiftpm,npm-web,npm-extension` in the SDK worktree, then `"$T/lowgo" run ./licenses -check sdk`. The skip list names collection origins. Inspect the generated changes and verify the affected packages and notices.
+
 ## Delivery and verification
 
 - Lane workers commit tested work and write $S/scratch/<track>/LAND-HANDOFF.md with repo heads, checks and outcomes, dependencies, task-draft lines, landcheck applicability, regeneration steps and likely conflicts. Run "$F/land-enqueue" <track> <lane> "<summary>" then "$F/done" <track> queued "<summary>" repo@commit ... . Move on immediately. Report queued as queued.
