@@ -149,3 +149,29 @@ func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 		}
 	}
 }
+
+// Admission to this endpoint confers no ordinary ACL subject class or
+// right to a different enclave, even under the same sponsor.
+func TestSshEnclaveOnlyAdmittedSponsor(t *testing.T) {
+	caller, _, host := testSshIncarnation(t)
+	state, at := caller.local.registry.current()
+	acl := testConsentReplayAcl(t, state)
+	source := AclSidecarSubject(caller.local.device)
+	destination := AclSidecarSubject(host.device)
+	now := aclTime(at)
+	if !acl.allowsSponsorAttach(source, destination, host.id, now) ||
+		acl.sidecarState(host.device).valid || acl.allowsSponsorAttach(source, destination, NewId(), now) ||
+		acl.allowsSponsorAttach(AclSidecarSubject(caller.net.owner.sidecarId), destination, host.id, now) ||
+		acl.allowsSponsorAttach(source, destination, host.id, aclTime(state.SidecarRow(host.device).GetNotAfter())) {
+		t.Fatal("the sponsor grant widened or lost its current incarnation")
+	}
+	source.Deny = AclReasonAbuseHalt
+	if acl.allowsSponsorAttach(source, destination, host.id, now) {
+		t.Fatal("caller denial ignored")
+	}
+	source.Deny = 0
+	destination.Deny = AclReasonAbuseHalt
+	if acl.allowsSponsorAttach(source, destination, host.id, now) {
+		t.Fatal("destination denial ignored")
+	}
+}
