@@ -1,0 +1,326 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// DESIGN-COMPUTE §46 and INTEGRATION GPLAN-1 through GPLAN-10. Each
+// test uses a private machine and recorded, synthetic sign-in responses.
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// GPLAN-1. The phone uses a laptop account and one long-lived process.
+func TestGooglePlan01PhoneToLaptop(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	if world.installed {
+		t.Fatal("installed on a computer")
+	}
+	task := world.task("make a plan")
+	for range 2 {
+		result, err := world.machine.Run(t.Context(), world.phone, task)
+		if err != nil || result.Input != 7 || result.Output != 3 || !result.ContextPartial || !result.Untrusted || result.Text != "answer [private]" {
+			t.Fatal("wrong managed result", err)
+		}
+	}
+	if world.starts != 1 {
+		t.Fatal("more than one process")
+	}
+	if err := world.machine.Disconnect(t.Context(), world.phone); err != nil || world.deleted || world.last != nil {
+		t.Fatal("desktop disconnect changed the login or left an offer")
+	}
+}
+
+// GPLAN-2. A Google task never becomes a completion or login of another
+// process. The 21st agent wake is refused without starting a session.
+func TestGooglePlan02NoLoginOrGateway(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	if _, err := PlanGatewayWarning(PlanIdGoogle, HarnessModelsCodex); !errors.Is(err, ErrGooglePlanGateway) {
+		t.Fatal("gateway")
+	}
+	if planLoginIdKnown(PlanIdGoogle) {
+		t.Fatal("direct login")
+	}
+	world.grant.Agent = true
+	for index := 0; index < 30; index++ {
+		_, err := world.machine.Run(t.Context(), world.phone, world.task("one task"))
+		if index < 20 && err != nil || index >= 20 && !errors.Is(err, ErrGooglePlanWake) {
+			t.Fatalf("wake %d: %v", index, err)
+		}
+	}
+	data, _ := json.Marshal([]any{world.records, world.last})
+	for _, secret := range []string{"code-canary", "address-canary", "synthetic-secret", "access_token", "refresh_token"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatal("value escaped to a vault record")
+		}
+	}
+}
+
+// GPLAN-3. Only a human may answer. A pending request can be stopped
+// without returning any other session's answer.
+func TestGooglePlan03PermissionOnlyOnce(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	for _, origin := range []SidecarActOrigin{SidecarActConfirmed, SidecarActMcp, SidecarActUnconfirmed} {
+		world.answer = origin
+		result, err := world.machine.Run(t.Context(), world.phone, world.task("permission"))
+		if err != nil || (result.Kind == "end_turn") != (origin == SidecarActConfirmed) {
+			t.Fatal("permission result", err)
+		}
+	}
+	world.ask = make(chan struct{})
+	world.resume = make(chan struct{})
+	task := world.task("permission")
+	done := make(chan error, 1)
+	go func() { _, err := world.machine.Run(t.Context(), world.phone, task); done <- err }()
+	select {
+	case <-world.ask:
+	case err := <-done:
+		t.Fatal("did not wait", err)
+	}
+	if world.machine.Stop(t.Context(), world.desktop, task.RunId) == nil {
+		t.Fatal("another device stopped the run")
+	}
+	if err := world.machine.Stop(t.Context(), world.phone, task.RunId); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("cancellation became success")
+	}
+}
+
+// GPLAN-4. Only recorded percentages and resets. No automatic retry.
+func TestGooglePlan04LimitStopsAndAsks(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	view, err := world.machine.Offer(t.Context(), world.phone)
+	if err != nil || len(view.Limits) != 2 || view.Limits[0].Left != 0.2 || !view.Credits {
+		t.Fatal("usage")
+	}
+	result, err := world.machine.Run(t.Context(), world.phone, world.task("quota"))
+	if !errors.Is(err, ErrGooglePlanLimit) || result.Kind != "plan_limit" || world.last.Running != 0 {
+		t.Fatal("no terminal limit", err)
+	}
+}
+
+// GPLAN-5. Setup uses a private container and a new incarnation has no
+// usable offer or transferable sign-in. A stopped host never starts itself.
+func TestGooglePlan05EnclaveRestart(t *testing.T) {
+	world := newTestGoogleWorld(t, true)
+	world.connect()
+	if !world.installed || !world.last.Enclave {
+		t.Fatal("no isolated setup")
+	}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("whole task")); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.machine.StopEnclave(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("stopped")); !errors.Is(err, ErrGooglePlanStopped) {
+		t.Fatal("enclave restarted itself")
+	}
+	world.machine.MarkRestarted()
+	if _, err := world.machine.Offer(t.Context(), world.phone); !errors.Is(err, ErrGooglePlanRestart) {
+		t.Fatal("login survived restart")
+	}
+	if err := world.machine.SendCode(t.Context(), world.phone, "code-canary"); err == nil {
+		t.Fatal("reused login")
+	}
+	world.connect()
+	if err := world.machine.Disconnect(t.Context(), world.phone); err != nil || !world.deleted {
+		t.Fatal("container left behind")
+	}
+}
+
+// GPLAN-6. Every machine operation first authenticates the actual peer.
+func TestGooglePlan06OwnerOnly(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	stranger := NewId()
+	if _, err := world.machine.Offer(t.Context(), stranger); !errors.Is(err, ErrGooglePlanOwner) {
+		t.Fatal("cross-member listing")
+	}
+	if _, err := world.machine.Run(t.Context(), stranger, world.task("request")); !errors.Is(err, ErrGooglePlanOwner) {
+		t.Fatal("cross-member run")
+	}
+	if err := world.machine.Disconnect(t.Context(), stranger); !errors.Is(err, ErrGooglePlanOwner) {
+		t.Fatal("cross-member disconnect")
+	}
+	if world.starts != 0 {
+		t.Fatal("unauthenticated work")
+	}
+}
+
+// GPLAN-7. Team and personal limits apply independently of machine choice.
+func TestGooglePlan07RulesAndExit(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	world.grant.Models = &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: true}}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("tee")); err == nil {
+		t.Fatal("TEE only")
+	}
+	world.grant.Models = nil
+	world.grant.Network = &ComputeNetworkModels{Floor: ComputeLabelNone, Providers: []string{"other"}}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("provider")); err == nil {
+		t.Fatal("provider")
+	}
+	world.grant.Network = DefaultComputeNetworkModels()
+	world.grant.Network.Egress = AclComputeModelEgressExits
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("exit")); !errors.Is(err, ErrGooglePlanMachineEgress) {
+		t.Fatal("changed machine")
+	}
+	for _, selection := range []ModelEgress{"auto", "auto:US", "exit:laptop"} {
+		if !errors.Is(checkModelEgressSyntax(PlanIdGoogle, selection), ErrGooglePlanMachineEgress) {
+			t.Fatal(selection)
+		}
+	}
+	if world.starts != 0 {
+		t.Fatal("restricted run started")
+	}
+}
+
+// GPLAN-8. A scheduler's grant proves one exact pick. It cannot answer
+// permissions and has no fallback after a limit or sign-out.
+func TestGooglePlan08Schedule(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	world.grant.Program, world.grant.Scheduled = true, true
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("import")); !errors.Is(err, ErrGooglePlanPermission) {
+		t.Fatal("unsigned model")
+	}
+	world.grant.PickedModel = "google-gemini-4-carbon-high"
+	world.answer = SidecarActMcp
+	result, err := world.machine.Run(t.Context(), world.phone, world.task("permission"))
+	if err != nil || result.Kind != "cancelled" {
+		t.Fatal("standing permission answered")
+	}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("quota")); !errors.Is(err, ErrGooglePlanLimit) {
+		t.Fatal("schedule retried")
+	}
+	world.grant.Program, world.grant.Scheduled = false, false
+	if err := world.machine.Disconnect(t.Context(), world.phone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("signed out")); err == nil {
+		t.Fatal("ran signed out")
+	}
+}
+
+// GPLAN-9. The disclosure precedes every action. It is current, personal
+// and machine-independent. Neither a program nor a relay can acknowledge.
+func TestGooglePlan09RiskReadFirst(t *testing.T) {
+	world := newTestGoogleWorld(t, true)
+	world.grant.Disclosure = false
+	if _, err := world.machine.Begin(t.Context(), world.phone, true); !errors.Is(err, ErrPlanDisclosureNotPersonal) || world.installed {
+		t.Fatal("setup before disclosure")
+	}
+	world.grant.Disclosure = true
+	world.grant.Origin = SidecarActMcp
+	if _, err := world.machine.Begin(t.Context(), world.phone, true); !errors.Is(err, ErrGooglePlanOwner) {
+		t.Fatal("tool signed in")
+	}
+	world.grant.Origin = SidecarActConfirmed
+	world.connect()
+	world.grant.Disclosure = false
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("changed")); !errors.Is(err, ErrPlanDisclosureNotPersonal) {
+		t.Fatal("old disclosure")
+	}
+}
+
+// GPLAN-10. A signed least version and release-specific conformance.
+// Read-only fallback is explicit. No failed release can upgrade itself.
+func TestGooglePlan10PinnedRelease(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.release.Version = "1.5.2"
+	if _, err := world.machine.Begin(t.Context(), world.phone, false); !errors.Is(err, ErrGooglePlanVersion) {
+		t.Fatal("old version")
+	}
+	world.release = GooglePlanRelease{Version: "1.5.24", ReadOnly: true}
+	world.connect()
+	result, err := world.machine.Run(t.Context(), world.phone, world.task("read"))
+	if err != nil || result.Kind != "read_only" || world.starts != 0 {
+		t.Fatal("ACP bypassed pin")
+	}
+	world.grant.Policy.LeastVersion = "1.5.25"
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("after")); !errors.Is(err, ErrGooglePlanVersion) {
+		t.Fatal("old release still runnable")
+	}
+	*world.grant.Policy.On = false
+	if _, err := world.machine.Run(t.Context(), world.phone, world.task("off")); !errors.Is(err, ErrPlanOff) {
+		t.Fatal("withdrawn policy still runnable")
+	}
+}
+
+// A typed, non-HTTP signed plan with no credential or external host field.
+func TestGooglePlanPolicyAndColdStart(t *testing.T) {
+	line := `[{"id":"google","runtime":"agy","on":true,"least_version":"1.5.22","text":"plan:google"}]`
+	definitions, err := ParsePlanDefinitions([]byte(line), 1, nil)
+	if err != nil || definitions.Get(PlanIdGoogle) == nil || definitions.Get(PlanIdGoogle).AllowsUrl("https://accounts.google.com/fixture") {
+		t.Fatal(err)
+	}
+	for _, changed := range []string{
+		strings.Replace(line, "1.5.22", "01.5.2", 1), strings.Replace(line, "agy", "direct", 1),
+		strings.Replace(line, "plan:google", "plan:grok", 1), strings.Replace(line, `"on":true`, `"on":true,"hosts":{"api":"https://example.invalid"}`, 1),
+	} {
+		if _, err := ParsePlanDefinitions([]byte(changed), 2, nil); err == nil {
+			t.Fatal("unsafe definition")
+		}
+	}
+	if _, err := NewGooglePlanMachine(t.Context(), nil); !errors.Is(err, ErrPlanSigninDark) {
+		t.Fatal("release gate opened")
+	}
+}
+
+// K-131. Two active tasks, the third waits and can be withdrawn.
+func TestGooglePlanQueuedTurnWithdrawn(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	world.ask = make(chan struct{}, 2)
+	world.resume = make(chan struct{})
+	queued := make(chan struct{}, 1)
+	world.machine.args.Notify = func(device Id, event *GooglePlanEvent) {
+		if event.Kind == "queued" {
+			queued <- struct{}{}
+		}
+	}
+	done := make(chan error, 3)
+	launch := func(task *GooglePlanTask) {
+		go func() { _, err := world.machine.Run(t.Context(), world.phone, task); done <- err }()
+	}
+	for range 2 {
+		launch(world.task("permission"))
+		select {
+		case <-world.ask:
+		case err := <-done:
+			t.Fatal("early exit", err)
+		}
+	}
+	third := world.task("waiting")
+	launch(third)
+	select {
+	case <-queued:
+	case err := <-done:
+		t.Fatal("third turn started", err)
+	}
+	if err := world.machine.Stop(t.Context(), world.phone, third.RunId); err != nil {
+		t.Fatal(err)
+	}
+	if <-done == nil {
+		t.Fatal("queued turn completed")
+	}
+	close(world.resume)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.clock.Advance(11 * time.Minute)
+	if world.machine.snapshot().Running != 0 {
+		t.Fatal("active process after completion")
+	}
+}
