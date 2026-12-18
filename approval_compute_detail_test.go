@@ -254,7 +254,7 @@ func TestVersion5SealedDetailHeldToItsAction(t *testing.T) {
 		detail *protocol.CanonicalActionDetail5
 		ok     bool
 	}{
-		"a create":                       {action: create, detail: &protocol.CanonicalActionDetail5{Name: "builder", Role: 1, Harness: "pig"}, ok: true},
+		"a create":                       {action: create, detail: &protocol.CanonicalActionDetail5{Name: "builder", Role: 1, Harness: "ur"}, ok: true},
 		"the indexer":                    {action: create, detail: &protocol.CanonicalActionDetail5{Name: "indexer", Role: 2}, ok: true},
 		"a create with no name":          {action: create, detail: &protocol.CanonicalActionDetail5{Role: 1}},
 		"a create with no role":          {action: create, detail: &protocol.CanonicalActionDetail5{Name: "builder"}},
@@ -264,7 +264,7 @@ func TestVersion5SealedDetailHeldToItsAction(t *testing.T) {
 		"a grant's raise":                {action: grantRaise, detail: &protocol.CanonicalActionDetail5{GrantId: testComputeId(1)}, ok: true},
 		"a raise naming both":            {action: raise, detail: &protocol.CanonicalActionDetail5{GrantId: testComputeId(1)}},
 		"a raise naming an enclave":      {action: raise, detail: &protocol.CanonicalActionDetail5{Name: "builder"}},
-		"a raise naming a harness":       {action: raise, detail: &protocol.CanonicalActionDetail5{Harness: "pig"}},
+		"a raise naming a harness":       {action: raise, detail: &protocol.CanonicalActionDetail5{Harness: "ur"}},
 		"a field this build cannot name": {action: create, detail: unknown},
 		"no detail":                      {action: create},
 	} {
