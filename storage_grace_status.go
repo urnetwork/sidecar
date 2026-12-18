@@ -7,6 +7,7 @@
 //
 //	lapse    30, 7 and 1 days before the end (a kind api does not know yet reads as a lapse, QD-1549)
 //	chosen   7 and 1 days before the end
+//	change   30, 7 and 1 days before Pro’s migration ends (QD-1933)
 //
 // Each warning raised is kept by its key (network, kind, end and lead) in grace.notices beside storage.state, so a
 // restart raises none again; a device that was away past several leads raises the newest one alone. An end that moves
@@ -59,8 +60,8 @@ func storageGraceOf(limits *QuotaLimits) (string, time.Time, bool) {
 		return "", time.Time{}, false
 	}
 	switch limits.GraceKind {
-	case StorageGraceKindChosen:
-		return StorageGraceKindChosen, *limits.GraceEndTime, true
+	case StorageGraceKindChosen, StorageGraceKindChange:
+		return limits.GraceKind, *limits.GraceEndTime, true
 	case StorageGraceKindLapse, "":
 		return StorageGraceKindLapse, *limits.GraceEndTime, true
 	}
