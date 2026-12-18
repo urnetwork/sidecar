@@ -28,6 +28,8 @@
 //	         longer the one the call assumed answers send_mode, nothing kept. check_send and send_result are this
 //	         device's CheckSend and SendResult
 //	reply    mail_remote_wire.go's frame, a read's text as its body
+//	wake     a successful call marks the device's view open for the paired wake (mail_remote_wake.go).
+//	         Only mail filed before the call is covered.
 //	apps     the apps' calls (D-SDK-41; STORAGE-814.md T63): the burners, made under the effect key the paired device's
 //	         gate reserved (its approval its own, as an alias's is) and written into this island's mailcfg and this
 //	         member's vault; the vault and its Used at, read and written only for a paired device that is itself a
@@ -100,12 +102,14 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 			writeMailRemoteError(w, http.StatusRequestEntityTooLarge, mailRemoteCodeInvalid)
 			return
 		}
+		recordPoll := self.pairedMailWake().beginPoll(peer.SidecarId)
 		payload, replyBody, err := self.serveRemote(ctx, call, body)
 		if err != nil {
 			status, code := mailRemoteServerErrorCode(err)
 			writeMailRemoteError(w, status, code)
 			return
 		}
+		recordPoll()
 		if closer, ok := replyBody.(io.Closer); ok {
 			// a proved send's message, kept in a blob until it has gone
 			defer closer.Close()
@@ -174,6 +178,8 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		if err != nil {
 			return nil, nil, err
 		}
+		// Only the paired reader can determine whether its own read fell back to cache.
+		unread.Fresh = nil
 		return mailRemoteServeJson(unread, nil)
 	case MailRemoteCallFlags:
 		request := &mailRemoteFlagsRequest{}
