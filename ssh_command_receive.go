@@ -36,6 +36,7 @@ type sshCheckedOutput struct {
 	current func() bool
 }
 
+// Count only bytes sent on the verified channel.
 func (self *sshCheckedOutput) Write(data []byte) (int, error) {
 	if !self.current() {
 		return 0, ErrSshCommandRefused
@@ -57,6 +58,7 @@ type sshCheckedInput struct {
 	current func() bool
 }
 
+// Discard an input chunk if authority expired during the read.
 func (self *sshCheckedInput) Read(data []byte) (int, error) {
 	n, err := self.link.Read(data)
 	if !self.current() {
