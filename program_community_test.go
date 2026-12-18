@@ -486,3 +486,18 @@ func TestProgramCommunityShareHostsFromTheCache(t *testing.T) {
 		t.Errorf("hosts with nothing cached: %v", err)
 	}
 }
+
+// A capability bit alone is not an agents' admission. It must never be
+// promoted to a runner, even where its untagged device also has a daemon.
+func TestProgramCommunityRefuseBareEnclave(t *testing.T) {
+	network := newTestCommunityNetwork()
+	network.enclave.row.TagIds = nil
+	network.enclave.daemon = true
+	devices := network.devices(sidecar.StorageModeHosted, network.enclave)
+	if got := sidecar.ProgramCommunityReaders(devices); len(got) != 0 {
+		t.Fatal("a lone capability bit selected a runner", got)
+	}
+	if err := sidecar.ProgramCommunityMayRun(devices, network.enclave.id); !errors.Is(err, sidecar.ErrProgramCommunityNotReader) {
+		t.Fatal("bare bit 3", err)
+	}
+}
