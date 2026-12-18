@@ -183,7 +183,10 @@ func newTestEnclaveLifecycle(t *testing.T) (*EnclaveOrchestrator, *testEnclaveLi
 	}
 	holds := &testEnclaveFirstHold{}
 	store := &testEnclaveLifecycleStore{}
-	orchestrator := &EnclaveOrchestrator{store: store, provider: provider, redis: redis, firstHold: holds, clock: clock, settings: settings}
+	orchestrator := &EnclaveOrchestrator{
+		store: store, provider: provider, redis: redis, firstHold: holds,
+		chainStop: &testEnclaveChainStop{}, clock: clock, settings: settings,
+	}
 
 	networkId, enclaveId, sidecarId := sidecar.NewId(), sidecar.NewEnclaveId(), sidecar.NewId()
 	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
