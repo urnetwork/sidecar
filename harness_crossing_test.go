@@ -1,0 +1,249 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"math"
+	"slices"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The same synthetic, already verified incarnation throughout one test.
+type testHarnessCrossingRole struct {
+	*testHarnessBashContainer
+	view *harnessCrossingView
+}
+
+// Tests can simulate a revoked reading without starting a host.
+func (self *testHarnessCrossingRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	return self.view, ctx.Err()
+}
+
+// A measured role's native run. No network, shell or personal data.
+func newTestHarnessCrossing(t *testing.T) (*HarnessRun, *testHarnessCrossingRole, *HarnessCall) {
+	t.Helper()
+	view := &harnessCrossingView{owner: &Sidecar{}, guest: NewId(), sponsor: NewId(), mode: EnclaveEgressNone,
+		pin: &bridge.AuthPin{}, enclave: &protocol.EnclaveFields{EnclaveId: NewId().Bytes(), Name: "studio", Provider: "ur", Shape: "cpu-1", Incarnation: 2}}
+	role := &testHarnessCrossingRole{testHarnessBashContainer: newTestHarnessBashContainer(), view: view}
+	harness := &Harness{container: role}
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	run, err := NewHarnessRun(t.Context(), &HarnessRunArgs{harness: harness, RunId: NewId(), AgentId: NewId(), Runs: runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: run, AgentName: "agent", Profile: HarnessProfileEnclave, ToolName: "read", ToolCallId: "tool-4"})
+	call.agent = &harnessAgent{harness: harness, run: run, id: run.AgentId(), profile: HarnessProfileEnclave}
+	dispatch := sha256.Sum256([]byte("secret test instruction"))
+	call.dispatchHash = dispatch[:]
+	return run, role, call
+}
+
+// A refused call cannot lose either mark, issue a command or establish
+// a standing permission. The next call rechecks the current reach.
+func TestHarnessPrivateCrossingReachAndMarks(t *testing.T) {
+	ctx := t.Context()
+	run, role, _ := newTestHarnessCrossing(t)
+	if err := run.Mark(ctx, HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	role.view.mode = EnclaveEgressAuto
+	if err := run.Taint(ctx, harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) {
+		t.Fatal("crossing without call", err)
+	}
+	if !slices.Contains(run.TaintReasons(), harnessContainerTaint) {
+		t.Fatal("missing durable taint")
+	}
+	if marks, err := run.Marks(); err != nil || marks&HarnessMarkPrivate == 0 {
+		t.Fatal("lost private mark")
+	}
+	role.view.mode = EnclaveEgressNone
+	role.view.dials = true
+	if err := run.Mark(ctx, HarnessMarkPrivate); !errors.Is(err, ErrConnectionPrivateContainer) {
+		t.Fatal("dial treated as none", err)
+	}
+	role.view.dials = false
+	if err := run.Mark(ctx, HarnessMarkPrivate); err != nil {
+		t.Fatal("isolated private read", err)
+	}
+	if err := run.Taint(ctx, harnessContainerTaint); err != nil {
+		t.Fatal("isolated container read", err)
+	}
+	role.view = nil
+	if err := run.Mark(ctx, HarnessMarkPrivate); !errors.Is(err, ErrConnectionPrivateContainer) {
+		t.Fatal("missing evidence", err)
+	}
+	if err := run.Taint(ctx, harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) {
+		t.Fatal("revoked role", err)
+	}
+	if execs, _ := role.started(); len(execs) != 0 {
+		t.Fatal("started a command")
+	}
+}
+
+// Build verified-shaped record nodes entirely on this test's synthetic data.
+func testHarnessCrossingWork(t *testing.T, run *HarnessRun, guest Id) *sessionContinueWork {
+	t.Helper()
+	plan := &SessionContinuePlan{Live: true, RunId: run.Id(), AgentId: run.AgentId(), WriterSidecarId: guest}
+	work := &sessionContinueWork{plan: plan}
+	add := func(message *HarnessPiMessage) {
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", time.Unix(1, 0), message)
+		item, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.NodeCount++
+		plan.EntryId, plan.NodeId = NewId(), NewId()
+		read := &SessionReadNode{EntryId: plan.EntryId, Source: RecordSourceObserved, WriterSidecarId: guest,
+			Body: &protocol.SessionEntryBody{NodeId: plan.NodeId.Bytes(), Item: item}}
+		node := &sessionContinueNode{runId: run.Id(), entry: entry, read: read, itemNode: read}
+		work.context = append(work.context, node)
+		work.tip = node
+	}
+	add(NewHarnessPiUserMessage("synthetic private message", nil, 1))
+	for _, tool := range []struct {
+		name   string
+		detail string
+	}{
+		{name: WebFetchToolName, detail: "{}"},
+		{name: ServiceToolCall, detail: "{}"},
+		{name: CalendarToolList, detail: `{"kind":"calendar_list","events":[{"id":"a"},{"id":"b"}]}`},
+		{name: HarnessToolMailRead, detail: `{"mail_reference":{"repo_id":"0123456789abcdef0123456789abcdef","message_ids":["message"],"text_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}`},
+	} {
+		add(NewHarnessPiToolResultMessage(tool.name, tool.name, nil, json.RawMessage(tool.detail), false, 2))
+	}
+	plan.FlaggedCount = 1
+	work.context[1].read.Flagged = true
+	plan.UntrustedCount = 1
+	work.context[2].untrusted = true
+	return work
+}
+
+// Reordered nodes and a stale or unverifiable context cannot be confused
+// with the latest context even when the displayed counts are identical.
+func TestHarnessPrivateCrossingDigestAndCounts(t *testing.T) {
+	run, role, _ := newTestHarnessCrossing(t)
+	work := testHarnessCrossingWork(t, run, role.view.guest)
+	fields, digest, err := harnessCrossingContext(work)
+	if err != nil || fields.Nodes != 5 || fields.Flagged != 1 || fields.Untrusted != 1 || fields.MailMessages != 1 ||
+		fields.CalendarEvents != 2 || fields.FetchedPages != 1 || fields.ServiceResults != 1 || fields.Act != 2 {
+		t.Fatal("wrong counts", fields, err)
+	}
+	var list []byte
+	for _, node := range work.context {
+		list = append(list, node.read.Body.NodeId...)
+	}
+	want := sha256.Sum256(list)
+	if !bytes.Equal(want[:], digest) {
+		t.Fatal("wrong node digest")
+	}
+	work.context[1], work.context[2] = work.context[2], work.context[1]
+	same, reordered, err := harnessCrossingContext(work)
+	if err != nil || !proto.Equal(same, fields) || bytes.Equal(digest, reordered) {
+		t.Fatal("reordered context", err)
+	}
+	for _, corrupt := range []func(*sessionContinueWork){
+		func(w *sessionContinueWork) { w.plan.Cut = true },
+		func(w *sessionContinueWork) { w.plan.Live = false },
+		func(w *sessionContinueWork) { w.plan.EntryId = NewId() },
+		func(w *sessionContinueWork) { w.context[0].read.Source = 0 },
+		func(w *sessionContinueWork) { w.plan.FlaggedCount = 0 },
+		func(w *sessionContinueWork) { w.tip.itemNode.Body.Item = nil },
+		func(w *sessionContinueWork) { w.tip.itemNode.Body.Parts = []*protocol.SessionPart{{Omitted: true}} },
+		func(w *sessionContinueWork) { w.context[1].read.Body.NodeId = w.context[2].read.Body.NodeId },
+		func(w *sessionContinueWork) { w.context[2] = nil },
+	} {
+		broken := testHarnessCrossingWork(t, run, role.view.guest)
+		corrupt(broken)
+		if _, _, err := harnessCrossingContext(broken); !errors.Is(err, ErrConnectionPrivateContainer) {
+			t.Fatal("missing evidence", err)
+		}
+	}
+	count := uint32(math.MaxUint32)
+	if harnessCrossingCount(&count, 1) {
+		t.Fatal("count overflow")
+	}
+}
+
+// Model a previously verified spend. The approvals gate still owns all
+// signature and request validation before supplying this private context.
+func testHarnessPrivateSpend(t *testing.T, view *harnessCrossingView, action *StoredCanonicalAction, channel protocol.ApprovalChannel) context.Context {
+	t.Helper()
+	id := NewId()
+	payload := sha256.Sum256(action.Bytes)
+	body, err := proto.Marshal(&protocol.ApprovalDecision{ApprovalId: id.Bytes(), ApproverMemberId: view.sponsor.Bytes(),
+		RequesterSidecarId: view.guest.Bytes(), PayloadSha256: payload[:], Channel: uint32(channel), Uses: 1,
+		Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := proto.Marshal(&bridge.Signed{Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return withApprovalSpend(t.Context(), &ApprovalSpend{ApprovalId: id, Action: action.Bytes, Decisions: [][]byte{stored}})
+}
+
+// Only a fresh bound approval can unlock the exact call, once. No part
+// of the private message or the dispatched arguments enters the record.
+func TestHarnessPrivateCrossingExactSpend(t *testing.T) {
+	run, role, call := newTestHarnessCrossing(t)
+	view := role.view
+	view.mode = EnclaveEgressAuto
+	if err := run.Taint(t.Context(), harnessContainerTaint); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Mark(t.Context(), HarnessMarkPrivate); !errors.Is(err, ErrConnectionPrivateContainer) {
+		t.Fatal("opposite direction", err)
+	}
+	fields, digest, err := harnessCrossingContext(testHarnessCrossingWork(t, run, view.guest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := run.crossingCard(call, view, false, fields, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(action.Bytes, []byte("secret test instruction")) || bytes.Contains(action.Bytes, []byte("synthetic private message")) {
+		t.Fatal("private bytes on card")
+	}
+	current := *view
+	effect := &harnessCrossingEffect{action: action, view: view, fresh: func(ctx context.Context) (*harnessCrossingView, *StoredCanonicalAction, error) {
+		next, err := run.crossingCard(call, &current, false, fields, digest)
+		return &current, next, err
+	}}
+	key := make([]byte, sha256.Size)
+	for _, channel := range []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_STANDING, protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO} {
+		if _, err := effect.Run(testHarnessPrivateSpend(t, view, action, channel), key); !errors.Is(err, ErrSidecarEffectNotDone) {
+			t.Fatal(channel, err)
+		}
+	}
+	approved := testHarnessPrivateSpend(t, view, action, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
+	call.dispatchHash[0] ^= 1
+	if _, err := effect.Run(approved, key); !errors.Is(err, ErrSidecarEffectNotDone) {
+		t.Fatal("changed dispatch", err)
+	}
+	call.dispatchHash[0] ^= 1
+	current.dials = true
+	if _, err := effect.Run(approved, key); !errors.Is(err, ErrSidecarEffectNotDone) {
+		t.Fatal("changed reach", err)
+	}
+	current.dials = false
+	if _, err := effect.Run(approved, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := effect.Run(approved, key); !errors.Is(err, ErrSidecarEffectNotDone) {
+		t.Fatal("replay", err)
+	}
+}

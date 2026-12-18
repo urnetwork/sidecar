@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -131,7 +132,9 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
-	harness *Harness
+	// Serialize the private and container transitions on a measured guest.
+	crossingLock sync.Mutex
+	harness      *Harness
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
 	// A resumed file can retain the restriction without authority to proceed.
@@ -241,6 +244,9 @@ func (self *HarnessRun) PromptCount() uint64 {
 // Taints the run for good, write-ahead: fsynced before this returns, so the caller lets the data that tainted it
 // reach the model or return only after. An error fails the caller's call; the run reads tainted all the same.
 func (self *HarnessRun) Taint(ctx context.Context, reason RunTaintReason) error {
+	if role := self.crossingRole(); role != nil && reason == harnessContainerTaint {
+		return self.enterContainer(ctx, role)
+	}
 	return self.runs.Taint(ctx, self.runId, reason)
 }
 
@@ -257,6 +263,15 @@ func (self *HarnessRun) TaintReasons() []RunTaintReason {
 // Marks the run for good with each mark set in marks, write-ahead: fsynced before this returns, so the caller lets the
 // data that gave them leave only after. An error fails the caller's call.
 func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
+	if role := self.crossingRole(); role != nil && marks&HarnessMarkPrivate != 0 {
+		if !self.crossingLock.TryLock() {
+			return ErrConnectionPrivateContainer
+		}
+		defer self.crossingLock.Unlock()
+		if err := self.crossing(ctx, role, true); err != nil {
+			return err
+		}
+	}
 	for _, name := range marks.Names() {
 		if err := self.runs.Mark(ctx, self.runId, name); err != nil {
 			return fmt.Errorf("the run's %s mark did not persist: %w", name, err)

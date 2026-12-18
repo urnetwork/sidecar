@@ -26,6 +26,7 @@ type enclaveHarnessService struct {
 	check     func(context.Context) error
 	read      func(context.Context) (*MemberHarnessConfigRead, error)
 	mark      func()
+	observe   func(context.Context) (*harnessCrossingView, error)
 }
 
 // Refuse before startup, on shutdown, or when the sponsor's settings
@@ -112,4 +113,22 @@ func (self *enclaveHarnessRole) sponsorConfig(ctx context.Context) (*MemberHarne
 		return nil, ErrHarnessConfigUnavailable
 	}
 	return read, nil
+}
+
+// Re-read the active incarnation after the observation, so that a stop
+// or a new daemon cannot stand in for a pending crossing.
+func (self *enclaveHarnessRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service == nil || service.ctx.Err() != nil || service.observe == nil {
+		return nil, ErrConnectionPrivateContainer
+	}
+	view, err := service.observe(ctx)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil || self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
+		return nil, ErrConnectionPrivateContainer
+	}
+	return view, nil
 }

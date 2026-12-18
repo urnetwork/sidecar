@@ -282,6 +282,22 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err != nil {
 		return nil, err
 	}
+	// A receiver may process a queued prompt immediately. Complete the
+	// private check before publishing those bytes to its queue.
+	switch in.Mode {
+	case "", harnessAgentPromptModePrompt, harnessAgentPromptModeSteer, harnessAgentPromptModeFollowUp:
+	default:
+		return nil, errHarnessAgentMode
+	}
+	// marks follow the work as taint does (§7.8): the prompt carries the calling run's into its receiver
+	if marks, err := call.Run().Marks(); err != nil || marks != 0 {
+		if err != nil {
+			marks = harnessMarkAll
+		}
+		if err := target.run.Mark(ctx, marks); err != nil {
+			return nil, err
+		}
+	}
 	// the calling run's origin, its taint read now, as its Harness keeps it
 	origin := HarnessRunOrigin(call.Run().Id(), caller.id, call.Run().Tainted())
 	mode := in.Mode
@@ -298,15 +314,6 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 	}
 	if err != nil {
 		return nil, err
-	}
-	// marks follow the work as taint does (§7.8): the prompt carries the calling run's into its receiver
-	if marks, err := call.Run().Marks(); err != nil || marks != 0 {
-		if err != nil {
-			marks = harnessMarkAll
-		}
-		if err := target.run.Mark(ctx, marks); err != nil {
-			return nil, err
-		}
 	}
 	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "sent", Mode: mode}, HarnessToolTrusted)
 }

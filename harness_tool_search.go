@@ -213,6 +213,15 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 	if err != nil {
 		return nil, harnessSearchError(err)
 	}
+	private, err := harnessPrivateSearch(network, out)
+	if err != nil {
+		return nil, err
+	}
+	if private {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	if out.Status.Trust == string(SearchTrustMember) {
 		result.Member()
 	}

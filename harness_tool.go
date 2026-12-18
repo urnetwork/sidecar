@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,16 +108,19 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
-	run        *HarnessRun
-	agentId    Id
-	agentName  string
-	profile    HarnessProfile
-	toolCallId string
-	toolName   string
-	emit       func(event *HarnessEvent) error
-	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached   func() bool
-	workspace  *harnessWorkspace
+	run       *HarnessRun
+	agentId   Id
+	agentName string
+	profile   HarnessProfile
+	// The call's model arguments before any interactive reply, token or
+	// credential substitution by the service.
+	dispatchHash []byte
+	toolCallId   string
+	toolName     string
+	emit         func(event *HarnessEvent) error
+	ask          func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached     func() bool
+	workspace    *harnessWorkspace
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
 	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
@@ -333,6 +337,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
+		hash := sha256.Sum256(args)
+		call.dispatchHash = hash[:]
+		ctx = harnessCallContext(ctx, call)
+	}
 	if call.run != nil && call.run.scheduleRestricted {
 		// The durable restriction survives a restart even when there is
 		// no active claim. Then no caller can use a standing permission.

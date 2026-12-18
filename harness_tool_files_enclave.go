@@ -23,7 +23,7 @@ func (self *harnessEnclaveFileTool) Execute(ctx context.Context, callId string, 
 		call.workspace == nil || call.workspace.container == nil || !call.workspace.container.belongsTo(self.container) {
 		return nil, ErrHarnessContainerUnavailable
 	}
-	if marks, err := call.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 {
+	if marks, err := call.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 && call.Run().crossingRole() == nil {
 		return nil, errHarnessBashPrivate
 	}
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {

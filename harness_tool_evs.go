@@ -544,6 +544,11 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(repoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, repoId)
 	if err != nil {
 		return nil, err
@@ -592,6 +597,11 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	}
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
+	}
+	if harnessPrivateRepo(network.RepoKind(repoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
 	}
 	repo, err := harnessEvsRepoOf(network, repoId)
 	if err != nil {
@@ -714,6 +724,11 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	}
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(ref.RepoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
+	}
+	if harnessPrivateRepo(network.RepoKind(ref.RepoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
 	}
 	repo, err := harnessEvsRepoOf(network, ref.RepoId)
 	if err != nil {

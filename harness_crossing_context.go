@@ -1,0 +1,148 @@
+//go:build !ios_extension && !sidecar_http
+
+// Count only complete recorded evidence in the same order the renderer
+// supplies the model. The action carries no parts or private results.
+package sidecar
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"math"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// ContextFields uses fixed uint32 counts. Overflow or missing references
+// cannot turn an unknown count into a zero on the person's review.
+func harnessCrossingCount(field *uint32, n int) bool {
+	if n < 0 || uint64(n) > math.MaxUint32-uint64(*field) {
+		return false
+	}
+	*field += uint32(n)
+	return true
+}
+
+// Recover counts only from the recorded tool result. An errored call
+// with no result contributes nothing. No attempt is made to infer a
+// number from a natural language summary or a truncated body.
+func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinueNode, message *HarnessPiMessage) bool {
+	name := message.ToolName()
+	if name == "" {
+		return false
+	}
+	if message.IsError() {
+		return true
+	}
+	switch name {
+	case HarnessToolMailList, HarnessToolMailRead:
+		ref, _, err := sessionMailReferenceOf(node.itemNode.Body.GetItem())
+		if err != nil || ref == nil || ref.RepoId == (Id{}) || ref.MessageIds == nil ||
+			name == HarnessToolMailRead && len(ref.MessageIds) != 1 {
+			return false
+		}
+		for _, id := range ref.MessageIds {
+			if id == "" {
+				return false
+			}
+		}
+		return harnessCrossingCount(&fields.MailMessages, len(ref.MessageIds))
+	case CalendarToolList, CalendarToolAdd, CalendarToolUpdate, CalendarToolDelete:
+		var detail struct {
+			Kind   string            `json:"kind"`
+			Tool   string            `json:"tool"`
+			Events []json.RawMessage `json:"events"`
+		}
+		if json.Unmarshal(message.Details(), &detail) != nil || detail.Events == nil {
+			return false
+		}
+		if name == CalendarToolList {
+			if detail.Kind != name {
+				return false
+			}
+		} else if detail.Kind != "calendar_write" || detail.Tool != name {
+			return false
+		}
+		for _, event := range detail.Events {
+			var object map[string]json.RawMessage
+			if json.Unmarshal(event, &object) != nil || len(object) == 0 {
+				return false
+			}
+		}
+		return harnessCrossingCount(&fields.CalendarEvents, len(detail.Events))
+	case WebFetchToolName:
+		return harnessCrossingCount(&fields.FetchedPages, 1)
+	case ServiceToolCall, ServiceToolConnectionsList:
+		return harnessCrossingCount(&fields.ServiceResults, 1)
+	}
+	// Unknown or future tools may carry a service result of their own.
+	spec, known := harnessToolSpecs[name]
+	return known && spec != nil && spec.BuiltIn
+}
+
+// The hash is the concatenation of 16-byte node ids. The tip's entry id
+// (a record id) and the run id are bound separately in the same action.
+func harnessCrossingContext(work *sessionContinueWork) (*protocol.ContextFields, []byte, error) {
+	if work == nil || work.plan == nil || work.tip == nil || work.tip.read == nil || work.tip.entry == nil || work.liveErr != nil {
+		return nil, nil, ErrConnectionPrivateContainer
+	}
+	plan := work.plan
+	if !plan.Live || plan.LiveUnknown != "" || plan.Cut || plan.PrunedPartCount != 0 ||
+		plan.EntryId == (Id{}) || plan.RunId == (Id{}) || work.tip.runId != plan.RunId ||
+		work.tip.read.EntryId != plan.EntryId || work.tip.read.WriterSidecarId != plan.WriterSidecarId ||
+		plan.NodeCount != len(work.context) || plan.NodeCount == 0 {
+		return nil, nil, ErrConnectionPrivateContainer
+	}
+	tip, ok := work.tip.read.NodeId()
+	if !ok || tip == (Id{}) || tip != plan.NodeId {
+		return nil, nil, ErrConnectionPrivateContainer
+	}
+	fields := &protocol.ContextFields{RunId: plan.RunId.Bytes(), EntryId: plan.EntryId.Bytes(), Act: approvalComputeContextActCross}
+	hash := sha256.New()
+	seen := map[Id]bool{}
+	for _, node := range work.context {
+		if node == nil || node.read == nil || node.itemNode == nil || node.itemNode.Body == nil ||
+			node.entry == nil || node.read.Invalid != nil || node.itemNode.Invalid != nil ||
+			node.read.Source != RecordSourceObserved || node.itemNode.Source != RecordSourceObserved ||
+			len(node.pruned) != 0 || node.read.EntryId == (Id{}) || len(node.read.Body.GetNodeId()) != recordIdByteCount {
+			return nil, nil, ErrConnectionPrivateContainer
+		}
+		for _, part := range node.itemNode.Body.GetParts() {
+			if part == nil || part.GetOmitted() {
+				return nil, nil, ErrConnectionPrivateContainer
+			}
+			if _, ok := node.itemNode.PartBytes[part.GetPointer()]; !ok {
+				return nil, nil, ErrConnectionPrivateContainer
+			}
+		}
+		id, _ := node.read.NodeId()
+		if id == (Id{}) || seen[id] || !harnessCrossingCount(&fields.Nodes, 1) {
+			return nil, nil, ErrConnectionPrivateContainer
+		}
+		seen[id] = true
+		hash.Write(id[:])
+		if node.read.Flagged {
+			fields.Flagged++
+		}
+		if node.read.Untrusted || node.untrusted {
+			fields.Untrusted++
+		}
+		msg := node.entry.Message()
+		if msg == nil {
+			return nil, nil, ErrConnectionPrivateContainer
+		}
+		switch msg.Role() {
+		case HarnessPiRoleToolResult:
+			if !harnessCrossingResult(fields, node, msg) {
+				return nil, nil, ErrConnectionPrivateContainer
+			}
+		case HarnessPiRoleSystem, HarnessPiRoleUser, HarnessPiRoleAssistant:
+		default:
+			// Compactions and custom nodes may conceal prior results.
+			return nil, nil, ErrConnectionPrivateContainer
+		}
+	}
+	if int(fields.Flagged) != plan.FlaggedCount || int(fields.Untrusted) != plan.UntrustedCount {
+		return nil, nil, ErrConnectionPrivateContainer
+	}
+	return fields, hash.Sum(nil), nil
+}
