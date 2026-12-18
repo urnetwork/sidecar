@@ -527,6 +527,9 @@ The queue lives in `ROOT/.stack/state/fm1/landq/`:
 
 Use `board-progress --codex --role lander` for the sole lander. Follow
 [delivery and verification](handoff/fm1/LANES.md#delivery-and-verification).
+During a long full check, the sole lander can use [ordered batches under QD-1999](handoff/fm1/ORDERED-BATCHES.md).
+That path journals each batch separately and permits delivery only after all earlier batches reconcile.
+For the regular queue, follow these steps.
 
 1. Run `landq-batch-claim --max 30 --minutes 9 --json`. Check for a surviving lander before taking over.
    JSON mode returns existing claims first. The next number is for a fresh batch. For resumed claims inspect

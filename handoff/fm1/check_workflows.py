@@ -12,7 +12,7 @@ def manifest():
     """Both historical lane names must use the current implementation."""
     files = {Path("BRIEF.md"): source / "BRIEF.md"}
     for name in ("LANES.md", "board-progress", "check-run", "done", "item.py", "wait-any",
-                 "land-enqueue", "landq-batch-claim"):
+                 "land-enqueue", "landq-batch-claim", "claim_chain.py"):
         files[fm / name] = source / name
     for script in sorted((source / "workflows").glob("*.js")):
         files[fm / "workflows" / script.name] = script
