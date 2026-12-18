@@ -17,7 +17,7 @@
 //	         nothing renders
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
 //	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
-//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>), so an unfilled form never
+//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>, <training>), so an unfilled form never
 //	         shows; a translation that fails the same rules is dropped and its locale falls back to English. ATTEST's
 //	         parse refuses most of this already; the registry holds it again
 //	asks     search, enclave, connect, listeners:publish, approvals:auto, support:urnetwork, harness and plan ask before
@@ -94,7 +94,7 @@ const ComputeDisclosureIdLocal = "inference:local"
 // still holding one is an unfilled form, which no surface shows.
 var computeDisclosureFormPlaceholders = []string{
 	"<provider>", "<inside>", "<cloud>", "<account>", "<label>", "<service>", "<revocation>", "<retention>",
-	"<binary>", "<harness>", "<vendor>", "<readers>",
+	"<binary>", "<harness>", "<vendor>", "<readers>", "<training>",
 }
 
 // The refusals' codes, as surfaces and the sdk name them.
