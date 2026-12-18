@@ -274,3 +274,27 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 		}
 	}
 }
+
+// An independent read still uses the selected checkout. Neither fresh
+// dispatch nor a parked call can shed the person's planning restriction.
+func TestHarnessDeadlineLoopCallPreservesPlan(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.stateLock.Lock()
+	agent.planning.required = true
+	agent.enclaveDir = "/tmp/ur-attempt-test"
+	agent.stateLock.Unlock()
+	call := agent.newLoopCall(agent.run, &HarnessPiToolCall{Id: "original", Name: "write"})
+	if !call.planFirst || call.enclaveDir != "/tmp/ur-attempt-test" || call.workspace != agent.workspace {
+		t.Fatal("the approved workspace or planning gate changed")
+	}
+	agent.stateLock.Lock()
+	agent.planning.required = false
+	agent.enclaveDir = ""
+	agent.stateLock.Unlock()
+	next := agent.newLoopCall(agent.run, &HarnessPiToolCall{Id: "original", Name: "write"})
+	if next.planFirst || next.enclaveDir != "" || !call.planFirst || call.enclaveDir == "" {
+		t.Fatal("one invocation changed another's planning snapshot")
+	}
+}
