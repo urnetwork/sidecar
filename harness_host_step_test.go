@@ -32,7 +32,7 @@ func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, 
 	if self.read != nil {
 		self.read()
 	}
-	return HarnessRunOrigin(Id{3}, Id{4}, false), "signed answer", nil
+	return HarnessRunOrigin(Id{3}, Id{4}, true), "true", nil
 }
 
 // A real work_plan tool is the entire signed ceiling for the step.
@@ -71,9 +71,9 @@ func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bo
 		agent.stateLock.Unlock()
 		agent.endRun()
 	})
-	step := AgentWorkStep{Id: "answer", Title: "Compare", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare", Tools: []string{AgentToolWorkPlan}}}
+	step := AgentWorkStep{Id: "answer", Title: "Compare", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
 	receipt := &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "checked"}
-	spec := &HarnessLaunchSpec{Name: "step-checked", Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
+	spec := &HarnessLaunchSpec{Name: "step-checked", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
 	for _, pinned := range []AgentWorkStep{
 		{Id: step.Id, Agent: step.Agent, Makes: []string{"answer.txt"}},
 		{Id: step.Id, Agent: step.Agent, After: []string{"local"}},
@@ -97,7 +97,7 @@ func TestHarnessHostsPlaceIndependentStep(t *testing.T) {
 	agent, child, _ := testHarnessPortableStep(t)
 	child.finish()
 	child.finish()
-	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "signed answer") ||
+	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "true") || !agent.run.Tainted() || !agent.run.readerValues("true") ||
 		len(agent.harness.hosts.hosts[Id{2}].active) != 0 {
 		t.Fatal("the checked child did not release its lease or settle exactly once")
 	}
@@ -108,7 +108,7 @@ func TestHarnessHostsPlacedStepRevoked(t *testing.T) {
 	agent, child, allowed := testHarnessPortableStep(t)
 	child.read = func() { *allowed = false }
 	child.finish()
-	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkFailed || strings.Contains(agent.steering[0].text, "signed answer") {
+	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkFailed || strings.Contains(agent.steering[0].text, "true") {
 		t.Fatal("revoked answer crossed the host boundary")
 	}
 }
@@ -138,5 +138,56 @@ func TestHarnessHostsPlacedStepWrap(t *testing.T) {
 	child.finish()
 	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkFailed {
 		t.Fatal("expired child delivered")
+	}
+}
+
+// The transport sees only a terminal check from this exact child turn.
+func TestHarnessHostsTypedChildOutcome(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	reader, err := harnessCompileReader([]byte(`{"type":"boolean"}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.reader = reader
+	now := world.clock.Now()
+	if _, ok := agent.remoteChildWrapAt(now); ok {
+		t.Fatal("caller has no prompt")
+	}
+	agent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	wrap, ok := agent.remoteChildWrapAt(now)
+	if !ok || wrap.IsZero() {
+		t.Fatal("no parent bound")
+	}
+	if _, ok := agent.remoteChildWrapAt(wrap); ok {
+		t.Fatal("child could start at the wrap boundary")
+	}
+	end := &harnessRunEnd{stopReason: HarnessStopEnded}
+	message := func(text string) *HarnessPiMessage {
+		return NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(text)}})
+	}
+	good := message("true")
+	if !agent.settledTypedAnswer([]*HarnessPiMessage{good}, end) || agent.settledTypedAnswer(nil, end) ||
+		agent.settledTypedAnswer([]*HarnessPiMessage{good, message("true and more")}, end) ||
+		agent.settledTypedAnswer([]*HarnessPiMessage{good}, &harnessRunEnd{stopReason: HarnessStopAborted}) {
+		t.Fatal("accepted an unchecked child")
+	}
+	agent.amplifier.checks.status = "failed"
+	if agent.settledTypedAnswer([]*HarnessPiMessage{good}, end) {
+		t.Fatal("valid type concealed failed checks")
+	}
+	agent.stateLock.Lock()
+	agent.lastStopReason = HarnessStopEnded
+	agent.lastMessage = good
+	agent.lastCheckPassed = true
+	agent.stateLock.Unlock()
+	if agent.remoteChildOutcome() {
+		t.Fatal("inherited file check")
+	}
+	agent.stateLock.Lock()
+	agent.lastTypedPassed = true
+	agent.stateLock.Unlock()
+	if !agent.remoteChildOutcome() {
+		t.Fatal("lost checked typed answer")
 	}
 }
