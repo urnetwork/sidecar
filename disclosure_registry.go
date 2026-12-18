@@ -54,6 +54,8 @@ const (
 	ComputeDisclosureFamilySearch ComputeDisclosureFamily = "search"
 	// A model provider, inference:<provider>, local's among them (§6).
 	ComputeDisclosureFamilyInference ComputeDisclosureFamily = "inference"
+	// Running an import in its own enclave (§43.13).
+	ComputeDisclosureFamilyImport ComputeDisclosureFamily = "import"
 	// An enclave provider, enclave:<provider> (§11).
 	ComputeDisclosureFamilyEnclave ComputeDisclosureFamily = "enclave"
 	// A connected service, connect:<service>, connect:custom for every person's own definition (§25.12).
@@ -72,6 +74,7 @@ const (
 
 // The slugs §2.8 names for each family with a fixed set of ids.
 var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
+	ComputeDisclosureFamilyImport:    {"enclave"},
 	ComputeDisclosureFamilyListeners: {"publish"},
 	ComputeDisclosureFamilyApprovals: {"auto"},
 	ComputeDisclosureFamilySupport:   {"urnetwork"},

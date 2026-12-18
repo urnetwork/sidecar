@@ -8,6 +8,8 @@ import "time"
 
 // Limits for a program's definition, archive, schedules and reviews (DESIGN-COMPUTE §29).
 type ProgramSettings struct {
+	// Member's public reader, pricing, gate and verified enclave. Nil leaves imports unavailable.
+	ImportHost ProgramImportHost `json:"-"`
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.

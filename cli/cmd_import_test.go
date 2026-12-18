@@ -1,0 +1,63 @@
+// The local command is independent of program import's .agentx CLI. A dry run
+// never opens a terminal, and only the tty answer authorizes a Get.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A fixture daemon accepts the pinned review only, and records each approval request.
+func TestUrImportReviewAndGet(t *testing.T) {
+	previews := 0
+	gets := 0
+	commit := strings.Repeat("a", 40)
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, name := range []string{sidecar.DaemonMethodPackDetect, sidecar.DaemonMethodPackGet} {
+			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var request sidecar.ProgramPackRequest
+				if json.Unmarshal(call.Params, &request) != nil {
+					return nil, sidecar.ErrProgramImportTree
+				}
+				if name == sidecar.DaemonMethodPackGet {
+					if !call.Confirmed || request.Input != "" || request.Reference == nil || request.Reference.Fields.GetCommit() != commit {
+						return nil, sidecar.ErrProgramImportTree
+					}
+					gets++
+					return &sidecar.ProgramImportProgress{Phase: "ready"}, nil
+				}
+				values := request.Options
+				if call.Confirmed || request.Input != "fixtures/folding" || !values.Items["setup"] || values.Items["hooks"] || values.Env["COLOR"] != "blue" || values.BudgetMonth != 1_500_000_000 || values.IdleStop != 45 || values.Repo != "none" || !slices.Equal(values.RuntimeHosts, []string{"one.example.org", "two.example.org"}) {
+					return nil, sidecar.ErrProgramImportTree
+				}
+				previews++
+				return &sidecar.ProgramPackReview{Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Source: "https://example.org/folding.git", Harness: "claude", Commit: commit}}, Notices: []string{"note\u202e"}}, nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	tty := &testTty{lines: []string{"n", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	args := []string{"ur", "import", "fixtures/folding", "--on", "setup", "--off", "hooks", "--env", "COLOR=blue", "--budget", "1.50", "--idle", "45", "--no-repo", "--egress", "hosts:one.example.org,two.example.org"}
+	if code := cli.main(t.Context(), append(args, "--dry-run")); code != urExitOk || !strings.Contains(stdout.String(), commit) || strings.ContainsRune(stdout.String(), '\u202e') || tty.written.Len() != 0 || gets != 0 {
+		t.Fatal(code, stdout.String(), stderr.String())
+	}
+	for _, expected := range []int{0, 1} {
+		if code := cli.main(t.Context(), args); code != urExitOk || gets != expected || !strings.Contains(tty.written.String(), "Import folding into its own enclave? [y/N]") {
+			t.Fatal(code, gets, tty.written.String(), stderr.String())
+		}
+	}
+	if previews != 3 || !strings.Contains(stdout.String(), "ready") {
+		t.Fatal(previews, stdout.String())
+	}
+}

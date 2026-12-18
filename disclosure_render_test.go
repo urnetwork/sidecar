@@ -39,6 +39,7 @@ func TestComputeDisclosureRenderOrder(t *testing.T) {
 		"enclave:hippius":   "enclave:hippius · version 1 · AP: in a TEE, hippius trusted · asks before creating one there",
 		"harness:grok":      "harness:grok · version 1 · none: not in a TEE · asks before the first run there",
 		"search:parallel":   "search:parallel · version 1 · asks before the first search",
+		"import:enclave":    "import:enclave · version 1 · asks before the first import",
 		"support:urnetwork": "support:urnetwork · version 1 · asks before the first message you or your agents send to support",
 	} {
 		view, err := registry.View(id, "")

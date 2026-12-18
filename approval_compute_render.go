@@ -156,7 +156,7 @@ var approvalComputeSectionFields = map[string]string{
 }
 
 // The fields that hold nano-USD, by message and field name.
-var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "BudgetFields.amount", "BudgetFields.current"}
+var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "BudgetFields.amount", "BudgetFields.current", "ImportFields.budget_month"}
 
 // The fields that hold unix seconds, by message and field name.
 var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManifest.last"}
@@ -390,6 +390,20 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 		} else {
 			render.Opened = true
 			renderer.message(strings.TrimSuffix(approvalRenderSealedPrefix, "."), args.Detail.ProtoReflect())
+			if args.Detail.GetImport() != nil {
+				if CheckCanonicalActionDetail5(action, args.Detail) != nil {
+					renderer.withhold("the sealed import is incomplete or differs from its enclave")
+				}
+				var line string
+				if args.Disclosures != nil {
+					line, _ = args.Disclosures.ApprovalDisclosureLine("import:enclave")
+				}
+				if line == "" {
+					renderer.withhold("the import disclosure is unavailable")
+				} else {
+					renderer.field("import.disclosure", renderer.text("import.disclosure", line))
+				}
+			}
 		}
 	}
 	renderer.kindChecks(args.Disclosures)
@@ -483,6 +497,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("enclave.provider", "no provider"), self.named("enclave.label", "none"),
 			self.named("enclave.shape", "none"), approvalComputeUsd(enclave.GetPricePerHour()),
 			self.named("egress_mode", "unset"))
+		if fields := detail.GetImport(); fields != nil {
+			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s", approvalComputeUsd(fields.BudgetMonth), importReach(fields.Egress))
+		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
 		}
