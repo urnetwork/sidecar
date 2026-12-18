@@ -64,6 +64,7 @@ type indexCompanionArgs struct {
 	repoId        Id
 	indexRefId    Id
 	repoKind      protocol.RepoKind
+	groupInbox    bool
 	writer        Id
 	isAdmin       func(file *indexFileVersion) bool
 	tables        indexTables
@@ -219,7 +220,7 @@ func (self *IndexCompanion) attempt(ctx context.Context) (bool, error) {
 	signedTime := args.clock.Now()
 	// 2: ur/index at its head
 	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: args.store, repoId: args.repoId, refId: args.indexRefId, repoKind: args.repoKind, companion: true,
+		store: args.store, repoId: args.repoId, refId: args.indexRefId, repoKind: args.repoKind, groupInbox: args.groupInbox, companion: true,
 		isAdmin: args.isAdmin, settings: args.format,
 	})
 	if errors.Is(err, errIndexCollected) {
@@ -483,7 +484,7 @@ func (self *IndexCompanion) pendingOf(ctx context.Context, unit *indexJournalUni
 		return nil, nil
 	}
 	var found *indexPendingDocument
-	kind := indexExtractorKind(indexPlace{repoKind: self.args.repoKind, path: document.name})
+	kind := indexExtractorKind(indexPlace{repoKind: self.args.repoKind, groupInbox: self.args.groupInbox, path: document.name})
 	streamArgs := &indexStreamArgs{
 		template:   &IndexDocument{Kind: kind, Name: []byte(document.name), Version: document.version, Tainted: state.tainted, Outside: state.outside},
 		byteCount:  state.byteCount,

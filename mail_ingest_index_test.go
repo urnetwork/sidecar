@@ -227,7 +227,7 @@ func (self *mailIndexTestWorld) view() *indexView {
 	self.t.Helper()
 	view, err := indexLoadView(context.Background(), &indexViewArgs{
 		store: newIndexEvsStore(self.writer.repo, nil, false), repoId: self.writer.world.repoId, refId: self.writer.world.refId,
-		repoKind: self.kind, isAdmin: self.isAdmin, settings: DefaultIndexFormatSettings(),
+		repoKind: self.kind, groupInbox: self.kind == protocol.RepoKind_REPO_KIND_GENERAL, isAdmin: self.isAdmin, settings: DefaultIndexFormatSettings(),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -519,7 +519,10 @@ func TestMailIngestIndexCutBetweenBuildAndPushRebuildsWithoutTheDocument(t *test
 	if testMailIndexEntryOf(entries, world.docKey(laterPath)) == nil {
 		t.Fatal("the rebuilt head lacks the later message")
 	}
-	heads := world.files(indexFileModePrefix + "i1/")
+	if stale := world.files(indexFileModePrefix + "i1/"); len(stale) != 0 {
+		t.Fatal("the racing push created a legacy mail root")
+	}
+	heads := world.files(indexFileModePrefix + "i2/")
 	if world.versionCount(laterPath) != 1 || len(heads) != 1 || world.commitVersion(heads[0]) != world.commitVersion(laterPath) {
 		t.Fatalf("the later message, %d versions, and the head %v: not one commit", world.versionCount(laterPath), heads)
 	}
@@ -696,5 +699,27 @@ func testMailIndexFirstBuildOfOldMail(t *testing.T, kind protocol.RepoKind) {
 	newer := ingestAt(windowStart+3, "Beet notes", "beets after the build")
 	if entry := testMailIndexEntryOf(testMailIndexHeadEntries(world.view()), world.docKey(newer)); entry == nil {
 		t.Fatal("an ingest after the build carried no delta")
+	}
+}
+
+// QD-1702 and QD-2016 on the actual ingest push. Mailboxes and group inboxes both commit only masked postings
+// under the new root, while ordinary text and the message's independently sealed source remain available.
+func TestMailIngestIndexMasksSignInBeforeCommit(t *testing.T) {
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL} {
+		world := newMailIndexTestWorld(t, kind)
+		_, path := world.deposit(testMailIngestMessage("Verification code 482913", "Your code is 482913. Lisbon. https://shop.example/reset?token=9fk2Lq81zXw3"))
+		if pass := world.ingest(); pass.Ingested != 1 {
+			t.Fatal("synthetic mail was not ingested")
+		}
+		view := world.view()
+		if len(view.roots) != 1 || view.roots[0].number != indexMailRootNumber || view.writeRoot().number != indexMailRootNumber {
+			t.Fatal("ingest selected a legacy mail root")
+		}
+		entry := testMailIndexEntryOf(testMailIndexHeadEntries(view), world.docKey(path))
+		if entry == nil || entry.row == nil || strings.Contains(entry.row.fields[indexFieldSubject], "482913") ||
+			testMailIndexKeysHold(t, entry.keys, "482913") || testMailIndexKeysHold(t, entry.keys, "9fk2Lq81zXw3") ||
+			!testMailIndexKeysHold(t, entry.keys, "Lisbon") {
+			t.Fatal("the committed mail postings lost ordinary text or exposed a sign-in secret")
+		}
 	}
 }

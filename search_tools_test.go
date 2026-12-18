@@ -73,6 +73,10 @@ func newTestSignInSearch(t *testing.T, outside bool) *testSignInSearch {
 	mailbox := newMailTestStore()
 	testMailAppend(t, mailbox, entries...)
 	view := NewMailView(&MailViewArgs{MailboxId: world.sync.repoId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	// The person opened the message list before searching. A search itself cannot load its entries.
+	if _, err := view.Entry(t.Context(), month, testMailId(1)); err != nil {
+		t.Fatal(err)
+	}
 	display := &SearchMailDisplay{View: func(repoId Id) *MailView {
 		if repoId != world.sync.repoId {
 			return nil
@@ -187,28 +191,52 @@ func TestSearchToolsWithholdSignInMailHits(t *testing.T) {
 	}
 }
 
-// A search for the code, or for the link's token, finds its message and never returns the code or the token in a hit,
-// a field, a snippet or a correction; allowed, it does.
+// The actual stream writer gives the local search tools and the serving indexer the same keys. A sign-in
+// setting can affect display only. Neither a code nor the secret part of a link finds a message (QD-1702).
 func TestSearchToolsSearchForTheCodeNeverReturnsIt(t *testing.T) {
-	search := newTestSignInSearch(t, false)
-	for _, query := range []string{search.code, search.token, "verification code " + search.code} {
-		for _, fuzzy := range []bool{false, true} {
-			result, err := search.tools.Search(t.Context(), &SearchToolEnv{Session: NewId()}, &SearchToolArgs{Query: query, Fuzzy: fuzzy})
-			if err != nil {
-				t.Fatal(err)
+	month := MailYearMonth(202611)
+	paths := []string{MailMessagePath(month, testMailId(1)), MailMessagePath(month, testMailId(2)), MailMessagePath(month, testMailId(3))}
+	messages := []string{
+		"Subject: 482913 is your verification code\r\n\r\nYour code is 482913. Lisbon.",
+		"Subject: 765042\r\n\r\n765042. Lisbon 31415. " + strings.Repeat("ordinary ", 1250) + "Your code is 765042.",
+		"Subject: Reset your password\r\n\r\nLisbon. https://shop.example/reset?token=9fk2Lq81zXw3",
+	}
+	var pending []*indexPendingDocument
+	for index, message := range messages {
+		documents := testIndexStreamMail(t, []byte(paths[index]), []byte(message), DefaultIndexFormatSettings(), func(int) int { return 1 })
+		if len(documents) != 1 || documents[0].skipped {
+			t.Fatal("expected one searchable document")
+		}
+		pending = append(pending, &indexPendingDocument{kind: indexEntryFull, key: testIndexId("mail", index), version: 1, keys: documents[0].keys, row: documents[0].row})
+	}
+	world := newTestEngineWorld(t, nil)
+	testFollowMailRoot(t, world, false)
+	testPushMailRoot(t, world, pending...)
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []HarnessSignInMail{HarnessSignInMailWithhold, HarnessSignInMailAllow} {
+		for _, row := range []struct {
+			query string
+			count int
+		}{
+			{query: "482913"}, {query: "9fk2Lq81zXw3"}, {query: "verification code 482913"}, {query: "Lisbon", count: 3}, {query: "765042"}, {query: "31415", count: 1},
+		} {
+			env := &SearchToolEnv{Session: NewId(), SignInMail: testSignInSwitch(mode, new(int))}
+			result, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: row.query})
+			if err != nil || len(result.Hits) != row.count {
+				t.Fatalf("unexpected local mail matches in mode %s: %v", mode, err)
 			}
-			if len(result.Hits) == 0 {
-				t.Fatalf("%q found nothing", query)
-			}
-			if search.shows(t, result) {
-				t.Fatalf("%q returned what it searched for: %+v", query, result.Hits[0])
+			served := testRemoteCorpusLocators(t, world, &searchRemoteQuery{text: row.query})
+			if len(served) != row.count {
+				t.Fatalf("unexpected served mail matches in mode %s: %d", mode, len(served))
 			}
 		}
-		allowed, err := search.tools.Search(t.Context(), &SearchToolEnv{Session: NewId(), SignInMail: testSignInSwitch(HarnessSignInMailAllow, new(int))},
-			&SearchToolArgs{Query: query})
-		if err != nil || !search.shows(t, allowed) {
-			t.Fatalf("%q allowed: %v", query, err)
-		}
+	}
+	result, err := tools.Search(t.Context(), &SearchToolEnv{Session: NewId(), ExcludeMail: true}, &SearchToolArgs{Query: "Lisbon"})
+	if err != nil || len(result.Hits) != 0 {
+		t.Fatalf("mail-off search included a message: %v", err)
 	}
 }
 
@@ -415,5 +443,118 @@ func TestMailSignInWithholdHitHoldsItsBounds(t *testing.T) {
 	}
 	if 256 < len(subject) || strings.Contains(subject, "4829") {
 		t.Fatalf("the subject, %d bytes: %q", len(subject), subject)
+	}
+}
+
+// QD-1701. A served hit without the surrounding sign-in words can be classified by the exact retained entry.
+// Neither the display path nor the tools may populate a cold or evicted view or ask any store for that entry.
+func TestSearchToolsRetainedMailWithoutQueryReads(t *testing.T) {
+	month := MailYearMonth(202611)
+	repoId := NewId()
+	messageId := testMailId(1)
+	path := MailMessagePath(month, messageId)
+	mailbox := newMailTestStore()
+	entry := testMailSearchEntry(1, testMailDayMillis(month, 1), 0, "https://login.example/reset?token=9fk2Lq81zXw3")
+	entry.From = "no-reply@accounts.example"
+	entry.Subject = "Reset your password"
+	entry.OneTimeCode = "482913"
+	testMailAppend(t, mailbox, entry)
+	view := NewMailView(&MailViewArgs{MailboxId: repoId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	client := &MailClient{views: map[Id]*MailView{repoId: view}}
+	local := &Sidecar{}
+	local.mail.Store(client)
+	tools := &SearchTools{settings: DefaultSearchToolSettings(), retainedMail: local.retainedMailSignIn}
+	run := func(held bool) {
+		t.Helper()
+		reads := mailbox.readCount
+		hit := SearchHit{Repo: repoId, By: "indexer-1", Path: path, Snippet: "Meeting notes", Fields: []SearchField{{Field: indexFieldSubject, Text: "Room 482913"}}, Correction: "9fk2Lq81zXw3"}
+		hits := []SearchHit{hit}
+		tools.withholdSignIn(hits, func() bool { return false })
+		if held {
+			if hits[0].Snippet != "a sign-in code from accounts.example (withheld)" || hits[0].Fields[0].Text != "Room [withheld]" || hits[0].Correction != mailSignInMask {
+				t.Fatal("the retained entry's class, code or link was lost")
+			}
+		} else if hits[0].Snippet != hit.Snippet || hits[0].Fields[0].Text != hit.Fields[0].Text {
+			t.Fatal("classified a cold hit from an entry it did not hold")
+		}
+		other := hit
+		other.Repo = NewId()
+		hits = []SearchHit{other}
+		tools.withholdSignIn(hits, func() bool { return false })
+		if hits[0].Snippet != hit.Snippet {
+			t.Fatal("another repo's entry supplied a class")
+		}
+		hits = []SearchHit{hit}
+		tools.withholdSignIn(hits, func() bool { return true })
+		if hits[0].Snippet != hit.Snippet || hits[0].Fields[0].Text != hit.Fields[0].Text {
+			t.Fatal("an authorized display was changed")
+		}
+		_, ok, err := client.SearchDisplay().SearchDisplay(t.Context(), &SearchTextRequest{RepoId: repoId, Kind: IndexDocMail, Name: []byte(path)})
+		if err != nil || ok != held || mailbox.readCount != reads {
+			t.Fatalf("display or classification selected a store read: %v", err)
+		}
+	}
+	run(false)
+	if _, err := view.Entry(t.Context(), month, messageId); err != nil {
+		t.Fatal(err)
+	}
+	run(true)
+	view.stateLock.Lock()
+	view.months = nil
+	view.stateLock.Unlock()
+	run(true)
+	view.Invalidate()
+	run(false)
+	if (&Sidecar{}).retainedMailSignIn(repoId, month, messageId) != nil {
+		t.Fatal("an unopened mail client supplied a class")
+	}
+}
+
+// The entry may bring the code and the hit the link, or vice versa. A code is always the class of a mixed hit.
+func TestMailSignInMergeKeepsBothSources(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		code := MailSignInClassify("", "", "Your code is 482913", "")
+		link := MailSignInClassify("mail@accounts.example", "Reset your password", "https://shop.example/reset?token=9fk2Lq81zXw3", "")
+		if reverse {
+			code, link = link, code
+		}
+		code.merge(link)
+		if code.Class != MailSignInCode || code.Domain != "accounts.example" || len(code.Codes) != 1 || len(code.Links) != 1 {
+			t.Fatal("the merged classification lost an entry or hit mask")
+		}
+	}
+}
+
+// The off-index display scan must not reintroduce the oracle through a phone's locally retained snippet.
+func TestSearchMailScanMasksSignInTerms(t *testing.T) {
+	source := testSearchScan{
+		{RefId: NewId(), Kind: IndexDocMail, Name: []byte("m/x"), Version: 1, Display: &SearchScanDisplay{Subject: "Verification code 482913", Snippet: "Lisbon. Your code is 482913."}},
+		{RefId: NewId(), Kind: IndexDocMail, Name: []byte("m/z"), Version: 1, Display: &SearchScanDisplay{Subject: "765042", Address: "765042@example.org", Snippet: "Lisbon. Your code is 765042."}},
+		{RefId: NewId(), Kind: IndexDocMail, Name: []byte("m/y"), Version: 1, Display: &SearchScanDisplay{Subject: "Reset password", Snippet: "Lisbon. https://shop.example/reset?token=9fk2Lq81zXw3"}},
+	}
+	for _, row := range []struct {
+		text  string
+		count int
+	}{{text: "482913"}, {text: "9fk2Lq81zXw3"}, {text: "765042"}, {text: "Lisbon", count: 3}} {
+		query, err := ParseSearchQuery(row.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := searchNoIndexScan(t.Context(), &searchScanArgs{query: query, normalizer: testSearchNormalizer(t), settings: DefaultSearchResultSettings(), source: source, repoId: NewId()})
+		if err != nil || len(result.hits) != row.count {
+			t.Fatalf("unexpected display-only matches: %v", err)
+		}
+	}
+}
+
+// A code from outside the snippet must not displace the subject's code. Only the match fields lose the copies.
+func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
+	address := "765042@example.org"
+	snippet := "Lisbon. 76-50-42. 548293. " + strings.Repeat("ordinary ", 12) + "31415."
+	display := searchMailDisplay("Your code is 548293", "765042", address, snippet)
+	if strings.Contains(display.matchAddress, "765042") || strings.Contains(display.matchSnippet, "76-50-42") ||
+		strings.Contains(display.matchSnippet, "548293") || !strings.Contains(display.matchSnippet, "31415") ||
+		display.Snippet != snippet || display.Address != address {
+		t.Fatal("the display match restored a secret or changed an authorized original")
 	}
 }

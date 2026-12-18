@@ -342,7 +342,15 @@ func (self *searchConfirmer) confirmByFields(texts *searchRowTexts, display *Sea
 	confirmation := &searchConfirmation{}
 	displayTexts := []string{}
 	if display != nil {
-		for _, value := range []string{display.Address, display.Snippet} {
+		address, snippet := display.Address, display.Snippet
+		if texts.row.docKind == indexDocMail {
+			match := display
+			if display.matchSnippet == "" && display.matchAddress == "" {
+				match = searchMailDisplay(texts.row.fields[indexFieldSubject], "", display.Address, snippet)
+			}
+			address, snippet = match.matchAddress, match.matchSnippet
+		}
+		for _, value := range []string{address, snippet} {
 			if value == "" {
 				continue
 			}

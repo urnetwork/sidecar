@@ -114,7 +114,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 	if err != nil {
 		return nil, err
 	}
-	kind, err := repo.repoKind()
+	row, err := repo.repoRow()
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 	repoId := repo.repoId
 	authority := args.Authority
 	return mailEraseIndexOver(&indexEraserArgs{
-		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: kind,
+		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: row.GetKind(), groupInbox: AclRepoIsInbox(row),
 		isAdmin: func(file *indexFileVersion) bool {
 			return authority != nil && authority.Erases(repoId, file.signerSidecarId)
 		},
@@ -179,7 +179,7 @@ func mailEraseIndexOver(args *indexEraserArgs, refKey []byte) (*mailEraseIndex, 
 	}, nil
 }
 
-// How many chunk documents extractor 1 makes of the message at path, as the index's in-ref writer counts them: one
+// Count only. Both extractors have identical byte offsets and no key or text is published here. Count one
 // past the highest chunk it emits, a chunk D6 skips included. content is read forward in blocks of
 // ExtractReadByteCount, as the index's build reads a message (evs_index_build.go), each stored chunk opened once, and
 // never held.
@@ -190,7 +190,7 @@ func mailIndexChunkCount(path string, content BlobSource, format *IndexFormatSet
 	}
 	count := uint32(0)
 	byteCount := content.Size()
-	stream := indexExtractMailStream(&indexStreamArgs{
+	stream := indexNewMailStream(&indexStreamArgs{
 		template:   &IndexDocument{Kind: IndexDocMail, Name: []byte(path), Version: 1},
 		byteCount:  uint64(byteCount),
 		normalizer: normalizer,

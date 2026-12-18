@@ -194,12 +194,7 @@ func (self *SearchTestWorld) extract(path string, version uint64, content []byte
 		},
 	}
 	if kind == IndexDocMail {
-		// a message is always text, written to the extractor in one piece
-		stream := indexExtractMailStream(streamArgs)
-		if _, err := stream.Write(content); err != nil {
-			return nil, err
-		}
-		if err := stream.Close(); err != nil {
+		if err := indexExtractMailAt(streamArgs, bytes.NewReader(content)); err != nil {
 			return nil, err
 		}
 		extraction.text = true

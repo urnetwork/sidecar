@@ -36,8 +36,30 @@ const (
 	indexErasureSetName = "x"
 )
 
-// The root normalizer 1 and format 1 write.
-const indexRootNumber = 1
+// Mail has a separate root after sign-in masking (QD-2016). Do not select a root by which files happen to
+// be present. Only the verified repo class determines the extractor.
+const (
+	indexRootNumber      = 1
+	indexMailRootNumber  = 2
+	indexMailExtractorId = 2
+)
+
+// The current root for a repo, including general repos created as group inboxes.
+func indexRepoRoot(kind protocol.RepoKind, groupInbox bool) uint32 {
+	if kind == protocol.RepoKind_REPO_KIND_MAILBOX || groupInbox {
+		return indexMailRootNumber
+	}
+	return indexRootNumber
+}
+
+// Each mail file commits to the current extractor. A legacy file moved to i2 must never become searchable there.
+func (self *indexViewRoot) newFileHeader(fileType uint32, tables indexTables) *protocol.IndexFileHeader {
+	header := indexNewFileHeader(fileType, tables)
+	if self.number == indexMailRootNumber {
+		header.Extractor = indexMailExtractorId
+	}
+	return header
+}
 
 // a/ holds shards 0 to 3,498 as files beside m; from 3,499 a shard sits in a/<k>/, 1,000 a directory.
 const (
@@ -618,6 +640,9 @@ func indexValidateFile(path indexPath, source indexFrameSource, contentSha256 []
 			return nil, err
 		}
 		header := reader.layout.header
+		if path.rootNumber == indexMailRootNumber && header.Extractor != indexMailExtractorId {
+			return nil, indexMalformed("a mail file with the wrong extractor")
+		}
 		if (path.kind == indexPathAllShard || path.kind == indexPathNamesShard) && header.Type != indexFileAllShard ||
 			path.kind == indexPathBucketShard && (header.Type != indexFileBucketShard || header.BucketStartDay != path.bucketStartDay) {
 			return nil, indexMalformed("a shard that is not its path's")
@@ -641,6 +666,9 @@ func indexValidateFile(path indexPath, source indexFrameSource, contentSha256 []
 			return nil, err
 		}
 		header := slot.header
+		if path.rootNumber == indexMailRootNumber && header.Extractor != indexMailExtractorId {
+			return nil, indexMalformed("a mail file with the wrong extractor")
+		}
 		wantType := uint32(indexFileSlot)
 		if path.kind == indexPathLargeEntry {
 			wantType = indexFileLargeEntry
