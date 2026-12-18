@@ -318,6 +318,70 @@ func (self *EnclaveLauncher) actor(review *EnclaveLaunchReview) error {
 	return nil
 }
 
+// The first matching row identifies one local rule. A missing or stale
+// rule cannot grant all shapes. Community uses this same current signed
+// device projection, without sending its policy to the broker.
+func (self *EnclaveLauncher) cathedralPolicy(review *EnclaveLaunchReview) error {
+	if review.Provider != EnclaveProviderCathedral {
+		return nil
+	}
+	if review.Incarnation == 0 || review.Label != "" {
+		return ErrSidecarGateDenied
+	}
+	state, err := self.state()
+	if err != nil || state == nil || state.NetworkId() != review.NetworkId {
+		return ErrSidecarGateDenied
+	}
+	member, ok := configRowMember(state.SidecarRow(review.DeviceId))
+	if !ok || member != review.MemberId {
+		return ErrSidecarGateDenied
+	}
+	rule, err := state.CathedralLaunchRule(review.DeviceId, review.Shape, review.Incarnation > 1, self.device.clock.Now())
+	if err != nil {
+		return err
+	}
+	if review.Incarnation > 1 {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil || acl == nil {
+		return ErrSidecarGateDenied
+	}
+	if !acl.HasDocument() {
+		if rule != aclImplicitFeatureRuleId(AuthFeatureEnclaves, 0) {
+			return ErrSidecarGateDenied
+		}
+		return nil
+	}
+	follower := self.device.ConfigFollower()
+	if follower == nil {
+		return ErrSidecarGateDenied
+	}
+	local := follower.AclLocal()
+	if !follower.approvalPolicyCurrent(state, local) || !enclaveLocalShapeAllowed(local, rule, review.Shape) || !follower.approvalPolicyCurrent(state, local) {
+		return ErrSidecarGateDenied
+	}
+	return nil
+}
+
+// A different matching permission cannot supply the selected rule's
+// private shape list. Reject ambiguous or incomplete local projections.
+func enclaveLocalShapeAllowed(local *AclLocalPolicy, id Id, shape string) bool {
+	if local == nil || !local.HasDocument || id == (Id{}) || shape == "" {
+		return false
+	}
+	found := false
+	for _, rule := range local.Rules {
+		if rule.RuleId == id {
+			if found || rule.Shapes != nil && !slices.Contains(rule.Shapes, shape) {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
 // The fields the approver and the broker see. A new Cathedral launch never
 // carries a TEE label, including when an older record with one can be read.
 func (self EnclaveLaunchReview) fields() (*protocol.EnclaveFields, error) {
@@ -373,6 +437,9 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	}
 	review.Store = quote.Store
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
+	if err := self.cathedralPolicy(review); err != nil {
+		return nil, err
+	}
 	review.ReserveMonth = ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)
 	fields, err := review.fields()
 	if err != nil {
