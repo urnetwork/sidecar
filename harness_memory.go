@@ -43,11 +43,11 @@ func init() {
 // A prompt's recalled vault and proposals. Access runs in the owning turn,
 // including the sequential memory_note tool.
 type harnessMemoryPrompt struct {
-	vault   Id
-	task    harnessPersonMessage
-	notes   []HarnessMemoryEntry
-	saved   []HarnessMemoryEntry
-	failure string
+	vault  Id
+	task   harnessPersonMessage
+	notes  []HarnessMemoryEntry
+	saved  []HarnessMemoryEntry
+	repair harnessRepairHistory
 }
 
 // Proposals are staged only. A taint later in the prompt still excludes them.
@@ -106,7 +106,7 @@ func harnessRankMemory(entries []HarnessMemoryEntry, task string, preferences bo
 		if (entry.Kind == harnessMemoryPreference) != preferences {
 			continue
 		}
-		words := harnessMemoryWords(entry.Text)
+		words := harnessMemoryWords(entry.Text + " " + entry.Why)
 		common := 0
 		for word := range words {
 			if terms[word] {
@@ -135,7 +135,7 @@ func harnessMemorySection(label string, entries []HarnessMemoryEntry, count, lim
 	}
 	var text strings.Builder
 	for _, entry := range entries {
-		line := strings.TrimSpace(strings.Join([]string{entry.Text, entry.Why, entry.How}, " "))
+		line := entry.recallText()
 		if text.Len()+len(line)+1 > limit {
 			continue
 		}
@@ -257,13 +257,14 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 		}
 	}
 	task := self.memory.task
-	if checked && task.id != "" && settings.MemoryEvidenceByteCount > 0 {
+	if self.memory.repair.failed != "" {
+		if entry, ok := self.memory.repair.entry(self.run.Id(), task, self.amplifier.checks, settings.MemoryEvidenceByteCount); ok {
+			entry.TimeMillis = self.harness.clock.Now().UnixMilli()
+			notes = append(notes, entry)
+		}
+	} else if checked && task.id != "" && settings.MemoryEvidenceByteCount > 0 {
 		kind := harnessMemorySuccess
 		evidence := self.amplifier.checks.detail
-		if self.memory.failure != "" {
-			kind = harnessMemoryRepair
-			evidence = "Passed after repair. " + evidence + "\nEarlier check failed. " + self.memory.failure
-		}
 		how := fmt.Sprintf("Verified %d workspace files.", len(self.amplifier.files))
 		if len(self.amplifier.commands) > 0 {
 			how += fmt.Sprintf(" Ran %d commands.", len(self.amplifier.commands))

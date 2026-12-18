@@ -53,6 +53,7 @@ type harnessAmplifier struct {
 	repairing     bool
 	fallback      bool
 	files         map[string]bool
+	rubricSources map[string]string
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
 	pages         map[string]string

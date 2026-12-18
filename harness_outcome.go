@@ -136,6 +136,8 @@ func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*H
 			continue
 		}
 		switch call.Name {
+		case "read":
+			self.keepRubricSource(call.Arguments, results[index].Text())
 		case "web_fetch":
 			self.keepPage(call.Arguments, results[index].Text())
 		case "bash":
@@ -146,11 +148,13 @@ func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*H
 		case "apply_patch":
 			if edit, err := harnessParsePatch(call.Arguments); err == nil {
 				self.amplifier.files[edit.Path] = true
+				self.memory.repair.changed(edit.Path)
 			}
 		case "write", "edit":
 			var in struct{ Path string }
 			if json.Unmarshal(call.Arguments, &in) == nil && in.Path != "" {
 				self.amplifier.files[in.Path] = true
+				self.memory.repair.changed(in.Path)
 			}
 		}
 	}
@@ -278,7 +282,9 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 			return false, nil
 		}
 	}
-	self.memory.failure = guard.checks.detail
+	if self.memory.repair.failed == "" {
+		self.memory.repair.failed = guard.checks.detail
+	}
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
@@ -318,6 +324,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 			text += "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 		}
 	}
+	text += self.matchingRepair(ctx, self.memory.repair.failed)
 	text = self.stuckAdvice(ctx, text)
 	if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}

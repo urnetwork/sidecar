@@ -24,14 +24,17 @@ const (
 
 // One stored note. A preference's source names a person's message in Run.
 type HarnessMemoryEntry struct {
-	Id         Id     `json:"id"`
-	Run        Id     `json:"run"`
-	Source     string `json:"source"`
-	Kind       string `json:"kind"`
-	Text       string `json:"text"`
-	Why        string `json:"why,omitempty"`
-	How        string `json:"how,omitempty"`
-	TimeMillis int64  `json:"time_ms"`
+	Ambiguous     bool                  `json:"ambiguous,omitempty"`
+	PassedCheck   string                `json:"passed_check,omitempty"`
+	RepairSources []HarnessRepairSource `json:"repair_sources,omitempty"`
+	Id            Id                    `json:"id"`
+	Run           Id                    `json:"run"`
+	Source        string                `json:"source"`
+	Kind          string                `json:"kind"`
+	Text          string                `json:"text"`
+	Why           string                `json:"why,omitempty"`
+	How           string                `json:"how,omitempty"`
+	TimeMillis    int64                 `json:"time_ms"`
 }
 
 // A newest-first view, pinned to one vault for edits.
@@ -130,7 +133,7 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 	if self.redactor == nil {
 		return ErrHarnessConfigUnavailable
 	}
-	for _, field := range []*string{&entry.Text, &entry.Why, &entry.How} {
+	for _, field := range []*string{&entry.Text, &entry.Why, &entry.How, &entry.PassedCheck} {
 		clean, _ := self.redactor.Redact([]byte(*field))
 		*field = string(clean)
 	}
@@ -223,13 +226,14 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 		if err := self.redact(&notes[i]); err != nil {
 			return err
 		}
+		notes[i].boundRepair(settings.MemoryEvidenceByteCount)
 	}
 	_, err := self.update(ctx, func(memory *HarnessMemory) error {
 		if memory.Disabled || memory.Vault != vault {
 			return ErrHarnessConfigRefused
 		}
 		memory.Entries = slices.Concat(notes, memory.Entries)
-		memory.Entries = memory.Entries[:min(len(memory.Entries), settings.MemoryRecordCount)]
+		memory.Entries = harnessJoinRepairs(memory.Entries, settings.MemoryRecordCount)
 		return nil
 	})
 	return err

@@ -193,7 +193,9 @@ type harnessAgent struct {
 	workPlanReminder agentWorkPlanReminder
 	// Owned by the active prompt, including while it is parked.
 	amplifier harnessAmplifier
-	guidance  harnessRepositoryGuidance
+	// The immutable teacher pack whose lines this prompt actually advertised.
+	taught   HarnessTeacherPack
+	guidance harnessRepositoryGuidance
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string

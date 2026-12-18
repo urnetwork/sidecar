@@ -23,11 +23,11 @@ type HarnessTeacherHint struct {
 
 // Public, synthetic examples and workflow guidance for one measured effort.
 type HarnessTeacherContent struct {
-	Effort   InferEffort          `json:"effort"`
-	Workflow string               `json:"workflow"`
-	Examples []string             `json:"examples"`
-	Skills   []string             `json:"skills,omitempty"`
-	Hints    []HarnessTeacherHint `json:"hints,omitempty"`
+	Effort   InferEffort           `json:"effort"`
+	Workflow string                `json:"workflow"`
+	Examples []string              `json:"examples"`
+	Skills   []HarnessTeacherSkill `json:"skills,omitempty"`
+	Hints    []HarnessTeacherHint  `json:"hints,omitempty"`
 }
 
 // An immutable, comparable copy. Catalog clones and policy pins never
@@ -53,12 +53,13 @@ func (self *HarnessTeacherPack) UnmarshalJSON(data []byte) error {
 	if content.Effort == "" || strings.TrimSpace(content.Workflow) == "" || len(content.Examples) < settings.TeacherMinimumExamples || len(content.Examples) > settings.TeacherMaximumExamples || len(content.Skills) > settings.TeacherMaximumSkills || len(data) > settings.TeacherByteCount {
 		return errors.New("invalid teacher pack size, examples or effort")
 	}
-	for _, list := range [][]string{content.Examples, content.Skills} {
-		for _, text := range list {
-			if strings.TrimSpace(text) == "" {
-				return errors.New("empty teacher pack item")
-			}
+	for _, text := range content.Examples {
+		if strings.TrimSpace(text) == "" {
+			return errors.New("empty teacher pack item")
 		}
+	}
+	if err := content.validateSkills(); err != nil {
+		return err
 	}
 	for _, hint := range content.Hints {
 		if hint.Tool == "" || hint.Match == "" || strings.TrimSpace(hint.Note) == "" {
@@ -89,24 +90,21 @@ func (self HarnessTeacherPack) content() *HarnessTeacherContent {
 // Only a measured pack at the admitted effort can supplement the fixed
 // instructions. Weak prompts stay small unless their signed switch opts in.
 func (self *harnessAgent) teaching(ctx context.Context, messages *[]*HarnessPiMessage) error {
+	self.taught = HarnessTeacherPack{}
 	selection, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {
 		return nil
 	}
 	options := selection.Entry.Amplifiers
 	var text strings.Builder
+	var taught HarnessTeacherPack
 	if options.TunedPrompt != "" && self.controls.TunedPrompt.enabled(!self.weakHarness()) {
 		text.WriteString(options.TunedPrompt)
 		text.WriteByte('\n')
 	}
 	if pack := options.TeacherPack.content(); pack != nil && pack.Effort == selection.Effort && self.controls.TeacherPack.enabled(!self.weakHarness()) {
-		text.WriteString(pack.Workflow)
-		for _, example := range pack.Examples {
-			text.WriteString("\nWorked example\n" + example)
-		}
-		for _, skill := range pack.Skills {
-			text.WriteString("\nSkill\n" + skill)
-		}
+		taught = options.TeacherPack
+		text.WriteString(pack.prompt())
 	}
 	if text.Len() == 0 {
 		return nil
@@ -115,7 +113,11 @@ func (self *harnessAgent) teaching(ctx context.Context, messages *[]*HarnessPiMe
 	if self.contextTokens()+harnessEstimateTokens(self.harness.settings, text.Len()) >= budget {
 		return nil
 	}
-	return self.steerAmplifier(ctx, nil, text.String(), messages)
+	if err := self.steerAmplifier(ctx, nil, text.String(), messages); err != nil {
+		return err
+	}
+	self.taught = taught
+	return nil
 }
 
 // Match against real error results only, never arbitrary response text.

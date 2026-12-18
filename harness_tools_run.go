@@ -145,6 +145,9 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	call.guidance = &self.guidance
 	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
+	if call.ToolName() == HarnessToolSkillRead {
+		call.taught = self.taughtPack()
+	}
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.approvalWait = func(waiting bool) {
 		if waiting {
