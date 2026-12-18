@@ -162,6 +162,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		WorkspaceParent: self.workspaceParent, WorkspaceByteCount: self.workspaceCap,
 		Acks: self.ui.acks, Tools: tools.registrations(), TurnHooks: map[string]HarnessTurnHook{},
 		Observer: func(id Id, event *HarnessEvent) {
+			tools.observeProposal(event)
 			// A new disclosure or a change of model during this call needs another review.
 			if event.Type == HarnessEventUiRequest {
 				cancel()

@@ -158,12 +158,6 @@ func (self *programEditorTool) Execute(ctx context.Context, callId string, args 
 			result = edit.history
 		}
 	case "program_propose":
-		edit.attempts++
-		defer func() {
-			if edit.stop != nil && (edit.proposal != nil || edit.attempts >= edit.settings.EditorProposalMaxCount) {
-				edit.stop()
-			}
-		}()
 		draft := &programEditorDraft{}
 		if !edit.readManifest || jsonv2.Unmarshal(args, draft, jsonv2.RejectUnknownMembers(true)) != nil || !edit.propose(draft) {
 			return nil, errProgramEditor
@@ -177,6 +171,24 @@ func (self *programEditorTool) Execute(ctx context.Context, callId string, args 
 		return nil, errProgramEditor
 	}
 	return &HarnessToolResult{Text: string(data), Trust: trust}, nil
+}
+
+// The Harness checks the declared schema before invoking Execute. Count the synchronous completion
+// of every proposed call, including schema and truncation refusals. The private tools are sequential,
+// so the next call sees the updated count. No external callback runs under stateLock.
+func (self *programEditorTools) observeProposal(event *HarnessEvent) {
+	var tool string
+	if event.Type != HarnessEventToolExecutionEnd || !event.Decode("toolName", &tool) || tool != "program_propose" {
+		return
+	}
+	self.stateLock.Lock()
+	self.attempts++
+	stop := self.stop
+	done := self.proposal != nil || self.attempts >= self.settings.EditorProposalMaxCount
+	self.stateLock.Unlock()
+	if done && stop != nil {
+		stop()
+	}
 }
 
 // Only the model's final instructions and the subset choices cross into the candidate. The source is

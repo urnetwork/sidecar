@@ -280,8 +280,14 @@ func TestProgramEditorBoundedRetries(t *testing.T) {
 	args := world.review(t)
 	limit := world.fixture.host.settings.Program.EditorProposalMaxCount
 	world.router.script(harnessToolsCall([3]string{"manifest", "program_manifest", "{}"}))
-	for range limit + 1 {
-		world.router.script(harnessToolsCall([3]string{NewId().String(), "program_propose", "{\"name\":\"bad\"}"}))
+	for index := range limit + 1 {
+		// The first reply fails the Harness schema, the next passes the schema and proposes
+		// a nonexistent agent. Both must spend one attempt. The final reply is never requested.
+		bad := `{"name":"bad"}`
+		if index%2 != 0 {
+			bad = `{"name":"Bad","description":"Bad proposal","entry":"unknown","agents":[{"name":"unknown","instructions":"run"}],"inputs":[],"edges":[],"citations":[]}`
+		}
+		world.router.script(harnessToolsCall([3]string{NewId().String(), "program_propose", bad}))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
