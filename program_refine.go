@@ -31,9 +31,12 @@ type ProgramRefineView struct {
 	Model      string       `json:"model,omitempty"`
 	Label      ComputeLabel `json:"label,omitempty"`
 	Disclosure string       `json:"disclosure,omitempty"`
-	Cost       string       `json:"cost,omitempty"`
-	Approval   string       `json:"approval,omitempty"`
-	Review     string       `json:"review,omitempty"`
+	// A known wording can be displayed in the person's language. Unknown terms
+	// must use the full cost and approval text included in this review.
+	Terms    string `json:"terms,omitempty"`
+	Cost     string `json:"cost,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	Review   string `json:"review,omitempty"`
 }
 
 // The chosen effort and provider pin, kept outside the exported program.
@@ -131,6 +134,7 @@ func (self *Sidecar) programRefineChoice(ctx context.Context, program *Program, 
 
 // Use the same unmeasured estimate on the program page and the confirmation screen.
 func (self *ProgramRefineView) describeRefinement() {
+	self.Terms = "harness2_estimate_v1"
 	self.Cost = "About 6 to 8 times a run's tokens and three runs' wait, not measured for this model."
 	self.Approval = "A refined run asks you before every outward action. A scheduled run waits for your approval."
 }
