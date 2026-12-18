@@ -98,3 +98,58 @@ func TestHarnessRemoteDaemonSession(t *testing.T) {
 		t.Fatal("closed session", err)
 	}
 }
+
+// A preview cannot escape its original peer process and connection.
+// Re-evaluate the person gate after review and before every filing.
+func TestHarnessRemoteDaemonKey(t *testing.T) {
+	core, _, _, transport := newTestSshRegistration(t)
+	testSshComponent(t, core)
+	allowed := true
+	method := harnessRemoteDaemonMethod(func(context.Context, *DaemonCall) bool { return allowed }, nil)
+	done := make(chan struct{})
+	defer close(done)
+	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: *core.NetworkId(), SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 18}}
+	run := func(operation string, decision *HarnessRemoteKeyConfirmation) (*HarnessRemoteReply, error) {
+		request := &HarnessRemoteParams{Operation: operation, Network: "example"}
+		if decision != nil {
+			data, err := json.Marshal(decision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Body = data
+		}
+		data, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.Params = data
+		reply, err := method.Handler(t.Context(), call)
+		if err != nil {
+			return nil, err
+		}
+		return reply.(*HarnessRemoteReply), nil
+	}
+	preview, err := run("register_key_preview", nil)
+	if err != nil || preview.Key == nil {
+		t.Fatalf("missing preview: %v", err)
+	}
+	confirm := &HarnessRemoteKeyConfirmation{Reference: preview.Key.Reference, Confirmed: true}
+	call.Hello.PeerPid++
+	if _, err := run("register_key", confirm); err == nil {
+		t.Fatal("other peer accepted")
+	}
+	call.Hello.PeerPid--
+	allowed = false
+	if _, err := run("register_key", confirm); err == nil {
+		t.Fatal("former person accepted")
+	}
+	allowed = true
+	call.Confirmed = false
+	if _, err := run("register_key", confirm); err == nil || len(transport.posts) != 0 {
+		t.Fatal("unconfirmed registration")
+	}
+	call.Confirmed = true
+	if _, err := run("register_key", confirm); err != nil || len(transport.posts) != 1 {
+		t.Fatalf("registration failed %v", err)
+	}
+}
