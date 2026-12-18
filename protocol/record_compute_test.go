@@ -1,5 +1,5 @@
-// The version-5 action and approval extensions, read from the registered descriptors. The field numbers,
-// types and reservations in DESIGN-COMPUTE §§16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
+// The version-5 action and approval extensions and attached context, read from their descriptors. Field numbers,
+// types and reservations in DESIGN-COMPUTE §§7.12, 16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
 // the fence guard. The descriptor also keeps the version-6 publish fields from QD-1510.
 
 package protocol
@@ -269,5 +269,34 @@ func TestAutoVerdictDescriptor(t *testing.T) {
 	})
 	if len(testComputeReserved(testComputeMessage(t, testRecordProtoPath, "AutoVerdict"))) != 0 {
 		t.Error("AutoVerdict reserves a number")
+	}
+}
+
+// A single vault-only object carries the requesting identity. The flat draft cannot reclaim a name or tag (QD-1989).
+func TestRecordAttachedRunDescriptor(t *testing.T) {
+	testComputeMessageFields(t, testRecordProtoPath, "ContextBody", 17, 21, []string{
+		"17 prompts repeated string", "18 run AttachedRun",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "AttachedRun", 1, protowire.MaxValidNumber, []string{
+		"1 thread_id bytes", "2 sidecar_id bytes", "3 member_id bytes", "4 agent string", "5 tainted bool",
+	})
+	message := testComputeMessage(t, testRecordProtoPath, "ContextBody")
+	for _, number := range []protoreflect.FieldNumber{19, 20, 21} {
+		if !message.ReservedRanges().Has(number) {
+			t.Errorf("unreserved context tag %d", number)
+		}
+	}
+	for _, name := range []protoreflect.Name{"run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted"} {
+		if !message.ReservedNames().Has(name) {
+			t.Errorf("unreserved context name %s", name)
+		}
+	}
+}
+
+// The number appears in a tainted send's action and in its automatic-approval refusal.
+func TestRecordHarnessRuleDescriptor(t *testing.T) {
+	rule := AutoRule_AUTO_RULE_HARNESS_RUN
+	if rule.Number() != 17 || rule.String() != "AUTO_RULE_HARNESS_RUN" || AutoRule_AUTO_RULE_ATTACHMENT.Number() != 16 {
+		t.Fatal("attached harness rule displaced a previously assigned number")
 	}
 }
