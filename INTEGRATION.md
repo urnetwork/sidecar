@@ -213,8 +213,8 @@ the map of the code. Since this document's first version:
   is in flight (4.5). On 2026-12-16 the owner allowed two P-256 uses as named exceptions in DESIGN.md §2.6's
   algorithms table: a device's key for a stack in the person's own cloud, and passkeys the vault makes for outside
   sites.
-- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` landed. BR5 (`tls-signin-br5`) waited on two questions,
-  answered on 2026-12-16; it continues on lane 42.
+- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` and BR5 (`tls-signin-br5`) landed.
+  QD-1867 binds a live re-file to its predecessor. QD-1868 puts charge revocation at api.
 - **Go 1.27.5** since 2026-12-14 (QD-1800).
 
 The owed review-phase items of 2026-11-27 (QD-706's sweep of constants into settings objects, QD-1086's KEYS rework,
@@ -4160,12 +4160,18 @@ visitors can pay for their own traffic.
   unchanged.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
-- After the revoke the session ends and the grant is gone.
+- After Vic revokes, the session ends and remembered consent clears.
+- Change a live publication on its publisher and replay the approved tail. One transition replaces the
+  exact grant without extending it. A stale generation, changed policy, second effective grant or old
+  approver refuses the change. The listener keeps serving while approval waits (QD-1867).
+- Turn Visitors pay off with a bind in flight. Drop the api reply, restart and retry. Off remains pending
+  until all endpoint marks stand. Ask falls back to site payment and Required resets within the revocation
+  bound. The site keeps serving, other endpoints are untouched and Vic’s consent survives (QD-1868).
 
 **Also:** Vic's address changes: the charge binding ends. Two visitors share one address. The route table changes
 while sessions are open.
 
-*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
+*Uses* sdk: `GetApprovals`, `GetSockets`, `TlsSignIn().SetSignIn`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
 
 *In* `user_web_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
 
@@ -21952,7 +21958,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [WEB-6](#web-6) Names in the network's own zone | P1 | partial (written) | MCP dns_records, dns_set, dns_delete; sdk GetApprovals; dns, dnsedge, certs services | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
 
 - WEB-1: `TestE2eUserWeb1` in `user_web_test.go`. Smoke case. Open: browser credential entry, the audience stages, port 8883 client-certificate case, CT-log alarm. Community publish must end within 7 days.
-- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. Changing sign-in on a live publish waits on BR5. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
+- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. For BR5 pair `TestTlsRefileReplacesThePublicationsGrantInOneTransition` with `TestAclTlsPublishRefileRefusesAnAdditionalEffectiveGrant`, `TestTlsChargeBindFenceWithholdsAnEarlierBind` and sdk's `TestSidecarTlsSignInOffEndsTheChargesAtApi`. Confirm an approval replaces only the current HTTP grant, fences pending binds and reports Off only after api confirms revocation. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
 - WEB-3: `TestE2eUserWeb3` in `user_web_blog_test.go`. Ledger open: publisher crash, one server's wrong clock, a stale cache at lease lapse, exact transfer settlement.
 - WEB-4: `TestE2eUserWeb4` in `user_web_workers_test.go`. Ledger open: Redis lost and back, cross-network workers, abrupt process loss.
 - WEB-5: `TestE2eUserWeb5` in `user_web_share_test.go`. Ledger open: accounting for unique plaintext offsets across an interrupted transfer.
