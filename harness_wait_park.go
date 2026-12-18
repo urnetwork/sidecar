@@ -505,6 +505,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}
 	text := ""
 	if ran != nil && ran.result != nil {
+		// No new tool receipt is journaled for a resumed message.
+		ran.files.discard()
 		text = ran.result.Text
 	}
 	self.settle(ctx, entry, HarnessParkedRan, "it was approved and ran: "+harnessParkedResultText(text,

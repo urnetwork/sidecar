@@ -90,6 +90,10 @@ type harnessReadOnlyKey struct{}
 func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent) error {
 	self.finished.Wait()
 	result := self.result
+	// This sibling is the only journal owner of the successful execution.
+	files := result.files
+	result.files = nil
+	defer files.discard()
 	now := agent.harness.clock.Now()
 	marks, err := agent.run.Marks()
 	if err != nil {
@@ -97,9 +101,10 @@ func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent
 	}
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), true))
 	return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
+		names: agent.workspaceNames(),
 		RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 		Untrusted: result.untrusted, Sender: "tool " + result.toolCall.Name,
-		Tool: &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},
+		Tool: &HarnessJournalTool{files: files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},
 	})
 }
 
