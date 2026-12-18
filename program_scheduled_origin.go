@@ -136,7 +136,7 @@ func (self *programScheduledRun) ceiling(tools []string) []string {
 func (self *programScheduledRun) toolSet(settings *HarnessSettings, registry *HarnessToolRegistry, mode HarnessMode, profile HarnessProfile, tools []string, skill string, budget int64) (*harnessToolSet, error) {
 	if self != nil && len(tools) == 0 {
 		empty := &harnessToolSet{}
-		if empty.tokens(settings, harnessModeSkillText(mode, skill)) > budget {
+		if empty.tokens(settings, harnessModeSkillText(mode, "", skill)) > budget {
 			return nil, ErrHarnessToolBudget
 		}
 		return empty, nil
