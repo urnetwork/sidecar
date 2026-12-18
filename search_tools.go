@@ -138,6 +138,7 @@ type SearchToolArgs struct {
 	Verify    string             `json:"verify,omitempty"`
 	Untrusted string             `json:"untrusted,omitempty"`
 	Fuzzy     bool               `json:"fuzzy,omitempty"`
+	Regex     bool               `json:"regex,omitempty"`
 	Limit     int                `json:"limit,omitempty"`
 	WaitMs    *int               `json:"wait_ms,omitempty"`
 	Cursor    string             `json:"cursor,omitempty"`
@@ -486,7 +487,7 @@ func searchToolRepoIds(repos []string) ([]Id, error) {
 // args as the engine's request: its partitions, repos, times and §16.10's filters, the member's expanded to its
 // sidecars by the reader's state.
 func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize int) (*SearchRequest, error) {
-	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Scope: SearchCached, PageSize: pageSize}
+	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Regex: args.Regex, Scope: SearchCached, PageSize: pageSize}
 	switch {
 	case args.Latest && args.More:
 		return nil, ErrSearchToolArguments

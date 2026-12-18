@@ -164,7 +164,7 @@ func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, agentId Id, 
 		if !recordFileLinkValid(link, settings) || link.Who != 2 || agentId == (Id{}) || Id(link.AgentId) != agentId {
 			continue
 		}
-		if self.redact(node.RunId, "file_link", link.Path) != link.Path || self.redact(node.RunId, "file_link", link.Written) != link.Written {
+		if self.redact(node.RunId, "session_entry", link.Path) != link.Path || self.redact(node.RunId, "session_entry", link.Written) != link.Written {
 			continue
 		}
 		links = append(links, link)

@@ -39,6 +39,8 @@ func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
 type scrubHistory struct {
 	*RedactionList
 	preview bool
+	// Memory can retain a candidate only after an explicit Keep.
+	keptOnly bool
 	// Only a local owner preview collects affected repository identifiers.
 	fileNames map[Id]bool
 	// An authorized background pass inspects these same decoded fields
@@ -73,7 +75,11 @@ func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 		if entry == nil {
 			entry = self.lookupWithLock(candidate.value)
 		}
-		if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil || entry.State != RedactionStateRedact) {
+		if self.keptOnly {
+			if candidate.class != ScrubClassAlways && entry != nil && entry.Class != ScrubClassAlways && entry.State == RedactionStateKept {
+				continue
+			}
+		} else if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil || entry.State != RedactionStateRedact) {
 			continue
 		}
 		rule := candidate.rule
@@ -393,4 +399,24 @@ func (self *RedactionList) RedactedDisplay(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return text, nil
+}
+
+// Read memory against the current personal list, without new questions,
+// sightings, destinations or fills. Withhold the detached copy on logout.
+func (self *Redactor) projectDetached(text []byte) ([]byte, int, error) {
+	if self == nil {
+		return nil, 0, ErrRedactionListUnavailable
+	}
+	list := self.activeList()
+	if list == nil {
+		return nil, 0, ErrRedactionListUnavailable
+	}
+	clean, n, err := (scrubHistory{RedactionList: list, keptOnly: true}).projectHistory(text)
+	if err != nil {
+		return nil, 0, err
+	}
+	if self.activeList() != list {
+		return nil, 0, ErrRedactionListUnavailable
+	}
+	return clean, n, nil
 }

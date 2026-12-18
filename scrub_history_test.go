@@ -161,3 +161,58 @@ func TestScrubHistoryJsonKeysAndNumbers(t *testing.T) {
 		t.Fatal("a numeric echo or object key escaped the list, or another literal changed")
 	}
 }
+
+// A memory read preceding the person's decision cannot create an ask.
+// An earlier Keep is effective only until a later redaction or logout.
+func TestScrubDetachedMemory(t *testing.T) {
+	list := newTestRedactionList(t, nil, 108)
+	redactor := newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	value := testScrubToken("ghp_", testScrubAlnum, 36, 109)
+	text := []byte("checked " + value)
+	original := bytes.Clone(text)
+	check := func(hidden bool) {
+		t.Helper()
+		clean, n, err := redactor.projectDetached(text)
+		if err != nil || !bytes.Equal(text, original) || hidden != (n == 1) || hidden == bytes.Contains(clean, []byte(value)) ||
+			hidden != bytes.Contains(clean, []byte("[REDACTED:")) {
+			t.Fatal("wrong detached projection")
+		}
+	}
+	check(true)
+	view, err := list.List()
+	if err != nil || len(view.Entries) != 0 || len(view.Asks) != 0 {
+		t.Fatal("read recorded a new sighting")
+	}
+	redactor.Redact(text)
+	view, err = list.List()
+	if err != nil || len(view.Entries) != 1 {
+		t.Fatal("missing question")
+	}
+	check(true)
+	if _, err := list.Decide([]*RedactionDecision{{EntryId: view.Entries[0].Id, Answer: RedactionAnswerKeep}}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	refused := func() {
+		t.Helper()
+		if clean, n, err := redactor.projectDetached(text); clean != nil || n != 0 || err == nil {
+			t.Fatal("read without a current personal list")
+		}
+	}
+	eligible := true
+	redactor.SetList(list, func() bool {
+		was := eligible
+		eligible = false
+		return was
+	})
+	refused()
+	redactor.SetList(nil, nil)
+	refused()
+	redactor.SetList(newTestRedactionList(t, &testRedactionListStore{fail: ErrSidecarStoreLocked}, 110), func() bool { return true })
+	refused()
+}
