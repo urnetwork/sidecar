@@ -367,7 +367,7 @@ func (self *ConfigSequencerMemoryLimiter) effective(ctx context.Context, id Id) 
 	if err != nil {
 		return nil, configSequencerUnavailable(nil, err)
 	}
-	if limits == nil || !limits.Enforced || limits.Tier != "free" {
+	if limits == nil || !limits.Enforced || storageLimitsStoreTier(limits) != storageTierCommunity {
 		return nil, nil
 	}
 	return limits, nil

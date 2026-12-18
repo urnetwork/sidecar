@@ -42,7 +42,7 @@ type QuotaLimits struct {
 	// closure floor and pacing apply whatever it says, since they hold while a network is spent, which is
 	// never dark. Absent reads false, so an older api's answer refuses nothing locally.
 	Enforced bool `json:"enforced"`
-	// A fall to Community inside its grace (§20.7; owner decision 816): lapse or chosen, the hosted store read-only
+	// A lapse, chosen downgrade or Pro plan change (§20.7, QD-1933) keeps the hosted store read-only
 	// meanwhile. "" and left out outside a grace.
 	GraceKind string `json:"grace_kind,omitempty"`
 	// When the hosted copies are deleted; nil outside a grace.

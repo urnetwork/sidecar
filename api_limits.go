@@ -62,9 +62,9 @@ func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
 	if answer.Limits == nil {
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
-	// a grace's kind is lapse or chosen, and an end names its kind (§20.7)
+	// An end names its kind, including Pro’s change window (§20.7, QD-1933).
 	switch answer.GraceKind {
-	case "", "lapse", "chosen":
+	case "", StorageGraceKindLapse, StorageGraceKindChosen, StorageGraceKindChange:
 	default:
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
