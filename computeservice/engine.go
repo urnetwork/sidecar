@@ -137,6 +137,8 @@ type ComputeEngineDeps struct {
 	testHandlers map[string]ComputeHandler
 	// A test's admission checks, run after the registered ones.
 	testAdmissionChecks []ComputeAdmissionCheck
+	// A synthetic primary's current stop. Production always reads compute_chain_stop.
+	testPaymentStopped func(context.Context) (bool, error)
 	// A test's catalog versions, in place of compute_catalog_version over Env (broker_catalog.go).
 	testCatalogStore computeCatalogVersionStore
 	// A test's abuse holds, in place of compute_abuse_hold over Env (abuse_hold.go).

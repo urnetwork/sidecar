@@ -136,6 +136,10 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		return
 	}
 	stale := &ComputeRefusal{Code: ComputeRefusalCatalogStale, Reason: ComputeTeeStalePolicy}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	broker := engine.teeRouteBroker(request.Ctx, caller, tee)
 	if broker == nil {
 		request.RefuseCode(ComputeRefusalCapacity)
@@ -220,6 +224,10 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(invalid)
 		return
 	}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	broker := engine.teeRouteBroker(request.Ctx, caller, tee)
 	if broker == nil {
 		request.RefuseCode(ComputeRefusalCapacity)
@@ -227,6 +235,10 @@ func serveComputeInferTee(request *ComputeRequest) {
 	}
 	if _, ok := broker.authorized(request.Ctx, tee); !ok {
 		request.Refuse(broker.capacity())
+		return
+	}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
 	var charge *computeTeeCharge

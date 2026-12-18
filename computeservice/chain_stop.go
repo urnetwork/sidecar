@@ -201,3 +201,27 @@ func (self *ComputeChainOperators) approve(state *model.ComputeChainStopState, c
 	state.Revision++
 	return true, nil
 }
+
+// Resolve the primary on every admission, outside any ledger transaction. Refuse on a missing grant.
+func (self *ComputeEngine) paymentStopped(ctx context.Context) (bool, error) {
+	if test := self.deps.testPaymentStopped; test != nil {
+		return test(ctx)
+	}
+	env := self.Env()
+	if env == nil {
+		return true, model.ErrComputeChainStopUnreadable
+	}
+	db, err := env.Db()
+	if err != nil {
+		return true, err
+	}
+	return NewComputeChainStop(db).Standing(ctx)
+}
+
+// A pause reveals no balances, prices or details of the operator incident.
+func (self *ComputeEngine) paymentPause(ctx context.Context) *ComputeRefusal {
+	if stopped, err := self.paymentStopped(ctx); stopped || err != nil {
+		return &ComputeRefusal{Code: ComputeRefusalPaused, RetryAfter: self.settings.PausedRetryAfter}
+	}
+	return nil
+}

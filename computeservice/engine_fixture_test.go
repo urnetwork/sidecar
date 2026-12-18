@@ -396,9 +396,10 @@ func newComputeFixture(t testing.TB, options *computeFixtureOptions) *computeFix
 		serviceLog = options.serviceLog
 	}
 	deps := &ComputeEngineDeps{
-		AuthState:       self.authState,
-		ApprovalGate:    options.approvalGate,
-		AdmissionsRedis: self.admissionsRedis,
+		testPaymentStopped: func(context.Context) (bool, error) { return false, nil },
+		AuthState:          self.authState,
+		ApprovalGate:       options.approvalGate,
+		AdmissionsRedis:    self.admissionsRedis,
 		GroupLinked: func(group ComputeMigrationGroup) bool {
 			self.groupsLock.Lock()
 			defer self.groupsLock.Unlock()

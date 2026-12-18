@@ -743,6 +743,10 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 			break
 		}
 		if refusal, ok := webSearchBrokerRefusal(err); ok {
+			if refusal.Code == WebSearchCodePaused {
+				refusal.Message = "Paid search is paused. Continue without web search."
+				return nil, nil, 0, refusal
+			}
 			if refusal.Code != WebSearchCodeCatalogStale || staleAsked {
 				return nil, nil, 0, refusal
 			}

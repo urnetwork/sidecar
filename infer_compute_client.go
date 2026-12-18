@@ -303,6 +303,8 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 			self.credentials.forget()
 			renewed = true
 			continue
+		case refusal.Code == ComputeRefusalPaused:
+			return refusal
 		case status == http.StatusServiceUnavailable && attempt < self.settings.ComputeServiceRetryCount:
 			if err := self.wait(ctx, refusal.RetryAfter); err != nil {
 				return err
