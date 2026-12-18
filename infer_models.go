@@ -51,6 +51,9 @@ type InferModelsLocal struct {
 type InferModelsEntry struct {
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
+	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
+	PlanName   string `json:"plan_name,omitempty"`
+	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
 	Name  string   `json:"name"`
 	Names []string `json:"names"`
@@ -158,6 +161,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			continue
 		}
 		listed := &InferModelsEntry{
+			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
 			Name:             entry.Name(entry.DefaultEffort),
 			Names:            entry.Names(),
 			Alias:            entry.Alias(),
@@ -332,7 +336,7 @@ func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferM
 	}
 	listing.RemoteUnavailable = "no remote model is currently available"
 	for _, row := range listing.Entries {
-		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect) && row.Unavailable == "" {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind == InferCatalogKindPlan) && row.Unavailable == "" {
 			listing.RemoteUnavailable = ""
 			return
 		}

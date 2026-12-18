@@ -222,6 +222,7 @@ func (self agentWorkTime) duration(at time.Time) time.Duration {
 
 // State for one registered agent. All fields are owned by the tree lock.
 type agentWorkActivityState struct {
+	planWait   string
 	running    bool
 	queued     bool
 	lastActive time.Time
@@ -270,7 +271,11 @@ func (self *agentWorkActivity) observeWithLock(at time.Time) time.Time {
 func (self *agentWorkActivity) setRunning(agentId Id, running bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.stateWithLock(agentId).running = running
+	state := self.stateWithLock(agentId)
+	state.running = running
+	if running {
+		state.planWait = ""
+	}
 }
 
 // Records steering and follow-up queues without reading their contents.
@@ -446,6 +451,10 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 		return member, 0, self.clock.duration(at)
 	}
 	member.Running, member.LastActive = state.running, state.lastActive.UTC()
+	if state.planWait != "" {
+		member.Busy = AgentStateWaiting
+		member.Activity = state.planWait
+	}
 	if state.running || state.queued || 0 < len(state.operations) {
 		member.Busy = AgentStateWaiting
 	}
@@ -708,4 +717,11 @@ func (self *HarnessRpcWorkView) Activity() (AgentWorkActivity, error) {
 		return AgentWorkActivity{}, err
 	}
 	return self.harness.WorkActivity(self.agentId, self.runId)
+}
+
+// Keep a detached agent's wait visible until the person's next prompt.
+func (self *agentWorkActivity) setPlanWait(agentId Id, reason string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stateWithLock(agentId).planWait = reason
 }

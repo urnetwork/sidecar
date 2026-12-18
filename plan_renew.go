@@ -139,8 +139,8 @@ type PlanTokenSource interface {
 	PlanUnauthorized(ctx context.Context, access *PlanAccess) error
 }
 
-// The client a plan's renewal leaves by: one over the exit egress names (§30.8), which ModelEgressDialer gives once
-// PLAN-M12-12 lands. A source that cannot give one refuses, and nothing is presented.
+// The client a plan's renewal leaves by: one over the exit egress names (§30.8), which ModelEgressDialer gives.
+// A source that cannot give one refuses, and nothing is presented.
 type PlanHttpSource func(ctx context.Context, planId string, egress ModelEgress) (*http.Client, error)
 
 // What builds a PlanRenewer.
@@ -151,6 +151,8 @@ type planRenewerArgs struct {
 	// A watch of a repo's writes, as a Sidecar's repo change listener; nil polls alone.
 	Watch func(repoId Id, notify func()) func()
 	Http  PlanHttpSource
+	// The person's current choice, nil when a fixture always uses the saved route.
+	Choice func(context.Context, string) (ModelEgress, error)
 	// Nil reads real time.
 	Clock Clock
 }
@@ -158,11 +160,12 @@ type planRenewerArgs struct {
 // One device's renewal of its person's plan logins: see the file header. Safe for concurrent use: one renewal of a
 // plan at a time on this device (slots), every write held to the version it read.
 type PlanRenewer struct {
-	store *PlanStore
-	notes func() (SidecarStore, error)
-	watch func(repoId Id, notify func()) func()
-	http  PlanHttpSource
-	clock Clock
+	store  *PlanStore
+	notes  func() (SidecarStore, error)
+	watch  func(repoId Id, notify func()) func()
+	http   PlanHttpSource
+	choice func(context.Context, string) (ModelEgress, error)
+	clock  Clock
 
 	slotsLock sync.Mutex
 	// a plan's slot, held by the one call renewing it on this device
@@ -174,7 +177,7 @@ func newPlanRenewer(args *planRenewerArgs) (*PlanRenewer, error) {
 	if args == nil || args.Store == nil || args.Notes == nil || args.Http == nil {
 		return nil, errors.New("plans: a renewal needs its store, notes and exit")
 	}
-	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http,
+	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http, choice: args.Choice,
 		clock: clockOrReal(args.Clock), slots: map[string]chan struct{}{}}, nil
 }
 
@@ -224,6 +227,18 @@ func (self *PlanRenewer) PlanToken(ctx context.Context, planId string) (*PlanAcc
 		}
 		if refusal := self.standing(entry); refusal != nil {
 			return nil, refusal
+		}
+		if self.choice != nil {
+			choice, err := self.choice(ctx, planId)
+			if err != nil {
+				return nil, err
+			}
+			if choice != entry.Connection.Plan.Egress {
+				if err := self.store.changeModelExit(ctx, entry, choice); err != nil {
+					return nil, err
+				}
+				continue
+			}
 		}
 		access, moved, err := self.access(ctx, entry, definition)
 		if moved {
@@ -644,12 +659,34 @@ func (self *PlanRenewer) PlanUnauthorized(ctx context.Context, access *PlanAcces
 	return nil
 }
 
-// A Sidecar's source of plan access tokens. Its renewals leave by the exit the person chose (§30.8), which no dialer
-// gives yet: until PLAN-M12-12's ModelEgressDialer lands it refuses, with an error wrapping
-// ErrComputeComponentUnavailable, and no token is presented.
+// One source per device, with one renewal at a time for a given plan. Its
+// requests use the same checked route as the login and model traffic.
 func (self *Sidecar) PlanTokenSource() (PlanTokenSource, error) {
-	if _, err := self.PlanStore(); err != nil {
+	store, err := self.PlanStore()
+	if err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("%w: a plan's renewal leaves by the exit its person chose, whose dialer is not built (PLAN-M12-12)", ErrComputeComponentUnavailable)
+	client, err := self.ConnectionClient()
+	if err != nil {
+		return nil, err
+	}
+	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
+	if err != nil {
+		return nil, err
+	}
+	plans.storeLock.Lock()
+	defer plans.storeLock.Unlock()
+	if plans.renewer != nil {
+		return plans.renewer, nil
+	}
+	plans.renewer, err = newPlanRenewer(&planRenewerArgs{
+		Store: store, Watch: client.watch, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice,
+		Notes: func() (SidecarStore, error) {
+			return self.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return plans.renewer, nil
 }

@@ -27,6 +27,9 @@ const (
 
 // Asks the person what to do about failure: true to call again, on whatever model they picked; else the run's end.
 func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
+	if failure.Code == InferErrorPlanLimit {
+		return self.planLimitChoice(ctx, failure)
+	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop

@@ -500,3 +500,6 @@ func (self *HarnessPiMessage) UnmarshalJSON(data []byte) error {
 	self.earlyReads = nil
 	return nil
 }
+
+// Opaque Responses items are carried separately from Pi thinking and display blocks.
+const harnessPlanReasoningMember = "sidecarPlanReasoning"

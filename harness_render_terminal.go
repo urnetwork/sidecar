@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -289,6 +290,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		self.approvalResolvedWithLock(prefix, event)
 	case HarnessEventAttestation:
 		self.attestationWithLock(event)
+	case HarnessEventPlanLimit:
+		var reset int64
+		event.Decode("resetAtMs", &reset)
+		self.noteWithLock(prefix, fmt.Sprintf("%s plan limit, resets at %s", harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
 	case HarnessEventUsage:
 		event.Decode("chargeNanoUsd", &self.status.chargeNanoUsd)
 		event.Decode("runNanoUsd", &self.status.runNanoUsd)
