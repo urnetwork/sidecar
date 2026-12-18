@@ -19,7 +19,9 @@ Read ROOT/connect/CODESTYLE.md and apply it to all implementation and fixes. Rev
 
 ## Decisions
 
-Use the live question ledger in ROOT/.stack/decisions. Resolve routine ambiguity against design and evidence. If a decision is missing, record the context, options and recommendation in ROOT/.stack/questions/<track>-<slug>.md with a Track: line, **Options.** and **Recommendation.** headings. Follow the recommendation within existing contracts. The coordinator records technical decisions with record_auto.py. Refer owner-only decisions about permissions, accounts, money, counsel or launch to the coordinator, who asks one at a time and records answers with record_owner.py. Keep the dependent action closed while other work proceeds.
+Use the live ledger in ROOT/.stack/decisions. Apply the recommended approach to every new question under the owner's standing instruction. Continue implementation and tests. Preserve decisions already made. Write the track, context, numbered options and recommendation in ROOT/.stack/questions/<track>-<slug>.md using a Track: line, **Options.** and **Recommendation.** headings.
+
+The coordinator records each recommendation with record_auto.py and documents its QD number, behavior and acceptance conditions in DESIGN-COMPUTE.md or DESIGN-UI.md. Relay the outcome to affected tracks. Keep actual external actions subject to their existing approvals. Account access, private test material, legal signoff and live results require real evidence. Continue local work when those inputs are missing.
 
 ## Work boundaries
 

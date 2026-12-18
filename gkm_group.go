@@ -118,9 +118,11 @@ type GkmRecoveryKey struct {
 
 // What a GkmGroupClient takes.
 type GkmGroupClientArgs struct {
-	SidecarId Id
-	NetworkId Id
-	Api       GkmGroupApi
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	SidecarId  Id
+	NetworkId  Id
+	Api        GkmGroupApi
 	// Signs with the identity key: GenRotates, deliveries and GroupForms.
 	Sign GkmSignFunction
 	// The network's keychain.ur under gkm's namespace (§5.9).
@@ -1233,6 +1235,7 @@ func (self *GkmGroupClient) JoinWelcomes(ctx context.Context) ([]Id, error) {
 		}
 		if joined {
 			joinedRepoIds = append(joinedRepoIds, repoId)
+			vaultSupport{log: self.args.SupportLog}.groupJoined()
 		}
 	}
 	return joinedRepoIds, errors.Join(errs...)
