@@ -74,14 +74,16 @@ type GammaTreasuryProvider struct {
 
 // compute_gamma.yml, parsed and checked. See the file header.
 type GammaTreasuryConfig struct {
+	watchEndpoints      []string
 	mintColdkey         *GammaAccountId
 	providerIdProviders map[ComputeProviderId]*GammaTreasuryProvider
 }
 
 // The file's form.
 type gammaTreasuryConfigFile struct {
-	MintColdkey string                                 `yaml:"mint_coldkey"`
-	Providers   map[string]*gammaTreasuryProviderEntry `yaml:"providers"`
+	WatchEndpoints []string                               `yaml:"watch_endpoints"`
+	MintColdkey    string                                 `yaml:"mint_coldkey"`
+	Providers      map[string]*gammaTreasuryProviderEntry `yaml:"providers"`
 }
 
 type gammaTreasuryProviderEntry struct {
@@ -124,7 +126,7 @@ func ParseGammaTreasuryConfig(data []byte, settings *GammaTreasurySettings) (*Ga
 		return nil, fmt.Errorf("%w: more than %d providers", ErrGammaTreasuryConfig, settings.ConfigProviderMaxCount)
 	}
 
-	config := &GammaTreasuryConfig{providerIdProviders: map[ComputeProviderId]*GammaTreasuryProvider{}}
+	config := &GammaTreasuryConfig{watchEndpoints: slices.Clone(file.WatchEndpoints), providerIdProviders: map[ComputeProviderId]*GammaTreasuryProvider{}}
 	if file.MintColdkey != "" {
 		mintColdkey, err := ParseGammaAccountId(file.MintColdkey)
 		if err != nil {
@@ -284,3 +286,6 @@ func (self *GammaTreasuryConfig) Payments() map[ComputeProviderId]*ComputeProvid
 	}
 	return payments
 }
+
+// The worker's public read-only RPC endpoints. No private file or signing authority belongs to the watch.
+func (self *GammaTreasuryConfig) WatchEndpoints() []string { return slices.Clone(self.watchEndpoints) }
