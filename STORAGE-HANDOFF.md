@@ -1,4 +1,4 @@
-# Community local storage and cloud setup: implementation handoff
+# Local storage, hosted retention and cloud setup
 
 Written 2026-12-01 by the build's orchestrator, at the owner's request ("We need to update the design docs and create a handoff for the implementer"). It is for the developers and agents who build owner decisions 816 and 817. It says what changed, where the design says it, what to build at which milestone, and which rules bind the work.
 
@@ -18,7 +18,7 @@ Where this file and the design disagree, the design wins: DESIGN.md for the syst
 
 ## 1. The short version
 
-- **Community keeps nothing on URnetwork's servers.** Every EVS repo and object of a Community network lives in a local store on the network's own devices. That includes its control repos (config, mailcfg, secret), its authorization log and gkm's key deliveries. Pro and Team are unchanged: they use the hosted store.
+- **Community and Pro use local stores.** Decision 816 applies to both. Read Community's local-store instructions below for Pro too. The holder keeps the control repos (config, mailcfg and secret), authorization log and key deliveries locally. A compute plan or Team uses hosted storage. Hosted copies retained on credits follow DESIGN §20.7 and DESIGN-COMPUTE §48.11, including on Community and Pro. Those rules supersede the older plan limits and grace periods in the historical answers.
 - **Islands.** With no store indexer, each device holds its own store, its island, with its own Genesis, config, authorization log, keys and repos. It sees only that.
 - **The network store.** Once an Owner designates a store indexer, that device runs the same evs code on a local disk backend as the network's one store. The store indexer is one of three things:
   - an always-on `ur daemon` the person runs;
@@ -28,18 +28,17 @@ Where this file and the design disagree, the design wins: DESIGN.md for the syst
   Every other device reaches the store over the `evs/store` socket. While the holder is away, a device works from its cache and queues its writes.
 - **Migration.** A migration bar in every app opens a wizard whenever a device holds local content outside its network's current store:
   - after a store indexer is designated;
-  - after an upgrade to Pro or Team;
-  - during a downgrade's or a lapse's grace;
+  - after an upgrade to a compute plan or Team,
+  - when moving hosted content locally, including after a downgrade,
   - after a store move;
   - while restoring an export.
   
   The wizard asks about each clash: keep both, merge or skip.
 - **Gates and api on Community.** Gates check only that both ends are the network's clients, and each sidecar enforces its store's signed policy. Api holds no Community log, projection or rows. Sockets' live list of who is listening on a name tells devices which device holds the store (`evs/store`) and which receives mail (`smtp/25/mx`).
 - **Pairing.** With no store indexer, two islands can pair by comparing a pairing number on both devices. Paired devices reach each other's services, never each other's storage. The one exception: a device paired with the mail receiver reads and sends mail live through the receiver.
-- **Downgrades and lapses.**
-  - A chosen downgrade to Community is read-only for 30 days, warned at 7 and 1 days, then the hosted copies are deleted.
-  - A Pro or Team lapse gets 90 days, warned at 30, 7 and 1, and mail keeps arriving.
-  - Paying at any point restores everything.
+- **Transition only (QD-1933).** For a local Pro network with a hosted log and uncharged hosted bytes at the change, start 90 days at first observation. Send plan-change warnings with 30, 7 and 1 days left. Preserve the warning lead if the first send is late. Taking a compute plan or finishing migration ends this path. Exclude copies already charged on credits.
+- **At M12a, bill and reserve hosted storage.** Each hour charge logical GB × 0.05 credits ÷ 730. Reserve GB × 0.05 × 720 ÷ 730 against the network's compute balance. Track transfer separately. A shortfall refuses writes that add payload. Reads, exports, erasures and migration remain available. Local bytes incur no hosted charge.
+- **Suspension and deletion (QD-1898).** Retained hosted copies stay charged and reserved after a downgrade. At suspension offer migration or a top-up and warn Owners and Billing admins by mail and on devices with 14, 7 and 1 days left. Keep read-only access for 30 days. Recheck the same suspension and warning leads at deletion. A top-up stops deletion. Remove only content repos. Keep config, the hosted log and its head, keep the tier and reset the count to the bytes left.
 - **The cloud wizard (817).** The apps set up indexers and confidential-VM enclaves in the person's own GCP or AWS account, billed by that cloud. Cloud credentials stay on the device. This brings the enclave platform for those two clouds into v0, at M8.
 - **When:**
 
@@ -61,6 +60,8 @@ The full record, with each question's options, cost and the answers not taken, i
 817: "Why don't we just add an enclave wizard to the app that also takes a gcp, aws, or cloudflare login, and sets up the indexer or enclave for you on one of those clouds. The customer would pay their account on each platform, it would not be billed through us. Does that make sense?"
 
 ### 2.2 Decision 816's answers
+
+These are the historic answers. CO-125 extends the local model to Pro. CO-138 and CO-139 replace the price and lapse or downgrade treatment of hosted copies with the reserve and suspension rules in section 1.
 
 | # | Question | Owner's answer | What it means |
 |---|---|---|---|
@@ -140,7 +141,7 @@ The full record, with each question's options, cost and the answers not taken, i
 ## 4. The model on one page
 
 ```text
-Pro, Team                   Community, no store indexer        Community with a store indexer
+Compute plans, Team         Local, no store indexer            Local with a store indexer
 ---------                   ---------------------------        ------------------------------
 devices --HTTPS--> hosted   laptop: island (own Genesis,       laptop ---evs/store---+
 evs (clusters, §11.13)      log, keys, repos)                  phone  ---evs/store---+--> store indexer: the
@@ -179,8 +180,8 @@ Each package names its design anchor. The fault schedules and exit criteria in �
    - **Keys.** RK_g goes to the destination's holders as a LATE delivery.
    - **Admissions.** A device is admitted to the destination first, and sidecars admitted only in the source are listed for re-admission.
    - **Upgrade.** Api verifies the migrated log from its Genesis and adopts it (`POST /network/config/adopt`).
-   - **Downgrade and lapse.** The hosted store goes read-only through §20.7's list. Taskworker's `DowngradeGracePass` sends the warnings and does the deletion (§19, D-OPS-23). `grace_end_time` is written when the grace starts. It moves once, and only if the first warning goes out late.
-   - **Paying inside a grace.** Paying or upgrading makes the hosted store current again and hands the log back to api through the adopt route (D-TEAM-36). A site loss during a grace keeps the grace and re-seeds the hosted copies.
+   - **Downgrade and lapse.** Preserve a credit-funded store through plan changes. Keep the wizard available and continue the authenticated log on the destination holder, as DESIGN §20.7 requires. A short reserve refuses payload growth without starting a deletion clock.
+   - **Return.** Adopt the continued log only after verification. Test a top-up at the deletion boundary, a changed suspension, a delayed warning, a site loss and count recovery after a partial job.
 6. **Gates' Community rule and revocation at api** (§8.9, §7.10). A Community network looks like a network with no config repo. A revoking device also removes the client at api (`POST /network/remove-client`).
 7. **`ur storage`, §5.8's `storage.*` methods and `SidecarEvent` kind `storage`** (§5): `status`, `cap`, `cache`, `export`, `import` and `migrate`, the last with a destination for downgrades and removals.
 8. **Memory.** Migration, export and import stream through Blobs under §11.15's 4 MiB working set (owner decisions 814 and 815). Each gets a child-probe working-set test.
@@ -216,7 +217,7 @@ Each package names its design anchor. The fault schedules and exit criteria in �
   With no receiver online, the edge answers with a temporary failure, the sender retries, and the edge holds nothing.
 - **Mail on other devices** (D-MAIL-19, D-MAIL-22). A device paired with the receiver reads, searches, sends and makes burners through the receiver's remote mail routes (`/mail/v1/remote/`) over `evs/store`, keeping only the bounded cache. Paired reads land at M8 and paired sends at M9. An unpaired device's mail calls answer `MAIL_ON_RECEIVER`.
 - **No cross-network deposits.** Mail between networks is internet mail through the edges (D-KEYS-17). Deposits come only from the network's own sidecars, queued while the holder is away (D-MAIL-18).
-- **Grace mail** (D-MAIL-20, D-MAIL-21, D-QUOTA-17, D-QUOTA-19). A lapse's grace takes mail deposits up to the storage limit the lapsed tier had. A downgrade's grace takes none, so mail waits until the wizard moves the mail repos first.
+- **Mail under the reserve.** Keep the plan's send caps. Refuse new payload while the hosted store is over limit or suspended. Never grant extra bytes from a former plan's pool.
 - **The outbox** (§14, D-SMTP-24). The outbox, sent copies and the send watch live in the current store.
 
 ### 5.4 M8: the apps and the cloud wizard
@@ -258,7 +259,7 @@ These live in DESIGN-DEFER.md: scheduled local backups, a gate on Community's re
 - **I-1 and I-2.** The storage service is keyless, like evs. No URnetwork component sees plaintext. A cloud provider sees what hosted evs's servers would see, plus, on a plain VM, the daemon's memory, as on any VPS (§2).
 - **No cloud credential ever reaches URnetwork's servers** (FI-35's custody invariant). Privacy class CC5 scans holders' stores, exports and backups.
 - **One evs code path, two backends.** No Community-only fork of the protocol. Clients check everything as they do against the hosted store.
-- **Pro and Team are unchanged.** Every Community rule is conditioned on the tier.
+- **Apply the rules by store.** Local rules cover Community and Pro. Hosted storage, even on a downgraded plan, takes the compute charge and retention reserve. Exclude local traffic from hosted transfer reports.
 - **Memory** (owner decisions 814 and 815). Every new path streams through Blobs under §11.15's 4 MiB working set, with a child-probe test.
 - **The person's acts.** Designating a store, migrating, exporting, every cloud act (create, start, stop, resize, delete, share) and the OS-backup switch are confirmed acts in the apps or the CLI, never an agent's tool.
 - **Copy.** Say simply what the product does, its price and its safety. No competitor talk and no fear copy. The storage screen uses the owner's sentences.
@@ -277,7 +278,7 @@ These live in DESIGN-DEFER.md: scheduled local backups, a gate on Community's re
 **Effects the owner should know:**
 - A Community person's devices share no storage until a store indexer exists. Pairing gives them reach, not storage.
 - Without a store indexer, a device that isn't the mail receiver has mail only once paired with the receiver, and only while the receiver is online.
-- After a chosen downgrade, inbound mail waits until the mail repos move.
+- After suspension, inbound delivery needs a writable destination. Offer migration or a top-up.
 - On Community, a policy narrowing reaches a sleeping phone's forwarding only at the app's next run.
 - Before M13a, ur.io reaches no Community store.
 - Server-side gates no longer protect Community networks.
