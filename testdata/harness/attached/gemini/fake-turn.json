@@ -1,0 +1,10 @@
+{
+  "event": {
+    "session_id": "fake-session",
+    "hook_event_name": "AfterAgent"
+  },
+  "answer": {
+    "decision": "deny",
+    "reason": "local synthetic task"
+  }
+}

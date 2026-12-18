@@ -124,3 +124,22 @@ func testAttachedPicker(t *testing.T, row *InferModelsEntry) {
 		t.Fatal("accepted a session without current disclosure evidence")
 	}
 }
+
+// A changed personal busy preference invalidates the selection even
+// when the offer file and the current relay are unchanged.
+func TestAttachedBusyDefaults(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	vault := testAttachedVault(t, env.phone)
+	offer := &attachedOffer{hostId: env.world.laptop, agentId: env.fix.AgentId, device: "laptop", updated: env.world.clock.Now(), session: testAttachedSession()}
+	choices := func(busy HarnessWhenBusy) *AttachedModelChoice {
+		result, err := attachedChoicesWithDefault(vault, testConfigId("network"), 1, []*attachedOffer{offer}, nil, busy)
+		if err != nil || len(result) == 0 {
+			t.Fatal(err)
+		}
+		return result[0]
+	}
+	automatic, queued := choices(HarnessWhenBusyAuto), choices(HarnessWhenBusyQueue)
+	if automatic.Id == queued.Id || queued.busyChoice("") != "queue" || queued.busyChoice("auto") != "auto" {
+		t.Fatal("stored choice not bound")
+	}
+}

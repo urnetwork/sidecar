@@ -25,6 +25,7 @@ type mcpAttachedKey struct {
 // Only the daemon holds these bindings. A relay can end before its hooks
 // do and SessionStart can precede initialization of its MCP client.
 type mcpAttachedBindings struct {
+	queue     *sidecar.HarnessSessionQueue
 	stateLock sync.Mutex
 	hosts     map[sidecar.Id]*sidecar.AttachedHarnessHost
 	relays    map[*McpSession]*sidecar.AttachedHarnessRelay
@@ -99,6 +100,12 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		if bindings.hosts == nil {
 			bindings.hosts = map[sidecar.Id]*sidecar.AttachedHarnessHost{}
 		}
+		if bindings.queue == nil {
+			bindings.queue = sidecar.NewHarnessSessionQueue(nil)
+		}
+		if err := host.BindQueue(bindings.queue); err != nil {
+			return
+		}
 		bindings.hosts[networkId] = host
 	}
 	if bindings.relays == nil {
@@ -149,11 +156,22 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
 		Start: event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
 		Idle:  event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
+	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
+		hook.RecordStart = event.attached.start
+	} else if !hook.End {
+		// A locked, drifted or unbound event cannot establish or renew
+		// a task route. Withdraw any preceding offer on that binding.
+		hook.Start = false
+		hook.End = true
+	}
 	if field := mcpHarnesses[event.Harness].versionField; field != "" {
 		hook.Version = ingestPayloadString(payload, field)
 	}
 	if event.Cwd != "" {
 		hook.Project = filepath.Base(event.Cwd)
+		if filepath.IsAbs(event.Cwd) && filepath.Clean(event.Cwd) == event.Cwd {
+			hook.Directory = event.Cwd
+		}
 	}
 	if hook.Start {
 		hook.Paths = []string{"hook"}

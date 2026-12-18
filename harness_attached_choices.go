@@ -53,6 +53,11 @@ type AttachedModelChoice struct {
 // Compute each app choice at the point of use. An unrelated network,
 // different agent, new relay or changed notice invalidates the old choice.
 func attachedChoices(vault *attachedVault, networkId Id, generation int64, offers []*attachedOffer, notices *ComputeDisclosureList) ([]*AttachedModelChoice, error) {
+	return attachedChoicesWithDefault(vault, networkId, generation, offers, notices, HarnessWhenBusyAuto)
+}
+
+// The signed sender preference is part of the choice's review digest.
+func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation int64, offers []*attachedOffer, notices *ComputeDisclosureList, busy HarnessWhenBusy) ([]*AttachedModelChoice, error) {
 	noticeIds := map[string]*attachedNotice{}
 	if notices != nil && notices.Unavailable == "" {
 		for _, view := range notices.Disclosures {
@@ -79,7 +84,7 @@ func attachedChoices(vault *attachedVault, networkId Id, generation int64, offer
 				choice := &AttachedModelChoice{
 					Model: model.Name, Name: "harness/" + session.Harness + "/" + model.Id, Binary: session.Harness, Harness: attachedDisplayName(session.Harness),
 					Device: offer.device, Session: session.Session, Project: session.Label, Permission: permission, Path: session.Path,
-					Effort: effort, WhenBusy: "auto", Busy: !session.Idle || session.Queued > 0, Closed: offer.stale, UpdatedMs: offer.updated.UnixMilli(),
+					Effort: effort, WhenBusy: string(busy), Busy: !session.Idle || session.Queued > 0, Closed: offer.stale, UpdatedMs: offer.updated.UnixMilli(),
 					Disclosure: notice, offer: offer, model: model,
 				}
 				var shown ComputeDisclosureShown
@@ -110,11 +115,26 @@ func (self *Sidecar) attachedChoices(ctx context.Context, vault *attachedVault) 
 	if err != nil {
 		return nil, err
 	}
+	if len(offers) == 0 {
+		return []*AttachedModelChoice{}, nil
+	}
+	instructions, err := self.HarnessInstructions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	current, ok := any(instructions).(attachedSessionDefaults)
+	if !ok || instructions == nil {
+		return nil, ErrHarnessConfigUnavailable
+	}
+	busy, err := current.SessionChoice("")
+	if err != nil {
+		return nil, err
+	}
 	notices, err := self.ComputeDisclosures(ctx, "")
 	if err != nil && len(offers) > 0 {
 		return nil, err
 	}
-	return attachedChoices(vault, identity.NetworkId, identity.Generation, offers, notices)
+	return attachedChoicesWithDefault(vault, identity.NetworkId, identity.Generation, offers, notices, busy)
 }
 
 // Case and punctuation carry no meaning for a spoken model name (§6.4).
@@ -227,4 +247,32 @@ func (self *attachedStart) match(choices []*AttachedModelChoice) ([]*AttachedMod
 		return nil, errAttachedSession
 	}
 	return matches, nil
+}
+
+// Filter an offer directory by the spoken name and optional selectors.
+// A read carries neither the task nor any disclosure acknowledgment.
+type attachedSearch struct {
+	Model  string `json:"model"`
+	Effort string `json:"effort,omitempty"`
+	On     string `json:"on,omitempty"`
+}
+
+// Shared exact matching for terminal and daemon callers.
+func (self *attachedSearch) find(choices []*AttachedModelChoice) ([]*AttachedModelChoice, error) {
+	return (&attachedStart{Model: self.Model, Effort: self.Effort, On: self.On}).match(choices)
+}
+
+// The sender alone resolves its signed preference. A build without this
+// reader cannot silently substitute Auto for an unreadable preference.
+type attachedSessionDefaults interface {
+	SessionChoice(HarnessWhenBusy) (HarnessWhenBusy, error)
+}
+
+// The empty request keeps the review's exact default. In particular,
+// explicit Auto overrides a personal Queue preference.
+func (self *AttachedModelChoice) busyChoice(explicit string) string {
+	if explicit == "" {
+		return self.WhenBusy
+	}
+	return explicit
 }

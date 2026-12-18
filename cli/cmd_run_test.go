@@ -1,0 +1,109 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Each test gets its own local daemon. No external session or permission
+// relay participates.
+func testUrRunOffer() map[string]any {
+	return map[string]any{"id": "chosen", "device": "studio", "project": "source", "session": "one", "permission": "ask", "binary": "claude", "harness": "Claude Code", "model": "Opus 5.5", "effort": "max", "disclosure": map[string]any{"id": "harness:claude", "version": 4, "locale": "en", "revision": 3, "text": "Exposed\nPrivate"}}
+}
+
+// Selection and disclosure are independent decisions. The send binds only
+// the reviewed offer id and task. The first terminal result ends the watch.
+func TestUrRunSelection(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	stand := &testUrModelsStand{replies: map[string][]any{
+		"runs.offers": {[]any{testUrRunOffer()}},
+		"runs.start":  {map[string]string{"run": id}},
+		"runs.list":   {[]any{map[string]string{"id": id, "state": "finished", "result": "result\u001b text"}}},
+	}}
+	cli, out, _ := testUrModelsCli(t, stand, "yes", "yes")
+	if code := cli.main(t.Context(), []string{"ur", "run", "--model", "opus 5.5", "--on", "studio", "--when-busy", "new", "--read-only", "the task"}); code != urExitOk {
+		t.Fatal(code, out.stderr)
+	}
+	names, confirmed, data := stand.recorded()
+	if !slices.Equal(names, []string{"runs.offers", "runs.start", "runs.list"}) || !slices.Equal(confirmed, []bool{false, true, false}) {
+		t.Fatal(names, confirmed)
+	}
+	p := &sidecar.DaemonRunsParams{}
+	start := &sidecar.DaemonRunStart{}
+	if json.Unmarshal(data[1], p) != nil || json.Unmarshal(p.Request, start) != nil || start.Offer != "chosen" || start.Task != "the task" || !start.ReadOnly ||
+		start.WhenBusy != "new_session" || start.Disclosure == nil || start.Disclosure.Version != 4 || start.Disclosure.Id != "harness:claude" || start.Model != "" {
+		t.Fatal(string(data[1]))
+	}
+	if strings.Contains(out.stdout.String(), "\x1b") || !strings.Contains(out.stdout.String(), "result text") {
+		t.Fatal(out.stdout)
+	}
+}
+
+// Ambiguity lists choices without an effect. A pipe can neither consent
+// to a disclosure nor choose among open sessions.
+func TestUrRunNoTerminal(t *testing.T) {
+	stand := &testUrModelsStand{replies: map[string][]any{"runs.offers": {[]any{testUrRunOffer(), testUrRunOffer()}, []any{testUrRunOffer()}}}}
+	cli, out, _ := testUrModelsCli(t, stand)
+	cli.stdin = strings.NewReader("1\nyes\nyes\n")
+	args := []string{"ur", "run", "--model=opus", "task"}
+	if cli.main(t.Context(), args) != urExitOk || !strings.Contains(out.stdout.String(), "studio") {
+		t.Fatal(out.stderr, out.stdout)
+	}
+	if cli.main(t.Context(), args) == urExitOk || !strings.Contains(out.stderr.String(), "disclosure_required") {
+		t.Fatal(out.stderr)
+	}
+	if names, _, _ := stand.recorded(); !slices.Equal(names, []string{"runs.offers", "runs.offers"}) {
+		t.Fatal(names)
+	}
+}
+
+// A permission needs the exact message, a current local prompt and the
+// controlling terminal. A different device never gets an answer.
+func TestUrRunPrompt(t *testing.T) {
+	id, prompt := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for _, test := range []struct {
+		local, tty bool
+		name       string
+		success    bool
+	}{
+		{true, true, prompt, true}, {true, false, prompt, false}, {false, true, prompt, false}, {true, true, strings.Repeat("c", 32), false},
+	} {
+		card := map[string]any{"id": id, "state": "waiting", "prompt": map[string]any{"id": prompt, "text": "allow?", "local": test.local, "personal": true, "relayed": true, "deadline_ms": time.Now().Add(time.Minute).UnixMilli()}}
+		stand := &testUrModelsStand{replies: map[string][]any{"runs.list": {[]any{card}}, "runs.answer": {true}}}
+		var lines []string
+		if test.tty {
+			lines = []string{"yes"}
+		}
+		cli, out, _ := testUrModelsCli(t, stand, lines...)
+		cli.stdin = strings.NewReader("yes\n")
+		code := cli.main(t.Context(), []string{"ur", "run", "answer", id, test.name, "deny"})
+		names, confirmed, params := stand.recorded()
+		if (code == urExitOk) != test.success || slices.Contains(names, "runs.answer") != test.success {
+			t.Fatal(test, code, names, out.stderr)
+		}
+		if test.success && (!confirmed[1] || !strings.Contains(string(params[1]), `"allow":false`)) {
+			t.Fatal("wrong one-shot decision", string(params[1]))
+		}
+	}
+}
+
+// A follow-up and a withdrawal use different message shapes.
+func TestUrRunSteerAndStop(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	stand := &testUrModelsStand{replies: map[string][]any{"runs.steer": {true}, "runs.stop": {true}}}
+	cli, out, _ := testUrModelsCli(t, stand, "yes", "yes")
+	for _, args := range [][]string{{"ur", "run", "steer", id, "next", "--follow-up"}, {"ur", "run", "stop", id}} {
+		if cli.main(t.Context(), args) != urExitOk {
+			t.Fatal(args, out.stderr)
+		}
+	}
+	names, _, params := stand.recorded()
+	if !slices.Equal(names, []string{"runs.steer", "runs.stop"}) || !strings.Contains(string(params[0]), "follow_up") || strings.Contains(string(params[1]), "text") {
+		t.Fatal(names)
+	}
+}

@@ -27,6 +27,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"path"
@@ -91,6 +92,8 @@ const (
 // One harness hook event, as every adapter reads its harness's payload (§16.7). Paths, prompts and commands are the
 // person's own and stay local; nothing here is logged.
 type HookEvent struct {
+	// Only the local ingest can produce this binding, after a verified hook.
+	attached       *attachedRecordTarget
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.
@@ -318,6 +321,8 @@ type HookHolds func(ctx context.Context, network McpNetwork, networkId sidecar.I
 
 // hook.event's params: the payload as the harness wrote it, or, past Ingest.PayloadByteCount, its size alone.
 type HookEventParams struct {
+	Attached  *HookTaskRequest `json:"attached,omitempty"`
+	reply     *HookTaskReply
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	ByteCount int64           `json:"byte_count"`
 	Oversize  bool            `json:"oversize,omitempty"`
@@ -370,7 +375,21 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 					return nil, hookPayloadError("params")
 				}
 			}
-			return nil, self.HandleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params)
+			if params.Attached != nil {
+				if jsonv2.Unmarshal(call.Params, params, jsonv2.RejectUnknownMembers(true)) != nil || !params.validTask() {
+					return nil, hookPayloadError("attached")
+				}
+				if params.Attached.Wait {
+					return self.waitTask(ctx, call, params.Attached)
+				}
+			}
+			if err := self.HandleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params); err != nil {
+				return nil, err
+			}
+			if params.reply != nil {
+				return params.reply, nil
+			}
+			return nil, nil
 		},
 	}}
 }
@@ -399,6 +418,9 @@ func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHell
 	}
 	self.noteHookStatus(network, hello, adapter, event)
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
+	if params.Attached != nil && params.validTask() && !params.Attached.Wait {
+		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+	}
 	return nil
 }
 

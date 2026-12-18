@@ -44,7 +44,7 @@ func (self *AttachedModelChoice) switchReview(network Id, generation int64, plac
 	session := *self.offer.session
 	session.Idle, session.Queued = false, 0
 	data, err := json.Marshal([]any{network, generation, place.memberId, place.sidecarId, self.offer.hostId, self.offer.agentId,
-		self.Device, session, self.Disclosure, self.Effort, self.Name})
+		self.Device, session, self.Disclosure, self.Effort, self.Name, self.WhenBusy})
 	return string(data), err
 }
 
@@ -155,6 +155,6 @@ func (self *Sidecar) switchAttached(ctx context.Context, vault *attachedVault, c
 	if !replacement.valid(current.agents.settings) {
 		return errAttachedInput
 	}
-	_, err = current.postPerson(ctx, choice.offer.session.Agent, nil, &replacement)
+	_, err = self.postReviewedPerson(ctx, current, choice, nil, &replacement)
 	return err
 }

@@ -113,7 +113,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	now := self.agents.clock.Now()
 	for _, read := range thread.Messages[1:] {
 		message := read.Message
-		if message.Seq > card.latest+1 || message.Seq <= 1 {
+		if message.Seq != card.latest+1 || message.Seq <= 1 {
 			return nil, errAttachedStale
 		}
 		card.latest = message.Seq

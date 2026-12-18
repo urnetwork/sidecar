@@ -183,6 +183,8 @@ type AgentsToolCaller struct {
 	LimitedUse func() bool
 	// Typed recipients are checked before a send takes its fast path.
 	readerValues func(...string) bool
+	// The one session chosen from a daemon listing. Only a local control command sets this.
+	attachedOffer string
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string

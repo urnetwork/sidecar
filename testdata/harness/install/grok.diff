@@ -1,6 +1,6 @@
 --- a/$HOME/.cursor/mcp.json
 +++ b/$HOME/.cursor/mcp.json
-@@ -1,5 +1,11 @@
+@@ -1,5 +1,15 @@
  {
    "mcpServers": {
 -    "search": { "command": "/opt/search/bin/search-mcp", "args": [] }
@@ -8,7 +8,11 @@
 +    "ur": {
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
-+        "mcp"
++        "mcp",
++        "--harness",
++        "grok",
++        "--agent",
++        "grok"
 +      ]
 +    }
    }

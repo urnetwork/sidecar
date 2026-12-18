@@ -63,6 +63,47 @@ func (self *attachedVault) current(ctx context.Context, id string) (*attachedCar
 
 // An app action may only continue a thread initiated on this very device.
 func (self *attachedVault) postPerson(ctx context.Context, agent AgentName, card *attachedCard, run *AgentAttachedRun) (*AgentSendResult, error) {
+	return self.landPerson(ctx, agent, card, run, nil)
+}
+
+// Check the exact model, registration and disclosure again after the
+// person has decided. Only the authorized acknowledgement can change.
+func (self *Sidecar) postReviewedPerson(ctx context.Context, vault *attachedVault, choice *AttachedModelChoice, card *attachedCard, run *AgentAttachedRun) (*AgentSendResult, error) {
+	identity := self.Identity()
+	if identity == nil || choice == nil || choice.Disclosure == nil {
+		return nil, errAttachedStale
+	}
+	reviewed := *choice
+	notice := *choice.Disclosure
+	notice.Acknowledged = true
+	reviewed.Disclosure = &notice
+	expected, err := reviewed.switchReview(identity.NetworkId, identity.Generation, vault.place)
+	if err != nil {
+		return nil, err
+	}
+	return vault.landPerson(ctx, choice.offer.session.Agent, card, run, func(message *AgentMessage) error {
+		current, err := self.attachedVault()
+		if err != nil {
+			return err
+		}
+		opening := &AgentMessageRead{Message: message}
+		if card != nil {
+			opening = card.opening
+		}
+		choice, review, err := self.attachedContinuation(ctx, current, opening)
+		if err != nil {
+			return err
+		}
+		if review != expected || !current.place.attachedWriter(current.place.sidecarId, false) {
+			return errAttachedStale
+		}
+		return current.checkRoute(ctx, choice, message.To)
+	})
+}
+
+// The device policy and current thread must still match at the moment of
+// writing. A stop or answer never grants an additional task.
+func (self *attachedVault) landPerson(ctx context.Context, agent AgentName, card *attachedCard, run *AgentAttachedRun, check func(*AgentMessage) error) (*AgentSendResult, error) {
 	args := &AgentSendArgs{Person: true, To: agent}
 	if card != nil {
 		args.Thread = card.opening.Message.Thread
@@ -102,6 +143,14 @@ func (self *attachedVault) postPerson(ctx context.Context, agent AgentName, card
 			return nil, errAttachedStale
 		}
 		id = AgentMessageId(agentMessageDerived("urnetwork-sidecar-v1/attached-answer", args.Thread[:], []byte(run.Prompt), self.place.sidecarId[:]))
+	}
+	if check != nil {
+		if err := check(prepared.message); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return self.agents.landPrepared(ctx, prepared, id)
 }
@@ -153,14 +202,14 @@ func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVau
 	}
 	choice := matches[0]
 	run := &AgentAttachedRun{Op: "request", Model: choice.Name, Effort: choice.Effort, Offer: choice.offer.name(), Task: request.Task,
-		WhenBusy: request.WhenBusy, Dir: request.Dir, ReadOnly: request.ReadOnly}
+		WhenBusy: choice.busyChoice(request.WhenBusy), Dir: request.Dir, ReadOnly: request.ReadOnly}
 	if !run.valid(vault.agents.settings) || request.Disclosure != nil && request.Offer == "" {
 		return nil, errAttachedInput
 	}
 	if err := self.reviewAttached(ctx, choice, request.Disclosure); err != nil {
 		return nil, err
 	}
-	sent, err := vault.postPerson(ctx, choice.offer.session.Agent, nil, run)
+	sent, err := self.postReviewedPerson(ctx, vault, choice, nil, run)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +239,7 @@ func (self *Sidecar) steerAttachedPerson(ctx context.Context, vault *attachedVau
 		}
 	}
 	run := &AgentAttachedRun{Op: "steer", Mode: input.Mode, Text: &input.Text}
-	if !run.valid(vault.agents.settings) {
+	if card.Steer == "after_turn" && run.Mode != "follow_up" || !run.valid(vault.agents.settings) {
 		return errAttachedInput
 	}
 	choices, err := self.attachedChoices(ctx, vault)
@@ -206,7 +255,7 @@ func (self *Sidecar) steerAttachedPerson(ctx context.Context, vault *attachedVau
 		if err := self.reviewAttached(ctx, choice, nil); err != nil {
 			return err
 		}
-		_, err = vault.postPerson(ctx, "", card, run)
+		_, err = self.postReviewedPerson(ctx, vault, choice, card, run)
 		return err
 	}
 	return errAttachedStale
@@ -224,12 +273,23 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 	var result any = true
 	switch method {
 	case "runs.offers", "runs.list":
-		if len(input) != 0 {
-			return nil, errAttachedInput
-		}
 		if method == "runs.offers" {
-			result, err = self.attachedChoices(ctx, vault)
+			choices, readErr := self.attachedChoices(ctx, vault)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if len(input) != 0 {
+				match := &attachedSearch{}
+				if err := vault.decode(input, match); err != nil {
+					return nil, err
+				}
+				choices, err = match.find(choices)
+			}
+			result = choices
 		} else {
+			if len(input) != 0 {
+				return nil, errAttachedInput
+			}
 			var offers []*attachedOffer
 			if offers, err = vault.offers(ctx); err == nil {
 				result, err = vault.cards(ctx, offers)

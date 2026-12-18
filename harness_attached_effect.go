@@ -101,7 +101,9 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		if err != nil {
 			return nil, nil, err
 		}
-		matches, err := request.start().match(choices)
+		start := request.start()
+		start.Offer = caller.attachedOffer
+		matches, err := start.match(choices)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -114,7 +116,7 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		}
 		args.To = choice.offer.session.Agent
 		run = &AgentAttachedRun{Op: "request", Model: choice.Name, Offer: choice.offer.name(), Effort: choice.Effort,
-			WhenBusy: request.WhenBusy, Task: request.Task, Dir: request.Dir, ReadOnly: request.ReadOnly}
+			WhenBusy: choice.busyChoice(request.WhenBusy), Task: request.Task, Dir: request.Dir, ReadOnly: request.ReadOnly}
 		action.choice = choice
 	case "harness_run_steer":
 		steer := &AttachedTaskSteer{}
