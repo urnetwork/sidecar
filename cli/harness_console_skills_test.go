@@ -164,7 +164,7 @@ func TestUrImportSkillsConsole(t *testing.T) {
 	key(urHarnessKeyEnter, "")
 	key(urHarnessKeyText, "y")
 	if opens.Load() != 1 || acknowledged.Load() != 1 || imports.Load() != 0 {
-		t.Fatal("consent crossed into an import")
+		t.Fatal("disclosure and import counts", opens.Load(), acknowledged.Load(), imports.Load(), menu.message)
 	}
 	card := draw()
 	for i := 0; i < 25 && !menu.ask; i++ {

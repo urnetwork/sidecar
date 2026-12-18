@@ -169,6 +169,8 @@ func (self *urSkillConsole) receive(ctx context.Context, view *urHarnessView, ev
 	}
 	if self.notice != nil && self.ask {
 		switch event.key {
+		case urHarnessKeyPaste:
+			return true
 		case urHarnessKeyText:
 			if len(event.text) == 1 && len(self.reply) < len(sidecar.HarnessDisclosureAcknowledgment) && sidecar.HarnessSanitizeLine(event.text) == event.text {
 				self.reply += event.text
