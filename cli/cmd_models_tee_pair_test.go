@@ -95,7 +95,9 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 			t.Fatalf("wrong TEE labels or filter: %s", plain)
 		}
 		for _, row := range want {
-			line := row.name + "  AP  off|high  serving code measured: no\n    " + row.disclosure + "\n"
+			line := row.name + "  AP  off|high  serving code measured: no\n" +
+				"    harness: strong (not yet measured)\n" +
+				"    More structure for smaller models, less for strong ones.\n    " + row.disclosure + "\n"
 			if strings.Count(plain, line) != 1 {
 				t.Fatalf("expected %q once in %q", line, plain)
 			}
@@ -142,6 +144,7 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 				}
 				w, ok := want[row.Provider]
 				if !ok || row.Kind != sidecar.InferCatalogKindTee || row.Label != sidecar.ComputeLabelAp ||
+					row.HarnessStrength != sidecar.HarnessStrengthStrong || row.Measured || row.Frontier ||
 					row.Name != w.name || row.Remote.ProviderModelId != w.pin || !row.Remote.ServingCodeUnmeasured ||
 					!slices.Equal(row.Remote.Profiles, []string{w.profile}) || row.DisclosureLine != w.disclosure {
 					t.Fatalf("row differs from its signed policy: %+v", row)
