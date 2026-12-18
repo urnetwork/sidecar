@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3153,6 +3153,278 @@ FAIL  3 of 20 runs</pre></div>
 .qc.done .qa b{color:var(--pink)}
 footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted);font-size:12.5px}
 </style>
+<!-- ======================== Console and terminal ======================== -->
+<style>
+#console{max-width:1228px}
+.cn-example{margin:32px 0 52px;scroll-margin-top:18px}
+.cn-example h3{font:700 20px/1.25 var(--f-title);margin:0 0 16px}
+.cn-example h3 small{font:700 12px/1 var(--f-mono);background:var(--pink);color:#101010;display:inline-block;padding:5px 8px;border-radius:6px;margin-right:9px;vertical-align:middle}
+.cn-choices{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+.cn-choices button{min-height:44px;padding:9px 16px;cursor:pointer;color:var(--ink-2);font:600 14px/1.2 var(--f-text);background:none;border:1px solid var(--rule-2);border-radius:30px}
+.cn-choices button:hover{border-color:var(--pink)}
+.cn-choices button[aria-pressed=true]{background:var(--pink);border-color:var(--pink);color:#101010}
+.cn-choices button:focus-visible{outline:3px solid white;outline-offset:3px}
+.cn-view{margin:0 auto 22px;scroll-margin-top:18px}
+.cn-window{border-radius:16px;overflow:hidden;background:#101214;box-shadow:0 16px 55px #0006;border:1px solid #3b3e42;color:#edf1f4;font:14px/1.6 var(--f-mono);overflow-wrap:anywhere}
+.cn-title{font:600 13px/1.5 var(--f-text);display:flex;gap:10px;align-items:center;background:#202327;color:#d4d8dd;min-height:40px;padding:9px 20px;border-bottom:1px solid #34373b}
+.cn-title span{color:var(--green);font:700 14px/1 var(--f-mono)}
+.cn-window pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.cn-window pre,.cn-run{padding:20px 24px}
+.cn-window em{color:var(--pink);font-style:normal}
+.cn-window strong{color:var(--green);font-weight:600}
+.cn-window mark{background:none;color:var(--amber)}
+.cn-window .cn-log{color:#c2c9d3}
+.cn-compose{padding:13px 24px;border-block:1px solid #35393f}
+.cn-compose kbd{font:inherit;color:#e1e5ea}
+.cn-compose p{color:#a6afb9;margin:4px 0 0;font-size:13px}
+.cn-compose b{color:#fff;border-right:7px solid var(--pink);padding-right:3px;font-weight:500}
+.cn-pills{display:flex;gap:8px;flex-wrap:wrap;padding:13px 20px}
+.cn-pills span{border-radius:5px;background:#24272b;color:#dce0e5;padding:3px 7px;font-size:13px}
+.cn-pills span:last-child{margin-left:auto;color:var(--amber)}
+.cn-view figcaption{margin:13px 0 0;color:var(--ink-2);font-size:14px;line-height:1.55;max-width:860px}
+.cn-view figcaption code{font:13px/1.5 var(--f-mono);color:var(--pink)}
+@media(max-width:620px){
+  #console{padding-inline:14px}
+  .cn-window{font-size:12px}
+  .cn-window pre,.cn-run,.cn-compose,.cn-pills{padding:14px}
+  .cn-choices button{font-size:13px;padding-inline:12px}
+}
+</style>
+<section class="tab" id="console">
+<header><h2>Console &amp; terminal</h2>
+<p>Open <code>ur</code> in a terminal to return to your session. Run <code>ur update</code> at the shell prompt to review a release. These examples use sample files and accounts.</p></header>
+
+<article class="cn-example" id="cn1">
+<h3><small>CN1</small>Opening a session</h3>
+<div class="cn-choices" role="group" aria-label="Console startup">
+  <button type="button" aria-pressed="true" aria-controls="cn1-release">Update available</button>
+  <button type="button" aria-pressed="false" aria-controls="cn1-ordinary">Next launch</button>
+</div>
+<figure class="cn-view" id="cn1-release">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> ur &nbsp;·&nbsp; build1 &nbsp;/&nbsp; release notes</div>
+  <div class="cn-run"><em>›</em> Which changes still need a review?<br>
+  <span class="cn-log">Read &nbsp; docs/changes.md &nbsp;·&nbsp; 18 lines</span><br>
+  The two open questions are in the upgrade section.<br><br>
+  <strong>✓</strong> Done &nbsp;·&nbsp; 3s &nbsp;·&nbsp; 0.02 credits</div>
+<div class="cn-compose"><em>›</em> <b>Show both</b>
+  <p><strong>ur 0.4.3 is out · ur update</strong> &nbsp;·&nbsp; 2 open threads here</p>
+  <p><kbd>Esc</kbd> prompt · <kbd>Ctrl-C</kbd> clear · <kbd>↓</kbd> pills · <kbd>Ctrl-D</kbd> leave</p>
+</div>
+<div class="cn-pills"><span>Release notes 18%</span><span>Qwen</span><span>build1</span><span>Agents 2</span><span>12.70 credits</span><span>Needs you 1</span><span>2 questions</span></div>
+</div>
+<figcaption>One hint on startup per release per day. The daily check leaves the installation alone. Leave the console with Ctrl-D to update from the shell.</figcaption>
+</figure>
+<figure class="cn-view" id="cn1-ordinary">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> ur &nbsp;·&nbsp; build1 &nbsp;/&nbsp; release notes</div>
+  <div class="cn-run"><em>›</em> Which changes still need a review?<br>
+  <span class="cn-log">Read &nbsp; docs/changes.md &nbsp;·&nbsp; 18 lines</span><br>
+  The two open questions are in the upgrade section.<br><br>
+  <strong>✓</strong> Done &nbsp;·&nbsp; 3s &nbsp;·&nbsp; 0.02 credits</div>
+<div class="cn-compose"><em>›</em> <b>Show both</b>
+  <p>2 open threads here</p>
+  <p><kbd>Esc</kbd> prompt · <kbd>Ctrl-C</kbd> clear · <kbd>↓</kbd> pills · <kbd>Ctrl-D</kbd> leave</p>
+</div>
+<div class="cn-pills"><span>Release notes 18%</span><span>Qwen</span><span>build1</span><span>Agents 2</span><span>12.70 credits</span><span>Needs you 1</span><span>2 questions</span></div>
+</div>
+<figcaption>Opening the same session again that day keeps the draft and the open-thread hint. The status line still shows the last run’s cost.</figcaption>
+</figure>
+</article>
+
+<article class="cn-example" id="cn21">
+<h3><small>CN21</small>Reviewing a release</h3>
+<div class="cn-choices" role="group" aria-label="Installation and outcome">
+  <button type="button" aria-pressed="true" aria-controls="cn21-script">Linux script</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-deb">Debian</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-dpkg">Without apt-get</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-dry">Dry run</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-restore">Self-test failed</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-brew">Homebrew</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-other">Other installers</button>
+  <button type="button" aria-pressed="false" aria-controls="cn21-expired">Expired statement</button>
+</div>
+<figure class="cn-view" id="cn21-script">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><em>$</em> ur update
+
+<strong>Update ur 0.4.2 to 0.4.3</strong>
+  how it came    a script install (/usr/local/bin/ur, a link into /usr/local/lib/ur)
+  signed         signed by both release keys, 2026-12-15
+  what changes   a new release folder, /usr/local/lib/ur/0.4.3, and the link
+                 /usr/local/bin/ur moved to it in one rename
+                 0.4.2's folder is kept, to go back to
+
+  <em>sudo runs, each as it will run:</em>
+    sudo install -d -m 0755 /usr/local/lib/ur/.incoming
+    sudo install -m 0644 /home/sam/.cache/ur/update/ur-0.4.3-linux-amd64.tar.gz /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz
+    <span class="cn-log">ur checks /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz again: its SHA-256, its size and its entries</span>
+    sudo install -d -m 0755 /usr/local/lib/ur/0.4.3
+    sudo tar -xzf /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz -C /usr/local/lib/ur/0.4.3 --no-same-owner
+    sudo ln -sfn /usr/local/lib/ur/0.4.3/ur /usr/local/bin/.ur.new
+    sudo mv -f /usr/local/bin/.ur.new /usr/local/bin/ur
+    sudo rm -rf /usr/local/lib/ur/0.4.1
+    sudo rm -f /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz
+
+  then           /usr/local/bin/ur --version and /usr/local/bin/ur update --self-test
+  <mark>if the self-test fails, restore 0.4.2 immediately</mark>
+    sudo ln -sfn /usr/local/lib/ur/0.4.2/ur /usr/local/bin/.ur.new
+    sudo mv -f /usr/local/bin/.ur.new /usr/local/bin/ur
+    sudo rm -rf /usr/local/lib/ur/0.4.3
+    sudo rm -f /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz
+
+  daemons        sam’s personal and work instances restart at their next idle minute, within 24 hours
+  release notes  https://github.com/urnetwork/build/releases/tag/v0.4.3
+
+<mark>Update ur 0.4.2 to 0.4.3? [y/N]</mark></pre>
+</div>
+<figcaption>The question opens once on <code>/dev/tty</code>. Press Enter for No. The protected copy is checked again before unpacking. If the self-test fails, the link goes back immediately.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-deb">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><em>$</em> ur update
+
+<strong>Update ur 0.4.2 to 0.4.3</strong>
+  how it came    a Debian package (ur, owner of /usr/bin/ur)
+  signed         signed by both release keys, 2026-12-15
+  what changes   the next Debian package, ur_0.4.3_amd64.deb, installed by its own manager
+  go back        use the previous package, ur_0.4.2_amd64.deb, with the same manager
+
+  <em>sudo runs, each as it will run:</em>
+    sudo install -d -m 0755 /var/cache/ur
+    sudo install -m 0644 /home/sam/.cache/ur/update/ur_0.4.3_amd64.deb /var/cache/ur/ur_0.4.3_amd64.deb
+    <span class="cn-log">ur checks /var/cache/ur/ur_0.4.3_amd64.deb again: its SHA-256 and its size</span>
+    sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb
+    sudo rm -f /var/cache/ur/ur_0.4.3_amd64.deb
+
+  daemons        sam’s personal and work instances restart at their next idle minute, within 24 hours
+  release notes  https://github.com/urnetwork/build/releases/tag/v0.4.3
+
+<mark>Update ur 0.4.2 to 0.4.3? [y/N]</mark></pre>
+</div>
+<figcaption>The question opens once on <code>/dev/tty</code>. Press Enter for No. The package manager owns the files. Use the previous package to go back.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-dpkg">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><em>$</em> ur update
+
+<strong>Update ur 0.4.2 to 0.4.3</strong>
+  how it came    a Debian package (ur, owner of /usr/bin/ur)
+  signed         signed by both release keys, 2026-12-15
+  what changes   the next Debian package, ur_0.4.3_amd64.deb, installed by its own manager
+  go back        use the previous package, ur_0.4.2_amd64.deb, with the same manager
+
+  <em>sudo runs, each as it will run:</em>
+    sudo install -d -m 0755 /var/cache/ur
+    sudo install -m 0644 /home/sam/.cache/ur/update/ur_0.4.3_amd64.deb /var/cache/ur/ur_0.4.3_amd64.deb
+    <span class="cn-log">ur checks /var/cache/ur/ur_0.4.3_amd64.deb again: its SHA-256 and its size</span>
+    sudo dpkg -i /var/cache/ur/ur_0.4.3_amd64.deb
+    sudo rm -f /var/cache/ur/ur_0.4.3_amd64.deb
+
+  daemons        sam’s personal and work instances restart at their next idle minute, within 24 hours
+  release notes  https://github.com/urnetwork/build/releases/tag/v0.4.3
+
+<mark>Update ur 0.4.2 to 0.4.3? [y/N]</mark></pre>
+</div>
+<figcaption>The question opens once on <code>/dev/tty</code>. Press Enter for No. The package manager owns the files. The preview uses dpkg when apt-get is unavailable.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-dry">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><em>$</em> ur update --dry-run
+The archive would be fetched as you and checked against its signed size and SHA-256.
+
+<strong>Update ur 0.4.2 to 0.4.3</strong>
+  how it came    a script install (/usr/local/bin/ur, a link into /usr/local/lib/ur)
+  signed         signed by both release keys, 2026-12-15
+  what changes   a new release folder, /usr/local/lib/ur/0.4.3, and the link
+                 /usr/local/bin/ur moved to it in one rename
+                 0.4.2's folder is kept, to go back to
+
+  <em>sudo runs, each as it will run:</em>
+    sudo install -d -m 0755 /usr/local/lib/ur/.incoming
+    sudo install -m 0644 /home/sam/.cache/ur/update/ur-0.4.3-linux-amd64.tar.gz /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz
+    <span class="cn-log">ur checks /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz again: its SHA-256, its size and its entries</span>
+    sudo install -d -m 0755 /usr/local/lib/ur/0.4.3
+    sudo tar -xzf /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz -C /usr/local/lib/ur/0.4.3 --no-same-owner
+    sudo ln -sfn /usr/local/lib/ur/0.4.3/ur /usr/local/bin/.ur.new
+    sudo mv -f /usr/local/bin/.ur.new /usr/local/bin/ur
+    sudo rm -rf /usr/local/lib/ur/0.4.1
+    sudo rm -f /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz
+
+  then           /usr/local/bin/ur --version and /usr/local/bin/ur update --self-test
+  <mark>if the self-test fails, restore 0.4.2 immediately</mark>
+    sudo ln -sfn /usr/local/lib/ur/0.4.2/ur /usr/local/bin/.ur.new
+    sudo mv -f /usr/local/bin/.ur.new /usr/local/bin/ur
+    sudo rm -rf /usr/local/lib/ur/0.4.3
+    sudo rm -f /usr/local/lib/ur/.incoming/ur-0.4.3-linux-amd64.tar.gz
+
+  daemons        sam’s personal and work instances restart at their next idle minute, within 24 hours
+  release notes  https://github.com/urnetwork/build/releases/tag/v0.4.3
+
+<strong>Nothing was done (--dry-run).</strong></pre>
+</div>
+<figcaption>The preview shows each step. No prompt appears and no privileged command runs.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-restore">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><mark>Update ur 0.4.2 to 0.4.3? [y/N]</mark> y
+The new ur failed its self-test. Restored 0.4.2.
+<em>$</em> ur --version
+ur 0.4.2</pre>
+</div>
+<figcaption>After a failed script update, the stable link already points to the previous release. A manual <code>ur update --rollback</code> also asks once.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-brew">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><em>$</em> ur update
+This ur came by Homebrew. brew updates it: <strong>brew upgrade ur</strong></pre>
+</div>
+<figcaption>Homebrew owns the installation. No privileged steps or confirmation appear.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-other">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><span class="cn-log">Snap</span>       This ur came as a snap. snapd updates it: snap refresh
+<span class="cn-log">Cloud VM</span>   Move to the new image in the cloud wizard.
+<span class="cn-log">macOS</span>      Run install.sh again, or use the next signed .pkg.
+<span class="cn-log">Windows</span>    Use the next signed zip. Use winget once it ships.
+<span class="cn-log">Source</span>     A development build doesn't update itself.</pre>
+</div>
+<figcaption>Each installation shows its own line. The owner of each installation handles the replacement.</figcaption>
+</figure>
+<figure class="cn-view" id="cn21-expired">
+<div class="cn-window">
+  <div class="cn-title"><span aria-hidden="true">❯_</span> sam@build1 &nbsp;·&nbsp; shell</div>
+  <pre><em>$</em> ur update --check
+<mark>The newest release statement ur can find expired on 2027-02-07, so ur can't confirm it's up to date.</mark></pre>
+</div>
+<figcaption>A newer signed release can still be offered. An expired statement cannot confirm that this is the latest release.</figcaption>
+</figure>
+</article>
+</section>
+<script>
+document.querySelectorAll(".cn-choices").forEach(function(group) {
+  const buttons = group.querySelectorAll("button");
+  function choose(selected) {
+    buttons.forEach(function(button) {
+      const active = button === selected;
+      button.setAttribute("aria-pressed", String(active));
+      document.getElementById(button.getAttribute("aria-controls")).hidden = !active;
+    });
+  }
+  buttons.forEach(function(button) {
+    button.addEventListener("click", function() { choose(button); });
+  });
+  choose(buttons[0]);
+});
+</script>
+
 <section class="qs" id="questions">
 <header>
   <h2>Questions these mockups raised, all decided</h2>
