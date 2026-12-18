@@ -119,6 +119,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventApprovalResolved: {origin: harnessEventOriginSidecar},
 	HarnessEventAttestation:      {origin: harnessEventOriginSidecar},
 	HarnessEventUsage:            {origin: harnessEventOriginSidecar},
+	HarnessEventPlanLimit:        {origin: harnessEventOriginSidecar},
 	HarnessEventAgentSpawned:     {origin: harnessEventOriginSidecar},
 	HarnessEventAgentExited:      {origin: harnessEventOriginSidecar},
 	HarnessEventAttachStatus:     {origin: harnessEventOriginSidecar},

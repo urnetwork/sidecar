@@ -97,13 +97,15 @@ func (self *Sidecar) egressGeneration() (*sidecarEgressGeneration, error) {
 // connect's mint and removal for an egress window, through the Sidecar's api (the file header's mint row).
 type sidecarEgressCredentials struct {
 	api *SidecarApi
+	// A dedicated network link mints no-egress children, never public exit clients.
+	bridgeLink bool
 }
 
 var _ connect.NetworkClientCredentials = (*sidecarEgressCredentials)(nil)
 
 // See connect.NetworkClientCredentials.
 func (self *sidecarEgressCredentials) AuthNetworkClient(ctx context.Context, args *connect.AuthNetworkClientArgs) (*connect.AuthNetworkClientResult, error) {
-	sidecarArgs := &SidecarAuthClientArgs{Description: args.Description, DeviceSpec: args.DeviceSpec, EgressWindow: true}
+	sidecarArgs := &SidecarAuthClientArgs{Description: args.Description, DeviceSpec: args.DeviceSpec, EgressWindow: !self.bridgeLink, DeclaresNoEgress: self.bridgeLink}
 	if args.ClientId != nil {
 		clientId := Id(*args.ClientId)
 		sidecarArgs.ClientId = &clientId
@@ -128,8 +130,8 @@ func (self *sidecarEgressCredentials) AuthNetworkClient(ctx context.Context, arg
 	if !result.AdminRefused || !result.StrictExp {
 		return nil, errors.New("sidecar egress: a window client api did not mark admin_refused and strict_exp")
 	}
-	if !result.EgressWindow || result.DeclaresNoEgress {
-		return nil, errors.New("sidecar egress: a window client api did not mark as an egress window (QD-1421)")
+	if result.ForwardOnly || result.EgressWindow == self.bridgeLink || result.DeclaresNoEgress != self.bridgeLink {
+		return nil, errors.New("sidecar egress: a window client api returned the wrong kind of window (QD-1421)")
 	}
 	return &connect.AuthNetworkClientResult{ByClientJwt: result.ByClientJwt}, nil
 }
@@ -147,6 +149,13 @@ func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.Provider
 	if args != nil && args.ClientId != nil {
 		clientId := connect.Id(*args.ClientId)
 		return []*connect.ProviderSpec{{ClientId: &clientId}}
+	}
+	if args != nil && args.Country != "" {
+		if args.LocationId == nil || *args.LocationId == (Id{}) {
+			return nil
+		}
+		id := connect.Id(*args.LocationId)
+		return []*connect.ProviderSpec{{LocationId: &id}}
 	}
 	return []*connect.ProviderSpec{{BestAvailable: true}}
 }
@@ -207,6 +216,15 @@ func (self *sidecarEgressConnectLinks) OpenLink(ctx context.Context, args *Sidec
 	generation, err := self.sidecar.egressGeneration()
 	if err != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no client generation to mint a window under")
+	}
+	if args != nil && args.Country != "" && args.ClientId == nil {
+		locationId, err := generation.api.modelExitCountry(ctx, args.Country)
+		if err != nil {
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "the chosen country has no location")
+		}
+		countryArgs := *args
+		countryArgs.LocationId = &locationId
+		args = &countryArgs
 	}
 	linkCtx, cancel := context.WithCancel(ctx)
 	stopWithGeneration := context.AfterFunc(generation.ctx, cancel)

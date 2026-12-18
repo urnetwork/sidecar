@@ -251,3 +251,43 @@ func TestUrModelsEgressChoiceLinesSanitize(t *testing.T) {
 		t.Fatalf("the sanitized line: %q", lines)
 	}
 }
+
+// The plan command's paired model choice changes only the selected plan.
+func TestModelsSetEgressWrites(t *testing.T) {
+	testModelsPlanEgress(t, nil)
+}
+
+// A refusal names the team's rule and leaves the old choice visible.
+func TestModelsSetEgressRefusedByTeamSaysWhy(t *testing.T) {
+	testModelsPlanEgress(t, errors.New("team policy refuses automatic exits"))
+}
+
+// Run through the command's real parse, network pin and tty confirmation.
+func testModelsPlanEgress(t *testing.T, refusal error) {
+	t.Helper()
+	tty := &testTty{lines: []string{"yes"}}
+	out := &bytes.Buffer{}
+	cli := &urCli{stdout: out, openTty: func() (urTty, error) { return tty, nil }}
+	network := sidecar.NewId()
+	writes := 0
+	call := func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
+		if method == sidecar.DaemonMethodModelsSettings {
+			result.(*sidecar.DaemonModelsEgressPreview).NetworkId = network
+			return nil
+		}
+		update := params.(*sidecar.DaemonModelsSetParams)
+		if method != sidecar.DaemonMethodModelsSet || !confirmed || update.Network != network.String() || update.Egress == nil || update.Egress.Provider != "grok" || update.Egress.Choice != "auto:ca" {
+			t.Fatalf("request %+v", update)
+		}
+		writes++
+		if refusal != nil {
+			return refusal
+		}
+		result.(*sidecar.InferModelsSettings).Egress = map[string]sidecar.ModelEgress{"grok": "auto:ca"}
+		return nil
+	}
+	err := runUrModelsSet(t.Context(), cli, "lab", docopt.Opts{"--egress": "auto:ca", "--provider": "grok"}, call)
+	if writes != 1 || !errors.Is(err, refusal) || refusal == nil && !strings.Contains(out.String(), "egress grok: auto:ca") || refusal != nil && (!strings.Contains(err.Error(), "team policy") || out.Len() != 0) {
+		t.Fatalf("writes %d result %q error %v", writes, out, err)
+	}
+}

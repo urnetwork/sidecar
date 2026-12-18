@@ -32,11 +32,17 @@ func init() {
 // The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
 // at first use, since the connection store it reads may construct after this component.
 type sidecarPlans struct {
-	supportLog SupportLogWriter
-	report     *planDefinitionsReport
+	// Per-network, short-lived second account decisions. Only a random
+	// request id and a one-shot response channel live here, never a token.
+	decisionLock sync.Mutex
+	decisions    map[string]chan bool
+	supportLog   SupportLogWriter
+	report       *planDefinitionsReport
 
 	storeLock sync.Mutex
 	store     *PlanStore
+	renewer   *PlanRenewer
+	end       *PlanEnd
 }
 
 // The Sidecar's plan store (plan_store.go), made once over its connection store and plan definitions, with the
@@ -63,6 +69,7 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.supportLog = self.supportLog
 	self.store = store
 	return store, nil
 }

@@ -52,6 +52,9 @@ const (
 // A connection a revoked device could read: replace it (§25.7's A lost device); RepoId the connection's.
 const SidecarEventConnectionReplace SidecarEventKind = "connection_replace"
 
+// A revoked device could read this plan. Offer replacing the login on all devices.
+const SidecarEventPlanReplace SidecarEventKind = "plan_replace"
+
 // This device's own notes about connections: JSON files in its sealed state, each written whole.
 type connectionNotes struct {
 	store func() (SidecarStore, error)
@@ -169,6 +172,7 @@ type connectionLifecycleHost interface {
 
 // What a connectionLifecycle is built on, each read at use.
 type connectionLifecycleArgs struct {
+	Plans func() (*PlanEnd, error)
 	// Required.
 	Client func() (*ConnectionClient, error)
 	Links  func() (ConnectionCalendarLinks, error)
@@ -264,7 +268,7 @@ func newConnectionLifecycle(args *connectionLifecycleArgs) (*connectionLifecycle
 	if err != nil {
 		return nil, err
 	}
-	lifecycle.leave = &ConnectionLeave{disconnect: lifecycle.disconnect}
+	lifecycle.leave = &ConnectionLeave{disconnect: lifecycle.disconnect, plans: args.Plans}
 	if args.Ctx != nil {
 		lifecycle.ctx, lifecycle.cancel = context.WithCancel(args.Ctx)
 		lifecycle.done = make(chan struct{})
@@ -413,6 +417,20 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 			repoId := offer.RepoId
 			self.emit(SidecarEvent{Kind: SidecarEventConnectionReplace, RepoId: &repoId, SidecarId: &sidecarId})
 		}
+		if self.leave.plans != nil {
+			end, err := self.leave.plans()
+			if err != nil {
+				return err
+			}
+			entries, err := end.ender.store.List(ctx)
+			if err != nil {
+				return err
+			}
+			for _, plan := range PlansToReplace(entries, args) {
+				repoId := plan.RepoId
+				self.emit(SidecarEvent{Kind: SidecarEventPlanReplace, RepoId: &repoId, SidecarId: &sidecarId})
+			}
+		}
 		if err := self.calendarRevoked(ctx, &CalendarReplaceArgs{
 			RevokedSidecarId:        &sidecarId,
 			RevokedAt:               revokedAt,
@@ -458,6 +476,7 @@ func newSidecarConnectionLifecycle(sidecar *Sidecar) (*connectionLifecycle, erro
 	}
 	lifecycle, err := newConnectionLifecycle(&connectionLifecycleArgs{
 		Client: sidecar.ConnectionClient,
+		Plans:  sidecar.PlanEnd,
 		Links: func() (ConnectionCalendarLinks, error) {
 			store, err := sidecar.CalendarLinkStore()
 			if err != nil {
