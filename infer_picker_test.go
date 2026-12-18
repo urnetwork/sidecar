@@ -203,6 +203,32 @@ func TestInferPickerAgentModelList(t *testing.T) {
 	t.Fatal("the router's worker was not listed")
 }
 
+// Hosts offering the same model get separate rows, even if their display names match.
+func TestInferPickerWholeTaskMachines(t *testing.T) {
+	const model = "google-gemini-high"
+	entry := &InferModelsEntry{Name: model, Provider: "google", Kind: "plan", Signed: true}
+	first, second := NewId().String(), NewId().String()
+	view := &InferPicker{Task: PickerFiles}
+	view.addWholeTask(entry, first, "Desktop", false)
+	if len(view.Rows) != 0 {
+		t.Fatal("a managed session appeared as an ordinary model")
+	}
+	for _, machine := range []string{first, second, first} {
+		view.addWholeTask(entry, machine, "Desktop", true)
+	}
+	if len(view.Rows) != 2 || view.Entry(model) != nil {
+		t.Fatalf("unexpected managed choices %+v", view.Rows)
+	}
+	for _, machine := range []string{first, second} {
+		id := model + "@" + machine
+		row := view.Entry(id)
+		if row == nil || row.Worker.Name != model || row.Name != model+" on Desktop" || !row.WholeTask ||
+			row.Disabled == "" || row.Mentor != nil || row.Tag.Display != "" || row.Tag.Combination != id {
+			t.Fatalf("invalid whole-task row %+v", row)
+		}
+	}
+}
+
 // A matching name alone cannot make a host offer a benchmarked model or a mentor.
 func TestInferPickerWholeTaskAndAttachedNames(t *testing.T) {
 	const worker = "chutes-qwen3.8-27b-tee-high"

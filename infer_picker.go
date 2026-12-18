@@ -253,6 +253,27 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 	}
 }
 
+// The managed plan adapter supplies a canonical machine id and a display-only host name.
+type inferManagedDestination interface {
+	managedPlanDestination() (string, string)
+}
+
+// The same managed model can be offered by multiple computers. Keep its canonical
+// name on the worker while distinguishing the offers without creating model aliases.
+func (self *InferPicker) addWholeTask(entry *InferModelsEntry, machineId string, host string, all bool) {
+	pair := PickerCombination{Worker: entry.Name}
+	row := inferPickerRow(pair, entry, nil, "", PickerTag{Task: self.Task, Status: "No tag yet"})
+	if machineId != "" && host != "" {
+		row.Id += "@" + machineId
+		row.Name += " on " + host
+	}
+	if (!all && row.Id != self.Pick) || self.Entry(row.Id) != nil {
+		return
+	}
+	row.Tag.Combination = row.Id
+	self.Rows = append(self.Rows, row)
+}
+
 // Share this view between native clients and offline fixtures. Unavailable rows never
 // enter recommendations. The host's own model remains listed even when a floor refuses it.
 func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task PickerTask, all bool, selected string) (*InferPicker, error) {
@@ -269,6 +290,14 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 		if entry == nil || entry.Name == "" || entry.Kind == InferCatalogKindSearch {
 			continue
 		}
+		if entry.wholeTaskPlan() {
+			var machineId, host string
+			if route, ok := any(entry).(inferManagedDestination); ok {
+				machineId, host = route.managedPlanDestination()
+			}
+			view.addWholeTask(entry, machineId, host, all)
+			continue
+		}
 		entries[entry.Name] = entry
 		for _, alias := range entry.Names {
 			entries[alias] = entry
@@ -280,10 +309,14 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			pairs[pair.Id()] = pair
 		}
 	}
+	managed := map[string]bool{}
+	for _, row := range view.Rows {
+		managed[row.Id] = true
+	}
 	var ranked []*InferPickerRow
 	for id, pair := range pairs {
 		worker, mentor := entries[pair.Worker], entries[pair.Mentor]
-		if worker == nil || (pair.Mentor != "" && mentor == nil) {
+		if worker == nil || (pair.Mentor != "" && mentor == nil) || managed[id] {
 			continue
 		}
 		tag := PickerTag{Task: task, Combination: id, Status: "No tag yet"}
