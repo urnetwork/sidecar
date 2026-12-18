@@ -117,6 +117,9 @@ func (self *testSshDevices) sign(statement *protocol.HarnessAttachOrigin) (*brid
 		return nil, err
 	}
 	phone := self.net.sponsorDevice
+	if self.local.device == self.desktop.sidecarId {
+		phone = self.desktop
+	}
 	return &bridge.Signed{
 		Body: body, SignerId: phone.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_ATTACH_ORIGIN),
 		Signature: phone.signingKey().Sign(HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN, body),

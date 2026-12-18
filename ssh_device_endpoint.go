@@ -59,9 +59,8 @@ func (self *Sidecar) NewSshDeviceEndpoint(flow SshDeviceFlow) (*SshDeviceEndpoin
 	if err != nil {
 		return nil, err
 	}
-	editor, _ := any(self).(remoteHarnessFileReceiver)
 	return &SshDeviceEndpoint{
-		local: local, flow: flow, target: target, editor: editor,
+		local: local, flow: flow, target: target, editor: self,
 		writer: record.Writer(), clock: clockOrReal(self.clock),
 	}, nil
 }
