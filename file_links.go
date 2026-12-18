@@ -83,8 +83,25 @@ func (self *FileLinkIndex) add(scope fileScope, file *FileName, digest []byte) {
 
 // Add a path already proved beneath an attached session's folder.
 func (self *FileLinkIndex) AddFolderFile(deviceId Id, file *FileName) {
+	self.AddFolderFileDigest(deviceId, file, nil)
+}
+
+// Carry only a digest already held for the verified content. A device
+// folder has no EVS entry version.
+func (self *FileLinkIndex) AddFolderFileDigest(deviceId Id, file *FileName, digest []byte) {
 	if deviceId != (Id{}) && file != nil {
-		self.add(fileScope{where: 3, deviceId: deviceId}, file, nil)
+		self.add(fileScope{where: 3, deviceId: deviceId}, file, slices.Clone(digest))
+	}
+}
+
+// A hidden spelling may make a visible basename ambiguous. Check the
+// complete verified set without retaining any suppressed path or id.
+func (self *FileLinkIndex) CheckBareFolderNames(names []string) {
+	for _, name := range names {
+		base := path.Base(name)
+		if row := self.bare[base]; row != nil && row.name != name {
+			self.bare[base] = nil
+		}
 	}
 }
 

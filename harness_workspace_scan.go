@@ -96,13 +96,13 @@ func (self *harnessWorkspace) rescanNames(held string) error {
 	}
 	for name, row := range names {
 		if previous := old.paths[name]; previous != nil && previous.info != nil && os.SameFile(row.info, previous.info) {
-			row.file.FileId = previous.file.FileId
+			row.retainFileIdentity(previous)
 			continue
 		}
 		key := fingerprint{size: row.file.Size, seconds: row.file.ChangedSeconds}
 		for _, candidate := range missing[key] {
 			if os.SameFile(candidate.info, row.info) {
-				row.file.FileId = candidate.file.FileId
+				row.retainFileIdentity(candidate)
 				break
 			}
 		}
@@ -147,5 +147,14 @@ func (self *workspaceNames) publishScan(old *workspaceSnapshot, names map[string
 	}
 	for name := range roots {
 		self.gitRoots[name] = true
+	}
+}
+
+// Carry a known digest over a metadata-only rescan, including a rename.
+// A changed size or modification time makes that digest unavailable.
+func (self *fileCandidate) retainFileIdentity(previous *fileCandidate) {
+	self.file.FileId = previous.file.FileId
+	if self.info.Mode().IsRegular() && previous.info.Size() == self.info.Size() && previous.info.ModTime().Equal(self.info.ModTime()) {
+		self.digest = previous.digest
 	}
 }
