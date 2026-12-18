@@ -244,3 +244,48 @@ func TestHarnessProblemRespectsExplicitCeilings(t *testing.T) {
 		}
 	}
 }
+
+// The normal host uses the spool's current epoch. Opening another view of
+// that epoch preserves protected replay. A real unlock changes the markers,
+// so the original arguments can no longer be proven.
+func TestHarnessProblemReplayAfterUnlock(t *testing.T) {
+	instance, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "epoch one")
+	record := &SidecarRecord{writer: &recordWriter{spool: spool}}
+	store, err := NewThreadStore(record, DefaultThreadSettings(), RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := NewId()
+	raw := &Thread{
+		Kind: ThreadKindProblem, Title: "Missing ur_sk_" + strings.Repeat("ab", 16),
+		Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run},
+		Where:  ThreadWhere{Fingerprint: bytes.Repeat([]byte{1}, 32)},
+	}
+	first := raw.Clone()
+	store.redactWords(first)
+	if !strings.Contains(first.Title, "[REDACTED:") {
+		t.Fatal("the first epoch did not protect a secret")
+	}
+	versions := map[Id]*ThreadVersion{NewId(): {Thread: first}}
+	view, err := NewThreadStore(record, DefaultThreadSettings(), RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := raw.Clone()
+	view.redactWords(current)
+	if replay, err := view.problemReplayWithLock(versions, current); err != nil || replay == nil {
+		t.Fatalf("same epoch replay failed: %v", err)
+	}
+	lockTestInstance(t, instance)
+	unlockTestInstance(t, instance)
+	spoolTestTexts(t, spool, "epoch two")
+	current = raw.Clone()
+	view.redactWords(current)
+	if current.Title == first.Title || !strings.Contains(current.Title, "[REDACTED:") {
+		t.Fatal("the new epoch did not rotate the marker")
+	}
+	if replay, err := view.problemReplayWithLock(versions, current); !errors.Is(err, ErrThreadInvalid) || replay != nil {
+		t.Fatal("accepted incomparable protected arguments")
+	}
+}
