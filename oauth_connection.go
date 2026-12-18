@@ -327,7 +327,7 @@ func (self *Connection) Token(clientId string) *ConnectionTokenEntry {
 // for none, as for an Android phone's Google connection or a platform that has not made it usable yet.
 func (self *Connection) TokenFor(platform DeviceSealPlatform) *ConnectionTokenEntry {
 	for _, entry := range self.Tokens {
-		if entry != nil && (entry.Platform.Serves(platform) || platform == DeviceSealPlatformPage && entry.Platform == DeviceSealPlatformAny && self.Kind == ConnectionKindPlan && self.Plan != nil) {
+		if entry != nil && (entry.Platform.Serves(platform) || platform == DeviceSealPlatformPage && entry.Platform == DeviceSealPlatformAny && pageCanAsk(self)) {
 			return entry
 		}
 	}

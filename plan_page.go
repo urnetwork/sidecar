@@ -36,7 +36,11 @@ func (self *Sidecar) planPageMember(me *deviceSealSelf) bool {
 		return false
 	}
 	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
-	if err != nil || plans.page.Load() == nil {
+	if err != nil {
+		return false
+	}
+	host := plans.page.Load()
+	if host == nil || host.ctx.Err() != nil {
 		return false
 	}
 	state, err := (&deviceSealSidecarHost{sidecar: self}).state()
@@ -48,8 +52,9 @@ func (self *Sidecar) planPageMember(me *deviceSealSelf) bool {
 	if own == nil || identity.SidecarId != me.SidecarId || own.MemberId != *me.MemberId || own.Row.GetCapabilities() != 0 {
 		return false
 	}
-	_, standing := state.standingSidecar(me.SidecarId, self.clock.Now().UnixMilli())
-	return standing
+	now := max(state.TimeMs(), self.clock.Now().UnixMilli())
+	_, standing := state.standingSidecar(me.SidecarId, now)
+	return standing && plans.page.Load() == host && host.ctx.Err() == nil
 }
 
 // The only operations handed to this host. ChatGPT can use a login made

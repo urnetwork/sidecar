@@ -12,7 +12,16 @@ const DeviceSealPlatformPage DeviceSealPlatform = "page"
 // gkm for its key. An unrelated secret record is never sent to a Worker.
 func pageCanAsk(record DeviceSealRecord) bool {
 	connection, ok := record.(*Connection)
-	return ok && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
+	if !ok || connection == nil || connection.checkSealed() != nil {
+		return false
+	}
+	switch connection.Kind {
+	case ConnectionKindPlan:
+		return connection.Plan != nil
+	case ConnectionKindService:
+		return connection.Service != nil && connection.Plan == nil
+	}
+	return false
 }
 
 // Narrower than a platform grant. A page caller needs a scoped sealer as
