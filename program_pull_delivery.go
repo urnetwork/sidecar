@@ -17,29 +17,34 @@ import (
 // The bounded, immutable proposal displayed in the private review. The
 // branch is staged in EVS before a review can begin. No credentials enter it.
 type programPullProposal struct {
-	ImportName string        `json:"import_name,omitempty"`
-	Request    Id            `json:"request"`
-	Program    Id            `json:"program"`
-	Run        Id            `json:"run"`
-	Connection Id            `json:"connection"`
-	Repository string        `json:"repository"`
-	Target     string        `json:"target"`
-	Base       string        `json:"base"`
-	Branch     string        `json:"branch"`
-	OldHead    string        `json:"old_head,omitempty"`
-	NewHead    string        `json:"new_head"`
-	Pull       string        `json:"pull,omitempty"`
-	Commits    []string      `json:"commits"`
-	Files      []string      `json:"files"`
-	Title      string        `json:"title"`
-	Body       string        `json:"body"`
-	Action     ProgramSha256 `json:"action"`
+	ImportEntry string        `json:"import_entry,omitempty"`
+	ImportName  string        `json:"import_name,omitempty"`
+	Request     Id            `json:"request"`
+	Program     Id            `json:"program"`
+	Run         Id            `json:"run"`
+	Connection  Id            `json:"connection"`
+	Repository  string        `json:"repository"`
+	Target      string        `json:"target"`
+	Base        string        `json:"base"`
+	Branch      string        `json:"branch"`
+	OldHead     string        `json:"old_head,omitempty"`
+	NewHead     string        `json:"new_head"`
+	Pull        string        `json:"pull,omitempty"`
+	Commits     []string      `json:"commits"`
+	Files       []string      `json:"files"`
+	Title       string        `json:"title"`
+	Body        string        `json:"body"`
+	Action      ProgramSha256 `json:"action"`
 }
 
 // The signed host reader supplies the current admission, private ownership of
 // the branch, git-write grant and exact draft request. It authenticates
 // program, runner, run, connection, file tree and schedule on each read.
 type programPullView struct {
+	// Read verifies that this exact installed generation remains current
+	// and the personal request is still inside its approval deadline.
+	ImportCurrent   bool
+	ImportEntry     string
 	ImportName      string
 	ReadyGranted    bool
 	Prefix          string
@@ -99,14 +104,20 @@ func (self programPullProposal) clone() programPullProposal {
 // Enforce the private branch and target independently of the service's
 // request rules. A different pull, policy, base or old head needs a new review.
 func (self programPullProposal) covers(view *programPullView) bool {
-	if view == nil || self.ImportName != view.ImportName || view.Uncertain || !view.PolicyAllowsGit || !view.BranchGranted || view.Protected || view.Program != self.Program ||
+	if view == nil || self.ImportName != view.ImportName || self.ImportEntry != view.ImportEntry || view.Uncertain || !view.PolicyAllowsGit || !view.BranchGranted || view.Protected || view.Program != self.Program ||
 		view.Target != self.Target || view.Base != self.Base || view.Prefix == "" || !strings.HasPrefix(view.Prefix, "ur/") ||
 		!strings.HasSuffix(view.Prefix, "/") || !strings.HasPrefix(self.Branch, view.Prefix) || self.Branch == self.Target ||
 		!templatePath(self.Branch) || !templatePath(self.Target) || !templatePath(self.Repository) || strings.ContainsAny(self.Branch, " ~^?*[") ||
 		strings.Contains(self.Branch, "..") || strings.Contains(self.Branch, "@{") || strings.HasSuffix(self.Branch, ".lock") {
 		return false
 	}
-	if self.ImportName != "" && (self.Pull != "" || !isDnsLowerLdhLabel(self.ImportName) || view.Prefix != "ur/"+self.ImportName+"/") {
+	if self.ImportName != "" {
+		entry, err := ParseId(self.ImportEntry)
+		if err != nil || entry == (Id{}) || entry.String() != self.ImportEntry || !view.ImportCurrent || self.Pull != "" ||
+			!isDnsLowerLdhLabel(self.ImportName) || view.Prefix != "ur/"+self.ImportName+"/" {
+			return false
+		}
+	} else if self.ImportEntry != "" || view.ImportCurrent {
 		return false
 	}
 	if view.Sent {
