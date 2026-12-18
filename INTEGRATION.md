@@ -6412,6 +6412,10 @@ bills them directly.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
   it.
+- Request the default cloud invite with a synthetic client and VM. Check the 300 and 900 second bounds,
+  one enrollment and separate admission. Refuse other durations, another owner’s id, tags, preapproval,
+  revoked or stale bindings, replay and reuse. Cancel before confirmation and check no key is minted.
+  No bearer reaches an app reply, daemon response or log (QD-2030).
 - A failed run finds what it made and makes only what is missing. Deleting a holder asks for the move first.
 
 **Also:** The app is killed at each step. The first image is slow to boot: a new invite is written.
