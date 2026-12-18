@@ -88,3 +88,34 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 		}
 	}
 }
+
+// The child may finish another successful prompt before its parent chooses a
+// patch. A passing check belongs only to the prompt whose idle signal fired.
+func TestHarnessAttemptsRejectLaterVerdict(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"]}, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	launch := func(file string) *harnessAttempt {
+		t.Helper()
+		body := fmt.Sprintf("{\"path\":%q,\"content\":\"{}\"}", file)
+		router.script(harnessToolsCall([3]string{file, "write", body}), harnessTextCall("Done"))
+		idle, err := agent.promptWithIdle(t.Context(), HarnessPersonOrigin(), "Write "+file, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-idle:
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		return &harnessAttempt{agent: agent, idle: idle}
+	}
+	first := launch("one.json")
+	if !first.passed() {
+		t.Fatal("lost the first independent verdict")
+	}
+	second := launch("two.json")
+	if !second.passed() || first.passed() {
+		t.Fatal("a later successful prompt authorized an earlier attempt")
+	}
+}
