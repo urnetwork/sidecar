@@ -297,7 +297,7 @@ decs = (design / 'owner' / 'DECISIONS.md').read_text()
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
 RESERVED = set(range(823, 901))
 entries = {}
-for m in re.finditer(r'^(\d{1,3})\. \*\*(.*?)\*\*', decs, re.M):
+for m in re.finditer(r'^(\d{1,4})\. \*\*(.*?)\*\*', decs, re.M):
     entries[int(m.group(1))] = m.group(2)
 qstatus = {it['id']: qst(it) for d in EX for it in d['items'] if it['id'].startswith('Q-')}
 named_open = []
@@ -309,7 +309,7 @@ for n, head in sorted(entries.items()):
             named_open.append({'decision': n, 'q': q, 'issue': 'no such item'})
 open_items = [q for q, st in qstatus.items() if st == 'open']
 qf = json.loads((V7 / 'qfields.json').read_text())
-out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entries) == [n for n in range(1, 935) if n not in RESERVED],
+out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entries) == [n for n in range(1, 1096) if n not in RESERVED],
                        'q_named_by_decisions': sum(len(re.findall(r'Q-[A-Z]+-\d+', h)) for h in entries.values()),
                        'named_but_open': named_open,
                        'open_items': open_items,
@@ -317,7 +317,7 @@ out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entri
 # Seventh assembly: Q- ids named anywhere in an entry (its body included, such as entry 140's correction naming
 # Q-EVS-9), and every item a 2026-11-04 entry's heading names reading "Decided by owner 2026-11-04".
 bodies = {}
-_starts = [(int(m.group(1)), m.start()) for m in re.finditer(r'^(\d{1,3})\. \*\*', decs, re.M)]
+_starts = [(int(m.group(1)), m.start()) for m in re.finditer(r'^(\d{1,4})\. \*\*', decs, re.M)]
 for (n, s), nxt in zip(_starts, _starts[1:] + [(None, len(decs))]):
     body = decs[s:nxt[1]]
     h2 = re.search(r'^## ', body, re.M)
@@ -554,8 +554,43 @@ LATE_DATES = {198: '2026-11-10', 199: '2026-11-10', 200: '2026-11-10', 201: '202
               **{_n: '2026-11-25' for _n in range(907, 916)}, **{_n: '2026-11-26' for _n in range(916, 924)},
               **{_n: '2026-11-27' for _n in range(924, 929)}, 929: '2026-11-26', 930: '2026-11-26',
               931: '2026-11-27', 932: '2026-11-27', 933: '2026-11-27', 934: '2026-11-30'}
-idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-0[134]) \|', doc, re.M)
-out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 935) if n not in RESERVED],
+LATE_DATES.update({
+    935: '2026-12-01',
+    936: '2026-12-03',
+    937: '2026-12-03',
+    **{_n: '2026-12-04' for _n in range(938, 946)},
+    **{_n: '2026-12-05' for _n in range(946, 949)},
+    **{_n: '2026-12-06' for _n in range(949, 954)},
+    **{_n: '2026-12-07' for _n in range(954, 968)},
+    **{_n: '2026-12-08' for _n in range(968, 980)},
+    **{_n: '2026-12-09' for _n in range(980, 990)},
+    **{_n: '2026-12-10' for _n in range(990, 994)},
+    **{_n: '2026-12-11' for _n in range(994, 1000)},
+    **{_n: '2026-12-15' for _n in range(1000, 1020)},
+    **{_n: '2026-12-16' for _n in range(1020, 1023)},
+    1023: '2026-11-27',
+    1024: '2026-11-30',
+    **{_n: '2026-12-01' for _n in range(1025, 1028)},
+    1028: '2026-12-03',
+    1029: '2026-12-03',
+    **{_n: '2026-12-04' for _n in range(1030, 1045)},
+    1045: '2026-12-06',
+    **{_n: '2026-12-07' for _n in range(1046, 1050)},
+    1050: '2026-12-08',
+    1051: '2026-12-08',
+    1052: '2026-12-09',
+    1053: '2026-12-09',
+    1054: '2026-12-10',
+    **{_n: '2026-12-15' for _n in range(1055, 1070)},
+    **{_n: '2026-12-16' for _n in range(1070, 1087)},
+    **{_n: '2026-12-02' for _n in range(1087, 1092)},
+    1092: '2026-12-03',
+    1093: '2026-12-14',
+    1094: '2026-12-02',
+    1095: '2026-12-02',
+})
+idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6])) \|', doc, re.M)
+out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 1096) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),
                         'known_gaps_heading': '### Known gaps' in doc,
                         'closed_by_peer_review_text': len(re.findall(r'closed by peer review', doc))}

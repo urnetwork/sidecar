@@ -239,6 +239,7 @@ Asked one at a time, in the architecture reviewer's priority order. Each answer 
     - Superseded 2026-11-30 by owner decision 934, with owner decisions 911 and 920 (DESIGN-UI.md's UI-5 and UI-14): Create a team converts the caller's personal network into a team in place, keeping its clients, config repo, mail addresses and storage, the caller its first Owner and first seat (§7.5, Q-TEAM-2).
 56. **Q-TEAM-3 (a) — SCIM provisioning is in Team v1** (with OIDC SSO, JIT provisioning, and the re-authentication deadline).
 57. **Q-MCP-2 (b) — bare `ur` speaks stdio MCP when stdin is not a terminal, and prints help on a terminal.** `ur mcp` always speaks MCP.
+    - Amendment: CO-61 to CO-63 change the terminal default to the console. Use `ur --help` for help.
 58. **Q-MAIL-5 revised (owner): "a hybrid of team and per-device to give the user a choice."**
     - Each team chooses between (a) team-designated receivers (tagged devices receive for the whole network, disclosed) and (b) per-member or per-device receivers with their own mail subdomains (e.g. `<member>.<me>.ur.network`, each with its own MX host and DANE keys), so only that member's devices see that member's mail.
     - Supersedes decision 54's single option.
@@ -1561,6 +1562,7 @@ The design-records track for §5 and §6 folded the answers below on 2026-11-16,
     - Raised by the build (plan-MCP; the build's ledger, QD-034).
 
 281. **The safety number is 60 decimal digits over the genesis's hash and the device's identity key, shown as 12 groups of 5 (the recommendation, accepted in bulk on 2026-11-06).**
+    - Amendment: QD-1731 uses the 32-byte signing key hash for both safety and pairing.
     - Question: EX5 and §5.6 show a safety number, and no section gave its bytes, length or display.
     - Answer: digest = SHA-256("urnetwork-sidecar-v1/safety-number" || 0x00 || genesis_sha256 || identity_public_key), both 32 bytes, genesis_sha256 being the SHA-256 of the Signed Genesis. The number is the digest read big-endian, mod 10^60, zero-padded to 60 digits and shown as 12 groups of 5 in three lines of 4 groups. `ur` and `SidecarApprovals` show it identically, with one vector byte-equal on every leg (§5.6's safety row, D-CORE-13, §2.8's EX5).
     - Cost: 60 digits to compare by eye or voice.
@@ -3270,6 +3272,7 @@ The design-records track for §19 and §20 folded the answers below on 2026-11-1
     - Raised by the design details (DESIGN-DETAILS.md section 13; the build's ledger, QD-654).
 
 519. **The read-receipt budget's keys are `evs_read_receipts_per_repo_day: 256` and `evs_read_receipt_bytes: 4kib` (option 1, the recommendation, 2026-11-15).**
+    - Amendment: QD-1809 raises the cap to 8 KiB so a padded double-signed receipt fits.
     - Question: one fill named the budget `evs_read_receipts_per_repo_day` with the counter key evs uses, and another, listing §20.4's keys, named it `evs_read_receipts_per_day`.
     - Answer: §20.4's `sidecar_abuse:` names the read-receipt budget `evs_read_receipts_per_repo_day: 256` and `evs_read_receipt_bytes: 4kib`, which server/model/pro_sidecar.go and config/all/pro.yml hold; `evs_read_receipts_per_repo_day` is the `limit_key` a QuotaRefusal carries for it, and the rate key maps to it. `evs_read_receipts_per_day` is not used: each area names its keys, and evs is the area here. evs counts with `Quota.CountRate` on the repo's network, the push id its debit id, so a retry counts nothing twice, and past it answers 429 with `retry_after_ms` to the next 00:00 UTC (§20.4; §11.12).
     - Cost: none in code; the plan's Build line and one fill's text change.
@@ -6021,3 +6024,1180 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 - **The web search's command: "ur web-search"**, as recommended and as QD-1382 had it. `ur search` stays §16.10's. DESIGN-COMPUTE.md says so since 2026-12-02, and §1.4 and §16.6 with it. Not taken: `ur search --web`; `ur search` for the web.
 - **`ur proxy`: "Not until its spec is in"**, as recommended. It has no command and no test in version 0 unless the owner's command sketch is added (owner decision 265). Not taken: adding the sketch now; dropping it.
 - **Not asked:** the Team price the tests follow, which UI-16 had settled (2026-11-26), and where the tests live, which "end to end tests are in go only" settles: `server/sidecare2e`.
+
+## Compute and second-pass decisions
+
+935. **CO-52 · Where can an attached model run?**
+    - Statement: "When running the sidecar cli from within another harness, that harness should advertise the models is can run, so that those models show up in the available models list, and using those models can run remotely in the attached harness through message passing. In other words, some models are available in remote harnesses, which may be running sidecare as a subprocess. the model list needs to account for this. concretely if i run sidecar in my claude code, i should see the claude models in my list. same for codex, grok, antigravity, etc. From my harness if i say "run on opus 5.5 max, ... " it should know how to send that to the remote harness. Does that make sense?" (2026-12-01; sent twice, the first time without its second-to-last sentence). Then, asked its owner questions one at a time: Q-HARN-14 "Run the task there (Recommended)": "Claude Code on that device runs it as its own session: its own agent loop and tools on that device, under your login. Progress, approval prompts and the result come back to you, and you can steer, follow up or stop it. Works with what each harness already supports."; Q-HARN-15 "Only your own devices (Recommended)": "Your Claude, ChatGPT, Grok or Google plan is personal, so only devices that are yours see your harness's models, on any network you belong to. Other members run their own harnesses with their own plans."; Q-HARN-16 "Inside the attached session": "The task joins the open session that runs sidecar and shows in that terminal. Its models are offered only while that session is open."; Q-HARN-17 "Ship it, disclose it": "Ship for every harness. Each harness's disclosure says your own plan's terms apply and that following them is up to you."; Q-HARN-21 "Documented, preview included (Recommended)": "Use documented interfaces even when experimental or in preview (Codex's control channel, Claude Code's channels), each behind conformance tests that fall back to end-of-turn hooks when it breaks. Never use undocumented ones like the inbox socket."; Q-HARN-18 "Wait until idle (Recommended)": "The run queues and starts when the session finishes its current work. Your phone shows it waiting, naming the device and session, and you can withdraw it at any time."; Q-HARN-19 "Ask me where I am (Recommended)": "Where the harness can relay its permission prompts (Codex's control channel, Claude Code's channels), the prompt comes to the device you sent the run from. Where it can't, the run waits at the prompt on the laptop and your phone tells you it's waiting there."; Q-HARN-20 "Ask me which (Recommended)": "You get the matches listed by device and project and pick one. With a single match it just runs. You can always name one up front ('… on the desktop')."; Q-CPHASE-6 "First compute release (Recommended)": "`ur models`, the run tool and 'run on …' from any harness ship with M11, and the apps' picker lists harness models when the picker lands. It's free to URnetwork (your plan pays), so it shouldn't wait for M14." (2026-12-01)
+    - Answer: Advertise the models available through the person's attached harness and route requests back to that session.
+    - Cost: A live relay and a bound session are required.
+    - Not taken: Listing a model without a working return path.
+    - Source: DESIGN-COMPUTE.md, CO-52, 2026-12-01.
+
+936. **CO-54 · How does a person use an existing plan?**
+    - Statement: "Can our harness support connecting chatgpt, claude, grok, and antigravity subscription plans?" […] "Ideally the subscription/auth details would be shared with all devices on the network to make it easy to log in once and use everywhere" […] "i want to include chatgpt and grok login in our version 1."; then, asked its owner questions one at a time: Q-PLAN-1 "Your own devices (Recommended)"; Q-PLAN-2 "In the first release (Recommended)"; Q-PLAN-3 "turn on both, ignore approval at the moment"; Q-PLAN-4 "Yes, and say so (Recommended)"; Q-PLAN-5 "Stop and ask (Recommended)"; Q-PLAN-6 "In the browser, encrypted"; Q-PLAN-7 "Straight (Recommended)"; Q-PLAN-8 "If you picked that model (Recommended)"; Q-PLAN-9 "Yes, if you turn it on" (2026-12-03)
+    - Answer: Connect the person's supported subscriptions and share access across their authorized devices.
+    - Cost: Each provider needs a disclosure, login, renewal and revocation path.
+    - Not taken: Requiring a second paid API subscription.
+    - Source: DESIGN-COMPUTE.md, CO-54, 2026-12-03.
+
+937. **CO-55 · Where do model calls leave?**
+    - Statement: "I want the person to be able to choose the egress for their model calls. The user can choose "this device" or any other egress available to them." (2026-12-03)
+    - Answer: Offer a separate choice of exit for model calls, including this device and named exits.
+    - Cost: Each call must check that the chosen route is permitted and available.
+    - Not taken: Changing the device's default route.
+    - Source: DESIGN-COMPUTE.md, CO-55, 2026-12-03.
+
+938. **CO-56 · How much guidance does a model need?**
+    - Statement: "Are there any good ideas from this paper that we can use to improve our harness design? `https://arxiv.org/pdf/2612.02442`" […] "go ahead", the second on the five ideas this design drew from that paper (Freehand, arXiv 2612.02442: two modes by model strength, a meter after every turn, command time limits the model sets, context the model trims with the record kept whole, and a shorter prompt with fewer tools up front) and on asking its questions one at a time (2026-12-04)
+    - Answer: Let proven models pace their work with fewer instructions. CO-95 and CO-96 define the current strength rules.
+    - Cost: The bench must distinguish models by observed behavior.
+    - Not taken: One fixed prompt for every model.
+    - Source: DESIGN-COMPUTE.md, CO-56, 2026-12-04.
+
+939. **CO-57 · How are guidance and pacing selected?**
+    - Statement: Asked CO-56's questions one at a time: Q-HARN-26 "Guided and lean (Recommended)"; Q-HARN-27 "Measured, in the catalog (Recommended)"; Q-HARN-28 "Every model (Recommended)"; Q-HARN-29 "Model sets it, 2 min default (Recommended)"; Q-HARN-30 "Lean mode, kept in the record (Recommended)"; Q-HARN-31 "Short prompt, tools on demand (Recommended)"; Q-HARN-32 "Budget caps lean runs (Recommended)"; Q-HARN-33 "Guided mode only (Recommended)" (2026-12-04)
+    - Answer: Keep the selected model's measured profile in the catalog and apply its pacing rules.
+    - Cost: Profiles require calibration and regression tests.
+    - Not taken: Assuming model size establishes autonomy.
+    - Source: DESIGN-COMPUTE.md, CO-57, 2026-12-04.
+
+940. **CO-58 · How can small models get more done?**
+    - Statement: "How can we make our harness even better? Do deep research on the latest research on harness improvements. Can we make a cheap model much better with our harness?" […] "Draft all four waves", the second on the research's four waves of changes (design/reports/Harness improvements for cheap models.md: a decisive bench, guardrails and outcome checks, help from stronger models, finer taint) and on asking their questions one at a time (2026-12-04)
+    - Answer: Use the Harness's tools and amplifiers to improve work per call.
+    - Cost: Extra tool logic and measurements for each amplifier.
+    - Not taken: Relying on a more expensive model for every step.
+    - Source: DESIGN-COMPUTE.md, CO-58, 2026-12-04.
+
+941. **CO-59 · Which amplifiers ship together?**
+    - Statement: Asked CO-58's questions one at a time: Q-AMP-1 "Paired, 3-point margin (Recommended)"; Q-AMP-2 "Check, and show it (Recommended)"; Q-AMP-3 "Offer another model (Recommended)"; Q-AMP-4 "The person names it (Recommended)"; Q-AMP-5 "Packs and tuning (Recommended)"; then, between questions, "The ui should support reviewer pairing and make it easy to set up" (DESIGN-UI.md UI-29), and its question, Q-UI-107, "Suggested, plus a default (Recommended)" (UI-30); Q-AMP-6 "On for cheap models"; Q-AMP-7 "On, checked entries only (Recommended)"; Q-AMP-8 "Yes, except fetches (Recommended)"; Q-AMP-9 "Typed answers only (Recommended)"; Q-AMP-10 "Proposal after M13b (Recommended)" (2026-12-04)
+    - Answer: Use the amplifier settings and controls in the recorded answers.
+    - Cost: Combinations need independent trials and coverage on the same workload.
+    - Not taken: Enabling unmeasured combinations without a control.
+    - Source: DESIGN-COMPUTE.md, CO-59, 2026-12-04.
+
+942. **CO-60 · How does the picker explain a mentor?**
+    - Statement: "The add reviewer ui needs ot explain that pairing a more powerful model with a lesser model is a great way to get more value from the lesser model at a small cost. We need to lean into the idea of how to get more value from your ai and add these amplifiers to our harness." (2026-12-04; DESIGN-UI.md UI-31)
+    - Answer: Show the value and incremental cost of pairing a stronger mentor with a less expensive model.
+    - Cost: Mentor calls count against the run's budget.
+    - Not taken: Presenting a second model without its cost.
+    - Source: DESIGN-COMPUTE.md, CO-60, 2026-12-04.
+
+943. **CO-61 · What does bare ur do on a terminal?**
+    - Statement: "I want the `ur` command in a ttl terminal to launch a terminal version of the harness, with the layout from top to bottom [session text][prompt][pills]. Arrow down from the prompt goes to pills. Escape from pills focuses prompt. Each pill is a full screen take over. Ctrl-c clears prompt. arrow up on prompt goes into prompt history. escape exits prompt history. ctrl-r searches. I want to reduce modality of our textural cli to make it easier to user. escape always goes to the prompt. ctrl-c always clears the prompt." (2026-12-04; DESIGN-UI.md UI-32)
+    - Answer: Open the console. Keep explicit help and nonterminal MCP. This changes decision 57.
+    - Cost: The CLI must manage input focus, history and terminal restoration.
+    - Not taken: Printing help on every interactive launch.
+    - Source: DESIGN-COMPUTE.md, CO-61, 2026-12-04.
+
+944. **CO-62 · How does the console introduce its features?**
+    - Statement: "when the ur console harness opens, it should print "get more from your ai" and give a guide on the features to get more - reviewer, focus on delivery, mix and match across models, coordinate across harnesses, private tools available built-in" (2026-12-04; DESIGN-UI.md UI-34)
+    - Answer: Open with a short guide to making better use of the person's AI.
+    - Cost: The welcome text must match available controls.
+    - Not taken: Leaving discovery to the manual.
+    - Source: DESIGN-COMPUTE.md, CO-62, 2026-12-04.
+
+945. **CO-63 · How do console keys work?**
+    - Statement: Asked how to stop a run, the owner chose "A Stop pill" (DESIGN-UI.md Q-UI-108), then: "The escape on empty prompt to kill the current agent is a horrible modal anti-pattern that claude code does. I want to eliminate that. A key does one thing no matter the context." (2026-12-04; DESIGN-UI.md UI-36)
+    - Answer: Keep key meanings stable as focus moves between prompt, history and controls.
+    - Cost: Reserve separate navigation and cancellation gestures.
+    - Not taken: Overloading a key by hidden state.
+    - Source: DESIGN-COMPUTE.md, CO-63, 2026-12-04.
+
+946. **CO-64 · How does rg search EVS?**
+    - Statement: "A couple more harness feedback: 1. i think our default EVS tools will need something like `rg` built in. If we can implement the rg spec but accelerate it with the search index, that would be super useful for models." Asked while it was being designed: "is a version of git that works with evs already baked into our standard tools?" (it is: §13's bundled git, `git` in the small set). Then: "I want to add searching files with rg, and making sure updates get reflected in the local searches, to the INTEGRATION.md cases" (2026-12-05; INTEGRATION.md's FIND-3 and FIND-4)
+    - Answer: Search authorized EVS refs and workspace files using ripgrep arguments and index narrowing.
+    - Cost: A host with the source must confirm candidate matches.
+    - Not taken: Downloading an entire repository for every query.
+    - Source: DESIGN-COMPUTE.md, CO-64, 2026-12-05.
+
+947. **CO-65 · How does the Harness preserve the person's intent?**
+    - Statement: "2. what does claude code harness do to help the model explore/think around the user intent? the claude code harness seems much better at this, widening the intent to hone in on meaningful goals" (2026-12-05; the second of CO-64's two items of feedback)
+    - Answer: Retain the original asks across partial plans and check them at delivery.
+    - Cost: The run must carry the asks and their answer locations.
+    - Not taken: Letting a revised plan erase an outstanding request.
+    - Source: DESIGN-COMPUTE.md, CO-65, 2026-12-05.
+
+948. **CO-66 · Where are patterns confirmed?**
+    - Statement: Asked CO-64's and CO-65's questions one at a time: Q-RG-1 "EVS + workspace, beside grep (Recommended)"; Q-RG-3 "Read within a limit (Recommended)"; Q-RG-4 "Withhold, count, opt in (Recommended)"; then: "grep should just alias the rg with grep syntax. also can evs search index support rg query syntax directly?"; told that the index holds trigrams, not text, so it can narrow an rg pattern's candidates but not print its lines, Q-RG-7 "Yes, a regex mode in search (Recommended)"; Q-INTENT-1 "Yes, with a recommended choice (Recommended)"; Q-INTENT-2 "Guided mode, before writes (Recommended)"; Q-INTENT-3 "Instructions, AGENTS.md, preferences (Recommended)"; Q-INTENT-4 "Per prompt and per program (Recommended)" (2026-12-05)
+    - Answer: Support regex search locally. Phones without the text report possible matches.
+    - Cost: A remote confirmation protocol still needs versioning.
+    - Not taken: Claiming index hits prove a regular expression matched.
+    - Source: DESIGN-COMPUTE.md, CO-66, 2026-12-05.
+
+949. **CO-67 · How can work proceed during a wait?**
+    - Statement: "a general principle of our harness is that it should always aim to minimize dependencies and do as much work in parallel without waiting on or blocking other work. Are there ways we can bake that principle into the design?" then, while it was being looked into, "don't be a bottleneck and avoid bottlenecks" and "don't be a blocker and avoid blockers" (2026-12-06)
+    - Answer: Park a blocked call and continue independent work.
+    - Cost: Resume paths must recheck permissions and the proposed effect.
+    - Not taken: Holding every agent behind one response.
+    - Source: DESIGN-COMPUTE.md, CO-67, 2026-12-06.
+
+950. **CO-68 · When do related requests share a session?**
+    - Statement: Asked CO-67's questions one at a time: Q-PAR-1 "Queue, as now"; then, while the next questions were being asked: "Can the user choose new session versus queeu in current session? It would be nice to have some kind of auto mode that just does the right thing. We don't want to create a ton a parallel sessions for work that should be sequential"; then, asked how Auto should decide, "Rules, same folder queues (Recommended)", whose option read: "Auto starts a new session only when the run can't collide with the busy one. It must be separate work (not a follow-up in the same thread or program), and either work in a different folder or only read (sent read-only). Everything else queues, and at most 2 extra sessions run per device. The card says which and why, with one tap to switch."; Q-PAR-2 "Ask and keep going (Recommended)"; the scheduled run (Q-PROG-2's change) "Park the action (Recommended)"; the plan's limit (Q-PLAN-5's change) "Only that plan's agents (Recommended)" (2026-12-06)
+    - Answer: Use the recorded Auto rules for dependent work and new sessions, preserving explicit choice.
+    - Cost: The scheduler must distinguish conflicting folders and follow-ups.
+    - Not taken: Always starting a parallel session.
+    - Source: DESIGN-COMPUTE.md, CO-68, 2026-12-06.
+
+951. **CO-69 · How does an agent use a deadline?**
+    - Statement: "Another issue most harnesses have with getting work done is there is no concept of a deadline. For example codex will keep working on random unimportant "absolute correctenss" issues even when it's past the deadline. Our harness should guide agents to scope their work to only the most critical first pass, and only if there is time add additional work. All work needs to prioritize the critical first pass and the sticking to the critical first pass within the deadline. It's better to finish the critical first pass early and then fill in additional work after." Then, continuing: "Like if i have a design plan and say i need it doen in 1 day, i want the harness to streamline as much as posisble to get something working in 1 day" (2026-12-06)
+    - Answer: Track time, plan a first pass and revisit the result while the budget permits.
+    - Cost: A clock and a finalization allowance are required.
+    - Not taken: Spending the entire interval before attempting delivery.
+    - Source: DESIGN-COMPUTE.md, CO-69, 2026-12-06.
+
+952. **CO-70 · How should a run use available cores?**
+    - Statement: "Also I want our harness to be aware of all the cpu, memory, and storage available on each host and use that as part creating a critical first pass plan. We need to utilize maximum resources and for example keep cpu near 100% at all times working on the problem" (2026-12-06)
+    - Answer: Split independent build and test work within the host's limits.
+    - Cost: Workers share the host's capacity budget.
+    - Not taken: Serializing independent shards.
+    - Source: DESIGN-COMPUTE.md, CO-70, 2026-12-06.
+
+953. **CO-71 · How should the deadline appear?**
+    - Statement: Asked CO-69's and CO-70's questions one at a time: Q-DUE-1 "Agent proposes (Recommended)"; Q-DUE-3 "Grace for known work (Recommended)"; Q-DUE-5 "Only on purpose (Recommended)"; Q-DUE-7 "Notify by default (Recommended)"; Q-DUE-8 "Agent cuts, I adjust (Recommended)"; Q-DUE-10 "Near 100%, low priority (Recommended)"; then, asked whether CO-70's "use every host's CPU" should change CO-6, so that builds and tests could run on the person's own devices, "Keep CO-6 as is", over an opt-in sandboxed worker and a shell with no sandbox; then, asked about the five earlier positions that CO-69 and CO-70 change (Q-INTENT-2, Q-INTENT-4, Q-HARN-33, Q-PROG-2 as CO-68 decided it, and Q-UI-88), "Approve all five (Recommended)" (2026-12-06)
+    - Answer: Keep estimates and overdue state visible through the run and its final pass.
+    - Cost: Hosts must report timing consistently.
+    - Not taken: Hiding an overrun behind a running indicator.
+    - Source: DESIGN-COMPUTE.md, CO-71, 2026-12-06.
+
+954. **CO-72 · What happens to unfinished work?**
+    - Statement: "One issue that happens a lot in claude code is there are open questions that get dropped and completed work that never gets merged. I frequently ask for all remaining open questions, and all remaining unmerged work, to review work that is just sitting there. Can we automate this idea of not leaving any open threads and unmerged work into our harness? I think it starts by tracking open questions and unmerged work, so the user can make an explicit decision to finish it or drop it." (2026-12-07)
+    - Answer: File open questions and work as threads that remain visible until resolved.
+    - Cost: The end check and repository scanner must retain evidence.
+    - Not taken: Treating the end of a run as closure.
+    - Source: DESIGN-COMPUTE.md, CO-72, 2026-12-07.
+
+955. **CO-73 · How does a person resolve threads?**
+    - Statement: Asked CO-72's questions one at a time: Q-THR-1 "Runs, attached, folders (Recommended)"; Q-THR-2 "Finish or Drop only (Recommended)"; Q-THR-3 "One preview, one approval (Recommended)"; Q-THR-4 "Archive 30 days, then delete (Recommended)"; Q-THR-7 "Two, keep Needs you (Recommended)"; Q-THR-8 "No, age shows in the indicator (Recommended)"; then, asked for UI-46's line on ur.io/cli, "Stay in view until you decide (Recommended)"; then, asked whether the person may mark a thread "keep open", so it stays counted and listed but stops turning amber, Q-THR-12 "No, Finish or Drop only (Recommended)"; then, asked whether the ur daemon, outside the Harness and starting no process (CO-6), may read git state in the person's own folders and remove what they drop, "Yes, the daemon reads and drops (Recommended)"; then, asked to approve the change to Q-HARN-19, "Approve (Recommended)" (2026-12-07)
+    - Answer: Offer Finish and Drop, one preview and approval for a batch, and a 30-day archive after Drop.
+    - Cost: Recheck each proposed merge and keep recoverable copies.
+    - Not taken: Silently discarding old work.
+    - Source: DESIGN-COMPUTE.md, CO-73, 2026-12-07.
+
+956. **CO-74 · What happens when a token appears in history?**
+    - Statement: "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match). since the only history is in evs, scrubbing from history avoid having to rotate the tokens, etc. We should add this as a feature on the audit path, a local safety that avoid sensitive information ever leaking." Then, continuing: "also there should be a built in command "redact" that can take any string and redact it"; and: "redaction should remove it from the ui scrollback and the evs history"; and: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (2026-12-07)
+    - Answer: Ask once and apply redaction to subsequent use and the affected history.
+    - Cost: Rewriting history also changes stored hashes.
+    - Not taken: Masking only the rendered view.
+    - Source: DESIGN-COMPUTE.md, CO-74, 2026-12-07.
+
+957. **CO-75 · How do redaction and private input interact?**
+    - Statement: Asked CO-74's questions one at a time: Q-SCRUB-1 "Kept until you answer", not the recommended answer: a new token is stored and used as written until the person answers, and if they choose Redact, it's removed from history then; Q-SCRUB-2 "No, filled into tools locally (Recommended)"; then, asked whether ur's own credential formats (`urn_`, `ur-authkey-`, `ur_sk_`) and PEM private keys stay redacted automatically without asking, Q-SCRUB-11 "Yes, always redacted (Recommended)"; Q-SCRUB-4 "Offer it each time (Recommended)"; then, asked CO-76's questions, Q-HUMAN-1 "ur's own dialog where you are (Recommended)" and Q-HUMAN-2 "Ask each time, options to keep (Recommended)"; then, asked the question the research raised, Q-SCRUB-17 "No, Keep means kept (Recommended)"; and, asked to confirm Q-CTXH-10, "Yes, redact history (Recommended)" (2026-12-07)
+    - Answer: Use the selected checks and the human-only input rules together.
+    - Cost: Redacted audit and secret delivery need separate paths.
+    - Not taken: Logging private input while cleaning the model prompt.
+    - Source: DESIGN-COMPUTE.md, CO-75, 2026-12-07.
+
+958. **CO-76 · How can a person supply a secret to a tool?**
+    - Statement: "the harness should support a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs. this is similar to apple's "human only" input dialogs. the special human input should be integrated with bundled tools, so that a special standin can be added in the tool call that gets filled by user input, e.g. `ur tool <user password>` and the user password gets prompted and filled" Then, continuing: "also i propose we have `ur bash ...` to run bash commands, that also supports the direct to human replacements. `ur bash ...` would work only on enclaves" (2026-12-07)
+    - Answer: Show the exact stand-in call and supply the value privately for the authorized use.
+    - Cost: Verify presence and scope again at use.
+    - Not taken: Giving the value to the model.
+    - Source: DESIGN-COMPUTE.md, CO-76, 2026-12-07.
+
+959. **CO-77 · How does a person install or remove the tools?**
+    - Statement: "I was thinking about how we can make it easier to get started with sidecar, and we need to have `ur install` instead of install-harness, and if not given a harness name it should auto detect all locally installed harnesses, prompt for a checklist, and then do each of them. We also need `ur uninstall` to remove from harnesses, and an uninstall script linked from in the docs to remove the `ur` binary altogether ." (2026-12-07)
+    - Answer: Keep setup short and provide removal for each supported harness.
+    - Cost: Each integration must identify the files it owns.
+    - Not taken: Leaving installed hooks after removal.
+    - Source: DESIGN-COMPUTE.md, CO-77, 2026-12-07.
+
+960. **CO-78 · How are files found and edited?**
+    - Statement: "I was also thinking we need to make sure our file handling is first rate. File names should be indexes, and When searching for a file the index should be used. Also any mention of a file in the session history should maintain a link of that text to the files mentioned, and when looking for files also search the session history text and then look for file links. This way we can find files by how they are described or referenced in the session. I also think we should have a built in `open` command that shows a preview card in the session ui, and tapping the preview card opens a full viewer/editor of the file. For example "open notes/123.md` will let me edit my notes. For now we only have to support plain text editor." (2026-12-07)
+    - Answer: Find by name or a session's description, open a version and protect drafts on save.
+    - Cost: Maintain name and turn indexes and detect write conflicts.
+    - Not taken: Treating every edit as an unconditional overwrite.
+    - Source: DESIGN-COMPUTE.md, CO-78, 2026-12-07.
+
+961. **CO-79 · How should installation handle harnesses?**
+    - Statement: Asked CO-77's questions one at a time: Q-INST-1 "One preview, one approval (Recommended)": every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today; Q-INST-2, whether `ur login` should end by offering the same checklist, neither option, but: "combine install and login into a single command `ur setup`, make it clear this is just login then install"; Q-INST-3 "Keep unless you say (Recommended)": the uninstall script asks once, "Also delete ur's data on this computer?", defaulting to No, and shows what's there and its size; `--purge` says yes, so the device is signed out of its networks (revoked), then the data is deleted; a store held only on this device still needs owner decision 816's typed confirmation (2026-12-07)
+    - Answer: Follow the selected setup and removal choices for each harness.
+    - Cost: Track ownership and compatibility of installed pieces.
+    - Not taken: Changing an unrelated installation.
+    - Source: DESIGN-COMPUTE.md, CO-79, 2026-12-07.
+
+962. **CO-80 · How does a file move from history to an editor?**
+    - Statement: Asked CO-78's questions one at a time: Q-FILE-1 "What sidecar touches (Recommended)": the person's repos, every session's workspace and any folders they add, not the whole home folder; then Q-OPEN-1, neither option as written: "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in. The built in editor should have share and export to export the file to other apps." (2026-12-07)
+    - Answer: Use the selected file links, preview and conflict handling.
+    - Cost: Each operation must retain the opened version and its permissions.
+    - Not taken: Following a stale path without checking its version.
+    - Source: DESIGN-COMPUTE.md, CO-80, 2026-12-07.
+
+963. **CO-81 · How does a person diagnose setup?**
+    - Statement: "we also need `ur doctor` that fixes the local setup and install issues" (2026-12-07)
+    - Answer: Provide one diagnostic command covering the installed integrations.
+    - Cost: Keep the probes current with every installation path.
+    - Not taken: Requiring manual inspection of each file.
+    - Source: DESIGN-COMPUTE.md, CO-81, 2026-12-07.
+
+964. **CO-82 · Can a provider without a subnet join?**
+    - Statement: "I also want to give a partner called [Partner P] the ability to get their tee models ready in time for our launch. What questions do we have for them to help them get ready?" Restated the same day: "… What questions do we have for them to help them get ready and integrated?" Then, on learning that the design drops from launch any provider without gamma (CO-32): "[Partner P] doesn't have a subnet so drop the gamma requirement for them" (2026-12-07; the partner's name withheld at the owner's choice, CO-83)
+    - Answer: Prepare a verified provider path with separate launch gates. Partner P remains deferred under QD-1836.
+    - Cost: Seller verification and settlement need independent evidence.
+    - Not taken: Inferring launch eligibility from a listing.
+    - Source: DESIGN-COMPUTE.md, CO-82, 2026-12-07.
+
+965. **CO-83 · How are new partners identified and paid?**
+    - Statement: Asked how the public design should name the partner, the owner chose "Codename for now (Recommended)": "Add the provider, its gate and the gamma exception now under a neutral name such as "TEE partner P", so work starts in parallel. The real name goes in once they agree to be named." Then, asked entry 10's questions one at a time: Q-TEEP-1 "Launch now, audit after (Recommended)"; Q-TEEP-2 "Yes, launch at AP (Recommended)"; Q-TEEP-3 "No, naming is required (Recommended)"; then, asked for CO-84 "To add Chutes' TEE models at launch, how should we pay them?", Q-TEEP-4 "Wait for gamma": "Keep the rule: Chutes joins only once SN64 turns gamma on, which may be after launch.", over "Pay directly, gamma later", a dated exception like Cathedral's; then, asked "Entry 10 question 1 of 2. Every other second-pass entry is built after the current design lands. For Partner P's models to make launch, entry 10 has to be built before the merge, with the current build: the encrypted TEE path, attestation checks and Partner P's adapter move from milestone M15 to M12b. Is that OK?", Q-TEEP-9, "Yes, build before the merge (Recommended)": "Entry 10 joins the current build as a change it can't launch without (HANDOFF.md section 11's rule), and its tests gate launch. This is what "ready in time for our launch" needs."; and, asked "Entry 10 question 2 of 2. Your earlier rule (Q-CPHASE-1) is that nothing gets built for a provider until it commits in writing, so no work is stranded if one declines. Chutes hasn't committed: it needs SN64 to turn on gamma and a signed agreement. Should Chutes' adapter be built now, alongside Partner P's?", Q-TEEP-10, "Build it now (Recommended)": "Chutes' adapter is built with the shared TEE path before the merge, so Chutes can join the day SN64 turns on gamma and the agreement is signed. Our side is never the blocker (CO-67). The cost: a week or two of work is stranded if Chutes never commits."; then, asked "Question 1 of 4. Launch (version 0) is set to wait until at least one TEE model provider passes its live test. Chutes is blocked on gamma. [Partner P] needs about 2.5 to 3.5 months of build by the design's estimates, counted from their answers. If neither is ready when the rest of the build is ready to merge, what should give?", Q-TEEP-11, "Launch waits for a TEE provider": "Keep the gate as it is: launch holds until Partner P or Chutes passes, even if that moves the merge by months."; and, asked "Question 3 of 5. Chutes is now paid in USDC, so gamma no longer blocks it. Its terms still say standalone resale needs a written agreement (their §9.3), and our gate also asks for notice before suspension and an agreed rate on their evidence endpoint. Does Chutes still need that signed agreement before its models reach people?", Q-TEEP-13, "No, launch under their public terms": "Treat our use as embedding under their §9.1 and go live without a separate agreement. Faster, but we'd be reading their terms in our favor.", over "Yes, keep the agreement (Recommended)" (2026-12-07)
+    - Answer: Keep the partner codename and payment conditions. CO-85 and CO-97 amend Chutes. QD-1836 defers Partner P.
+    - Cost: No launch claim before provider evidence.
+    - Not taken: Naming or activating an uncommitted partner.
+    - Source: DESIGN-COMPUTE.md, CO-83, 2026-12-07.
+
+966. **CO-84 · Which additional provider is in scope?**
+    - Statement: "can we add chutes also for lajunch?" (2026-12-07)
+    - Answer: Include Chutes subject to its verification and funding gates.
+    - Cost: Maintain an additional catalog and provider adapter.
+    - Not taken: Excluding the provider solely for lacking its own subnet.
+    - Source: DESIGN-COMPUTE.md, CO-84, 2026-12-07.
+
+967. **CO-85 · Can Chutes accept direct payment?**
+    - Statement: "we can pay chutes with usdc. unblock it" (2026-12-07), superseding CO-83's "Wait for gamma" (Q-TEEP-4) for Chutes; since CO-97, USDC is Chutes' fallback alone
+    - Answer: Allow USDC where needed. CO-97 makes it the fallback.
+    - Cost: Direct payment requires its own balance and reconciliation.
+    - Not taken: Blocking Chutes until gamma is available.
+    - Source: DESIGN-COMPUTE.md, CO-85, 2026-12-07.
+
+968. **CO-86 · Which mail records need checking?**
+    - Statement: "In the sidecar DESIGN-SECOND-PASS.ms, For emails set up with burner, we need to make sure we set the dmarc, dkim, spf and other emails security fields correctly in the user network dns. There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." (2026-12-08; its last sentence is DESIGN-UI.md's UI-49)
+    - Answer: Check authentication and delivery records across Burner and the network's domains.
+    - Cost: Resolve records and explain each failure.
+    - Not taken: Checking only that mail arrived.
+    - Source: DESIGN-COMPUTE.md, CO-86, 2026-12-08.
+
+969. **CO-87 · Whose domains are covered?**
+    - Statement: Asked entry 11's questions one at a time, the owner chose: on its scope, "Also Team custom domains", over the recommended "Burners only"; Q-MAILDNS-2, "Fix at once (Recommended)": "URnetwork rewrites it right away and notes it in Burner settings' history, e.g. "Fixed by URnetwork today: TLS reports record". The tap-to-fix prompt shows only when a fix needs you, such as a key on a device that's away. If many networks need the same fix at once (a bug), repairs stop and ops is paged."; Q-MAILDNS-3, "Settings + home line (Recommended)": "The prompt lives in Burner settings. While a fix needs you, one line at the top of Burner's home, beside the indexer's status, says "1 mail record needs a fix" and opens settings."; Q-MAILDNS-4, "Start gently, step up (Recommended)": "Propose a reporting-only record (p=none) with reports to URnetwork's report address. After 30 days, if reports show only properly signed mail, suggest quarantine; after 30 more, reject. An admin approves each step."; and, on the two changes to earlier positions, storing the check's results against owner decision 656 and delegating only `ur._domainkey` against owner decision 623, "Accept both (Recommended)" (2026-12-08)
+    - Answer: Include Team custom domains and distinguish operator-managed repairs from the person's DNS work.
+    - Cost: Track control of each domain before offering a fix.
+    - Not taken: Restricting checks to Burners.
+    - Source: DESIGN-COMPUTE.md, CO-87, 2026-12-08.
+
+970. **CO-88 · Who can manage DMARC?**
+    - Statement: "I want to make dmarc management have an option "manage for me" at the prompt, and then the right thing just happens automatically on schedule without any user input" (2026-12-08)
+    - Answer: Offer scheduled management after the person opts in.
+    - Cost: Maintain a schedule and verify each DNS change.
+    - Not taken: Repeating the same manual prompt for every interval.
+    - Source: DESIGN-COMPUTE.md, CO-88, 2026-12-08.
+
+971. **CO-89 · How are model combinations suggested?**
+    - Statement: "in ur harness paper table 2, it seems like we should use the sweet spot to suggest model combinations to use in the sidecar product. I wonder if we should include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (2026-12-08; its last sentence is DESIGN-UI.md's UI-50)
+    - Answer: Use the benchmark's goodput results to choose combinations.
+    - Cost: Measure each pairing on representative tasks.
+    - Not taken: Ranking combinations by token rate alone.
+    - Source: DESIGN-COMPUTE.md, CO-89, 2026-12-08.
+
+972. **CO-90 · How are projected gains labeled?**
+    - Statement: Asked entry 12's questions one at a time: Q-PICK-1, asked "For "N×" tags next to recommended model combinations in sidecar's model picker: your earlier rule for sidecar copy is "numbers only after the bench", and today's multipliers (like 23× or 30×) are projections the bench hasn't measured. When should the picker show a number?", with the options "Measured only (Recommended)", "Projected, labeled, until measured" and "No numbers, ever": "when there are no measurements, use projections and label them as projectiosn. when there are measurements, use the real measurements"; Q-PICK-2, the baseline: "Opus 5.5 alone in sidecar (Recommended)", whose option read "Compare each combination with a top model working alone in sidecar's own harness, measured by the same bench. No tag ever compares sidecar with another product. Multiples run lower than paper Table 2's: a private model on file work shows 19×, a local one on a 48 GB desktop 26×."; Q-PICK-3, the kind of work: "You pick it; programs declare (Recommended)", whose option read "A row at the top of the picker (Chat, Quick fixes, Hard bugs, Big builds, Files and data, Operations, Research) keeps your last choice, and a program names its own. Nothing reads your prompt to guess it."; Q-PICK-4, ur.io/cli's numbers: "Yes, with projection's numbers", over the recommended answer, whose option read "The page shows numbers the projection supports, each marked projected, such as "28× on file work, projected". A bigger claim sooner, but a headline is read without its label."; Q-PICK-5, the tag's detail: "What it's made of (Recommended)", whose option read ""Mostly price: about 1/17 the cost per finished task; finishes fewer, 83% against 91%, and takes about twice as long." Price first when it's most of the multiple, then success and time where they differ."; Q-PICK-6, the default privacy: "Your setting + a private row (Recommended)", whose option read "Recommendations follow the person's and the team's privacy setting (every model by default), each row saying who can see the work. When Best isn't private, a Most private row is always among them. With today's projections, Best is private for most kinds of work anyway."; and, for the goodput analysis, asked "Time-token goodput doesn't penalize slow models today: a slow model's own generation time counts as useful time, so slowness cancels out of the ratio. Local models (assumed 30–40 tok/s decode, 500–800 prefill, unmeasured on laptops and desktops) score 16–74× almost entirely from price. How should speed count?": "Value time at reference speed (Recommended)", whose option read "Mirror the cost rule: useful work counts as if the reference model did it, at its price and its speed. A model k times slower loses time goodput in proportion. Also replace the assumed local speeds with published LiteRT-LM measurements where they exist, conservative where they don't.", the owner adding "the local model is not really that fast" (2026-12-08)
+    - Answer: Label projections explicitly and replace them with measurements when available.
+    - Cost: Track the source of every displayed value.
+    - Not taken: Showing a projection as a measured result.
+    - Source: DESIGN-COMPUTE.md, CO-90, 2026-12-08.
+
+973. **CO-91 · Where is the model picker defined?**
+    - Statement: "include the sidecar picker in DESIGN-SECOND-PASS.md" (2026-12-08)
+    - Answer: Keep the picker behavior consistent across all surfaces.
+    - Cost: Share model state, capabilities and actions.
+    - Not taken: Independent per-client rules.
+    - Source: DESIGN-COMPUTE.md, CO-91, 2026-12-08.
+
+974. **CO-92 · Where does the local model appear?**
+    - Statement: "We need to include our local model on every model table and figure. Our local model needs to be highlighted as local and free" (2026-12-08)
+    - Answer: Show the free local option alongside remote models and in comparisons.
+    - Cost: Expose device eligibility and the model actually available.
+    - Not taken: Omitting local operation from the comparison.
+    - Source: DESIGN-COMPUTE.md, CO-92, 2026-12-08.
+
+975. **CO-93 · How are programs created from templates?**
+    - Statement: "Can we use any of these lessons to offer templates for people to build new programs in sidecar?", and then: "Add to DESIGN-SECOND-PASS.md" (2026-12-08); the lessons were a practitioner's list from a conference talk, which the owner shared, summed up in §41.1
+    - Answer: Ship templates whose checks are maintained as code.
+    - Cost: Version templates and their executable checks.
+    - Not taken: Installing opaque instructions without checks.
+    - Source: DESIGN-COMPUTE.md, CO-93, 2026-12-08.
+
+976. **CO-94 · Which templates come first?**
+    - Statement: Answered entry 13's questions one at a time: Q-TMPL-1, asked "Which templates should the first set include?": "Checks first, 6 templates (Recommended)", whose option read "Guardrails (format, lint, boundaries, unused exports), CI gate + fast test loop, mutation testing, property tests + fuzzing, dead-code sweep, and an eval suite for rules and skills. High value, little setup; formal methods and runtime templates follow later."; Q-TMPL-2, where templates run: "Your agents' enclave (Recommended)", whose option read "Templates run in your always-on agents' enclave, the one place sidecar runs commands and reaches your Git host. Scheduled runs go ahead while your computer sleeps. The cost is the enclave's time while it runs."; Q-TMPL-3, where templates come from: "Signed with each release (Recommended)", whose option read "Only URnetwork's own templates, signed with each release and updated with it. People still share their own programs by link, as they do today."; Q-TMPL-4, the schedule: "Weekly (Recommended)", whose option read "Each template runs weekly, Monday at 06:00; the eval suite only when a rule, skill, model or CLI changed, plus monthly. With at most one open pull request per template, reviews stay light."; and Q-TMPL-5, pull request taps: "Tap each one (Recommended)", whose option read "Each pull request waits for one tap, from a notification that says what it fixes and that its checks passed. Nothing reaches your Git host unseen." (2026-12-08)
+    - Answer: Begin with the six selected templates, including their review and installation rules.
+    - Cost: Each template needs a working fixture and a refusal case.
+    - Not taken: An unbounded gallery before the initial set works.
+    - Source: DESIGN-COMPUTE.md, CO-94, 2026-12-08.
+
+977. **CO-95 · How is a model's strength used?**
+    - Statement: "Can you please read this and see if we need to update our sidecar strong model approach? https://claude.dev/blog/unhobbling-agent-harnesses/ Did we learn anything we can include in our design?"; then: "i feel like we need to include the concepts of strong harness and weak harness in ur harness paper, and wait for the latest research to land before updating it"; then, sharing a practitioner's summary of the post and of Freehand, whose thesis reads "as models get stronger, the harness shrinks to clean primitives + observability, and control shifts back to the model": "Can you read these research and see how this affects our strong and weak harness designs" (2026-12-08)
+    - Answer: Use strong and weak harnesses selected from benchmark behavior.
+    - Cost: Maintain two tested instruction and tool profiles.
+    - Not taken: Choosing the profile by provider name.
+    - Source: DESIGN-COMPUTE.md, CO-95, 2026-12-08.
+
+978. **CO-96 · What happens before a model is measured?**
+    - Statement: Answered entry 14's five owner questions one at a time: Q-HSTR-1, the models the bench hasn't measured: "Weak for frontier, strong for rest (Recommended)", whose option read "Frontier-class models (Opus, Fable, the GPT and Grok flagships) start lean, a weak harness; smaller and open models start guided, a strong harness. The bench replaces either default once it measures the model."; Q-HSTR-2, paired reviews: "Final check; steps if bench pays (Recommended)", whose option read "By default the reviewer checks the finished work once, against the completion criteria. Step reviews turn on per model only where the bench shows they raise goodput (likely for weak workers)."; Q-HSTR-3, who orders the work: "Model in weak harness (Recommended)", whose option read "With a weak harness, the strong model orders and delegates the work itself, dividing it by the context each part needs; the scheduler stays as the backstop for deadlines, resources and the first pass. With a strong harness, the scheduler orders it, as entry 3 decided."; Q-HSTR-4, the names: "Strong/weak everywhere (Recommended)", whose option read "Rename guided → strong harness and lean → weak harness in the design, UI, CLI and docs, so the paper, product and design use one vocabulary. The UI explains it in a line: "more structure for smaller models, less for strong ones"."; and Q-HSTR-5, asked "The Freehand paper's weak harness uses a single bash tool; sidecar has many typed tools, because the on-device profile has no shell and approvals and taint are enforced inside typed tools. Both sources say: prefer a few general tools, keep narrow ones only where they enforce a boundary. What should sidecar's weak harness give the model?": "A few general primitives (Recommended)", whose option read "Weak harness only: bash in enclaves; on devices one general `ur` tool that runs the built-in commands (rg, open, search, mail, …) with approvals and taint checked inside; typed tools kept only for boundaries (sending, publishing, secrets). The strong harness keeps today's typed tools." (2026-12-08)
+    - Answer: Use the recorded fallback classifications until benchmark data is available.
+    - Cost: Catalog and benchmark state must remain consistent.
+    - Not taken: Claiming untested strength as a measured result.
+    - Source: DESIGN-COMPUTE.md, CO-96, 2026-12-08.
+
+979. **CO-97 · Which rail pays Chutes first?**
+    - Statement: Asked "Entry 10 (TEE inference at launch) pays Chutes in USDC, from your "we can pay chutes with usdc. unblock it". Chutes' own pages now say gamma went live on Chutes on 2026-11-27, and they list Stripe (cards and crypto), TAO, alpha and gamma, but never name USDC. The original design paid providers in gamma from the compute balance (CO-32). How should sidecar pay Chutes?", the owner chose "Gamma first, USDC fallback (Recommended)": "Return to the original gamma route now that SN64 has it: pay Chutes in gamma from the compute balance, as every Bittensor provider. Keep USDC as the fallback, used only if Chutes confirms it in writing (wait K-112)." (2026-12-08), superseding CO-85's USDC-first route for Chutes
+    - Answer: Pay in gamma first from the compute balance. Use USDC only as fallback.
+    - Cost: Reconcile the selected rail once per charge.
+    - Not taken: Continuing the USDC-first reading of CO-85.
+    - Source: DESIGN-COMPUTE.md, CO-97, 2026-12-08.
+
+980. **CO-98 · How can a skill repository run?**
+    - Statement: "Can we imort gstacks as programs into ur harness? how does the ur harness make it easy to import these type of skill dumps from a webstie or git repo?"; then: "as a design exercise i want to explore this. Is it possible we could have an import of a repo that runs the import in its own enclave? It would be an "import into enclave" and then let the user communicate with the imported skill via the remote harness. whare are your thoughts on that design?" (2026-12-09; the conversation began with "Can we learn anything from https://gstacks.org/ about our sidecar design?")
+    - Answer: Import it as a program in an enclave of its own.
+    - Cost: Provision and manage a separate execution environment.
+    - Not taken: Letting an imported repository run on the host.
+    - Source: DESIGN-COMPUTE.md, CO-98, 2026-12-09.
+
+981. **CO-99 · What can an import access?**
+    - Statement: Answered two points of the first version's scope: asked about "A restricted enclave role. Today an agents' enclave counts as one of your devices, with full access (CO-42, CO-43). An import enclave must see only what you hand it: one repo and its branch. It gets nothing from your vault, mail or other devices.": "we can defer on thsi for version 1"; and: "the imported enclave should set up `ur install` with any harness" (2026-12-09)
+    - Answer: Use the recorded first-version scope, boundaries and approvals.
+    - Cost: Enforce repository and credential boundaries at setup and use.
+    - Not taken: Granting every imported skill unrestricted host access.
+    - Source: DESIGN-COMPUTE.md, CO-99, 2026-12-09.
+
+982. **CO-100 · How does a person start an import?**
+    - Statement: "update DESIGN-SECOND-PASS.md with an import both from the cli and from app ui. This is a variant of agentx that works with all the skill repos out there today and makes it easy to use skill repos without copy and paste." (2026-12-09; the Featured skills panel the owner asked for the same day is DESIGN-UI.md's UI-51)
+    - Answer: Offer the same import flow in apps and CLI, with a manifest and staged setup.
+    - Cost: Maintain package parsing and review on both paths.
+    - Not taken: Making imports exclusive to one interface.
+    - Source: DESIGN-COMPUTE.md, CO-100, 2026-12-09.
+
+983. **CO-101 · When does an imported change need approval?**
+    - Statement: Answered entry 15's seven owner questions one at a time: Q-IMP-1, asked "What should the first import ask, and what should each Get ask after it?": "One-time notice, then one tap (Recommended)", whose option read "Before your first import, a short notice says what an import can reach. After that, each Get is one tap, and its approval shows the harness, model, cost per hour and reach."; Q-IMP-2, packs built for Claude Code: "Claude Code, labeled (Recommended)", whose option read "The pack runs on Claude Code with a model from sidecar's catalog, which the gateway already serves. The import's screen says "Not supported by Anthropic; sidecar tests it each release." Codex is offered as the alternate."; Q-IMP-28, harnesses in version 1: "Claude Code and Codex, then Grok Build and Copilot (Recommended)", whose option read "Claude Code and Codex run imports at launch. Grok Build and Copilot follow, each once a release test shows it runs on sidecar's models with no login of its own. Antigravity joins the same way if its enterprise gateway setting passes that test. Gemini CLI waits until the gateway speaks Google's API."; Q-IMP-3, where an import may write: "Only its own branches (Recommended)", whose option read "An import writes freely only to its own branches. Any other write or send, to another repo, your mail, your calendar or a connected service, waits for your tap. This stops an injected import from reading your mail and writing it into a repo your team shares."; Q-IMP-4, the internet during use: "Your network's default", whose option read "Each import gets your network's default internet, as any enclave does. Whatever an injected skill reads could leave."; Q-IMP-5, a pulled featured skill: "Warn only", whose option read "Each device shows a warning, and the import keeps running until you act."; Q-IMP-6, the twenty featured skills: "The researched list (Recommended)", whose option read "The twenty above, across five categories. Each passed the identity, licence, maintenance, popularity and safety checks, and comes with what it does and its one-tap values." (2026-12-09)
+    - Answer: Use the recorded notice and approval sequence for setup and updates.
+    - Cost: Track what was reviewed across upgrades.
+    - Not taken: Treating a previous approval as permission for arbitrary changes.
+    - Source: DESIGN-COMPUTE.md, CO-101, 2026-12-09.
+
+984. **CO-102 · When is a repository licence checked?**
+    - Statement: "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." (2026-12-09)
+    - Answer: Check at install and on upgrade against the selected source.
+    - Cost: Re-evaluate a changed licence before applying an upgrade.
+    - Not taken: A recurring network lookup on every run.
+    - Source: DESIGN-COMPUTE.md, CO-102, 2026-12-09.
+
+985. **CO-103 · Who pays a direct provider's overrun?**
+    - Statement: Asked "Open question 3 of 5 (design, Q-BAL-16, direct-call overcharges): on the direct path, a device calls an inference provider itself. If the provider charges more than the call's budget reservation, for example because it served a costlier model than the device declared, who pays the rest? The recommended answer stands as the design until you decide.": "Charge past the budget", whose option read "URnetwork pays nothing extra, but budget caps break: an agent at $4.90 of its $5 budget could reserve $0.05 and be charged $2." (2026-12-09)
+    - Answer: Charge the network the full amount the direct provider bills.
+    - Cost: Record the discrepancy and reconcile the provider's invoice.
+    - Not taken: Silently absorbing every overrun.
+    - Source: DESIGN-COMPUTE.md, CO-103, 2026-12-09.
+
+986. **CO-104 · Can a provider continue after exceeding budget?**
+    - Statement: "The provider running past the budget should alert the user if they want to keep using that provider, and also we need a server/grafana/inference to track the occurence of such overruns and to update server/monitor probe to detect and alert on such overruns" (2026-12-09, sent right after CO-103)
+    - Answer: Alert the network and ask before further use under the overrun rules.
+    - Cost: Keep a durable stop and an explicit restart decision.
+    - Not taken: Continuing indefinitely without notice.
+    - Source: DESIGN-COMPUTE.md, CO-104, 2026-12-09.
+
+987. **CO-105 · How does Linux ur update itself?**
+    - Statement: Asked "Open question 4 of 5 (design, Q-REPO-6, Linux updates): version 1 ships no apt or yum repository (owner decision 213). How do Linux users update `ur`? The design is already written to the recommended answer, marked "proposed".": "A self-updater", whose option read "`ur` checks the signed SHA256SUMS file and updates itself." The options not chosen were "Re-run the verified installer (Recommended)" and "apt and yum repositories later". Decides DESIGN.md's Q-REPO-6 (2026-12-09)
+    - Answer: Verify the signed sums before switching and test the replacement.
+    - Cost: Keep a recoverable previous executable.
+    - Not taken: Replacing the running build from an unverified download.
+    - Source: DESIGN-COMPUTE.md, CO-105, 2026-12-09.
+
+988. **CO-106 · When does the overrun change apply?**
+    - Statement: Answered entry 16's owner question: Q-OVR-1, asked "When should your answer be built?": "In the second pass", whose option read "M12b first builds the absorption the current design describes, and the second pass replaces it. Until then URnetwork pays overruns, up to $5 per network at once." The option not chosen was "Before the merge, with M12b (Recommended)" (2026-12-09)
+    - Answer: Deliver the revised treatment in the second pass.
+    - Cost: Bridge the initial accounting path to the later policy.
+    - Not taken: Changing the initial milestone retroactively.
+    - Source: DESIGN-COMPUTE.md, CO-106, 2026-12-09.
+
+989. **CO-107 · When does the updater ship?**
+    - Statement: Answered entry 17's owner question: Q-UPD-1, asked "When should the self-updater be built?": "Before the merge, with M6 (Recommended)", whose option read "`ur update`, the daily check and the release layout ship in the first release, so every Linux install can update itself from the start. About 1 to 1.5 engineer-months, and 11 of its 12 tests gate version 0." The option not chosen was "In the second pass" (2026-12-09)
+    - Answer: Include updates before the merge with M6.
+    - Cost: Release artifacts and installer layout must agree at that milestone.
+    - Not taken: Deferral until after the merge.
+    - Source: DESIGN-COMPUTE.md, CO-107, 2026-12-09.
+
+990. **CO-108 · Can a person use a Google AI plan?**
+    - Statement: "In our DESIGN-SECOND-PASS.md I also want to let people connect their google ultra antigravity subscriptions the same way we do grok and openai." (2026-12-10)
+    - Answer: Connect the person's existing Google AI plan through their own supported runtime.
+    - Cost: Preserve the plan's sign-in and availability checks.
+    - Not taken: Assuming a generic API key grants plan access.
+    - Source: DESIGN-COMPUTE.md, CO-108, 2026-12-10.
+
+991. **CO-109 · Where does the Google plan run?**
+    - Statement: Answered entry 18's owner question: Q-GPLAN-1, asked "How should people use their Google plan in sidecar?": "Their own Antigravity, run by sidecar (Recommended)", whose option read "Sign in to Google once on each computer, or in your enclave, through Google's own Antigravity. Sidecar runs it for whole tasks on Gemini 4 and the plan's Claude models, from any of your devices, and never holds the login. Google's terms allow it. About 1.5 to 2.5 engineer-months." The options not chosen were "That, plus their own Gemini API key", "A login like ChatGPT's and Grok's" and "Wait for an official route" (2026-12-10)
+    - Answer: Use the person's own Antigravity signed in on their device.
+    - Cost: The selected device and application must be available.
+    - Not taken: Moving the login into a shared service.
+    - Source: DESIGN-COMPUTE.md, CO-109, 2026-12-10.
+
+992. **CO-110 · How is unwanted Burner mail reviewed?**
+    - Statement: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md call it "Block Wizard"" (2026-12-10; sent twice, the second time with its name; its first sentence and its name are DESIGN-UI.md's UI-53)
+    - Answer: Offer a guided cleanup of likely spam and mailing lists.
+    - Cost: Gather candidates without acting before review.
+    - Not taken: Automatically unsubscribing every candidate.
+    - Source: DESIGN-COMPUTE.md, CO-110, 2026-12-10.
+
+993. **CO-111 · What happens after a block?**
+    - Statement: Answered entry 19's owner question: Q-BW-1, asked "What should blocking a person do?": "Bounce everyone", whose option read "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered." The options not chosen were "Quiet for people (Recommended)" and "Bounce, with a quiet choice" (2026-12-10)
+    - Answer: Bounce blocked mail and keep any unsubscribe or reply under its own approval.
+    - Cost: Track block state separately from outgoing requests.
+    - Not taken: Treating a block as permission to POST.
+    - Source: DESIGN-COMPUTE.md, CO-111, 2026-12-10.
+
+994. **CO-112 · How can a person keep work from a model lab?**
+    - Statement: "i want to include this option as a choice in the what the user cases about path: `Disconnect your data from front the frontier labs with true privacy` I hear people are concerned with frontier models taking their ip and killing their business." then: "The "what you care about" screen in in the mmm/outreach plan. It's the first email step" (2026-12-11; the answer and its follow-up are mmm/outbound/PLAN.md's, Q-OB-55 to Q-OB-59)
+    - Answer: Apply the requested provider restrictions to each route and handoff.
+    - Cost: Some integrations become unavailable under the stricter floor.
+    - Not taken: Letting a fallback bypass the restriction.
+    - Source: DESIGN-COMPUTE.md, CO-112, 2026-12-11.
+
+995. **CO-113 · Which seller runs a verified call?**
+    - Statement: "using tee you can find the cheapest energy to run models any where in the world, it doesn't matter who or where it runs" (2026-12-11)
+    - Answer: Select eligible verified sellers by price under the stated placement rules.
+    - Cost: Maintain current evidence, residency and pricing.
+    - Not taken: Selecting an unverified cheaper seller.
+    - Source: DESIGN-COMPUTE.md, CO-113, 2026-12-11.
+
+996. **CO-114 · Which Harness improvements should be adopted?**
+    - Statement: "can we include the learnings from Google Harness2 in our harness? `https://github.com/google-research/harness2` would it be easier for us to maintain a fork of PiGo that includes additional features like Harness2 recursive harness improvement?" (2026-12-11; "PiGo" is PiG, §7.3)
+    - Answer: Bring the selected Harness2 behavior into sidecar's own Harness.
+    - Cost: Port and test the useful behavior.
+    - Not taken: Maintaining a separate PiG fork.
+    - Source: DESIGN-COMPUTE.md, CO-114, 2026-12-11.
+
+997. **CO-115 · How far does the provider fence extend?**
+    - Statement: Answered entry 20's owner questions, each with its recommended option: Q-FL-1, "Everything (Recommended)": TEE only and a Team floor keep everything sidecar hands the labs: no tasks to the person's own lab harness sessions, MCP gives files, mail and history only to harnesses whose model calls go through ur's gateway, and an agent's message to support asks the person first; Q-FL-2, "A line per harness (Recommended)": ur install's one preview names the company that reads what each harness reads through sidecar; Q-FL-3, "Two rows (Recommended)": "Your own plans" and "Your own harnesses" on the Bot page and the security page; Q-FL-4, "Yes, checked (Recommended)": each lab disclosure names the lab's training setting, where it is and its default ("not stated" where the lab doesn't say), re-read before each release; Q-FL-5, "Two small now (Recommended)": the ur install line (M3) and the training lines (M11) before the merge; the rest in the second pass; and, for the outbound plan, Q-OB-56 "As a headache (Recommended)", Q-OB-57 "Its own (Recommended)", Q-OB-58 "A person only (Recommended)" and Q-OB-59 "Its own diagnostic (Recommended)" (2026-12-11)
+    - Answer: Apply the selected disclosure and TEE rules to everything sidecar hands to the labs.
+    - Cost: Check attached sessions as well as direct calls.
+    - Not taken: Protecting the primary prompt alone.
+    - Source: DESIGN-COMPUTE.md, CO-115, 2026-12-11.
+
+998. **CO-116 · Which sellers may compete?**
+    - Statement: Answered entry 21's owner questions, one at a time: Q-TEE-1, "Verified sellers compete (Recommended)", the claim reading "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it."; Q-TEE-2, "Opt-in per model (Recommended)"; Q-TEE-4, ""Cheapest by" (Recommended)"; Q-TEE-5, "After launch", over "Ask now (Recommended)"; Q-TEE-6, "Any TEE, disclosed", over "Named holders by default (Recommended)"; Q-TEE-7, "Yes, with limits (Recommended)"; Q-TEE-8, "Any named evidence (Recommended)"; Q-TEE-9, "Opt-in (Recommended)"; Q-TEE-11, "Allow, disclosed (Recommended)"; Q-TEE-12, "Any TEE", over "Named holders only (Recommended)"; Q-TEE-13, "Never pay, screen (Recommended)"; Q-TEE-15, "Not now (Recommended)"; Q-TEE-16, "All in second pass", over "Part before merge (Recommended)" (2026-12-11)
+    - Answer: Apply the recorded attestation, placement and custody rules before ranking sellers.
+    - Cost: Verify each eligible instance and enforce the floor.
+    - Not taken: Treating a seller's self-description as proof.
+    - Source: DESIGN-COMPUTE.md, CO-116, 2026-12-11.
+
+999. **CO-117 · Which Harness remains?**
+    - Statement: Answered entry 22's owner questions (2026-12-11): Q-HIMP-1, first with a question, "PiG doesn't run in the browser? Whyi is PiG 1m+ lines of code and making our own harness only 9k lines of code?", then, told that PiG's agent loop is about 9,400 lines, like the Harness's, and that its other 1.2 million are the rest of the Pi product (the coding app, Chord, durable execution, provider clients, the TUI and vendored libraries): "Our own harness (Recommended)"; Q-HIMP-2: "Opt-in per program"; Q-HIMP-3: "Proposer only (Recommended)"; Q-HIMP-4: "Within today's cap (Recommended)"; Q-HIMP-5: "Through evals, by tap (Recommended)"; Q-HIMP-6: "Ideas, not code (Recommended)"; Q-HIMP-7: "Drop PiG"; Q-HIMP-8 not asked, moot after Q-HIMP-7. And, while answering entry 21's questions: "our harness can just be sidecar/harness", then, asked what was meant: "it's own package, if we can follow the dependency rules in connect/CODESTYLE.md". Then the two questions those answers raised: Q-HIMP-19, told that the rules allow the package only with new seams in the root package: "Keep it in the root"; and Q-HIMP-20, whether the current build drops PiG now: "Drop it now (Recommended)" (2026-12-11)
+    - Answer: Remove PiG before merge and keep the selected refinements in sidecar's Harness. Supersedes QD-1649.
+    - Cost: Retire the peer, update its tests and keep the HIMP-12 gate.
+    - Not taken: QD-1649's earlier choice to keep PiG.
+    - Source: DESIGN-COMPUTE.md, CO-117, 2026-12-11.
+
+1000. **CO-118 · When is a compute upgrade offered?**
+    - Statement: "I need to start planning out the compute subscription tier and how it upsells in the apps. When a user interacts with something and they don't have enough compute balance, the subscription needs to pop up. If they are already subscribed, we need to show the next tier. If they are at max tier and on a device that can buy compute credits, we need to offer to buy compute credits. The compute subscription tiers should be 1. mini, enough to run an enclave every month for mail and indexing, not much more 2. pro, enough to run an enclave and some compute credits each month 3. ultra, pro plus more compute credits. We should sell compute credits in increments of $5. There is one global price for compute credits. Compute will not be part of onboarding. the initial suggestions in the app should be to set up local (burner, bot), try it out, and then pay for compute enclave and models. Does that make sense? Please help me set the pricing for the compute sub tiers." (2026-12-15)
+    - Answer: Offer an upgrade when the balance cannot fund the requested action.
+    - Cost: Estimate the action and preserve the interrupted flow.
+    - Not taken: Failing without a way to continue.
+    - Source: DESIGN-COMPUTE.md, CO-118, 2026-12-15.
+
+1001. **CO-119 · How is enclave time funded?**
+    - Statement: "Also when starting an enclabe, it shoudl reserve its credit for the full month, so it doesn't run out of balance due to model usage part way through the month. Starting an enclave should have the option to reserve the full month ahead of time, and get a prorated refund if the enclave shuts down early." (2026-12-15)
+    - Answer: Reserve a month of service at startup.
+    - Cost: Check funds and show the reservation before creation.
+    - Not taken: Starting without funds for the reserved interval.
+    - Source: DESIGN-COMPUTE.md, CO-119, 2026-12-15.
+
+1002. **CO-120 · Which purchase and shape choices ship?**
+    - Statement: "We need to be able to use the smallest enclave. I don't like losing money on the mini sub to apple. I suggest for apple we only sell compute pro and ultra. Only android and stripe get compute mini.  We should also allow paying for comptute credits with crypto. There are no yearly versions of the compute subs." (2026-12-15; its limit on Apple superseded by CO-121)
+    - Answer: Include the smallest shape and crypto purchases with monthly compute tiers.
+    - Cost: Support another purchase rail and test the smallest host.
+    - Not taken: Yearly compute tiers.
+    - Source: DESIGN-COMPUTE.md, CO-120, 2026-12-15.
+
+1003. **CO-121 · Where are prices shown?**
+    - Statement: "Ok we can sell compute mini in all apps for 14.99, compute pro for 29.99, and compute ultra for 99.99" (2026-12-15)
+    - Answer: Show current tier prices across the apps.
+    - Cost: Keep storefront and catalog values synchronized.
+    - Not taken: Relying on a separate website.
+    - Source: DESIGN-COMPUTE.md, CO-121, 2026-12-15.
+
+1004. **CO-122 · What do Team and compute subscriptions include?**
+    - Statement: "I want to mock up how the products page looks with the compute pricing. I think the compute subs should include a pro level netework sub automatically. team plans should share a compute balance across all team members, and have the option to bill per usage based on on demand renewal. All plans should be able to automatically add compute credit based on demand, with a paygo stripe subscription (set from the web)." (2026-12-15)
+    - Answer: Include Pro in compute tiers and apply the defined Team billing rules.
+    - Cost: Keep shared usage and authorized billing roles distinct.
+    - Not taken: Charging the same included entitlement twice.
+    - Source: DESIGN-COMPUTE.md, CO-122, 2026-12-15.
+
+1005. **CO-123 · How are plans compared?**
+    - Statement: "So I think our plans are actually Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team" (2026-12-15)
+    - Answer: Use the six plans in the selected order.
+    - Cost: Keep the comparison consistent across surfaces.
+    - Not taken: A different plan order on each surface.
+    - Source: DESIGN-COMPUTE.md, CO-123, 2026-12-15.
+
+1006. **CO-124 · How is pay as you go billed?**
+    - Statement: Answered entry 23's Q-TIER-13, how pay as you go bills: "` metered Stripe subscription` agree" (2026-12-15)
+    - Answer: Use Stripe metered billing for eligible customers.
+    - Cost: Reconcile billed usage against the ledger.
+    - Not taken: A fixed charge unrelated to usage.
+    - Source: DESIGN-COMPUTE.md, CO-124, 2026-12-15.
+
+1007. **CO-125 · Which storage is included?**
+    - Statement: ""Mail and search enclave" for community and pro should be "self-service cloud", "Monthly compute" for community and pro should be "local", We also need a storage budget for each tier: community and pro have "local islands", compute plans and teams get storage billed on compute credits. We need a pricing list of how many compute credits each of these costs: 1 day enclave, million model tokens per model, 1GB storage per month"; then: "We need to add web search to the credits table also and the features table." (2026-12-15)
+    - Answer: Distinguish Community and Pro entitlements from billed hosted storage.
+    - Cost: Keep hosted byte costs visible.
+    - Not taken: Promising Pro a fixed hosted-storage allowance.
+    - Source: DESIGN-COMPUTE.md, CO-125, 2026-12-15.
+
+1008. **CO-126 · How is storage priced?**
+    - Statement: "Storage should be $0.05 gb/month" (2026-12-15)
+    - Answer: Use $0.05 per GB-month under the defined storage policy.
+    - Cost: Meter retained bytes over time.
+    - Not taken: Treating live bytes alone as billable.
+    - Source: DESIGN-COMPUTE.md, CO-126, 2026-12-15.
+
+1009. **CO-127 · How is the price list denominated?**
+    - Statement: "Let's do "Private models, per 10 million tokens". "Monthly compute" should be in compute credits not dollars" (2026-12-15)
+    - Answer: Quote private models per ten million tokens and show plan allowances in compute credits.
+    - Cost: Normalize the compared prices and units.
+    - Not taken: Mixing token units in a single table.
+    - Source: DESIGN-COMPUTE.md, CO-127, 2026-12-15.
+
+1010. **CO-128 · What does the comparison call billing?**
+    - Statement: ""$5 credits and pay as you go" should be "Compute credits and pay as you go"" (2026-12-15)
+    - Answer: Use the compute credits and pay as you go row.
+    - Cost: Keep labels aligned with purchase behavior.
+    - Not taken: One undifferentiated usage label.
+    - Source: DESIGN-COMPUTE.md, CO-128, 2026-12-15.
+
+1011. **CO-129 · Which tier and billing choices apply?**
+    - Statement: Answered entry 23's questions, one at a time (2026-12-15): Q-TIER-1, "As recommended (Recommended)"; Q-TIER-2, "Becomes credits (Recommended)"; Q-TIER-3, "Own checkout only (Recommended)"; Q-TIER-4, "Credits only (Recommended)"; Q-TIER-5, "Yes, within its budget (Recommended)"; Q-TIER-6, "As recommended (Recommended)"; Q-TIER-7, "Never expire (Recommended)"; Q-TIER-8, "cpu-1 default + fit test (Recommended)"; Q-TIER-9, "Add cpu-2s (Recommended)"; Q-TIER-10, "As recommended (Recommended)"; Q-TIER-11, "One group, compute above Pro (Recommended)"; Q-TIER-12, "Keep Mini at 5 credits"; Q-TIER-14, "As recommended (Recommended)"; Q-TIER-15, "Replace it (Recommended)"; Q-TIER-16, "As recommended (Recommended)"; Q-TIER-17, "After use or dismissal (Recommended)"; Q-TIER-18, "As in the mock (Recommended)"; Q-TIER-19, "Before the merge (Recommended)"; Q-TIER-20, "Check before launch (Recommended)"; Q-TIER-21, "No included GB (Recommended)"; Q-TIER-22, "Read-only, delete after 30 days"; Q-TIER-23, "bytes stored, hourly. storage also changes the transfer balance for transfer in and out"; Q-TIER-24, the owner's own line: "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you."; then, later the same day, the page's three copy questions: Q-TIER-25, in the owner's own words: "credits on every plan for enclave and model. also note that local and self-hosted is available on every plan also"; Q-TIER-26, ""Mail and indexing enclave" (Recommended)"; and Q-TIER-27, "Keep "Local islands""
+    - Answer: Use the recorded answers for tier scope, purchases and usage.
+    - Cost: Test each entitlement and billing boundary.
+    - Not taken: Assuming all plans have the same charging rules.
+    - Source: DESIGN-COMPUTE.md, CO-129, 2026-12-15.
+
+1012. **CO-130 · Which plans can use custom domains?**
+    - Statement: "We need to add custom domains available on all the plans" (2026-12-15)
+    - Answer: Allow custom domains on every plan.
+    - Cost: Check ownership and DNS on every tier.
+    - Not taken: Requiring a paid tier solely for a domain.
+    - Source: DESIGN-COMPUTE.md, CO-130, 2026-12-15.
+
+1013. **CO-131 · Which networking features are common?**
+    - Statement: "TLS edge, mail, ip routing, conencted harnesses are available on all plans also" (2026-12-15)
+    - Answer: Include TLS edge, mail, IP routing and connected harnesses on every plan.
+    - Cost: Keep eligibility consistent across entry points.
+    - Not taken: Treating those capabilities as compute upgrades.
+    - Source: DESIGN-COMPUTE.md, CO-131, 2026-12-15.
+
+1014. **CO-132 · How are mentor and reviewer distinguished?**
+    - Statement: "Also in our harness, is there a difference between a mentor and a reviewer? Is there a case where having a mentor and reviewer make sense?" (2026-12-15)
+    - Answer: Separate guidance during a run from independent review at delivery.
+    - Cost: Show both choices and their costs separately.
+    - Not taken: Combining their permissions and settings.
+    - Source: DESIGN-COMPUTE.md, CO-132, 2026-12-15.
+
+1015. **CO-133 · When does independent review run?**
+    - Statement: "` - Add an optional independent reviewer that checks only at delivery. Offer it on programs and unattended runs, and default it to a different model family.` let's add this to DESIGN-SECOND-PASS.md" (2026-12-15)
+    - Answer: Offer independent review at delivery for programs and unattended work, by another family by default.
+    - Cost: Reserve the extra model call and handle an adverse verdict.
+    - Not taken: Treating the original model as its own independent reviewer.
+    - Source: DESIGN-COMPUTE.md, CO-133, 2026-12-15.
+
+1016. **CO-134 · What follows a failed review?**
+    - Statement: Answered entry 24's questions, one at a time (2026-12-15): Q-IREV-1, "Task, result, evidence (Recommended)"; Q-IREV-2, "Once, before delivery (Recommended)"; Q-IREV-3, "Pass/fail + severity + reasons (Recommended)"; Q-IREV-4, "One retry, within the 3 (Recommended)"; Q-IREV-5, "Wait for my approval (Recommended)"; Q-IREV-6, "Strongest other family (Recommended)"; Q-IREV-7, "On for all unattended runs"; Q-IREV-8, "Same rules as the mentor (Recommended)"; Q-IREV-9, "Mentor = coach, reviewer = check (Recommended)"; Q-IREV-10, "Skip the mentor's check (Recommended)"; Q-IREV-11, "Separate setting, bench-measured (Recommended)"; Q-IREV-12, "Hold two checks up front (Recommended)"; Q-IREV-13, "7 days, then drop (Recommended)"; Q-IREV-14, "Second pass (Recommended)"
+    - Answer: Apply the recorded retry and human-decision rules, including the seven-day wait.
+    - Cost: Keep a pending action and its deadline.
+    - Not taken: Sending an unattended result despite a second failure.
+    - Source: DESIGN-COMPUTE.md, CO-134, 2026-12-15.
+
+1017. **CO-135 · How should the Harness use cached inputs?**
+    - Statement: "I see that model pricing for cached tokens is much cheaper. How can our harness maximize cached token usage?" (2026-12-15)
+    - Answer: Reuse eligible stable prefixes to reduce input charges.
+    - Cost: Maintain cache affinity within privacy boundaries.
+    - Not taken: Sending a fresh prefix for every sibling call.
+    - Source: DESIGN-COMPUTE.md, CO-135, 2026-12-15.
+
+1018. **CO-136 · What is cache efficiency for?**
+    - Statement: "`I can write these seven up as entry 25 in the design addendum.` go ahead. we need to maximize cache efficiency to minimize cost" (2026-12-15)
+    - Answer: Optimize total cost with reusable context and explicit cache-write prices.
+    - Cost: Compare warm-up costs with likely savings.
+    - Not taken: Counting a cache hit as automatically cheaper.
+    - Source: DESIGN-COMPUTE.md, CO-136, 2026-12-15.
+
+1019. **CO-137 · What cache performance is measured?**
+    - Statement: Answered entry 25's questions, one at a time (2026-12-15): Q-CACHE-1, "On the meter line (Recommended)"; Q-CACHE-2, first asking "Help me evaluate the cache efficiency we need to be able to run 1b tokens using 5 compute credits using a reasonable qwen model", then "95% goal, 80% floor (Recommended)"; Q-CACHE-3, "Head of the first message (Recommended)"; Q-CACHE-4, as the research revised it, "Parent's full list + guardrail (Recommended)"; Q-CACHE-5, "Root's key; window = provider lifetime (Recommended)"; Q-CACHE-6, "Measured window, your cap (Recommended)", and the cap, "30 minutes (Recommended)"; Q-CACHE-18, on bringing D-TEE-8's instance pin forward, "Pin before the merge (Recommended)"; Q-CACHE-7, "Warm first, then fan out (Recommended)"; Q-CACHE-8, "Only when the math pays (Recommended)"; Q-CACHE-9, as the research revised it, "Ping when it pays (Recommended)"; Q-CACHE-10, "Drop unsalted markers + key (Recommended)"; Q-CACHE-11, "All but conversation-ending calls (Recommended)"; Q-CACHE-12, "Separate write price + line (Recommended)"; Q-CACHE-13, "Append, never edit, forked (Recommended)"; Q-CACHE-14, "Per model, bench decides (Recommended)"; Q-CACHE-15, as the research revised it, "Auto, with Off enforcing in-memory (Recommended)"; Q-CACHE-16, "Core before the merge (Recommended)"; and Q-CACHE-17, the research's question on a public head before the salt, "Salt first; measure, decide later (Recommended)".
+    - Answer: Use a 95% goal and an 80% floor with the selected measurement rules.
+    - Cost: Measure actual provider usage and alert on misses.
+    - Not taken: Reporting projected hits as observed usage.
+    - Source: DESIGN-COMPUTE.md, CO-137, 2026-12-15.
+
+1020. **CO-138 · How is retention funded?**
+    - Statement: "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period." (2026-12-16)
+    - Answer: Reserve through the maximum applicable retention period, even for bytes deleted today.
+    - Cost: Keep a rolling reserve while data remains recoverable.
+    - Not taken: Releasing all funds when a user presses Delete.
+    - Source: DESIGN-COMPUTE.md, CO-138, 2026-12-16.
+
+1021. **CO-139 · What does the reserve cover?**
+    - Statement: Answered the retention reserve's questions, one at a time (2026-12-16): Q-TIER-28, "30 days for every byte (Recommended)"; Q-TIER-29, "Hourly (Recommended)"; Q-TIER-30, "Full price (Recommended)"; Q-TIER-31, "Excluded unless hosted (Recommended)"; Q-TIER-32, "One reserve per network (Recommended)"; Q-TIER-33, "Plan credits first (Recommended)"; Q-TIER-34, "Estimate above 1 credit (Recommended)"; Q-TIER-35, "Not counted (Recommended)"; Q-TIER-36, "Stay charged and reserved (Recommended)"
+    - Answer: Apply the selected retention period to every billable byte.
+    - Cost: Track each byte class without double charging.
+    - Not taken: Reserving only part of the retained data.
+    - Source: DESIGN-COMPUTE.md, CO-139, 2026-12-16.
+
+1022. **CO-140 · When do credits expire?**
+    - Statement: on credit expiry: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down."; "This protects us for example if we stop selling compute, we can wind it down one year later"; then, asked what restarts the clock, "Any credit added (Recommended)"; and, asked about credits an App Store subscription grants, "Same rule for all" (2026-12-16)
+    - Answer: Use one year from the last qualifying credit addition under D-TIER-39.
+    - Cost: Track the latest qualifying addition and the expiry boundary.
+    - Not taken: Keeping purchased credits forever or using the old short keeps.
+    - Source: DESIGN-COMPUTE.md, CO-140, 2026-12-16.
+
+1023. **CO-143 · What can launch on Cathedral?**
+    - Statement: “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13).
+    - Answer: Offer own cloud and Cathedral as provided, disclosing command access. Preserve the separate TEE gates.
+    - Cost: Show the actual access boundary before provisioning.
+    - Not taken: Labeling a shared guest as an individually attested TEE.
+    - Source: DESIGN-COMPUTE.md, CO-143, 2026-11-27.
+
+## Interface and product decisions
+
+1024. **UI-23 · Which sharing paths need a short flow?**
+    - Statement: "There are a couple sharing use cases i want to make sure sidecar makes super easy "one click"" The first is sign-in at the TLS edge (DESIGN.md owner decisions 811 to 813): one switch on a published name, and the sidecar's front ends TLS on the hosting device, signs visitors in with URnetwork (the network's members, any URnetwork account, `accounts`, or invited accounts, `invited`) and passes each request to the app as plain HTTP, a signed-in one with `Authorization: Bearer` and a JWT of at most 5 minutes naming the visitor's account, network id, network name and the client that signed in; each route is `required`, `optional` or `public`. The name's owner may also have visitors pay for their own data, Off, Ask or Required, through an "accept charge" permission at sign-in, with no cap: the edge charges only bytes carried, closing the page stops them, and the grant is bound to the visitor's address. The second is programs in the Harness (DESIGN-COMPUTE.md CO-50 and CO-51, §29): every agent belongs to the program that started it, a prompt or an imported program; the bot lists programs; a program exports verbatim or as the piece a goal needs, and can be favorited, shared and imported as a `.agentx` file, a tar.gz; it can run on a schedule under approvals given ahead, pausing for anything else; and a shared program has a permalink its sharer's own devices serve through the TLS edge, at a reserved host of the sharer's own, `programs-<h>.<net>.ur.network` (`<h>` from the sharer's member id, so a Team member's link never reaches another member's device), on every plan until revoked, its description public and its agent graph and Import for anyone signed in with URnetwork.
+    - Answer: Offer the requested sharing actions with sign-in and audience review.
+    - Cost: Bind the preview to the actual shared object.
+    - Not taken: An unrestricted public link by default.
+    - Source: DESIGN-UI.md, UI-23, 2026-11-30.
+
+1025. **UI-24 · Where is Community storage kept?**
+    - Statement: "We need to change the storage plan for the community free edition to only local storage. Local storage means evs files are stored locally, with unbounded or bounded size (configurable). This means that each device sees its own storage. If there is an indexer, the indexer becomes the single local storage for all devices." Then, added while its questions were asked: "When the network upgrades to a pro or team, the local files should sync to the hosted files. There should be a banner in the app that has unmigrated local content that launches a migration wizard flow to complete the migration." and "Anytime there are local files that are not synced to evs, the local migration bar should appear in the app that launches the wizard." The screens are Account › Storage's, ST1 to ST17: the migration bar in every app, its wizard and its variants, the storage settings, the sync status, the store indexer's designation and a store enclave's balance running out, and, from the last round, pairing two devices (ST18). The owner's answers that concern the UI are Q-UI-57 to Q-UI-64, Q-UI-70 to Q-UI-72 and Q-UI-80 to Q-UI-83, those from Q-UI-62 on given later the same day.
+    - Answer: Explain local EVS storage and the role of each paired device.
+    - Cost: Show availability and the local store's holder.
+    - Not taken: Implying a hosted copy exists on the free plan.
+    - Source: DESIGN-UI.md, UI-24, 2026-12-01.
+
+1026. **UI-25 · How can a person keep a persistent indexer?**
+    - Statement: having asked "Do any of our enclave providers offer persistent storage?", which none documents (DESIGN-COMPUTE.md §4.4, §11.9), the owner: "Why don't we just add an enclave wizard to the app that also takes a gcp, aws, or cloudflare login, and sets up the indexer or enclave for you on one of those clouds. The customer would pay their account on each platform, it would not be billed through us. Does that make sense?" The screens are the cloud setup wizard's, CL1 to CL9, and its management screen, CL10; the owner's answers are Q-UI-65 to Q-UI-69.
+    - Answer: Offer setup in the person's own cloud with its access and billing disclosures.
+    - Cost: Cloud-specific setup and key removal flows.
+    - Not taken: Assuming an ephemeral guest has persistent storage.
+    - Source: DESIGN-UI.md, UI-25, 2026-12-01.
+
+1027. **UI-26 · What belongs on the desktop menu?**
+    - Statement: "can the desktop menu bar apps show the peer clients and active listeners on the network in the menu, similar to the tailscale menu bar apps? This allows quick viewing of clients and listeners on the network." Then, the same day: "The listener info might come from sidecar and might need to be added to the sidecar design plan at sidecar/DESIGN-UI.md." The menu is D1 to D3 below. Its listeners are Account › Bridge's entries (Q-UI-29) under DESIGN-COMPUTE §26's rules, read through `Sidecar.Listeners()`. Its peer clients are the network's devices, which the apps already read.
+    - Answer: Show peer clients and active listeners with the actions available for each.
+    - Cost: Keep reach and listener status current.
+    - Not taken: A menu containing only a connection switch.
+    - Source: DESIGN-UI.md, UI-26, 2026-12-01.
+
+1028. **UI-27 · How do programs show activity?**
+    - Statement: "In the harness ui, i want each program to have a progress indicator and a busy indicator. The progress indicator should be a progress bar to indicates progress towards the current program goal. the busy indicator should indicate activity on that program. The programs should be able to self report their current goal and progress. a program can be "indefinite" and not have a current progress goal. in that case the progress indicator should be an "indefinite" indicator of open work. ideally programs are structured as discrete units of work that can track progress. can we make that generic in the harness ui? update DESIGN-UI.md . Let's explore a generic program framework design here and answer all questions." The design is "Program progress and activity" under Bot: screens T25 to T27, the desktop menu's Programs (D4), and the indicators on T1, T2, T5, T8, T13 and T14. The owner decided its questions, Q-UI-84 to Q-UI-106, one at a time (UI-28).
+    - Answer: Give each program a progress bar and a separate busy state.
+    - Cost: Retain plan progress and live activity independently.
+    - Not taken: Inferring progress from elapsed time.
+    - Source: DESIGN-UI.md, UI-27, 2026-12-03.
+
+1029. **UI-28 · How do program steps update?**
+    - Statement: Q-UI-84: "Harness measures it (Recommended)"
+      - Q-UI-85: "Whole plan each time (Recommended)"
+      - Q-UI-86: "The first agent's (Recommended)"
+      - Q-UI-87: "Yes, optional (Recommended)"
+      - Q-UI-88: "Add a time-left guess"
+      - Q-UI-89: "Still stripes + count (Recommended)"
+      - Q-UI-90: "Four states + chip (Recommended)"
+      - Q-UI-91: "Moves back, says why (Recommended)"
+      - Q-UI-92: "Label it, plain text (Recommended)"
+      - Q-UI-93: "Use tiered rendering. Smaller steps render cleanly on all devices. Allow for larger steps and use a different rending mode for those. We need to have this type of size adaptize design generally."
+      - Q-UI-106, asked from that answer: "Steps hold item lists (Recommended)"
+      - Q-UI-94: "Live if linked, else 1 min (Recommended)"
+      - Q-UI-95: "Newest run + "+1 run" (Recommended)"
+      - Q-UI-96: "Freeze and say why (Recommended)"
+      - Q-UI-97: "Add a Programs submenu"
+      - Q-UI-98: "No (Recommended)"
+      - Q-UI-99: "Needs you + opt-in finish (Recommended)"
+      - Q-UI-100: "Busy dot now, bar later (Recommended)"
+      - Q-UI-101: "Reminded, like summaries"
+      - Q-UI-102: "No, steer instead (Recommended)"
+      - Q-UI-103: "Agents split it, for now (Recommended)"
+      - Q-UI-105: "Its steps, after sign-in (Recommended)"
+      - Q-UI-104, on screen readers and reduced motion, wasn't asked: it has no real alternative.
+    - Answer: Show the current plan and its item lists, including revised estimates and frozen states.
+    - Cost: Handle stale updates, concurrent runs and unlinked clients.
+    - Not taken: Silently treating a revised plan as monotonic progress.
+    - Source: DESIGN-UI.md, UI-28, 2026-12-03.
+
+1030. **UI-29 · How is a second model paired?**
+    - Statement: "The ui should support reviewer pairing and make it easy to set up"
+    - Answer: Make pairing easy to set up from the model controls.
+    - Cost: Check compatible models and added cost.
+    - Not taken: Requiring hand-edited settings.
+    - Source: DESIGN-UI.md, UI-29, 2026-12-04.
+
+1031. **UI-30 · How is the pairing choice presented?**
+    - Statement: Q-UI-107: "Suggested, plus a default (Recommended)"
+    - Answer: Use the selected pairing control in the Harness UI.
+    - Cost: Show the choice together with the primary model.
+    - Not taken: An opaque automatic pairing.
+    - Source: DESIGN-UI.md, UI-30, 2026-12-04.
+
+1032. **UI-31 · How does the UI explain the benefit?**
+    - Statement: "The add reviewer ui needs ot explain that pairing a more powerful model with a lesser model is a great way to get more value from the lesser model at a small cost. We need to lean into the idea of how to get more value from your ai and add these amplifiers to our harness."
+    - Answer: Explain how a stronger model can help a less expensive one and what the added calls cost.
+    - Cost: Carry prices into the pairing preview.
+    - Not taken: Promising savings without context.
+    - Source: DESIGN-UI.md, UI-31, 2026-12-04.
+
+1033. **UI-32 · What opens on a terminal?**
+    - Statement: "I want the `ur` command in a ttl terminal to launch a terminal version of the harness, with the layout from top to bottom [session text][prompt][pills]. Arrow down from the prompt goes to pills. Escape from pills focuses prompt. Each pill is a full screen take over. Ctrl-c clears prompt. arrow up on prompt goes into prompt history. escape exits prompt history. ctrl-r searches. I want to reduce modality of our textural cli to make it easier to user. escape always goes to the prompt. ctrl-c always clears the prompt."
+    - Answer: Launch the Harness console with history, prompt and controls.
+    - Cost: Implement keyboard navigation and layout resizing.
+    - Not taken: A help page on interactive launch.
+    - Source: DESIGN-UI.md, UI-32, 2026-12-04.
+
+1034. **UI-33 · How is the CLI introduced?**
+    - Statement: "Also on the ur.io /cli page, I want the headline to be "get more from your api". The supporting stats are ``` Get more from your api / Stats: / 10x value from api tokens by pairing smaller models with a larger mentor / 5x fewer deviations - Goal focused harness keeps models focused on delivering value / Zero lock in - Mix and match any model and coordinate across machines, including tee for complete privacy / Zero extra charge for privacy - End to end encryption tools built in - file storage, email ``` All the technical features can be boxes below that like on sidecar/README.md , that link into the docs. I want our focus for our sidecar to get more from your api - how we can make it cheaper and easier for people to get value from ai."
+    - Answer: Lead with the benefits and examples on the CLI page. UI-37 sets the final heading.
+    - Cost: Maintain examples for the available features.
+    - Not taken: Leading with a reference manual.
+    - Source: DESIGN-UI.md, UI-33, 2026-12-04.
+
+1035. **UI-34 · What does the console show first?**
+    - Statement: "when the ur console harness opens, it should print "get more from your ai" and give a guide on the features to get more - reviewer, focus on delivery, mix and match across models, coordinate across harnesses, private tools available built-in"
+    - Answer: Show a brief welcome and feature guide.
+    - Cost: Keep the guide concise on small terminals.
+    - Not taken: An empty screen with no indication of controls.
+    - Source: DESIGN-UI.md, UI-34, 2026-12-04.
+
+1036. **UI-35 · Which launch controls and claims apply?**
+    - Statement: Q-UI-108: "A Stop pill"
+      - Q-UI-109: "Numbers after the bench (Recommended)"
+      - Q-UI-110: "README, pitch and plan now"
+    - Answer: Provide a Stop control and tie numerical claims to evidence, subject to UI-50's projection labels.
+    - Cost: Track claim provenance and explicit cancellation.
+    - Not taken: Claiming unmeasured results as tested.
+    - Source: DESIGN-UI.md, UI-35, 2026-12-04.
+
+1037. **UI-36 · Can Escape stop an agent?**
+    - Statement: "The escape on empty prompt to kill the current agent is a horrible modal anti-pattern that claude code does. I want to eliminate that. A key does one thing no matter the context."
+    - Answer: Keep cancellation explicit and key meanings stable.
+    - Cost: Reserve a dedicated Stop action.
+    - Not taken: Killing the agent when Escape meets an empty prompt.
+    - Source: DESIGN-UI.md, UI-36, 2026-12-04.
+
+1038. **UI-37 · What is the CLI heading?**
+    - Statement: "`Get more from your AI` not `Get more from your API` AI not API"
+    - Answer: Use “Get more from your AI”.
+    - Cost: Update heading and welcome copy together.
+    - Not taken: The earlier “API” wording.
+    - Source: DESIGN-UI.md, UI-37, 2026-12-04.
+
+1039. **UI-38 · Which delivery benefit belongs on the CLI page?**
+    - Statement: "A fifth benefit i want to add to /cli is "instant results: continuosly deploy and support users""
+    - Answer: Describe continuous deployment and user support within the supported workflows.
+    - Cost: Keep copy aligned with available integrations.
+    - Not taken: Leaving the delivery use case out.
+    - Source: DESIGN-UI.md, UI-38, 2026-12-04.
+
+1040. **UI-39 · How is CLI privacy described?**
+    - Statement: "`End-to-end encryption tools built in: file storage, email, private models`"
+    - Answer: Name built-in encryption tools for files, email and private models.
+    - Cost: Scope each claim to what the feature protects.
+    - Not taken: An unqualified blanket privacy claim.
+    - Source: DESIGN-UI.md, UI-39, 2026-12-04.
+
+1041. **UI-40 · Which model integrations are listed?**
+    - Statement: "I also want a "works with" section in /cli : works with OpenAI, Grok, Claude*(api plans only), Antigravity*(api plans only)"
+    - Answer: List supported providers and disclose the required type of access.
+    - Cost: Keep access requirements current.
+    - Not taken: Equating every API integration with a subscription login.
+    - Source: DESIGN-UI.md, UI-40, 2026-12-04.
+
+1042. **UI-41 · How are integrations grouped?**
+    - Statement: "I want "works with" to have models section (openai, grok, claude, antigravity), and enclaves section (aws, gcp), and private decetralized infrastructure (cathedral, whatever model provider we are using in version 1)"
+    - Answer: Separate models, enclaves and private infrastructure.
+    - Cost: Check availability for each named integration.
+    - Not taken: An undifferentiated provider list.
+    - Source: DESIGN-UI.md, UI-41, 2026-12-04.
+
+1043. **UI-42 · What can the audit line claim?**
+    - Statement: "I want a sixth feature of /cli `100% audited - every action is logged in your encrypted storage for review and compliance`"; asked how it squares with Q-OB-29, which allows "audited" only scoped and never for sidecar, the owner chose Q-UI-111: "Full audit trail (Recommended)"
+    - Answer: Use “Full audit trail” for the supported record scope.
+    - Cost: Describe record coverage precisely.
+    - Not taken: Saying the whole product is independently audited.
+    - Source: DESIGN-UI.md, UI-42, 2026-12-04.
+
+1044. **UI-43 · How much landing-page copy is needed?**
+    - Statement: "I want the focus on minimal messages and pages. On the ur.io landing page, I want to remove all lines between "the privacy network" and "get connected" (whole-internet encryption ..." "independently audited" "platform icons". I want the audit note added to the /install page"
+    - Answer: Keep the landing page minimal and the connection action easy to find.
+    - Cost: Move supporting detail to the relevant pages.
+    - Not taken: Long introductory copy before the action.
+    - Source: DESIGN-UI.md, UI-43, 2026-12-04.
+
+1045. **UI-44 · When is parallel scheduling advertised?**
+    - Statement: "Update ur.io /cli with another feature under "get more from your ai" "zero waits: maximum parallel scheduler keeps deliveries on time"", first sent as "Update ur.io /cli with "zero waits: maximum parallel scheduler keeps deliveries on time""; asked where it goes, the owner chose "Second pass, with CO-67 (Recommended)" (DESIGN-SECOND-PASS.md, entry 2)
+    - Answer: Include the parallel-work benefit with the second-pass scheduler.
+    - Cost: Hold claims until the matching flow works.
+    - Not taken: Advertising scheduling before it ships.
+    - Source: DESIGN-UI.md, UI-44, 2026-12-06.
+
+1046. **UI-45 · How are unfinished items kept visible?**
+    - Statement: "Also i think the idea of "no work left behind" should have a ui afoirdance, where there is an indicator of open questions and unmerged work at all times, that the user can review." (DESIGN-SECOND-PASS.md, entry 4; COMPUTE §36, CO-72)
+    - Answer: Keep an indicator for open questions and unfinished work.
+    - Cost: Refresh it as threads change across devices.
+    - Not taken: Hiding open items until another run starts.
+    - Source: DESIGN-UI.md, UI-45, 2026-12-07.
+
+1047. **UI-46 · How are open threads explained on the CLI page?**
+    - Statement: "Add "no work left behind" to the ur.io /cli "get more from your ai" points"; asked for its line, the owner chose "Stay in view until you decide (Recommended)": "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (DESIGN-SECOND-PASS.md, entry 5; CO-73)
+    - Answer: Explain that unfinished work stays visible until the person decides.
+    - Cost: Keep the copy in step with Finish and Drop.
+    - Not taken: Treating a run ending as evidence all work is done.
+    - Source: DESIGN-UI.md, UI-46, 2026-12-07.
+
+1048. **UI-47 · What can the CLI page say about secrets?**
+    - Statement: "in ur.io /cli, add a feature "secrets stay secret""; offered the line "Secrets stay secret: passwords you type go straight to the tool, never to the model, and tokens are redacted from your history", the owner chose it, then revised it: "`Secrets stay secret: passwords` should be `Secrets stay secret: sensitive info ...`", and "`and tokens are redacted from your history` should be `and are redacted from your locally encrypted history`", so it reads "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (DESIGN-SECOND-PASS.md, entry 7)
+    - Answer: Explain private entry and stand-ins without revealing the value.
+    - Cost: Require the private path on supported hosts.
+    - Not taken: Showing private input in model-visible history.
+    - Source: DESIGN-UI.md, UI-47, 2026-12-07.
+
+1049. **UI-48 · How does a person inspect a file?**
+    - Statement: "I also think we should have a built in `open` command that shows a preview card in the session ui, and tapping the preview card opens a full viewer/editor of the file. For example "open notes/123.md` will let me edit my notes. For now we only have to support plain text editor." (DESIGN-SECOND-PASS.md, entry 9; COMPUTE §39, CO-78)
+    - Answer: Use an open command, a preview card and an editor for the selected version.
+    - Cost: Handle unsaved drafts and conflicting updates.
+    - Not taken: Overwriting a changed version without review.
+    - Source: DESIGN-UI.md, UI-48, 2026-12-07.
+
+1050. **UI-49 · When do DNS warnings appear?**
+    - Statement: "There should be a regular check for these settings, and if they are not set, we should show a prompt tot he user in their burner settings to tap to fix." (DESIGN-SECOND-PASS.md, entry 11; DESIGN §15.9.1, CO-86)
+    - Answer: Check records regularly and prompt for a needed change.
+    - Cost: Retain the latest result and repair instructions.
+    - Not taken: A setup-time check only.
+    - Source: DESIGN-UI.md, UI-49, 2026-12-08.
+
+1051. **UI-50 · How should performance gains appear?**
+    - Statement: "I wonder if we should include the "Ax" multiplier tags next to various recommended model combinations in the product to make it easy, for example, to choose a 30x combination which would be a huge win" (DESIGN-SECOND-PASS.md, entry 12; COMPUTE §40, CO-89)
+    - Answer: Place labeled multiplier tags beside recommended combinations.
+    - Cost: Distinguish projected and measured values.
+    - Not taken: Unqualified performance guarantees.
+    - Source: DESIGN-UI.md, UI-50, 2026-12-08.
+
+1052. **UI-51 · How are skills discovered?**
+    - Statement: "also we should have an "app store" like panel for the install ui called "featured skills" that curates a list of the top 20 skill repos, and writes a summary of what they do. We should do deep research to curate a good list across a broad spectrum of skills. Each features skill should have a default import values (like the default harness) so tht they can be "one tap" isntalled." (DESIGN-SECOND-PASS.md, entry 15; COMPUTE §43, CO-100)
+    - Answer: Offer a curated Featured skills panel at installation.
+    - Cost: Maintain and review the selection.
+    - Not taken: Treating arbitrary imports as featured.
+    - Source: DESIGN-UI.md, UI-51, 2026-12-09.
+
+1053. **UI-52 · How does a person learn about an overrun?**
+    - Statement: "The provider running past the budget should alert the user if they want to keep using that provider" (DESIGN-SECOND-PASS.md, entry 16; COMPUTE §44, CO-104)
+    - Answer: Show the overrun and ask about continued use of the provider.
+    - Cost: Expose the billing state and authorized decision.
+    - Not taken: Resuming silently after exceeding budget.
+    - Source: DESIGN-UI.md, UI-52, 2026-12-09.
+
+1054. **UI-53 · How is inbox cleanup reviewed?**
+    - Statement: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender?" and "call it "Block Wizard"" (DESIGN-SECOND-PASS.md, entry 19; DESIGN §15.9.2, CO-110)
+    - Answer: Show likely spam and lists in a review carousel with progress.
+    - Cost: Keep each sender decision and approval separate.
+    - Not taken: Batch action without review.
+    - Source: DESIGN-UI.md, UI-53, 2026-12-10.
+
+1055. **UI-54 · What opens when a balance falls short?**
+    - Statement: "When a user interacts with something and they don't have enough compute balance, the subscription needs to pop up. If they are already subscribed, we need to show the next tier. If they are at max tier and on a device that can buy compute credits, we need to offer to buy compute credits."; "Compute will not be part of onboarding. the initial suggestions in the app should be to set up local (burner, bot), try it out, and then pay for compute enclave and models."; and "Starting an enclave should have the option to reserve the full month ahead of time" (DESIGN-SECOND-PASS.md, entry 23; COMPUTE §48, CO-118, CO-119)
+    - Answer: Offer the appropriate subscription or top-up path from the blocked action.
+    - Cost: Preserve the interrupted action and balance state.
+    - Not taken: A generic insufficient-funds error.
+    - Source: DESIGN-UI.md, UI-54, 2026-12-15.
+
+1056. **UI-55 · How are subscriptions compared?**
+    - Statement: "I want to mock up how the products page looks with the compute pricing." and "So I think our plans are actually Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team" (DESIGN-SECOND-PASS.md, entry 23; COMPUTE §48.4, CO-122, CO-123)
+    - Answer: Show the six plans and their compute prices on the products page.
+    - Cost: Use the same plan order and current catalog as the apps.
+    - Not taken: Separate comparisons with inconsistent tiers.
+    - Source: DESIGN-UI.md, UI-55, 2026-12-15.
+
+1057. **UI-56 · How are Community and Pro described?**
+    - Statement: ""Mail and search enclave" for community and pro should be "self-service cloud", "Monthly compute" for community and pro should be "local"", "community and pro have "local islands"", and "We need to add web search to the credits table also and the features table." (DESIGN-SECOND-PASS.md, entry 23; COMPUTE §48.4, §48.12, CO-125)
+    - Answer: Label their self-service cloud and compute access accurately.
+    - Cost: Keep plan descriptions aligned with entitlements.
+    - Not taken: Promising an included hosted enclave.
+    - Source: DESIGN-UI.md, UI-56, 2026-12-15.
+
+1058. **UI-57 · Which units appear on the products page?**
+    - Statement: "Let's do "Private models, per 10 million tokens". "Monthly compute" should be in compute credits not dollars" and ""$5 credits and pay as you go" should be "Compute credits and pay as you go"" (DESIGN-SECOND-PASS.md, entry 23; COMPUTE §48.4, §48.12, CO-127, CO-128)
+    - Answer: Show private model prices per ten million tokens and monthly compute in credits.
+    - Cost: Normalize units across pricing sources.
+    - Not taken: Displaying the allowance as cash.
+    - Source: DESIGN-UI.md, UI-57, 2026-12-15.
+
+1059. **UI-58 · How is the product summarized?**
+    - Statement: ""One private app for your network, mail, storage and AI." change to "One private app for your network, mail, and AI accelerated work/life."", under the heading "Privacy Super App"; then: "I like the mock title "One app for your network, mail, storage, and AI, and only you hold the keys."" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Use the owner's revised short description of the app.
+    - Cost: Keep the summary consistent with the plans shown.
+    - Not taken: The earlier list of product categories.
+    - Source: DESIGN-UI.md, UI-58, 2026-12-15.
+
+1060. **UI-59 · What scope can an encryption claim have?**
+    - Statement: first "All plans include audited end to end encryption so that no one else can see your data"; then, asked about Q-OB-29 and "no one else", the scoped option: "All plans include end-to-end encryption, so that your data never leaves your devices.", the audit only as a separate link, "Network encryption independently audited, 2026 →", once the audit page is published (Q-OB-27) (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Describe feature-specific protection and retain the later refinements in UI-60 and UI-70.
+    - Cost: Check claims against actual data readers.
+    - Not taken: Using “audited” without supported scope.
+    - Source: DESIGN-UI.md, UI-59, 2026-12-15.
+
+1061. **UI-60 · Where are the limits of privacy shown?**
+    - Statement: "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you."; "We need to add custom domains available on all the plans"; and "TLS edge, mail, ip routing, conencted harnesses are available on all plans also" (DESIGN-SECOND-PASS.md, entry 23; COMPUTE §48.4, CO-129, CO-130, CO-131)
+    - Answer: Explain encryption together with feature-specific access. UI-70 updates the summary.
+    - Cost: Keep disclosures accessible alongside the claims.
+    - Not taken: Suggesting no service can ever read a request.
+    - Source: DESIGN-UI.md, UI-60, 2026-12-15.
+
+1062. **UI-61 · How is independent review offered?**
+    - Statement: "Add an optional independent reviewer that checks only at delivery. Offer it on programs and unattended runs, and default it to a different model family." (DESIGN-SECOND-PASS.md, entry 24; COMPUTE §49, CO-133)
+    - Answer: Offer optional review at delivery for programs and unattended work.
+    - Cost: Show reviewer choice, cost and the consequence of failure.
+    - Not taken: Conflating a mentor with a delivery reviewer.
+    - Source: DESIGN-UI.md, UI-61, 2026-12-15.
+
+1063. **UI-62 · What does the product illustration include?**
+    - Statement: "I also want to keep the phone stack design on the products page, but also add our compute infrastructure arund it so that the stack also includes the sidecar infrastructrue" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Keep the phone stack and add the surrounding compute infrastructure.
+    - Cost: Maintain a responsive illustration.
+    - Not taken: Replacing the phone with infrastructure alone.
+    - Source: DESIGN-UI.md, UI-62, 2026-12-15.
+
+1064. **UI-63 · Which layers appear?**
+    - Statement: "The stack should include ip routing, tls edge, mail, EVS storage, connected harnesses, private enclaves, and tee inference models." (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Show routing, TLS edge, mail, EVS, connected harnesses, enclaves and the app layers.
+    - Cost: Keep the visual order tied to the real components.
+    - Not taken: Hiding the infrastructure behind a single label.
+    - Source: DESIGN-UI.md, UI-63, 2026-12-15.
+
+1065. **UI-64 · What belongs at the bottom of the stack?**
+    - Statement: "i would like the ip and connected harnesses parts to be at the bottom of the stack, and when you get there it shows multiple devices connected on your own private network" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Put routing and connected harnesses at the base.
+    - Cost: Preserve the base as the illustration expands.
+    - Not taken: Putting the network above the apps.
+    - Source: DESIGN-UI.md, UI-64, 2026-12-15.
+
+1066. **UI-65 · What labels the product stack?**
+    - Statement: ""Transparent all the way down" should be "Privacy Super App", and the text under should be a short one sentence." (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Use “Privacy Super App” with a short supporting sentence.
+    - Cost: Fit the heading and caption on the supported screens.
+    - Not taken: “Transparent all the way down”.
+    - Source: DESIGN-UI.md, UI-65, 2026-12-15.
+
+1067. **UI-66 · Where is the SDK shown?**
+    - Statement: "On the products app stack, the sdk should be right above the network under all the app layers" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Place the SDK between the network and app layers.
+    - Cost: Keep the selection and labels aligned with the moved layer.
+    - Not taken: Showing the SDK as an app.
+    - Source: DESIGN-UI.md, UI-66, 2026-12-15.
+
+1068. **UI-67 · How is a selected layer emphasized?**
+    - Statement: "the products exploded layers need to give more space to the currently selected layer, like an accordian" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Open extra space around the selected layer.
+    - Cost: Recompute the offsets as selection changes.
+    - Not taken: Uniform spacing that obscures the selected view.
+    - Source: DESIGN-UI.md, UI-67, 2026-12-15.
+
+1069. **UI-68 · What happens at the base?**
+    - Statement: "for the product stack, can we have a cylinder of connector shape rings that exends out of the base like a spotlight shooting up when the expand reached the bottom? it's showing an infinite reach of privacy"; its caption, "Privacy with no bounds" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Extend connector rings from the base with the requested privacy caption.
+    - Cost: Coordinate the effect with scroll and expansion.
+    - Not taken: Ending the illustration abruptly.
+    - Source: DESIGN-UI.md, UI-68, 2026-12-15.
+
+1070. **UI-69 · How should the selection stay visible?**
+    - Statement: "the products stack needs to give more space above the current selected layer, like the layers on top need to move up but also back out of the way so they don't block the selected screen. the connector shape spotlight needs to encircle the network and phone not be inside it, make it 2x-3x the size" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Move upper layers up and back and surround the whole stack with rings.
+    - Cost: Adjust depth, spacing and ring size together.
+    - Not taken: Covering the selected screen.
+    - Source: DESIGN-UI.md, UI-69, 2026-12-16.
+
+1071. **UI-70 · What is the final encryption line?**
+    - Statement: first "All plans include end-to-end encryption, so that everything you do stays private to only you."; then, superseding it, "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Describe encryption designed for each feature. Retain the feature's access disclosures.
+    - Cost: Apply the same approved wording across the comparison.
+    - Not taken: The earlier unqualified wording.
+    - Source: DESIGN-UI.md, UI-70, 2026-12-16.
+
+1072. **UI-71 · What is the price comparison against?**
+    - Statement: on the price list's comparison with frontier models: "on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok."; then, asked whether to compare the list as it stood or refresh it first, "Refresh list, then redo (Recommended)"; and, after the first comparison showed the old list doing badly, "Only the two favorable rows (Recommended)" (2026-12-16)
+    - Answer: Show comparable frontier model costs in the same token units.
+    - Cost: Track model mappings, price sources and dates.
+    - Not taken: Comparing totals with incompatible units.
+    - Source: DESIGN-UI.md, UI-71, 2026-12-16.
+
+1073. **UI-72 · Which community builds appear?**
+    - Statement: on the catalog's four community builds: first "Leave them off the page (Recommended)"; then "Actually leave uncensored on" and "leave community builds on" (2026-12-16)
+    - Answer: Keep community builds in the catalog, including the selected uncensored options.
+    - Cost: Maintain accurate model labels.
+    - Not taken: The earlier choice to omit these builds.
+    - Source: DESIGN-UI.md, UI-72, 2026-12-16.
+
+1074. **UI-73 · What is the displayed input price?**
+    - Statement: on blended input: "I want to combine "input" and "cached" into a blended credit that is the expected mix of input and cached for that model", and "tapping the column can expand out the raw numbers and show the cache utilization expected for each model" (2026-12-16)
+    - Answer: Blend ordinary and cached input using the expected mix, with details on tap.
+    - Cost: Refresh the mix and retain both component prices.
+    - Not taken: Showing a blended price without its basis.
+    - Source: DESIGN-UI.md, UI-73, 2026-12-16.
+
+1075. **UI-74 · How should the connector fit?**
+    - Statement: on the stack's rings: "On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"; then, asked how the larger ring meets the section's foot, "Fade at the foot (Recommended)" (2026-12-16)
+    - Answer: Size the outer connector to surround the network nodes.
+    - Cost: Check geometry at each supported viewport.
+    - Not taken: Clipping the nodes.
+    - Source: DESIGN-UI.md, UI-74, 2026-12-16.
+
+1076. **UI-75 · How is context capacity expressed?**
+    - Statement: "Can the "Private models, per 10 million tokens" table also list the context size for each model"; then "Binary: 256K, 128K, 64K (Recommended)" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: List a binary context size for each model.
+    - Cost: Keep capacities synchronized with the catalog.
+    - Not taken: Omitting context limits from the comparison.
+    - Source: DESIGN-UI.md, UI-75, 2026-12-16.
+
+1077. **UI-76 · How are models connected to work?**
+    - Statement: "On "Compared with frontier models, per 10 million tokens" can we list common tasks that would use each model, like data processing, programming, operations, customer support. Can you do deep research on 10 common cost centers that AI models are used for"; then "Per token, footnoted now; per task later (Recommended)" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Show representative tasks for each compared model.
+    - Cost: Curate examples supported by each model.
+    - Not taken: A price-only comparison.
+    - Source: DESIGN-UI.md, UI-76, 2026-12-16.
+
+1078. **UI-77 · How is the local model included?**
+    - Statement: "Please add our local model to the model table and note that you can use your local model remotely while your device is connecged to the network" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: List local inference and explain remote use while the person's device is connected.
+    - Cost: Show availability and connection requirements.
+    - Not taken: Implying a disconnected device can serve calls.
+    - Source: DESIGN-UI.md, UI-77, 2026-12-16.
+
+1079. **UI-78 · How are device-dependent capacities shown?**
+    - Statement: "if it depends on device capability, give a resonable range" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Give a reasonable range for capabilities that vary by device.
+    - Cost: Keep the range tied to supported devices.
+    - Not taken: One fixed figure across all hardware.
+    - Source: DESIGN-UI.md, UI-78, 2026-12-16.
+
+1080. **UI-79 · Which examples guide model choice?**
+    - Statement: "The use cases in "Compared with frontier models, per 10 million tokens" table don't really resonate with cost centers. The cost centers should be actual use cases like product development, support center, document processing" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Use concrete work categories that correspond to real cost centers.
+    - Cost: Review examples with the model comparison.
+    - Not taken: Generic use cases with no operational context.
+    - Source: DESIGN-UI.md, UI-79, 2026-12-16.
+
+1081. **UI-80 · What names the local model?**
+    - Statement: "also list our actual local model name instead of "Your local model"" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Show its actual model name.
+    - Cost: Resolve the name from the current catalog.
+    - Not taken: A generic “Your local model” label.
+    - Source: DESIGN-UI.md, UI-80, 2026-12-16.
+
+1082. **UI-81 · How are model strengths described?**
+    - Statement: "i the table, don't say "Not for ..." just say what it's good for" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: State the tasks each model handles well.
+    - Cost: Keep positive examples specific.
+    - Not taken: Leading with “Not for” exclusions.
+    - Source: DESIGN-UI.md, UI-81, 2026-12-16.
+
+1083. **UI-82 · Where is local inference compared?**
+    - Statement: "also in "Compared with frontier models, per 10 million tokens" add our local model, which is good for research including web search, and personal information processing"; then "Keep it as is" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Include the local model for research, web search and personal information tasks.
+    - Cost: Scope availability to supported capabilities.
+    - Not taken: Leaving it out of the frontier comparison.
+    - Source: DESIGN-UI.md, UI-82, 2026-12-16.
+
+1084. **UI-83 · How are lower results described?**
+    - Statement: "just drop "Scores much lower"" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Remove the unsupported comparative slogan.
+    - Cost: Let the scoped evidence speak for itself.
+    - Not taken: “Scores much lower”.
+    - Source: DESIGN-UI.md, UI-83, 2026-12-16.
+
+1085. **UI-84 · Which costs do compute credits cover?**
+    - Statement: "Compute pays for remote models, enclaves, web search, and storage" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Explain remote models, enclaves, web search and storage together.
+    - Cost: Keep the list matched to billing rules.
+    - Not taken: Omitting storage.
+    - Source: DESIGN-UI.md, UI-84, 2026-12-16.
+
+1086. **UI-85 · Which examples distinguish Gemma and Qwen?**
+    - Statement: for Gemma 4, "Quick research (Recommended)"; for Qwen4 35B A3B, "Sales operations" (DESIGN-SECOND-PASS.md, entry 23)
+    - Answer: Use Quick research for Gemma 4 and Sales operations for Qwen4 35B A3B.
+    - Cost: Update both rows together.
+    - Not taken: Generic examples that leave the roles ambiguous.
+    - Source: DESIGN-UI.md, UI-85, 2026-12-16.
+
+## Community, mail and wire decisions
+
+1087. **QD-1680 · Which end reason counts as a chosen downgrade?**
+    - Statement: Adopt D-QUOTA-18
+    - Answer: Count only a market-recorded customer cancellation. Treat other ends as lapses and keep the recorded reason.
+    - Cost: Persist the market reason before applying grace.
+    - Not taken: Classifying every end of paid service as voluntary.
+    - Source: DESIGN §20, QD-1680, 2026-12-02.
+
+1088. **QD-1681 · Can Community choose a bridge block?**
+    - Statement: Adopt D-BRIDGE-30
+    - Answer: Derive the Community block and addresses and refuse a custom block.
+    - Cost: Carry the signed Community marker through policy checks.
+    - Not taken: Arbitrary Community blocks.
+    - Source: DESIGN §17, QD-1681, 2026-12-02.
+
+1089. **QD-1682 · What remains after removal of a store indexer?**
+    - Statement: End unpaired, re-pair
+    - Answer: Leave the other devices as unpaired islands and use the ordinary pairing flow.
+    - Cost: People must compare numbers again.
+    - Not taken: Automatic readmission of every former member.
+    - Source: DESIGN §7, QD-1682, 2026-12-02.
+
+1090. **QD-1683 · Who proves a paired desktop's sends?**
+    - Statement: Adopt D-MAIL-22
+    - Answer: When a phone receives mail, the paired desktop proves its own sends and the receiver files copies.
+    - Cost: Keep proof generation on the sending desktop.
+    - Not taken: Making the phone prove every remote send.
+    - Source: DESIGN §15, QD-1683, 2026-12-02.
+
+1091. **QD-1684 · When does new mail wake a paired app?**
+    - Statement: Add a wake now
+    - Answer: Include a push wake for a closed paired app on new mail in v1.
+    - Cost: Carry a content-free notification and refresh through the paired channel.
+    - Not taken: Deferring paired mail wakes.
+    - Source: DESIGN §15, QD-1684, 2026-12-02.
+
+1092. **QD-1731 · What bytes enter safety and pairing numbers?**
+    - Authority: Standing acceptance on 2026-12-03
+    - Answer: Use the 32-byte signing key hash for each identity key. This updates decision 281.
+    - Cost: Regenerate the displayed number and its test vector.
+    - Not taken: Digesting the full double key directly.
+    - Source: DESIGN §§2.7, 5.6, QD-1731, 2026-12-03.
+
+1093. **QD-1809 · What is a read receipt's byte ceiling?**
+    - Authority: Standing acceptance on 2026-12-14
+    - Answer: Allow 8 KiB per receipt. Keep the daily count at 256. This updates decision 519.
+    - Cost: Budget for a padded receipt with both signatures.
+    - Not taken: The former 4 KiB ceiling, below the padded worst case.
+    - Source: DESIGN §§11.12, 16.8, 20.4, QD-1809, 2026-12-14.
+
+## Final first-release choices
+
+1094. **CO-144 · Which simplifications apply to the first release?**
+    - Statement: First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number.
+
+    | Subject | Decisions and the owner’s words |
+    |---|---|
+    | Connections and calendars | QD-1629 “Simplify”. QD-1659 “All my devices”. QD-1660 “Keep Google and Microsoft”. QD-1661 “Keep the App Link host”. QD-1662 “No Undo at launch”. QD-1663 “Keep exit pinning”. |
+    | What a model may read | QD-1630 “Simplify”. QD-1631 “Simplify”. QD-1658 “One switch”. |
+    | Enclave providers | QD-1632 “Own cloud + Cathedral as offered”. QD-1633 “Hold until a provider commits”. QD-1634 “Measured image only”. QD-1666 “No ticket in own cloud”. QD-1667 “Keep both on GCP”. QD-1668 “Skip in own cloud”. |
+    | Cloud setup, shell and listeners | QD-1635 “Minimal SSH”. QD-1657 “Keep it in v1”. QD-1664 “Keep per-desktop confirm”. QD-1669 “Retry from start”. QD-1670 “No sharing in v1”. |
+    | Providers and budgets | QD-1636 “Keep gamma, simplify it”. QD-1637 “Operator top-up”. QD-1638 “Take all three”. QD-1678 “Charge past the budget”. |
+    | Programs | QD-1639 “Keep the share page”. QD-1640 “Keep it as designed”. QD-1641 “Keep approve-ahead”. QD-1645 “Manifest only”. QD-1647 “Record at start and acts”. |
+    | Integration and offers | QD-1643 “Plain files”. QD-1648 “Build all paths now”. QD-1651 “Four at M11”. QD-1652 “Fewer pushes”. QD-1679 “Session's own network”. |
+    | Recording and the web client | QD-1653 “Salt per run”. QD-1654 “Every harness”. QD-1655 “With the screens”. QD-1656 “Spike, then one adapter”. QD-1674 “Parity in v1, as CO-48”. |
+    | First release and review | QD-1671 “Hold until committed”. QD-1672 “Yes, ship together, on”. QD-1673 “Scale with load”. QD-1675 “One generic form”. QD-1676 “One switch each”. QD-1677 “Report, reconcile once”. |
+    | Support | QD-1644 “Keep going”. QD-1646 “The support service must launch in the first version”. |
+    | Earlier choice, superseded by entry 22 | QD-1649 “Keep PiG”. |
+
+    The standing instruction covered QD-1650, “Simplify (Recommended), a defect fix under the standing acceptance”, the planning-only change in QD-1665 and the recommendations in QD-1688 through QD-1694. Preserve entry 27’s program export decision. The approval of these changes leaves the signature and storage designs intact.
+
+    **Precedence.** Entry 22 retires QD-1649’s PiG choice. Entry 10 qualifies QD-1671 for Chutes’ TEE path and GPU evidence (§4.7). QD-1921 and QD-1920 settle the cache salt and the operator’s Chutes top-up (§§6.6, 10.10). The person’s single MCP mail choice (`mcp_mail`) supersedes the per-harness prompts in QD-1527, QD-1528 and QD-1529. The separate `sign_in_mail` setting governs what an authorized read may show a model (§§23–24).
+    - Answer: Apply the recorded first-release choices. CO-117 supersedes QD-1649's choice to keep PiG.
+    - Cost: Carry the agreed integrations and support service through their launch gates.
+    - Not taken: Retaining PiG after the superseding decision.
+    - Source: DESIGN-COMPUTE.md, CO-144, 2026-12-02.
+
+1095. **CO-145 · Which launch notices and account rules govern?**
+    - Statement: “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697.
+    - Answer: Apply the final launch disclosures, team-account and Android mail answers.
+    - Cost: Track disclosure versions and the required consent surfaces.
+    - Not taken: Treating a prior notice as current after its terms change.
+    - Source: DESIGN-COMPUTE.md, CO-145, 2026-12-02.
