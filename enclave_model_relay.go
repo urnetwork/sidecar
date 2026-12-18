@@ -157,7 +157,7 @@ func enclaveModelCopy(ctx context.Context, device net.Conn, company net.Conn) {
 	}
 }
 
-// StartEnclaveModelRelay binds the agents' service lifetime to the daemon's
+// Bind the agents' service lifetime to the daemon's
 // authenticated dispatcher. Only the installed enclave route may open a socket.
 func (self *Sidecar) StartEnclaveModelRelay(ctx context.Context, sidecarId Id) error {
 	dispatcher := self.runningSubprotocol()
