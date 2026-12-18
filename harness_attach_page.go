@@ -33,6 +33,7 @@ type pageHarnessRemote struct {
 type pageHarnessBinding struct {
 	core       *Sidecar
 	overlay    *PageOverlay
+	private    *appSshHost
 	identity   *SidecarIdentity
 	member     Id
 	generation context.Context
@@ -130,7 +131,8 @@ func (self *pageHarnessRemote) bind() (*pageHarnessBinding, error) {
 		cancel()
 		return nil, err
 	}
-	b.remove, err = self.core.InstallSshRoster(b.dial, b.dial, nil)
+	b.private = &appSshHost{page: b, ctx: life, core: self.core, links: overlay.links, settings: overlay.settings}
+	b.remove, err = self.core.InstallSshRoster(b.dial, b.private.dialEnclave, nil)
 	if err != nil {
 		b.unwatch()
 		cancel()
@@ -177,7 +179,8 @@ func pageHarnessAddress(compiled *BridgeCompiled, device Id) (netip.AddrPort, er
 			continue
 		}
 		for _, link := range entry.GetLinks() {
-			if !bytes.Equal(link.GetTargetSidecarId(), device.Bytes()) || len(link.GetRuleId()) != 0 || len(link.GetShareId()) != 0 {
+			if !bytes.Equal(link.GetTargetSidecarId(), device.Bytes()) || len(link.GetRuleId()) != 0 || len(link.GetShareId()) != 0 ||
+				len(link.GetTargetMemberId()) != len(Id{}) || Id(link.GetTargetMemberId()) == (Id{}) {
 				continue
 			}
 			var ip [4]byte
@@ -196,8 +199,7 @@ func pageHarnessAddress(compiled *BridgeCompiled, device Id) (netip.AddrPort, er
 	return result, nil
 }
 
-// This is the only dial supplied to both device and attested enclave
-// clients. No listening path, direct transport or fallback lives here.
+// This dial is reserved for ordinary devices. No listening path, direct transport or fallback lives here.
 func (self *pageHarnessBinding) dial(ctx context.Context, network Id, device Id) (net.Conn, error) {
 	if _, agent := HarnessCallFromContext(ctx); agent || !self.current() || network != self.identity.NetworkId || device == (Id{}) || device == self.identity.SidecarId {
 		return nil, ErrPageOverlayRefused

@@ -134,6 +134,11 @@ message BridgeRules {
   repeated BridgeRuleComputeExit compute_exits = 12;  // the exits the network's compute block names, which this
                                            //   host's own egress leaves by under exits (DESIGN-COMPUTE §16.4, §22.4;
                                            //   QD-1478), by exit; none in a VPN component, which runs no egress
+  // QD-2105. Only for a matching private Harness consumer. Never part of entries, subjects, names, general
+  // window delegation or exit reach. The sender's own link to the admitted agents' enclave and the enclave's
+  // admitted direct caller for TCP 22 are kept distinct. Absent on an unknown or older reader.
+  repeated BridgeRuleEntry harness_targets = 13;
+  repeated BridgeRuleSubject harness_callers = 14;
 }
 
 // The exits one exit selector of the network's compute block resolves to (DESIGN-COMPUTE §16.4's fetch, connect and

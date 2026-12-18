@@ -175,6 +175,9 @@ message BridgeRules {
   // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
   // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
   repeated BridgeRuleComputeExit compute_exits = 12;
+  // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
+  repeated BridgeRuleEntry harness_targets = 13;
+  repeated BridgeRuleSubject harness_callers = 14;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -1229,6 +1232,8 @@ var testComputeEntryNames = []string{
 	"TagClaimRow",
 	// QD-1478's compute exits as links, DESIGN-COMPUTE-AMENDMENTS.md's (bridge/bridge.proto)
 	"BridgeRules.compute_exits", "BridgeRuleComputeExit",
+	// QD-2105's private agents' enclave SSH witnesses.
+	"BridgeRules.harness_targets", "BridgeRules.harness_callers",
 	// DESIGN-COMPUTE §26.7's listeners rule (bridge/bridge.proto)
 	"BridgeRuleSubject.listener", "BridgeRuleSubject.addresses",
 	// DESIGN-COMPUTE.md §25.10's limited_use bit (evs.proto)

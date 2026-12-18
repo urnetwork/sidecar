@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 )
 
 // The file editor's optional person-only session binding (§39.18).
@@ -81,7 +82,8 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
-	if host == nil || target.scope == nil || !target.scope.Current() {
+	target.scopeLock = new(sync.Mutex)
+	if host == nil || ctx.Err() != nil || !target.currentScope() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
@@ -110,7 +112,7 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if component.current() != host || !target.scope.Current() {
+		if ctx.Err() != nil || component.current() != host || !target.currentScope() {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)

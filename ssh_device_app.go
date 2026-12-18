@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The VPN can restrict an app's private outbound device connection,
 // never originate it. The app signs its own link after independently
@@ -23,6 +23,7 @@ import (
 // session and exact result. Watch reports policy changes and permanent
 // loss of the tunnel or channel. No credential is held here.
 type AppSshRoute struct {
+	Agents  bool
 	Sender  Id
 	Address netip.AddrPort
 	Link    *bridge.BridgeRuleLink
@@ -33,23 +34,25 @@ type AppSshRoute struct {
 // One bounded set of private windows. Each window belongs to a single
 // SSH connection so another caller cannot inherit a witness or session.
 type appSshHost struct {
+	page     *pageHarnessBinding
+	app      bool
 	ctx      context.Context
 	core     *Sidecar
 	links    PageOverlayLinks
 	settings *PageOverlaySettings
-	read     func(network, device Id) (*AppSshRoute, error)
+	read     func(network, device Id, agents bool) (*AppSshRoute, error)
 	count    atomic.Int64
 }
 
 // The host installs only an outbound dial for this enrollment. A binding
 // ends on replacement, disconnect or removal of the forwarding device.
-func (self *Sidecar) InstallAppSshRoster(ctx context.Context, links PageOverlayLinks, read func(network, device Id) (*AppSshRoute, error), watch func(func()) func()) (func(), error) {
+func (self *Sidecar) InstallAppSshRoster(ctx context.Context, links PageOverlayLinks, read func(network, device Id, agents bool) (*AppSshRoute, error), watch func(func()) func()) (func(), error) {
 	if self == nil || ctx == nil || ctx.Err() != nil || links == nil || read == nil || watch == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	host := &appSshHost{ctx: lifetime, core: self, links: links, settings: DefaultPageOverlaySettings(), read: read}
-	remove, err := self.InstallDeviceSshRoster(host.dial, watch)
+	host := &appSshHost{app: true, ctx: lifetime, core: self, links: links, settings: DefaultPageOverlaySettings(), read: read}
+	remove, err := self.InstallSshRoster(host.dial, host.dialEnclave, watch)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -73,6 +76,10 @@ func (self *appSshNetwork) matches(compiled *BridgeCompiled) bool {
 	if route == nil || route.Link == nil || !route.Address.Addr().Is4() || !route.Address.Addr().IsGlobalUnicast() || route.Address.Port() != 22 ||
 		compiled == nil || compiled.State == nil || self.target == (Id{}) || route.Sender == (Id{}) || self.target == route.Sender {
 		return false
+	}
+	if route.Agents {
+		address, link, err := dedicatedHarnessRoute(compiled, self.target)
+		return err == nil && address == route.Address && pageOverlaySameLink(link, route.Link) && len(route.Link.GetTargetMemberId()) == 0
 	}
 	link, err := pageOverlayLink(compiled, self.target, route.Address.Addr())
 	if err != nil || !pageOverlaySameLink(link, route.Link) || link.GetDrainUntil() != 0 || len(link.GetTargetNetworkId()) != 0 ||
@@ -136,9 +143,45 @@ func (self *sshDeviceIdentity) appSshAuthorized(target Id, route *AppSshRoute) b
 		sshKeyConfigState(self.registry.client) == state
 }
 
+// The ordinary device host cannot opt into a private route.
+func (self *appSshNetwork) dedicatedTarget() Id {
+	if self.route != nil && self.route.Agents {
+		return self.target
+	}
+	return Id{}
+}
+
+// The desktop's private connector accepts only an already authorized
+// request carried inside openSshEnclaveHarness.
+func (self *Sidecar) NewEnclaveSshDial(ctx context.Context, links PageOverlayLinks, read func(network, device Id, agents bool) (*AppSshRoute, error)) SshDeviceDial {
+	host := &appSshHost{ctx: ctx, core: self, links: links, settings: DefaultPageOverlaySettings(), read: read}
+	return host.dialEnclave
+}
+
+// An ordinary app device does not consume a measured-host authorization.
+func (self *appSshHost) dial(ctx context.Context, network, device Id) (net.Conn, error) {
+	if ctx.Value(sshEnclaveWindow{}) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return self.open(ctx, network, device, nil)
+}
+
+// Only a current grant, with verified incarnation and host key, can
+// select the dedicated class. An incoming request cannot choose it.
+func (self *appSshHost) dialEnclave(ctx context.Context, network, device Id) (net.Conn, error) {
+	gate, _ := ctx.Value(sshEnclaveWindow{}).(*sshEnclaveWindow)
+	if gate == nil || !bridgeSupportsDedicatedHarness(self.links) || gate.core != self.core || gate.network != network || gate.device != device || gate.allowed == nil || !gate.allowed() || self.page != nil && !self.page.current() {
+		return nil, ErrHarnessRpcRefused
+	}
+	return self.open(ctx, network, device, gate)
+}
+
 // Keep a tunnel or authority change from racing a dial. The overlay
 // closes on all failure paths and only a successful dial holds its slot.
-func (self *appSshHost) dial(ctx context.Context, network, device Id) (net.Conn, error) {
+func (self *appSshHost) open(ctx context.Context, network, device Id, gate *sshEnclaveWindow) (net.Conn, error) {
+	if self.ctx == nil || self.links == nil || self.core == nil {
+		return nil, ErrHarnessRpcRefused
+	}
 	if self.count.Add(1) > int64(self.settings.WindowMaxCount) || ctx.Err() != nil || self.ctx.Err() != nil {
 		self.count.Add(-1)
 		return nil, ErrHarnessRpcRefused
@@ -153,14 +196,40 @@ func (self *appSshHost) dial(ctx context.Context, network, device Id) (net.Conn,
 	if err != nil || local.network != network || local.device == device || device == (Id{}) {
 		return nil, ErrHarnessRpcRefused
 	}
-	route, err := self.read(network, device)
-	if err != nil || route == nil || route.Current == nil || route.Watch == nil || !local.appSshAuthorized(device, route) {
+	concrete := newPageOverlaySidecarNetwork(self.core, self.settings)
+	concrete.app = self.app
+	concrete.dedicated = gate != nil && bridgeSupportsDedicatedHarness(self.links)
+	var base pageOverlayNetwork = concrete
+	var route *AppSshRoute
+	if self.page != nil && gate != nil {
+		base = self.page.overlay.network
+		compiled, compileErr := base.Compile(ctx, device)
+		address, link, linkErr := dedicatedHarnessRoute(compiled, device)
+		if compileErr != nil || linkErr != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		route = &AppSshRoute{Agents: true, Sender: local.device, Address: address, Link: link, Current: self.page.current,
+			Watch: func(changed, lost func()) func() {
+				stop := context.AfterFunc(self.page.life, lost)
+				return func() { stop() }
+			}}
+	} else if self.read != nil {
+		route, err = self.read(network, device, gate != nil)
+	}
+	if err != nil || route == nil || route.Agents != (gate != nil) || route.Current == nil || route.Watch == nil || route.Sender != local.device {
+		return nil, ErrHarnessRpcRefused
+	}
+	allowed := func() bool {
+		if gate != nil {
+			return local.active() && gate.allowed()
+		}
+		return local.appSshAuthorized(device, route)
+	}
+	if !allowed() {
 		return nil, ErrHarnessRpcRefused
 	}
 	lifetime, cancel := context.WithCancel(self.ctx)
-	base := newPageOverlaySidecarNetwork(self.core, self.settings)
-	base.app = true
-	proof := &appSshNetwork{pageOverlayNetwork: base, target: device, route: route, authorized: func() bool { return lifetime.Err() == nil && local.appSshAuthorized(device, route) }}
+	proof := &appSshNetwork{pageOverlayNetwork: base, target: device, route: route, authorized: func() bool { return lifetime.Err() == nil && allowed() }}
 	overlay, err := newPageOverlay(lifetime, self.core, proof, self.links, self.settings)
 	if err != nil {
 		cancel()

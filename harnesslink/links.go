@@ -6,6 +6,7 @@ package harnesslink
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
@@ -34,6 +35,12 @@ type Links struct {
 }
 
 var _ sidecar.PageOverlayLinks = (*Links)(nil)
+
+// This local builder understands the dedicated target and its
+// restricted delegation. A caller cannot advertise this over the wire.
+func (self *Links) SupportsDedicatedHarness() bool {
+	return self != nil && self.Settings != nil
+}
 
 // See sidecar.PageOverlayLinks.
 func (self *Links) OpenLink(ctx context.Context, args *sidecar.PageOverlayLinkArgs, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
@@ -166,4 +173,19 @@ func (self *link) Close() {
 		self.cancel()
 		self.dedicated.Close()
 	})
+}
+
+// The positive role marker and dedicated policy are both required.
+// The desktop and app never obtain a generic dial to this address.
+func PrivateRoute(route device.BridgeSshRoute, deviceId sidecar.Id, current func() bool, watch func(changed, lost func()) func()) (*sidecar.AppSshRoute, error) {
+	peer := route.Target
+	if !route.Agents || route.Member != (connect.Id{}) || route.Sender == (connect.Id{}) || route.Sender == peer.SidecarId ||
+		peer.SidecarId != connect.Id(deviceId) || peer.SidecarId == (connect.Id{}) || peer.ClientId == (connect.Id{}) ||
+		peer.TargetNetworkId != (connect.Id{}) || peer.ShareId != (connect.Id{}) || peer.HostClientPublicKey != ([ed25519.PublicKeySize]byte{}) ||
+		peer.IdentityKeySha256 == ([bridge.SigningKeyHashSize]byte{}) || current == nil || watch == nil ||
+		!route.Address.Addr().Is4() || !route.Address.Addr().IsGlobalUnicast() || route.Address.Port() != device.BridgeDeviceSshPort {
+		return nil, ErrLink
+	}
+	link := &bridge.BridgeRuleLink{TargetSidecarId: peer.SidecarId[:], TargetClientId: peer.ClientId[:], TargetIdentityKeySha256: peer.IdentityKeySha256[:], Weight: 1}
+	return &sidecar.AppSshRoute{Agents: true, Sender: sidecar.Id(route.Sender), Address: route.Address, Link: link, Current: current, Watch: watch}, nil
 }

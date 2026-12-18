@@ -384,7 +384,8 @@ func (self *testPagePeerLink) Close() {
 
 // The links to the test's peers.
 type testPagePeerLinks struct {
-	t *testing.T
+	dedicated bool
+	t         *testing.T
 	// what a device's side dials, by the address the page dialed
 	route func(ctx context.Context, network string, address string) (net.Conn, error)
 
@@ -457,6 +458,7 @@ type testPageOverlayNetwork struct {
 
 	stateLock sync.Mutex
 	links     []*bridge.BridgeRuleEntry
+	dedicated []*bridge.BridgeRuleEntry
 	targets   []Id
 	err       error
 	changed   []func()
@@ -491,7 +493,7 @@ func (self *testPageOverlayNetwork) Compile(ctx context.Context, sidecarId Id) (
 	if self.err != nil {
 		return nil, self.err
 	}
-	rules, err := proto.Marshal(&bridge.BridgeRules{Entries: self.links})
+	rules, err := proto.Marshal(&bridge.BridgeRules{Entries: self.links, HarnessTargets: self.dedicated, Block: &bridge.BridgeIpv4Prefix{Address: 0x64400000, Length: 16}})
 	if err != nil {
 		return nil, err
 	}
