@@ -297,8 +297,10 @@ decs = (design / 'owner' / 'DECISIONS.md').read_text()
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
 RESERVED = set(range(823, 901))
 entries = {}
+entry_numbers = []
 for m in re.finditer(r'^(\d{1,4})\. \*\*(.*?)\*\*', decs, re.M):
-    entries[int(m.group(1))] = m.group(2)
+    entry_numbers.append(int(m.group(1)))
+    entries[entry_numbers[-1]] = m.group(2)
 qstatus = {it['id']: qst(it) for d in EX for it in d['items'] if it['id'].startswith('Q-')}
 named_open = []
 for n, head in sorted(entries.items()):
@@ -309,7 +311,7 @@ for n, head in sorted(entries.items()):
             named_open.append({'decision': n, 'q': q, 'issue': 'no such item'})
 open_items = [q for q, st in qstatus.items() if st == 'open']
 qf = json.loads((V7 / 'qfields.json').read_text())
-out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entries) == [n for n in range(1, 1096) if n not in RESERVED],
+out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': entry_numbers == [n for n in range(1, 1096) if n not in RESERVED],
                        'q_named_by_decisions': sum(len(re.findall(r'Q-[A-Z]+-\d+', h)) for h in entries.values()),
                        'named_but_open': named_open,
                        'open_items': open_items,
@@ -324,7 +326,36 @@ for (n, s), nxt in zip(_starts, _starts[1:] + [(None, len(decs))]):
     bodies[n] = body[:h2.start()] if h2 else body
 items_text = {it['id']: it['text'] for d in EX for it in d['items']}
 body_named_open = sorted({(n, q) for n, b in bodies.items() for q in re.findall(r'Q-[A-Z]+-\d+', b) if qstatus.get(q) == 'open'})
-body_named_missing = sorted({(n, q) for n, b in bodies.items() for q in re.findall(r'Q-[A-Z]+-\d+', b) if q not in qstatus})
+# The new statements cite their companion documents. Check the actual answer rows there.
+# A reference in the statement alone cannot settle a question in the system design.
+root = design.parent.parent
+companion_answers = {}
+companion_refs = set()
+for source in ('DESIGN-COMPUTE.md', 'DESIGN-UI.md', 'design/reports/Cathedral enclave integration.md'):
+    for line in (root / source).read_text().splitlines():
+        match = re.match(r'^\*\*(Q-[A-Z]+-\d+)\b.*\*(?:Answer|Decided)', line)
+        if not match:
+            match = re.match(r'^\| (Q-UI-\d+) \|.*\*\*(?:Decided|Answered)', line)
+        if not match:
+            match = re.match(r'^\s*- \*\*(Q-CATH-\d+)[,:]', line)
+        if match:
+            companion_answers[match[1]] = source
+        # Q-OB references are to the onboarding review. Verify the attribution against the
+        # very same owner statement, without treating a quotation as a local question.
+        statement = re.match(r'^(?:\| |> )((?:CO|UI)-\d+)\b', line)
+        if statement:
+            for q in re.findall(r'Q-OB-\d+', line):
+                companion_refs.add((statement[1], q))
+body_named_missing = []
+for n, body in bodies.items():
+    for q in sorted(set(re.findall(r'Q-[A-Z]+-\d+', body))):
+        if q in qstatus:
+            continue
+        if 935 <= n <= 1095:
+            statement = entries[n].split()[0]
+            if q in companion_answers or (statement, q) in companion_refs:
+                continue
+        body_named_missing.append((n, q))
 not_dated_0304 = []
 for n in range(112, 146):
     for q in re.findall(r'Q-[A-Z]+-\d+', entries.get(n, '')):
@@ -589,7 +620,7 @@ LATE_DATES.update({
     1094: '2026-12-02',
     1095: '2026-12-02',
 })
-idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6])) \|', doc, re.M)
+idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6])) \|', doc, re.M)
 out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 1096) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),
                         'known_gaps_heading': '### Known gaps' in doc,
