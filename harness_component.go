@@ -498,6 +498,9 @@ func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, 
 	if err != nil {
 		return nil, err
 	}
+	// The monitor may have run while the member vault was unavailable.
+	// Retry here, keeping the ordinary review usable on a failed refresh.
+	_ = self.reconcileRedactions(ctx)
 	return store.List(ctx)
 }
 

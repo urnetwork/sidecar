@@ -155,6 +155,8 @@ func (self *RedactionEntry) RedactRecommended() bool {
 
 // One run's question about its new values (§37.7's ask row).
 type RedactionAsk struct {
+	// Independent of the entries. Only the sealed list links this id to their values.
+	ThreadId *Id      `json:"thread_id,omitempty"`
 	Id       string   `json:"id"`
 	RunId    *Id      `json:"run_id,omitempty"`
 	EntryIds []string `json:"entry_ids"`
@@ -345,6 +347,9 @@ type RedactionList struct {
 	windows map[int]map[int]map[uint64][]*RedactionEntry
 	// by id: every ask
 	asks map[string]*RedactionAsk
+	// A successful change wakes the local monitor. No vault call under stateLock.
+	askChanged chan<- struct{}
+	asksDirty  bool
 	// the session's secret-named variables, by length and fingerprint
 	variables map[int]map[uint64][]*redactionVariable
 	dirty     bool
@@ -508,6 +513,13 @@ func (self *RedactionList) flushWithLock() error {
 		}
 	}
 	self.dirty = false
+	if self.asksDirty {
+		self.asksDirty = false
+		select {
+		case self.askChanged <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -629,6 +641,11 @@ func (self *RedactionList) askWithLock(entry *RedactionEntry, where *RedactWhere
 		ask = &RedactionAsk{Id: askId, RunId: runId, OpenedMs: now.UnixMilli()}
 		self.asks[askId] = ask
 	}
+	if ask.ThreadId == nil && ask.RunId != nil {
+		id := NewId()
+		ask.ThreadId = &id
+	}
+	self.asksDirty = true
 	ask.EntryIds = append(ask.EntryIds, entry.Id)
 	entry.AskId = ask.Id
 }
@@ -757,6 +774,7 @@ func (self *RedactionList) List() (*RedactionListView, error) {
 	})
 	for _, ask := range self.asks {
 		copied := *ask
+		copied.ThreadId = nil
 		copied.EntryIds = slices.Clone(ask.EntryIds)
 		view.Asks = append(view.Asks, &copied)
 	}
@@ -843,6 +861,7 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		self.redactSurroundingsWithLock()
 	}
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
+	self.asksDirty = true
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {
 		return nil, err
@@ -863,6 +882,7 @@ func (self *RedactionList) closeAnsweredWithLock(now time.Time) []string {
 		}) {
 			continue
 		}
+		self.asksDirty = true
 		ask.ClosedMs, ask.Close = now.UnixMilli(), RedactionCloseAnswered
 		closed = append(closed, ask.Id)
 	}
@@ -893,6 +913,7 @@ func (self *RedactionList) Drop(askId string) (*RedactionDecided, error) {
 			RedactionDecidedDropped, now.UnixMilli()
 		decided.EntryIds = append(decided.EntryIds, entry.Id)
 	}
+	self.asksDirty = true
 	ask.ClosedMs, ask.Close = now.UnixMilli(), RedactionCloseDropped
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {
@@ -964,6 +985,7 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	if decided.HistoryRewritePending {
 		self.redactSurroundingsWithLock()
 	}
+	self.asksDirty = entry.AskId != "" || self.asksDirty
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {

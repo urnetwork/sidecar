@@ -680,6 +680,8 @@ type sidecarRecords struct {
 	directory *DirectoryClient
 	// the person's redaction list (DESIGN-COMPUTE §37.6), built by Sidecar.Redactions
 	redactions *RedactionList
+	// A wake only. It carries no list, network, run or thread data.
+	redactionWake chan struct{}
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept
 	// across forNetworkWithLock, since a component's lookup is not a network's state
 	effectLookups map[SidecarActionKind]*sidecarEffectLookupEntry

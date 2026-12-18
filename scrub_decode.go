@@ -341,33 +341,39 @@ func scrubDecodeHtml(text []byte, outer *scrubDecoded) ([]byte, []int32, []int32
 	return data, starts, ends
 }
 
+// A pair of bytes that encodes printable ASCII or line whitespace.
+// Preserve line breaks inside multiline values such as PEM blocks.
+func scrubUtf16Pair(a byte, b byte, littleEndian bool) bool {
+	if !littleEndian {
+		a, b = b, a
+	}
+	return b == 0 && (0x20 <= a && a < 0x7f || a == '\t' || a == '\r' || a == '\n')
+}
+
 // The spans of text that read as UTF-16 of printable text, in the byte order given, at least minChars code units.
 func scrubUtf16Runs(text []byte, littleEndian bool, minChars int) [][2]int {
 	runs := [][2]int{}
 	minChars = max(minChars, 4)
 	for parity := 0; parity < 2; parity += 1 {
-		start := -1
-		count := 0
-		i := parity
-		for ; i+1 < len(text); i += 2 {
-			low, high := text[i], text[i+1]
-			if !littleEndian {
-				low, high = high, low
+		for i := parity; i+1 < len(text); {
+			start := i
+			for i+1 < len(text) && scrubUtf16Pair(text[i], text[i+1], littleEndian) {
+				i += 2
 			}
-			if high == 0 && 0x20 <= low && low < 0x7f {
-				if start < 0 {
-					start = i
-				}
-				count += 1
+			end := i
+			i += 2
+			if end-start < 2*minChars {
 				continue
 			}
-			if 0 <= start && minChars <= count {
-				runs = append(runs, [2]int{start, i})
+			// The interior of a run also reads in the other byte order,
+			// shifted one byte. That drops its first and last characters,
+			// turning a UUID into a match or changing a marker's rule.
+			if 0 < start && end < len(text) &&
+				scrubUtf16Pair(text[start-1], text[start], !littleEndian) &&
+				scrubUtf16Pair(text[end-1], text[end], !littleEndian) {
+				continue
 			}
-			start, count = -1, 0
-		}
-		if 0 <= start && minChars <= count {
-			runs = append(runs, [2]int{start, i})
+			runs = append(runs, [2]int{start, end})
 		}
 	}
 	return runs

@@ -184,7 +184,8 @@ func scrubNeverCandidate(class ScrubClass, value []byte) bool {
 }
 
 // An AWS secret access key's shape: 40 characters of base64's alphabet with a slash or a plus where it may.
-var scrubAwsSecretPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+=])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
+// An equals sign can introduce an unquoted value but cannot follow the key.
+var scrubAwsSecretPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
 
 // The other halves of the key pairs in text: for each AWS access key id a rule found, a secret access key's shape
 // within pairLineCount lines either side, whose entropy passes 4 bits a character and which is not hex.
