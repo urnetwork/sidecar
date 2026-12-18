@@ -92,7 +92,7 @@ func ComputeChargePartitionStatement(day time.Time) string {
 
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
 // record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
-// credit expiry (tier-credit-expiry) close it.
+// credit expiry and the direct provider decisions and reservation details (§44).
 func ComputeLedgerMigrations() []*operator.Migration {
 	return append([]*operator.Migration{
 		{

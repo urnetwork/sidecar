@@ -56,7 +56,8 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 	}
 	order := []string{
 		"compute_charge_overrun", "compute_charge_day_cache_write", "compute_charge_total_cache_write", "compute_tier",
-		"compute_reserve", "compute_reserve_storage", "compute_paygo",
+		"compute_reserve", "compute_reserve_storage", "compute_paygo", "compute_account_credit_expire",
+		"compute_charge_declared", "compute_overrun_question", "compute_op_binding", "compute_charge_binding",
 	}
 	for i, id := range order {
 		position, ok := index[id]
@@ -67,9 +68,8 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	// entry 23's 2026-12-16 amendment follows it (tier-credit-expiry)
-	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"] != len(steps)-1 {
-		t.Errorf("compute_paygo and then credit expiry's column are not BAL's last steps")
+	if index[order[len(order)-1]] != len(steps)-1 {
+		t.Error("the ledger must end with the two binding budget columns")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {

@@ -331,6 +331,18 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "what of a direct call's amount ran past its budget reservation and the limiting budget's category and period when known, times;",
 	},
 	{
+		// The signed stop is distinct from the broker's unanswered pause (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the providers allowed, the enclave shapes",
+		list:     "the providers allowed, the direct providers stopped, the enclave shapes",
+	},
+	{
+		// A mismatch alone is advisory. Only an unanswered repeat overrun pauses a provider.
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "a network's direct calls are refused on a reviewed mismatch or a second in 30 days (§9.11)",
+		list:     "a network's direct calls to one provider pause on its second unanswered overrun in 30 days (§44.7)",
+	},
+	{
 		// Direct provider decisions and the charges they explain (§44.6–7).
 		question: "overrun-second-pass-provider-state", // QD-1974
 		block:    "model or shape, units, amount, cost and what URnetwork absorbed of it",
@@ -364,7 +376,7 @@ var metadataListAdditions = []metadataListAddition{
 		// Direct provider decisions and the charges they explain (§44.6–7).
 		question: "overrun-second-pass-provider-state", // QD-1974
 		block:    "the compute tiers and pay as you go (§48.5, §48.9)",
-		list:     "the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.6)",
+		list:     "the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)",
 	},
 	{
 		// Direct provider decisions and the charges they explain (§44.6–7).

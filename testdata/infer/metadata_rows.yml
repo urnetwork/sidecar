@@ -106,6 +106,7 @@ InferSettleAnswer.provider_charge_nano_usd: {number: 4, type: int64, row: comput
 InferSettleAnswer.charge_nano_usd: {number: 5, type: int64, row: compute-3, sees: "amount, cost and what URnetwork absorbed of it"}
 InferSettleAnswer.covered_nano_usd: {number: 6, type: int64, row: compute-3, sees: "amount, cost and what URnetwork absorbed of it"}
 InferSettleAnswer.retry_after_ms: {number: 7, type: int64, row: compute-1, sees: "outcome code"}
+InferSettleAnswer.overrun_nano_usd: {number: 8, type: int64, row: compute-3, sees: "what of a direct call's amount ran past its budget reservation"}
 
 # DESIGN-COMPUTE.md §6.7's charge_mismatch (INFER-M12-06): POST compute/v1/infer/dispute's request, which the broker
 # reads and hands BAL's compute_dispute, and its answer, under compute-8: the request id, the device's and the

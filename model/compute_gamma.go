@@ -503,8 +503,8 @@ func ComputeProviderCostDays(env operator.Env, ctx context.Context, since time.T
 			SELECT provider, (start_time AT TIME ZONE 'UTC')::date AS day,
 				sum(cost_nano_usd)::bigint,
 				coalesce(sum(cost_nano_usd) FILTER (WHERE kind = ANY($3::smallint[])), 0)::bigint,
- count(*) FILTER (WHERE overrun_nano_usd>0), sum(overrun_nano_usd)::bigint
- FROM compute_charge
+				count(*) FILTER (WHERE overrun_nano_usd > 0), sum(overrun_nano_usd)::bigint
+			FROM compute_charge
 			WHERE start_time >= $1 AND start_time < $2 AND provider <> 0
 			GROUP BY provider, day
 			ORDER BY provider, day

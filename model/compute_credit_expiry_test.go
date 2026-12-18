@@ -2,7 +2,7 @@ package model
 
 // Credit expiry's settings, kinds and step (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140; tier-credit-expiry):
 // the year's defaults, the date a credit carries the balance to, the terms' floor, the kinds that restart the year,
-// and compute_account's new column as the last step of BAL's part.
+// and compute_account's new column immediately after compute_paygo.
 
 import (
 	"slices"
@@ -109,14 +109,23 @@ func TestComputeLotKindsThatRestartTheYear(t *testing.T) {
 	}
 }
 
-// compute_account's date is BAL's last step, nullable, a column of its own after compute_paygo, and the account's
-// columns read it.
-func TestComputeCreditExpireColumnIsBalsLastStep(t *testing.T) {
+// The nullable date follows pay as you go and precedes the direct-provider steps.
+// It remains the last column read on the account.
+func TestComputeCreditExpireColumnIsBalsLastStepBeforeOverruns(t *testing.T) {
 	steps := ComputeLedgerMigrations()
-	last := steps[len(steps)-1]
-	if last.Id != "compute_account_credit_expire" ||
-		strings.TrimSpace(last.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
-		t.Errorf("the last step is %s: %q", last.Id, last.Sql)
+	index := -1
+	for i, step := range steps {
+		if step.Id == "compute_account_credit_expire" {
+			index = i
+		}
+	}
+	if index < 1 || steps[index-1].Id != "compute_paygo" {
+		t.Fatal("credit expiry must immediately follow the pay as you go table")
+	}
+	expiry := steps[index]
+	if expiry.Id != "compute_account_credit_expire" ||
+		strings.TrimSpace(expiry.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
+		t.Errorf("unexpected credit expiry step %s: %q", expiry.Id, expiry.Sql)
 	}
 	if !strings.HasSuffix(strings.TrimSpace(computeAccountColumns), "credit_expire_time") {
 		t.Errorf("the account's columns do not end with its date: %q", computeAccountColumns)
