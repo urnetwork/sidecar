@@ -106,15 +106,17 @@ func TestModelEgressWritesOnlyFromConfirmedDevice(t *testing.T) {
 	}
 }
 
-// An applicable override stops the actual inference router before any provider receives a call.
-func TestModelEgressRefusesUndeployedProviderRoute(t *testing.T) {
+// A Team restriction applies to an override before any provider receives a call.
+func TestModelEgressRefusesForbiddenProviderRoute(t *testing.T) {
 	world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
 		world.key.read.Key.Egress = map[string]ModelEgress{"engy": ModelEgressDevice}
+		world.block.network.Egress = AclComputeModelEgressAuto
 	})
 	refusal := testInferCheckRefusedBy(t, world, "engy-glm-5.2-off", inferRefusedRuleModelEgress)
-	if !strings.Contains(refusal.Message, ErrModelEgressUnwired.Error()) {
+	if !strings.Contains(refusal.Message, "does not allow") {
 		t.Fatalf("egress refusal: %+v", refusal)
 	}
+	world.block.network.Egress = ""
 	if err := world.infer(t, testInferRequest("chutes-qwen3.8-27b-tee-high", "")); err != nil {
 		t.Fatalf("an unrelated provider was refused: %v", err)
 	}
@@ -614,4 +616,22 @@ func TestModelEgressDefaultAndTeamRefuseUndeployedRoutes(t *testing.T) {
 
 	team := newTestInferCheckWorld(t, func(world *testInferCheckWorld) { world.block.err = ErrModelEgressUnwired })
 	testInferCheckRefusedBy(t, team, "chutes-qwen3.8-27b-tee-high", inferRefusedRuleModelEgress)
+}
+
+// The selected exit passes through real admission, including the second
+// policy read after budget checks, into the provider's direct path.
+func TestModelEgressDirectDispatchUsesTheAllowedChoice(t *testing.T) {
+	for _, choice := range []ModelEgress{"device", "auto:ca", "exit:home"} {
+		world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+			world.acks.acknowledge("inference:engy", 2)
+			world.key.read.Key.Egress = map[string]ModelEgress{"engy": choice}
+			world.block.network.Egress = map[ModelEgress]AclComputeModelEgress{"device": AclComputeModelEgressDevice, "auto:ca": AclComputeModelEgressAuto, "exit:home": AclComputeModelEgressExits}[choice]
+		})
+		if err := world.infer(t, testInferRunRequest("engy-glm-5.2-off", NewId())); err != nil {
+			t.Fatal(err)
+		}
+		if calls := world.direct.called(); len(calls) != 1 || calls[0].Egress != choice {
+			t.Fatalf("admitted %s, dispatched %v", choice, calls)
+		}
+	}
 }

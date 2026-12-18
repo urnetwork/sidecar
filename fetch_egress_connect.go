@@ -148,6 +148,13 @@ func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.Provider
 		clientId := connect.Id(*args.ClientId)
 		return []*connect.ProviderSpec{{ClientId: &clientId}}
 	}
+	if args != nil && args.Country != "" {
+		if args.LocationId == nil || *args.LocationId == (Id{}) {
+			return nil
+		}
+		id := connect.Id(*args.LocationId)
+		return []*connect.ProviderSpec{{LocationId: &id}}
+	}
 	return []*connect.ProviderSpec{{BestAvailable: true}}
 }
 
@@ -207,6 +214,15 @@ func (self *sidecarEgressConnectLinks) OpenLink(ctx context.Context, args *Sidec
 	generation, err := self.sidecar.egressGeneration()
 	if err != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no client generation to mint a window under")
+	}
+	if args != nil && args.Country != "" && args.ClientId == nil {
+		locationId, err := generation.api.modelExitCountry(ctx, args.Country)
+		if err != nil {
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "the chosen country has no location")
+		}
+		countryArgs := *args
+		countryArgs.LocationId = &locationId
+		args = &countryArgs
 	}
 	linkCtx, cancel := context.WithCancel(ctx)
 	stopWithGeneration := context.AfterFunc(generation.ctx, cancel)

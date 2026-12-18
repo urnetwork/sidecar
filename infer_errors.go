@@ -30,6 +30,8 @@ const (
 	InferErrorCapacity InferErrorCode = "capacity"
 	// Operators paused paid calls. Offer the person's plan or a local model.
 	InferErrorPaused InferErrorCode = ComputeRefusalPaused
+	// An explicitly selected model exit could not open before its wait expired.
+	InferErrorEgressUnavailable InferErrorCode = "egress_unavailable"
 	// The balance, a budget or open holds stand in the way: Reason says which (§6.6).
 	InferErrorInsufficientQuota InferErrorCode = "insufficient_quota"
 	// The request is too large for the model, or for the direct path's window.
