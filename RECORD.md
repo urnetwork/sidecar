@@ -259,6 +259,14 @@ elsewhere          the tool action_id (section 4.4); sealed_body's aad (section 
                    5.3); the log key's id (section 10.2)
 ```
 
+**Private input authorization (QD-2000, §6.9, §6.11, DESIGN-COMPUTE §37.15).** Local `SIGNED_HUMAN_INPUT = 0x180C`, purpose `human-input`, has a 65-byte `Signed.body` of `0x01 || network_id[16] || member_id[16] || SHA-256(HumanInputRequest.Approval(uses))`. Leave 0x1807 unused and 0x180B withdrawn. Use a fresh unpredictable request ID for the exact stand-in call the person sees. The digest covers compact Go `encoding/json.Marshal` of the ordered struct `human_input, uses`, with dashed ID strings from `Id.MarshalJSON`.
+
+- Write the request in order as `request_id, device_id, run_id, agent_id, tool, task, call, destination, tainted, fields, not_after_ms`.
+- Write the destination in order as `origin, connection_id, enclave_id, incarnation_id, provider, label, egress, warning`, omitting each empty string among the last four.
+- Write fields in display order with `kind, label, saved`, omitting false `saved`. Write one reuse string per field in the same order, `""`, `"run"` or `"save"`. Codes and saved references take only `""`.
+
+Never include an entered value or its hash. The device's identity double signature and single-statement presence countersignature authorize one use in the original live session only. Keep the proof ephemeral and local, out of records, snapshots, daemon replies, prompts, logs, jobs and model inputs and outputs. Keep only the ordinary redacted audit of stand-ins (DESIGN-COMPUTE §37.17).
+
 ### 5.2 Sealing
 
 ```text
@@ -551,7 +559,7 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             18 mail_tls_unauthenticated, 19 enclave_create, 20 enclave_egress_direct,
                             21 compute_budget_raise, 22 enclave_delete, 23 fetch_unlisted_url, 24 tainted_send,
                             25 calendar_write, 26 service_write, 27 support_send, 28 program_share,
-                            29 program_schedule (SidecarActionKind, in §5.4's order;
+                            29 program_schedule, 30 mail_unsubscribe (SidecarActionKind, in §5.4's order;
                             new kinds append)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
