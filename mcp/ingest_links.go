@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"crypto/rand"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -131,6 +132,10 @@ func (self *Ingest) watchFolderWithLock(run *ingestRun) {
 	if !ok || point.root == "" {
 		return
 	}
+	info, err := os.Lstat(point.cwd)
+	if err != nil || !info.IsDir() || !filepath.IsAbs(point.cwd) || filepath.Clean(point.cwd) != point.cwd {
+		return
+	}
 	root, err := filepath.EvalSymlinks(point.root)
 	if err != nil {
 		return
@@ -143,7 +148,9 @@ func (self *Ingest) watchFolderWithLock(run *ingestRun) {
 	if err != nil || !filepath.IsLocal(relative) {
 		return
 	}
-	_ = host.WatchFilePaths(cwd, self.home, func(root string, changed func(string)) (func(), error) {
+	// The host pins its resolved root and the original spelling used
+	// by FileFolderIds. Resolving that spelling here would lose the key.
+	_ = host.WatchFilePaths(point.cwd, self.home, func(root string, changed func(string)) (func(), error) {
 		return self.fileWatch(root, self.settings.FileEventDirectoryCount, &IngestFileWatchSink{Change: func(change *IngestFileChange) { changed(change.Path) }, Lost: func() { changed("") }})
 	})
 }
