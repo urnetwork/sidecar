@@ -266,6 +266,9 @@ func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 
 // Step 7: the rules.
 func (self *bridgeCompiler) build() *bridge.BridgeRules {
+	if self.local.modelExitOnly {
+		return &bridge.BridgeRules{ComputeExits: self.computeExits()}
+	}
 	rules := &bridge.BridgeRules{}
 	if 0 < len(self.blocks) {
 		rules.Block = bridgeCompileWire(self.blocks[0])
@@ -1003,6 +1006,9 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 	routes := []*AclComputeRoute{block.Fetch, block.Calendar}
 	if block.Connect != nil {
 		routes = append(routes, &block.Connect.AclComputeRoute)
+	}
+	if self.local.modelExitOnly {
+		routes = nil
 	}
 	selectors := []AclSelector{}
 	for _, route := range routes {
