@@ -530,7 +530,7 @@ blocks      1-15 coordination and directory entries; 16-47 actions, accounting a
             of class capture or bulk; 64-79 derived names, which appear only in search (field 6, SearchFilters.kinds),
             never in a header
 exception   DESIGN-COMPUTE.md's kinds from 56 take the numbers after 55 whatever their class: 56 auto_verdict and
-            57 enclave, both of class action, sit among the raw capture block's numbers (owner decision 802)
+            57 enclave, 58 program, 59 program_schedule and 60 program_share, all of class action, sit among the raw capture block's numbers (owner decision 802)
 one body    each kind has one body message and is parsed only as it; versions add fields (§16.8); a hash or signature
             over a body covers its stored bytes, so readers keep unknown fields by keeping the bytes
 unknown     an unknown kind is kept, verified and shown generically, never refused (§16.8): its number, time, writer,
@@ -540,6 +540,8 @@ adding      a new kind is a row here and, where it has one, a new message; nothi
 
 ### 6.2 Enumerations
 
+**Personal actions (QD-1511, QD-1516).** DESIGN §5.4 binds sharing to action kind 28 and a new or wider schedule to 29. Personal acts use the approver source. For a standing decision apply DESIGN §16.6.
+
 ```text
 RecordHeader.source         1 observed, 2 hook, 3 agent, 4 approver (meanings: §16.8)
 RecordHeader.agent_source   0 no agent, 1 agent_asserted, 2 isolated (§5.5)
@@ -548,11 +550,12 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             13 dns_delete, 14 mail_send, 15 access_request, 16 payment, 17 restore,
                             18 mail_tls_unauthenticated, 19 enclave_create, 20 enclave_egress_direct,
                             21 compute_budget_raise, 22 enclave_delete, 23 fetch_unlisted_url, 24 tainted_send,
-                            25 calendar_write, 26 service_write, 27 support_send (SidecarActionKind, in §5.4's order;
+                            25 calendar_write, 26 service_write, 27 support_send, 28 program_share,
+                            29 program_schedule (SidecarActionKind, in §5.4's order;
                             new kinds append)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
-ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto (ApprovalChannel, which AclRequestRule.evidence
+ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing (ApprovalChannel, which AclRequestRule.evidence
                             takes too; §16.6)
 ReachReceipt.kind           1 listen, 2 publish, 3 forward, 4 route, 5 send, 6 receive, 7 ssh (§16.8's four
                             endpoints, and DESIGN-COMPUTE.md 12.7's SSH sessions, one receipt a session; section 21)
@@ -616,6 +619,9 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 55 | `session_blob` | bulk | V | V | as `session_entry` | observed | M11 |
 | 56 | `auto_verdict` | action | V | route | the daemon or sdk whose safety classifier decided, in the person's auto mode (DESIGN-COMPUTE.md 27.9) | observed | M13 |
 | 57 | `enclave` | action | V | V | the device that runs the step, the approving device for a create or a removal and a person's device for a start, or the enclave's incarnation itself (DESIGN-COMPUTE.md 11.12) | observed | M14 |
+| 58 | `program` | action | V | V | a member’s device | observed for a prompt at start, approver for a personal act | M13a |
+| 59 | `program_schedule` | action | V | V | a member’s device | approver for a personal act | M13a |
+| 60 | `program_share` | action | V | V | a member’s device | approver for a personal act | M13a |
 
 Derived names appear in search only, from M10: 64 `run` (a run card, or D's run announcement), 65 `worker` and 66 `repo` (D's worker and repo announcements).
 
@@ -623,7 +629,13 @@ Source `approver` means a person's act at a device: a decision, or a command con
 
 ### 6.4 Bodies
 
-These kinds' bodies are messages DESIGN.md already holds, and for `support_message`, `session_entry`, `session_blob` and `auto_verdict` DESIGN-COMPUTE.md, whose stored bytes are the whole body:
+**Program versions (CA-115, QD-1516).** The registry includes `program` (58), `program_schedule` (59) and `program_share` (60) under the exception in section 6.1. Each is class 2, action, owner-bound, sealed and V only in both modes. A member’s device writes them. Personal acts use the approver source. Observe the prompt at start and record the person’s acts, reading launches from the run as QD-1647 requires. Each version names the entry it replaces, empty on the first. Use section 5.5’s newest row.
+
+Use `protocol/program.proto` for the body field order. `ProgramBody` holds id, prior entry, kind (prompt, imported or derived), name, description, parent, source, entry, agents with canonical spec and role, edges, inputs, trust, favorite and manifest hash. `ProgramScheduleBody` holds schedule and program ids, prior entry, trigger, zone, runner, catch-up and pause limits, approval id, manifest hash, state (active, paused or off), off reason and last run id, outcome and time. `ProgramShareBody` holds share and program ids, prior entry, host, piece, history choice, file hash and size, blob entry ids, description, creation and revocation times.
+
+A frozen file uses up to eight kind-55 `session_blob` pieces of at most 8 MiB each, 64 MiB total by default, with the file hash in `part_sha256`. A pruned piece makes the share unavailable and its download returns 404. Only the root `SessionEntryBody` of an agent’s run sets `program_id` at 13 and, when scheduled, `schedule_id` at 14. Its agent card shows `program` as 32 hex digits or the empty string. Older readers skip the addition.
+
+The stored bytes of each message below are the whole body. DESIGN.md holds the first ten. DESIGN-COMPUTE.md gives the support, session and automatic verdict messages. DESIGN-COMPUTE.md 29.13 gives the three program kinds declared in `protocol/program.proto`.
 
 ```text
 approval             ApprovalRequest (§16.8)              announce          Announcement (§16.11)
@@ -643,6 +655,9 @@ session_blob         SessionBlobBody (§16.8's Compute's record primitives; DESI
 auto_verdict         AutoVerdictBody (§16.8's Compute's record primitives; DESIGN-COMPUTE.md 27.9's fence writes it,
                      with its inputs as AutoInput: one verdict, allow or ask, journaled before the effect or the
                      request to the person, holding hashes and scores, never a text an input held)
+program              ProgramBody (§16.8, the manifest of DESIGN-COMPUTE.md 29.4 and 29.13)
+program_schedule     ProgramScheduleBody (§16.8, the schedule and standing approval of DESIGN-COMPUTE.md 29.13)
+program_share        ProgramShareBody (§16.8, the frozen share of DESIGN-COMPUTE.md 29.13)
 ```
 
 `ApprovalRequest` takes section 6.1's version rule as `CanonicalAction` does, since an approver renders only fields it can name and refuses a version it does not know. Its version 2 (QD-1010, owner decision 574), a format change after M3's freeze, adds `uses = 18`: how many distinct actions the agent asks the approval to cover, 2 or more for a template (`scope = true`) and 1 for any other action, never 0, daemon-built, under `request_sha256`, and rendered among the request's daemon-built fields after `socket_name`, `local_port`, `weight` and `alpn`. The approver signs that count as `ApprovalDecision.uses`, or for a template a smaller count of 2 or more, never a larger one, and the requester keeps no decision for more uses than its request names. A requester files every request at version 2. A version-1 request sets no `uses`: it asks for 1, and a version-1 template names no count, so its approver gives one, 2 or more, and an app, whose `Decide` carries none (§18.5), lists it with deny alone. An approver that knows only version 1 refuses a version-2 request whole, as it refuses any version it does not know: the closed direction.
@@ -934,6 +949,8 @@ trust       §16.10's rule, from the row's writer and tainted bit; §16.11 narro
 
 ### 7.2 Title and text by kind
 
+**Program references (CA-115, QD-1516).** Read launches from the run root (section 6.4). The agent card’s `program` is its id as 32 hex digits or the empty string. Only a scheduled run carries `schedule_id`.
+
 Text is the listed values in the listed order, one a line. Numbered enumerations appear by their names in sections 6.2 and 6.4. D's rows show field 15 in their notes.
 
 | Kind | 4 title | 5 text | Logs indexed; notes |
@@ -970,6 +987,9 @@ Text is the listed values in the listed order, one a line. Numbered enumerations
 | `support_message` | empty | empty | none: section 7.1 gives it no document, V's and T's being run cards, which fold no support message (section 7.4), and no `ledger_scope` copying it to R (section 6.5) |
 | `auto_verdict` | empty | empty | none: section 7.1 gives it no document, V's being run cards, which fold no verdict (section 7.4), and its copy to T is the approval route's (section 6.3) |
 | `enclave` | empty | empty | none: section 7.1 gives it no document, V's being run cards, which fold no enclave entry (section 7.4), and no `ledger_scope` copying it to R, which takes only entries bound for T (section 6.5) |
+| `program` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
+| `program_schedule` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
+| `program_share` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 
 ### 7.3 Claim state
 
@@ -1030,12 +1050,15 @@ A vault card reads its prompts from its context entries' `prompts`, which ingest
 
 ## 8. Retention and erasure
 
+**Deleting support messages (QD-1761).** After Delete, offer “Erase my record of it too” separately. Ask again, use the record’s own erasure and show progress. In a Team say the Team keeps its row and an admin can erase it.
+
 §16.8 gives the mechanism, and §11.12 and §11.13 the pushes. This section gives `RetentionPolicy.class`, what each field means, and how an erasure reads.
 
 ```text
 class         1 capture        transcript, tool_call, hook_event, file_event, blob, model_call, session_entry
               2 action         context, change, permission, the approval family, route, publish, reach, restore,
-                               model, cost, attestation, support_message, auto_verdict, enclave
+                               model, cost, attestation, support_message, auto_verdict, enclave,
+                               program, program_schedule, program_share
               3 coordination   claim, handoff, ask, answer, check, note
               4 announce       announce (§16.11's keep_days 30, from a newer entry or file or the item's expiry)
               5 request        request, decision, erasure_request
@@ -1395,6 +1418,8 @@ message AttestationBody {                   // attestation (M6), by a person's d
 **Client partitions.** A per-client ledger with its own keys is an R log (section 6.5). A packet from it reveals no other client's tree. Field-by-field disclosure is not offered (section 17).
 
 ## 12. Model receipts
+
+**Plan exits (QD-1737, QD-1740, QD-1775).** Record the plan route as `plan`. For a remote call retain the chosen exit as `device`, `auto`, `auto:<country>`, `exit:<name>` or `enclave:<name>`. Local calls and hooks leave it empty. QD-1737 originally proposed field 16. DESIGN-COMPUTE §6.8 assigns `ModelCallBody.tier` to 16 and `seller_choice` to 17. Under QD-1947, keep the exit on the usage entry until C-26 declares `string exit = 18` on `ModelCallBody`. Only then add the field to the fence.
 
 D-CTX-5 keeps per-request signing out of scope, because it needs an HTTP proxy that PLAN.md lacks, and this document adds no proxy. So a model receipt is not a signature on each request. It is three records that need no proxy, joined by run, grant and time, so product copy says per grant and 5-minute window, with calls recorded per request from the harness at `hook` strength (Q-RECORD-5; QD-581):
 
@@ -1818,7 +1843,7 @@ detail nonce v3    an access_request of kind 15, expires_millis 1762387200000, g
 
 ## 21. DESIGN-COMPUTE.md's additions
 
-DESIGN-COMPUTE.md, the owner's compute design of 2026-11-23 (DESIGN.md's owner decisions 733-776), with its support skill of 2026-11-24 (owner decisions 783 and 784), amends this document as its Appendix D lists, and DESIGN.md's eighth late fold and the folds after it write the amendments here. Each takes the registry rows, enumerations and fields it names with its code. Section 6.2 gives `CanonicalAction.kind` 19 to 27 and `ApprovalDecision.channel` 4 `auto`, which record.proto declares, and DESIGN.md §16.8's fence the fields and messages of `CanonicalAction` version 5, field 80's among them, and `ApprovalDecision.selected`; sections 6.3, 6.4, 7.2 and 8 give kind 30, `support_message`, which record.proto and record_kind.go declare, its body staying in DESIGN-COMPUTE.md 28.12's fence (DESIGN.md's twelfth fold). Sections 5.2 to 5.7, 6.1, 6.3, 6.4, 7.1 and 8 give context history's session entries, kinds 54 `session_entry` and 55 `session_blob`, class 8 `bulk`, the body filed apart at `s/<n>` and `Coverage`'s sources `harness` and `gateway`, gap `context_partial` and field 8, which record.proto, record_kind.go and the record's writer, reader, ingester and evs binding declare (CTXH-M11-01, CTXH-M11-02), their bodies staying in DESIGN-COMPUTE.md 24.5's fence and `RecordEntry.body_apart` and `Coverage.bodies_dropped` in DESIGN.md §16.8's (DESIGN.md's thirteenth fold). Sections 6.2 to 6.4, 7.2 and 8 give DESIGN-COMPUTE.md's enclave entries, kind 57 `enclave` with its body, `EnclaveEntryBody`, and the SSH session receipt, `ReachReceipt`'s kind 7 `ssh`, whose fields 12 to 16 DESIGN.md §16.8's fence writes, which record.proto and record_kind.go declare (CTXH-M11-08), their writers ENC-M14-08 and SSH-M14-02 to come (DESIGN.md's sixteenth fold). Sections 6.3, 6.4, 7.2 and 8 give kind 56 `auto_verdict`, class action, its body `AutoVerdictBody` with its inputs as `AutoInput` in DESIGN-COMPUTE.md 27.9's fence, which record.proto and record_kind.go declare (SAFE-M13-08), routed as `approval_decision` is, SAFE-M13-09 filing the channel-4 decision on it (sidecar 93c67ae6), its copy to the team record waiting for its code, the writer filing it in the author's vault alone meanwhile (DESIGN.md's eighteenth fold). Section 6.1 gives the exception by which the compute kinds from 56 take the numbers after 55 whatever their class, so kind 56 `auto_verdict` and kind 57 `enclave`, both of class action, keep the numbers DESIGN-COMPUTE.md and the compute plan give them (DESIGN.md's owner decision 802, answering QD-1426).
+DESIGN-COMPUTE.md, the owner's compute design of 2026-11-23 (DESIGN.md's owner decisions 733-776), with its support skill of 2026-11-24 (owner decisions 783 and 784), amends this document as its Appendix D lists, and DESIGN.md's eighth late fold and the folds after it write the amendments here. Each takes the registry rows, enumerations and fields it names with its code. Section 6.2 gives `CanonicalAction.kind` 19 to 29 and `ApprovalDecision.channel` 4 `auto` and 5 `standing`, which record.proto declares, and DESIGN.md §16.8's fence the fields and messages of `CanonicalAction` version 5, field 80's among them, and `ApprovalDecision.selected`; sections 6.3, 6.4, 7.2 and 8 give kind 30, `support_message`, which record.proto and record_kind.go declare, its body staying in DESIGN-COMPUTE.md 28.12's fence (DESIGN.md's twelfth fold). Sections 5.2 to 5.7, 6.1, 6.3, 6.4, 7.1 and 8 give context history's session entries, kinds 54 `session_entry` and 55 `session_blob`, class 8 `bulk`, the body filed apart at `s/<n>` and `Coverage`'s sources `harness` and `gateway`, gap `context_partial` and field 8, which record.proto, record_kind.go and the record's writer, reader, ingester and evs binding declare (CTXH-M11-01, CTXH-M11-02), their bodies staying in DESIGN-COMPUTE.md 24.5's fence and `RecordEntry.body_apart` and `Coverage.bodies_dropped` in DESIGN.md §16.8's (DESIGN.md's thirteenth fold). Sections 6.2 to 6.4, 7.2 and 8 give DESIGN-COMPUTE.md's enclave entries, kind 57 `enclave` with its body, `EnclaveEntryBody`, and the SSH session receipt, `ReachReceipt`'s kind 7 `ssh`, whose fields 12 to 16 DESIGN.md §16.8's fence writes, which record.proto and record_kind.go declare (CTXH-M11-08), their writers ENC-M14-08 and SSH-M14-02 to come (DESIGN.md's sixteenth fold). Sections 6.3, 6.4, 7.2 and 8 give kind 56 `auto_verdict`, class action, its body `AutoVerdictBody` with its inputs as `AutoInput` in DESIGN-COMPUTE.md 27.9's fence, which record.proto and record_kind.go declare (SAFE-M13-08), routed as `approval_decision` is, SAFE-M13-09 filing the channel-4 decision on it (sidecar 93c67ae6), its copy to the team record waiting for its code, the writer filing it in the author's vault alone meanwhile (DESIGN.md's eighteenth fold). Section 6.1 gives the exception by which the compute kinds from 56 take the numbers after 55 whatever their class, so kind 56 `auto_verdict` and kind 57 `enclave`, both of class action, keep the numbers DESIGN-COMPUTE.md and the compute plan give them (DESIGN.md's owner decision 802, answering QD-1426). The same exception covers the program versions in section 6.4, kinds 58 to 60 of class action (QD-1516).
 
 - **Bindings (section 4.3; DESIGN-COMPUTE.md 8.9; owner decision 736).** A gateway call under a run handle is an event of its token's harness process: it binds the session its headers name as a hook's first event would, and the router checks it against the union of the marks and taint of that process's runs and of any harness process above it before choosing a route. A call without a handle binds no process, is recorded by harness, agent and time as an inference, and is checked against the union of every run of the grant's live harness processes.
 - **Continuations (section 4.3; DESIGN-COMPUTE.md 24.7, 24.8; owner decisions 757, 775).** A Harness continuation or fork, and a gateway session its harness reports resumed, set `continues_run_id` and `continues_entry_id` too, naming the run and node they continue; such a run starts tainted if any node it takes into its context is flagged, or untrusted: written by a tagged sidecar other than the member's own enclave, or recorded under an inferred binding. No field marks the second: the gateway taints the run an unbound call records into, `untrusted_data`, before it journals, so each of its entries is flagged whatever its grant's live runs' taint, and every reader, those already released included, reads such a node untrusted by its tainted bit alone (DESIGN-COMPUTE-AMENDMENTS.md's QD-1445).

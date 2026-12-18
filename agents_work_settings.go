@@ -18,6 +18,9 @@ type AgentWorkSettings struct {
 
 	// The intent note's bounds (DESIGN-COMPUTE §33.6): ask and done, in characters.
 	IntentTextCharCount int
+	// Each question or request in the prompt, up to ten of 200 characters (§36.6).
+	IntentAskCount     int
+	IntentAskCharCount int
 	// A goal that carries intent fields, in characters, even where TitleCharCount allows a plain goal more.
 	IntentGoalCharCount int
 	// Each also entry, and each unclear issue with its default or question together, in characters.
@@ -45,6 +48,8 @@ func DefaultAgentWorkSettings() *AgentWorkSettings {
 		StepItemCount:         10000,
 		ToolArgumentByteCount: 4 * 1024 * 1024,
 		IntentTextCharCount:   300,
+		IntentAskCount:        10,
+		IntentAskCharCount:    200,
 		IntentGoalCharCount:   120,
 		IntentItemCharCount:   120,
 		IntentAlsoCount:       5,
