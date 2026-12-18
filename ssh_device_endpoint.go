@@ -142,9 +142,25 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			}
 			if meta.User() == "root" {
 				candidate.login = "root"
-			} else if self.enclave != nil && self.commands != nil && candidate.verify() != nil {
-				// A user-specific policy on this role can admit a command only.
-				candidate.login = "agent"
+			} else if self.enclave != nil && self.commands != nil {
+				// Select the signed policy class before checking the flow.
+				// Never retry a failed admission under another role.
+				state, at := self.local.registry.current()
+				if state == nil {
+					return nil, ErrSshDeviceKeyRefused
+				}
+				acl, err := state.Acl()
+				if err != nil {
+					return nil, ErrSshDeviceKeyRefused
+				}
+				if acl.HasDocument() && acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), time.UnixMilli(at), nil) == nil {
+					candidate.login = "agent"
+				}
+				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {
+					return nil, ErrSshDeviceKeyRefused
+				}
+				grant = candidate
+				return &ssh.Permissions{}, nil
 			}
 			if err := self.checkFlow(ctx, conn, candidate); err != nil {
 				return nil, err
