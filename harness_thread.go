@@ -211,6 +211,7 @@ func harnessThreadViewOf(version *ThreadVersion) *HarnessThreadView {
 
 // Emits a version as a thread event on the stream of the agent that filed it, where that agent is this Harness's.
 func (self *harnessThreads) emit(version *ThreadVersion) {
+	self.harness.parked.dropThread(version)
 	agentId := version.Thread.Source.AgentId
 	if agentId == nil {
 		return

@@ -31,7 +31,7 @@ func (self *parallelStatusWaitHook) toolActivity(agent HarnessAgent, call *Harne
 // status carries the sibling's result taint in fixture repository provenance.
 func TestHarnessPublishesParallelApprovalStatusWithRunTaint(t *testing.T) {
 	env := newTestAgentStatusEnv(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
 	defer cancel()
 
 	const name = "fix"
@@ -45,7 +45,7 @@ func TestHarnessPublishesParallelApprovalStatusWithRunTaint(t *testing.T) {
 	request := approval.request(t)
 	readStarted := make(chan struct{})
 	releaseRead := make(chan struct{})
-	readTool := harnessLoopTool("fixture-inventory", HarnessToolParallel, HarnessToolTierRead,
+	readTool := harnessLoopIndependentRead("fixture-inventory",
 		func(ctx context.Context, _ []byte) (*HarnessToolResult, error) {
 			close(readStarted)
 			select {
@@ -72,8 +72,11 @@ func TestHarnessPublishesParallelApprovalStatusWithRunTaint(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	router.script(first, harnessTextCall("The reviewed change is complete."))
 	hook := &parallelStatusWaitHook{agentsTurnHook: agentsHarnessTurnHook, waiting: make(chan string, 1)}
+	// Keep the in-turn waiting state visible while the independent read completes.
+	settings := DefaultHarnessSettings()
+	settings.ParkCalls = false
 	harness := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{readTool.Name: readTool, editTool.Name: editTool}, &HarnessArgs{
-		Gate: approval.gate, Approvals: approval.approvals,
+		Settings: settings, Gate: approval.gate, Approvals: approval.approvals,
 		TurnHooks: map[string]HarnessTurnHook{agentsTurnHookName: hook},
 	})
 	approval.gate.runs = harness.runs
