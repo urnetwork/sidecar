@@ -90,6 +90,7 @@ type EnclaveLauncher struct {
 	seal      func(context.Context, *protocol.CanonicalAction, *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
 	host      EnclaveLaunchHost
 	lifecycle *EnclaveLifecycle
+	egress    *EnclaveEgressChoices
 }
 
 var (
@@ -130,6 +131,17 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		}
 		launch.lifecycle = lifecycle
 	}
+	if controls, ok := host.(EnclaveEgressHost); ok {
+		egress := controls.DeviceEgress()
+		if egress == nil || egress.args == nil || egress.args.Gate != self || egress.args.Settings != store {
+			return nil, ErrEnclaveSettingsUnavailable
+		}
+		filer, ok := egress.args.Filer.(*BridgeFiler)
+		if !ok || filer == nil || filer.args == nil || filer.args.Sidecar != self {
+			return nil, ErrEnclaveSettingsUnavailable
+		}
+		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher}
+	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
 	if client.launch != nil {
@@ -142,6 +154,10 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return nil, err
 		}
 	}
+	var unregisterEgress func()
+	if launch.egress != nil {
+		unregisterEgress = launch.egress.egress.Register()
+	}
 	unregister := self.RegisterEffectLookup(SidecarActionEnclaveCreate, host.Lookup)
 	client.launch = launch
 	return func() {
@@ -150,6 +166,9 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if client.launch == launch {
 			client.launch = nil
 			unregister()
+			if unregisterEgress != nil {
+				unregisterEgress()
+			}
 			if unregisterRemoval != nil {
 				unregisterRemoval()
 			}
