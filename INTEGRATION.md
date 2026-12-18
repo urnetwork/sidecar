@@ -3756,7 +3756,9 @@ A person without hosted storage receives mail on one computer and reads and send
 - With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
   Change the sent copy's segment from another device before delivery. The conflicting push commits neither
   the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
-  that effect key, including across a restart (QD-1885, QD-1886, QD-1897).
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897). Only a prover claiming work
+  sets the heartbeat. With both local and internet recipients, take the holder offline before the copy
+  commits. No recipient gets mail, the caller keeps the draft and retry is safe (QD-2010).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
@@ -6391,17 +6393,21 @@ bills them directly.
 
 1. Sam picks a cloud, signs in or opens the quick-create page, sees the price, creates, and approves the machine once
    it matches its serial console. Sam makes it the store indexer.
-2. Sam stops, starts and resizes it, gives the laptop its own key, revokes the phone, and deletes the machine.
+2. Sam stops, starts and resizes it, signs in on the laptop, revokes the phone, and deletes the machine.
 3. The cloud stops it for a billing problem, and quota refuses a second one.
 
 **Holds**
 
 - The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
   data holds one.
-- A GCP setup lists projects and billing before the user chooses one. Expiry before creation leaves no
-  stack credential. Close the app mid-create, reopen it and resume by the original id. Two requests produce
-  one stack. The status list still shows the other stacks if a VM read fails or a record was deleted
-  (QD-1857 to QD-1859).
+- Run local and daemon setup on fake clouds. Projects lists billing and exposes no redirect or token.
+  Reject a project outside that sign-in and a selection after expiry. Neither leaves a stack credential.
+  Keep the first Create callback’s ResourceId. Close and reopen the app while a step is blocked. Resume
+  watches the running create and continues a stopped one by that id, only on its confirmed creator device.
+  Two requests produce one stack. The one-use plan stays spent. Other stacks remain visible if a VM read
+  fails or a record was deleted (QD-1857 to QD-1859, QD-2013).
+- Neither device can give the other a credential. A confirmed `cloud.share` returns `CLOUD_NOT_SHARED`.
+  The laptop uses Sign in here and retains independent access after revocation of the phone (QD-1670).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
@@ -6410,7 +6416,7 @@ bills them directly.
 
 **Also:** The app is killed at each step. The first image is slow to boot: a new invite is written.
 
-*Uses* sdk: `CloudSetup` (Clouds, SignIn, Plan, Create, Status, Start, Stop, Resize, Delete, Share),
+*Uses* sdk: `CloudSetup` (Clouds, SignIn, SignInTo, Projects, SignInProject, Plan, Create, Resume, Resource, Status, Start, Stop, Resize, Delete),
 `Storage.SetStoreIndexer`, `GetApprovals`, `GetDevices`; services: api, sockets, connect; outside: the cloud fakes.
 
 *In* `user_enclave_test.go`, `TestE2eUserEnc5`. *Builds on* FS-143, FS-144.
