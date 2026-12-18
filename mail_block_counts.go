@@ -28,9 +28,9 @@ func (self *MailClient) blockCounts(mailbox Id, at time.Time, wrong, missed int)
 	self.blocks.countsLock.Lock()
 	defer self.blocks.countsLock.Unlock()
 	if reader, err := self.store.Open(name); err == nil {
-		data, readErr := io.ReadAll(io.LimitReader(reader, 1025))
+		data, readErr := io.ReadAll(io.LimitReader(reader, int64(self.settings.Vault.blockSettings().CountsMaxByteCount)+1))
 		reader.Close()
-		if readErr != nil || len(data) > 1024 || json.Unmarshal(data, &counts) != nil {
+		if readErr != nil || len(data) > self.settings.Vault.blockSettings().CountsMaxByteCount || json.Unmarshal(data, &counts) != nil {
 			return mailBlockCounts{}
 		}
 	} else if !errors.Is(err, ErrSidecarStoreAbsent) {
@@ -57,7 +57,7 @@ func (self *MailClient) blockCounts(mailbox Id, at time.Time, wrong, missed int)
 }
 
 // Shows fewer spam suggestions as the person reverses more blocks.
-func (self mailBlockCounts) reduceSpam(candidates []*mailBlockCandidate) []*mailBlockCandidate {
+func (self mailBlockCounts) reduceSpam(settings *MailBlockSettings, candidates []*mailBlockCandidate) []*mailBlockCandidate {
 	if self.Wrong <= 0 {
 		return candidates
 	}
@@ -67,7 +67,7 @@ func (self mailBlockCounts) reduceSpam(candidates []*mailBlockCandidate) []*mail
 			total++
 		}
 	}
-	remaining := max(1, min(total, mailBlockBatchSize)-self.Wrong)
+	remaining := max(1, min(total, settings.BatchSize)-self.Wrong)
 	filtered := make([]*mailBlockCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.card.Kind == "spam" {

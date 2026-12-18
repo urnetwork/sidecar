@@ -145,7 +145,7 @@ func (self *mailBlockMessage) method(ctx context.Context, header textproto.MIMEH
 }
 
 // The header and sealed evidence from a bounded view of the original message.
-func mailBlockRead(ctx context.Context, content *Blob, entry *MailViewEntry, message *MailInboxMessage) (*mailBlockMessage, textproto.MIMEHeader, error) {
+func mailBlockRead(ctx context.Context, settings *MailBlockSettings, content *Blob, entry *MailViewEntry, message *MailInboxMessage) (*mailBlockMessage, textproto.MIMEHeader, error) {
 	size := int64(message.ByteCount)
 	offset := content.Size() - size
 	limit := DefaultMailParseSettings().HeaderMaxByteCount
@@ -164,7 +164,7 @@ func mailBlockRead(ctx context.Context, content *Blob, entry *MailViewEntry, mes
 	item := &mailBlockMessage{address: sender.Address, name: sender.Name, ref: message.Id, inbox: message.Address, subject: message.Subject, read: message.Seen, spam: message.Spam, protected: message.Code != "" || mailBlockSensitive(message.Subject, message.Snippet)}
 	if len(header.Values("List-Id")) == 1 {
 		value := header.Get("List-Id")
-		item.list = mailBlockList(value)
+		item.list = mailBlockList(settings, value)
 		if name, _, ok := strings.Cut(value, "<"); ok && strings.TrimSpace(name) != "" {
 			item.name = strings.TrimSpace(name)
 		}

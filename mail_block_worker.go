@@ -25,12 +25,12 @@ func (self *mailBlockDecision) effectKey() []byte {
 // The final attempt time, measured from approval's first POST or Done for a reply.
 func (self *mailBlockDecision) deadline() time.Time {
 	if self.Card.Unsubscribe == "mailto" {
-		return time.UnixMilli(self.Finished).Add(7 * 24 * time.Hour)
+		return time.UnixMilli(self.Finished).Add(self.schedule().ReplyTimeout)
 	}
 	if self.FirstAttempt == 0 {
 		return time.Time{}
 	}
-	return time.UnixMilli(self.FirstAttempt).Add(48 * time.Hour)
+	return time.UnixMilli(self.FirstAttempt).Add(self.schedule().PostTimeout)
 }
 
 // Whether a device can claim this job now, including an abandoned claim.
@@ -48,7 +48,7 @@ func (self *mailBlockBook) claim(ctx context.Context, record *mailBlockDecision,
 	}
 	next := *record
 	next.Claim = self.vault.sidecarId
-	next.ClaimUntil = now.Add(10 * time.Minute).UnixMilli()
+	next.ClaimUntil = now.Add(self.vault.settings.blockSettings().ClaimTimeout).UnixMilli()
 	if err := self.save(ctx, []*mailBlockDecision{&next}, true); err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func (self *mailBlockDecision) postResult(now time.Time, status int) {
 		self.fail("refused")
 	default:
 		self.State = "pending"
-		delays := []time.Duration{time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour}
+		delays := self.schedule().PostRetryIntervals
 		self.next(now, delays[min(self.Attempts-1, len(delays)-1)])
 	}
 }
@@ -94,7 +94,7 @@ func (self *mailBlockDecision) postResult(now time.Time, status int) {
 // A new session that reports a different provider before any request can leave.
 func (self *mailBlockDecision) differentExit(open FetchSessionOpener) FetchSessionOpener {
 	return func(ctx context.Context) (FetchSession, error) {
-		for range 3 {
+		for range self.schedule().ExitAttemptMaxCount {
 			session, err := open(ctx)
 			if err != nil {
 				return nil, err
@@ -142,7 +142,7 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 		return nil
 	}
 	if record.State == "queued" {
-		record.next(now, time.Minute)
+		record.next(now, self.settings.Vault.blockSettings().RetryInterval)
 		return nil
 	}
 	args, err := mailBlockReply(record.Target)
@@ -171,7 +171,7 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 		return ErrMailUnsubscribeEgress
 	}
 	record.State = "queued"
-	record.next(now, time.Minute)
+	record.next(now, self.settings.Vault.blockSettings().RetryInterval)
 	return nil
 }
 
@@ -207,7 +207,7 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 		switch {
 		case errors.As(err, &pending):
 			current.State = "approval"
-			current.next(now, time.Minute)
+			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
 		case errors.Is(err, ErrApprovalDenied), errors.Is(err, ErrApprovalExpired), errors.Is(err, ErrApprovalCancelled),
 			errors.Is(err, ErrApprovalRefused), errors.Is(err, ErrSidecarActionPolicy):
 			current.fail("approval")
@@ -215,7 +215,7 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 			errors.Is(err, ErrMailUnsubscribeTarget), errors.Is(err, ErrMailUnsubscribeScope), errors.Is(err, ErrMailUnsubscribeHeader):
 			current.fail("ineligible")
 		default:
-			current.next(now, time.Minute)
+			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
 		}
 	}
 	current.Claim = Id{}
@@ -268,7 +268,7 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		return 0
 	}
 	if err := self.publishMailBlocks(run.ctx, book); err != nil {
-		return time.Minute
+		return self.settings.Vault.blockSettings().RetryInterval
 	}
 	now := self.clock.Now()
 	var wait time.Duration
@@ -298,7 +298,7 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		if next.State == "pending" || next.State == "queued" || next.State == "approval" {
 			remaining := time.UnixMilli(max(next.NextTry, next.ClaimUntil)).Sub(now)
 			if remaining <= 0 {
-				remaining = time.Minute
+				remaining = self.settings.Vault.blockSettings().RetryInterval
 			}
 			if wait == 0 || remaining < wait {
 				wait = remaining
@@ -318,7 +318,7 @@ func (self *MailClient) checkUnsubscribeCard(ctx context.Context, ref MailMessag
 	if selected != ref.String() {
 		return ErrMailUnsubscribeScope
 	}
-	candidates := mailBlockCandidates(self.clock.Now(), messages, nil, own, selected)
+	candidates := mailBlockCandidates(self.settings.Vault.blockSettings(), self.clock.Now(), messages, nil, own, selected)
 	if len(candidates) != 1 || candidates[0].card.Unsubscribe != method {
 		return ErrMailUnsubscribeScope
 	}
@@ -377,4 +377,13 @@ func mailBlockBounced(outcomes []*SmtpDomainOutcome) bool {
 		}
 	}
 	return false
+}
+
+// Jobs loaded by a mailbox use that mailbox's schedule. A standalone
+// decision has no owner until it is saved.
+func (self *mailBlockDecision) schedule() *MailBlockSettings {
+	if self.settings == nil {
+		return DefaultMailBlockSettings()
+	}
+	return self.settings
 }

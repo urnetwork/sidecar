@@ -28,7 +28,7 @@ func (self *MailClient) blockBook(ctx context.Context) (*mailBlockBook, error) {
 func (self *mailBlockBook) covered(now time.Time) map[string]bool {
 	covered := map[string]bool{}
 	for key, record := range self.decisions {
-		if record.Finished != 0 && record.Card.Decision != "later" && (record.Unblocked == 0 || now.Before(time.UnixMilli(record.Unblocked).AddDate(0, 0, 90))) {
+		if record.Finished != 0 && record.Card.Decision != "later" && (record.Unblocked == 0 || now.Before(time.UnixMilli(record.Unblocked).AddDate(0, 0, self.vault.settings.blockSettings().UnblockDays))) {
 			covered[key] = true
 		}
 	}
@@ -54,7 +54,7 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 			own[strings.ToLower(label+"."+root)] = true
 		}
 	}
-	cutoff := self.clock.Now().AddDate(0, 0, -60)
+	cutoff := self.clock.Now().AddDate(0, 0, -self.settings.Vault.blockSettings().ScanDays)
 	protected := map[string]bool{}
 	binding, _, err := self.bound()
 	if err != nil {
@@ -118,7 +118,7 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 				if err != nil {
 					return nil, nil, "", err
 				}
-				item, header, err := mailBlockRead(ctx, blob, entry, message)
+				item, header, err := mailBlockRead(ctx, self.settings.Vault.blockSettings(), blob, entry, message)
 				blob.Close()
 				if err != nil {
 					if errors.Is(err, ErrMailUnsubscribeHeader) && folder != MailFolderSent {
@@ -183,7 +183,7 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id) (*MailBloc
 		return nil, ErrMailBlockChoice
 	}
 	now := self.clock.Now()
-	candidates := mailBlockCandidates(now, messages, book.covered(now), own, ref)
+	candidates := mailBlockCandidates(self.settings.Vault.blockSettings(), now, messages, book.covered(now), own, ref)
 	if ref == "" {
 		// A Later choice returns after unseen candidates. Otherwise the same
 		// twelve skipped senders could permanently hide the rest.
@@ -195,7 +195,7 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id) (*MailBloc
 		}
 		slices.SortStableFunc(candidates, func(a, b *mailBlockCandidate) int { return cmp.Compare(later(a.card.Key), later(b.card.Key)) })
 		if mailbox, err := self.mailboxId(); err == nil {
-			candidates = self.blockCounts(mailbox, now, 0, 0).reduceSpam(candidates)
+			candidates = self.blockCounts(mailbox, now, 0, 0).reduceSpam(self.settings.Vault.blockSettings(), candidates)
 		}
 	}
 	if ref != "" {

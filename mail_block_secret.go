@@ -24,7 +24,6 @@ import (
 
 const mailBlockFile = "block.json"
 const mailBlockPurpose = "mail/block.json"
-const mailBlockFileMaxBytes = 4 * 1024 * 1024
 
 // An authenticated ciphertext and a separately sealed content key for each receiver.
 type mailBlockEnvelope struct {
@@ -117,9 +116,9 @@ func mailBlockSeal(sealer *DeviceSealer, repo Id, set *mailBlockSet, readers []m
 }
 
 // Verifies the device entry, ciphertext and expected mailbox before use.
-func mailBlockOpen(sealer *DeviceSealer, device, repo, mailbox Id, content []byte) (*mailBlockSet, error) {
+func mailBlockOpen(settings *MailBlockSettings, sealer *DeviceSealer, device, repo, mailbox Id, content []byte) (*mailBlockSet, error) {
 	var sealed mailBlockEnvelope
-	if len(content) > mailBlockFileMaxBytes || json.Unmarshal(content, &sealed) != nil || sealed.Readers.Purpose != mailBlockPurpose || sealed.Readers.check(sealer.settings) != nil {
+	if !settings.valid() || len(content) > settings.FileMaxByteCount || json.Unmarshal(content, &sealed) != nil || sealed.Readers.Purpose != mailBlockPurpose || sealed.Readers.check(sealer.settings) != nil {
 		return nil, errMailBlockInvalid
 	}
 	entry := sealed.Readers.Entry(device)
@@ -131,7 +130,7 @@ func mailBlockOpen(sealer *DeviceSealer, device, repo, mailbox Id, content []byt
 		return nil, err
 	}
 	defer clear(key)
-	if len(key) != 32 {
+	if len(key) != mailBlockKeySize {
 		return nil, errMailBlockInvalid
 	}
 	box, err := mailBlockCipher(key)
@@ -143,7 +142,7 @@ func mailBlockOpen(sealer *DeviceSealer, device, repo, mailbox Id, content []byt
 		return nil, errMailBlockInvalid
 	}
 	defer clear(data)
-	var set mailBlockSet
+	set := mailBlockSet{settings: settings}
 	if json.Unmarshal(data, &set) != nil || !set.valid() || set.Mailbox != mailbox {
 		return nil, errMailBlockInvalid
 	}
@@ -334,7 +333,7 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 	if self.sidecar == nil {
 		// An embedded host with no sidecar has only its local receiver.
 		publication.Version++
-		set, err := newMailBlockSet(mailbox, key, publication.Version, senders)
+		set, err := newMailBlockSet(self.settings.Vault.blockSettings(), mailbox, key, publication.Version, senders)
 		if err != nil {
 			return err
 		}
@@ -380,7 +379,7 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 		keyDigest = sha256.Sum256(key)
 	}
 	store := deviceSealSidecarStore{sidecar: self.sidecar}
-	previous, err := store.readFile(ctx, repo, mailBlockFile, mailBlockFileMaxBytes)
+	previous, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
 	if err != nil {
 		return err
 	}
@@ -403,7 +402,7 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 		}
 	}
 	version := write.IfVersion + 1
-	set, err := newMailBlockSet(mailbox, key, version, senders)
+	set, err := newMailBlockSet(self.settings.Vault.blockSettings(), mailbox, key, version, senders)
 	if err != nil {
 		return err
 	}
@@ -457,11 +456,11 @@ func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 		if !found {
 			continue
 		}
-		file, err := store.readFile(ctx, repo, mailBlockFile, mailBlockFileMaxBytes)
+		file, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
 		if err != nil || file == nil {
 			continue
 		}
-		set, err := mailBlockOpen(sealer, self.sidecarId, repo, mailbox, file.Content)
+		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, repo, mailbox, file.Content)
 		if err == nil {
 			_ = self.blocks.install(set)
 		}

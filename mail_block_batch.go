@@ -111,8 +111,8 @@ func mailBlockSensitive(subject, snippet string) bool {
 }
 
 // The eligible senders in decreasing order of unread volume, newest first on ties.
-func mailBlockCandidates(now time.Time, messages []*mailBlockMessage, covered map[string]bool, own map[string]bool, only string) []*mailBlockCandidate {
-	cutoff := now.AddDate(0, 0, -60)
+func mailBlockCandidates(settings *MailBlockSettings, now time.Time, messages []*mailBlockMessage, covered map[string]bool, own map[string]bool, only string) []*mailBlockCandidate {
+	cutoff := now.AddDate(0, 0, -settings.ScanDays)
 	protected := map[string]bool{}
 	protectedLists := map[string]bool{}
 	restricted := map[string]bool{}
@@ -161,7 +161,7 @@ func mailBlockCandidates(now time.Time, messages []*mailBlockMessage, covered ma
 		switch {
 		case message.list != "":
 			sender = mailBlockSender{Kind: "list", Value: message.list}
-		case message.spam && message.dmarc && len(spammers[organization]) >= 3 && !restricted[organization]:
+		case message.spam && message.dmarc && len(spammers[organization]) >= settings.DomainSenderMinCount && !restricted[organization]:
 			sender = mailBlockSender{Kind: "domain", Value: organization}
 		}
 		key := sender.key()
@@ -183,8 +183,8 @@ func mailBlockCandidates(now time.Time, messages []*mailBlockMessage, covered ma
 		if only != "" && key != selected {
 			continue
 		}
-		candidate.render()
-		if only == "" && (len(candidate.messages) < 3 || candidate.card.Kind == "person" || candidate.card.Kind == "other") {
+		candidate.render(settings)
+		if only == "" && (len(candidate.messages) < settings.MessageMinCount || candidate.card.Kind == "person" || candidate.card.Kind == "other") {
 			continue
 		}
 		results = append(results, candidate)
@@ -203,7 +203,7 @@ func mailBlockCandidates(now time.Time, messages []*mailBlockMessage, covered ma
 }
 
 // Fills the visible card from its newest delivery and the group's history.
-func (self *mailBlockCandidate) render() {
+func (self *mailBlockCandidate) render(settings *MailBlockSettings) {
 	slices.SortFunc(self.messages, func(a, b *mailBlockMessage) int {
 		if order := b.received.Compare(a.received); order != 0 {
 			return order
@@ -217,7 +217,7 @@ func (self *mailBlockCandidate) render() {
 	}
 	list, spam := false, false
 	for index, message := range self.messages {
-		if index < 3 {
+		if index < settings.SubjectMaxCount {
 			card.Subjects = append(card.Subjects, message.subject)
 		}
 		if message.read {
@@ -235,7 +235,7 @@ func (self *mailBlockCandidate) render() {
 		card.Kind = "list"
 		card.Reasons = []string{"mailing_list"}
 		switch {
-		case card.Messages < 3:
+		case int(card.Messages) < settings.MessageMinCount:
 			card.Why = "too_few_messages"
 		case !latest.verified || !latest.dmarc:
 			card.Why = "sender_authentication"

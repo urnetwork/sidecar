@@ -15,7 +15,7 @@ func TestMailBlockSetPrivacyAndRotation(t *testing.T) {
 	mailbox := NewId()
 	senders := []mailBlockSender{{Kind: "list", Value: "list.example"}, {Kind: "address", Value: "member+list@example.org"}, {Kind: "domain", Value: "spam.example"}}
 	key := bytes.Repeat([]byte{0x35}, mailBlockKeySize)
-	set, err := newMailBlockSet(mailbox, key, 1, senders)
+	set, err := newMailBlockSet(DefaultMailBlockSettings(), mailbox, key, 1, senders)
 	if err != nil || !set.valid() || !set.Active || len(set.Tags) != 64*16 {
 		t.Fatalf("initial set %v", err)
 	}
@@ -33,7 +33,7 @@ func TestMailBlockSetPrivacyAndRotation(t *testing.T) {
 	if err := cache.install(set); err != nil {
 		t.Fatal(err)
 	}
-	rotated, err := newMailBlockSet(mailbox, bytes.Repeat([]byte{0x52}, mailBlockKeySize), 2, senders)
+	rotated, err := newMailBlockSet(DefaultMailBlockSettings(), mailbox, bytes.Repeat([]byte{0x52}, mailBlockKeySize), 2, senders)
 	if err != nil || cache.install(rotated) != nil || cache.install(set) != nil || cache.active(mailbox).Version != 2 || cache.active(NewId()) != nil {
 		t.Fatal("stale or cross-mailbox set")
 	}
@@ -45,23 +45,23 @@ func TestMailBlockSetPrivacyAndRotation(t *testing.T) {
 	if cache.install(rotated) == nil || !cache.active(mailbox).contains("list", "list.example") {
 		t.Fatal("caller mutated cached data")
 	}
-	empty, err := newMailBlockSet(mailbox, key, 3, nil)
+	empty, err := newMailBlockSet(DefaultMailBlockSettings(), mailbox, key, 3, nil)
 	if err != nil || cache.install(empty) != nil || cache.active(mailbox) != nil {
 		t.Fatal("unblock did not clear")
 	}
 }
 
 func TestMailBlockSetCapacity(t *testing.T) {
-	senders := make([]mailBlockSender, mailBlockLimit+1)
+	senders := make([]mailBlockSender, DefaultMailBlockSettings().SenderMaxCount+1)
 	for i := range senders {
 		senders[i] = mailBlockSender{Kind: "address", Value: fmt.Sprintf("sender%d@example.org", i)}
 	}
 	key := bytes.Repeat([]byte{0x17}, mailBlockKeySize)
-	set, err := newMailBlockSet(NewId(), key, 1, senders[:mailBlockLimit])
+	set, err := newMailBlockSet(DefaultMailBlockSettings(), NewId(), key, 1, senders[:DefaultMailBlockSettings().SenderMaxCount])
 	if err != nil || len(set.Tags) != 128*1024 || !set.valid() {
 		t.Fatalf("capacity %v", err)
 	}
-	if _, err := newMailBlockSet(NewId(), key, 1, senders); !errors.Is(err, ErrMailBlockFull) {
+	if _, err := newMailBlockSet(DefaultMailBlockSettings(), NewId(), key, 1, senders); !errors.Is(err, ErrMailBlockFull) {
 		t.Fatalf("overflow %v", err)
 	}
 }

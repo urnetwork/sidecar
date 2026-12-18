@@ -218,7 +218,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		parseSettings = DefaultMailParseSettings()
 	}
 	if job == nil {
-		item, _, err := mailBlockRead(ctx, content, viewEntry, message)
+		item, _, err := mailBlockRead(ctx, self.settings.Vault.blockSettings(), content, viewEntry, message)
 		if err != nil {
 			return nil, err
 		}

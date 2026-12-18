@@ -32,14 +32,14 @@ func TestMailBlockCandidatesProtectSensitiveSenders(t *testing.T) {
 	messages[7].protected = true
 	messages[9].received = now.AddDate(0, 0, -61)
 	messages[12].excluded = true
-	candidates := mailBlockCandidates(now, messages, nil, nil, "")
+	candidates := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, "")
 	if len(candidates) != 2 || candidates[0].card.Key != "list:letters1.example" || candidates[1].card.Opened != 2 || candidates[0].card.Subjects[0] != "Subject 0" {
 		t.Fatalf("ranking or exclusions %+v", candidates)
 	}
 	if !mailBlockSensitive("Your invoice", "") || !mailBlockSensitive("New login", "Security alert") {
 		t.Fatal("protected mail")
 	}
-	if own := mailBlockCandidates(now, messages, nil, map[string]bool{"example.org": true}, ""); len(own) != 0 {
+	if own := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, map[string]bool{"example.org": true}, ""); len(own) != 0 {
 		t.Fatal("network sender offered")
 	}
 }
@@ -52,28 +52,28 @@ func TestMailBlockDomainNeedsThreeAuthenticatedAddresses(t *testing.T) {
 		message.list = ""
 		message.unsubscribe = ""
 	}
-	got := mailBlockCandidates(now, messages, nil, nil, "")
+	got := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, "")
 	if len(got) != 1 || got[0].card.Key != "domain:example.org" || got[0].card.Unsubscribe != "none" {
 		t.Fatalf("domain %+v", got)
 	}
 	messages[0].dmarc = false
-	if got := mailBlockCandidates(now, messages, nil, nil, ""); len(got) != 0 {
+	if got := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, ""); len(got) != 0 {
 		t.Fatal("domain from forged mail")
 	}
 	messages[0].dmarc = true
 	messages[0].protected = true
-	if got := mailBlockCandidates(now, messages, nil, nil, ""); len(got) != 0 {
+	if got := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, ""); len(got) != 0 {
 		t.Fatal("protected domain")
 	}
 	for _, message := range messages {
 		message.address = strings.ReplaceAll(message.address, "example.org", "gmail.com")
 		message.protected = false
 	}
-	if got := mailBlockCandidates(now, messages, nil, nil, ""); len(got) != 0 {
+	if got := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, ""); len(got) != 0 {
 		t.Fatal("public mailbox domain")
 	}
 	messages[0].spam = false
-	got = mailBlockCandidates(now, messages, nil, nil, messages[0].ref)
+	got = mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, messages[0].ref)
 	if len(got) != 1 || got[0].card.Kind != "person" || !strings.HasPrefix(got[0].card.Key, "address:") {
 		t.Fatal("one person's address")
 	}
@@ -89,7 +89,7 @@ func TestMailBlockBatchUntilDoneAndUnblock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 15), nil, nil, ""))
+	batch, err := book.start(ctx, mailBlockCandidates(DefaultMailBlockSettings(), now, testBlockMessages(now, 15), nil, nil, ""))
 	if err != nil || len(batch.Cards) != 12 || batch.Left != 3 || batch.Resumed {
 		t.Fatalf("first batch %+v %v", batch, err)
 	}

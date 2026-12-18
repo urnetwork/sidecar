@@ -82,7 +82,7 @@ func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 1), nil, nil, ""))
+	batch, err := book.start(ctx, mailBlockCandidates(DefaultMailBlockSettings(), now, testBlockMessages(now, 1), nil, nil, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestMailBlockSlippedDeliveryAndSuppression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 1), nil, nil, ""))
+	batch, err := book.start(ctx, mailBlockCandidates(DefaultMailBlockSettings(), now, testBlockMessages(now, 1), nil, nil, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestMailBlockMonthlyCountsStayOnDevice(t *testing.T) {
 	for range 12 {
 		spam = append(spam, &mailBlockCandidate{card: MailBlockCard{Kind: "spam"}})
 	}
-	if fewer := counts.reduceSpam(spam); len(fewer) != 8 {
+	if fewer := counts.reduceSpam(DefaultMailBlockSettings(), spam); len(fewer) != 8 {
 		t.Fatalf("spam cards %d", len(fewer))
 	}
 }
@@ -242,7 +242,7 @@ func TestMailBlockHistoryChangeWaitsForDone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 1), nil, nil, ""))
+	batch, err := book.start(ctx, mailBlockCandidates(DefaultMailBlockSettings(), now, testBlockMessages(now, 1), nil, nil, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,5 +528,75 @@ func TestMailBlockEarlierReplyOrPairedDeadline(t *testing.T) {
 		if got := content.notAfter(withMailRemoteAct(t.Context(), act)); !got.Equal(early) {
 			t.Errorf("approval %v reply %v: got %v, want %v", test.approval, test.reply, got, early)
 		}
+	}
+}
+
+// The mailbox owns the wire bounds, batch size and schedule. A change
+// applies to newly loaded decisions without changing another mailbox.
+func TestMailBlockSettingsIsolation(t *testing.T) {
+	first := DefaultMailVaultSettings()
+	second := DefaultMailVaultSettings()
+	settings := first.Block
+	settings.PostRetryIntervals[0] = 4 * time.Second
+	settings.PostTimeout = 9 * time.Second
+	settings.ClaimTimeout = 2 * time.Second
+	settings.BatchSize = 1
+	settings.ReferenceMaxCount = 1
+	settings.SubjectMaxCount = 1
+	settings.TagMinCount = 2
+	settings.SenderMaxCount = 1
+	if !settings.valid() || second.Block.PostRetryIntervals[0] != time.Minute || second.Block.BatchSize != 12 {
+		t.Fatal("shared defaults")
+	}
+	store := newMailVaultTestStore()
+	device := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	device.vault.settings = first
+	now := device.clock.Now()
+	book, err := device.vault.blockBook(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := mailBlockCandidates(settings, now, testBlockMessages(now, 2), nil, nil, "")
+	batch, err := book.start(t.Context(), cards)
+	if err != nil || len(batch.Cards) != 1 || len(batch.Cards[0].Subjects) != 1 || batch.Left != 1 {
+		t.Fatalf("batch %+v %v", batch, err)
+	}
+	key := batch.Cards[0].Key
+	if err := book.decide(t.Context(), key, "unsubscribe_block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.finish(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := device.vault.blockBook(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := loaded.claim(t.Context(), loaded.decisions[key], now)
+	if err != nil || job.ClaimUntil != now.Add(settings.ClaimTimeout).UnixMilli() || len(job.Refs) != 1 {
+		t.Fatalf("claim %+v %v", job, err)
+	}
+	job.FirstAttempt = now.UnixMilli()
+	job.postResult(now, 503)
+	if job.NextTry != now.Add(4*time.Second).UnixMilli() || !job.deadline().Equal(time.UnixMilli(now.UnixMilli()).Add(9*time.Second)) {
+		t.Fatal("ignored schedule")
+	}
+	senders := []mailBlockSender{{Kind: "address", Value: "first@example.org"}, {Kind: "address", Value: "second@example.org"}}
+	secret := bytes.Repeat([]byte{42}, mailBlockKeySize)
+	set, err := newMailBlockSet(settings, NewId(), secret, 1, senders[:1])
+	if err != nil || !set.valid() || len(set.Tags) != 2*mailBlockTagSize {
+		t.Fatalf("padded set %+v %v", set, err)
+	}
+	if _, err := newMailBlockSet(settings, NewId(), secret, 1, senders); !errors.Is(err, ErrMailBlockFull) {
+		t.Fatal("ignored sender limit")
+	}
+	settings.TagMinCount = 3
+	if settings.valid() {
+		t.Fatal("accepted an unreadable padded set")
+	}
+	settings.TagMinCount = 2
+	settings.PostRetryIntervals = nil
+	if settings.valid() {
+		t.Fatal("accepted no backoff")
 	}
 }

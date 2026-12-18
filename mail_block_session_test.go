@@ -16,7 +16,7 @@ func testMailBlockWorld(t *testing.T) *mailSessionTestWorld {
 		args.blocks = cache.active
 	})
 	mailbox := world.recipients[testMailSessionAlice].RepoId
-	set, err := newMailBlockSet(mailbox, bytes.Repeat([]byte{0x61}, mailBlockKeySize), 1, []mailBlockSender{
+	set, err := newMailBlockSet(DefaultMailBlockSettings(), mailbox, bytes.Repeat([]byte{0x61}, mailBlockKeySize), 1, []mailBlockSender{
 		{Kind: "address", Value: "blocked@example.org"}, {Kind: "list", Value: "newsletter.example"}, {Kind: "domain", Value: "sender.invalid"},
 	})
 	if err != nil {

@@ -64,7 +64,7 @@ func (self *MailVault) blockDelivery(ctx context.Context, deposit *protocol.Mail
 	}
 	var keys []mailBlockSender
 	for _, value := range header.Values("List-Id") {
-		if name := mailBlockList(value); name != "" {
+		if name := mailBlockList(self.settings.blockSettings(), value); name != "" {
 			keys = append(keys, mailBlockSender{Kind: "list", Value: name})
 		}
 	}
@@ -82,7 +82,7 @@ func (self *MailVault) blockDelivery(ctx context.Context, deposit *protocol.Mail
 		}
 	}
 	for _, key := range keys {
-		content, _, err := self.store.Read(ctx, key.path(), mailBlockDecisionMaxBytes)
+		content, _, err := self.store.Read(ctx, key.path(), self.settings.blockSettings().DecisionMaxByteCount)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}

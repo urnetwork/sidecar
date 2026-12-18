@@ -20,7 +20,7 @@ func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	repo := world.newRepo(member)
 	key := bytes.Repeat([]byte{42}, 32)
 	sender := mailBlockSender{Kind: "address", Value: "hidden@example.org"}
-	set, err := newMailBlockSet(mailbox, key, 4, []mailBlockSender{sender})
+	set, err := newMailBlockSet(DefaultMailBlockSettings(), mailbox, key, 4, []mailBlockSender{sender})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,18 +36,18 @@ func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 		t.Fatal("secret contains decision or key")
 	}
 	for _, other := range []*testDeviceSealDevice{audit, writer} {
-		if _, err := mailBlockOpen(other.sealer, other.id, repo, mailbox, data); !errors.Is(err, ErrDeviceSealNoEntry) {
+		if _, err := mailBlockOpen(DefaultMailBlockSettings(), other.sealer, other.id, repo, mailbox, data); !errors.Is(err, ErrDeviceSealNoEntry) {
 			t.Fatalf("non-receiver opened set %v", err)
 		}
 	}
-	opened, err := mailBlockOpen(receiver.sealer, receiver.id, repo, mailbox, data)
+	opened, err := mailBlockOpen(DefaultMailBlockSettings(), receiver.sealer, receiver.id, repo, mailbox, data)
 	if err != nil || opened.Version != 4 || !opened.blocksAddress(sender.Value) {
 		t.Fatalf("receiver %v", err)
 	}
-	if _, err := mailBlockOpen(receiver.sealer, receiver.id, NewId(), mailbox, data); err == nil {
+	if _, err := mailBlockOpen(DefaultMailBlockSettings(), receiver.sealer, receiver.id, NewId(), mailbox, data); err == nil {
 		t.Fatal("different repo")
 	}
-	if _, err := mailBlockOpen(receiver.sealer, receiver.id, repo, NewId(), data); err == nil {
+	if _, err := mailBlockOpen(DefaultMailBlockSettings(), receiver.sealer, receiver.id, repo, NewId(), data); err == nil {
 		t.Fatal("different mailbox")
 	}
 	receiver.newReaderKey()
@@ -68,7 +68,7 @@ func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mailBlockOpen(receiver.sealer, receiver.id, repo, mailbox, changed); err == nil {
+	if _, err := mailBlockOpen(DefaultMailBlockSettings(), receiver.sealer, receiver.id, repo, mailbox, changed); err == nil {
 		t.Fatal("modified set")
 	}
 }

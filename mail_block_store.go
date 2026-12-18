@@ -22,11 +22,7 @@ import (
 
 var ErrMailBlockChoice = errors.New("invalid or expired Block Wizard choice")
 
-const (
-	mailBlockFamily           = "bw"
-	mailBlockBatchSize        = 12
-	mailBlockDecisionMaxBytes = 256 * 1024
-)
+const mailBlockFamily = "bw"
 
 // A sharded digest of the normalized identity, keeping sender names out of paths.
 func (self mailBlockSender) path() string {
@@ -75,6 +71,7 @@ func (self *MailVault) blockKey(ctx context.Context, withdrawn []byte) ([]byte, 
 
 // One encrypted mailbox record per sender, including any bounded background work.
 type mailBlockDecision struct {
+	settings *MailBlockSettings
 	// An edited history choice remains effective until the replacement is committed.
 	Prior        *mailBlockDecision `json:"prior,omitempty"`
 	FromMessage  bool               `json:"from_message,omitempty"`
@@ -138,7 +135,7 @@ func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 		return nil, err
 	}
 	for _, shard := range shards {
-		if len(shard) != 2 || !isDnsLowerBytes(shard, "") {
+		if len(shard) != len(MailShard("")) || !isDnsLowerBytes(shard, "") {
 			continue
 		}
 		parent := mailBlockFamily + "/" + shard
@@ -147,11 +144,11 @@ func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 			return nil, err
 		}
 		for _, name := range names {
-			if len(name) != 52 || !isDnsLowerBytes(name, "") || MailShard(name) != shard {
+			if len(name) != evsTokenEncoding.EncodedLen(sha256.Size) || !isDnsLowerBytes(name, "") || MailShard(name) != shard {
 				continue
 			}
 			path := parent + "/" + name
-			content, version, err := self.store.Read(ctx, path, mailBlockDecisionMaxBytes)
+			content, version, err := self.store.Read(ctx, path, self.settings.blockSettings().DecisionMaxByteCount)
 			if err != nil {
 				return nil, err
 			}
@@ -159,6 +156,7 @@ func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 			if json.Unmarshal(content, &record) != nil || record.Sender.path() != path || record.Card.Key != record.Sender.key() || record.Batch == (Id{}) || record.Device == (Id{}) {
 				return nil, errMailBlockInvalid
 			}
+			record.settings = self.settings.blockSettings()
 			record.version = version
 			book.decisions[record.Card.Key] = &record
 		}
@@ -177,7 +175,7 @@ func (self *mailBlockBook) save(ctx context.Context, records []*mailBlockDecisio
 		if err != nil {
 			return err
 		}
-		if len(content) > mailBlockDecisionMaxBytes {
+		if len(content) > self.vault.settings.blockSettings().DecisionMaxByteCount {
 			return errMailBlockInvalid
 		}
 		writes = append(writes, &mailStoreWrite{Path: record.Sender.path(), Content: content, IfVersion: record.version})
@@ -196,6 +194,7 @@ func (self *mailBlockBook) save(ctx context.Context, records []*mailBlockDecisio
 		return err
 	}
 	for i, record := range records {
+		record.settings = self.vault.settings.blockSettings()
 		record.version = versions[i]
 		self.decisions[record.Card.Key] = record
 	}
@@ -243,9 +242,9 @@ func (self *mailBlockBook) start(ctx context.Context, candidates []*mailBlockCan
 	}
 	batch := NewId()
 	now := self.vault.clock.Now().UnixMilli()
-	left := int32(max(0, len(candidates)-mailBlockBatchSize))
+	left := int32(max(0, len(candidates)-self.vault.settings.blockSettings().BatchSize))
 	var records []*mailBlockDecision
-	for i, candidate := range candidates[:min(mailBlockBatchSize, len(candidates))] {
+	for i, candidate := range candidates[:min(self.vault.settings.blockSettings().BatchSize, len(candidates))] {
 		latest := candidate.messages[0]
 		record := &mailBlockDecision{
 			FromMessage: candidate.fromMessage, Card: candidate.card, Sender: candidate.sender, Batch: batch, Position: i, Left: left, Created: now, Device: self.vault.sidecarId,
@@ -254,7 +253,7 @@ func (self *mailBlockBook) start(ctx context.Context, candidates []*mailBlockCan
 		if previous := self.decisions[record.Card.Key]; previous != nil {
 			record.version = previous.version
 		}
-		for _, message := range candidate.messages[:min(len(candidate.messages), 20)] {
+		for _, message := range candidate.messages[:min(len(candidate.messages), self.vault.settings.blockSettings().ReferenceMaxCount)] {
 			if !message.direct {
 				record.Refs = append(record.Refs, message.ref)
 			}
@@ -352,7 +351,7 @@ func (self *mailBlockBook) finish(ctx context.Context, now time.Time) (*MailBloc
 		}
 		records[i] = &next
 	}
-	if count > mailBlockLimit {
+	if count > self.vault.settings.blockSettings().SenderMaxCount {
 		return nil, ErrMailBlockFull
 	}
 	if err := self.save(ctx, records, false); err != nil {

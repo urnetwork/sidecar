@@ -23,10 +23,8 @@ import (
 )
 
 const (
-	mailBlockKeySize     = 32
-	mailBlockTagSize     = 16
-	mailBlockMinimumTags = 64
-	mailBlockLimit       = 5000
+	mailBlockKeySize = 32
+	mailBlockTagSize = 16
 )
 
 var errMailBlockInvalid = errors.New("invalid mailbox block set")
@@ -54,13 +52,13 @@ func mailBlockAddress(address string) (string, string) {
 }
 
 // The lowercase bracketed identifier of a list, independent of its display name.
-func mailBlockList(value string) string {
+func mailBlockList(settings *MailBlockSettings, value string) string {
 	_, rest, ok := strings.Cut(value, "<")
 	if !ok {
 		return ""
 	}
 	name, _, ok := strings.Cut(rest, ">")
-	if !ok || name == "" || len(name) > 255 || strings.ContainsAny(name, " \t\r\n\x00<>") {
+	if !ok || name == "" || len(name) > settings.ListIdMaxByteCount || strings.ContainsAny(name, " \t\r\n\x00<>") {
 		return ""
 	}
 	return strings.ToLower(name)
@@ -77,16 +75,17 @@ func (self mailBlockSender) tag(key []byte) [mailBlockTagSize]byte {
 
 // The receiver's immutable padded tags and mailbox-specific key.
 type mailBlockSet struct {
-	Mailbox Id     `json:"mailbox"`
-	Key     []byte `json:"key"`
-	Tags    []byte `json:"tags"`
-	Active  bool   `json:"active"`
-	Version uint64 `json:"version"`
+	settings *MailBlockSettings
+	Mailbox  Id     `json:"mailbox"`
+	Key      []byte `json:"key"`
+	Tags     []byte `json:"tags"`
+	Active   bool   `json:"active"`
+	Version  uint64 `json:"version"`
 }
 
 // Deduplicates real tags, pads with random tags and sorts for binary search.
-func newMailBlockSet(mailbox Id, key []byte, version uint64, senders []mailBlockSender) (*mailBlockSet, error) {
-	if mailbox == (Id{}) || version == 0 || len(key) != mailBlockKeySize {
+func newMailBlockSet(settings *MailBlockSettings, mailbox Id, key []byte, version uint64, senders []mailBlockSender) (*mailBlockSet, error) {
+	if !settings.valid() || mailbox == (Id{}) || version == 0 || len(key) != mailBlockKeySize {
 		return nil, errMailBlockInvalid
 	}
 	unique := map[[mailBlockTagSize]byte]bool{}
@@ -95,12 +94,12 @@ func newMailBlockSet(mailbox Id, key []byte, version uint64, senders []mailBlock
 			return nil, errMailBlockInvalid
 		}
 		unique[sender.tag(key)] = true
-		if len(unique) > mailBlockLimit {
+		if len(unique) > settings.SenderMaxCount {
 			return nil, ErrMailBlockFull
 		}
 	}
 	active := len(unique) > 0
-	count := mailBlockMinimumTags
+	count := settings.TagMinCount
 	for count < len(unique) {
 		count *= 2
 	}
@@ -116,7 +115,7 @@ func newMailBlockSet(mailbox Id, key []byte, version uint64, senders []mailBlock
 		ordered = append(ordered, tag)
 	}
 	slices.SortFunc(ordered, func(a, b [mailBlockTagSize]byte) int { return bytes.Compare(a[:], b[:]) })
-	set := &mailBlockSet{Mailbox: mailbox, Key: bytes.Clone(key), Active: active, Version: version, Tags: make([]byte, 0, count*mailBlockTagSize)}
+	set := &mailBlockSet{settings: settings, Mailbox: mailbox, Key: bytes.Clone(key), Active: active, Version: version, Tags: make([]byte, 0, count*mailBlockTagSize)}
 	for _, tag := range ordered {
 		set.Tags = append(set.Tags, tag[:]...)
 	}
@@ -130,11 +129,11 @@ func (self *mailBlockSet) at(index int) []byte {
 
 // Whether this snapshot is a well-formed, strictly sorted power-of-two set.
 func (self *mailBlockSet) valid() bool {
-	if self == nil || self.Mailbox == (Id{}) || self.Version == 0 || len(self.Key) != mailBlockKeySize || len(self.Tags)%mailBlockTagSize != 0 {
+	if self == nil || !self.settings.valid() || self.Mailbox == (Id{}) || self.Version == 0 || len(self.Key) != mailBlockKeySize || len(self.Tags)%mailBlockTagSize != 0 {
 		return false
 	}
 	count := len(self.Tags) / mailBlockTagSize
-	if count < mailBlockMinimumTags || count > 8192 || count&(count-1) != 0 {
+	if count < self.settings.TagMinCount || count > self.settings.TagMaxCount || count&(count-1) != 0 {
 		return false
 	}
 	for i := 1; i < count; i++ {
@@ -181,7 +180,7 @@ func (self *mailBlockSet) blocksHeader(reader io.Reader, limit int) bool {
 		return false
 	}
 	for _, value := range fields.Values("List-Id") {
-		if self.contains("list", mailBlockList(value)) {
+		if self.contains("list", mailBlockList(self.settings, value)) {
 			return true
 		}
 	}
