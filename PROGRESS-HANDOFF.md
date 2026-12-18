@@ -60,10 +60,11 @@ Items 1 to 7 don't need programs. They work for any agent in the Harness, and th
   fixtures, with each screen's checks and the sdk it binds in [progress-wireframes.md](design/mocks/progress-wireframes.md).
 - **The design owner** adds the changes to DESIGN-COMPUTE.md.
 
+The [list gallery](design/mocks/ui-app.html#list-layouts) now covers the other screens and their size tiers (DESIGN-UI.md, Next 9).
+
 ## Not done yet
 
-- The DESIGN-COMPUTE.md changes, and size tiers for the other list screens (DESIGN-UI.md's Next, items 1 and 9; item 8 when
-  this was written).
+- The DESIGN-COMPUTE.md changes (DESIGN-UI.md, Next 1).
 - Mockups (Next, item 7). The wireframes above cover T25, T26, T27 and D4 in a page of their own, from before the second
   pass's First pass and Later; UI-27's screens in ui-app.html, T13 and T14 among them, are still to draw.
 - An estimate of the work.
