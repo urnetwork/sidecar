@@ -297,6 +297,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		return self.records.record, nil
 	}
 	args := &SidecarRecordArgs{
+		SupportLog:        self.settings.SupportLog,
 		SidecarId:         identity.SidecarId,
 		IdentityPublicKey: identity.IdentityPublicKey,
 		Store:             store,

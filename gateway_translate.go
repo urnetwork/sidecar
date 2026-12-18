@@ -285,15 +285,16 @@ type gatewayContentPart struct {
 
 // One input item of a Responses request, as the translation reads it.
 type gatewayResponsesItem struct {
-	Type      string                `json:"type"`
-	Role      string                `json:"role"`
-	Content   json.RawMessage       `json:"content"`
-	Summary   []*gatewayContentPart `json:"summary"`
-	CallId    string                `json:"call_id"`
-	Name      string                `json:"name"`
-	Arguments string                `json:"arguments"`
-	Input     string                `json:"input"`
-	Output    json.RawMessage       `json:"output"`
+	Breakpoint json.RawMessage       `json:"prompt_cache_breakpoint"`
+	Type       string                `json:"type"`
+	Role       string                `json:"role"`
+	Content    json.RawMessage       `json:"content"`
+	Summary    []*gatewayContentPart `json:"summary"`
+	CallId     string                `json:"call_id"`
+	Name       string                `json:"name"`
+	Arguments  string                `json:"arguments"`
+	Input      string                `json:"input"`
+	Output     json.RawMessage       `json:"output"`
 }
 
 // One tool of a request: Responses' {type, name, description, parameters}, or Chat Completions' {type, function}.
@@ -311,12 +312,13 @@ type gatewayTool struct {
 
 // A Responses request as the translation reads it. Every other member is accepted and ignored.
 type gatewayResponsesRequest struct {
-	Model        string          `json:"model"`
-	Instructions json.RawMessage `json:"instructions"`
-	Input        json.RawMessage `json:"input"`
-	Tools        []*gatewayTool  `json:"tools"`
-	ToolChoice   json.RawMessage `json:"tool_choice"`
-	Text         *struct {
+	PromptCacheKey string          `json:"prompt_cache_key"`
+	Model          string          `json:"model"`
+	Instructions   json.RawMessage `json:"instructions"`
+	Input          json.RawMessage `json:"input"`
+	Tools          []*gatewayTool  `json:"tools"`
+	ToolChoice     json.RawMessage `json:"tool_choice"`
+	Text           *struct {
 		Format json.RawMessage `json:"format"`
 	} `json:"text"`
 	Reasoning *struct {
@@ -589,7 +591,7 @@ func gatewayTranslateResponses(body []byte) (*InferRequest, *gatewayRequestOptio
 			}
 		}
 	}
-	inferRequest := &InferRequest{Model: request.Model, Messages: builder.messages}
+	inferRequest := &InferRequest{Model: request.Model, Messages: builder.messages, gatewayForm: InferApiResponses, gatewayCacheKey: request.PromptCacheKey}
 	tools := gatewayInferTools(request.Tools)
 	choice, tools, choiceErr := gatewayInferToolChoice(request.ToolChoice, tools)
 	if choiceErr != nil {
@@ -634,6 +636,9 @@ func gatewayTranslateResponsesItem(builder *gatewayMessageBuilder, item *gateway
 		if err != nil {
 			return err
 		}
+		if len(parts) > 0 {
+			parts[len(parts)-1].cacheMarker = string(item.Breakpoint)
+		}
 		switch item.Role {
 		case gatewayRoleAssistant:
 			message := builder.assistantMessage()
@@ -656,7 +661,7 @@ func gatewayTranslateResponsesItem(builder *gatewayMessageBuilder, item *gateway
 		}
 	case gatewayItemTypeFunctionCall:
 		message := builder.assistantMessage()
-		message.ToolCalls = append(message.ToolCalls, &InferToolCall{Id: item.CallId, Name: item.Name, Arguments: item.Arguments})
+		message.ToolCalls = append(message.ToolCalls, &InferToolCall{Id: item.CallId, Name: item.Name, Arguments: item.Arguments, cacheMarker: string(item.Breakpoint), afterParts: len(message.Parts)})
 	case gatewayItemTypeCustomToolCall:
 		// a freeform call from a session that began elsewhere: its input as one string argument
 		arguments, err := gatewayMarshal(map[string]string{"input": item.Input})
@@ -664,13 +669,13 @@ func gatewayTranslateResponsesItem(builder *gatewayMessageBuilder, item *gateway
 			return err
 		}
 		message := builder.assistantMessage()
-		message.ToolCalls = append(message.ToolCalls, &InferToolCall{Id: item.CallId, Name: item.Name, Arguments: string(arguments)})
+		message.ToolCalls = append(message.ToolCalls, &InferToolCall{Id: item.CallId, Name: item.Name, Arguments: string(arguments), cacheMarker: string(item.Breakpoint), afterParts: len(message.Parts)})
 	case gatewayItemTypeFunctionCallOutput, gatewayItemTypeCustomToolCallOutput:
 		parts, err := gatewayInferParts(item.Output)
 		if err != nil {
 			return err
 		}
-		builder.add(&InferMessage{Role: InferRoleTool, Parts: parts, ToolCallId: item.CallId})
+		builder.add(&InferMessage{Role: InferRoleTool, Parts: parts, ToolCallId: item.CallId, cacheMarker: string(item.Breakpoint)})
 	}
 	return nil
 }

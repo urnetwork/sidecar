@@ -236,6 +236,8 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 		"calendar_list", "calendar_add", "calendar_update", "calendar_delete",
 		"connections_list", "service_call",
 		"support_send", "support_list", "support_read",
+		// reads one skill's text from the release by name: no store, island, pairing or cloud resource (tools_skill.go)
+		"skill_read",
 	}
 
 	designed := false

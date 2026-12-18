@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// The native dispatcher serves the trusted Mail body only for an explicitly selected and eligible release.
+// The native dispatcher serves the trusted Mail body wherever the release's set holds it, the default set included
+// (QD-1869), and a tier allows it.
 func TestHarnessReadsSelectedMailSkill(t *testing.T) {
 	const request = `{"name":"sidecar-mail"}`
 	want := testSkillReadFixture(t, "testdata/skill/sidecar-mail.md")
@@ -26,8 +27,8 @@ func TestHarnessReadsSelectedMailSkill(t *testing.T) {
 		settings  *SkillSettings
 		available bool
 	}{
-		{name: "default selection"},
-		{name: "settings predating selection", settings: legacy},
+		{name: "default selection", available: true},
+		{name: "settings predating selection", settings: legacy, available: true},
 		{name: "explicit selection", settings: selected, available: true},
 		{name: "tier withholds", settings: withheld},
 	} {
@@ -67,7 +68,7 @@ func TestHarnessReadsSelectedSearchAndCalendarSkills(t *testing.T) {
 				settings  *SkillSettings
 				available bool
 			}{
-				{name: "default selection"},
+				{name: "default selection", available: true},
 				{name: "explicit selection", settings: selected, available: true},
 				{name: "tier withholds", settings: withheld},
 			} {
