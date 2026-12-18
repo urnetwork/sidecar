@@ -98,6 +98,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					DecodeMinRunByteCount:      16,
 					DecodeByteMultiple:         8,
 					DecodePrintableFraction:    0.85,
+					StreamHoldByteCount:        4 * 1024 * 1024,
 					LastCharacterCount:         4,
 					LastCharacterMinByteCount:  20,
 					AskSurroundingByteCount:    24,
