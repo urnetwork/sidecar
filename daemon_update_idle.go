@@ -1,0 +1,30 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// The daemon's idle minute for an update (DESIGN-COMPUTE §45.8, D-UPD-9; DESIGN §5.8): once `ur update` has put another
+// release at ur's stable path, each daemon restarts through its unit at its next idle minute, with no run, harness
+// session or transfer open. This is the daemon's half of that reading; the host adds what only it knows (a Harness's
+// open run, a model pull), and decides the restart itself (cli's daemon_update.go).
+//
+// Unlike the idle exit (daemon_idle.go), a component that only serves, mail, the bridge or an indexer's designation, never
+// holds the restart off: it serves again as soon as the daemon is back, and the release before must not run for good.
+
+package sidecar
+
+import (
+	"time"
+)
+
+// Whether the daemon has been quiet for quiet: no session open, so no harness session, git transfer or socket stream;
+// none opened or closed and no request made for that long; no socket forward or live share held; and no storage job the
+// person started. A unit-run daemon answers too, since an update restarts every daemon, whatever runs it.
+func (self *Daemon) Quiet(quiet time.Duration) bool {
+	quietAt, open := func() (time.Time, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.lastActivity.Add(quiet), 0 < len(self.sessions)
+	}()
+	if open || self.clock.Now().Before(quietAt) {
+		return false
+	}
+	return !self.socketsActive() && !self.storageJobsActive()
+}

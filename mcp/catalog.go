@@ -42,7 +42,9 @@ type mcpCatalogTool struct {
 	multiUse bool
 	// whether it reports what a call reaches to McpGuard (McpToolSpec.Targets)
 	targeted bool
-	handler  gomcp.ToolHandler
+	// whether it reads only the release's text and resolves no network (McpToolSpec.Release)
+	release bool
+	handler gomcp.ToolHandler
 }
 
 // The tools a daemon serves.
@@ -124,6 +126,13 @@ func (self *McpCatalog) Install(server *McpServer) {
 	if searchOf != nil {
 		server.setSearchOf(searchOf)
 	}
+	releaseNames := []string{}
+	for _, tool := range tools {
+		if tool.release {
+			releaseNames = append(releaseNames, tool.tool.Name)
+		}
+	}
+	server.setReleaseTools(releaseNames)
 	server.Install(func(server *gomcp.Server) {
 		for _, tool := range tools {
 			server.AddTool(tool.tool, tool.handler)
@@ -240,7 +249,8 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "enclave_start", tier: McpTierOutward, owner: "ENC-M14-29", compute: true},
 	{name: "enclave_delete", tier: McpTierOutward, owner: "ENC-M14-29", compute: true},
 	{name: "enclave_exec", tier: McpTierWrite, mayAct: true, owner: "ENC-M14-29", compute: true},
-	// §20.10's tiers
+	// §20.10's tiers; skill_read reads only the release's text and resolves no network (tools_skill.go)
+	{name: "skill_read", tier: McpTierRead, owner: "harness-skill-read", compute: true},
 	{name: "agent_register", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_summary", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_list", tier: McpTierRead, owner: "SKILL-M11-07", compute: true},
@@ -271,6 +281,8 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 var mcpCatalogUnbuilt = []string{
 	"enclave_list", "enclave_status", "enclave_create", "enclave_stop", "enclave_start", "enclave_delete", "enclave_exec",
 	"connections_list", "service_call",
+	// registered by harness-skill-read-defaults (QD-1869), unreviewed until the review phase prunes the list
+	"skill_read",
 	// registered only once the release's support switch is on, at G-SUP-service (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",
 }
