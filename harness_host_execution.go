@@ -198,8 +198,16 @@ func (self *harnessHostLease) firstToken(at time.Time) {
 	if elapsed <= 0 {
 		return
 	}
+	self.firstPending = false
 	self.host.sample.FirstToken = elapsed
-	if len(self.host.active) == 1 {
+	alone := true
+	for other := range self.host.active {
+		if other != self && !other.retained {
+			alone = false
+			break
+		}
+	}
+	if alone {
 		self.host.sample.SoloFirstToken = elapsed
 	}
 	self.pool.changedWithLock()

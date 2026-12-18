@@ -171,7 +171,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 			continue
 		}
 		sample := host.sample
-		if !host.reachable || now.Sub(sample.At) > self.settings.MaximumAge || enclave && !host.source.Enclave ||
+		if !host.reachable || now.Sub(sample.At) > self.settings.MaximumAge || enclave != host.source.Enclave || !host.source.Local && host.source.launch == nil ||
 			sample.Pressure || sample.Thermal == "critical" || host.source.Phone && !sample.Foreground {
 			continue
 		}
@@ -188,13 +188,13 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 	}
 	available := 0
 	for _, count := range slices.Backward(capacities) {
-		available += count
-		candidate, err := harnessSimulatePlan(plan, available, self.settings.FitPassCount)
+		trial := available + count
+		candidate, err := harnessSimulatePlan(plan, trial, self.settings.FitPassCount)
 		if err != nil {
 			return best, err
 		}
-		if candidate.Minutes < best.Minutes || candidate.Minutes == best.Minutes && best.Cores == 1 {
-			best = candidate
+		if available == 0 || candidate.Minutes < best.Minutes {
+			best, available = candidate, trial
 		}
 	}
 	return best, nil
