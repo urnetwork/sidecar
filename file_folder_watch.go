@@ -29,42 +29,66 @@ type fileFolderHint struct {
 	ChangeNanos int64
 }
 
-// Neither a root, a home directory, its ancestors nor a link can be a
-// worktree. Require the caller to identify this host's home directory.
-func fileFolderPath(folder, home string) (string, error) {
-	if !filepath.IsAbs(folder) || !filepath.IsAbs(home) || filepath.Clean(folder) != folder {
-		return "", errHarnessDesignNotAllowed
-	}
-	canonical, err := filepath.EvalSymlinks(folder)
-	if err != nil {
-		return "", errHarnessDesignNotAllowed
-	}
-	personal, err := filepath.EvalSymlinks(home)
-	if err != nil || canonical == filepath.Dir(canonical) {
-		return "", errHarnessDesignNotAllowed
-	}
-	if relative, err := filepath.Rel(canonical, personal); err == nil && filepath.IsLocal(relative) {
-		return "", errHarnessDesignNotAllowed
+// A parent may be a link, but the selected directory must be a real
+// leaf. Verify the same directory after resolving its parents.
+func fileFolderDirectory(folder string) (string, fs.FileInfo, error) {
+	if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
+		return "", nil, errHarnessDesignNotAllowed
 	}
 	info, err := os.Lstat(folder)
 	if err != nil || !info.IsDir() {
-		return "", errHarnessDesignNotAllowed
+		return "", nil, errHarnessDesignNotAllowed
+	}
+	canonical, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", nil, errHarnessDesignNotAllowed
+	}
+	resolved, err := os.Lstat(canonical)
+	if err != nil || !resolved.IsDir() || !os.SameFile(info, resolved) {
+		return "", nil, errHarnessDesignNotAllowed
+	}
+	return canonical, info, nil
+}
+
+// Neither a root, a home directory, its ancestors nor a link can be a
+// worktree. Require the caller to identify this host's home directory.
+func fileFolderPath(folder, home string) (string, error) {
+	root, _, err := fileFolderAnchor(folder, home)
+	return root, err
+}
+
+// Pin the selected directory's identity through opening and later reads.
+// A replacement directory at the same path is a different registration.
+func fileFolderAnchor(folder, home string) (string, fs.FileInfo, error) {
+	if !filepath.IsAbs(home) {
+		return "", nil, errHarnessDesignNotAllowed
+	}
+	canonical, info, err := fileFolderDirectory(folder)
+	if err != nil {
+		return "", nil, errHarnessDesignNotAllowed
+	}
+	personal, err := filepath.EvalSymlinks(home)
+	if err != nil || canonical == filepath.Dir(canonical) {
+		return "", nil, errHarnessDesignNotAllowed
+	}
+	if relative, err := filepath.Rel(canonical, personal); err == nil && filepath.IsLocal(relative) {
+		return "", nil, errHarnessDesignNotAllowed
 	}
 	if parent, err := os.Stat(filepath.Dir(canonical)); err == nil {
 		device, _ := folderDiskId(info)
 		above, _ := folderDiskId(parent)
 		if above != device {
-			return "", errHarnessDesignNotAllowed
+			return "", nil, errHarnessDesignNotAllowed
 		}
 	} else {
-		return "", errHarnessDesignNotAllowed
+		return "", nil, errHarnessDesignNotAllowed
 	}
 	for _, part := range strings.Split(filepath.ToSlash(canonical), "/") {
 		if strings.EqualFold(part, ".git") || strings.EqualFold(part, ".ur-index") {
-			return "", errHarnessDesignNotAllowed
+			return "", nil, errHarnessDesignNotAllowed
 		}
 	}
-	return filepath.ToSlash(canonical), nil
+	return filepath.ToSlash(canonical), info, nil
 }
 
 // A worktree verified by an attached session or added by the person. A
@@ -82,27 +106,41 @@ func (self *Sidecar) WatchFileFolder(folder, home string, watch func(string, fun
 // The daemon can report the specific relative path that changed. An
 // empty path means an overflow, and restarts the scan at the root.
 func (self *Sidecar) WatchFilePaths(folder, home string, watch func(string, func(string)) (func(), error)) error {
-	root, err := fileFolderPath(folder, home)
+	return self.watchFilePaths(folder, home, "", nil, watch)
+}
+
+// Bind a restore point's checked containment to the same real leaf at
+// registration. A parent may have moved after the containment check.
+func (self *Sidecar) WatchCheckedFilePaths(folder, home, canonical string, expected fs.FileInfo, watch func(string, func(string)) (func(), error)) error {
+	if expected == nil || !expected.IsDir() || !filepath.IsAbs(canonical) {
+		return errHarnessDesignNotAllowed
+	}
+	return self.watchFilePaths(folder, home, filepath.ToSlash(canonical), expected, watch)
+}
+
+// Registration is shared with a person's explicit selection. Only the
+// already checked restore path additionally carries an expected identity.
+func (self *Sidecar) watchFilePaths(folder, home, canonical string, expected fs.FileInfo, watch func(string, func(string)) (func(), error)) error {
+	root, anchor, err := fileFolderAnchor(folder, home)
 	if err != nil {
 		return err
+	}
+	if expected != nil && (canonical != root || !os.SameFile(expected, anchor)) {
+		return errHarnessDesignNotAllowed
 	}
 	identity := self.Identity()
 	if identity == nil || self.ctx == nil {
 		return errHarnessDesignNotAllowed
 	}
 	registry := self.folderSet()
-	index := &fileFolder{root: root, deviceId: identity.SidecarId, names: &workspaceNames{deviceId: identity.SidecarId}, warning: "Indexing folder"}
+	index := &fileFolder{root: root, anchor: anchor, deviceId: identity.SidecarId, names: &workspaceNames{deviceId: identity.SidecarId}, warning: "Indexing folder"}
 	ctx, cancel := context.WithCancel(self.ctx)
 	index.cancel = cancel
-	previous := func() *fileFolder {
-		registry.stateLock.Lock()
-		defer registry.stateLock.Unlock()
-		held := registry.folders[root]
-		if held == nil || held.deviceId != identity.SidecarId {
-			registry.folders[root] = index
-		}
-		return held
-	}()
+	previous, err := registry.register(filepath.ToSlash(folder), index)
+	if err != nil {
+		cancel()
+		return err
+	}
 	if previous != nil {
 		if previous.deviceId == identity.SidecarId {
 			cancel()
@@ -129,12 +167,62 @@ func (self *Sidecar) WatchFilePaths(folder, home string, watch func(string, func
 	return nil
 }
 
+// Register every supplied spelling even where the watch already exists.
+// An active enrollment cannot move an earlier registration by retargeting
+// a parent. Only the canonical name is enumerated by search.
+func (self *fileFolderSet) register(name string, index *fileFolder) (*fileFolder, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, existing := range []*fileFolder{self.spellings[name], self.spellings[index.root], self.folders[name]} {
+		if existing != nil && existing.deviceId == index.deviceId && existing.root != index.root {
+			return nil, errHarnessDesignNotAllowed
+		}
+	}
+	previous := self.folders[index.root]
+	if previous != nil && previous.deviceId == index.deviceId && previous.anchor != nil && !os.SameFile(previous.anchor, index.anchor) {
+		return nil, errHarnessDesignNotAllowed
+	}
+	if previous == nil || previous.deviceId != index.deviceId {
+		self.folders[index.root] = index
+	}
+	if name != index.root {
+		if self.spellings == nil {
+			self.spellings = map[string]*fileFolder{}
+		}
+		self.spellings[name] = self.folders[index.root]
+	}
+	return previous, nil
+}
+
+// Removal uses the exact registered spelling even if a parent moved or
+// disappeared. Lookup independently checks the current directory below.
+func (self *fileFolderSet) registered(name string) *fileFolder {
+	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
+		return nil
+	}
+	name = filepath.ToSlash(name)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held := self.folders[name]; held != nil {
+		return held
+	}
+	if held := self.spellings[name]; held != nil && self.folders[held.root] == held {
+		return held
+	}
+	return nil
+}
+
 // Concurrent replacement must not detach the newer enrollment's watch.
 func (self *Sidecar) removeFileFolder(index *fileFolder) {
 	registry := self.folderSet()
 	registry.stateLock.Lock()
 	if registry.folders[index.root] == index {
 		delete(registry.folders, index.root)
+	}
+	for name, held := range registry.spellings {
+		if held == index {
+			delete(registry.spellings, name)
+		}
 	}
 	registry.stateLock.Unlock()
 	index.cancel()
@@ -143,10 +231,7 @@ func (self *Sidecar) removeFileFolder(index *fileFolder) {
 // Stop indexing a folder removed in Settings. An already absent watch
 // needs no action and cannot bring the index back.
 func (self *Sidecar) UnwatchFileFolder(folder string) {
-	registry := self.folderSet()
-	registry.stateLock.Lock()
-	index := registry.folders[filepath.ToSlash(filepath.Clean(folder))]
-	registry.stateLock.Unlock()
+	index := self.folderSet().registered(folder)
 	if index != nil {
 		self.removeFileFolder(index)
 	}
@@ -159,11 +244,12 @@ func (self *Sidecar) FileFolderIds(folder string) map[string]Id {
 	if identity == nil {
 		return nil
 	}
-	registry := self.folderSet()
-	registry.stateLock.Lock()
-	index := registry.folders[filepath.ToSlash(filepath.Clean(folder))]
-	registry.stateLock.Unlock()
+	index := self.folderSet().registered(folder)
 	if index == nil || index.deviceId != identity.SidecarId {
+		return nil
+	}
+	root, info, err := fileFolderDirectory(folder)
+	if err != nil || filepath.ToSlash(root) != index.root || index.anchor != nil && !os.SameFile(info, index.anchor) || self.folderSet().registered(folder) != index {
 		return nil
 	}
 	if ready, _ := index.coverage(); !ready {
@@ -233,7 +319,7 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 	}
 	defer root.Close()
 	before, err := root.Stat(".")
-	if err != nil {
+	if err != nil || self.anchor != nil && !os.SameFile(before, self.anchor) {
 		return
 	}
 	batch := &fileFolderBatch{pending: make(chan struct{}, 1)}
