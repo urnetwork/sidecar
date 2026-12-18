@@ -69,6 +69,20 @@ message InferCatalogModel {
   // The model's prompt cache, per model and not per provider (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16); absent
   // where its provider says nothing of one. Its read price is cached_input_nano_usd_per_million.
   InferCatalogCache cache = 22;
+  // A TEE model's cached price as the seller's bill confirmed it (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-25):
+  // absent until the broker's monthly check confirms one, cached_input_nano_usd_per_million then the price the seller's
+  // catalog lists; present, cached_input_nano_usd_per_million is the billed price times the markup, rounded up.
+  InferCatalogCachedPriceCheck cached_price_check = 23;
+}
+
+// The month whose bill confirmed a TEE model's cached price, and what the seller's catalog listed then (§50.11).
+message InferCatalogCachedPriceCheck {
+  // The first instant of the UTC month whose bill confirmed it, in Unix milliseconds.
+  int64 month_ms = 1;
+  // The cached price the seller's catalog listed when the bill confirmed it, at the network's price per million tokens
+  // in nano-USD (the provider's times the markup, rounded up): a change at the seller lapses the confirmation, the model
+  // then at its listed price until a later month's bill confirms one.
+  int64 listed_nano_usd_per_million = 2;
 }
 
 // How a model's cache matches a prompt (§50.10).

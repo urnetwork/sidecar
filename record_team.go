@@ -144,10 +144,12 @@ func recordKindDirectory(kind RecordKind) (directoryOnly bool, coordination bool
 	return false, false
 }
 
-// Whether this record is written only to the member's own vault stream (DESIGN-COMPUTE §29.13).
+// Whether this record is written only to the member's own vault stream (DESIGN-COMPUTE §29.13): a program's kinds,
+// and §36.5's open threads, which the person's own devices alone write and no deposit or team record carries
+// (D-THR-14).
 func recordProgramKind(kind RecordKind) bool {
 	switch kind {
-	case RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare:
+	case RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare, RecordKindThread:
 		return true
 	}
 	return false
