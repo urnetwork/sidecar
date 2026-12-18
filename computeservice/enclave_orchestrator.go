@@ -117,6 +117,7 @@ type EnclaveOrchestratorArgs struct {
 	Redis     sidecar.Redis
 	Provider  ComputeProvider
 	FirstHold EnclaveFirstHold
+	// If absent the same primary as the lifecycle store supplies the paid compute stop.
 	ChainStop EnclaveChainStop
 	// Optional override for the month ledger. By default it shares the broker’s granted Env.
 	MonthReserve EnclaveMonthReserve
@@ -175,11 +176,21 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		}
 		monthly = ledger
 	}
+	chainStop := args.ChainStop
+	if chainStop == nil {
+		// Keep cleanup available even when the primary is missing.
+		// An unreadable stop can never authorize paid work.
+		db, err := args.Env.Db()
+		if err != nil {
+			db = nil
+		}
+		chainStop = NewComputeChainStop(db)
+	}
 	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		redis: args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, chainStop: args.ChainStop, monthly: monthly, clock: clock, settings: settings,
+		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil
 }
 

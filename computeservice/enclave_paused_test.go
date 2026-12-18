@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	operator "github.com/urnetwork/operator-core"
 )
 
 // The fixture changes the observed stop at explicit lifecycle barriers.
@@ -137,5 +139,70 @@ func TestEnclaveCreatePausedWithMonth(t *testing.T) {
 		if _, err := orchestrator.Create(t.Context(), request); err != nil || provider.createCount != 0 || len(month.ended) != 1 {
 			t.Fatal("replayed a stopped launch", err)
 		}
+	}
+}
+
+// No synthetic test connection can answer this primary read. Count
+// every attempt to distinguish a fresh check from a cached decision.
+type testEnclaveStopPrimary struct {
+	t     *testing.T
+	reads int
+}
+
+// Check only the requested connection class, without a real database.
+func (self *testEnclaveStopPrimary) Db(ctx context.Context, read func(operator.DbConn) error, options ...operator.DbOption) error {
+	if len(options) != 1 || options[0] != operator.DbReadWrite {
+		self.t.Fatal("operator stop did not request the primary", options)
+	}
+	self.reads++
+	return errors.New("primary unavailable")
+}
+
+// A stop must be checked outside the lifecycle transaction.
+func (self *testEnclaveStopPrimary) Tx(context.Context, func(operator.DbTx) error, ...operator.DbOption) error {
+	self.t.Fatal("the operator stop requested a transaction")
+	return nil
+}
+
+// A partial result from an unavailable environment is not a grant.
+type testEnclaveStopUnavailable struct {
+	operator.Env
+	db operator.Db
+}
+
+// Even a non-nil database must be discarded on failure.
+func (self *testEnclaveStopUnavailable) Db() (operator.Db, error) {
+	return self.db, errors.New("environment unavailable")
+}
+
+// The standard constructor binds a fresh paid-compute check before
+// any money or provider work. A missing grant also answers paused.
+func TestEnclaveCreatePausedOnPrimaryFailure(t *testing.T) {
+	fixture, _, provider, holds, clock, request := newTestEnclaveLifecycle(t)
+	db := &testEnclaveStopPrimary{t: t}
+	args := &EnclaveOrchestratorArgs{Env: &testEnclaveWindowEnv{db: db}, Redis: fixture.redis, Provider: provider, FirstHold: holds, Clock: clock}
+	broker, err := NewEnclaveOrchestrator(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reader, ok := broker.chainStop.(*ComputeChainStop); !ok || reader.db != db {
+		t.Fatal("missing primary stop reader")
+	}
+	// Keep replay lookup on the synthetic store, independently of stop.
+	broker.store = fixture.store
+	for i := 1; i <= 2; i++ {
+		if record, err := broker.Create(t.Context(), request); record != nil || err != ErrEnclavePaused || db.reads != i || holds.holds != 0 || provider.createCount != 0 {
+			t.Fatal("unchecked launch", i, err)
+		}
+	}
+	args.Env = &testEnclaveStopUnavailable{db: db}
+	unavailable, err := NewEnclaveOrchestrator(args)
+	if err != nil || !unavailable.paused(t.Context()) || db.reads != 2 {
+		t.Fatal("partial environment reached the primary", err)
+	}
+	args.ChainStop = &testEnclaveChainStop{}
+	injected, err := NewEnclaveOrchestrator(args)
+	if err != nil || injected.chainStop != args.ChainStop || injected.paused(t.Context()) {
+		t.Fatal("lost supplied stop reader", err)
 	}
 }
