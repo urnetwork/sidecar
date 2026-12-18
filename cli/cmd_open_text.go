@@ -28,6 +28,8 @@ type urFileView struct {
 	query    []rune
 	matches  int
 	readOnly string
+	edited   bool
+	waiter   string
 }
 
 // Change one region. A new edit starts a fresh redo history.
@@ -188,6 +190,9 @@ func (self *urFileView) frame(columns, rows int, name string) string {
 		out.WriteString(visible[i%body])
 	}
 	foot := "Ctrl-S Save  Ctrl-F Find  Ctrl-Z Undo  Ctrl-Y Redo  Ctrl-E Export  Esc Draft"
+	if self.waiter != "" {
+		foot = urSearchSafe(self.waiter) + " wants to change this file · Ctrl-S Save now"
+	}
 	if self.find {
 		foot = fmt.Sprintf("Find %s  %d matches", urSearchSafe(string(self.query)), self.matches)
 	}

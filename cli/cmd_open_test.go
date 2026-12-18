@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -147,4 +148,78 @@ func TestUrOpenInterruptedDraft(t *testing.T) {
 	if err := <-queue.done; err != nil || observed != 1 || last != "final text" {
 		t.Fatalf("checkpoint %d %q %v", observed, last, err)
 	}
+}
+
+// Oversized input must not leak its trailing keys into the prompt.
+func TestUrOpenPasteConsumesRejectedInput(t *testing.T) {
+	reader := bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 500)+"\x13\x04/open other\n"+urHarnessPasteEnd+"Y"), 16)
+	if _, err := urFilePaste(reader, 3); !errors.Is(err, sidecar.ErrFileEditorReadOnly) {
+		t.Fatalf("oversize paste %v", err)
+	}
+	if next, err := reader.ReadByte(); err != nil || next != 'Y' {
+		t.Fatalf("paste consumed the wrong interval %q %v", next, err)
+	}
+}
+
+// A clean viewer tracks new versions, retaining its cursor. Unsaved
+// edits and a waiting agent must never trigger a second open.
+func TestUrOpenRefresh(t *testing.T) {
+	selection := sidecar.FileOpenArgs{AgentId: "agent", Path: "notes.md"}
+	editor := &urFileEditor{selection: selection, opened: &sidecar.FileEditorResult{SessionId: "old", Path: "notes.md", Version: "one", State: "opened"}}
+	view := &urFileView{text: []rune("first"), cursor: 2}
+	opens := 0
+	left := ""
+	editor.call = func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		answer := &sidecar.FileEditorAnswer{}
+		switch method {
+		case "files.status":
+			answer.Editor = &sidecar.FileEditorResult{SessionId: args.SessionId, Path: "notes.md", State: "changed", Waiter: "agent"}
+		case "files.open":
+			if args.FileOpenArgs != selection {
+				t.Fatal("changed scope")
+			}
+			opens++
+			answer.Editor = &sidecar.FileEditorResult{SessionId: "second", Path: "notes.md", Version: "two", State: "opened", Text: "second"}
+		case "files.leave":
+			left = args.SessionId
+		default:
+			t.Fatalf("unexpected %s", method)
+		}
+		return answer, nil
+	}
+	editor.refresh(t.Context(), view)
+	if left != "old" || opens != 1 || string(view.text) != "second" || view.cursor != 2 || editor.opened.SessionId != "second" {
+		t.Fatal("clean change failed")
+	}
+	view.edited = true
+	view.text = []rune("mine")
+	editor.refresh(t.Context(), view)
+	if opens != 1 || string(view.text) != "mine" || !strings.Contains(view.frame(80, 8, "notes.md"), "agent wants to change this file") {
+		t.Fatal("lost draft or waiter")
+	}
+}
+
+// The agent hold starts on the first edit, before the periodic checkpoint.
+func TestUrOpenImmediateHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls []string
+		editor := &urFileEditor{opened: &sidecar.FileEditorResult{SessionId: "id"}, call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			if method != "files.draft" || args.SessionId != "id" {
+				return nil, errors.New("unexpected method")
+			}
+			calls = append(calls, args.Text)
+			return &sidecar.FileEditorAnswer{}, nil
+		}}
+		checkpoints := editor.checkpoints(t.Context())
+		checkpoints.updates <- "first"
+		synctest.Wait()
+		if len(calls) != 1 || calls[0] != "first" {
+			t.Errorf("first edit did not establish hold: %v", calls)
+		}
+		checkpoints.updates <- "second"
+		close(checkpoints.updates)
+		if err := <-checkpoints.done; err != nil || len(calls) != 2 || calls[1] != "second" {
+			t.Fatalf("lost final text %v %v", calls, err)
+		}
+	})
 }
