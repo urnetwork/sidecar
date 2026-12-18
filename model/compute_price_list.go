@@ -27,12 +27,11 @@
 //	          from the same catalog version, its community marks and the release's data file, where the version has
 //	          a publishing time to take the labs' prices at; a version without one carries no card
 //
-// The blend is display alone (D-TIER-37, Q-TIER-37 open with its recommendation built): charges stay on the input and
-// cached tokens a call uses, at the model's own prices, as the catalog version it was admitted under lists them. No
-// line here, or anywhere the list is drawn, says cached input costs a tenth of input: each model's cached price is the
-// catalog's, which D-CACHE-25's monthly check moves to the seller's billed one once the bill confirms it, the row then
-// marked with the month whose bill did (§50.11; §48.12's "Checked against the bill"), so the cached price and the
-// blended input follow the bill at the list's next read; until then the row shows the price the seller's catalog lists.
+// Expected cache use affects price comparisons only (D-TIER-37, QD-2078). The catalog version at admission prices
+// actual fresh input, cache reads, cache writes and output. Each model has its own cached price. D-CACHE-25's monthly
+// check moves that price to the seller's billed rate once confirmed, and marks the row with the bill's month (§50.11,
+// §48.12). The next read uses that rate for both the cached price and the blend. Until then the list shows the
+// seller's catalog price.
 //
 // Money is int64 nano-USD (D-BAL-2), never a float, and every product is taken in 128 bits. The plans', credits', pay
 // as you go's and storage's figures are ComputeLedgerSettings' own, the ones the ledger charges and grants by, so the
