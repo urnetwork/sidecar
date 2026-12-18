@@ -480,7 +480,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.harness.journal.TurnEnd(ctx, self.run.Id()); err != nil {
 				self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 			}
-			if end := self.checkProgress(ctx, meter); end != nil {
+			if end := self.checkProgress(ctx, reviews, meter); end != nil {
 				return end
 			}
 			hasMoreToolCalls = 0 < len(toolCalls)
@@ -493,7 +493,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 				reviews.observe(self)
-				if end := self.checkLoop(ctx, message, results, newMessages); end != nil {
+				if end := self.checkLoop(ctx, reviews, message, results, newMessages); end != nil {
 					return end
 				}
 			} else if message.StopReason() == HarnessPiStopLength && self.amplifier.continuations < self.harness.settings.AnswerContinuationCount {
@@ -521,7 +521,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.amplifier.detections = 0
 			}
 			if !hasMoreToolCalls && len(pending) == 0 {
-				retry, end := self.verifyAnswer(ctx, message, newMessages)
+				retry, end := self.verifyAnswer(ctx, reviews, message, newMessages)
 				if end != nil {
 					return end
 				}

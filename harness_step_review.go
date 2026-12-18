@@ -55,8 +55,28 @@ func (self *harnessStepReviews) completed(snapshot *agentWorkSnapshot) []agentWo
 	return completed
 }
 
-// Start a review beside the worker. mentorAdvice atomically reserves the
-// consult and keeps the delivery slot even when several steps finish together.
+// Schedule a consult beside the worker, leaving one slot for delivery.
+// Only this turn loop queues questions and consumes the replies.
+func (self *harnessStepReviews) consult(agent *harnessAgent, question string) {
+	if agent.spec.Mentor == "" || self.started+1 >= cap(self.findings) {
+		return
+	}
+	self.started++
+	point := agent.turnPoint()
+	self.active.Go(func() {
+		advice, err := agent.mentorAdviceAt(self.ctx, question, false, point)
+		if err != nil || strings.Contains(advice, "\nPASS\n") {
+			return
+		}
+		select {
+		case self.findings <- advice:
+		case <-self.ctx.Done():
+		}
+	})
+}
+
+// Automatic step reviews are enabled only for measured workers. Failed
+// checks and loops can ask for help even when step reviews are disabled.
 func (self *harnessStepReviews) observe(agent *harnessAgent) {
 	if agent.spec.Mentor == "" || !agent.controls.StepReviews.enabled(false) {
 		return
@@ -66,21 +86,8 @@ func (self *harnessStepReviews) observe(agent *harnessAgent) {
 		return
 	}
 	for _, step := range self.completed(update.Work) {
-		if self.started+1 >= cap(self.findings) {
-			return
-		}
-		self.started++
 		question := "Review this completed step against the goal. Say PASS or give a concrete finding.\n" + HarnessUntrustedText("goal", update.Work.Goal) + "\n" + HarnessUntrustedText("step", step.Title+"\n"+step.Note)
-		self.active.Go(func() {
-			advice, err := agent.mentorAdvice(self.ctx, question, false)
-			if err != nil || strings.Contains(advice, "\nPASS\n") {
-				return
-			}
-			select {
-			case self.findings <- advice:
-			case <-self.ctx.Done():
-			}
-		})
+		self.consult(agent, question)
 	}
 }
 
