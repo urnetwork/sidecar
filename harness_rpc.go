@@ -2,14 +2,14 @@
 
 // The attach link's RPC (DESIGN-COMPUTE §7.10, §7.15, D-HARN-4, D-HARN-5, D-HARN-6; HARN-M14-01): Pi 1.5.0's RPC mode
 // on a byte stream, which an attach carries over the bundled SSH (§12) between a caller's Harness and the receiving
-// `ur harness rpc` (HARN-M14-02) or PiG's own `pig --mode rpc` behind it: commands from the caller, each with an id;
-// responses repeating that id, and §7.6's events, from the receiver.
+// `ur harness rpc` (HARN-M14-02): commands from the caller, each with an id; responses repeating that id, and §7.6's
+// events, from the receiver.
 //
 //	framing    one JSON object a line, split on LF alone, never on U+2028 or U+2029, which JSON strings may hold, an
 //	           optional CR before it stripped; each line at most HarnessSettings.RpcLineByteCount, a protocol limit
 //	           both ends read, and a longer one ends the session, its bytes never held past the bound
 //	handshake  the caller's first line is ur_hello {version, pi, mode, harness}: this protocol's version, Pi's whose
-//	           RPC it speaks, session or manage, and ur or pig; the receiver answers with its own, or, where any of them
+//	           RPC it speaks, session or manage, and ur; the receiver answers with its own, or, where any of them
 //	           differs, refuses and ends the session, as it does a first line that is no hello (§7.15)
 //	session    Pi's prompt (with streamingBehavior), steer, follow_up, abort, get_state, set_model, compact,
 //	           get_messages, get_tree, switch_session, fork and clone; sidecar's list_sessions, subscribe {from_seq} and
@@ -59,11 +59,10 @@ const (
 	HarnessRpcModeManage  HarnessRpcMode = "manage"
 )
 
-// The harness that answers on the receiving end (§7.10's harness row).
-const (
-	HarnessRpcHarnessUr  = "ur"
-	HarnessRpcHarnessPig = "pig"
-)
+// The harness that answers on the receiving end (§7.10's harness row): the ur Harness alone, since no enclave runs
+// PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20), so a hello naming any other harness is refused as a
+// mismatch.
+const HarnessRpcHarnessUr = "ur"
 
 // The command types of Pi's RPC the link carries, and sidecar's.
 const (

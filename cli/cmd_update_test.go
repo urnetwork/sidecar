@@ -70,7 +70,7 @@ func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 		"signed by both release keys, 2026-12-10",
 		"sudo install -m 0644 " + filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew)),
 		"sudo mv -f " + filepath.Join(world.settings.ScriptBinDirectory, ".ur.new") + " " + filepath.Join(world.settings.ScriptBinDirectory, "ur"),
-		"daemons        a running daemon keeps " + testUpdateOld,
+		"daemons        each of your daemons keeps " + testUpdateOld + " until its next idle minute, then restarts on " + testUpdateNew,
 		"release notes  " + world.github.server.URL + "/releases/tag/v" + testUpdateNew,
 		"ur is " + testUpdateNew + " now",
 	} {
