@@ -9,6 +9,10 @@
 //	ur update --rollback [--yes] a script install back to the kept previous release, after one question
 //	ur update --self-test        what the update runs on a new release once its link moved: this build's pinned release
 //	                             keys parse, and its folder holds itself
+//	ur update --restart now      after the check and any update, the person's daemons restart at once, whatever is
+//	                             open, instead of at their idle minute (45.8, D-UPD-9)
+//	ur update --daily on|off     this person's daily check (45.10, D-UPD-11); on is refused while /etc/ur/update.json
+//	                             says off, which it names
 //
 // Who updates which ur is cmd_update_install.go's (45.5): ur writes files only for a script install on Linux and runs
 // a package manager only for a package of URnetwork's it recognizes; everywhere else it checks and names who updates
@@ -22,9 +26,9 @@
 // terminal and no --yes, ur update checks and says, changing nothing; --yes with no terminal goes on only where
 // `sudo -n` needs no password (D-UPD-13).
 //
-// The daily check, its --daily and /etc/ur/update.json, `ur status`'s line and the daemons' restart at their idle minute
-// (45.10, D-UPD-9, D-UPD-11) are the daily check's, which builds on this file; until it lands a running daemon keeps its
-// release until it restarts, and the preview says so.
+// The daily check and --daily are cmd_update_daily.go's (45.10, D-UPD-11), `ur status`'s line and the console's hint
+// cmd_update_status.go's, and the daemon's half, the daily check's runs and the restart at its idle minute once another
+// release is at ur's stable path, daemon_update.go's (45.8, D-UPD-9).
 
 package main
 
@@ -32,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"os/exec"
@@ -125,6 +130,34 @@ type urUpdateSettings struct {
 	SnapDirectory string
 	// Homebrew's prefixes: an executable under one came by brew.
 	HomebrewPrefixes []string
+
+	// How often each person's daemons check by themselves: once a period, 24 h, at a minute drawn at random within the
+	// period after the one the last check passed in, drawn again each period (§45.10).
+	CheckPeriod time.Duration
+	// How long after a failed daily check it is tried again, one delay for each failure in a row: 1 h, then 3 h; past
+	// the last, at the next period's drawn minute (§45.10's retry).
+	CheckRetryDelays []time.Duration
+	// How long after the last check a daemon checks within StaleCheckWithin instead of at its drawn minute: two days
+	// (§45.10, "a daemon that starts more than two days after the last check").
+	StaleCheckAfter time.Duration
+	// The window a stale or first check is drawn within: an hour.
+	StaleCheckWithin time.Duration
+	// How often a daemon looks at the person's update state and at ur's stable path: a minute, the idle minute's grain.
+	WatchInterval time.Duration
+	// How long a daemon has had nothing open before it takes another release at its stable path: a minute (§45.8's
+	// idle minute).
+	RestartIdleTimeout time.Duration
+	// How long a daemon waits for that idle minute before it restarts whatever is open: 24 h (D-UPD-9).
+	RestartTimeout time.Duration
+	// How long the daemon's ask of its unit to restart it may take: 30 s.
+	RestartCommandTimeout time.Duration
+	// The administrator's file that turns the daily checks off for everyone on the computer, and wins:
+	// /etc/ur/update.json, {"daily": "off"} (§45.10's off).
+	SystemConfigPath string
+	// Its cap: 16 KiB; a larger file reads as off.
+	SystemConfigByteCount int64
+	// How long the console's hint line waits before it names the same release again: a day (DESIGN-UI.md CN1).
+	HintInterval time.Duration
 }
 
 // The defaults, a fresh value each call.
@@ -163,6 +196,18 @@ func defaultUrUpdateSettings() *urUpdateSettings {
 		ImageMarkerPath:        "/etc/ur/image",
 		SnapDirectory:          "/snap",
 		HomebrewPrefixes:       []string{"/opt/homebrew", "/home/linuxbrew/.linuxbrew", "/usr/local/Cellar"},
+
+		CheckPeriod:           24 * time.Hour,
+		CheckRetryDelays:      []time.Duration{1 * time.Hour, 3 * time.Hour},
+		StaleCheckAfter:       48 * time.Hour,
+		StaleCheckWithin:      1 * time.Hour,
+		WatchInterval:         1 * time.Minute,
+		RestartIdleTimeout:    1 * time.Minute,
+		RestartTimeout:        24 * time.Hour,
+		RestartCommandTimeout: 30 * time.Second,
+		SystemConfigPath:      "/etc/ur/update.json",
+		SystemConfigByteCount: 16 * 1024,
+		HintInterval:          24 * time.Hour,
 	}
 }
 
@@ -194,6 +239,8 @@ type urUpdateHost struct {
 	underHarness func(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error)
 	// The line the preview gives for the person's daemons after the switch, from the release before to after.
 	daemonsLine func(from string, to string) string
+	// A number drawn at random from 0 up to n, which is above 0: the daily check's minute (§45.10). math/rand/v2's.
+	random func(n int64) int64
 }
 
 // The system's.
@@ -226,10 +273,16 @@ func newUrUpdateHost() *urUpdateHost {
 		// no component keeps the api's time from its last answer yet, so the clock and the newest signed time count
 		apiTime:      func(ctx context.Context) (time.Time, bool) { return time.Time{}, false },
 		underHarness: urUpdateUnderHarness,
-		daemonsLine: func(from string, to string) string {
-			return fmt.Sprintf("a running daemon keeps %s until it restarts; ur status names it", from)
-		},
+		daemonsLine: urUpdateDaemonsLine,
+		random:      rand.Int64N,
 	}
+}
+
+// The preview's line for the person's daemons (§45.8's daemons, DESIGN-UI.md CN21): each restarts through its unit at
+// its next idle minute (within RestartTimeout whatever is open, daemon_update.go), and `--restart now` restarts them at
+// once.
+func urUpdateDaemonsLine(from string, to string) string {
+	return fmt.Sprintf("each of your daemons keeps %s until its next idle minute, then restarts on %s; ur update --restart now restarts them at once", from, to)
 }
 
 // Runs argv with no terminal of its own beyond what sudo opens for a password.
@@ -243,11 +296,12 @@ func urUpdateRunCommand(ctx context.Context, argv []string) ([]byte, error) {
 func init() {
 	registerUrCommand(&urCommand{
 		name: "update",
-		usage: "  ur update [--yes]\n" +
+		usage: "  ur update [--yes] [--restart=<when>]\n" +
 			"  ur update --check\n" +
 			"  ur update --dry-run\n" +
 			"  ur update --rollback [--yes]\n" +
-			"  ur update --self-test",
+			"  ur update --self-test\n" +
+			"  ur update --daily=<setting>",
 		summary: "check the signed release statement and update ur to the newest release",
 		run:     runUrUpdate,
 	})
@@ -275,7 +329,8 @@ func (self *urCli) updater() *urUpdater {
 	return &urUpdater{cli: self, settings: settings, host: host}
 }
 
-// ur update: the refusals, then --self-test, --rollback, or the check and what follows it for this install.
+// ur update: the refusals, then --self-test, --daily, --rollback, or the check and what follows it for this install,
+// and --restart's request after it.
 func runUrUpdate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	updater := cli.updater()
 	if updater.host.euid() == 0 {
@@ -288,18 +343,41 @@ func runUrUpdate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	dryRun := urOptionBool(options, "--dry-run")
 	rollback := urOptionBool(options, "--rollback")
 	yes := urOptionBool(options, "--yes")
+	daily, _ := options["--daily"].(string)
+	restart, _ := options["--restart"].(string)
+	if restart != "" && restart != urUpdateRestartNow {
+		return fmt.Errorf("--restart takes %s", urUpdateRestartNow)
+	}
 	if !check && !dryRun {
+		// an update, a rollback, --daily and --restart are the person's own acts
 		under, err := updater.host.underHarness(ctx, cli, updater.settings)
 		if err != nil || under {
 			return errUrUpdateUnderHarness
 		}
 	}
-	install, err := updater.findInstall(ctx)
+	if daily != "" {
+		return updater.setDaily(daily)
+	}
+	err := updater.update(ctx, check, dryRun, rollback, yes)
+	if restart != "" {
+		// the daemons take what is installed now, whatever the update did
+		return errors.Join(err, updater.requestRestart())
+	}
+	return err
+}
+
+// --restart's one value.
+const urUpdateRestartNow = "now"
+
+// The check and what follows it for this install, or --rollback.
+func (self *urUpdater) update(ctx context.Context, check bool, dryRun bool, rollback bool, yes bool) error {
+	cli := self.cli
+	install, err := self.findInstall(ctx)
 	if err != nil {
 		return err
 	}
 	if rollback {
-		return updater.rollback(ctx, install, yes)
+		return self.rollback(ctx, install, yes)
 	}
 	if install.kind == urUpdateInstallSource {
 		// nothing to compare a release with, and nothing to update
@@ -309,17 +387,17 @@ func runUrUpdate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s\n", install.who)
 		return nil
 	}
-	result, err := updater.check(ctx)
+	result, err := self.check(ctx)
 	if err != nil {
 		if check {
 			return &urExitError{code: urExitFailed, err: err}
 		}
 		return err
 	}
-	updater.printCheck(result)
+	self.printCheck(result)
 	if check {
 		if result.newer() {
-			return &urExitError{code: urUpdateExitNewer, err: fmt.Errorf("ur %s is out (this is %s)", result.statement.Version, updater.host.version)}
+			return &urExitError{code: urUpdateExitNewer, err: fmt.Errorf("ur %s is out (this is %s)", result.statement.Version, self.host.version)}
 		}
 		return nil
 	}
@@ -328,9 +406,9 @@ func runUrUpdate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	switch install.kind {
 	case urUpdateInstallScript:
-		return updater.updateScript(ctx, install, result, dryRun, yes)
+		return self.updateScript(ctx, install, result, dryRun, yes)
 	case urUpdateInstallPackage:
-		return updater.updatePackage(ctx, install, result, dryRun, yes)
+		return self.updatePackage(ctx, install, result, dryRun, yes)
 	}
 	cli.printf("%s\n", install.who)
 	return nil

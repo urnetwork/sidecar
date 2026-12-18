@@ -1530,7 +1530,7 @@ func TestComputeFencesAreReadAndPlaced(t *testing.T) {
 		}
 		return testSorted(numbers)
 	}
-	if got := extensionNumbers("ModelCallBody"); !slices.Equal(got, []int32{11, 12, 13, 14, 15}) {
+	if got := extensionNumbers("ModelCallBody"); !slices.Equal(got, []int32{11, 12, 13, 14, 15, 16, 17}) {
 		t.Errorf("ModelCallBody's extension fields are %v", got)
 	}
 	if got := extensionNumbers("ApprovalDecision"); !slices.Equal(got, []int32{15, 16}) {

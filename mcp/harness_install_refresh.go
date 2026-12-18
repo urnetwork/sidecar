@@ -121,7 +121,7 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			status.Project = relative
 		}
 		record := readHarnessSkillStatusRecord(stateDirectory, seal, ingest.HarnessConfigByteCount)
-		directories := harnessSkillDirectories(adapter, home, seal.ProjectDirectory)
+		directories := seal.Locations.skillDirectories(adapter, home, seal.ProjectDirectory)
 		for _, directory := range directories {
 			row := status
 			if 1 < len(directories) {
@@ -203,7 +203,7 @@ func readHarnessSkillStatusRecord(stateDirectory string, seal *HarnessSeal, maxB
 	return record
 }
 
-// Only canonical names can supply scope metadata for skill status. The old warning reader accepts other names.
+// Only canonical names can supply scope metadata for skill status or fail-closed warnings.
 func readHarnessSkillStatusSeals(ctx context.Context, stateDirectory string, maxByteCount int64) []*HarnessSeal {
 	if ctx.Err() != nil || !filepath.IsAbs(stateDirectory) {
 		return nil
@@ -488,6 +488,7 @@ func refreshHarnessSkillsOf(args *HarnessSkillRefreshArgs, seal *HarnessSeal, re
 		return err
 	}
 	installArgs := &HarnessInstallArgs{
+		Locations:      seal.Locations,
 		Harness:        seal.Harness,
 		Home:           seal.Home,
 		UrPath:         seal.UrPath,
@@ -515,7 +516,7 @@ func refreshHarnessSkillsOf(args *HarnessSkillRefreshArgs, seal *HarnessSeal, re
 	}
 	skills := append([]*sidecar.SidecarSkill{}, args.Skills...)
 	installArgs.Skills, installArgs.selectedSkills = harnessSkillNames(skills), skills
-	plan.template = &harnessTemplate{harness: seal.Harness, urPath: seal.UrPath, skills: skills, skillEnclave: record.Enclave}
+	plan.template = &harnessTemplate{locations: seal.Locations, harness: seal.Harness, urPath: seal.UrPath, skills: skills, skillEnclave: record.Enclave}
 	others, ownershipErr := plan.otherSkillRecords()
 
 	next := &harnessSkillRecord{Harness: seal.Harness, Home: seal.Home, UrPath: seal.UrPath, Enclave: record.Enclave,
@@ -575,7 +576,7 @@ func refreshHarnessSkillsOf(args *HarnessSkillRefreshArgs, seal *HarnessSeal, re
 	}
 
 	// the skills the set no longer holds, as ur install retires them (planSkillRecord)
-	directories := harnessSkillDirectories(adapter, seal.Home, "")
+	directories := seal.Locations.skillDirectories(adapter, seal.Home, "")
 	directory, mirrors := directories[0], directories[1:]
 	for _, entry := range record.Skills {
 		if _, remains := next.find(entry.Name); remains || entry.WrittenSha256 == "" {

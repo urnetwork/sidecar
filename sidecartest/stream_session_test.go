@@ -8,6 +8,7 @@ package sidecartest
 // nothing reset and nothing dropped.
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -62,7 +63,7 @@ func TestStreamCarriesBytesAcrossANewEpochOfItsSession(t *testing.T) {
 	if err != nil || !sent {
 		t.Fatalf("the send on a new lane: %t, %v", sent, err)
 	}
-	testAwaitSessionEpochMoved(t, client, b.ClientId(), first)
+	testAwaitSessionEpochMoved(t, client, b.Client().Client, first)
 	testStreamSessionCarries(t, opened, stream, "after the new epoch")
 	testStreamSessionCarries(t, stream, opened, "and back after it")
 
@@ -94,27 +95,38 @@ func testSessionEpoch(t *testing.T, client *connect.Client, peerId connect.Id) c
 	return epoch
 }
 
-// Waits until client's own session with peerId is established at another epoch than first, woken by connect's word
-// that its verified sessions changed, failing past testStreamTimeout in real time.
-func testAwaitSessionEpochMoved(t *testing.T, client *connect.Client, peerId connect.Id, first connect.Id) {
+// Waits for both ends of the initiator's session to establish the same new epoch. While only one has moved, the
+// other can still take the first write at the old epoch. Its reply can then be held at an epoch that recovery
+// supersedes before a Hello proves it, which must reset the stream. Leave the fresh Hello to the stream itself.
+func testAwaitSessionEpochMoved(t *testing.T, client *connect.Client, peer *connect.Client, first connect.Id) {
 	t.Helper()
 	changed := make(chan struct{}, 1)
-	remove := client.EncryptionSessionManager().AddPeerIdentityChangeCallback(func() {
+	notify := func() {
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
-	})
-	defer remove()
+	}
+	for _, end := range []*connect.Client{client, peer} {
+		remove := end.EncryptionSessionManager().AddPeerIdentityChangeCallback(notify)
+		defer remove()
+	}
 	guard := time.After(testStreamTimeout)
 	for {
-		if _, epoch, err := client.SessionExporter(peerId, sidecar.SessionProofExporterLabel, nil, 32); err == nil && epoch != first {
-			return
+		exporter, epoch, err := client.SessionExporter(peer.ClientId(), sidecar.SessionProofExporterLabel, nil, 32)
+		if err == nil && epoch != first {
+			other, err := peer.SessionExporterForEpoch(client.ClientId(), epoch, sidecar.SessionProofExporterLabel, nil, 32)
+			if err == nil {
+				if !bytes.Equal(exporter, other) {
+					t.Fatal("the two ends of the new epoch have different exporters")
+				}
+				return
+			}
 		}
 		select {
 		case <-changed:
 		case <-guard:
-			t.Fatal("the session never moved to a new epoch")
+			t.Fatal("the two ends never established the same new epoch")
 		}
 	}
 }

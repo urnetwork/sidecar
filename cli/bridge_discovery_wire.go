@@ -6,7 +6,8 @@
 //	targets   device.Bridge.RouteTargets, which a viewer's checks read
 //	view      each change of what the viewer keeps goes to ur tun's resolver (device.Bridge.SetDiscoveryView, §12.9.1)
 //	          and, where the platform has one and the person left it on, the advertising proxy, under the names rule
-//	          (sidecar.BridgeDiscoveryRegistrations)
+//	          (sidecar.BridgeDiscoveryRegistrations), and the listeners are told, since their List joins the view as each
+//	          device row's lan_devices (QD-1863; sidecar.BindListenersDaemon)
 //	viewing   while ur tun carries the network, the device can send into the overlay, so it watches (§17.7.1's viewer
 //	          row); the tun is also the link a Linux advertising proxy answers on (discovery_proxy_mdns.go); on macOS a
 //	          paired network's app VPN component routing its block is a way in too (bridge_discovery_app.go)
@@ -61,7 +62,9 @@ type urBridgeDiscovery struct {
 	bridge    *device.Bridge
 	component *sidecar.BridgeDiscoveryComponent
 	remove    func()
-	log       sidecar.Logger
+	// the network's Sidecar, whose listeners join the view (QD-1863)
+	running *sidecar.Sidecar
+	log     sidecar.Logger
 	// whether ur tun carries the network now
 	viewing atomic.Bool
 
@@ -75,7 +78,7 @@ type urBridgeDiscovery struct {
 // A network's discovery over its bridge, its Sidecar, its local policy and its filer, added to the Sidecar.
 func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal func() *sidecar.AclLocalPolicy, filer sidecar.BridgeDiscoveryFiler) (*urBridgeDiscovery, error) {
 	ctx, cancel := context.WithCancel(wire.host.ctx)
-	self := &urBridgeDiscovery{ctx: ctx, cancel: cancel, bridge: wire.bridge, log: wire.args.Log}
+	self := &urBridgeDiscovery{ctx: ctx, cancel: cancel, bridge: wire.bridge, running: running, log: wire.args.Log}
 	settings := sidecar.DefaultBridgeDiscoverySettings()
 	var gatherer sidecar.BridgeDiscoveryGatherer
 	if urDiscoveryGathererOf != nil {
@@ -226,6 +229,12 @@ func (self *urBridgeDiscovery) onView(view []*sidecar.BridgeDiscoveryViewInstanc
 		self.log.Warningf("[discovery]the resolver left out %d instances", droppedCount)
 	}
 	self.refreshProxy(view)
+	// List's lan_devices follow the view (QD-1863): its open views are told, off this goroutine
+	if self.running != nil {
+		if component, err := self.running.Listeners(); err == nil {
+			component.LanDevicesChanged()
+		}
+	}
 }
 
 // Brings the advertising proxy to view: started while the person leaves it on and the device views, its registrations

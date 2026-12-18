@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -2255,7 +2255,8 @@ FAIL  3 of 20 runs</pre></div>
       <div class="li"><svg class="i"><use href="#i-wallet"/></svg><div class="m">Compute balance<span class="new">NEW</span></div><span class="v">$12.40</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-users"/></svg><div class="m">Team<span class="new">NEW</span></div><span class="v">Create a team</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-lan"/></svg><div class="m">Bridge<span class="new">NEW</span></div><span class="v">5 devices</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
-      <div class="li"><svg class="i"><use href="#i-user"/></svg><div class="m">Profile</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
+      <a class="li" href="#n1" style="color:inherit;text-decoration:none"><svg class="i"><use href="#i-user"/></svg><div class="m">Profile</div><span class="v">Name</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></a>
+      <a class="li" href="#n8" style="color:inherit;text-decoration:none"><svg class="i"><use href="#i-key2"/></svg><div class="m">Sign-in methods</div><span class="v"></span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></a>
       <div class="li"><svg class="i"><use href="#i-sessions"/></svg><div class="m">Sessions</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-key2"/></svg><div class="m">API keys</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-dial"/></svg><div class="m">Settings</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
@@ -2427,6 +2428,261 @@ FAIL  3 of 20 runs</pre></div>
 <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 3.5L7 20.5M17 3.5l-2 17M4 9h16.5M3.5 15H20"/></symbol>
 </defs></svg>
 
+<!-- ============================== NETWORK NAMES ============================== -->
+<style>
+#names .sc{font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+#names .sc h3{font-size:27px;line-height:1.12;margin:6px 0 18px;letter-spacing:-.02em}
+#names .sc p{color:var(--ink-2);margin:6px 0 14px}
+#names .sc .card{padding:14px;margin:12px 0}
+#names .sc .card p:last-child{margin-bottom:0}
+#names .sc .card b{display:block}
+#names .sc small{display:block;font-size:13px;color:var(--ink-2);line-height:1.45}
+#names .sc .when{font-size:13px;color:var(--pink);font-weight:600;margin:6px 0}
+#names .sc .thread{border-left:2px solid var(--pink);padding:0 0 0 14px;margin:16px 0}
+#names .sc .thread p{margin-top:3px}
+#names .sc a:not(.btn){color:var(--pink)}
+#names a{text-decoration:none}
+#names .sc .btn:not(.s,.q){background:var(--blue-deep)}
+#names .sc .btn{margin:9px 0;font-weight:600;text-align:center}
+#names .methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:18px 0}
+#names .methods span{display:grid;place-items:center;text-align:center;background:var(--card-2);border-radius:12px;min-height:62px;font-size:14px}
+#names .sc label{display:flex;align-items:flex-start;gap:8px;padding:6px 0}
+#names .sc input{width:18px;height:18px;margin-top:2px;flex-shrink:0}
+#names .sc summary{cursor:pointer;color:var(--pink);padding:6px 0}
+#names .sc details p{font-size:14px}
+#names figure{scroll-margin-top:14px}
+</style>
+<section class="tab" id="names">
+<header>
+  <h2>Network names and sign-in</h2>
+  <p>Start from Account › Profile. These examples follow two people interested in ravenwood, then show a separate rights case. The links move between mockups. All names and dates are examples.</p>
+</header>
+<div class="shots">
+
+<figure class="shot" id="n1">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#account"><svg class="i"><use href="#i-back"/></svg>Account</a>
+    <div class="tt">Profile</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="lbl">Network name</div>
+    <h3>north-pine</h3>
+    <div class="card"><b>Permanent label</b><p>p7mv3jr4t2.ur.network</p><small>This address stays with your network even if you change its name.</small></div>
+    <a href="#n2" class="btn">Claim with X</a>
+    <a href="ui-site.html#w-name-claim" class="btn s">Claim a name</a>
+    <p>Use a trademark or your public name. A person reviews your evidence.</p>
+    <div class="lbl">Public address</div>
+    <div class="card"><b>north-pine.ur.network</b>
+      <p>Off. Publishing creates a certificate that makes this name public permanently.</p>
+      <span class="btn s">Publish address</span>
+    </div>
+    <a href="#n8">Manage sign-in methods ›</a>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N1</span>Profile</b>A network name can change. Its permanent label stays the same. Public addresses start off.<span class="src">UI-22 · Q-NAME-31</span></figcaption>
+</figure>
+
+<figure class="shot" id="n2">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#n1"><svg class="i"><use href="#i-back"/></svg>Profile</a>
+    <div class="tt">Claim with X</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">Before you connect</div>
+    <h3>Use your X handle as your network name</h3>
+    <p>X sees that you use URnetwork, when you sign in and when we check the handle.</p>
+    <div class="card"><b>What we keep</b><p>Your X user ID, handle at each check and account creation date. X may ask for access to posts. We never read them or keep your access token.</p></div>
+    <p>We lowercase the handle and turn underscores into hyphens. You’ll see the result before claiming it.</p>
+    <p>A free name moves immediately. If someone holds it, they get seven days to object. Some claims need a person to review them.</p>
+    <a href="#n3" class="btn">Continue with X</a>
+    <a href="#n1" class="btn q">Cancel</a>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N2</span>Claim with X</b>Signing in alone leaves the name unchanged. An invalid name gets a reason and a link to a rights claim.<span class="src">UI-22 · Q-NAME-3 · Q-NAME-10 · Q-NAME-24</span></figcaption>
+</figure>
+
+<figure class="shot" id="n3">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#n1"><svg class="i"><use href="#i-back"/></svg>Profile</a>
+    <div class="tt">Claim status</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">X account · @ravenwood</div>
+    <h3>ravenwood</h3>
+    <details name="claim-stage"><summary>Before claiming</summary><p>Someone holds this name. They’ll get a notice as soon as you claim it.</p><span class="btn s">Claim it with X</span></details>
+    <details name="claim-stage" open><summary>Waiting for the holder</summary>
+      <div class="card">
+      <p>We sent notice on 27 November. The name becomes yours on 4 December if the holder doesn’t object and the handle still matches.</p>
+      <span class="btn s">Cancel claim</span>
+      </div>
+      <a href="#n4">View the holder’s notice ›</a>
+    </details>
+    <details name="claim-stage"><summary>After a successful claim</summary>
+      <div class="card"><b>Claimed with X</b>
+      <label><input type="checkbox">Show @ravenwood on invitations and consent screens</label>
+      <small>Off by default. Turning this on links your X identity to your network.</small>
+      </div>
+    </details>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N3</span>Claim status</b>These are successive states. If the last handle check fails, the claim lapses and both people get a notice.<span class="src">UI-22 · Q-NAME-1 · Q-NAME-4 · Q-NAME-5 · Q-NAME-12</span></figcaption>
+</figure>
+
+<figure class="shot" id="n4">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#n1"><svg class="i"><use href="#i-back"/></svg>Profile</a>
+    <div class="tt">Name notice</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">27 November · 7 days to respond</div>
+    <h3>Someone has claimed ravenwood</h3>
+    <p>Pick a new name to release this one now, or object to pause the move for review. If you do nothing, your name could change on 4 December. We’ll give you a replacement you can change for free.</p>
+    <div class="card"><b>What stays with you</b>
+      <p>Your network, devices, data and every address at k7q2m9abcd.ur.network.</p>
+      <b>14 sites to update in Burner</b>
+      <p>Mail to sam@ravenwood.ur.network still reaches you for 90 days after the move. Then it bounces. The next holder never receives it.</p>
+      <a href="#burner">Review addresses ›</a>
+    </div>
+    <details><summary>Pick a new name</summary><p>Switch to sam-ravenwood today? Your old address would stop receiving mail on 25 February.</p><span class="btn s">Change and release ravenwood</span></details>
+    <a href="#n5" class="btn s">Object</a>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N4</span>Name notice</b>The holder sees the release date and what to move. An objection opens a case and pauses the transfer.<span class="src">UI-22 · Q-NAME-2 · Q-NAME-6 · Q-NAME-7</span></figcaption>
+</figure>
+
+<figure class="shot" id="n5">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#n4"><svg class="i"><use href="#i-back"/></svg>Notice</a>
+    <div class="tt">Name case</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">Case 417 · Rights claim</div>
+    <h3>willow-press</h3>
+    <div class="thread"><b>1 December · Names team</b>
+      <p>The claimant says readers may confuse this name with their publication. Please show how you use it.</p>
+      <b>3 December · You</b><p>Our archive shows when we started publishing.</p>
+    </div>
+    <details name="case-stage" open><summary>Reply by 21 December</summary>
+    <div class="card"><b>Public evidence · 2 links</b>
+      <p>Claimant’s listing · Your archive</p>
+      <small>We share the grounds and public evidence. Your contact address stays private.</small>
+      <details><summary>Answer with evidence</summary>
+        <p>Include a link and explain what it shows. Leave out identity documents and personal details.</p>
+        <label><input type="checkbox"><span>I’ve read <a href="ui-site.html#w-name-disclosure">who can see my answer</a>.</span></label>
+        <span class="btn s">Send answer</span>
+      </details>
+      <span>Request 7 more days</span>
+    </div>
+    </details>
+    <details name="case-stage"><summary>Decision and appeal</summary><p>4 December · A reviewer found your earlier use legitimate. The name stays with you. Either side may appeal by 4 June. A different person reviews the appeal.</p>
+      <label><input type="checkbox"><span>I’ve read <a href="ui-site.html#w-name-disclosure">who can see my appeal</a>.</span></label>
+      <span class="btn s">Appeal decision</span>
+    </details>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N5</span>Name case</b>The decision replaces the reply controls. The other side never sees a contact address. Appeals pause pending moves.<span class="src">UI-22 · Q-NAME-8 · Q-NAME-15 · Q-NAME-22</span></figcaption>
+</figure>
+
+<figure class="shot" id="n6">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#account"><svg class="i"><use href="#i-back"/></svg>Back</a>
+    <div class="tt">Report this name</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">Public network name</div>
+    <h3>willow-press</h3>
+    <div class="card"><b>What happened?</b>
+      <label><input type="radio" name="name-report" checked>Impersonation</label>
+      <label><input type="radio" name="name-report">Phishing or a scam</label>
+      <label><input type="radio" name="name-report">Hate or threats</label>
+      <label><input type="radio" name="name-report">Something else</label>
+    </div>
+    <div class="card"><b>Details</b><p>This invitation claims to come from our publisher.</p><small>Include the public link if you have one.</small></div>
+    <small>URnetwork staff, an AI agent and its model provider can read this report. The report text is removed after first review.</small>
+    <a href="ui-site.html#w-name-disclosure">Read the names disclosure ›</a>
+    <label><input type="checkbox">I understand who can read this.</label>
+    <span class="btn">Send report</span>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N6</span>Report this name</b>Entry points include consent, shares and member mail. The acknowledgement is the same for every name.<span class="src">UI-22 · Q-NAME-17 · Q-NAME-19 · Q-NAME-23</span></figcaption>
+</figure>
+
+<figure class="shot" id="n7">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#connect"><svg class="i"><use href="#i-back"/></svg>Back</a>
+    <div class="tt">Sign in</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">URnetwork</div>
+    <h3>Welcome</h3>
+    <span class="btn">Continue with Google</span>
+    <span class="btn s">Continue with Apple</span>
+    <span class="btn s">Create an instant account</span>
+    <div class="methods">
+      <span>X</span><span>Microsoft</span><span>Secret key</span>
+      <span>Auth code</span><span>Bittensor</span><span>Solana</span>
+    </div>
+    <span class="btn s">Email or phone</span>
+    <p>Use a personal, work or school Microsoft account. Your organization may see your sign-in.</p>
+    <p>Signing in with X leaves your network name unchanged.</p>
+    <a href="#n8">Manage your methods after sign-in ›</a>
+  </div>
+  <i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N7</span>Sign in</b>Six methods fill two rows. On X sign-up, offer the mapped name and require an explicit claim before moving it.<span class="src">UI-22 · Q-NAME-24 · Q-NAME-25 · Q-NAME-27</span></figcaption>
+</figure>
+
+<figure class="shot" id="n8">
+<div class="phone"><div class="screen">
+  <div class="sb"></div>
+  <div class="nav">
+    <a class="bk" href="#account"><svg class="i"><use href="#i-back"/></svg>Account</a>
+    <div class="tt">Sign-in methods</div><div class="rt"></div>
+  </div>
+  <div class="sc">
+    <div class="when">Your account</div>
+    <h3>Add another way in</h3>
+    <p>If you lose access to X you could lose access to your account. Add a backup now.</p>
+    <div class="card"><b>X · @north_pine</b>
+      <small>Connected · Private</small>
+      <p>Connecting X doesn’t publish your handle.</p>
+      <a href="#n1">Go to Profile to claim a name ›</a>
+    </div>
+    <span class="btn">Add a secret key</span>
+    <span class="btn s">Verify an email</span>
+    <div class="card"><b>Microsoft</b>
+      <p>Connect your own account. This won’t verify your email or join a team.</p>
+      <span class="btn s">Add Microsoft</span>
+    </div>
+    <small>We send a security notice when you add or remove a method.</small>
+  </div>
+  <nav class="tabs" data-on="account"></nav><i class="home"></i>
+</div></div>
+<figcaption><b><span class="id">N8</span>Sign-in methods</b>Add a method only while signed in. If another account uses that identity, leave both accounts alone.<span class="src">UI-22 · Q-NAME-25 · Q-NAME-27</span></figcaption>
+</figure>
+</div>
+</section>
+
 <!-- ============================== TEAM ============================== -->
 <section class="tab" id="team">
 <header>
@@ -2451,7 +2707,8 @@ FAIL  3 of 20 runs</pre></div>
       <div class="li"><svg class="i"><use href="#i-lan"/></svg><div class="m">Bridge<span class="new">NEW</span></div><span class="v">118 devices</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-trend"/></svg><div class="m">Leaderboard</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-wallet"/></svg><div class="m">Compute balance</div><span class="v">$84.10</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
-      <div class="li"><svg class="i"><use href="#i-user"/></svg><div class="m">Profile</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
+      <a class="li" href="#n1" style="color:inherit;text-decoration:none"><svg class="i"><use href="#i-user"/></svg><div class="m">Profile</div><span class="v">Name</span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></a>
+      <a class="li" href="#n8" style="color:inherit;text-decoration:none"><svg class="i"><use href="#i-key2"/></svg><div class="m">Sign-in methods</div><span class="v"></span><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></a>
       <div class="li"><svg class="i"><use href="#i-sessions"/></svg><div class="m">Sessions</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="li"><svg class="i"><use href="#i-dial"/></svg><div class="m">Settings</div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
     </div>
