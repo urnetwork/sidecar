@@ -48,6 +48,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The manifest's file name, as the sums list it and cloud-images' manifest tool writes it: an identifier.
@@ -384,8 +386,9 @@ type CloudEnclaveEvidenceArgs struct {
 	Vcpus       uint32
 	// tdx or snp.
 	Cpu string
-	// The evidence: a TD quote on tdx; on snp a report, with its extended report's certificate table where the host
-	// gave one (AWS's VLEK), and on Google the vTPM's quote.
+	// A TD quote on TDX or a report and certificate table on AWS. Google SEV-SNP requires the console's canonical
+	// answer (report, certificate table and all five public fields) alongside the vTPM quote.
+	Answer           *protocol.EnclaveEvidenceAnswer
 	Quote            []byte
 	Report           []byte
 	CertificateTable []byte
@@ -402,8 +405,8 @@ type CloudEnclaveEvidenceArgs struct {
 	// The binding scheme's checks of the verified claims (§5.5); nil refuses every piece of evidence of that CPU type.
 	TdxBinding func(claims *AttestTdxClaims) error
 	SnpBinding func(claims *AttestSnpClaims) error
-	// The device's nonce, which Google's vTPM quote must carry; SHA-256(B), the last event of RTMR3's or the binding
-	// PCR's replay (§11.7), or nil for none.
+	// The device's nonce and SHA-256(B). Google SEV-SNP binds both in the report along with H, and the nonce and
+	// H in the vTPM quote. On TDX SHA-256(B), if given, is the last event of RTMR3's replay (§11.7).
 	Nonce           []byte
 	BootstrapSha256 []byte
 	// The collateral client: NewCloudAttestCollateralClient's.
@@ -454,10 +457,6 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 	if args.Collateral == nil || !args.Collateral.cloudEgressOnly() {
 		return nil, cloudReleaseRefusal(errCloudReleaseCollateral, "a cloud enclave's collateral comes through the device's own egress alone")
 	}
-	tailEvents := [][]byte{}
-	if args.BootstrapSha256 != nil {
-		tailEvents = append(tailEvents, args.BootstrapSha256)
-	}
 	verified := &CloudEnclaveEvidenceVerified{
 		Cloud:          args.Cloud,
 		Cpu:            args.Cpu,
@@ -467,6 +466,10 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 	}
 	switch {
 	case args.Cloud == CloudReleaseCloudGcp && args.Cpu == ComputePolicyCpuTdx:
+		tailEvents := [][]byte{}
+		if args.BootstrapSha256 != nil {
+			tailEvents = append(tailEvents, args.BootstrapSha256)
+		}
 		claims, endorsed, err := attestVerifyGceTdx(ctx, &attestGceTdxArgs{
 			Tdx: &attestTdxArgs{
 				Quote:           args.Quote,
@@ -489,10 +492,20 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 			verified.Label = ComputeLabelA1
 		}
 	case args.Cloud == CloudReleaseCloudGcp:
+		answer := args.Answer
+		if err := CheckEnclaveEvidenceAnswer(answer, DefaultEnclaveFormatSettings()); err != nil {
+			return nil, attestTeeRefusal(args.Cpu, AttestTeeCheckBinding, "%w", err)
+		}
+		if 0 < len(answer.ProtoReflect().GetUnknown()) || 0 < len(answer.GetGpuEvidence()) ||
+			0 < len(answer.GetEventLog()) || answer.GetSetupStatement() != nil ||
+			(args.Report != nil && !bytes.Equal(args.Report, answer.GetEvidence())) ||
+			(args.CertificateTable != nil && !bytes.Equal(args.CertificateTable, answer.GetCertificateTable())) {
+			return nil, attestTeeRefusal(args.Cpu, AttestTeeCheckFormat, "expected one Google SEV-SNP evidence answer")
+		}
 		claims, vtpmClaims, err := attestVerifyGceSnp(ctx, &attestGceSnpArgs{
 			Snp: &attestSnpArgs{
-				Report:           args.Report,
-				CertificateTable: args.CertificateTable,
+				Report:           answer.GetEvidence(),
+				CertificateTable: answer.GetCertificateTable(),
 				Policy:           args.Policy,
 				Provider:         provider,
 				Binding:          args.SnpBinding,
@@ -505,7 +518,8 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 			EndorsementRoots: args.GoogleRoots,
 			Vtpm:             args.Vtpm,
 			Nonce:            args.Nonce,
-			VtpmTailEvents:   tailEvents,
+			Keys:             answer.GetKeys(),
+			BootstrapSha256:  args.BootstrapSha256,
 			VtpmRoots:        args.GoogleRoots,
 		})
 		if err != nil {
