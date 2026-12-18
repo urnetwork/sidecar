@@ -79,6 +79,14 @@ class BoardTest(unittest.TestCase):
             self.assertIn("connect/CODESTYLE.md", task["message"])
             self.assertIn("workflows/", task["message"])
 
+    def test_reporting_in_every_assignment(self):
+        """Every Codex role keeps private evidence and relays material changes."""
+        for role in ("", "lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
+            options = ["--role", role] if role else []
+            [task] = json.loads(self.dispatch("--codex", *options))
+            for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk"):
+                self.assertIn(phrase, task["message"])
+
     def test_installation_includes_legacy_aliases(self):
         """A stale alias or a lost executable bit must fail the installation check."""
         check = runpy.run_path(str(directory / "check_workflows.py"))

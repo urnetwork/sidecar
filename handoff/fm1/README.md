@@ -17,7 +17,7 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
 "$F/board-progress" --verify plan-m12-03
-"$F/board-progress" --bar --pipeline --watch 60
+"$F/board-progress" --bar --pipeline
 "$F/board-progress" --json --pipeline
 ```
 
@@ -34,7 +34,13 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 1. Check current workers, logs and queue claims. Use one worker per active lane and one batch lander. Fill available capacity from ready lanes within FINALIZE2 §9. While the reduced schedule is active, use up to 20 lanes and a single verification stream in each.
 2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
 3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check current evidence and skip delivered work.
-4. The coordinator regularly reports the latest `--bar` result, checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. The watch command only observes state. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
+4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
+
+### Progress reports
+
+Under QD-2068, read `"$F/board-progress" --bar` when counts change, a meaningful result arrives or a blocker changes. Share a concise bar with completed and remaining counts and the material change. Only landed and verified tracks count as complete. Label provisional work separately. A failed check or a lifted hold can warrant an update even when the count stays the same.
+
+Keep full logs and exact results on disk. Workers send short summaries and evidence paths to the coordinator. Use long interruptible waits when no independent work is ready. Resume on completion, new work or an incoming message. The optional `--watch SECONDS` is for local inspection. An unchanged observation needs no message. Continuous execution, autonomous repairs, internal reviews and acceptance checks continue throughout.
 
 ### Workflow compatibility
 
