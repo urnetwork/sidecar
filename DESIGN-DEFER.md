@@ -108,7 +108,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Several named mail credentials per network](#mail-named-credentials) | Later | §15.10 |
 |  | [§15's v1 set](#mail-v1) | v1 (M7, M8, M10) | §15.17 |
 |  | [A gate on a Community network's `smtp/25/mx` listeners](#mail-community-receiver-gate) | Later | §15.16, §15.17 |
-|  | [Wakes for a paired device's mail](#mail-paired-wakes) | Later | §15.17, §23.4 |
 | [§16 The local MCP server, harness integration, and record primitives](#s16) | [A team's own legal holds](#mcp-team-legal-holds) | Later, with RS3's assurance stage | §16.18, §23.4 |
 |  | [Regex queries](#mcp-regex-queries) | Later | §16.18 |
 |  | [Semantic search and embedding](#mcp-semantic-search) | Later | §3.6, §16.18, §23.4 |
@@ -1111,19 +1110,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** The owner's word, then a check of the network's live `smtp/25/mx` listeners in sockets' `smtp/` listen check and in `/dns/key-record`, and an FS case.
-
-<a id="mail-paired-wakes"></a>
-### Wakes for a paired device's mail
-
-*Later. DESIGN.md: §15.17, §23.4.*
-
-- **Deferred.** A Community network's mail receiver asking api's push sender to wake a closed app that is paired with it when new mail lands, by a content-free wake keyed to the pairing (D-MAIL-22; §15.4, §15.16, §18.16).
-- **Why.** Remote mail answers a paired device's calls while its app is open. A wake keyed to a pairing needs a design of its own: which devices a receiver may wake, under what topic and at what rate. It waits for demand (owner decision 816's answer 25).
-- **Launch instead.** A paired app polls the receiver every 30 s while its mail view is open, and shows what its sealed cache holds while the receiver is away. A store indexer, whose mail every device reads with wakes, serves mail to a closed phone.
-- **Lost.** A closed paired app hears of none of the receiver's new mail until it is opened.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A receiver's hint request naming a paired device, under a topic that carries no mail metadata, through `POST /sidecar/hint` and §18.7's push sender with its rate; the paired app's resync on that wake; and an FS case.
 
 <a id="s16"></a>
 ## §16 The local MCP server, harness integration, and record primitives
