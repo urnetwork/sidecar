@@ -110,7 +110,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [A gate on a Community network's `smtp/25/mx` listeners](#mail-community-receiver-gate) | Later | §15.16, §15.17 |
 |  | [Wakes for a paired device's mail](#mail-paired-wakes) | Later | §15.17, §23.4 |
 | [§16 The local MCP server, harness integration, and record primitives](#s16) | [A team's own legal holds](#mcp-team-legal-holds) | Later, with RS3's assurance stage | §16.18, §23.4 |
-|  | [Regex queries](#mcp-regex-queries) | Later | §16.18 |
+|  | [Remote regex confirmation](#mcp-regex-queries) | Later | §16.18 |
 |  | [Semantic search and embedding](#mcp-semantic-search) | Later | §3.6, §16.18, §23.4 |
 |  | [Transcript text in the vault's index](#mcp-transcript-text-index) | Later, once §22.8 measures it | §16.18 |
 |  | [Delegating tasks to a worker's agent and sharing its run sessions](#mcp-worker-task-delegation) | Later | §16.18, §23.4 |
@@ -1142,17 +1142,16 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **To bring back.** A design: who places and lifts a team hold, a signed statement for it in the config repo, how every eraser's device honors it, and its FS row.
 
 <a id="mcp-regex-queries"></a>
-### Regex queries
+### Remote regex confirmation
 
 *Later. DESIGN.md: §16.18.*
 
-- **Deferred.** Regular-expression queries in `ur search` and the search tools, planned as codesearch's planner does over trigrams (§16.10's query row; §16.18).
-- **Why.** §16.10: "no regex in v1". DESIGN.md gives no further reason.
-- **Launch instead.** Each word or quoted phrase is a required substring term, with OR, exclusion, `field:text` and `fuzzy` (§16.10).
-- **Lost.** No pattern search over indexed text.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A regex-to-trigram planner on the device, limits on what a pattern may cost, and a `search_version` step for remote search.
+- **Deferred.** A designated indexer confirming a regular expression for a caller through `SEARCH`.
+- **Why.** A remote request needs an explicit mode and a compatible reader (CO-66, Q-RG-7).
+- **Launch instead.** Local pattern matching with index narrowing. A phone without the source text shows possible matches only (§11.14, §16.10).
+- **Lost.** A remote indexer cannot confirm the phone's possible matches for it.
+- **Dark in code.** The remote flag stays off until its own protocol change.
+- **To bring back.** Version `SEARCH`, apply the same visibility checks and enforce pattern and work limits on the host that confirms the text.
 
 <a id="mcp-semantic-search"></a>
 ### Semantic search and embedding
