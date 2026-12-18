@@ -185,6 +185,8 @@ func TestHarnessInstalledSkillStatusProjectDrift(t *testing.T) {
 	}
 }
 
+// Only the project's own seal can supply its skills and fail-closed warning. Count every
+// misplaced or linked seal as unreadable even when a valid copy is present.
 func TestHarnessInstalledSkillStatusBindsSealFilename(t *testing.T) {
 	args := testHarnessArgs(codexHookHarness, testHarnessHome(t, codexHookHarness), t.TempDir())
 	user := testInstallHarness(t, args)
@@ -202,8 +204,17 @@ func TestHarnessInstalledSkillStatusBindsSealFilename(t *testing.T) {
 	otherName := harnessProjectSealName(args.Harness, filepath.Join(args.Home, "other-project"))
 	otherPath := filepath.Join(filepath.Dir(canonical), otherName)
 
-	assertRows := func(projectCount int) {
+	assertRows := func(projectCount, unreadableCount int) {
 		t.Helper()
+		seals, unreadable, err := ReadHarnessSeals(args.StateDirectory, args.Ingest.HarnessConfigByteCount)
+		if err != nil || len(seals) != projectCount || unreadable != unreadableCount {
+			t.Fatalf("got %d seals and %d unreadable, want %d and %d: %v", len(seals), unreadable, projectCount, unreadableCount, err)
+		}
+		for _, seal := range seals {
+			if seal.Harness != args.Harness || seal.ProjectDirectory != args.ProjectDirectory || HarnessFailClosedNote(seal) == "" {
+				t.Fatalf("expected a fail-closed warning for %s in %s", args.Harness, args.ProjectDirectory)
+			}
+		}
 		rows := InspectHarnessSkills(context.Background(), args.Home, args.UrPath, args.StateDirectory, args.Ingest)
 		var projects, homes int
 		for _, row := range rows {
@@ -228,25 +239,22 @@ func TestHarnessInstalledSkillStatusBindsSealFilename(t *testing.T) {
 			t.Fatalf("want one plain home row and %d project rows: %+v", projectCount, rows)
 		}
 	}
-	assertRows(1)
+	assertRows(1, 0)
 	if err := os.Rename(canonical, otherPath); err != nil {
 		t.Fatal(err)
 	}
-	assertRows(0)
-	if warning := HarnessFailClosedNote(testHarnessSkillStatusSeal(t, args)); warning == "" {
-		t.Fatal("the historical warning should still read the renamed fixture")
-	}
+	assertRows(0, 1)
 	if err := os.Symlink(otherName, canonical); err != nil {
 		t.Fatal(err)
 	}
-	assertRows(0)
+	assertRows(0, 2)
 	if err := os.Remove(canonical); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(otherPath, userPath); err != nil {
 		t.Fatal(err)
 	}
-	assertRows(0)
+	assertRows(0, 1)
 	if err := os.Rename(userPath, otherPath); err != nil {
 		t.Fatal(err)
 	}
@@ -257,11 +265,11 @@ func TestHarnessInstalledSkillStatusBindsSealFilename(t *testing.T) {
 	if err := os.WriteFile(canonical, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	assertRows(1)
+	assertRows(1, 1)
 	if err := os.Remove(otherPath); err != nil {
 		t.Fatal(err)
 	}
-	assertRows(1)
+	assertRows(1, 0)
 	info, err := os.Stat(canonical)
 	if err != nil {
 		t.Fatal(err)
