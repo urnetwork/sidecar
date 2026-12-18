@@ -91,21 +91,21 @@ func testHarnessActivated(t *testing.T, net *testEnclaveNet, target Id, at time.
 		t.Fatal(err)
 	}
 	expiry := at.Add(time.Minute).UnixMilli()
-	grant := func(member Id, channel protocol.ApprovalChannel) *protocol.GrantActivate {
+	grant := func(member Id, channel protocol.ApprovalChannel) *aclTestGrant {
 		return newAclTestGrant(t, request.RuleId, src, []string{aclTestDst(target)}, []string{"ssh"}, expiry).rewrite(t, func(action *protocol.CanonicalAction) {
 			action.Kind = uint32(SidecarActionAccessRequest)
 			action.Version = canonicalActionVersionHarnessGrant
-		}).approve(t, member, channel, expiry).activate()
+		}).approve(t, member, channel, expiry)
 	}
 	statement := &AclStatement{Type: bridge.SignedType_SIGNED_GRANT_ACTIVATE, TimeMs: at.UnixMilli(), Signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: src}}}
 	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
-	for _, denied := range []*protocol.GrantActivate{grant(net.ownerMemberId, device), grant(net.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)} {
+	for _, denied := range []*protocol.GrantActivate{grant(net.ownerMemberId, device).activate(), grant(net.member, device).activate(), grant(net.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS).approve(t, net.ownerMemberId, device, expiry).activate()} {
 		statement.Body = denied
 		if _, err := acl.CheckGrantActivate(statement, &aclTestSpendCheck{}); !errors.Is(err, ErrConfigAuthority) {
 			t.Fatalf("invalid approver = %v", err)
 		}
 	}
-	accepted := grant(net.member, device)
+	accepted := grant(net.member, device).approve(t, net.ownerMemberId, device, expiry).activate()
 	statement.Body = accepted
 	if _, err := acl.CheckGrantActivate(statement, &aclTestSpendCheck{refused: map[Id]bool{net.member: true}}); err == nil {
 		t.Fatal("unspendable owner decision admitted")
@@ -142,8 +142,32 @@ func TestAclRequestedHarnessEnclaveOwner(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	host := net.incarnation("authorized recipient")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(host, net.member, testConfigId("explicit enclave")))
-	state, _ := testHarnessActivated(t, net, host.sidecarId, time.UnixMilli(net.timeMs))
+	state, id := testHarnessActivated(t, net, host.sidecarId, time.UnixMilli(net.timeMs))
 	acl := testConsentReplayAcl(t, state)
+	from, to := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(host.sidecarId)
+	at := time.UnixMilli(net.timeMs)
+	to.Deny = AclReasonAbuseHalt
+	if acl.requestedHarnessGrant(from, to, at, id) != nil {
+		t.Fatal("destination denial ignored")
+	}
+	to.Deny = 0
+	for _, deny := range []func(*aclSidecarState){
+		func(d *aclSidecarState) { d.suspended = true },
+		func(d *aclSidecarState) { d.parked = true },
+		func(d *aclSidecarState) { d.revoked = true },
+		func(d *aclSidecarState) { d.notAfterMs = at.UnixMilli() },
+		func(d *aclSidecarState) { d.memberGone = true },
+		func(d *aclSidecarState) { d.memberId = net.ownerMemberId },
+	} {
+		candidate, err := NewAclState(acl.rows, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deny(candidate.sidecarState(host.sidecarId))
+		if candidate.requestedHarnessGrant(from, to, at, id) != nil {
+			t.Fatal("inactive or substituted incarnation retained its grant")
+		}
+	}
 	row := acl.rows.GetRequests()[len(acl.rows.GetRequests())-1]
 	if owner, ok := acl.destinationOwner(row.GetTargets(), time.UnixMilli(net.timeMs)); ok && owner == net.member {
 		t.Fatal("a Harness grant changed ordinary tagged destination ownership")
