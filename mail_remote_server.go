@@ -388,6 +388,44 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallStoreCandidate:
+		request := &mailStoreCandidateRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		answer, err := self.serveStoreCandidate(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
+	case MailRemoteCallFillLogins, MailRemoteCallFillCredential:
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		vault, err := self.Vault()
+		if err != nil {
+			return nil, nil, err
+		}
+		if call == MailRemoteCallFillLogins {
+			query := &MailFillQuery{}
+			if err := mailRemoteUnjsonRequest(body, query); err != nil {
+				return nil, nil, ErrMailClientInvalid
+			}
+			answer, err := vault.fillLogins(ctx, query)
+			if err != nil {
+				return nil, nil, err
+			}
+			return mailRemoteServeJson(answer, nil)
+		}
+		selected := &MailFillSelection{}
+		if err := mailRemoteUnjsonRequest(body, selected); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		answer, err := vault.fillCredential(ctx, selected)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
 	case MailRemoteCallVaultEntries:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

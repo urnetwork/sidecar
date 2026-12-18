@@ -93,6 +93,12 @@ const mailVaultSlotKeyIndex = 0
 
 // What MailVault is tuned by (MAIL-M8-02).
 type MailVaultSettings struct {
+	// Account summaries returned to one OS chooser: 64.
+	FillMaxCount int
+	// Entries a cold request may inspect before returning an incomplete result: 4096.
+	FillScanMaxCount int
+	// Origins retained for one chosen native-app login: 4.
+	FillSiteMaxCount int
 	// The most one entry's bytes take, encoded: a reader refuses past it and a writer writes nothing past it.
 	// Phones mirror vault/ in full (§18.4), so an entry stays small; 64 KiB holds pages of notes. Non-positive takes 1.
 	EntryMaxByteCount int
@@ -121,6 +127,9 @@ type MailVaultSettings struct {
 // The one default.
 func DefaultMailVaultSettings() *MailVaultSettings {
 	return &MailVaultSettings{
+		FillMaxCount:                64,
+		FillScanMaxCount:            4096,
+		FillSiteMaxCount:            4,
 		EntryMaxByteCount:           64 * 1024,
 		PasswordHistoryMaxCount:     32,
 		UsedAtMaxCount:              64,
