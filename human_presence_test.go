@@ -172,3 +172,48 @@ func TestHumanInputDeviceCannotSignDirectly(t *testing.T) {
 		t.Fatal("read-only device signed a private authorization")
 	}
 }
+
+// Refuse a UI which changed a field or destination before returning the
+// user's choice. The original request is never shared with a dialog.
+func TestHumanInputDeviceDialogMutation(t *testing.T) {
+	device, _, request := newTestHumanDevice(t)
+	held := []byte("synthetic-private-response")
+	device.dialog = func(_ context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+		shown.Fields[0].Label = "another label"
+		shown.Destination.ConnectionId = NewId()
+		return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{held}}, nil
+	}
+	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputDeclined) ||
+		!bytes.Equal(held, make([]byte, len(held))) || request.Fields[0].Label != "test" {
+		t.Fatal("issued an authorization for a mismatched request or retained private input")
+	}
+}
+
+// Reject keys of another member, the wrong purpose or a revoked row
+// before exposing any information about the request to the native UI.
+func TestHumanInputDeviceKeyBeforePrompt(t *testing.T) {
+	for _, fault := range []string{"member", "purpose", "revoked"} {
+		t.Run(fault, func(t *testing.T) {
+			device, world, request := newTestHumanDevice(t)
+			world.authority.stateLock.Lock()
+			for _, key := range world.authority.liveKeys {
+				switch fault {
+				case "member":
+					key.MemberId = NewId().Bytes()
+				case "purpose":
+					key.Purpose = 0
+				case "revoked":
+					key.RevokedAt = 1
+				}
+			}
+			world.authority.stateLock.Unlock()
+			device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
+				t.Fatal("opened a private dialog without a usable registered key")
+				return nil, nil
+			}
+			if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
+				t.Fatal("accepted an unusable key")
+			}
+		})
+	}
+}
