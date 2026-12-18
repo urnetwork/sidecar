@@ -202,6 +202,9 @@ type EvsError struct {
 // The status and code, and whether the refusal was recorded or its outcome is unknown.
 func (self *EvsError) Error() string {
 	text := fmt.Sprintf("evs refused: %d %s", self.Status, self.Code)
+	if self.computeBalance() {
+		text += " insufficient_quota"
+	}
 	if self.Recorded {
 		text += " (recorded)"
 	}

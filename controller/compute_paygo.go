@@ -1,0 +1,403 @@
+// Metered purchase blocks (§48.9, QD-1948). A single network fence serializes
+// grants, the balance test, the cap and the lot. The provider call follows
+// commit. Both a retry and a second worker send the very same usage id.
+package controller
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
+)
+
+// A signed-in payer's setup. Zero amounts keep the current or default values.
+type ComputePaygoChange struct {
+	NetworkId        operator.Id
+	MemberId         operator.Id
+	On               bool
+	ThresholdNanoUsd int64
+	BillAtNanoUsd    int64
+	CapNanoUsd       int64
+}
+
+// The only Stripe operations the controller uses. A Checkout session is
+// setup-only. A meter event always represents one whole block.
+type ComputePaygoStripe interface {
+	PaygoCheckout(context.Context, *ComputePaygoChange, *model.ComputePaygoBilling) (string, error)
+	PaygoMayBill(context.Context, *model.ComputePaygoBilling) (bool, error)
+	PaygoMeter(context.Context, *model.ComputePaygoUsage) error
+}
+
+var (
+	ErrComputePaygoArgs        = errors.New("compute paygo: invalid limits or setup")
+	ErrComputePaygoUnavailable = errors.New("compute paygo: setup unavailable")
+	ErrComputePaygoSuspended   = errors.New("compute paygo: unpaid invoice")
+	ErrComputePaygoReview      = errors.New("compute paygo: meter receipt needs review")
+	computePaygoStateLock      sync.Mutex
+	computePaygoStripe         ComputePaygoStripe
+)
+
+// Installed by both the API and the task worker.
+func RegisterComputePaygoStripe(stripe ComputePaygoStripe) {
+	computePaygoStateLock.Lock()
+	defer computePaygoStateLock.Unlock()
+	if stripe == nil || computePaygoStripe != nil {
+		panic("compute paygo: register Stripe once")
+	}
+	computePaygoStripe = stripe
+}
+
+// The process's Stripe adapter, absent before installation.
+func ComputeRegisteredPaygoStripe() ComputePaygoStripe {
+	computePaygoStateLock.Lock()
+	defer computePaygoStateLock.Unlock()
+	return computePaygoStripe
+}
+
+// Keep the original UTC billing day, clamping it at each month's end. An
+// early threshold invoice never moves the cap or the subscription anchor.
+func computePaygoMonth(anchor time.Time, now time.Time) time.Time {
+	anchor = anchor.UTC()
+	now = now.UTC()
+	month := time.Date(now.Year(), now.Month(), 1, anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), time.UTC)
+	for {
+		days := month.AddDate(0, 1, -1).Day()
+		start := month.AddDate(0, 0, min(days, anchor.Day())-1)
+		if !start.After(now) {
+			return start
+		}
+		month = month.AddDate(0, -1, 0)
+	}
+}
+
+// The state displayed before the first setup, or the latest period's totals.
+func computePaygoCurrent(settings *model.ComputeLedgerSettings, networkId operator.Id, row *model.ComputePaygoBilling, now time.Time) *model.ComputePaygo {
+	if row == nil {
+		return &model.ComputePaygo{NetworkId: networkId, State: model.ComputePaygoStateOff, ThresholdNanoUsd: settings.PaygoThresholdNanoUsd,
+			BillAtNanoUsd: settings.PaygoBillAtNanoUsd, CapNanoUsd: settings.PaygoCapNanoUsd}
+	}
+	state := row.ComputePaygo
+	if month := computePaygoMonth(row.Anchor, now); month.After(row.PeriodStart) {
+		state.PeriodStart = month
+		state.PeriodBlocksNanoUsd = 0
+	}
+	return &state
+}
+
+// Read a complete binding. The handler projects only its public limits.
+func ComputePaygoRead(env operator.Env, ctx context.Context, networkId operator.Id) (*model.ComputePaygoBilling, error) {
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var row *model.ComputePaygoBilling
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		row, err = model.ComputePaygoGetInTx(ctx, tx, networkId)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
+	return row, err
+}
+
+// The state and effective limits for the current month.
+func ComputePaygoOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (*model.ComputePaygo, error) {
+	clock, err := env.Clock()
+	if err != nil {
+		return nil, err
+	}
+	row, err := ComputePaygoRead(env, ctx, networkId)
+	if err != nil {
+		return nil, err
+	}
+	return computePaygoCurrent(settings, networkId, row, clock.Now()), nil
+}
+
+// Validate whole billing blocks before opening a session and again when
+// the completed setup arrives. Changing limits cannot erase current usage.
+func computePaygoLimits(settings *model.ComputeLedgerSettings, state *model.ComputePaygo, change *ComputePaygoChange) error {
+	if change.ThresholdNanoUsd != 0 {
+		state.ThresholdNanoUsd = change.ThresholdNanoUsd
+	}
+	if change.BillAtNanoUsd != 0 {
+		state.BillAtNanoUsd = change.BillAtNanoUsd
+	}
+	if change.CapNanoUsd != 0 {
+		state.CapNanoUsd = change.CapNanoUsd
+	}
+	block := settings.PaygoBlockNanoUsd
+	if block <= 0 || state.ThresholdNanoUsd <= 0 || settings.BalanceCapNanoUsd < state.ThresholdNanoUsd ||
+		state.BillAtNanoUsd < block || state.BillAtNanoUsd%block != 0 || state.CapNanoUsd < block || state.CapNanoUsd%block != 0 ||
+		state.CapNanoUsd < state.PeriodBlocksNanoUsd || !state.FirstPaid && state.BillAtNanoUsd > settings.PaygoFirstBillAtMaxNanoUsd {
+		return ErrComputePaygoArgs
+	}
+	return nil
+}
+
+// No setup changes the account until Checkout completes. Turning the meter
+// off takes effect immediately and preserves all unpaid usage.
+func ComputePaygoSet(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, change *ComputePaygoChange, stripe ComputePaygoStripe) (string, error) {
+	if change == nil || change.NetworkId == (operator.Id{}) || change.MemberId == (operator.Id{}) {
+		return "", ErrComputePaygoArgs
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return "", err
+	}
+	if !change.On {
+		if change.ThresholdNanoUsd != 0 || change.BillAtNanoUsd != 0 || change.CapNanoUsd != 0 {
+			return "", ErrComputePaygoArgs
+		}
+		return "", computePaygoUpdate(env, ctx, change.NetworkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
+			if row == nil || row.State == model.ComputePaygoStateOff {
+				return nil
+			}
+			row.State = model.ComputePaygoStateOff
+			return model.ComputePaygoPutInTx(ctx, tx, settings, row, clock.Now())
+		})
+	}
+	if stripe == nil || !ComputeSalesOpen(env, ctx, change.NetworkId) {
+		return "", ErrComputePaygoUnavailable
+	}
+	current, err := ComputePaygoRead(env, ctx, change.NetworkId)
+	if err != nil {
+		return "", err
+	}
+	state := computePaygoCurrent(settings, change.NetworkId, current, clock.Now())
+	if state.State == model.ComputePaygoStateSuspended || current != nil && current.InvoiceFailed {
+		return "", ErrComputePaygoSuspended
+	}
+	if err := computePaygoLimits(settings, state, change); err != nil {
+		return "", err
+	}
+	setup := *change
+	setup.ThresholdNanoUsd, setup.BillAtNanoUsd, setup.CapNanoUsd = state.ThresholdNanoUsd, state.BillAtNanoUsd, state.CapNanoUsd
+	return stripe.PaygoCheckout(ctx, &setup, current)
+}
+
+// All billing mutations take the same fence as the balance writer.
+func computePaygoUpdate(env operator.Env, ctx context.Context, networkId operator.Id, update func(operator.DbTx, *model.ComputePaygoBilling) error) error {
+	db, err := env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
+			return err
+		}
+		row, err := model.ComputePaygoGetInTx(ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		return update(tx, row)
+	}, operator.DbIsolationReadCommitted)
+}
+
+// Commit a completed setup once. A replay cannot reactivate a disabled
+// meter or reset its month. Older sessions cannot replace a newer binding.
+func ComputePaygoActivate(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, setup *model.ComputePaygoBilling, previous string) error {
+	if setup == nil || setup.NetworkId == (operator.Id{}) || setup.MemberId == (operator.Id{}) || setup.SetupId == "" ||
+		setup.ItemId == "" || setup.StripeSub == "" || setup.CustomerId == "" || setup.Anchor.IsZero() || len(setup.PayerHash) == 0 {
+		return ErrComputePaygoArgs
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return err
+	}
+	now := clock.Now()
+	return computePaygoUpdate(env, ctx, setup.NetworkId, func(tx operator.DbTx, current *model.ComputePaygoBilling) error {
+		if current != nil && current.SetupId == setup.SetupId {
+			return nil
+		}
+		if current.SetupBinding() != previous {
+			return ErrComputePaygoArgs
+		}
+		failed, err := model.ComputePaygoFailedInTx(ctx, tx, setup.NetworkId)
+		if err != nil {
+			return err
+		}
+		if failed {
+			return ErrComputePaygoSuspended
+		}
+		record := *setup
+		state := computePaygoCurrent(settings, setup.NetworkId, current, now)
+		if err := computePaygoLimits(settings, state, &ComputePaygoChange{ThresholdNanoUsd: setup.ThresholdNanoUsd, BillAtNanoUsd: setup.BillAtNanoUsd, CapNanoUsd: setup.CapNanoUsd}); err != nil {
+			return err
+		}
+		state.StripeSub = setup.StripeSub
+		state.State = model.ComputePaygoStateOn
+		state.PeriodStart = computePaygoMonth(setup.Anchor, now)
+		record.ComputePaygo = *state
+		if err := model.ComputePaygoPutInTx(ctx, tx, settings, &record, now); err != nil {
+			return err
+		}
+		return model.ComputePaygoSetupInTx(ctx, tx, &record)
+	})
+}
+
+// One cycle for a network. Recheck the payer outside the transaction, then
+// require the exact same setup inside it. Never send while holding a fence.
+func ComputePaygoStep(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, stripe ComputePaygoStripe) (string, error) {
+	if stripe == nil {
+		return computeAutoRenewResultUnavailable, nil
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return "", err
+	}
+	now := clock.Now().UTC()
+	read, err := ComputePaygoRead(env, ctx, networkId)
+	if err != nil || read == nil {
+		return computeAutoRenewResultSkipped, err
+	}
+	mayBill := false
+	if read.State == model.ComputePaygoStateOn && ComputeSalesOpen(env, ctx, networkId) {
+		mayBill, err = stripe.PaygoMayBill(ctx, read)
+		if err != nil {
+			return "", err
+		}
+	}
+	var send *model.ComputePaygoUsage
+	var credited bool
+	outcome := computeAutoRenewResultSkipped
+	err = computePaygoUpdate(env, ctx, networkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
+		credited = false
+		outcome = computeAutoRenewResultSkipped
+		var count int64
+		send, count, err = model.ComputePaygoOutstandingInTx(ctx, tx, networkId)
+		if err != nil || send != nil {
+			return err
+		}
+		if row == nil || row.SetupId != read.SetupId || row.State != model.ComputePaygoStateOn || !mayBill {
+			return nil
+		}
+		if err := row.Check(settings); err != nil {
+			return err
+		}
+		row.ComputePaygo = *computePaygoCurrent(settings, networkId, row, now)
+		block := settings.PaygoBlockNanoUsd
+		if block <= 0 || count >= row.BillAtNanoUsd/block || row.CapNanoUsd-row.PeriodBlocksNanoUsd < block {
+			outcome = computeAutoRenewResultLimited
+			return nil
+		}
+		balance, err := model.ComputeAccountBalanceInTx(env, ctx, tx, settings, networkId)
+		if err != nil {
+			return err
+		}
+		if balance.Account != nil && balance.Account.State == model.ComputeAccountStateClosed {
+			return nil
+		}
+		if balance.BalanceNanoUsd >= row.ThresholdNanoUsd {
+			outcome = computeAutoRenewResultAbove
+			return nil
+		}
+		suspended, err := model.ComputeChargebackSuspendedInTx(env, ctx, tx, networkId)
+		if err != nil || suspended {
+			return err
+		}
+		breaches, err := computeLoadBreachesInTx(env, ctx, tx, settings, &computeLoad{networkId: networkId, payerHash: row.PayerHash, amount: block, purchase: true}, now)
+		if err != nil {
+			return err
+		}
+		if len(breaches) > 0 {
+			outcome = computeAutoRenewResultLimited
+			return nil
+		}
+		send = &model.ComputePaygoUsage{NetworkId: networkId, StripeSub: row.StripeSub, CustomerId: row.CustomerId, Reference: "paygo_" + sidecar.NewId().String(), Time: now}
+		answer, err := computeCreditLotInTx(env, ctx, tx, settings, &ComputeCreditRequest{NetworkId: networkId, Kind: model.ComputeLotKindPaygoBlock,
+			Market: model.ComputeMarketStripe, MarketRef: send.Reference, AmountNanoUsd: block, PayerHash: row.PayerHash}, now)
+		if err != nil {
+			return err
+		}
+		if !answer.Credited {
+			return ErrComputePaygoArgs
+		}
+		credited = true
+		row.PeriodBlocksNanoUsd += block
+		if err := model.ComputePaygoPutInTx(ctx, tx, settings, row, now); err != nil {
+			return err
+		}
+		return model.ComputePaygoRecordInTx(ctx, tx, send)
+	})
+	if err != nil || send == nil {
+		return outcome, err
+	}
+	if credited {
+		computeProjectionRefresh(env, ctx, settings, networkId, now, false)
+		computeStateReview(env, ctx, settings, networkId)
+	}
+	if now.Sub(send.Time) >= settings.PaygoMeterRetryWindow {
+		return computeAutoRenewResultFailed, ErrComputePaygoReview
+	}
+	if err := stripe.PaygoMeter(ctx, send); err != nil {
+		return computeAutoRenewResultWaiting, err
+	}
+	err = computePaygoUpdate(env, ctx, networkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
+		return model.ComputePaygoSentInTx(ctx, tx, send)
+	})
+	return computeAutoRenewResultCharged, err
+}
+
+// Reconcile only the compute line. An outstanding failure cannot be cleared
+// by paying a different invoice. Chargeback reversal is itself idempotent.
+func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, invoice *model.ComputePaygoInvoice) error {
+	if invoice == nil || invoice.NetworkId == (operator.Id{}) || invoice.ItemId == "" || invoice.StripeSub == "" ||
+		invoice.InvoiceId == "" || !invoice.Start.Before(invoice.End) || invoice.Blocks <= 0 || invoice.Paid && invoice.Final {
+		return model.ErrComputePaygoInvoice
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return err
+	}
+	var reverse []string
+	err = computePaygoUpdate(env, ctx, invoice.NetworkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
+		if row == nil || row.StripeSub != invoice.StripeSub || row.ItemId != invoice.ItemId {
+			return model.ErrComputePaygoInvoice
+		}
+		var paid bool
+		reverse, paid, err = model.ComputePaygoInvoiceInTx(ctx, tx, invoice)
+		if err != nil {
+			return err
+		}
+		failed, err := model.ComputePaygoFailedInTx(ctx, tx, invoice.NetworkId)
+		if err != nil {
+			return err
+		}
+		row.FirstPaid = row.FirstPaid || paid
+		if row.State != model.ComputePaygoStateOff {
+			row.State = model.ComputePaygoStateOn
+			if failed {
+				row.State = model.ComputePaygoStateSuspended
+			}
+		}
+		return model.ComputePaygoPutInTx(ctx, tx, settings, row, clock.Now())
+	})
+	if err != nil {
+		return err
+	}
+	for _, ref := range reverse {
+		if _, err := ComputeReverseLot(env, ctx, settings, &ComputeReverseRequest{Market: model.ComputeMarketStripe, MarketRef: ref, Chargeback: true}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Cancellation cannot turn off a replacement subscription. A later invoice
+// for the cancelled subscription may still settle usage that it incurred.
+func ComputePaygoEnded(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, subscriptionId string) error {
+	clock, err := env.Clock()
+	if err != nil {
+		return err
+	}
+	return computePaygoUpdate(env, ctx, networkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
+		if row == nil || row.StripeSub != subscriptionId {
+			return nil
+		}
+		row.State = model.ComputePaygoStateOff
+		return model.ComputePaygoPutInTx(ctx, tx, settings, row, clock.Now())
+	})
+}

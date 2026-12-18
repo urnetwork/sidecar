@@ -156,7 +156,7 @@ var approvalComputeSectionFields = map[string]string{
 }
 
 // The fields that hold nano-USD, by message and field name.
-var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "BudgetFields.amount", "BudgetFields.current"}
+var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "EnclaveFields.reserve_nano_usd", "BudgetFields.amount", "BudgetFields.current"}
 
 // The fields that hold unix seconds, by message and field name.
 var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManifest.last"}
@@ -164,6 +164,7 @@ var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManif
 // The names of the numbered values version 5's uint32 fields carry, by message and field name (§16.3, §23.9, §25.10,
 // §27.9, §28.8; QD-1391's direct).
 var approvalComputeValueNames = map[string]map[uint64]string{
+	"EnclaveFields.reserve_month":   {uint64(enclaveReserveOn): "on", uint64(enclaveReserveOff): "off"},
 	"CanonicalAction.egress_mode":   {1: "auto", 2: "exits", 3: "none", uint64(approvalComputeEgressModeDirect): "direct"},
 	"BudgetFields.period":           {1: "day", 2: "month", 3: "run"},
 	"SendFields.mode":               {1: "prompt", 2: "steer", 3: "follow_up"},
@@ -487,6 +488,15 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("enclave.provider", "no provider"), self.named("enclave.label", "none"),
 			self.named("enclave.shape", "none"), approvalComputeUsd(enclave.GetPricePerHour()),
 			self.named("egress_mode", "unset"))
+		switch enclave.GetReserveMonth() {
+		case enclaveReserveOn:
+			meaning += ", and reserves " + approvalComputeUsd(enclave.GetReserveNanoUsd()) + " for 30 days"
+		case enclaveReserveOff:
+			meaning += ", with no month reserved"
+		}
+		if enclave.GetProvider() == EnclaveProviderCathedral && enclave.GetLabel() == "" {
+			meaning += ". " + EnclaveCathedralBadge
+		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
 			if self.compute.DisclosureId == "enclave:cathedral" && enclave.GetLabel() == "" {

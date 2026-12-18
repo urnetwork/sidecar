@@ -1,0 +1,269 @@
+// GET /compute/tiers and POST /compute/request (§48.15, §48.17).
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
+)
+
+// The existing network plans on either side of the compute tiers (§48.4).
+type ComputeNetworkPlanSettings struct {
+	ProMonthNanoUsd  int64
+	ProYearNanoUsd   int64
+	TeamMonthNanoUsd int64
+	TeamYearNanoUsd  int64
+}
+
+// Team's first three seats are included.
+func DefaultComputeNetworkPlanSettings() *ComputeNetworkPlanSettings {
+	return &ComputeNetworkPlanSettings{
+		ProMonthNanoUsd:  5_000_000_000,
+		ProYearNanoUsd:   40_000_000_000,
+		TeamMonthNanoUsd: 10_000_000_000,
+		TeamYearNanoUsd:  80_000_000_000,
+	}
+}
+
+// Public data has no fields for a caller, account or request.
+type ComputePublicTiers struct {
+	Plans     []*sidecar.ComputePlan  `json:"plans"`
+	PriceList *model.ComputePriceList `json:"price_list"`
+}
+
+// The signed-in seller picker includes every verified retail quote and
+// the exact reserve used in kind 19. The public list compares average
+// months at the cheapest price and contains none of these extra rows.
+type computeTierSeller struct {
+	ShapeId        string `json:"shape_id"`
+	Provider       string `json:"provider"`
+	HourNanoUsd    int64  `json:"hour_nano_usd"`
+	ReserveNanoUsd int64  `json:"reserve_nano_usd"`
+}
+
+type computePrivatePriceList struct {
+	*model.ComputePriceList
+	EnclaveOffers []*computeTierSeller `json:"enclave_offers,omitempty"`
+}
+
+// Calculate the full 30-day hold at the same hourly rate shown at launch.
+func computePrivatePrices(list *model.ComputePriceList, ledger *model.ComputeLedgerSettings) (*computePrivatePriceList, error) {
+	prices := &computePrivatePriceList{ComputePriceList: list}
+	start := time.UnixMilli(list.PublishedTimeMs)
+	for _, offer := range list.EnclaveSellers {
+		reserve, err := controller.ComputeEnclaveReserveAmount(offer.HourNanoUsd, start, start.Add(ledger.MonthReserveTime))
+		if err != nil {
+			return nil, err
+		}
+		prices.EnclaveOffers = append(prices.EnclaveOffers, &computeTierSeller{
+			Provider: offer.Provider, ShapeId: offer.ShapeId, HourNanoUsd: offer.HourNanoUsd, ReserveNanoUsd: reserve,
+		})
+	}
+	return prices, nil
+}
+
+// The device's additional fields are constructed only after authorization.
+type computePrivateTiers struct {
+	SalesOpen   bool                          `json:"sales_open"`
+	Plans       []*sidecar.ComputePlan        `json:"plans"`
+	PriceList   *computePrivatePriceList      `json:"price_list"`
+	NetworkPlan string                        `json:"network_plan"`
+	Period      *sidecar.ComputePeriod        `json:"period,omitempty"`
+	Paygo       *ComputePaygoBody             `json:"paygo"`
+	MayBuy      bool                          `json:"may_buy"`
+	Requests    []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
+}
+
+// The mount supplies the same catalog reader for both surfaces.
+type ComputeTierPrices func(env operator.Env, ctx context.Context) (*model.ComputePriceList, error)
+
+var computeTierPrices ComputeTierPrices
+
+// Install the reader once, before mounting the routes.
+func RegisterComputeTierPrices(prices ComputeTierPrices) {
+	computeApiStateLock.Lock()
+	defer computeApiStateLock.Unlock()
+	if prices == nil || computeTierPrices != nil {
+		panic("compute tiers: a single price source is required")
+	}
+	computeTierPrices = prices
+}
+
+// The grant is evaluated at the exact catalog version on the sheet.
+type computeSheetPrice struct {
+	list *model.ComputePriceList
+}
+
+// A shape has at most one entry, its cheapest verified seller.
+func (self *computeSheetPrice) EnclaveHourNanoUsd(env operator.Env, ctx context.Context, shapeId string) (int64, bool, error) {
+	for _, entry := range self.list.Enclaves {
+		if entry.ShapeId == shapeId {
+			return entry.HourNanoUsd, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// All six plans, with products and grants built from the same settings as checkout.
+func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.ComputePriceList) (*ComputePublicTiers, error) {
+	settings := DefaultComputeNetworkPlanSettings()
+	ledger := model.DefaultComputeLedgerSettings()
+	plans := []*sidecar.ComputePlan{
+		{Plan: "community", Name: "Community"},
+		{Plan: "network_pro", Name: "Pro", MonthNanoUsd: settings.ProMonthNanoUsd, YearNanoUsd: settings.ProYearNanoUsd},
+	}
+	price := &computeSheetPrice{list: list}
+	for _, product := range sidecar.ComputeStoreProducts(controller.ComputeTierProductSettings(ledger)) {
+		grant, err := controller.ComputeTierGrant(env, ctx, ledger, nil, price, product)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, &sidecar.ComputePlan{
+			Plan: product.Tier.String(), Name: product.Tier.Name(), Tier: product.Tier.String(),
+			MonthNanoUsd: product.PriceNanoUsd, ComputeCredits: product.ComputeCredits, GrantNanoUsd: grant.GrantNanoUsd,
+			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId,
+		})
+	}
+	plans = append(plans, &sidecar.ComputePlan{Plan: "team", Name: "Team", MonthNanoUsd: settings.TeamMonthNanoUsd, YearNanoUsd: settings.TeamYearNanoUsd})
+	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
+}
+
+// A failed catalog read never publishes a partial or hardcoded list.
+func computePublicTiers(env operator.Env, ctx context.Context) (*ComputePublicTiers, error) {
+	computeApiStateLock.Lock()
+	prices := computeTierPrices
+	computeApiStateLock.Unlock()
+	if prices != nil {
+		list, err := prices(env, ctx)
+		if err == nil && list != nil {
+			return ComputePublicTiersOf(env, ctx, list)
+		}
+	}
+	return nil, computeApiRefusal(http.StatusServiceUnavailable, ComputeApiRefusalUnavailable)
+}
+
+// Called only for a GET without credentials, query or body (QD-1955).
+func ServeComputePublicTiers(ctx context.Context) *ComputeApiAnswer {
+	public, err := computePublicTiers(operator.GlobalEnv(), ctx)
+	if err != nil {
+		return computeApiRefusalAnswer(computeApiRefusal(http.StatusServiceUnavailable, ComputeApiRefusalUnavailable))
+	}
+	body, err := json.Marshal(public)
+	if err != nil {
+		return computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+	}
+	return &ComputeApiAnswer{Status: http.StatusOK, Body: body}
+}
+
+// Member devices get network state. Only current billing administrators
+// get the inbox, including when another member has a compute:buy grant.
+func computeTiersHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
+	public, err := computePublicTiers(env, ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ComputePrivateTiersOf(env, ctx, caller, public)
+}
+
+// The verified caller is supplied afresh for every read.
+func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *ComputeApiCaller, public *ComputePublicTiers) (any, error) {
+	if refusal := computeApiTiersMember(caller); refusal != nil {
+		return nil, refusal
+	}
+	row, err := model.ComputeTierGet(env, ctx, caller.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	ledger := model.DefaultComputeLedgerSettings()
+	paygo, err := controller.ComputePaygoOf(env, ctx, ledger, caller.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	prices, err := computePrivatePrices(public.PriceList, ledger)
+	if err != nil {
+		return nil, err
+	}
+	answer := &computePrivateTiers{
+		SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+		Plans:     public.Plans, PriceList: prices,
+		NetworkPlan: "network_pro", MayBuy: caller.MayBuy(),
+		Paygo: ComputePaygoBodyOf(ledger, paygo),
+	}
+	if caller.Community {
+		answer.NetworkPlan = "community"
+	}
+	if caller.Team {
+		answer.NetworkPlan = "team"
+	}
+	level := model.ComputeTierLevel(0)
+	if row != nil && row.State != model.ComputeTierStateEnded {
+		level = row.Tier
+		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}
+	}
+	if computeApiMayRefund(caller) == nil {
+		answer.Requests, err = model.ComputePlanRequests(env, ctx, caller.NetworkId, level)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return answer, nil
+}
+
+// The one accepted argument is an action kind. The caller cannot name
+// another member or an administrator or send the work.
+func ComputeRequestHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
+	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil {
+		return nil, refusal
+	}
+	action, ok := computeRequestAction(request.Body)
+	if !ok {
+		return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
+	}
+	row, err := model.ComputeTierGet(env, ctx, caller.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	current := ""
+	if row != nil && row.State != model.ComputeTierStateEnded {
+		current = row.Tier.String()
+	}
+	if err := model.ComputeRequestPlan(env, ctx, caller.NetworkId, *caller.MemberId, action, current); err != nil {
+		return nil, err
+	}
+	if notifier := controller.ComputeRegisteredNotifier(); notifier != nil {
+		notifier.HintDevices(env, ctx, caller.NetworkId)
+	}
+	return struct{}{}, nil
+}
+
+// Require one action key exactly once, even if its spelling is escaped.
+func computeRequestAction(body []byte) (string, bool) {
+	if !json.Valid(body) {
+		return "", false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	if token, err := decoder.Token(); err != nil || token != "action" {
+		return "", false
+	}
+	var action string
+	if decoder.Decode(&action) != nil || decoder.More() || sidecar.ComputeSuggestedPlan(action, "") == "" {
+		return "", false
+	}
+	return action, true
+}
+
+// Bind both routes to the common authorization frame.
+func init() {
+	RegisterComputeApiHandler(http.MethodGet, "/compute/tiers", computeTiersHandler)
+	RegisterComputeApiHandler(http.MethodPost, "/compute/request", ComputeRequestHandler)
+}
