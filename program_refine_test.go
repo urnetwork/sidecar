@@ -139,6 +139,40 @@ func TestProgramRefineCopiedProbesAndOneDelivery(t *testing.T) {
 	}
 }
 
+// The effective job schema and the consented refining model are pinned even when
+// a proposal edits only ordinary text.
+func TestProgramRefinePinsEffectiveToolsAndModel(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	model, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.refinement = model
+	pin, err := agent.refinementPin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := fmt.Sprintf(`{"pinned":%q,"instructions":"State all totals."}`, pin)
+	if _, ok := agent.checkedRefinement(answer, pin); !ok {
+		t.Fatal("the unchanged worker rejected its own pin")
+	}
+	changed := *agent.toolSet
+	changed.noJobs = !changed.noJobs
+	original := agent.toolSet
+	agent.toolSet = &changed
+	if _, ok := agent.checkedRefinement(answer, pin); ok {
+		t.Fatal("accepted a change to background jobs")
+	}
+	agent.toolSet = original
+	other := *model
+	other.Name += "-other"
+	agent.refinement = &other
+	if _, ok := agent.checkedRefinement(answer, pin); ok {
+		t.Fatal("accepted a change to the refining model")
+	}
+}
+
 // A trial never writes its source or invokes a tool outside its memory workspace.
 func TestProgramRefineTrialIsolation(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)

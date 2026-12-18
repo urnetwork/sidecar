@@ -30,15 +30,21 @@ type harnessRefineEdit struct {
 // Keep the run's immutable surface outside the editable values. Changes to any permission,
 // schema, tool tier, selected model or budget invalidate a candidate before it can be used.
 func (self *harnessAgent) refinementPin() (string, error) {
+	if self.refinement == nil || self.refinement.Entry == nil {
+		return "", ErrHarnessRunInvalid
+	}
 	tools := make([]any, 0, len(self.toolSet.tools))
 	for _, tool := range self.toolSet.tools {
-		tools = append(tools, []any{tool.Name(), tool.Tier(), tool.Mode(), tool.Schema()})
+		tools = append(tools, []any{tool.Name(), tool.Description(), tool.Tier(), tool.Mode(), self.toolSet.schema(tool)})
 	}
 	marks, err := self.run.Marks()
 	if err != nil {
 		return "", err
 	}
-	encoded, err := json.Marshal([]any{self.run.Id(), self.id, self.spec, self.profile, self.currentModel(), self.controls, self.maxTurns, self.toolSet.skills, tools, marks})
+	encoded, err := json.Marshal([]any{
+		self.run.Id(), self.id, self.spec, self.profile, self.currentModel(), programRefinePin(self.refinement),
+		self.controls, self.maxTurns, self.toolSet.skills, self.toolSet.noJobs, tools, marks,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -185,6 +191,7 @@ func (self *harnessAgent) refinementProbe(ctx context.Context, model *InferCatal
 		return "", err
 	}
 	defer workspace.Remove()
+	// Copies cannot schedule work, so only the native arguments are offered here.
 	var tools []*InferTool
 	for _, tool := range self.toolSet.tools {
 		tools = append(tools, &InferTool{Name: tool.Name(), Description: tool.Description(), Schema: tool.Schema()})
