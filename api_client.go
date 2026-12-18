@@ -138,6 +138,9 @@ type SidecarApi struct {
 	apiClockOffset time.Duration
 	// The same Date measured at receipt, a lower bound for deadlines the sequencer caps against its own clock.
 	apiClockLowerOffset time.Duration
+	// The last accepted Date and its local receipt. Keep the monotonic reading for release age across clock changes.
+	apiDate           time.Time
+	apiDateReceivedAt time.Time
 	// the authenticated jwt
 	byJwt       string
 	bearerEpoch uint64
@@ -242,6 +245,13 @@ func (self *SidecarApi) currentApiClockOffset() time.Duration {
 	return self.apiClockOffset
 }
 
+// Snapshot the last accepted Date together with its receipt, both zero before the first answer.
+func (self *SidecarApi) lastApiTime() (time.Time, time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.apiDate, self.apiDateReceivedAt
+}
+
 // The api's clock by this device's and the newest offset: what a Retry-After given as a date is
 // read against.
 func (self *SidecarApi) apiNow() time.Time {
@@ -284,6 +294,10 @@ func (self *SidecarApi) keepApiClock(response *http.Response, sentAt time.Time, 
 		defer self.stateLock.Unlock()
 		self.apiClockOffset = offset
 		self.apiClockLowerOffset = apiTime.Sub(receivedAt)
+		// Concurrent requests can reach this lock in the opposite order to receipt.
+		if !apiTime.IsZero() && !receivedAt.IsZero() && !receivedAt.Before(self.apiDateReceivedAt) {
+			self.apiDate, self.apiDateReceivedAt = apiTime, receivedAt
+		}
 	}()
 	testHookBarrier("api.clock_offset.after", "")
 }
