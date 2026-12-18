@@ -448,6 +448,7 @@ const (
 	AutoRule_AUTO_RULE_PRIVATE_DATA      AutoRule = 15
 	AutoRule_AUTO_RULE_ATTACHMENT        AutoRule = 16
 	AutoRule_AUTO_RULE_HARNESS_RUN       AutoRule = 17
+	AutoRule_AUTO_RULE_FLOOR             AutoRule = 18
 )
 
 // Enum value maps for AutoRule.
@@ -471,6 +472,7 @@ var (
 		15: "AUTO_RULE_PRIVATE_DATA",
 		16: "AUTO_RULE_ATTACHMENT",
 		17: "AUTO_RULE_HARNESS_RUN",
+		18: "AUTO_RULE_FLOOR",
 	}
 	AutoRule_value = map[string]int32{
 		"AUTO_RULE_UNSPECIFIED":       0,
@@ -491,6 +493,7 @@ var (
 		"AUTO_RULE_PRIVATE_DATA":      15,
 		"AUTO_RULE_ATTACHMENT":        16,
 		"AUTO_RULE_HARNESS_RUN":       17,
+		"AUTO_RULE_FLOOR":             18,
 	}
 )
 
@@ -2410,10 +2413,12 @@ type SupportFields struct {
 	Entry   string                 `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`     // the item it continues; empty opens one
 	Kind    uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`      // FB section 4's hint: 1 bug, 2 feature, 3 question, 4 praise, 5 security,
 	// 6 other; 0 none
-	Text          string          `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`                            // whole, at most 16 KiB of UTF-8
-	Bundle        *BundleManifest `protobuf:"bytes,5,opt,name=bundle,proto3" json:"bundle,omitempty"`                        // the support log's bundle's, where the message carries one
-	Files         []*FileFields   `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty"`                          // at most 3, each shown whole on the card
-	ClientRef     []byte          `protobuf:"bytes,7,opt,name=client_ref,json=clientRef,proto3" json:"client_ref,omitempty"` // 16 bytes (§28.6)
+	Text          string          `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`                                  // whole, at most 16 KiB of UTF-8
+	Bundle        *BundleManifest `protobuf:"bytes,5,opt,name=bundle,proto3" json:"bundle,omitempty"`                              // the support log's bundle's, where the message carries one
+	Files         []*FileFields   `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty"`                                // at most 3, each shown whole on the card
+	ClientRef     []byte          `protobuf:"bytes,7,opt,name=client_ref,json=clientRef,proto3" json:"client_ref,omitempty"`       // 16 bytes (§28.6)
+	Readers       uint32          `protobuf:"varint,8,opt,name=readers,proto3" json:"readers,omitempty"`                           // floor only: 1 a person, 2 a person and authorized AI triage
+	ReaderScope   []byte          `protobuf:"bytes,9,opt,name=reader_scope,json=readerScope,proto3" json:"reader_scope,omitempty"` // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2493,6 +2498,20 @@ func (x *SupportFields) GetFiles() []*FileFields {
 func (x *SupportFields) GetClientRef() []byte {
 	if x != nil {
 		return x.ClientRef
+	}
+	return nil
+}
+
+func (x *SupportFields) GetReaders() uint32 {
+	if x != nil {
+		return x.Readers
+	}
+	return 0
+}
+
+func (x *SupportFields) GetReaderScope() []byte {
+	if x != nil {
+		return x.ReaderScope
 	}
 	return nil
 }
@@ -9467,7 +9486,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"AutoFields\x12\x14\n" +
 	"\x05basis\x18\x01 \x01(\rR\x05basis\x12\x14\n" +
-	"\x05rules\x18\x02 \x03(\rR\x05rules\"\xf6\x01\n" +
+	"\x05rules\x18\x02 \x03(\rR\x05rules\"\xb3\x02\n" +
 	"\rSupportFields\x12\x18\n" +
 	"\aproduct\x18\x01 \x01(\tR\aproduct\x12\x14\n" +
 	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x12\n" +
@@ -9476,7 +9495,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x06bundle\x18\x05 \x01(\v2!.urnetwork.sidecar.BundleManifestR\x06bundle\x123\n" +
 	"\x05files\x18\x06 \x03(\v2\x1d.urnetwork.sidecar.FileFieldsR\x05files\x12\x1d\n" +
 	"\n" +
-	"client_ref\x18\a \x01(\fR\tclientRef\"\xba\x01\n" +
+	"client_ref\x18\a \x01(\fR\tclientRef\x12\x18\n" +
+	"\areaders\x18\b \x01(\rR\areaders\x12!\n" +
+	"\freader_scope\x18\t \x01(\fR\vreaderScope\"\xba\x01\n" +
 	"\x0eBundleManifest\x12\x16\n" +
 	"\x06events\x18\x01 \x01(\rR\x06events\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x03R\x05first\x12\x12\n" +
@@ -10216,7 +10237,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x17AUTO_REASON_RUN_FLAGGED\x10\x06\x12\x1b\n" +
 	"\x17AUTO_REASON_UNAVAILABLE\x10\a\x12\x1e\n" +
 	"\x1aAUTO_REASON_INPUTS_UNKNOWN\x10\b\x12 \n" +
-	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t*\xf9\x03\n" +
+	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t*\x8e\x04\n" +
 	"\bAutoRule\x12\x19\n" +
 	"\x15AUTO_RULE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTO_RULE_OTHER_MEMBER\x10\x01\x12\x1c\n" +
@@ -10236,7 +10257,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x18AUTO_RULE_INPUTS_UNKNOWN\x10\x0e\x12\x1a\n" +
 	"\x16AUTO_RULE_PRIVATE_DATA\x10\x0f\x12\x18\n" +
 	"\x14AUTO_RULE_ATTACHMENT\x10\x10\x12\x19\n" +
-	"\x15AUTO_RULE_HARNESS_RUN\x10\x11*\xc7\x01\n" +
+	"\x15AUTO_RULE_HARNESS_RUN\x10\x11\x12\x13\n" +
+	"\x0fAUTO_RULE_FLOOR\x10\x12*\xc7\x01\n" +
 	"\x0fApprovalChannel\x12 \n" +
 	"\x1cAPPROVAL_CHANNEL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17APPROVAL_CHANNEL_DEVICE\x10\x01\x12\x1d\n" +
