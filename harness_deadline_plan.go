@@ -231,6 +231,22 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	if reading.Phase == "stop" {
 		return errors.New("the run reached its deadline")
 	}
+	if tier == HarnessToolTierRead {
+		return nil
+	}
+	if !reading.FirstReady.IsZero() {
+		if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan {
+			return nil
+		}
+		if tier == HarnessToolTierWrite {
+			switch spec.Name {
+			case "write", "edit", "apply_patch":
+				if self.checkingWorkspace() == self.workspace {
+					return errors.New("the first pass is checked, take the next later item before editing it")
+				}
+			}
+		}
+	}
 	if tier != HarnessToolTierWrite {
 		return nil
 	}

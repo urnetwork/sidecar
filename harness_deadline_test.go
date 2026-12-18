@@ -171,3 +171,106 @@ func TestHarnessDeadlineGraceKnownPath(t *testing.T) {
 		}
 	}
 }
+
+// DUE-4 and DUE-5. A real work plan and a real file mutation precede
+// independent checks. The later change is admitted only as a follow-up.
+func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
+	var notices atomic.Int64
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, &HarnessArgs{FirstPassWake: func() { notices.Add(1) }})
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	const plan = `{"goal":"Prepare the report","done":"The report parses","first_pass":["report"],"estimate":8,"deadline":"20 minutes","later":[{"text":"Index","kind":"do","why":"navigation"},{"text":"Archive","kind":"offer","why":"backup"}],"steps":[{"id":"report","title":"Report","state":"doing","makes":["report.json"],"estimate":8},{"id":"index","title":"Index","state":"todo","pass":"later","estimate":1,"makes":["index.json"]}]}`
+	world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
+		harnessToolsCall([3]string{"write-report", "write", `{"path":"report.json","content":"{}"}`}),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, strings.Replace(plan, `"state":"doing"`, `"state":"done"`, 1)}),
+		harnessTextCall("The report is ready."),
+		harnessToolsCall([3]string{"write-index", "write", `{"path":"index.json","content":"[]"}`}),
+		harnessTextCall("The index is ready."),
+	)
+	harnessPromptIdle(t, agent, "Prepare the report in 20 minutes")
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	green, later := 0, 0
+	for i, event := range events {
+		switch event.Type {
+		case HarnessEventFirstPass:
+			var result HarnessPassResult
+			if green != 0 || !event.Decode("first_pass", &result) || result.Stage != "delivered" || result.Checkpoint == "" || world.journal.node(agent.run.Id(), result.Checkpoint) == nil {
+				t.Fatalf("delivery %+v", result)
+			}
+			green = i
+		case HarnessEventLaterStep:
+			var result HarnessPassResult
+			if !event.Decode("later_step", &result) || result.Stage != "kept" {
+				t.Fatalf("later %+v", result)
+			}
+			later = i
+		}
+	}
+	if green == 0 || green >= later || notices.Load() != 1 || len(world.router.made()) != 6 {
+		t.Fatalf("first=%d later=%d notices=%d calls=%d", green, later, notices.Load(), len(world.router.made()))
+	}
+	for name, want := range map[string]string{"report.json": "{}", "index.json": "[]"} {
+		data, _, err := agent.workspace.ReadFile(name, agent.workspace.CapByteCount())
+		if err != nil || string(data) != want {
+			t.Fatalf("%s returned %q, %v", name, data, err)
+		}
+	}
+}
+
+// A failed later item never lands on top of the verified state, including
+// a candidate that silently replaces one of the original checks.
+func TestHarnessDeadlineLaterRollback(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.startAmplifier()
+	for name, text := range map[string]string{"out.json": "{}", "base_test.go": "package p"} {
+		if _, err := agent.workspace.WriteFile(name, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := agent.freezeChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i, defect := range []string{"syntax", "changed test", "past limit"} {
+		if err := agent.openLaterWorkspace(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterActive = i + 1
+		w := agent.checkingWorkspace()
+		if w == agent.workspace {
+			t.Fatal("later candidate shared the delivery")
+		}
+		content := "[]"
+		if defect == "syntax" {
+			content = "["
+		}
+		if _, err := w.WriteFile("out.json", []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files["out.json"] = true
+		if defect == "changed test" {
+			if _, err := w.WriteFile("base_test.go", []byte("package q")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if defect == "past limit" {
+			world.clock.Advance(time.Hour)
+		}
+		if err := agent.finishLater(t.Context(), "", false); err != nil {
+			t.Fatal(err)
+		}
+		if result := agent.delivery.results[i]; result.Stage != "tried, not kept" || result.Checkpoint == "" || !strings.Contains(result.Branch, "/tried/") {
+			t.Fatalf("%s: %+v", defect, result)
+		}
+		if data, _, err := agent.workspace.ReadFile("out.json", agent.workspace.CapByteCount()); err != nil || string(data) != "{}" {
+			t.Fatalf("%s touched original %q %v", defect, data, err)
+		}
+	}
+}

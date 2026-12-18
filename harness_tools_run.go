@@ -210,7 +210,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		Attached: func() bool {
 			return self.harness.ui.Attached(self.run.Id())
 		},
-		Workspace: self.workspace,
+		Workspace: self.checkingWorkspace(),
 	})
 	strong := !self.weakHarness()
 	call.guidance = &self.guidance

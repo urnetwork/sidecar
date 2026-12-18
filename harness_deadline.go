@@ -50,6 +50,7 @@ const (
 
 	HarnessEventDeadline  HarnessEventType = "deadline"
 	HarnessEventFirstPass HarnessEventType = "first_pass"
+	HarnessEventLaterStep HarnessEventType = "later_step"
 	harnessDeadlineEntry                   = "ur_deadline"
 )
 
@@ -107,6 +108,8 @@ type HarnessDeadlineChange struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
+	slice        *harnessWorkspace
+	base         map[string][32]byte
 	scope        *agentWorkIntent
 	writeLock    sync.Mutex
 	publishing   bool
@@ -209,6 +212,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
+	self.resetDelivery()
 	state.scope = nil
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)
@@ -418,7 +422,7 @@ func (self *harnessAgent) journalDeadlines(ctx context.Context) error {
 		reading := state.events[0]
 		state.events = state.events[1:]
 		state.lock.Unlock()
-		self.emit(newHarnessEventOf(HarnessEventDeadline, "deadline", reading))
+		self.emitClockEvent(newHarnessEventOf(HarnessEventDeadline, "deadline", reading))
 		state.lock.Lock()
 	}
 	state.publishing = false
@@ -452,6 +456,9 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}
 		self.deadline.current = reading
+		if !reading.FirstReady.IsZero() {
+			self.delivery.notified = true
+		}
 	}
 	return nil
 }

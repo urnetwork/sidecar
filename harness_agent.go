@@ -147,6 +147,7 @@ type harnessContextNode struct {
 type harnessAgent struct {
 	restrictedProgram bool
 	deadline          harnessDeadlineState
+	delivery          harnessDelivery
 	reader            *harnessReaderSchema
 	parkedWorkers     sync.WaitGroup
 	paths             []string

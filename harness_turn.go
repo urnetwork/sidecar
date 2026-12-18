@@ -73,6 +73,12 @@ type harnessRunEnd struct {
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	self.startDeadline(input)
+	if !input.wake && self.workspace != nil {
+		if err := self.freezeChecks(ctx); err != nil {
+			self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	self.threadCheck = harnessThreadCheck{}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
@@ -202,6 +208,11 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+	if end.stopReason != HarnessStopBackgrounded && self.delivery.laterActive != 0 {
+		if err := self.finishLater(context.WithoutCancel(ctx), "", true); err != nil {
+			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		}
+	}
 	if err := self.journalDeadlines(context.WithoutCancel(ctx)); err != nil {
 		end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
@@ -232,6 +243,9 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		}
 	}
 	ended := NewHarnessAgentEndEvent(newMessages, false)
+	if len(self.delivery.results) != 0 {
+		ended.SetField("deliveries", self.delivery.results)
+	}
 	if self.parent == nil {
 		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
 			ended.SetField("longWaits", waits)
@@ -489,6 +503,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			if 0 < len(toolCalls) {
 				self.recordOutcomes(message, results)
+				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				if err := self.teacherHint(ctx, results, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
@@ -520,7 +537,16 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.amplifier.firstLoop = nil
 				self.amplifier.detections = 0
 			}
+			if !hasMoreToolCalls && len(pending) == 0 && self.delivery.laterActive != 0 {
+				if err := self.finishLater(ctx, message.Text(), false); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+				continue
+			}
 			if !hasMoreToolCalls && len(pending) == 0 {
+				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				retry, end := self.verifyAnswer(ctx, reviews, message, newMessages)
 				if end != nil {
 					return end
@@ -532,6 +558,15 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 		}
 		pending = self.takeFollowUps()
+		if len(pending) == 0 {
+			item, err := self.nextLater(ctx)
+			if err != nil {
+				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+			}
+			if item != nil {
+				pending = []*harnessQueued{item}
+			}
+		}
 		if len(pending) == 0 {
 			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
 			if self.threadsEndCheck(ctx, newMessages) {

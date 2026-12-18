@@ -283,6 +283,22 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				}
 			}
 		}
+	case HarnessEventDeadline:
+		var clock HarnessDeadline
+		if event.Decode("deadline", &clock) {
+			label := "No deadline"
+			if !clock.Due.IsZero() {
+				label = "Due " + clock.Due.Local().Format(time.RFC3339)
+			}
+			self.noteWithLock(prefix, label+" · "+HarnessSanitizeLine(clock.Source))
+		}
+	case HarnessEventFirstPass:
+		self.noteWithLock(prefix, "First pass ready")
+	case HarnessEventLaterStep:
+		var result HarnessPassResult
+		if event.Decode("later_step", &result) {
+			self.noteWithLock(prefix, fmt.Sprintf("Later item %d · %s", result.Index, HarnessSanitizeLine(result.Stage)))
+		}
 	case HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
 		job := HarnessSanitizeLine(harnessTerminalString(event, "job"))
 		tool := HarnessSanitizeLine(harnessTerminalString(event, "tool"))
