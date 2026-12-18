@@ -256,3 +256,39 @@ func TestScrubCheckedRequestIdentity(t *testing.T) {
 		t.Fatal("a changed request lost separation")
 	}
 }
+
+// Hiding an incomplete block must not suppress the next event kind. Ordinary
+// word boundaries stream promptly and unchanged deltas keep their framing.
+func TestScrubStreamScopeAndLimit(t *testing.T) {
+	settings := DefaultScrubSettings()
+	settings.StreamHoldByteCount = 12
+	var list *RedactionList
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, settings, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []InferEvent
+	stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) { events = append(events, *event) }}
+	text := func(value string) { stream.accept(&InferEvent{Kind: InferEventText, Text: value}) }
+	text("det")
+	text("ails")
+	text(" now")
+	if len(events) != 2 || events[0].Text != "det" || events[1].Text != "ails" {
+		t.Fatal("a safe boundary changed the preceding frames")
+	}
+	text("123456789")
+	text("still hidden")
+	stream.accept(&InferEvent{Kind: InferEventReasoning, Text: "New thought"})
+	stream.accept(&InferEvent{Kind: InferEventEnd})
+	if len(events) != 5 || events[2].Text != "[REDACTED]" || events[3].Kind != InferEventReasoning ||
+		events[3].Text != "New thought" || events[4].Kind != InferEventEnd {
+		t.Fatal("unsafe output after a size limit or a missing terminal event")
+	}
+	list = newTestRedactionList(t, nil, 64)
+	text("prior owner")
+	list = nil
+	stream.flush()
+	if len(events) != 6 || events[5].Text != "[REDACTED]" {
+		t.Fatal("a pending block survived the owner change")
+	}
+}

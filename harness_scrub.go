@@ -5,7 +5,10 @@
 
 package sidecar
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // The place a model call's text is met. A format value.
 const harnessScrubPlaceModelCall = "model_call"
@@ -25,7 +28,11 @@ func (self *harnessAgent) liveCheckRequest(request *InferRequest, expected *Infe
 		sentTo = &RedactionSentTo{Kind: "model", Provider: expected.Entry.Provider, Model: expected.Name,
 			Label: string(expected.Entry.Label), RunId: &runId, AtMs: self.harness.clock.Now().UnixMilli()}
 	}
-	return check.RedactRequest(request, where, self.run.ScrubFills(), sentTo)
+	safe, changed := check.redactRequest(request, where, self.run.ScrubFills(), sentTo)
+	if !changed {
+		return request
+	}
+	return safe
 }
 
 // The lines a tool's result opens with for each marker kept back from its destination, as the person reads them
@@ -41,12 +48,18 @@ func harnessScrubRefusalNote(refusals []string) string {
 // A single call's adjacent text deltas. Retaining the tail across callbacks
 // lets a match span chunks before either a record or a subscriber reads it.
 type harnessScrubStream struct {
-	check   *ScrubLiveCheck
-	fills   *ScrubRunFills
-	where   *RedactWhere
-	receive func(*InferEvent)
-	kind    InferEventKind
-	tail    string
+	check            *ScrubLiveCheck
+	fills            *ScrubRunFills
+	where            *RedactWhere
+	receive          func(*InferEvent)
+	kind             InferEventKind
+	tail             string
+	list             *RedactionList
+	pending          []string
+	pendingByteCount int
+	holdByteCount    int
+	hold             bool
+	hidden           bool
 }
 
 // The retained text belongs only to this dispatch and ends with its stream.
@@ -70,20 +83,95 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 		self.receive(event)
 		return
 	}
-	self.kind = event.Kind
-	self.tail = self.check.RedactText(self.tail+event.Text, self.where, self.fills, nil)
-	keep := 0
-	if list := self.check.activeList(); list != nil {
-		func() {
-			list.stateLock.Lock()
-			defer list.stateLock.Unlock()
-			for _, lengths := range list.windows {
-				for length := range lengths {
-					keep = max(keep, length-1)
-				}
-			}
-		}()
+	if self.kind == "" {
+		self.kind = event.Kind
+		self.list = self.check.activeList()
+		self.holdByteCount = self.check.Settings().StreamHoldByteCount
+		if self.holdByteCount <= 0 {
+			self.holdByteCount = DefaultScrubSettings().StreamHoldByteCount
+		}
 	}
+	if self.hidden || event.Text == "" {
+		return
+	}
+	// A boundary at the start of a delta also completes the prior word.
+	if scrubStreamSpace(event.Text[0]) {
+		self.release(false)
+	}
+	if self.hidden {
+		return
+	}
+	if len(event.Text) > self.holdByteCount-self.pendingByteCount || self.check.activeList() != self.list {
+		self.withhold()
+		return
+	}
+	self.pending = append(self.pending, event.Text)
+	self.pendingByteCount += len(event.Text)
+	if scrubStreamSpace(event.Text[len(event.Text)-1]) {
+		self.release(false)
+	}
+}
+
+// These separators cannot occur inside base64, hex, percent runs or an
+// ordinary URnetwork key. A partial escape or PEM block can span spaces.
+func scrubStreamSpace(b byte) bool {
+	return b == ' ' || b == '\n' || b == '\t' || b == '\r'
+}
+
+// Losing the list or reaching the bound makes the rest of this block unsafe.
+func (self *harnessScrubStream) withhold() {
+	self.hidden = true
+	self.pending = nil
+	self.tail = ""
+	self.receive(&InferEvent{Kind: self.kind, Text: "[REDACTED]"})
+}
+
+// Check the whole spelling before making any marker. A credential prefix
+// can be a valid key itself. Masking it early would expose the suffix.
+func (self *harnessScrubStream) release(final bool) {
+	if self.hidden || self.hold && !final || len(self.pending) == 0 && (!final || self.tail == "") {
+		return
+	}
+	raw := strings.Join(self.pending, "")
+	if !final && (strings.ContainsAny(raw, "\\\x00") || strings.Contains(raw, "&#") ||
+		strings.Contains(strings.ToUpper(raw), "-----BEGIN")) {
+		self.hold = true
+		return
+	}
+	if self.check.activeList() != self.list {
+		self.withhold()
+		return
+	}
+	pieces := self.pending
+	self.pending = nil
+	self.pendingByteCount = 0
+	clean := self.check.RedactText(self.tail+raw, self.where, self.fills, nil)
+	if self.check.activeList() != self.list {
+		self.withhold()
+		return
+	}
+	keep := 0
+	if !final && self.list != nil {
+		self.list.stateLock.Lock()
+		for _, lengths := range self.list.windows {
+			for length := range lengths {
+				keep = max(keep, length-1)
+			}
+		}
+		for length := range self.list.variables {
+			keep = max(keep, length-1)
+		}
+		self.list.stateLock.Unlock()
+	}
+	// Unchanged responses keep the provider's original event boundaries
+	// for the checked collector's length-framed digest.
+	if keep == 0 && self.tail == "" && clean == raw {
+		for _, piece := range pieces {
+			self.receive(&InferEvent{Kind: self.kind, Text: piece})
+		}
+		return
+	}
+	self.tail = clean
 	cut := len(self.tail) - keep
 	if cut <= 0 {
 		return
@@ -102,10 +190,12 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 	}
 }
 
-// Emits a completed tail, if any.
+// Finish a block before its terminal event or the other text kind.
 func (self *harnessScrubStream) flush() {
-	if self.tail != "" {
-		self.receive(&InferEvent{Kind: self.kind, Text: self.tail})
-		self.tail = ""
-	}
+	self.release(true)
+	self.kind = ""
+	self.list = nil
+	self.hold = false
+	self.hidden = false
+	self.pendingByteCount = 0
 }
