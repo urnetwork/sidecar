@@ -424,7 +424,7 @@ func testMailStreamChunkCount(t *testing.T, path string, message *testMailStream
 		t.Fatal(err)
 	}
 	count := uint32(0)
-	stream := indexExtractMailStream(&indexStreamArgs{
+	stream := indexNewMailStream(&indexStreamArgs{
 		template:   &IndexDocument{Kind: IndexDocMail, Name: []byte(path), Version: 1},
 		byteCount:  uint64(message.Size()),
 		normalizer: normalizer,

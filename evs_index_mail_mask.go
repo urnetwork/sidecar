@@ -16,26 +16,63 @@ import (
 // A rolling block and one block ahead. The lookbehind carries code words past a cut. Secret spans crossing a cut
 // carry only their remaining length, or, for a link too long to classify, a flag through the next URL delimiter.
 type indexMailMask struct {
-	output      io.Writer
-	window      int
-	pending     []byte
-	start       int
-	asked       bool
-	subjectCode string
-	carry       int
-	longLink    bool
+	output   io.Writer
+	window   int
+	pending  []byte
+	start    int
+	asked    bool
+	codes    []*mailSignInMaskedCode
+	classify *indexMailCodes
+	first    bool
+	carry    int
+	longLink bool
 }
 
 // The longest direction around a code, plus room for its word, the candidate and its surrounding punctuation.
 const indexMailMaskContext = 2 * (mailCodeAfterByteCount + mailCodeBeforeByteCount)
 
+// Extractor 2 (QD-2067) learns the first code of the body and any opening code cued by the subject.
+// Only these two short strings pass from classification to indexing. The header code comes from the header itself.
+type indexMailCodes struct {
+	body    string
+	opening string
+}
+
+// During classification the MIME text goes only to the rolling code finder. No postings are emitted.
+func indexMailCodeProbe(subject []byte, settings *IndexFormatSettings, codes *indexMailCodes) *indexMailMask {
+	probe := newIndexMailMask(subject, settings)
+	probe.classify = codes
+	probe.first = true
+	return probe
+}
+
+// Add the already classified codes before touching even the first header, including formatted repetitions.
+func (self *indexMailMask) remember(subject []byte, codes *indexMailCodes) {
+	for _, code := range []string{MailExtractOneTimeCode(string(subject), ""), codes.body, codes.opening} {
+		if code == "" {
+			continue
+		}
+		duplicate := false
+		for _, previous := range self.codes {
+			if code == previous.code {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			self.codes = append(self.codes, newMailSignInMaskedCode(code))
+			// Each gap may hold a full run of four-byte punctuation, and the following digit decides the match.
+			self.window = max(self.window, len(code)*(1+utf8.UTFMax*mailSignInRules.CodeSeparatorMaxCharacterCount)+1)
+		}
+	}
+}
+
 // The header asks for a sign-in link even when that link is relayed by an unrelated click host. Its last words
 // may also identify a code right at the start of the message.
 func newIndexMailMask(subject []byte, settings *IndexFormatSettings) *indexMailMask {
 	mask := &indexMailMask{
-		window:      max(indexMailMaskContext, settings.MailMaskWindowByteCount),
-		asked:       mailSignInRules.asks(string(subject)),
-		subjectCode: MailExtractOneTimeCode(string(subject), ""),
+		window: max(indexMailMaskContext, settings.MailMaskWindowByteCount),
+		asked:  mailSignInRules.asks(string(subject)),
 	}
 	if 0 < len(subject) {
 		mask.pending = append(mask.pending, subject[max(0, len(subject)-indexMailMaskContext+1):]...)
@@ -47,7 +84,7 @@ func newIndexMailMask(subject []byte, settings *IndexFormatSettings) *indexMailM
 
 // Each decoded header is already bounded. Its masks do not carry over to another header or the body.
 func (self *indexMailMask) header(value []byte) []byte {
-	header := &indexMailMask{pending: value, asked: self.asked, subjectCode: self.subjectCode}
+	header := &indexMailMask{pending: value, asked: self.asked, codes: self.codes}
 	return header.mask(len(value), true)
 }
 
@@ -60,7 +97,7 @@ func (self *indexMailMask) write(text []byte) {
 		text = text[take:]
 		if take == room {
 			end := self.start + self.window
-			self.output.Write(self.mask(end, false))
+			self.consume(end, false)
 			kept := copy(self.pending, self.pending[end-indexMailMaskContext:])
 			self.pending = self.pending[:kept]
 			self.start = indexMailMaskContext
@@ -71,9 +108,45 @@ func (self *indexMailMask) write(text []byte) {
 // Flush the last body fragment, whose last token is now complete.
 func (self *indexMailMask) finish() {
 	if self.start < len(self.pending) {
-		self.output.Write(self.mask(len(self.pending), true))
+		self.consume(len(self.pending), true)
 	}
 	self.pending = nil
+}
+
+// A body code is accepted only in the block where it begins. That block has full lookbehind and lookahead.
+// The first block additionally considers the subject, separately from the standalone body classifier.
+func (self *indexMailMask) consume(end int, final bool) {
+	if self.classify == nil {
+		self.output.Write(self.mask(end, final))
+		return
+	}
+	if self.first {
+		self.first = false
+		if self.start > 0 {
+			self.classify.opening = indexMailFirstCode(self.pending, self.start, end)
+		}
+		self.classify.body = indexMailFirstCode(self.pending[self.start:], 0, end-self.start)
+	} else if self.classify.body == "" {
+		self.classify.body = indexMailFirstCode(self.pending, self.start, end)
+	}
+}
+
+// The same first accepted candidate as the authorized one-time-code view, with the block's byte coordinates.
+func indexMailFirstCode(raw []byte, start int, end int) string {
+	if !bytes.ContainsAny(raw, "0123456789") {
+		return ""
+	}
+	text := indexMailCodeText(raw)
+	lower := mailCodeLower(text)
+	words := mailCodeWordSpans(lower)
+	if len(words) > 0 {
+		for _, candidate := range mailCodeCandidates(text) {
+			if start <= candidate.start && candidate.start < end && mailCodeAccepted(lower, words, candidate) {
+				return strings.Clone(candidate.code)
+			}
+		}
+	}
+	return ""
 }
 
 // Return just the current block. Only copy it when a secret needs replacing. Classification always sees the raw
@@ -127,6 +200,24 @@ func (self *indexMailMask) mask(end int, final bool) []byte {
 	if !bytes.ContainsAny(raw, "0123456789") {
 		return out
 	}
+	for _, code := range self.codes {
+		code.each(string(raw), blank)
+	}
+	text := indexMailCodeText(raw)
+	lower := mailCodeLower(text)
+	words := mailCodeWordSpans(lower)
+	if 0 < len(words) {
+		for _, candidate := range mailCodeCandidates(text) {
+			if mailCodeAccepted(lower, words, candidate) {
+				blank(candidate.start, candidate.end)
+			}
+		}
+	}
+	return out
+}
+
+// The code matcher addresses original byte offsets, including at the ends of an input window.
+func indexMailCodeText(raw []byte) string {
 	// A cut may land inside a rune. Keep invalid bytes as one space apiece so offsets still address the raw bytes.
 	text := string(raw)
 	if !utf8.ValidString(text) {
@@ -140,14 +231,5 @@ func (self *indexMailMask) mask(end int, final bool) []byte {
 		}
 		text = string(valid)
 	}
-	lower := mailCodeLower(text)
-	words := mailCodeWordSpans(lower)
-	if 0 < len(words) || self.subjectCode != "" {
-		for _, candidate := range mailCodeCandidates(text) {
-			if candidate.code == self.subjectCode || mailCodeAccepted(lower, words, candidate) {
-				blank(candidate.start, candidate.end)
-			}
-		}
-	}
-	return out
+	return text
 }

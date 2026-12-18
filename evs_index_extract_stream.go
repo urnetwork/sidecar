@@ -1,6 +1,6 @@
 //go:build !ios_extension
 
-// Extraction in one pass, in fixed memory (DESIGN-DETAILS 11.2.8; R-CORE-19, R-EVS-24, D-SDK-25; QD-641, QD-691;
+// Extraction in sequential fixed-memory passes (DESIGN-DETAILS 11.2.8; R-CORE-19, R-EVS-24, D-SDK-25; QD-641, QD-691;
 // SEARCH-M10-44): the function indexExtractMail and indexExtractFile compute over whole values, computed instead over
 // a message written front to back in pieces of any size, or a file read through an io.ReaderAt, each finished
 // document handed to the caller as its key set and row, never as text. The whole-value functions stay as the form the
@@ -31,6 +31,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"strings"
@@ -313,8 +314,10 @@ type indexStreamStage interface {
 	finish()
 }
 
-// A one-pass extraction of one message (D1, D3; 11.2.5 and 11.2.8).
+// One bounded pass through a message (D1, D3, QD-2067).
 type indexMailStream struct {
+	codes    indexMailCodes
+	probing  bool
 	args     *indexStreamArgs
 	settings *IndexFormatSettings
 	root     *indexStreamEntity
@@ -531,8 +534,10 @@ func (self *indexMailStream) Close() error {
 	// a header block that never ended ends here, opening the text
 	self.root.end()
 	self.pieces.text.finish()
-	if err := self.text.Close(); err != nil {
-		return err
+	if self.text != nil {
+		if err := self.text.Close(); err != nil {
+			return err
+		}
 	}
 	if self.written != self.args.byteCount {
 		return errIndexStreamLength
@@ -543,15 +548,21 @@ func (self *indexMailStream) Close() error {
 // Opens the body text once the message's header block is read: the documents' fields 1 to 3 are its decoded Subject,
 // From, and To with Cc (D3).
 func (self *indexMailStream) beginText() {
-	if self.text != nil {
+	if self.pieces != nil {
 		return
 	}
 	words := func(index int) []byte {
 		return []byte(indexDecodeEncodedWords(string(self.joined[index])))
 	}
-	subject, from := words(0), words(1)
+	subject := words(0)
+	if self.probing {
+		self.pieces = &indexStreamPieces{text: indexMailCodeProbe(subject, self.settings, &self.codes)}
+		return
+	}
+	from := words(1)
 	to := indexJoinNonEmpty(words(2), words(3))
 	mask := newIndexMailMask(subject, self.settings)
+	mask.remember(subject, &self.codes)
 	subject, from, to = mask.header(subject), mask.header(from), mask.header(to)
 	self.args.template.Fields[indexFieldSubject] = subject
 	self.args.template.Fields[indexFieldFrom] = from
@@ -748,14 +759,63 @@ func (self *indexStreamPieceStage) write(text []byte) {
 // Holds nothing to give.
 func (self *indexStreamPieceStage) finish() {}
 
-// Extracts one message in one pass: content written in pieces of any size to the stream, each finished document
-// handed to emit (D3). What indexExtractMail gives over the whole message, document for document, as key sets and
-// rows.
-func indexExtractMailStream(args *indexStreamArgs) *indexMailStream {
+// A changed version must never publish rows using another version's classification.
+var errIndexMailChanged = errors.New("mail changed during local index extraction")
+
+// The writer, backfiller and builder have an immutable, authorized local version already. Nothing here opens a
+// repo. Classify that version before any output, then emit only into the caller's uncommitted write. Any failure,
+// including a change detected at the end, aborts that entire write. The two MIME walks never need to coexist.
+func indexExtractMailAt(args *indexStreamArgs, content io.ReaderAt) error {
+	block := make([]byte, args.settings.ExtractReadByteCount)
+	walk := func(stream *indexMailStream) ([]byte, error) {
+		digest := sha256.New()
+		for offset := uint64(0); offset < args.byteCount; {
+			size := min(uint64(len(block)), args.byteCount-offset)
+			n, err := content.ReadAt(block[:size], int64(offset))
+			if err != nil && !(errors.Is(err, io.EOF) && offset+uint64(n) == args.byteCount) {
+				return nil, err
+			}
+			if n <= 0 || uint64(n) > size {
+				return nil, errIndexStreamLength
+			}
+			digest.Write(block[:n])
+			if _, err := stream.Write(block[:n]); err != nil {
+				return nil, err
+			}
+			offset += uint64(n)
+		}
+		if err := stream.Close(); err != nil {
+			return nil, err
+		}
+		return digest.Sum(nil), nil
+	}
+	probe := indexNewMailStream(args)
+	probe.probing = true
+	original, err := walk(probe)
+	if err != nil {
+		return err
+	}
+	codes := probe.codes
+	probe = nil
+	indexed, err := walk(indexExtractMailStream(args, codes))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(indexed, original) {
+		return errIndexMailChanged
+	}
+	return nil
+}
+
+// The emitting pass of D3 receives the classified codes before the first header. Each document becomes
+// a key set and row, identical to indexExtractMail over the held bytes.
+func indexExtractMailStream(args *indexStreamArgs, codes indexMailCodes) *indexMailStream {
 	template := *args.template
 	template.Kind = IndexDocMail
 	args.template = &template
-	return indexNewMailStream(args)
+	stream := indexNewMailStream(args)
+	stream.codes = codes
+	return stream
 }
 
 // One pass over a file (D2, S1 to S4; 11.2.8's point 4): its first SniffByteCount bytes decide text or binary, a first

@@ -195,9 +195,10 @@ func TestSearchToolsWithholdSignInMailHits(t *testing.T) {
 // setting can affect display only. Neither a code nor the secret part of a link finds a message (QD-1702).
 func TestSearchToolsSearchForTheCodeNeverReturnsIt(t *testing.T) {
 	month := MailYearMonth(202611)
-	paths := []string{MailMessagePath(month, testMailId(1)), MailMessagePath(month, testMailId(2))}
+	paths := []string{MailMessagePath(month, testMailId(1)), MailMessagePath(month, testMailId(2)), MailMessagePath(month, testMailId(3))}
 	messages := []string{
 		"Subject: 482913 is your verification code\r\n\r\nYour code is 482913. Lisbon.",
+		"Subject: 765042\r\n\r\n765042. Lisbon 31415. " + strings.Repeat("ordinary ", 1250) + "Your code is 765042.",
 		"Subject: Reset your password\r\n\r\nLisbon. https://shop.example/reset?token=9fk2Lq81zXw3",
 	}
 	var pending []*indexPendingDocument
@@ -220,7 +221,7 @@ func TestSearchToolsSearchForTheCodeNeverReturnsIt(t *testing.T) {
 			query string
 			count int
 		}{
-			{query: "482913"}, {query: "9fk2Lq81zXw3"}, {query: "verification code 482913"}, {query: "Lisbon", count: 2},
+			{query: "482913"}, {query: "9fk2Lq81zXw3"}, {query: "verification code 482913"}, {query: "Lisbon", count: 3}, {query: "765042"}, {query: "31415", count: 1},
 		} {
 			env := &SearchToolEnv{Session: NewId(), SignInMail: testSignInSwitch(mode, new(int))}
 			result, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: row.query})

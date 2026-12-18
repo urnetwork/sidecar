@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -223,4 +224,39 @@ func (self *MailSignInSettings) link(link string, asked bool) bool {
 		pairs, weak := self.LinkWeakWords[word]
 		return !weak || slices.ContainsFunc(pairs, func(pair string) bool { return words[pair] })
 	})
+}
+
+// One code as the masker matches it: its characters in order, whatever spaces and punctuation stand between them, and
+// for one of digits alone no digit beside it, which would make it another number.
+type mailSignInMaskedCode struct {
+	code    string
+	pattern *regexp.Regexp
+	digits  bool
+}
+
+// The matcher of code.
+func newMailSignInMaskedCode(code string) *mailSignInMaskedCode {
+	characters := []string{}
+	for _, r := range code {
+		characters = append(characters, regexp.QuoteMeta(string(r)))
+	}
+	return &mailSignInMaskedCode{
+		code: code,
+		pattern: regexp.MustCompile(`(?i)` + strings.Join(characters,
+			fmt.Sprintf(`[^\pL\pN]{0,%d}`, mailSignInRules.CodeSeparatorMaxCharacterCount))),
+		digits: mailCodeAllDigits(code),
+	}
+}
+
+// Visit the byte range of each repetition in the input, preserving offsets for the index writer.
+func (self *mailSignInMaskedCode) each(text string, visit func(start int, end int)) {
+	digitAt := func(index int) bool {
+		return 0 <= index && index < len(text) && '0' <= text[index] && text[index] <= '9'
+	}
+	for _, span := range self.pattern.FindAllStringIndex(text, -1) {
+		if self.digits && (digitAt(span[0]-1) || digitAt(span[1])) {
+			continue
+		}
+		visit(span[0], span[1])
+	}
 }

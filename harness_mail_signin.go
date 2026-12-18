@@ -40,7 +40,6 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -284,43 +283,15 @@ func mailSignInWithholdHit(hit *SearchHit, signIn *MailSignIn, snippetMaxByteCou
 	return withheld
 }
 
-// One code as the masker matches it: its characters in order, whatever spaces and punctuation stand between them, and
-// for one of digits alone no digit beside it, which would make it another number.
-type mailSignInMaskedCode struct {
-	code    string
-	pattern *regexp.Regexp
-	digits  bool
-}
-
-// The matcher of code.
-func newMailSignInMaskedCode(code string) *mailSignInMaskedCode {
-	characters := []string{}
-	for _, r := range code {
-		characters = append(characters, regexp.QuoteMeta(string(r)))
-	}
-	return &mailSignInMaskedCode{
-		code: code,
-		pattern: regexp.MustCompile(`(?i)` + strings.Join(characters,
-			fmt.Sprintf(`[^\pL\pN]{0,%d}`, mailSignInRules.CodeSeparatorMaxCharacterCount))),
-		digits: mailCodeAllDigits(code),
-	}
-}
-
 // text with each of the code's repeats masked, and whether any was.
 func (self *mailSignInMaskedCode) mask(text string) (string, bool) {
 	builder := strings.Builder{}
 	from, masked := 0, false
-	digitAt := func(index int) bool {
-		return 0 <= index && index < len(text) && '0' <= text[index] && text[index] <= '9'
-	}
-	for _, span := range self.pattern.FindAllStringIndex(text, -1) {
-		if self.digits && (digitAt(span[0]-1) || digitAt(span[1])) {
-			continue
-		}
-		builder.WriteString(text[from:span[0]])
+	self.each(text, func(start int, end int) {
+		builder.WriteString(text[from:start])
 		builder.WriteString(mailSignInMask)
-		from, masked = span[1], true
-	}
+		from, masked = end, true
+	})
 	if !masked {
 		return text, false
 	}
