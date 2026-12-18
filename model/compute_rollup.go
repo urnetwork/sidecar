@@ -6,7 +6,7 @@
 //	ComputeRollupStoredDayInTx        the same day's rows as compute_settle wrote them
 //	ComputeRollupDayDifferences       the networks and kinds whose two disagree
 //	ComputeRollupSumsInTx             each network and kind's lifetime totals beside its day rows and pruned sums
-//	ComputeRollupPruneInTx            the day rows past their retention moved into compute_charge_pruned, one statement
+//	ComputeRollupPruneInTx            one batch's expired days, direct mismatches and closed accounts, skipping holds
 //	ComputeChargePartitionDays        compute_charge's daily partitions
 //	ComputeChargePartitionDropInTx    a partition past its retention dropped, with the kept operation rows that name its
 //	                                  charges and the charges' lot draws
@@ -325,10 +325,75 @@ func ComputeRollupSumsInTx(env operator.Env, ctx context.Context, tx operator.Db
 	return all, nil
 }
 
-// Moves networkIds' day rows before before's UTC day into compute_charge_pruned, summed per network and kind, in one
-// statement in tx: the rows' delete and the pruned sums' upsert commit together, so the totals check holds in every
-// snapshot (§9.13). The day rows it moved.
-func ComputeRollupPruneInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkIds []operator.Id, before time.Time) (int64, error) {
+// Prunes one page under read committed. A held network keeps every row. Fence deleted networks in booking order
+// before moving any rows, so a booking cannot add a day between the last-day check and the account's deletion.
+// The returned counts are day rows moved and direct mismatches deleted.
+func ComputeRollupPruneInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *ComputeLedgerSettings, networkIds []operator.Id, now time.Time) (int64, int64, error) {
+	if len(networkIds) == 0 {
+		return 0, 0, nil
+	}
+	retention, ok := tx.(operator.ComputeRetentionTx)
+	if !ok {
+		return 0, 0, &operator.NotGrantedError{Service: "ComputeRetentionTx"}
+	}
+	prunable, err := retention.ComputePrunableNetworks(ctx, networkIds, now)
+	if err != nil {
+		return 0, 0, err
+	}
+	eligibleNetworkIds := []operator.Id{}
+	deletedNetworkIds := []operator.Id{}
+	for _, networkId := range networkIds {
+		deleted, eligible := prunable[networkId]
+		if !eligible {
+			continue
+		}
+		eligibleNetworkIds = append(eligibleNetworkIds, networkId)
+		if deleted {
+			deletedNetworkIds = append(deletedNetworkIds, networkId)
+		}
+	}
+	slices.SortFunc(deletedNetworkIds, operator.Id.Cmp)
+	for _, networkId := range deletedNetworkIds {
+		if err := ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
+			return 0, 0, err
+		}
+	}
+	before := ComputeUtcDay(now).Add(-settings.DayRowRetention)
+	moved, err := computeRollupMoveDaysInTx(ctx, tx, eligibleNetworkIds, before)
+	if err != nil {
+		return 0, 0, err
+	}
+	// A direct mismatch needs the account's closed state until this step has run.
+	mismatches, err := ComputeDirectMismatchPruneInTx(env, ctx, tx, eligibleNetworkIds, now.Add(-settings.DirectMismatchRetention))
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(deletedNetworkIds) != 0 {
+		// A separate statement sees the days just moved. Check even accounts with nothing to move this pass,
+		// including those whose last operation settled or whose hold expired since yesterday.
+		_, err := tx.Exec(ctx, `
+			WITH retired AS (
+				DELETE FROM compute_account a
+				WHERE a.network_id = ANY($1::uuid[]) AND a.state = $2
+					AND NOT EXISTS (SELECT 1 FROM compute_charge_day d WHERE d.network_id = a.network_id)
+					AND NOT EXISTS (
+						SELECT 1 FROM compute_op o WHERE o.network_id = a.network_id AND o.state IN ($3, $4)
+					)
+				RETURNING a.network_id
+			), totals AS (
+				DELETE FROM compute_charge_total t USING retired r WHERE t.network_id = r.network_id
+			)
+			DELETE FROM compute_charge_pruned p USING retired r WHERE p.network_id = r.network_id
+		`, computeIdTexts(deletedNetworkIds), int16(ComputeAccountStateClosed), int16(ComputeOpStateOpen), int16(ComputeOpStateSettled))
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	return moved, mismatches, nil
+}
+
+// Move rows strictly before the cutoff into the pruned sums in the statement that deletes them.
+func computeRollupMoveDaysInTx(ctx context.Context, tx operator.DbTx, networkIds []operator.Id, before time.Time) (int64, error) {
 	if len(networkIds) == 0 {
 		return 0, nil
 	}

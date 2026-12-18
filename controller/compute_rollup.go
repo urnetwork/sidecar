@@ -14,7 +14,9 @@
 //	                         network and kind, in the one statement that deletes them; and in the same transaction the
 //	                         batch's direct-call mismatches past the settings' 400 days, and every one of a closed
 //	                         account's, which go with the network (compute-1, QD-1476): the closure deletes them, and
-//	                         this takes one a late settlement recorded after it
+//	                         this takes one a late settlement recorded after it. Held networks keep their rows.
+//	                         A deleted network's closed account, totals and pruned sums go together when there is
+//	                         neither a day row nor an operation waiting to settle or book (QD-1700)
 //	drops       each charge partition whose whole day ended past the settings' 90 days, in a transaction of its own
 //	            with a short lock wait: the operation rows kept once booked that name its charges (a search's, a
 //	            refund's, an adjustment's), its charges' lot draws, then the partition, detached and dropped; then
@@ -346,24 +348,22 @@ func computeRollupCheck(env operator.Env, ctx context.Context, networkIds []oper
 	return mismatches, err
 }
 
-// One batch's prune, in one transaction: its day rows past the settings' retention, moved into compute_charge_pruned,
-// and its direct-call mismatches past theirs or of a closed account: how many of each went.
+// One transaction moves expired days, prunes mismatches and retires eligible accounts. Publish the two counts
+// only for a committed batch, keeping a failed batch at its original cursor.
 func computeRollupPrune(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkIds []operator.Id, now time.Time) (int64, int64, error) {
 	db, err := env.Db()
 	if err != nil {
 		return 0, 0, err
 	}
-	before := model.ComputeUtcDay(now).Add(-settings.DayRowRetention)
-	mismatchBefore := now.Add(-settings.DirectMismatchRetention)
 	moved, mismatches := int64(0), int64(0)
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		var err error
-		if moved, err = model.ComputeRollupPruneInTx(env, ctx, tx, networkIds, before); err != nil {
-			return err
-		}
-		mismatches, err = model.ComputeDirectMismatchPruneInTx(env, ctx, tx, networkIds, mismatchBefore)
+		moved, mismatches, err = model.ComputeRollupPruneInTx(env, ctx, tx, settings, networkIds, now)
 		return err
 	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return 0, 0, err
+	}
 	return moved, mismatches, err
 }
 

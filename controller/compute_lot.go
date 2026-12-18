@@ -131,17 +131,17 @@ func computeCreditLotInTx(env operator.Env, ctx context.Context, tx operator.DbT
 		expire := request.ExpireTime.UTC()
 		lot.ExpireTime = &expire
 	}
-	before, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, request.NetworkId, now)
-	if err != nil {
-		return nil, err
-	}
 	inserted, stands, err := model.ComputeLotInsertInTx(env, ctx, tx, lot)
 	if err != nil {
 		return nil, err
 	}
 	if !inserted {
-		// a replay: the first delivery's lot, nothing credited, nothing flagged again
+		// A replay answers the original lot without recreating a pruned account.
 		return &ComputeCreditAnswer{Lot: stands}, nil
+	}
+	before, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, request.NetworkId, now)
+	if err != nil {
+		return nil, err
 	}
 	if before.State == model.ComputeAccountStateClosed {
 		// a deleted network credits nothing (§9.5), and the transaction's rollback takes the lot back
@@ -415,8 +415,11 @@ func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.Co
 				}
 				lapsed += lapsedNow
 			}
-			suspended := model.ComputeAccountStateSuspended
-			state = &suspended
+			// A late chargeback reverses the lot but cannot reopen a closed account.
+			if before.State != model.ComputeAccountStateClosed {
+				suspended := model.ComputeAccountStateSuspended
+				state = &suspended
+			}
 		}
 		account, err := model.ComputeAccountMoveInTx(env, ctx, tx, lot.NetworkId, -(removed + owed + lapsed), state, now)
 		if err != nil {

@@ -14,8 +14,8 @@
 // then refunds (§9.5), what an operation settling after the closure is booked to, and what compute_rollup_day walks to
 // prune the network's day rows at their 400 days and to hold its totals to them (§9.13). Deleting it, or the totals
 // without the day rows, undoes each of those. By the owner's answer QD-1700 compute_rollup_day deletes the three once
-// the network's last day row is pruned and no operation of it is open, skipping a held network; that delete is not
-// built yet.
+// the network's last day row is pruned and no operation awaits settlement or booking. A held network keeps even
+// its day rows. Later account creation still observes the network's permanent deletion record.
 //
 // An account that is not closed refuses the deletion (ErrComputeNetworkOpen), with nothing deleted: only the closure
 // refunds and forfeits its credit with notice and cancels its plan (§9.12), and no deletion may go around it. A

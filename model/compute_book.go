@@ -420,15 +420,10 @@ func ComputeLotsChangeInTx(env operator.Env, ctx context.Context, tx operator.Db
 
 // Books a batch's net change into networkId's account: settled falls by settledDelta (negative raises it), the
 // version rises by one, update_time is now, and first_charge_day takes the earlier of its own and firstDay, since
-// charges settle out of start order. A network with no account gets one, active with no floor, as its first booking
-// makes it. The account as it stands after.
+// charges settle out of start order. A first booking creates the account, closed for a deleted network.
+// The account as it stands after.
 func ComputeAccountBookInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, settledDelta int64, firstDay time.Time, now time.Time) (*ComputeAccount, error) {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO compute_account (network_id, settled_nano_usd, state, negative_floor_nano_usd, first_charge_day, version, update_time)
-		VALUES ($1, 0, $2, 0, NULL, 0, $3)
-		ON CONFLICT (network_id) DO NOTHING
-	`, networkId, int16(ComputeAccountStateActive), now.UTC())
-	if err != nil {
+	if err := computeEnsureAccountInTx(ctx, tx, networkId, now); err != nil {
 		return nil, err
 	}
 	accounts, err := computeAccountQuery(ctx, tx, `
