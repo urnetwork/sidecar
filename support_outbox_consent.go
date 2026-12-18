@@ -14,6 +14,8 @@ const (
 	SupportHoldReviewDisclosure SupportHold = "disclosure_required"
 	// A new draft is needed under the current disclosure and destination.
 	SupportHoldNewDraft SupportHold = "new_draft_required"
+	// The service paused this sender. Keep the refusal with the unsent item.
+	SupportHoldPaused SupportHold = "support_paused"
 )
 
 // A clean new draft may wait for the first signed destination while its disclosure version stays current.

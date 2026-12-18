@@ -1298,6 +1298,9 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
+			if SupportRefusalOf(err) == SupportRefusalPaused {
+				stored.Hold = SupportHoldPaused
+			}
 			stored.Attempts = attempts
 			if givenUp {
 				stored.State = supportOutboxGivenUp

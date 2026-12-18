@@ -348,6 +348,24 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "store: a rate counter per salted bucket of source addresses",
 		list:     "store: a rate counter per salted bucket of source addresses, Redis {fbsrc_<bucket>}, the bucket an HMAC of the address's /24 or /48 under {fbsalt}, a random salt that lives as long as a counter",
 	},
+	{
+		// QD-1996. Triage attribution and pause state stay outside the member view.
+		question: "sup-m13-09-triage-state",
+		block:    "feedback_coalesced_ref and feedback_blob_cleanup, the attachments",
+		list:     "feedback_coalesced_ref, feedback_blob_cleanup and feedback_pause, the attachments",
+	},
+	{
+		// QD-1996. Triage attribution and pause state stay outside the member view.
+		question: "sup-m13-09-triage-state",
+		block:    "board links; every body, file, bundle and reply",
+		list:     "board links, operator-stated triage author and write identifier, submission pauses by network and optional agent with author and time; every body, file, bundle and reply",
+	},
+	{
+		// QD-1996. Triage attribution and pause state stay outside the member view.
+		question: "sup-m13-09-triage-state",
+		block:    "a client_ref 7 days; a subprocessor support:urnetwork",
+		list:     "a client_ref 7 days, triage author and write identifier until body removal, submission pauses until network removal subject to active holds; a subprocessor support:urnetwork",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.
