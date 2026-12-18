@@ -127,6 +127,8 @@ type computeServiceClientArgs struct {
 	Clock Clock
 	// Nil logs nothing.
 	Log Logger
+	// Typed failure codes, with no request or incident fields.
+	SupportLog SupportLogWriter
 }
 
 // The device's compute service client. See the file header.
@@ -137,6 +139,7 @@ type ComputeServiceClient struct {
 	client      *http.Client
 	clock       Clock
 	log         Logger
+	supportLog  SupportLogWriter
 
 	stateLock sync.Mutex
 	// the broker's clock less this device's, and whether it was read from ComputeServiceTimeHeader or a Date
@@ -180,6 +183,7 @@ func newComputeServiceClient(args *computeServiceClientArgs) (*ComputeServiceCli
 		client:      client,
 		clock:       clock,
 		log:         log,
+		supportLog:  SupportLogOrNone(args.SupportLog),
 	}, nil
 }
 
@@ -387,6 +391,10 @@ func (self *ComputeServiceClient) refusal(route string, status int, header http.
 			refusal.RetryAfter = time.Duration(parsed.RetryAfterMs) * time.Millisecond
 		}
 	}
+	if refusal.Code == ComputeRefusalPaused {
+		refusal.Reason = ""
+		SupportLogOrNone(self.supportLog).Event(SupportLogCodeComputePaymentPaused)
+	}
 	if refusal.Code == "" {
 		refusal.Code = "unavailable"
 		if status < http.StatusInternalServerError {
@@ -476,6 +484,7 @@ func newSidecarComputeServiceClient(sidecar *Sidecar) (*ComputeServiceClient, er
 		Settings:    settings,
 		Clock:       sidecar.clock,
 		Log:         sidecar.log,
+		SupportLog:  sidecar.settings.SupportLog,
 		// a page's fetch behind its TLS group gate, where the platform carries one
 		HttpClient: sidecarComputeServiceHttpClient(sidecar),
 		// a compute host is URnetwork's (§6.9)

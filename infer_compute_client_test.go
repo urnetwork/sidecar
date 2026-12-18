@@ -277,7 +277,7 @@ func TestComputeClientPaused(t *testing.T) {
 }
 
 // A paid refusal is terminal for that call. The device can still take a local model chosen by the person.
-func TestPausedLocalModelGoesOn(t *testing.T) {
+func TestPausedLocalAndPlanGoOn(t *testing.T) {
 	world := newTestInferRouterWorld(t, nil)
 	world.direct.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
 		return newInferError(InferErrorPaused, "paused")
@@ -297,5 +297,17 @@ func TestPausedLocalModelGoesOn(t *testing.T) {
 	}
 	if answer := testInferText(testInferDrain(t, events)); answer != "local" || len(world.direct.called()) != 1 || len(world.tee.called()) != 0 {
 		t.Fatalf("local answer %q", answer)
+	}
+	_, _, _, desktop := newTestPlanWorld(t)
+	if _, err := desktop.plans.Save(t.Context(), testPlanChatGptSave("renewal-canary", "access-canary", testPlanHostIdDesktop)); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := desktop.plans.Open(t.Context(), PlanIdChatGpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Clear()
+	if string(opened.AccessToken()) != "access-canary" {
+		t.Fatal("the person's own plan did not open")
 	}
 }
