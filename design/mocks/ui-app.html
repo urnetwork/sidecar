@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -9776,6 +9776,210 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>B10 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-burner-title">An indexer for Burner</strong>Only show a provider after its launch gate passes. This sample illustrates a priced, eligible CPU offer. Increase the shape only when the network’s mail needs it.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="review">
+<header>
+<h2>Independent review</h2>
+<p>See which model checks the result and what it receives. Compare an attended retry with an unattended action that waits for the person.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Independent review">
+<a href="#review-auto"><b>T69</b>Auto picks another family</a>
+<a href="#review-choice"><b>T69</b>A model you picked</a>
+<a href="#review-same"><b>T69</b>One allowed family</a>
+<a href="#review-passed"><b>T70</b>A passing result</a>
+<a href="#review-failed"><b>T70</b>A failed attended result</a>
+<a href="#review-retry"><b>T70</b>Both verdicts after Retry</a>
+<a href="#review-held"><b>T71</b>A held action on a phone</a>
+<a href="#review-t14"><b>T14</b>Program · review on</a>
+<a href="#review-t18"><b>T18</b>Schedule · review on</a>
+<a href="#review-t51"><b>T51</b>Install a template · review on</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="review-auto" aria-labelledby="review-auto-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Agent settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Independent review</h3>
+<div class="ex-row"><span>Before delivery<small>For unattended runs</small></span><b>On</b></div>
+<div class="ex-row"><span>Reviewer<small>Auto</small></span><b>Change</b></div>
+<div class="ex-chunk ex-selected">
+<h4>Gemma 4 31B · another family than Qwen and Grok</h4>
+<p>Only the task, the result and the evidence. Never the conversation.</p>
+<p>About $0.12 a check, held when the run starts.</p>
+</div>
+<p>The mentor won’t review delivery while independent review is on.</p>
+<div class="ex-ops"><span class="ex-link">Change model</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T69 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-auto-title">Auto picks another family</strong>Programs and unattended runs start with the switch on. An attended agent starts with it off. A different disclosure needs acknowledgement when enabling the reviewer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-choice" aria-labelledby="review-choice-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Agent settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Independent review</h3>
+<div class="ex-row"><span>Before delivery<small>For unattended runs</small></span><b>On</b></div>
+<div class="ex-row"><span>Reviewer<small>Google AI model</small></span><b>Change</b></div>
+<div class="ex-chunk ex-selected">
+<h4>Google sees what it reviews</h4>
+<p>Only the task, the result and the evidence. Never the conversation.</p>
+<p>About $0.12 a check, held when the run starts.</p>
+</div>
+<p>The mentor won’t review delivery while independent review is on.</p>
+<div class="ex-ops"><span class="ex-main">Acknowledge and apply</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T69 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-choice-title">A model you picked</strong>Programs and unattended runs start with the switch on. An attended agent starts with it off. A different disclosure needs acknowledgement when enabling the reviewer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-same" aria-labelledby="review-same-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Agent settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Independent review</h3>
+<div class="ex-row"><span>Before delivery<small>For unattended runs</small></span><b>On</b></div>
+<div class="ex-row"><span>Reviewer<small>Auto</small></span><b>Change</b></div>
+<div class="ex-chunk ex-warn">
+<h4>Same family as the worker: no other is allowed here</h4>
+<p>Only the task, the result and the evidence. Never the conversation.</p>
+<p>About $0.12 a check, held when the run starts.</p>
+</div>
+<p>The mentor won’t review delivery while independent review is on.</p>
+<div class="ex-ops"><span class="ex-link">Change model</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T69 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-same-title">One allowed family</strong>Programs and unattended runs start with the switch on. An attended agent starts with it off. A different disclosure needs acknowledgement when enabling the reviewer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-passed" aria-labelledby="review-passed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review complete</h3>
+<span class="ex-tag ex-ok">Reviewed before delivery · passed</span>
+<h4>Gemma 4 31B</h4>
+<p>Minor note · one example still uses last month’s date.</p>
+<small>Reviewer 1 check, $0.12</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T70 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-passed-title">A passing result</strong>Keep minor findings next to a passing verdict and the check in the run’s meter.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-failed" aria-labelledby="review-failed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Didn’t pass review</h3>
+<span class="ex-tag ex-issue">High severity</span>
+<h4>The reviewer’s reading of the result</h4>
+<div class="ex-chunk">
+<h4>One release is missing</h4>
+<p>The requested list includes 0.4.2. The proposed notes start at 0.4.3.</p>
+</div>
+<small>Gemma 4 31B · reviewer 1 check, $0.12</small>
+<div class="ex-ops"><span>Send anyway</span><a href="#review-retry">Retry</a><span>Stop</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T70 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-failed-title">A failed attended result</strong>The person chooses how to proceed. A review itself grants no permission to send.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-retry" aria-labelledby="review-retry-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review complete</h3>
+<div class="ex-row"><span>First attempt<small>Missing release 0.4.2</small></span><b>Failed</b></div>
+<div class="ex-row"><span>Retry<small>Both releases now included</small></span><b>Passed</b></div>
+<small>Reviewer 2 checks, $0.24</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T70 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-retry-title">Both verdicts after Retry</strong>Show the retry beside the first verdict with both costs included.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-held" aria-labelledby="review-held-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Needs you</h3>
+<div class="ex-chunk ex-warn">
+<h4>release-notes wants to send · review didn’t pass</h4>
+<p>To · team@example.test</p>
+<p>Release notes for 0.4.3</p>
+<small>High severity · changes from 0.4.2 missing.</small>
+</div>
+<p>Dropped in 7 days if no one answers.</p>
+<div class="ex-ops"><span>Send anyway</span><span>Don’t send</span><a class="ex-link" href="#review-failed">Open run</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T71 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-held-title">A held action on a phone</strong>A notification opens the held action. Keep the target and reason visible. No reply drops it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-t14" aria-labelledby="review-t14-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Program</h3>
+<h4>Release notes</h4>
+<div class="ex-chunk">
+<div class="ex-row"><span>Independent review before delivery<small>Auto · Gemma 4 31B · another family</small></span><b>On</b></div>
+<small>About $0.12 a check, held when the run starts.</small>
+<div class="ex-ops"><a class="ex-link" href="#review-auto">Review settings</a></div>
+</div>
+<div class="ex-row"><span>Budget<small>$1 per run · $10 per month</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-t14-title">Program · review on</strong>The switch and named reviewer stay with the program, schedule and installation decision.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-t18" aria-labelledby="review-t18-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Schedule</h3>
+<h4>Release notes</h4>
+<div class="ex-chunk">
+<div class="ex-row"><span>Independent review before delivery<small>Auto · Gemma 4 31B · another family</small></span><b>On</b></div>
+<small>About $0.12 a check, held when the run starts.</small>
+<div class="ex-ops"><a class="ex-link" href="#review-auto">Review settings</a></div>
+</div>
+<div class="ex-row"><span>Budget<small>$1 per run · $10 per month</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T18 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-t18-title">Schedule · review on</strong>The switch and named reviewer stay with the program, schedule and installation decision.</figcaption>
+</figure>
+<figure class="ex-sheet" id="review-t51" aria-labelledby="review-t51-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Install a template</h3>
+<h4>Release notes</h4>
+<div class="ex-chunk">
+<div class="ex-row"><span>Independent review before delivery<small>Auto · Gemma 4 31B · another family</small></span><b>On</b></div>
+<small>About $0.12 a check, held when the run starts.</small>
+<div class="ex-ops"><a class="ex-link" href="#review-auto">Review settings</a></div>
+</div>
+<div class="ex-row"><span>Budget<small>$1 per run · $10 per month</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T51 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-t51-title">Install a template · review on</strong>The switch and named reviewer stay with the program, schedule and installation decision.</figcaption>
 </figure>
 </div>
 </div>
