@@ -4,7 +4,7 @@
 
 ## What was decided
 
-On 2026-12-18 the owner set the agent track and answered every question its plan asked (mmm/SIDECAR-AGENTS.md), one at a time. The words are in DESIGN-MCP.md (CO-146 to CO-161, UI-86 to UI-88). In short:
+On 2026-12-18 the owner set the agent track and answered every question its plan asked (mmm/SIDECAR-AGENTS.md), one at a time. The words are in DESIGN-MCP.md (CO-146 to CO-162, UI-86 to UI-88). In short:
 
 - **The goal** (CO-146): "the important thing is tht the full sidecar is available via the mcp server".
 - **Two modes, one catalog** (CO-147): the whole sidecar locally, as `ur mcp` under any connected harness, or hosted through `mcp.bringyour.com` and the network's MCP enclave.
@@ -21,8 +21,13 @@ On 2026-12-18 the owner set the agent track and answered every question its plan
 - **Cathedral as offered** (CO-161, Q-AG-22: "Yes, with disclosure"): MCP enclaves may run there, so an agent-only network can start at launch; `enclave:cathedral`'s disclosure is shown and acknowledged, and the privacy docs say split mode's promise doesn't hold there.
 - **All of it is v1** (CO-156), with Team billing at M4, ahead of the rest of M6. No first slice was chosen (Q-AG-15).
 - **Its own file** (CO-159): "instead of writing these ammendments to DESIGN-SECOND-PASS.md, please write them to sidecar/DESIGN-MCP.md".
+- **The drafting's four other questions, each as recommended** (CO-162):
+  - Q-AG-18, "Yes, one exception (Recommended)": `mcp` is a reserved system label in every network zone, refused to members' own records and publishes; only the network's MCP enclave serves `mcp.<net>.ur.network`, behind ECH split mode; §13.7 and R-TLS-5 keep refusing every other daemon MCP port and agent panel.
+  - Q-AG-19, "Accept as proposed (Recommended)": an agent-only network's MCP enclave is replaced make before break and doesn't idle-stop; after a loss or a suspension the agent's recovery code readmits it, with no 72-hour veto window while the network has no other device; once a person attaches, the keeper and the 72-hour window apply.
+  - Q-AG-20, "Agent acknowledges (Recommended)": in agent-only networks only, the agent acknowledges each disclosure with a signed `disclosure_ack` after its whole text is returned, and answers its own runs' approvals with `approval_answer`; both are in the audit, and a person who attaches takes both back.
+  - Q-AG-21, "Hybrid first, X25519 second (Recommended)": the ECH configs `mcp.bringyour.com` publishes offer the hybrid kem (X25519 with ML-KEM-768) first and plain X25519 second.
 
-Four questions the drafting found are open for the owner, each built to its recommendation and marked "(proposed; Q-AG-…)" (below).
+No question is open.
 
 ## Read first
 
@@ -95,11 +100,7 @@ Each milestone's exit adds its AGENT tests passing. M14's exit adds the end-to-e
 
 ## What's open
 
-The owner's plan questions are all answered, Q5's pricing included ("Same prices over x402"), and so is Q-AG-22 ("Yes, with disclosure", CO-161). These four, from the drafting, are open; build to the recommendation, marked "(proposed; Q-AG-…)", and keep each one switchable until the owner answers:
-- **Q-AG-18:** the MCP enclave's `mcp.<net>.<root>` as the one exception to R-TLS-5's "no agent control panels" and §13.7's refusal.
-- **Q-AG-19:** an agent-only network's restarts: make before break, no idle stop, recovery by code with no veto window while it has no other device.
-- **Q-AG-20:** the agent acknowledges disclosures and answers approvals in an agent-only network.
-- **Q-AG-21:** the enclave set offers the hybrid kem first and X25519 second.
+Nothing for the owner. Every question of the plan is answered, Q5's pricing included ("Same prices over x402"), and so are the drafting's five: Q-AG-22 ("Yes, with disclosure", CO-161) and Q-AG-18 to Q-AG-21, each as recommended (CO-162). DESIGN-MCP.md marks none "(proposed; Q-AG-…)". Its one rule still marked "(proposed)", the 24 hours a running MCP enclave keeps after an x402 Team month lapses (§51.8), is the designer's and needs no owner answer.
 
 ## The tests
 
@@ -116,6 +117,8 @@ AGENT-1 to AGENT-30 (twenty-two P0, eight P1) gate v1, on fakes: AGENT-1 to AGEN
 - **One catalog.** The same names and schemas in both modes; `harness_*`, not the plan's short names. A tool that can't run yet answers what it needs, never disappears.
 - **Cathedral as offered: the disclosure first.** `enclave:cathedral` is acknowledged before an MCP enclave starts there; its card, `enclave_status`, the bridge and the privacy docs say URnetwork and Cathedral can run commands inside and that split mode's promise doesn't hold there.
 - **A subagent never calls back into its asker.** It never runs on a model the asking session offers, and nests only to `Harness.SubagentDepthMax`. It starts tainted, so its outward actions ask.
+- **`mcp` is reserved.** No member's record or publish may use the `mcp` label; only the network's MCP enclave serves `mcp.<net>.<root>`, and every other daemon's MCP port and agent panel is still refused (Q-AG-18).
+- **No veto window, only while alone.** An agent-only network's recovery code readmits its MCP enclave at once; the moment a person attaches, the keeper and owner decision 127's 72 hours apply (Q-AG-19).
 - **Within a Team, by grant.** A harness model or model server reaches another member's agents only by the owning member's grant, which names the login's kind and the vendor's terms. Never across Teams, never resold.
 - **x402 is chain-neutral in copy.** Name no chain for x402; USDC payment copy elsewhere names Solana.
 - **The copy rules.** No superlatives, no earnings figures, no fixed country counts, never "works in" a country, post-quantum only for the native apps, the Cure53 audit only by its scope. "Truly private" is the owner's word for the goal, not a claim on a page.

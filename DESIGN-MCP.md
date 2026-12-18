@@ -9,7 +9,7 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 - Its numbered changes ("Changes to the current text") are applied when it is folded in, in one commit, as DESIGN-SECOND-PASS.md's "Folding an entry in" says: with the second pass, after that file's entry 30. Its body here then becomes one line naming the fold.
 - Until then the current documents stand, and the parts [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) names are built from this file, as the second pass's entries built before the merge are.
 - It quotes the current documents as DESIGN-SECOND-PASS.md's entries 1 to 30 leave them, and says where one of them changes the same text. Here "entry N" always means that file's entry N.
-- Its IDs continue the current documents' series: CO-146 to CO-161, UI-86 to UI-88 and K-141. Its own series are R-AG, D-AG, Q-AG and the AGENT tests.
+- Its IDs continue the current documents' series: CO-146 to CO-162, UI-86 to UI-88 and K-141. Its own series are R-AG, D-AG, Q-AG and the AGENT tests.
 
 **Its tests.** AGENT-1 to AGENT-30 are indexed in this file's [Tests](#tests) section, with what the harness needs and their order. INTEGRATION-SECOND-PASS.md doesn't list them. At the fold they go into INTEGRATION.md section 10, after NOTICE.
 
@@ -61,6 +61,8 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 
 > CO-161: Answered the drafting's questions one at a time (2026-12-18): Q-AG-22, "Yes, with disclosure"
 
+> CO-162: Answered the drafting's other four questions one at a time (2026-12-18): Q-AG-18, "Yes, one exception (Recommended)"; Q-AG-19, "Accept as proposed (Recommended)"; Q-AG-20, "Agent acknowledges (Recommended)"; Q-AG-21, "Hybrid first, X25519 second (Recommended)"
+
 > UI-86: "The ur.io /agents page needs to adjust to the new full mcp teams private enclave spec" (2026-12-18)
 
 > UI-87: Answered Q-AG-12, when the new page publishes: "Build behind a flag (Recommended)", then "just call it /agent-beta and we update the route when the features launch" (2026-12-18)
@@ -69,9 +71,9 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 
 The track was planned in mmm/SIDECAR-AGENTS.md on 2026-12-18 from outside advice to sell sidecar to agents. The plan's questions were asked one at a time, each with a recommendation; the answers above settle all of them. Its first stage, the server-main fixes (the MCP x402 path run end to end, the stale docs and the MCP Registry republish), ships separately on server main and mmm, outside this entry (CO-154's "fixes now").
 
-**Status.** Drafted 2026-12-18; every question of the plan decided (CO-146 to CO-158, UI-86 to UI-88), then CO-159 to CO-161. **v1 scope** (CO-156): the whole track is built for v1, beside M6 and M10 and with M14's enclaves, as 51.21 says, and Team billing lands ahead of the rest of M6. Of the five questions the drafting found where the decided track meets an earlier rule (51.19), the owner has answered Q-AG-22 (CO-161); Q-AG-18 to Q-AG-21 are open, each written at its recommendation and marked "(proposed; Q-AG-…)". It depends on the ECH keys and records that are not yet live (connect/ECH.md §8), on Team billing, on x402 compute credit, on an enclave provider under R-ENC-10, on the docs corpus's publication process, and on counsel's review of the no-logs and plain-front disclosures. [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) is the implementer's note.
+**Status.** Drafted 2026-12-18; every question of the plan decided (CO-146 to CO-158, UI-86 to UI-88), then CO-159 to CO-162. **v1 scope** (CO-156): the whole track is built for v1, beside M6 and M10 and with M14's enclaves, as 51.21 says, and Team billing lands ahead of the rest of M6. The owner has answered all five questions the drafting found where the decided track meets an earlier rule (51.19): Q-AG-22 (CO-161), and Q-AG-18 to Q-AG-21, each as recommended (CO-162). No question is open. It depends on the ECH keys and records that are not yet live (connect/ECH.md §8), on Team billing, on x402 compute credit, on an enclave provider under R-ENC-10, on the docs corpus's publication process, and on counsel's review of the no-logs and plain-front disclosures. [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) is the implementer's note.
 
-IDs: CO-146 to CO-161 follow DESIGN-SECOND-PASS.md entry 30's CO-145, and UI-86 to UI-88 follow entry 23's UI-85, both checked on 2026-12-18 against origin/main, origin/sidecar, every remote branch and every local worktree of the sidecar repo, none of which uses them. The plan's questions keep their numbers as Q-AG-1 to Q-AG-17 (its Q1 and Q2 are Q-AG-1 and Q-AG-2; its Q4 to Q8 are Q-AG-13 to Q-AG-17); the drafting's own are Q-AG-18 to Q-AG-22. Requirements are R-AG, decisions D-AG and tests AGENT.
+IDs: CO-146 to CO-162 follow DESIGN-SECOND-PASS.md entry 30's CO-145, and UI-86 to UI-88 follow entry 23's UI-85, both checked on 2026-12-18 against origin/main, origin/sidecar, every remote branch and every local worktree of the sidecar repo, none of which uses them. The plan's questions keep their numbers as Q-AG-1 to Q-AG-17 (its Q1 and Q2 are Q-AG-1 and Q-AG-2; its Q4 to Q8 are Q-AG-13 to Q-AG-17); the drafting's own are Q-AG-18 to Q-AG-22. Requirements are R-AG, decisions D-AG and tests AGENT.
 
 ## Summary
 
@@ -170,14 +172,14 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 - It holds the account's authority while the network has no other device: it is a `config_signer` and approval-capable, unlike §11.4's agents' enclave, since no one else could sign. It admits the agent's own `ur` devices, which then sign as any device of the account.
 - The recovery code goes once to the agent, in `enclave_create`'s result, only over a session that ends in the enclave (51.9): ECH split mode, the handoff or `ur mcp --enclave`. The plain front refuses a birth. URnetwork never sees the code. The result says that without it a lost network can't be recovered.
 
-**Restarts with no other device** (proposed; Q-AG-19). §11.11's keeper and the sponsor's devices restart other enclaves; an agent-only network has neither, so:
+**Restarts with no other device** (Q-AG-19, "Accept as proposed (Recommended)", CO-162). §11.11's keeper and the sponsor's devices restart other enclaves; an agent-only network has neither, so:
 - A planned replacement (the image's age, an image update, a move) is make before break: the running incarnation checks its successor's evidence and admits it, as a keeper would, then stops.
 - It does not stop when idle: it runs at the smallest shape (§48.14) while its credit and Team month last.
 - After a loss, or a suspension's stop (§9.9), the agent presents its recovery code to the next incarnation over a session that ends there. The code admits it as the account's device with no veto window while the network has no other device, since no device could veto. With a device, owner decision 127's window applies as it does everywhere.
 
-**A person attaches later.** The agent invites a person, who joins as an Owner. The person's device verifies the MCP enclave's evidence (R-ENC-6) and becomes a `config_signer`. From then on the network is no longer `agent_only`: the enclave is re-admitted as an agents' enclave of the agent's account, with bit 3 and none of its authority (R-ENC-11); approvals go to approval-capable devices (DESIGN §16.6); owner decision 127's recovery window applies; and the person is shown every disclosure the agent acknowledged and every approval it gave, from the audit, to acknowledge again. The person may remove the agent's Owner role, never the reverse once a person holds it.
+**A person attaches later.** The agent invites a person, who joins as an Owner. The person's device verifies the MCP enclave's evidence (R-ENC-6) and becomes a `config_signer`. From then on the network is no longer `agent_only`: the enclave is re-admitted as an agents' enclave of the agent's account, with bit 3 and none of its authority (R-ENC-11); approvals go to approval-capable devices (DESIGN §16.6); §11.7's keeper and owner decision 127's recovery window apply; and the person is shown every disclosure the agent acknowledged and every approval it gave, from the audit, to acknowledge again. The person may remove the agent's Owner role, never the reverse once a person holds it.
 
-**Disclosures and approvals with no person** (proposed; Q-AG-20). In an agent-only network the agent is the person §2.8 and §16 ask:
+**Disclosures and approvals with no person** (Q-AG-20, "Agent acknowledges (Recommended)", CO-162). In an agent-only network, and only there, the agent is the person §2.8 and §16 ask:
 - It acknowledges a disclosure (`enclave:<provider>`, `search:parallel`, `harness:<binary>`) by an explicit `disclosure_ack` call signed by its key, whose result first carries the disclosure's whole text and version. §15.2's "MCP never prompts" holds: nothing is acknowledged by default or as a side effect.
 - An outward action its runs ask for (§16.3) goes back to the MCP session that started the run as `approval_pending`, and the agent answers it with `approval_answer`. §27's automatic decisions and every always-ask rule apply as for any enclave. Each answer is in the record and the audit.
 
@@ -236,13 +238,13 @@ Once a provider whose incarnations attest one by one passes its gate, an MCP enc
 
 **Signing in at the enclave.** The enclave's endpoint is an OAuth 2.1 resource server, as `server/mcp` is. Tokens come from URnetwork's authorization server at the agent's sign-in, bound by resource indicator (RFC 8707) to `https://mcp.<net>.<root>`, and the enclave checks each against URnetwork's published key, refusing any other audience; an unattended agent uses its key's `client_credentials` grant (51.5). `ur mcp --enclave` signs in the same way.
 
-**The name** (proposed; Q-AG-18). `mcp` becomes a system label in every network zone, refused to a member's records and publishes (DESIGN §12.7's refused owners), and `tls/mcp` is registered only by the network's MCP enclave. DESIGN §13.7 refuses to publish the daemon's MCP port, and R-TLS-5 says "no agent control panels": both stand for every device and every other name. The MCP enclave's own name is the one exception, served by an enclave's daemon behind audience-bound tokens, never a device's.
+**The name** (Q-AG-18, "Yes, one exception (Recommended)", CO-162). `mcp` becomes a system label in every network zone, refused to a member's records and publishes (DESIGN §12.7's refused owners), and `tls/mcp` is registered only by the network's MCP enclave. DESIGN §13.7 refuses to publish the daemon's MCP port, and R-TLS-5 says "no agent control panels": both stand for every device and every other name. The MCP enclave's own name is the one exception: only the network's MCP enclave serves `mcp.<net>.<root>`, reached by ECH split mode (51.10), behind audience-bound tokens, never a device's daemon.
 
 ### 51.10 ECH split mode on every enclave endpoint
 
 **The rule** (R-AG-8; CO-151, "let's plan on ech split mode and push this modernization of enclave privacy"). Every name an enclave serves through the TLS edge, `mcp.<net>.<root>` and any `tls/` name an enclave publishes, is reached by ECH in split mode, with `mcp.bringyour.com` as the public name. An observer, and the front, never see a command or a result; an observer doesn't see the network's name either.
 
-**The keys.** A set of the front's own, apart from connect's edge set (`cdn.ww.dev`), in the vault's `main/ech/` beside it, made, checked, published and retired by connect/ECH.md's `echctl` with `--public-name=mcp.bringyour.com`, and delivered as that file's §8 delivers its set. Each config list offers the hybrid kem MLKEM768-X25519 first, as connect's keys do, and X25519 second, the kem connect/ECH.md §3 notes browsers' and Cloudflare's ECH use, the front counting those sessions as DESIGN §13.7 counts a visitor's older groups (proposed; Q-AG-21). Rotation follows connect/ECH.md §2, an old key accepted until the records that named it have expired.
+**The keys.** A set of the front's own, apart from connect's edge set (`cdn.ww.dev`), in the vault's `main/ech/` beside it, made, checked, published and retired by connect/ECH.md's `echctl` with `--public-name=mcp.bringyour.com`, and delivered as that file's §8 delivers its set. Each config list offers the hybrid kem MLKEM768-X25519 first, as connect's keys do, and X25519 second, the kem connect/ECH.md §3 notes browsers' and Cloudflare's ECH use, the front counting those sessions as DESIGN §13.7 counts a visitor's older groups (Q-AG-21, "Hybrid first, X25519 second (Recommended)", CO-162). Rotation follows connect/ECH.md §2, an old key accepted until the records that named it have expired.
 
 **The records.** Each enclave endpoint's name gets an HTTPS record in the user root's signed zone carrying the config list (`ech=`) and `alpn`, its A and AAAA the shared lb addresses as today. `mcp.bringyour.com` gets a certificate of its own, which the front uses for its own sessions and for retry configs. DESIGN §12 publishes no HTTPS record today; members still publish none (see the changes to DESIGN §12.7 below).
 
@@ -372,9 +374,9 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 
 **D-AG-4 (decided by the owner).** An agent-only network is born in its first MCP enclave, which makes the network's keys and is trusted on its published attestation; a person who attaches verifies it from their own device, and R-ENC-6 and R-ENC-11 apply from then on. *Why:* Q-AG-5.
 
-**D-AG-5 (proposed; Q-AG-19).** An agent-only network's MCP enclave is replaced make before break, doesn't idle-stop, and after a loss or a suspension is admitted again by the agent's recovery code, with no veto window while the network has no other device. *Why:* no keeper or device exists to admit it; owner decision 127's window protects against a thief only where a device could veto.
+**D-AG-5 (decided by the owner).** An agent-only network's MCP enclave is replaced make before break, doesn't idle-stop, and after a loss or a suspension is admitted again by the agent's recovery code, with no veto window while the network has no other device. *Why:* no keeper or device exists to admit it; owner decision 127's window protects against a thief only where a device could veto; once a person attaches, the keeper and that window apply as everywhere. Q-AG-19 (CO-162).
 
-**D-AG-6 (proposed; Q-AG-20).** In an agent-only network the agent acknowledges each disclosure by an explicit signed call that first shows its whole text, and answers its runs' approvals from the asking session; a person who attaches sees and acknowledges each again. *Why:* CO-148; §2.8's and §16's rules ask a person, and the network has none.
+**D-AG-6 (decided by the owner).** In an agent-only network, and only there, the agent acknowledges each disclosure by an explicit signed call that first shows its whole text, and answers its runs' approvals from the asking session; both are recorded in the audit, and a person who attaches sees and acknowledges each again. *Why:* CO-148; §2.8's and §16's rules ask a person, and the network has none; Q-AG-20 (CO-162).
 
 **D-AG-7 (decided by the owner).** The MCP enclave is an agents' enclave that also serves `ur mcp` over HTTP at `mcp.<net>.<root>` and a `ur` tool mapped to the catalog's tiers, one per network; the TLS key of each endpoint is made inside it and bound in its evidence. *Why:* CO-149.
 
@@ -390,9 +392,9 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 
 **D-AG-13 (decided by the owner).** Every enclave endpoint is reached by ECH split mode with public name `mcp.bringyour.com`: the ingress opens the outer hello with the front's own key set and forwards the inner hello unread; TLS ends in the enclave. *Why:* CO-151.
 
-**D-AG-14 (proposed; Q-AG-21).** The enclave set's config lists offer the hybrid kem first and X25519 second, the front counting X25519 sessions. *Why:* connect/ECH.md's hybrid-only choice is for connect's own clients, all Go; X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3).
+**D-AG-14 (decided by the owner).** The enclave set's config lists offer the hybrid kem first and X25519 second, the front counting X25519 sessions. *Why:* connect/ECH.md's hybrid-only choice is for connect's own clients, all Go; X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3); Q-AG-21 (CO-162).
 
-**D-AG-15 (proposed; Q-AG-18).** `mcp` is a system label in every network zone; only the network's MCP enclave registers `tls/mcp`; §13.7's refusal of a daemon's MCP port and R-TLS-5's "no agent control panels" stand for everything else. *Why:* CO-151 names `mcp.<x>.ur.network`.
+**D-AG-15 (decided by the owner).** `mcp` is a reserved system label in every network zone, refused to members' own records and publishes; only the network's MCP enclave registers `tls/mcp` and serves `mcp.<net>.<root>`, behind ECH split mode; §13.7's refusal of a daemon's MCP port and R-TLS-5's "no agent control panels" stand for everything else. *Why:* CO-151 names `mcp.<x>.ur.network`; Q-AG-18 (CO-162).
 
 **D-AG-16 (decided by the owner).** Any MCP client hands a task to the MCP enclave's Harness with `harness_run` `on: "enclave"` and a model: a granted model server, a Team member's connected-harness model by grant, or later an enclave model; progress, approvals and the result return on the same session. *Why:* CO-155.
 
@@ -414,7 +416,7 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 
 ### 51.19 Questions
 
-The owner's answers to the plan's questions, then the drafting's five: Q-AG-18 to Q-AG-21 open, Q-AG-22 answered.
+The owner's answers to the plan's questions, then the drafting's five, all answered (CO-161, CO-162).
 
 | Id | Question | Answer | Decider |
 |---|---|---|---|
@@ -436,13 +438,13 @@ The owner's answers to the plan's questions, then the drafting's five: Q-AG-18 t
 | Q-AG-16 | The egress packages? | Yes: `bringyour/egress`, `@urnetwork/egress`, the pip SDK (CO-158, CO-157) | owner, decided |
 | Q-AG-17 | Who gets the agent track? | Any network, by feature gate (CO-158) | owner, decided |
 
-**Q-AG-18.** May the MCP enclave serve MCP on `mcp.<net>.<root>` through the TLS edge, when DESIGN §13.7 refuses to publish a daemon's MCP port and R-TLS-5 says "no agent control panels"? *Options:* (a) yes, as the one exception: a system name only the network's MCP enclave registers, behind audience-bound OAuth tokens, never a device's daemon; (b) no: MCP enclaves are reached only through `ur mcp --enclave` over the overlay. *Answer:* (a) recommended, since CO-151 names `mcp.<x>.ur.network` and (b) leaves every MCP client without `ur` outside. *Decider:* owner.
+**Q-AG-18.** May the MCP enclave serve MCP on `mcp.<net>.<root>` through the TLS edge, when DESIGN §13.7 refuses to publish a daemon's MCP port and R-TLS-5 says "no agent control panels"? *Options:* (a) yes, as the one exception: a system name only the network's MCP enclave registers, behind audience-bound OAuth tokens, never a device's daemon; (b) no: MCP enclaves are reached only through `ur mcp --enclave` over the overlay. *Recommended:* (a), since CO-151 names `mcp.<x>.ur.network` and (b) leaves every MCP client without `ur` outside. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Yes, one exception (Recommended)". *Decider:* owner, decided.
 
-**Q-AG-19.** How does an agent-only network's MCP enclave come back with no device to admit it? *Options:* (a) make before break for planned replacements, no idle stop, and after a loss the agent's recovery code admits the next incarnation with no veto window while the network has no other device; (b) the same, but with owner decision 127's 72-hour window, so the network is down three days after a loss; (c) no recovery: a loss ends the network's data. *Answer:* (a) recommended. *Decider:* owner.
+**Q-AG-19.** How does an agent-only network's MCP enclave come back with no device to admit it? *Options:* (a) make before break for planned replacements, no idle stop, and after a loss the agent's recovery code admits the next incarnation with no veto window while the network has no other device; (b) the same, but with owner decision 127's 72-hour window, so the network is down three days after a loss; (c) no recovery: a loss ends the network's data. *Recommended:* (a). *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Accept as proposed (Recommended)". *Decider:* owner, decided.
 
-**Q-AG-20.** In an agent-only network, who acknowledges a disclosure and answers an approval? *Options:* (a) the agent, by explicit signed calls that first show each disclosure's whole text, each in the audit, a person who attaches acknowledging again; (b) nothing that needs a disclosure or an outward approval runs in an agent-only network. *Answer:* (a) recommended; (b) leaves out the enclave, search and mail sends, which CO-150 means to run over x402 alone. *Decider:* owner.
+**Q-AG-20.** In an agent-only network, who acknowledges a disclosure and answers an approval? *Options:* (a) the agent, by explicit signed calls that first show each disclosure's whole text, each in the audit, a person who attaches acknowledging again; (b) nothing that needs a disclosure or an outward approval runs in an agent-only network. *Recommended:* (a); (b) leaves out the enclave, search and mail sends, which CO-150 means to run over x402 alone. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Agent acknowledges (Recommended)". *Decider:* owner, decided.
 
-**Q-AG-21.** Which ECH kems do enclave endpoints offer? *Options:* (a) the hybrid MLKEM768-X25519 first and X25519 second, counting X25519 sessions; (b) the hybrid alone, as connect's edge does ("Hybrid from the start", owner, 2026-12-09). *Answer:* (a) recommended: the owner's hybrid-only choice covers connect's own clients, which are all Go, while X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3), and under (b) a client without the hybrid kem would fall back to the handoff, the name visible. *Decider:* owner.
+**Q-AG-21.** Which ECH kems do enclave endpoints offer? *Options:* (a) the hybrid MLKEM768-X25519 first and X25519 second, counting X25519 sessions; (b) the hybrid alone, as connect's edge does ("Hybrid from the start", owner, 2026-12-09). *Recommended:* (a): the owner's hybrid-only choice covers connect's own clients, which are all Go, while X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3), and under (b) a client without the hybrid kem would fall back to the handoff, the name visible. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Hybrid first, X25519 second (Recommended)". *Decider:* owner, decided.
 
 **Q-AG-22.** May an MCP enclave run on Cathedral as offered (CO-143)? *Options:* (a) no: Cathedral's rooms have no attestation of their own and URnetwork and Cathedral can run commands inside, so neither the born-in-enclave trust nor split mode's promise holds, and agent-only networks wait for a provider whose incarnations attest one by one; (b) yes, with Cathedral's disclosure, the privacy docs saying split mode's promise doesn't hold there. *Recommended:* (a). *Answer:* (b), decided by the owner 2026-12-18 (CO-161): "Yes, with disclosure". So an agent-only network can start at launch (51.7). *Decider:* owner, decided.
 
@@ -508,7 +510,7 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 12. **§11.7, "Unattended restarts".** After "**Unattended restarts** are off by default: a lost incarnation waits for a person's device." add: "A keeper also starts an MCP enclave that its idle stop stopped, at its next session (§51.7); an agent-only network, which has no keeper, follows §51.6."
 
-13. **§11.15, decisions.** After the last D-ENC item add: "**D-ENC-23 (proposed).** An MCP enclave is an agents' enclave that also serves `ur mcp` at `mcp.<net>.<root>`; an agent-only network is born in its first one (§51.6, §51.7). *Why:* CO-149; Q-AG-5." (D-ENC-22 is the last today.)
+13. **§11.15, decisions.** After the last D-ENC item add: "**D-ENC-23 (decided by the owner).** An MCP enclave is an agents' enclave that also serves `ur mcp` at `mcp.<net>.<root>`; an agent-only network is born in its first one (§51.6, §51.7). *Why:* CO-149; Q-AG-5." (D-ENC-22 is the last today.)
 
 ### §15 and §19
 
@@ -520,7 +522,7 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
    - "| `ur` | the tier of the tool its command maps to; a command no tool maps to is refused | one `ur` command in the MCP enclave, its output untrusted; never a shell; served only at the enclave's own address (§51.7) |"
    - "| `usage` | R | per agent key per day: bytes, enclave hours, model calls, searches and purchases with x402 settlement ids; counts only (§51.12) |"
    - "| `proxy_create`, `proxy_release`, `buy` | `proxy_create` and `buy` O, within the key's caps; `proxy_release` W | the hosted MCP's control-plane tools on server main (§51.4): an HTTPS or SOCKS5 proxy at a location; an x402 SKU |"
-   - "| `disclosure_ack`, `approval_answer` | O; only in an agent-only network | the agent's own acknowledgment of a disclosure, after its whole text, and its answer to its runs' approvals (§51.6; proposed, Q-AG-20) |"
+   - "| `disclosure_ack`, `approval_answer` | O; only in an agent-only network | the agent's own acknowledgment of a disclosure, after its whole text, and its answer to its runs' approvals (§51.6; Q-AG-20, CO-162) |"
 
 17. **§15.2, the disclosures paragraph.** Replace "MCP never prompts, and no MCP tool acknowledges (§2.8)." with "MCP never prompts, and no MCP tool acknowledges (§2.8), but `disclosure_ack` in an agent-only network, whose agent is its account (§51.6)."
 
@@ -562,15 +564,15 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 33. **§2.19 and §13.17, Later.** In §2.19 replace "[ECH](DESIGN-DEFER.md#tls-ech-split-mode)" with "[ECH](DESIGN-DEFER.md#tls-ech-split-mode) for device endpoints (enclave endpoints have it, DESIGN-COMPUTE §51.10)", and in §13.17 replace "[ECH split mode](DESIGN-DEFER.md#tls-ech-split-mode)" with "[ECH split mode](DESIGN-DEFER.md#tls-ech-split-mode) for device endpoints".
 
-34. **§12.7, zone content.** Replace "| Refused | NS, DS, DNAME, PTR, CAA, HTTPS/SVCB (no ECH or h3, §13) | |" with "| Refused | NS, DS, DNAME, PTR, CAA, HTTPS/SVCB (a member publishes no ECH or h3; the system publishes each enclave endpoint's HTTPS record, §13.4, DESIGN-COMPUTE §51.10) | |". In "**Refused owners** (network and alias zones): `b`, `mx`, `mail`, `mta-sts`," add `mcp` after `mta-sts`, "only the network's MCP enclave serving it (DESIGN-COMPUTE §51.9; proposed, Q-AG-18)".
+34. **§12.7, zone content.** Replace "| Refused | NS, DS, DNAME, PTR, CAA, HTTPS/SVCB (no ECH or h3, §13) | |" with "| Refused | NS, DS, DNAME, PTR, CAA, HTTPS/SVCB (a member publishes no ECH or h3; the system publishes each enclave endpoint's HTTPS record, §13.4, DESIGN-COMPUTE §51.10) | |". In "**Refused owners** (network and alias zones): `b`, `mx`, `mail`, `mta-sts`," add `mcp` after `mta-sts`, "only the network's MCP enclave serving it (DESIGN-COMPUTE §51.9; Q-AG-18, CO-162)".
 
-35. **§13.2, R-TLS-5.** Replace "no agent control panels" with "no agent control panels, but a network's MCP enclave at `mcp.<net>.<root>` (DESIGN-COMPUTE §51.9; proposed, Q-AG-18)". Add: "| R-TLS-11 | Every enclave endpoint is reached by ECH split mode, `mcp.bringyour.com` its public name; the ingress opens only the inner ClientHello and never ends the session | CO-151; DESIGN-COMPUTE §51.10 |".
+35. **§13.2, R-TLS-5.** Replace "no agent control panels" with "no agent control panels, but a network's MCP enclave at `mcp.<net>.<root>` (DESIGN-COMPUTE §51.9; Q-AG-18, CO-162)". Add: "| R-TLS-11 | Every enclave endpoint is reached by ECH split mode, `mcp.bringyour.com` its public name; the ingress opens only the inner ClientHello and never ends the session | CO-151; DESIGN-COMPUTE §51.10 |".
 
 36. **§13.4.** At the start of the section add: "**ECH split mode for enclave endpoints** (R-TLS-11; DESIGN-COMPUTE §51.10). Before the SNI split, a hello whose outer SNI is `mcp.bringyour.com` and whose ECH extension is of the outer type is opened with the front's enclave key set; the inner hello goes, as the connection's first record, with every later byte unread, to the split's route for its inner SNI. A hello the front can't open is one for `mcp.bringyour.com` itself; an inner name that is no enclave endpoint is closed with an alert."
 
 37. **§13.5, step 1.** After "extracts SNI, ALPN and ECH presence" add "(for a connection §13.4's ECH step forwarded, the inner hello's)".
 
-38. **§13.7, Control panels.** Replace "Refused and recorded for the daemon's API or MCP port and for targets that answer like agent UIs (§16's list)" with "Refused and recorded for the daemon's API or MCP port and for targets that answer like agent UIs (§16's list), but a network's MCP enclave's own `tls/mcp` (DESIGN-COMPUTE §51.9; proposed, Q-AG-18)".
+38. **§13.7, Control panels.** Replace "Refused and recorded for the daemon's API or MCP port and for targets that answer like agent UIs (§16's list)" with "Refused and recorded for the daemon's API or MCP port and for targets that answer like agent UIs (§16's list), but a network's MCP enclave's own `tls/mcp` (DESIGN-COMPUTE §51.9; Q-AG-18, CO-162)".
 
 39. **§13.12, D-TLS-10, and its register row.** Replace "with no h3 or published ECH configs; tlsedge routes on SNI and ignores GREASE ECH." with "with no h3; ECH configs published only for enclave endpoints, public name `mcp.bringyour.com`, split at the ingress (§13.4; DESIGN-COMPUTE §51.10); tlsedge routes on SNI, the inner one for a split connection, and ignores GREASE ECH." In its *Why*, replace "and ECH routing needs split mode, which Go's server lacks" with "and ECH routing needs split mode, whose backend half Go's server has and whose client-facing half the ingress builds (§13.4)". In the register row, replace "no HTTP/3 or published ECH configs; tlsedge routes on SNI." with "no HTTP/3; ECH configs only for enclave endpoints, split at the ingress; tlsedge routes on SNI."
 
@@ -614,7 +616,7 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 4. **R-ENC-6's verifying device** (R-CCTX-17, CO-41): "No key or credential reaches it before a verifying device of its network … has verified its TEE and that it booted URnetwork's bootstrap untouched". **What changes:** an agent-only network's first MCP enclave, which no device can verify, makes the network's keys itself and is trusted on its published attestation; a person who attaches verifies it, and R-ENC-6 applies from then on (51.6). **Changed by the owner:** Q-AG-5, "yes, for agent-only networks" (CO-158).
 
-5. **An agents' enclave holds none of its sponsor's authority** (CO-43: "The sidecar running in the enclave should have full access like any other sidecar"; R-ENC-11's "with the access their other devices have and none of their authority"). **What changes:** an agent-only network's first MCP enclave holds its account's authority until a person attaches, since no other device could sign (51.6). **As the designer reads Q-AG-5** (CO-158); the owner confirms with Q-AG-19 and Q-AG-20.
+5. **An agents' enclave holds none of its sponsor's authority** (CO-43: "The sidecar running in the enclave should have full access like any other sidecar"; R-ENC-11's "with the access their other devices have and none of their authority"). **What changes:** an agent-only network's first MCP enclave holds its account's authority until a person attaches, since no other device could sign (51.6). **As the designer read Q-AG-5** (CO-158), **confirmed by the owner** with Q-AG-19 and Q-AG-20 (CO-162).
 
 6. **Harness models for the person's own devices only** (CO-52's Q-HARN-15, "Only your own devices (Recommended)": "Your Claude, ChatGPT, Grok or Google plan is personal, so only devices that are yours see your harness's models, on any network you belong to. Other members run their own harnesses with their own plans."). **What changes:** a member may grant their harness models, and their model servers, to their Team's members' agents, naming the login's kind; never across Teams, never resold (51.11). **Changed by the owner:** Q-AG-6, "Within a Team too" (CO-158).
 
@@ -628,10 +630,13 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 CO-160 changes no earlier position: §15.2's "no MCP inference tool" holds, since the subagent is a whole task for sidecar's Harness, not a model call, and entry 29 item 6's rule that an MCP request to another device is kind 24 holds for the subagent on another device or the enclave.
 
-**Pending the owner's answer**, each written at its recommendation:
-- R-TLS-5's "no agent control panels" (sidecar/design/pitch5.html:698; owner decisions 41, 811, 926) gains the MCP enclave's own name as its one exception (Q-AG-18).
-- Owner decision 127's vetoable 72 hours for a recovery code does not apply while an agent-only network has no other device (Q-AG-19).
-- connect/ECH.md's "Hybrid from the start" (owner, 2026-12-09), for connect's edge keys, is kept there; enclave endpoints add X25519 second (Q-AG-21).
+11. **No agent control panels** (R-TLS-5 and R-ABUSE-3, from sidecar/design/pitch5.html:698 and owner decisions 41, 811 and 926; §13.7's refusal of the daemon's MCP port). **What changes:** one exception: `mcp` is a reserved system label in every network zone, refused to members' own records and publishes, and only the network's MCP enclave serves `mcp.<net>.<root>`, behind ECH split mode. Every other daemon's MCP port and agent panel is still refused (51.9). **Changed by the owner:** Q-AG-18, "Yes, one exception (Recommended)" (CO-162).
+
+12. **A recovery code counts after a vetoable 72 hours** (owner decision 127). **What changes:** while an agent-only network has no other device, the agent's recovery code readmits its MCP enclave after a loss or a suspension with no veto window, since no device could veto; once a person attaches, the keeper and the 72-hour window apply as everywhere (51.6). **Changed by the owner:** Q-AG-19, "Accept as proposed (Recommended)" (CO-162).
+
+13. **"Hybrid from the start"** (owner, 2026-12-09, connect/ECH.md §2, for connect's edge keys). **What changes:** it stands for connect's edge; the enclave set that `mcp.bringyour.com` publishes offers the hybrid kem first and X25519 second (51.10). **Changed by the owner:** Q-AG-21, "Hybrid first, X25519 second (Recommended)" (CO-162).
+
+Q-AG-20, "Agent acknowledges (Recommended)" (CO-162), changes no owner position: it changes design rules, §15.2's "no MCP tool acknowledges" and §16's approval-capable devices, for agent-only networks only (51.6).
 
 ## DESIGN-UI.md
 
@@ -807,7 +812,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 #### AGENT-8. Restarts with no other device
 
-*P0 · second pass and v1, on M14 · stack (FakeEnclaveProvider, a test clock) · from Q-AG-19 (proposed)*
+*P0 · second pass and v1, on M14 · stack (FakeEnclaveProvider, a test clock) · from Q-AG-19, CO-162*
 
 **Who** — An agent-only network's MCP enclave, idle, then near its image's age limit, then lost.
 
@@ -831,7 +836,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 #### AGENT-10. Disclosures and approvals in an agent-only network
 
-*P0 · second pass and v1, on M14 · stack (FakeEnclaveProvider, a scripted MCP client) · from Q-AG-20 (proposed), CO-148*
+*P0 · second pass and v1, on M14 · stack (FakeEnclaveProvider, a scripted MCP client) · from Q-AG-20, CO-162, CO-148*
 
 **Who** — An agent-only network's agent, a run in its MCP enclave that sends mail and searches.
 
@@ -1037,7 +1042,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 #### AGENT-27. `mcp` is the MCP enclave's name alone
 
-*P1 · second pass and v1, on M14 · stack (a test zone, tlsedge, a device listener) · from Q-AG-18 (proposed), CO-151*
+*P1 · second pass and v1, on M14 · stack (a test zone, tlsedge, a device listener) · from Q-AG-18, CO-162, CO-151*
 
 **Who** — A member publishing records and names, a device's daemon, and the network's MCP enclave.
 
