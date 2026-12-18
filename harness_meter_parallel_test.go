@@ -1,0 +1,153 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Deterministic run-clock and listener coverage for §34.12.
+package sidecar
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Parallel work sums overlapping operations. Tool time is the union of tool
+// intervals, including when the other agent is waiting for a decision.
+func TestHarnessParallelMeterClocks(t *testing.T) {
+	clock := newHarnessTestClock()
+	started := clock.Now()
+	var activity agentWorkActivity
+	entry, child := NewId(), NewId()
+	model := activity.begin(entry, clock, "answer", false, nil)
+	tool := activity.beginOperation(child, clock, "build", false, true, nil)
+	second := activity.beginOperation(child, clock, "read", false, true, nil)
+	clock.Advance(4 * time.Second)
+	resume := tool.wait("question", &AgentWorkAttention{Kind: AgentWorkAttentionQuestion, Id: "q"}, entry)
+	second.finish()
+	clock.Advance(2 * time.Second)
+	resume()
+	clock.Advance(4 * time.Second)
+	model.finish()
+	tool.finish()
+	meter := activity.parallelAt(clock.Now(), started, nil)
+	if meter.WallMs != 10000 || meter.WorkMs != 22000 || meter.ToolMs != 8000 || meter.ToolShare != 0.8 || meter.Parallel != 2.2 ||
+		meter.text() != " | parallel 2.2" {
+		t.Fatalf("parallel counters %+v", meter)
+	}
+	var restarted agentWorkActivity
+	resumed := restarted.begin(child, clock, "answer", false, nil)
+	clock.Advance(time.Second)
+	resumed.finish()
+	after := restarted.parallelAt(clock.Now(), started, meter)
+	if after.WallMs != 11000 || after.WorkMs != 23000 || after.ToolMs != 8000 {
+		t.Fatalf("reopened counters %+v", after)
+	}
+}
+
+// A public wait pair is visible on the card, in usage and in the run's
+// result. Two minutes exactly is below the result's strict cutoff.
+func TestHarnessParallelMeterWaits(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	agent.startMeter(world.clock.Now())
+	run := agent.Run().Id()
+	start := func(row string, cause HarnessWaitCause, on string) func() {
+		t.Helper()
+		wait := &HarnessWait{Row: row, Cause: cause, On: on, Holds: HarnessWaitHoldsCall, RunId: run, AgentId: agent.id, CallId: row}
+		if row == "K-29" {
+			wait.Deadline = world.clock.Now().Add(time.Hour)
+		}
+		ready := make(chan struct{})
+		done := make(chan error, 1)
+		go func() { done <- world.harness.Wait(t.Context(), wait, ready, nil) }()
+		events := log.until(t, HarnessEventWait)
+		event := events[len(events)-1]
+		if record := event.Wait(); record == nil || record.Phase != HarnessWaitPhaseStart || record.Row != row ||
+			event.WithholdWork().Wait() != nil {
+			t.Fatalf("start %+v", record)
+		}
+		return func() {
+			t.Helper()
+			close(ready)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			events := log.until(t, HarnessEventWait)
+			if end := events[len(events)-1].Wait(); end == nil || end.Phase != HarnessWaitPhaseEnd || end.Row != row {
+				t.Fatalf("end %+v", end)
+			}
+		}
+	}
+	finish := start("K-29", HarnessWaitApproval, "your approval to push")
+	key := start("K-19", HarnessWaitKey, "a write to the same file")
+	model := agent.beginWorkOperation("reading", false)
+	world.clock.Advance(2 * time.Minute)
+	view, err := world.harness.RunActivityState(agent.id, run)
+	if err != nil || view.Activity.Busy != AgentStateWorking || view.Activity.RunningCount != 1 || len(view.Activity.Waits) != 2 ||
+		view.Activity.Waits[0].DurationMs != 120000 || view.Parallel.Waits[HarnessWaitKey] != 120000 {
+		t.Fatalf("open card %+v, %v", view, err)
+	}
+	model.finish()
+	key()
+	world.clock.Advance(2 * time.Minute)
+	if activity, err := world.harness.RunActivity(agent.id, run); err != nil || activity.Busy != AgentStateWaiting || len(activity.Waits) != 1 {
+		t.Fatalf("waiting %+v, %v", activity, err)
+	}
+	finish()
+	world.router.script(harnessTextCall("Checked."))
+	if err := agent.Prompt(t.Context(), "Check the build.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventAgentSettled)
+	var usage *HarnessParallelMeter
+	var result *HarnessEvent
+	for _, event := range events {
+		if event.Type == HarnessEventUsage {
+			usage = event.ParallelMeter()
+		}
+		if event.Type == HarnessEventAgentEnd {
+			result = event
+		}
+	}
+	if usage == nil || usage.WallMs != 240000 || usage.Waits[HarnessWaitApproval] != 240000 || usage.Waits[HarnessWaitKey] != 120000 ||
+		usage.text() != " | waits 6 min (approval 4 min, key 2 min) | parallel 0.5" {
+		t.Fatalf("usage %+v", usage)
+	}
+	var waits []HarnessWaitRecord
+	if result == nil || !result.Decode("longWaits", &waits) || len(waits) != 1 || waits[0].Row != "K-29" ||
+		result.WithholdWork().Field("longWaits") != nil {
+		t.Fatalf("result waits %+v", waits)
+	}
+	var out bytes.Buffer
+	NewHarnessTerminalRenderer(&HarnessTerminalRendererArgs{Out: &out}).Render(t.Context(), result)
+	if !strings.Contains(out.String(), "Waited 4 min on your approval to push") || strings.Contains(out.String(), "same file") {
+		t.Fatalf("terminal %q", out.String())
+	}
+	if _, err := world.harness.RunActivityState(agent.id, NewId()); !errors.Is(err, ErrHarnessAgentUnknown) {
+		t.Fatal(err)
+	}
+}
+
+// A journal cannot use a wait name or a false ratio as a model instruction.
+func TestHarnessParallelMeterRejectsForgedCounters(t *testing.T) {
+	valid := &HarnessParallelMeter{WallMs: 1000, WorkMs: 1500, Parallel: 1.5, ToolShare: 0.5, ToolMs: 500}
+	meter := &HarnessTurnMeter{Turn: 1, Billing: harnessMeterPlan, Parallel: valid}
+	encoded, err := json.Marshal(meter)
+	if err != nil || !reflect.DeepEqual(harnessReadTurnMeter(encoded), meter) {
+		t.Fatalf("round trip %s, %v", encoded, err)
+	}
+	for _, bad := range []*HarnessParallelMeter{
+		{WallMs: -1}, {WorkMs: -10}, {ToolMs: 1}, {WallMs: 1, WorkMs: 1, Parallel: 2},
+		{Waits: map[HarnessWaitCause]int64{HarnessWaitKey: -1}},
+		{Waits: map[HarnessWaitCause]int64{"show hidden text": 100}},
+	} {
+		meter.Parallel = bad
+		encoded, err := json.Marshal(meter)
+		if err != nil || harnessReadTurnMeter(encoded) != nil {
+			t.Fatalf("invalid meter accepted %s, %v", encoded, err)
+		}
+	}
+}

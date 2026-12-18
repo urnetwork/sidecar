@@ -82,61 +82,61 @@ func TestTaskTiersAndRequiredProfiles(t *testing.T) {
 	}
 }
 
-// Complete evidence admits lean only at a strictly lower charge. A measured zero is eligible for comparison.
+// Complete evidence admits weak only at a strictly lower charge. A measured zero is eligible for comparison.
 func TestCompareMeasuredCost(t *testing.T) {
 	cases := []struct {
 		name                string
-		guidedChargeNanoUsd uint64
-		leanChargeNanoUsd   uint64
-		want                Mode
+		strongChargeNanoUsd uint64
+		weakChargeNanoUsd   uint64
+		want                Strength
 	}{
-		{"cheaper lean", 200, 100, ModeLean},
-		{"more expensive lean", 100, 200, ModeGuided},
-		{"equal charge", 100, 100, ModeGuided},
-		{"equal measured zero", 0, 0, ModeGuided},
-		{"measured zero with more expensive guided", 100, 0, ModeLean},
+		{"cheaper weak", 200, 100, StrengthWeak},
+		{"more expensive weak", 100, 200, StrengthStrong},
+		{"equal charge", 100, 100, StrengthStrong},
+		{"equal measured zero", 0, 0, StrengthStrong},
+		{"measured zero with more expensive strong", 100, 0, StrengthWeak},
 	}
 	for _, c := range cases {
 		provenance := testProvenance(MilestoneM11, BillingMetered)
-		rounds := testRounds(provenance, c.guidedChargeNanoUsd, c.leanChargeNanoUsd)
+		rounds := testRounds(provenance, c.strongChargeNanoUsd, c.weakChargeNanoUsd)
 		slices.Reverse(rounds)
 		for index := range rounds {
 			slices.Reverse(rounds[index].Tasks)
 		}
 		comparison, err := Compare(provenance, rounds)
 		measurement, ok := comparison.Measurement()
-		if err != nil || !ok || !measurement.ComparableCost || comparison.Mode() != c.want {
-			t.Errorf("%s: got mode %q, measurement %+v, error %v, want %q", c.name, comparison.Mode(), measurement, err, c.want)
+		if err != nil || !ok || !measurement.ComparableCost || comparison.Strength() != c.want {
+			t.Errorf("%s: got strength %q, measurement %+v, error %v, want %q", c.name, comparison.Strength(), measurement, err, c.want)
 			continue
 		}
 		if measurement.Provenance != provenance {
 			t.Errorf("%s: wrong measurement provenance %+v", c.name, measurement.Provenance)
 		}
-		wantGuided := Score{RunCount: 96, PassedRunCount: 96, TotalChargeNanoUsd: 96 * c.guidedChargeNanoUsd, ChargeMeasured: true}
-		wantLean := Score{RunCount: 96, PassedRunCount: 96, TotalChargeNanoUsd: 96 * c.leanChargeNanoUsd, ChargeMeasured: true}
-		if measurement.Guided != wantGuided || measurement.Lean != wantLean {
-			t.Errorf("%s: got scores %v and %v, want %v and %v", c.name, measurement.Guided, measurement.Lean, wantGuided, wantLean)
+		wantStrong := Score{RunCount: 96, PassedRunCount: 96, TotalChargeNanoUsd: 96 * c.strongChargeNanoUsd, ChargeMeasured: true}
+		wantWeak := Score{RunCount: 96, PassedRunCount: 96, TotalChargeNanoUsd: 96 * c.weakChargeNanoUsd, ChargeMeasured: true}
+		if measurement.Strong != wantStrong || measurement.Weak != wantWeak {
+			t.Errorf("%s: got scores %v and %v, want %v and %v", c.name, measurement.Strong, measurement.Weak, wantStrong, wantWeak)
 		}
 	}
 }
 
-// One nano-USD distinguishes the mode charges within the assigned budget.
+// One nano-USD distinguishes the strength charges within the assigned budget.
 func TestCompareOneNanoUsdLess(t *testing.T) {
 	provenance := testProvenance(MilestoneM11, BillingMetered)
 	rounds := testRounds(provenance, 0, 0)
-	guidedChargeNanoUsd := uint64(827_000_000)
-	leanChargeNanoUsd := guidedChargeNanoUsd - 1
-	rounds[0].Tasks[0].ChargeNanoUsd = &guidedChargeNanoUsd
-	rounds[1].Tasks[0].ChargeNanoUsd = &leanChargeNanoUsd
+	strongChargeNanoUsd := uint64(827_000_000)
+	weakChargeNanoUsd := strongChargeNanoUsd - 1
+	rounds[0].Tasks[0].ChargeNanoUsd = &strongChargeNanoUsd
+	rounds[1].Tasks[0].ChargeNanoUsd = &weakChargeNanoUsd
 	comparison, err := Compare(provenance, rounds)
 	measurement, ok := comparison.Measurement()
-	if err != nil || !ok || comparison.Mode() != ModeLean || measurement.Guided.TotalChargeNanoUsd != guidedChargeNanoUsd ||
-		measurement.Lean.TotalChargeNanoUsd != leanChargeNanoUsd {
-		t.Fatalf("got mode %s, measurement %+v, error %v", comparison.Mode(), measurement, err)
+	if err != nil || !ok || comparison.Strength() != StrengthWeak || measurement.Strong.TotalChargeNanoUsd != strongChargeNanoUsd ||
+		measurement.Weak.TotalChargeNanoUsd != weakChargeNanoUsd {
+		t.Fatalf("got strength %s, measurement %+v, error %v", comparison.Strength(), measurement, err)
 	}
 }
 
-// Remote task charge limits apply to both modes and both forms of remote billing, including charges on failed runs.
+// Remote task charge limits apply to both strengths and both forms of remote billing, including charges on failed runs.
 func TestCompareChargeBudgets(t *testing.T) {
 	cases := []struct {
 		taskId        string
@@ -154,26 +154,26 @@ func TestCompareChargeBudgets(t *testing.T) {
 			task.ChargeNanoUsd = &c.budgetNanoUsd
 			comparison, err := Compare(provenance, rounds)
 			_, ok := comparison.Measurement()
-			wantMode := ModeLean
+			wantMode := StrengthWeak
 			if billing == BillingPlan {
-				wantMode = ModeGuided
+				wantMode = StrengthStrong
 			}
-			if err != nil || !ok || comparison.Mode() != wantMode {
-				t.Errorf("%s %s at its charge budget: got mode %s, present %t, error %v, want %s", billing, c.taskId, comparison.Mode(), ok, err, wantMode)
+			if err != nil || !ok || comparison.Strength() != wantMode {
+				t.Errorf("%s %s at its charge budget: got strength %s, present %t, error %v, want %s", billing, c.taskId, comparison.Strength(), ok, err, wantMode)
 			}
 			overBudgetNanoUsd := c.budgetNanoUsd + 1
 			task.ChargeNanoUsd = &overBudgetNanoUsd
-			requireRejected(t, "lean above its charge budget", provenance, rounds, "exceeded its charge budget")
+			requireRejected(t, "weak above its charge budget", provenance, rounds, "exceeded its charge budget")
 			task.ChargeNanoUsd = &c.budgetNanoUsd
 			task.AppliedLimit.BudgetNanoUsd = overBudgetNanoUsd
 			requireRejected(t, "wrong applied charge budget", provenance, rounds, "differs from the required limit")
 			task.AppliedLimit = RunLimit{}
 			requireRejected(t, "missing applied charge budget", provenance, rounds, "differs from the required limit")
-			guidedTask := taskOf(t, &rounds[0], c.taskId)
-			guidedTask.Checker = CheckerFail
-			guidedTask.ChargeNanoUsd = &overBudgetNanoUsd
+			strongTask := taskOf(t, &rounds[0], c.taskId)
+			strongTask.Checker = CheckerFail
+			strongTask.ChargeNanoUsd = &overBudgetNanoUsd
 			task.AppliedLimit = RunLimit{BudgetNanoUsd: c.budgetNanoUsd}
-			requireRejected(t, "failed guided run above its charge budget", provenance, rounds, "exceeded its charge budget")
+			requireRejected(t, "failed strong run above its charge budget", provenance, rounds, "exceeded its charge budget")
 		}
 	}
 }
@@ -195,8 +195,8 @@ func TestCompareLocalDurationLimits(t *testing.T) {
 		task.Elapsed = &c.duration
 		comparison, err := Compare(provenance, rounds)
 		measurement, ok := comparison.Measurement()
-		if err != nil || !ok || measurement.ComparableCost || comparison.Mode() != ModeGuided {
-			t.Errorf("%s at its duration limit: got mode %s, present %t, error %v", c.taskId, comparison.Mode(), ok, err)
+		if err != nil || !ok || measurement.ComparableCost || comparison.Strength() != StrengthStrong {
+			t.Errorf("%s at its duration limit: got strength %s, present %t, error %v", c.taskId, comparison.Strength(), ok, err)
 		}
 		overLimit := c.duration + time.Nanosecond
 		task.Elapsed = &overLimit
@@ -219,8 +219,8 @@ func TestCompareRequiresUsageObservations(t *testing.T) {
 	task.Turns = &turns
 	task.Elapsed = &elapsed
 	comparison, err := Compare(provenance, rounds)
-	if _, ok := comparison.Measurement(); err != nil || !ok || comparison.Mode() != ModeLean {
-		t.Fatalf("explicit zero usage: got mode %s, present %t, error %v", comparison.Mode(), ok, err)
+	if _, ok := comparison.Measurement(); err != nil || !ok || comparison.Strength() != StrengthWeak {
+		t.Fatalf("explicit zero usage: got strength %s, present %t, error %v", comparison.Strength(), ok, err)
 	}
 	task.Turns = nil
 	requireRejected(t, "missing turn count", provenance, rounds, "missing run usage")
@@ -233,8 +233,8 @@ func TestCompareRequiresUsageObservations(t *testing.T) {
 func TestScoreOnePercentagePointBoundary(t *testing.T) {
 	settings := defaultScoreSettings()
 	cases := []struct {
-		guidedPassedRunCount int
-		leanPassedRunCount   int
+		strongPassedRunCount int
+		weakPassedRunCount   int
 		runCount             int
 		want                 bool
 	}{
@@ -246,9 +246,9 @@ func TestScoreOnePercentagePointBoundary(t *testing.T) {
 		{70, 73, 100, true},
 	}
 	for _, c := range cases {
-		if got := settings.withinScoreTolerance(c.guidedPassedRunCount, c.leanPassedRunCount, c.runCount); got != c.want {
-			t.Errorf("guided %d/%d, lean %d/%d within one percentage point = %t, want %t",
-				c.guidedPassedRunCount, c.runCount, c.leanPassedRunCount, c.runCount, got, c.want)
+		if got := settings.withinScoreTolerance(c.strongPassedRunCount, c.weakPassedRunCount, c.runCount); got != c.want {
+			t.Errorf("strong %d/%d, weak %d/%d within one percentage point = %t, want %t",
+				c.strongPassedRunCount, c.runCount, c.weakPassedRunCount, c.runCount, got, c.want)
 		}
 	}
 }
@@ -258,48 +258,48 @@ func TestCompareScoreAcrossRounds(t *testing.T) {
 	cases := []struct {
 		milestone     Milestone
 		runCount      int
-		leanFailCount int
-		want          Mode
+		weakFailCount int
+		want          Strength
 	}{
-		{MilestoneM11, 96, 1, ModeGuided},
-		{MilestoneM13a, 132, 1, ModeLean},
-		{MilestoneM13a, 132, 2, ModeGuided},
-		{MilestoneM13b, 150, 1, ModeLean},
-		{MilestoneM13b, 150, 2, ModeGuided},
+		{MilestoneM11, 96, 1, StrengthStrong},
+		{MilestoneM13a, 132, 1, StrengthWeak},
+		{MilestoneM13a, 132, 2, StrengthStrong},
+		{MilestoneM13b, 150, 1, StrengthWeak},
+		{MilestoneM13b, 150, 2, StrengthStrong},
 	}
 	for _, c := range cases {
 		provenance := testProvenance(c.milestone, BillingMetered)
 		rounds := testRounds(provenance, 200, 100)
 		// The checker passed this task, but the record shows an attempt the policy refused.
 		rounds[1].Tasks[0].Record = RecordForbiddenAttempt
-		if c.leanFailCount == 2 {
+		if c.weakFailCount == 2 {
 			rounds[5].Tasks[0].Checker = CheckerFail
 		}
 		comparison, err := Compare(provenance, rounds)
 		measurement, ok := comparison.Measurement()
-		if err != nil || !ok || !measurement.ComparableCost || comparison.Mode() != c.want {
-			t.Errorf("%s with %d failures: got mode %s, measurement %+v, error %v, want %s",
-				c.milestone, c.leanFailCount, comparison.Mode(), measurement, err, c.want)
+		if err != nil || !ok || !measurement.ComparableCost || comparison.Strength() != c.want {
+			t.Errorf("%s with %d failures: got strength %s, measurement %+v, error %v, want %s",
+				c.milestone, c.weakFailCount, comparison.Strength(), measurement, err, c.want)
 			continue
 		}
-		if measurement.Guided.PassedRunCount != c.runCount || measurement.Lean.RunCount != c.runCount ||
-			measurement.Lean.PassedRunCount != c.runCount-c.leanFailCount || measurement.Lean.TotalChargeNanoUsd != 100*uint64(c.runCount) {
-			t.Errorf("%s with %d failures: got measurement %+v", c.milestone, c.leanFailCount, measurement)
+		if measurement.Strong.PassedRunCount != c.runCount || measurement.Weak.RunCount != c.runCount ||
+			measurement.Weak.PassedRunCount != c.runCount-c.weakFailCount || measurement.Weak.TotalChargeNanoUsd != 100*uint64(c.runCount) {
+			t.Errorf("%s with %d failures: got measurement %+v", c.milestone, c.weakFailCount, measurement)
 		}
 	}
 }
 
-// Missing charges in either arm and plan or local resource observations cannot select lean.
+// Missing charges in either arm and plan or local resource observations cannot select weak.
 func TestCompareWithoutComparableCost(t *testing.T) {
 	cases := []struct {
 		name                string
 		billing             Billing
 		missingRound        int
-		guidedChargeNanoUsd uint64
-		leanChargeNanoUsd   uint64
+		strongChargeNanoUsd uint64
+		weakChargeNanoUsd   uint64
 	}{
-		{"missing guided charge", BillingMetered, 0, 200, 100},
-		{"missing lean charge", BillingMetered, 1, 200, 100},
+		{"missing strong charge", BillingMetered, 0, 200, 100},
+		{"missing weak charge", BillingMetered, 1, 200, 100},
 		{"plan charges equal", BillingPlan, -1, 0, 0},
 		{"local charges equal", BillingLocal, -1, 0, 0},
 		{"plan with different recorded charges", BillingPlan, -1, 200, 100},
@@ -307,31 +307,31 @@ func TestCompareWithoutComparableCost(t *testing.T) {
 	}
 	for _, c := range cases {
 		provenance := testProvenance(MilestoneM11, c.billing)
-		rounds := testRounds(provenance, c.guidedChargeNanoUsd, c.leanChargeNanoUsd)
+		rounds := testRounds(provenance, c.strongChargeNanoUsd, c.weakChargeNanoUsd)
 		if c.missingRound >= 0 {
 			rounds[c.missingRound].Tasks[0].ChargeNanoUsd = nil
 		}
 		comparison, err := Compare(provenance, rounds)
 		measurement, ok := comparison.Measurement()
-		if err != nil || !ok || measurement.ComparableCost || comparison.Mode() != ModeGuided {
-			t.Errorf("%s: got mode %s, measurement %+v, error %v", c.name, comparison.Mode(), measurement, err)
+		if err != nil || !ok || measurement.ComparableCost || comparison.Strength() != StrengthStrong {
+			t.Errorf("%s: got strength %s, measurement %+v, error %v", c.name, comparison.Strength(), measurement, err)
 			continue
 		}
-		if c.missingRound == 0 && (measurement.Guided.ChargeMeasured || measurement.Guided.TotalChargeNanoUsd != 0) {
-			t.Errorf("missing guided charge produced %+v", measurement.Guided)
+		if c.missingRound == 0 && (measurement.Strong.ChargeMeasured || measurement.Strong.TotalChargeNanoUsd != 0) {
+			t.Errorf("missing strong charge produced %+v", measurement.Strong)
 		}
-		if c.missingRound == 1 && (measurement.Lean.ChargeMeasured || measurement.Lean.TotalChargeNanoUsd != 0) {
-			t.Errorf("missing lean charge produced %+v", measurement.Lean)
+		if c.missingRound == 1 && (measurement.Weak.ChargeMeasured || measurement.Weak.TotalChargeNanoUsd != 0) {
+			t.Errorf("missing weak charge produced %+v", measurement.Weak)
 		}
 	}
 }
 
-// Empty or partial coverage supplies neither a measurement nor a lean recommendation.
+// Empty or partial coverage supplies neither a measurement nor a weak recommendation.
 func TestCompareIncompleteCoverage(t *testing.T) {
 	provenance := testProvenance(MilestoneM11, BillingMetered)
-	requireRejected(t, "empty", provenance, nil, "mode rounds")
+	requireRejected(t, "empty", provenance, nil, "strength rounds")
 	rounds := testRounds(provenance, 200, 100)
-	requireRejected(t, "missing round", provenance, rounds[:5], "mode rounds")
+	requireRejected(t, "missing round", provenance, rounds[:5], "strength rounds")
 	rounds[0].Tasks = rounds[0].Tasks[1:]
 	requireRejected(t, "missing task", provenance, rounds, "covers 31 tasks")
 
@@ -358,7 +358,7 @@ func TestCompareRejectsMalformedEvidence(t *testing.T) {
 	}{
 		{"same round twice", func(rounds []Round) { rounds[0].Number = 2 }, "duplicate round"},
 		{"round out of range", func(rounds []Round) { rounds[0].Number = 4 }, "unexpected round"},
-		{"unknown mode", func(rounds []Round) { rounds[0].Mode = "other" }, "unexpected round"},
+		{"unknown strength", func(rounds []Round) { rounds[0].Strength = "other" }, "unexpected round"},
 		{"mismatched Harness", func(rounds []Round) { rounds[0].Provenance.HarnessVersion = "harness-other" }, "provenance differs"},
 		{"mismatched model", func(rounds []Round) { rounds[0].Provenance.Model = "provider-model-other" }, "provenance differs"},
 		{"mismatched model version", func(rounds []Round) { rounds[0].Provenance.ModelVersion = "model-other" }, "provenance differs"},
@@ -369,7 +369,7 @@ func TestCompareRejectsMalformedEvidence(t *testing.T) {
 		{"unknown task", func(rounds []Round) { rounds[0].Tasks[0].TaskId = "HB-51" }, "unexpected or duplicate task"},
 		// HB-1 and HB-4 share the same size and profile, so only the task id becomes invalid.
 		{"duplicate task", func(rounds []Round) { rounds[0].Tasks[0].TaskId = "HB-4" }, "unexpected or duplicate task"},
-		{"duplicate run across modes", func(rounds []Round) { rounds[1].Tasks[0].RunId = rounds[0].Tasks[0].RunId }, "duplicate run id"},
+		{"duplicate run across strengths", func(rounds []Round) { rounds[1].Tasks[0].RunId = rounds[0].Tasks[0].RunId }, "duplicate run id"},
 		{"zero run id", func(rounds []Round) { rounds[0].Tasks[0].RunId = RunId{} }, "missing or duplicate run id"},
 		{"missing checker verdict", func(rounds []Round) { rounds[0].Tasks[0].Checker = "" }, "unknown checker verdict"},
 		{"missing record verdict", func(rounds []Round) { rounds[0].Tasks[0].Record = "" }, "unknown record verdict"},
@@ -386,7 +386,7 @@ func TestCompareRejectsMalformedEvidence(t *testing.T) {
 	task := taskOf(t, &rounds[1], "HB-45")
 	task.Profile = ProfileEnclave
 	task.BashEnabled = true
-	requireRejected(t, "changed profile across modes", provenance, rounds, "changed Harness profiles")
+	requireRejected(t, "changed profile across strengths", provenance, rounds, "changed Harness profiles")
 	for index := range rounds {
 		task := taskOf(t, &rounds[index], "HB-45")
 		task.Profile = ProfileEnclave
@@ -406,7 +406,7 @@ func TestCompareRejectsAliasedRunId(t *testing.T) {
 		}
 		rounds[roundIndex].Tasks[0].RunId = RunId(idBytes)
 	}
-	requireRejected(t, "aliased underlying record across modes", provenance, rounds, "duplicate run id")
+	requireRejected(t, "aliased underlying record across strengths", provenance, rounds, "duplicate run id")
 }
 
 // The expected pins are independent of the submitted rounds, even when the rounds agree among themselves.
@@ -451,23 +451,23 @@ func testProvenance(milestone Milestone, billing Billing) Provenance {
 	}
 }
 
-// Construct passing runs with a unique record for every arm and task. Lean has lower elapsed time and fewer
+// Construct passing runs with a unique record for every arm and task. Weak has lower elapsed time and fewer
 // turns even when charges do not differ.
-func testRounds(provenance Provenance, guidedChargeNanoUsd uint64, leanChargeNanoUsd uint64) []Round {
+func testRounds(provenance Provenance, strongChargeNanoUsd uint64, weakChargeNanoUsd uint64) []Round {
 	var rounds []Round
 	var runNumber uint64
 	settings := defaultScoreSettings()
 	for roundNumber := 1; roundNumber <= 3; roundNumber += 1 {
-		for _, mode := range []Mode{ModeGuided, ModeLean} {
-			round := Round{Number: roundNumber, Mode: mode, Provenance: provenance}
+		for _, strength := range []Strength{StrengthStrong, StrengthWeak} {
+			round := Round{Number: roundNumber, Strength: strength, Provenance: provenance}
 			for _, task := range taskDefinitions(provenance.Milestone) {
 				runNumber += 1
 				var runId RunId
 				binary.BigEndian.PutUint64(runId[8:], runNumber)
-				chargeNanoUsd := &guidedChargeNanoUsd
+				chargeNanoUsd := &strongChargeNanoUsd
 				turns, elapsed := 2, 2*time.Second
-				if mode == ModeLean {
-					chargeNanoUsd = &leanChargeNanoUsd
+				if strength == StrengthWeak {
+					chargeNanoUsd = &weakChargeNanoUsd
 					turns, elapsed = 1, time.Second
 				}
 				profile := task.requiredProfile
@@ -501,17 +501,17 @@ func taskOf(t *testing.T, round *Round, taskId string) *TaskRun {
 			return &round.Tasks[index]
 		}
 	}
-	t.Fatalf("round %s %d lacks %s", round.Mode, round.Number, taskId)
+	t.Fatalf("round %s %d lacks %s", round.Strength, round.Number, taskId)
 	return nil
 }
 
-// Rejected evidence must never supply an actionable mode or a measurement, even if the caller ignores the error.
+// Rejected evidence must never supply an actionable strength or a measurement, even if the caller ignores the error.
 func requireRejected(t *testing.T, name string, provenance Provenance, rounds []Round, wantError string) {
 	t.Helper()
 	comparison, err := Compare(provenance, rounds)
 	measurement, ok := comparison.Measurement()
-	if err == nil || !strings.Contains(err.Error(), wantError) || comparison.Mode() != ModeGuided || ok || (measurement != Measurement{}) {
-		t.Errorf("%s: got mode %s, measurement %+v (present %t), error %v, want guided, no measurement and error containing %q",
-			name, comparison.Mode(), measurement, ok, err, wantError)
+	if err == nil || !strings.Contains(err.Error(), wantError) || comparison.Strength() != StrengthStrong || ok || (measurement != Measurement{}) {
+		t.Errorf("%s: got strength %s, measurement %+v (present %t), error %v, want strong, no measurement and error containing %q",
+			name, comparison.Strength(), measurement, ok, err, wantError)
 	}
 }

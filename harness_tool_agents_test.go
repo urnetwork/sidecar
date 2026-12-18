@@ -113,7 +113,10 @@ func TestHarnessTaintedPromptTaintsReceiver(t *testing.T) {
 // and the result reads untrusted; the child's marks join the parent's.
 func TestHarnessTaintedChildAnswerTaintsParent(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
-	world := newHarnessLaunchTestWorld(t, router, nil)
+	// Exercise agent_wait alone, as for a worker whose pushed answers are disabled.
+	settings := DefaultHarnessSettings()
+	settings.PushChildAnswers = false
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
 	child, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "reader", Model: harnessTestModel})
 	if err != nil {
@@ -147,7 +150,10 @@ func TestHarnessTaintedChildAnswerTaintsParent(t *testing.T) {
 // is still at work, on the Harness's clock.
 func TestHarnessUntaintedChildAnswerLeavesParent(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
-	world := newHarnessLaunchTestWorld(t, router, nil)
+	// Exercise agent_wait alone, as for a worker whose pushed answers are disabled.
+	settings := DefaultHarnessSettings()
+	settings.PushChildAnswers = false
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
 	router.script(harnessTextCall("all tests pass"))
 	child, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "tester", Model: harnessTestModel,

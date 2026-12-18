@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Covers catalog preparation for lean tool loading and dispatch through the existing approval gate.
+// Covers catalog preparation for weak tool loading and dispatch through the existing approval gate.
 
 package sidecar
 
@@ -63,7 +63,7 @@ func TestHarnessToolsLoadProposesOrderedCatalog(t *testing.T) {
 		t.Fatalf("loaded write tool resolved to %v, registration %v", tool, spec)
 	}
 	if !slices.Equal(current.names, []string{"read"}) || !slices.Equal(current.skills, []*HarnessToolSkill{shared}) || current.declarations != nil {
-		t.Fatalf("guided names %v, skills %v, declarations %v", current.names, current.skills, current.declarations)
+		t.Fatalf("strong names %v, skills %v, declarations %v", current.names, current.skills, current.declarations)
 	}
 	if _, _, ok := current.tool("post"); ok {
 		t.Fatal("the current catalog already dispatches post")
@@ -103,12 +103,12 @@ func TestHarnessToolsLoadRejectsIneligibleNamesAtomically(t *testing.T) {
 		harnessTestSpec(&harnessTestTool{name: "list"}, true, HarnessProfileLocal),
 		harnessTestSpec(&harnessTestTool{name: "bash"}, true, HarnessProfileEnclave),
 	)
-	// The guided named selection skips even explicitly named tools whose entitlement is unavailable.
-	guided, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read", "feature"}, "", 100)
-	if err != nil || guided == nil || !slices.Equal(guided.names, []string{"read"}) {
-		t.Fatalf("guided catalog: set %v, error %v", guided, err)
+	// The strong named selection skips even explicitly named tools whose entitlement is unavailable.
+	strong, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read", "feature"}, "", 100)
+	if err != nil || strong == nil || !slices.Equal(strong.names, []string{"read"}) {
+		t.Fatalf("strong catalog: set %v, error %v", strong, err)
 	}
-	current, err := guided.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, nil, "", 100)
+	current, err := strong.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, nil, "", 100)
 	if err != nil || current == nil || len(current.declarations) != 1 {
 		t.Fatalf("strict catalog: set %v, error %v", current, err)
 	}
@@ -253,15 +253,15 @@ func TestHarnessToolsLoadRejectsInvalidDeclarationText(t *testing.T) {
 		harnessTestSpec(description, true, HarnessProfileLocal),
 		skillName, skillBody, valid,
 	)
-	guided, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read"}, "core-\xff", 100)
-	if err != nil || guided == nil {
-		t.Fatalf("guided catalog: set %v, error %v", guided, err)
+	strong, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read"}, "core-\xff", 100)
+	if err != nil || strong == nil {
+		t.Fatalf("strong catalog: set %v, error %v", strong, err)
 	}
-	if next, err := guided.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{"list"}, "core-\xff", 100); next != nil || !errors.Is(err, errHarnessToolTextInvalid) {
+	if next, err := strong.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{"list"}, "core-\xff", 100); next != nil || !errors.Is(err, errHarnessToolTextInvalid) {
 		t.Fatalf("invalid effective core skill: set %v, error %v", next, err)
 	}
 	const core = "core skill"
-	current, err := guided.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, nil, core, 100)
+	current, err := strong.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, nil, core, 100)
 	if err != nil || current == nil || len(current.declarations) != 1 {
 		t.Fatalf("initial strict catalog: set %v, error %v", current, err)
 	}
@@ -306,11 +306,11 @@ func TestHarnessToolsLoadRequiresUnambiguousSkillSections(t *testing.T) {
 	reservedPerson := harnessTestSpec(&harnessTestTool{name: "reserved_person"}, true, HarnessProfileLocal)
 	reservedPerson.Skill = &HarnessToolSkill{Name: harnessPersonInstructionsSection, Text: "tool's own rules"}
 	registry := harnessTestRegistry(readSpec, listSpec, conflict, reservedCore, reservedInstructions, reservedPerson)
-	guided, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read", "conflict"}, core, 100)
-	if err != nil || guided == nil || len(guided.skills) != 1 || guided.skills[0] != readSpec.Skill {
-		t.Fatalf("guided shared skill: set %v, error %v", guided, err)
+	strong, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read", "conflict"}, core, 100)
+	if err != nil || strong == nil || len(strong.skills) != 1 || strong.skills[0] != readSpec.Skill {
+		t.Fatalf("strong shared skill: set %v, error %v", strong, err)
 	}
-	if next, err := guided.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, nil, core, 100); next != nil || !errors.Is(err, errHarnessToolSkillConflict) {
+	if next, err := strong.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, nil, core, 100); next != nil || !errors.Is(err, errHarnessToolSkillConflict) {
 		t.Fatalf("same-name conflict in first capture: set %v, error %v", next, err)
 	}
 	current, err := (&harnessToolSet{}).prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{"read"}, core, 100)
@@ -387,7 +387,7 @@ func TestHarnessToolsLoadKeepsFrozenSearchPrice(t *testing.T) {
 	}
 }
 
-// Staging a load requires the preceding snapshot and a tool-capable lean selection, even on a repeated request.
+// Staging a load requires the preceding snapshot and a tool-capable weak selection, even on a repeated request.
 func TestHarnessToolsLoadPatchChecksEveryProposal(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	read := &harnessToolsLoadAvailableTool{HarnessTool: &harnessTestTool{name: "read"}, available: true}
@@ -397,12 +397,12 @@ func TestHarnessToolsLoadPatchChecksEveryProposal(t *testing.T) {
 		harnessTestSpec(grep, true, HarnessProfileLocal))
 	ceiling := []string{"read", "list", "grep"}
 	budget := harnessToolTokens(settings, read) + harnessToolTokens(settings, list)
-	selection := &InferCatalogResolution{Entry: &InferCatalogEntry{HarnessMode: HarnessModeLean, Tools: true, ToolBudget: budget}}
+	selection := &InferCatalogResolution{Entry: &InferCatalogEntry{HarnessStrength: HarnessStrengthWeak, Tools: true, ToolBudget: budget}}
 	live, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read"}, "", budget)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if patch, err := live.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection); patch != nil || !errors.Is(err, errHarnessToolLoadSnapshot) {
+	if patch, err := live.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection, HarnessStrengthWeak); patch != nil || !errors.Is(err, errHarnessToolLoadSnapshot) {
 		t.Fatalf("live declarations produced patch %v, error %v", patch, err)
 	}
 	current, err := live.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, ceiling, nil, "", budget)
@@ -411,28 +411,32 @@ func TestHarnessToolsLoadPatchChecksEveryProposal(t *testing.T) {
 	}
 	for _, denied := range []*InferCatalogResolution{
 		nil, {}, {Entry: &InferCatalogEntry{Tools: true, ToolBudget: budget}},
-		{Entry: &InferCatalogEntry{HarnessMode: HarnessModeGuided, Tools: true, ToolBudget: budget}},
-		{Entry: &InferCatalogEntry{HarnessMode: HarnessModeLean, ToolBudget: budget}},
+		{Entry: &InferCatalogEntry{HarnessStrength: HarnessStrengthStrong, Tools: true, ToolBudget: budget}},
+		{Entry: &InferCatalogEntry{HarnessStrength: HarnessStrengthWeak, ToolBudget: budget}},
 	} {
-		if patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, denied); patch != nil || !errors.Is(err, errHarnessToolLoadMode) {
+		strength := HarnessStrengthStrong
+		if denied != nil && denied.Entry != nil {
+			strength = denied.Entry.HarnessStrength
+		}
+		if patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, denied, strength); patch != nil || !errors.Is(err, errHarnessToolLoadMode) {
 			t.Fatalf("ineligible selection %v produced patch %v, error %v", denied, patch, err)
 		}
 	}
-	if patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list", "outside"}, selection); patch != nil || !errors.Is(err, errHarnessToolOutsideCeiling) {
+	if patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list", "outside"}, selection, HarnessStrengthWeak); patch != nil || !errors.Is(err, errHarnessToolOutsideCeiling) {
 		t.Fatalf("partly ineligible request produced patch %v, error %v", patch, err)
 	}
-	accepted, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection)
+	accepted, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection, HarnessStrengthWeak)
 	if err != nil || accepted == nil || len(accepted.tools) != 1 || accepted.tools[0].Name != "list" {
 		t.Fatalf("exact budget produced patch %v, error %v", accepted, err)
 	}
 	repeat := func() (*harnessToolLoadPatch, error) {
-		return accepted.next.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection)
+		return accepted.next.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection, HarnessStrengthWeak)
 	}
 	if patch, err := repeat(); err != nil || patch == nil || len(patch.tools) != 0 || len(patch.sections) != 0 {
 		t.Fatalf("repeated proposal produced patch %v, error %v", patch, err)
 	}
 	addGrep := func() (*harnessToolLoadPatch, error) {
-		return accepted.next.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"grep"}, selection)
+		return accepted.next.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"grep"}, selection, HarnessStrengthWeak)
 	}
 	if patch, err := addGrep(); patch != nil || !errors.Is(err, ErrHarnessToolBudget) {
 		t.Fatalf("second addition past the combined budget produced patch %v, error %v", patch, err)
@@ -467,13 +471,13 @@ func TestHarnessToolsLoadPatchRendersFrozenAdditions(t *testing.T) {
 	list.Skill = read.Skill
 	postSpec.Skill = &HarnessToolSkill{Name: "extra", Text: "added"}
 	registry := harnessTestRegistry(read, list, postSpec)
-	selection := &InferCatalogResolution{Entry: &InferCatalogEntry{HarnessMode: HarnessModeLean, Tools: true, ToolBudget: 100}}
+	selection := &InferCatalogResolution{Entry: &InferCatalogEntry{HarnessStrength: HarnessStrengthWeak, Tools: true, ToolBudget: 100}}
 	current, err := (&harnessToolSet{}).prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{"read"}, "core", selection.Entry.ToolBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
 	requested := []string{"post", "read", "list", "post"}
-	patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, nil, requested, selection)
+	patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, nil, requested, selection, HarnessStrengthWeak)
 	if err != nil || patch == nil || len(patch.tools) != 2 || len(patch.sections) != 1 {
 		t.Fatalf("staged patch %v, error %v", patch, err)
 	}

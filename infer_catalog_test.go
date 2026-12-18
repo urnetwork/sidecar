@@ -881,7 +881,7 @@ func TestInferCatalogJson(t *testing.T) {
 	}
 	if len(decoded.Entries) != 4 || decoded.Entries[0].Label != ComputeLabelLocal || decoded.Entries[0].Local == nil ||
 		decoded.Entries[2].Unavailable == "" || decoded.Entries[0].ToolBudget != 8*1024 ||
-		decoded.Entries[0].HarnessMode != HarnessModeGuided {
+		decoded.Entries[0].HarnessStrength != HarnessStrengthStrong {
 		t.Fatalf("the catalog's JSON: %s", data)
 	}
 	none := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/amd64", InferDeviceClassLaptop, 12, false))
@@ -894,11 +894,13 @@ func TestInferCatalogJson(t *testing.T) {
 	}
 }
 
-// The manifest embedded in a signed release gives a model its mode. An older entry with no value runs guided.
-func TestInferCatalogHarnessModeUsesReleaseManifest(t *testing.T) {
+// The manifest embedded in a signed release gives a model its strength. An older entry with no value runs strong.
+func TestInferCatalogHarnessStrengthUsesReleaseManifest(t *testing.T) {
 	fixture := testInferManifest()
-	fixture.Models[0].HarnessMode = HarnessModeLean
-	fixture.Models[1].HarnessMode = HarnessModeGuided
+	fixture.Models[0].Measured = true
+	fixture.Models[0].HarnessStrength = HarnessStrengthWeak
+	fixture.Models[1].Measured = true
+	fixture.Models[1].HarnessStrength = HarnessStrengthStrong
 	release := inferManifestJson
 	inferManifestJson = testInferManifestJson(t, fixture)
 	t.Cleanup(func() { inferManifestJson = release })
@@ -907,60 +909,73 @@ func TestInferCatalogHarnessModeUsesReleaseManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Models[1].HarnessMode != HarnessModeGuided || manifest.Models[2].HarnessMode != "" {
-		t.Fatal("the release manifest lost the distinction between measured guided and omitted mode")
+	if manifest.Models[1].HarnessStrength != HarnessStrengthStrong || manifest.Models[2].HarnessStrength != "" {
+		t.Fatal("the release manifest lost the distinction between measured strong and omitted strength")
 	}
 	catalog := testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
 	for _, model := range []struct {
-		name string
-		mode HarnessMode
+		name     string
+		strength HarnessStrength
 	}{
-		{name: "local-gemma-4-e2b-off", mode: HarnessModeLean},
-		{name: "local-gemma-4-e4b", mode: HarnessModeGuided},
-		{name: "local-gemma-4-12b-off", mode: HarnessModeGuided},
+		{name: "local-gemma-4-e2b-off", strength: HarnessStrengthWeak},
+		{name: "local-gemma-4-e4b", strength: HarnessStrengthStrong},
+		{name: "local-gemma-4-12b-off", strength: HarnessStrengthStrong},
 	} {
 		resolution, err := catalog.Resolve(model.name, "")
-		if err != nil || resolution.Entry.HarnessMode != model.mode {
-			t.Fatalf("%s should resolve in %s mode, got %+v, %v", model.name, model.mode, resolution, err)
+		if err != nil || resolution.Entry.HarnessStrength != model.strength {
+			t.Fatalf("%s should resolve at strength %s, got %+v, %v", model.name, model.strength, resolution, err)
 		}
 	}
-	manifest.Models[0].HarnessMode = HarnessModeGuided
+	manifest.Models[0].HarnessStrength = HarnessStrengthStrong
 	entries := catalog.Entries()
-	entries[0].HarnessMode = HarnessModeGuided
-	if got := catalog.Entries()[0].HarnessMode; got != HarnessModeLean {
-		t.Fatalf("a copy changed the catalog's mode to %s", got)
+	entries[0].HarnessStrength = HarnessStrengthStrong
+	if got := catalog.Entries()[0].HarnessStrength; got != HarnessStrengthWeak {
+		t.Fatalf("a copy changed the catalog's strength to %s", got)
 	}
 }
 
-// A present release manifest mode must name a mode, even if a caller supplies a built manifest instead of JSON.
-func TestInferCatalogHarnessModeRefusesMalformedManifest(t *testing.T) {
+// A present release manifest strength must name a strength, even if a caller supplies a built manifest instead of JSON.
+func TestInferCatalogHarnessStrengthRefusesMalformedManifest(t *testing.T) {
 	settings := DefaultInferSettings()
 	manifest := testInferManifest()
 	legacy := string(testInferManifestJson(t, manifest))
 	const model = `"model":"gemma-4-e2b",`
 	for _, members := range []string{
-		`"harness_mode":""`,
-		`"harness_mode":"LEAN"`,
-		`"harness_mode":"auto"`,
-		`"harness_mode":null`,
-		`"harness_mode":3`,
-		`"harness_mode":"guided","harness_mode":"lean"`,
-		`"HARNESS_MODE":"lean"`,
-		`"harne\u017fs_mode":"lean"`,
-		`"harness_mode":"guided","HARNESS_MODE":"lean"`,
-		`"HARNESS_MODE":"lean","harness_mode":"guided"`,
+		`"harness_mode":"lean", "measured":false`,
+		`"harness_mode":"guided", "measured_on":""`,
+		`"harness_mode":"weak"`,
+		`"harness":""`,
+		`"harness":"LEAN"`,
+		`"harness":"auto"`,
+		`"harness":null`,
+		`"harness":3`,
+		`"harness":"strong", "measured": true,"harness":"weak", "measured": true`,
+		`"HARNESS":"weak"`,
+		`"harne\u017fs_mode":"weak"`,
+		`"harness":"strong", "measured": true,"HARNESS":"weak"`,
+		`"HARNESS":"weak","harness":"strong", "measured": true`,
 	} {
 		data := strings.Replace(legacy, model, model+members+`,`, 1)
 		if _, err := ParseInferManifest([]byte(data), settings); !errors.Is(err, ErrInferManifestInvalid) {
 			t.Errorf("release manifest with %s: %v", members, err)
 		}
 	}
+	previous := strings.Replace(legacy, model, model+`"harness_mode":"lean",`, 1)
+	parsed, err := ParseInferManifest([]byte(previous), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := testInferLocalCatalog(t, parsed, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
+	entry := catalog.Entries()[0]
+	if entry.HarnessStrength != HarnessStrengthWeak || !entry.Measured || entry.MeasuredOn != "" {
+		t.Fatalf("legacy local measurement: %+v", entry)
+	}
 	legacyCase := strings.Replace(legacy, model, `"MODEL":"gemma-4-e2b",`, 1)
 	if _, err := ParseInferManifest([]byte(legacyCase), settings); err != nil {
 		t.Errorf("the legacy spelling of an unrelated field stopped reading: %v", err)
 	}
-	manifest.Models[0].HarnessMode = HarnessMode("unknown")
+	manifest.Models[0].HarnessStrength = HarnessStrength("unknown")
 	if _, err := NewInferLocalCatalog(manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false), settings); !errors.Is(err, ErrInferManifestInvalid) {
-		t.Errorf("local catalog with a malformed manifest mode: %v", err)
+		t.Errorf("local catalog with a malformed manifest strength: %v", err)
 	}
 }

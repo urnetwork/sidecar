@@ -41,9 +41,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The tool's name.
-const HarnessToolGit = "git"
-
 // The tool's description and schema, fixed by the build.
 const (
 	harnessGitDescription = "Runs git in your workspace with the arguments you give, as argv: the bundled git, whose " +
@@ -383,6 +380,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
+			return nil, errGitToolRepoUnlisted
+		}
 		client, err := self.evsOf(ctx, call, remote)
 		if err != nil {
 			return nil, err
@@ -408,6 +408,14 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
 		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
+	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
+		if active, ok := self.harness.Agent(agentId); ok {
+			if agent, ok := active.(*harnessAgent); ok && agent.run == run {
+				details, _ := result.Details.(*GitMergeDetails)
+				agent.checkChildMerge(ctx, callId, worktree, fileSystem, self.settings, details)
+			}
+		}
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
 	text := stdout + stderr
 	if result.ExitCode != 0 {

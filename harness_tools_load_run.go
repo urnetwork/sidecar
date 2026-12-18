@@ -1,13 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
-// tools_load(names) on a lean agent's loop (HARNESS-MODES's runtime contracts, DESIGN-COMPUTE §7.4). The tool is
-// lean-only and R: a guided set never declares it (HarnessToolSpec.LeanOnly), and a call from an agent that is not lean
+// tools_load(names) on a weak agent's loop (HARNESS-MODES's runtime contracts, DESIGN-COMPUTE §7.4). The tool is
+// weak-only and R: a strong set never declares it (HarnessToolSpec.WeakOnly), and a call from an agent that is not weak
 // is refused. A call is checked whole against the calling agent's profile, its explicit tool ceiling (the Harness-owned
 // copy taken at its start or reopen), the model's tool budget and the tools the device serves now; one name that fails
 // any of them loads none. Accepted names wait for the next turn's admission, so a call in the same batch to a tool it
 // loads finds no such tool.
 //
-// At each main turn's admission, after the context takes its selection's mode, the Harness rechecks what tools_load
+// At each main turn's admission, the Harness rechecks what tools_load
 // declared before and what it accepted since, against the current registry, ceiling, entitlement and budget, never
 // against the names in the record, and journals one patch: a custom entry naming the patch's last system entry, then
 // system messages adding the accepted tools' sections and declarations, with the tools whose declaration changed since
@@ -45,8 +45,8 @@ const harnessToolsLoadDescription = "Load more of your tools by name. They are d
 const harnessToolsLoadCustomType = "ur-harness-tools-load"
 
 var (
-	// A tools_load call that is not a lean agent's own.
-	errHarnessToolsLoadCaller = errors.New("tools_load runs only in a lean agent's own call")
+	// A tools_load call that is not a weak agent's own.
+	errHarnessToolsLoadCaller = errors.New("tools_load runs only in a weak agent's own call")
 	// A tools_load call whose arguments are not a list of names within the Harness's limits.
 	errHarnessToolsLoadArgs = errors.New("tools_load takes names, a list of tool names")
 	// A tool an earlier patch declared that the run may no longer use, or that did not render as declared.
@@ -74,13 +74,13 @@ type harnessToolsLoadDetails struct {
 	Names []string `json:"names"`
 }
 
-// Registers tools_load for both profiles, declared only by lean agents.
+// Registers tools_load for both profiles, declared only by weak agents.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     harnessToolToolsLoad,
 		Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
 		BuiltIn:  true,
-		LeanOnly: true,
+		WeakOnly: true,
 		New:      newHarnessToolsLoadTool,
 	})
 }
@@ -178,13 +178,13 @@ func harnessToolsLoadNames(settings *HarnessSettings, args []byte) ([]string, er
 	return decoded.Names, nil
 }
 
-// The lean core skill the agent's budget counts: the lean prompt and the sidecar skill for its profile.
+// The weak core skill the agent's budget counts: the weak prompt and the sidecar skill for its profile.
 func (self *harnessAgent) toolsLoadCoreSkill() (string, error) {
 	skillText, err := self.harness.skill.Text(self.profile)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	return harnessModeSkillText(HarnessModeLean, skillText), nil
+	return harnessStrengthSkillText(HarnessStrengthWeak, skillText), nil
 }
 
 // toolSet captured strictly under the agent's ceiling, the current registry and selection's tool budget: the set a
@@ -194,7 +194,7 @@ func (self *harnessAgent) toolsLoadBase(ctx context.Context, toolSet *harnessToo
 	if err != nil {
 		return nil, err
 	}
-	settings := self.harness.settings
+	settings := self.harness.settings.parallelFor(self.controls)
 	return toolSet.prepareLoad(ctx, settings, self.harness.tools, self.profile, slices.Clone(self.spec.Tools), nil, coreSkill,
 		harnessToolBudget(settings, selection.Entry))
 }
@@ -202,15 +202,17 @@ func (self *harnessAgent) toolsLoadBase(ctx context.Context, toolSet *harnessToo
 // Accepts requested for the next turn, checked whole with the names accepted before it: answers the names this call
 // added and those already declared or pending, or the refusal, with nothing accepted.
 func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []string) ([]string, []string, error) {
-	if !self.leanMode() {
+	if !self.weakHarness() {
 		return nil, nil, errHarnessToolsLoadCaller
+	}
+	for _, name := range requested {
+		if hint := self.urHint(ctx, name); hint != "" {
+			return nil, nil, errors.New(hint)
+		}
 	}
 	selection, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {
 		return nil, nil, err
-	}
-	if self.harness.selectionMode(selection) != HarnessModeLean {
-		return nil, nil, errHarnessToolLoadMode
 	}
 	toolSet, pending := func() (*harnessToolSet, []string) {
 		self.stateLock.Lock()
@@ -221,8 +223,8 @@ func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	patch, err := base.prepareLoadPatch(ctx, self.harness.settings, self.harness.tools, self.profile, slices.Clone(self.spec.Tools),
-		slices.Concat(pending, requested), selection)
+	patch, err := base.prepareLoadPatch(ctx, self.harness.settings.parallelFor(self.controls), self.harness.tools, self.profile, slices.Clone(self.spec.Tools),
+		slices.Concat(pending, requested), selection, self.contextStrength())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -250,7 +252,7 @@ func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []strin
 // budget, which the rendered request's check counts whole.
 func harnessToolsLoadRecheck(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	ceiling []string, names []string) (*harnessToolSet, error) {
-	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, lean: true}
+	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, weak: true}
 	set, _, err := selectHarnessTools(ctx, settings, registry, profile, names, "", selection)
 	if err != nil {
 		return nil, err
@@ -278,7 +280,7 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 	if len(state.declared) == 0 && len(state.pending) == 0 {
 		return nil
 	}
-	settings := self.harness.settings
+	settings := self.harness.settings.parallelFor(self.controls)
 	ceiling := slices.Clone(self.spec.Tools)
 	next := toolSet
 	tools := []*HarnessPiTool{}
@@ -300,13 +302,13 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 	}
 	var sections []*HarnessPiSection
 	added := []string{}
-	if 0 < len(state.pending) && self.harness.selectionMode(selection) == HarnessModeLean && self.leanMode() {
+	if 0 < len(state.pending) && self.weakHarness() {
 		patch, err := func() (*harnessToolLoadPatch, error) {
 			base, err := self.toolsLoadBase(ctx, next, selection)
 			if err != nil {
 				return nil, err
 			}
-			return base.prepareLoadPatch(ctx, settings, self.harness.tools, self.profile, ceiling, state.pending, selection)
+			return base.prepareLoadPatch(ctx, settings, self.harness.tools, self.profile, ceiling, state.pending, selection, self.contextStrength())
 		}()
 		if err != nil {
 			// fail closed: none of them is declared, and a call to one is refused as any undeclared tool's

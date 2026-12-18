@@ -10,15 +10,15 @@
 // at the worst case it held, since it may have spent that.
 //
 // The ledger, not the context record, carries what a run spent, keyed by its run id, so a restart, a reopen, a record
-// branch, a mode change or a schema reload resets nothing, and a child's spending counts in its ancestors' tallies.
+// branch, a change in strength or a schema reload resets nothing, and a child's spending counts in its ancestors' tallies.
 // The run's own record (the turn meter, restored from its writer's nodes on reopen) is a floor under the ledger, so a
 // tally the ledger pruned cannot give back room the record shows spent.
 //
 // A local model's call and a plan's spend no compute balance, so no budget binds them (CO-9, CO-54). A Harness with no
 // run budget ledger, as on ur.io's page, refuses a run with a run cap every priced call: the check fails closed.
 //
-// In lean mode that enforced budget is the run's turn limit, with HarnessSettings.LeanMaxTurnCount turns a prompt as
-// the backstop that ends the run with max_turns (Q-HARN-32); guided mode, and a lean run with no enforced run budget,
+// In weak harness that enforced budget is the run's turn limit, with HarnessSettings.WeakMaxTurnCount turns a prompt as
+// the backstop that ends the run with max_turns (Q-HARN-32); strong harness, and a weak run with no enforced run budget,
 // keep the per-prompt cap (turnCap).
 //
 // What stays open: settlement reads the charge the call reported, not an authenticated terminal receipt (the private
@@ -70,17 +70,17 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 	return chain
 }
 
-// The turns one prompt runs before the run ends with stop reason max_turns, for the mode the context is in at the
-// turn's start (Q-HARN-32, D-HARN-28): in lean mode, where a run budget this Harness's ledger enforces caps the
-// run's calls, that budget is the run's limit and HarnessSettings.LeanMaxTurnCount the backstop, a positive cap the
-// agent's spec names applying where it is lower; elsewhere guided's cap, the spec's or HarnessSettings.MaxTurnCount.
-// A lean run with no enforced run budget keeps guided's cap, so lifting the cap never leaves a run unbounded by a
+// The turns one prompt runs before the run ends with stop reason max_turns, for the strength the context is in at the
+// turn's start (Q-HARN-32, D-HARN-28): in weak harness, where a run budget this Harness's ledger enforces caps the
+// run's calls, that budget is the run's limit and HarnessSettings.WeakMaxTurnCount the backstop, a positive cap the
+// agent's spec names applying where it is lower; elsewhere strong's cap, the spec's or HarnessSettings.MaxTurnCount.
+// A weak run with no enforced run budget keeps strong's cap, so lifting the cap never leaves a run unbounded by a
 // budget. Non-positive is no cap.
 func (self *harnessAgent) turnCap() int {
-	if !self.leanMode() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
+	if !self.weakHarness() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
 		return self.maxTurns
 	}
-	backstop := self.harness.settings.LeanMaxTurnCount
+	backstop := self.harness.settings.WeakMaxTurnCount
 	if self.spec != nil {
 		if named := self.spec.MaxTurnCount; 0 < named && (backstop <= 0 || named < backstop) {
 			return named

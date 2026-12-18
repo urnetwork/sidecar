@@ -77,7 +77,7 @@ func TestHarnessLargeInitialToolSetJournalsAndRebuilds(t *testing.T) {
 	}
 	// the run's cache salt line comes first (infer_cache_salt.go), then the system text as recorded; the agent's own
 	// instructions open its first message, after the shared head (entry 25 §50.4, D-CACHE-5)
-	if saltLine, text := InferCacheSaltCut(requests[0].Messages[0].Text()); saltLine == "" || text != skillText ||
+	if saltLine, text := InferCacheSaltCut(requests[0].Messages[0].Text()); saltLine == "" || text != skillText+"\n\n"+harnessStrongLimits ||
 		len(requests[0].Messages) < 2 || requests[0].Messages[1].Role != InferRoleUser || requests[0].Messages[1].Text() != instructions {
 		t.Fatal("the original skill and instructions did not reach the model in their places")
 	}

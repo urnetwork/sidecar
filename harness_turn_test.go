@@ -17,11 +17,11 @@ func TestHarnessParallelToolsStartInCallOrder(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	firstRelease := make(chan struct{})
 	tools := map[string]*HarnessToolSpec{
-		"slow": harnessLoopTool("slow", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+		"slow": harnessLoopIndependentRead("slow", func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
 			<-firstRelease
 			return &HarnessToolResult{Text: "slow done", Trust: HarnessToolTrusted}, nil
 		}),
-		"fast": harnessLoopTool("fast", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+		"fast": harnessLoopIndependentRead("fast", func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
 			return &HarnessToolResult{Text: "fast done", Trust: HarnessToolTrusted}, nil
 		}),
 	}
@@ -55,7 +55,7 @@ func TestHarnessParallelToolsStartInCallOrder(t *testing.T) {
 	}
 }
 
-// A sequential tool makes its batch sequential: each call starts after the one before it ends, its result between.
+// Unkeyed calls touch everything. Even with mixed legacy modes, each follows the earlier result.
 func TestHarnessSequentialToolMakesBatchSequential(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	var stateLock sync.Mutex

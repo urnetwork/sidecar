@@ -83,7 +83,8 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Network string `json:"network,omitempty"`
+	Hedge   HarnessHedge `json:"hedge,omitempty"`
+	Network string       `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
@@ -99,12 +100,14 @@ type HarnessAgentParams struct {
 
 // harness.agent's reply.
 type HarnessAgentReply struct {
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	Run     string `json:"run"`
-	Model   string `json:"model"`
-	Created bool   `json:"created"`
-	Running bool   `json:"running"`
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	Agent           string                `json:"agent"`
+	Name            string                `json:"name"`
+	Run             string                `json:"run"`
+	Model           string                `json:"model"`
+	Strength        HarnessStrength       `json:"harness,omitempty"`
+	Created         bool                  `json:"created"`
+	Running         bool                  `json:"running"`
 	// The agent's budget for its run, in nano-USD; 0 for none.
 	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
 }
@@ -138,7 +141,8 @@ type HarnessEventsParams struct {
 
 // harness.events' reply.
 type HarnessEventsReply struct {
-	Events []json.RawMessage `json:"events"`
+	RunActivity *HarnessRunActivity `json:"run_activity,omitempty"`
+	Events      []json.RawMessage   `json:"events"`
 	// The seq to send as after next.
 	Next   uint64 `json:"next"`
 	Gap    bool   `json:"gap,omitempty"`
@@ -318,6 +322,8 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		Name:             agent.Name(),
 		Run:              agent.Run().Id().String(),
 		Model:            model,
+		Strength:         HarnessAgentStrength(agent),
+		HarnessSettings:  HarnessAgentSettings(agent),
 		Created:          created,
 		Running:          agent.Running(),
 		RunBudgetNanoUsd: harnessAgentRunBudget(agent),
@@ -353,11 +359,11 @@ func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) (*AgentWork
 	run.work.stateLock.Lock()
 	reported, hasPlan := run.work.revision != 0, run.work.current != nil
 	run.work.stateLock.Unlock()
-	activity, err := harness.WorkActivity(agent.Id(), run.Id())
+	activity, err := harness.RunActivity(agent.Id(), run.Id())
 	if err != nil {
 		return nil, false
 	}
-	if !reported && (activity.Oldest == nil || activity.Oldest.Kind != AgentWorkAttentionQuestion) &&
+	if !reported && activity.NeedsYou == 0 && len(activity.Waits) == 0 && activity.RunningCount < 2 &&
 		len(harness.PendingQuestions(agent.Id(), run.Id())) == 0 {
 		return nil, false
 	}
@@ -427,6 +433,14 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
+				if params.Hedge != "" {
+					if !person(ctx, call) {
+						return nil, ErrHarnessPersonOnly
+					}
+					if agent != nil {
+						return nil, fmt.Errorf("%w: hedge applies when an agent starts", ErrHarnessSpecInvalid)
+					}
+				}
 				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
 				if err != nil {
 					return nil, err
@@ -456,7 +470,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
 					Budget: runBudget})
 				if err != nil {
 					return nil, err
@@ -578,6 +592,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
 								reply.Activity = activity
+								reply.RunActivity, _ = harness.RunActivityState(agent.Id(), agent.Run().Id())
 								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {

@@ -1640,7 +1640,7 @@ func (self *harnessAgentsTool) Tier() string {
 func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsToolCaller {
 	run := call.Run()
 	caller := &AgentsToolCaller{
-		Agent: call.AgentName(), NameFixed: true, Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
+		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
 		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.TaintReasons,
 		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
@@ -1799,6 +1799,7 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	switch name {
 	case AgentToolWorkPlan:
 		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
+			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Optional intent fields describe the person's ask, what done looks like, what else to do or offer, and what remains unclear. "+
 			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
@@ -1807,6 +1808,7 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 			`"steps":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
 			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string","maxLength":%d},`+
 			`"state":%s,"note":{"type":"string","maxLength":%d},`+
+			agentWorkGraphSchema+
 			`"count":{"type":"object","properties":{"done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":1},`+
 			`"unit":{"type":"string","maxLength":%d}},"required":["done","total"],"additionalProperties":false}},`+
 			`"required":["id","title","state"],"additionalProperties":false}}},"required":["goal"],"additionalProperties":false}`,

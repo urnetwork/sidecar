@@ -64,6 +64,19 @@ func TestHarnessCompactionThresholds(t *testing.T) {
 	// a 100,000-byte prompt takes 25,000 tokens
 	agent.Prompt(context.Background(), strings.Repeat("a", 100000), nil)
 	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Prepare from the completed first exchange, before the next prompt.
+	native := agent.(*harnessAgent)
+	if err := native.compactIfDue(t.Context()); err != nil || native.ahead == nil {
+		t.Fatalf("no summary ahead of the next call: %v", err)
+	}
+	select {
+	case <-native.ahead.done:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
 	harnessPromptIdle(t, agent, "a short question")
 	events := log.until(t, HarnessEventAgentSettled)
 	compacted := false
