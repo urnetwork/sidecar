@@ -138,8 +138,7 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
-          "With TEE only on, ur sends Claude Code no task, and gives it none of your files, mail or history unless its model calls go through ur."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
         ]
       }
     ]
@@ -165,8 +164,7 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
-          "With TEE only on, ur sends Codex no task, and gives it none of your files, mail or history unless its model calls go through ur."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
         ]
       }
     ]
@@ -192,8 +190,7 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
-          "With TEE only on, ur sends Grok Build no task, and gives it none of your files, mail or history unless its model calls go through ur."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
         ]
       }
     ]
@@ -219,8 +216,7 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
-          "With TEE only on, ur sends Antigravity no task, and gives it none of your files, mail or history unless its model calls go through ur."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
         ]
       }
     ]
@@ -246,8 +242,7 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
-          "With TEE only on, ur sends Gemini CLI no task, and gives it none of your files, mail or history unless its model calls go through ur."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
         ]
       }
     ]
@@ -273,8 +268,7 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
-          "With TEE only on, ur sends Copilot CLI no task, and gives it none of your files, mail or history unless its model calls go through ur."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
         ]
       }
     ]
