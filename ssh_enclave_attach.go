@@ -43,14 +43,11 @@ func (self *AclState) allowsSponsorAttach(source, destination AclSubject, enclav
 	}
 	nowMs := now.UnixMilli()
 	owner := self.harnessDeviceMember(source, nowMs)
-	target := self.resolve(&destination, nowMs)
-	if owner == (Id{}) || target.deny != 0 || target.sidecar == nil || !self.agentsEnclaveAdmission(target.sidecar) ||
-		!agentsEnclaveAdmitted(target.sidecar, nowMs) || target.sidecar.memberId != owner {
+	if owner == (Id{}) || self.harnessEnclaveMember(destination, now) != owner {
 		return false
 	}
-	admission, ok := ConfigRowEnclaveAdmission(target.sidecar.facts.Row)
-	return ok && admission.EnclaveTagId == EnclaveIdTagAtom(enclave) &&
-		self.EvsMember(destination.Id, owner, now)
+	admission, ok := ConfigRowEnclaveAdmission(self.sidecarState(destination.Id).facts.Row)
+	return ok && admission.EnclaveTagId == EnclaveIdTagAtom(enclave)
 }
 
 // The caller draws the nonce only after the registered host key has
