@@ -1,4 +1,4 @@
-// §14.6's Team custom domains at the send gate (D-SMTP-15, R-SMTP-12, D-SMTP-5; SMTP-M9-34): a network's
+// §14.6's custom domains at the send gate (D-SMTP-15, R-SMTP-12, D-SMTP-5; SMTP-M9-34): a network's
 // verified network_domain (§7.6) may be the header From domain, its _domainkey delegated to §12's dns or
 // CNAMEd per selector to <net>.<root>, and the customer's _dmarc at adkim=s, so only a signature under the
 // network's own selectors aligns (§2.8 EX2 names what delegating it into URnetwork's zone costs). The From
@@ -9,10 +9,8 @@
 //	           dropped, send nothing: DENIED from_domain. A verified name at or below <root> is no custom
 //	           domain: the zone row answers the network's own names, and nothing else under <root> is the
 //	           network's to send From
-//	team       the network is on the team tier (QuotaLimits.Tier), or left a tier less than §20.7's 14 days
-//	           ago (CustomDomainWithholdTime): past that the domain's mail From is withheld beside its web hosts
-//	           (owner decision 420, QD-840), DENIED custom_domain_withheld, until a renewal puts the tier back,
-//	           which the next preamble sees, nothing being deleted (D-QUOTA-6)
+//	plan       every plan sends from a verified domain, under its own caps and the account verification gate.
+//	           The old Team downgrade clock no longer limits mail (D-TIER-26).
 //	envelope   b.<net>.<root>, as for the network's own mail; b.<domain> for a domain in strict mode
 //	           (StrictDomains; §15.4), with the customer's MX and SPF include. Z4 proves MAIL FROM is at it,
 //	           and the edge derives it from the network alone, never from the sidecar (SPEC.md section 3).
@@ -39,15 +37,9 @@ import (
 // The row's own refusal.
 const smtpGateReasonCustomDomainWithheld = "custom_domain_withheld"
 
-// Whether a network on tier, whose custom domains' mail From is withheld from withholdTime, sends From its
-// verified domains at now (see the file header's team row): on the team tier, or before withholdTime. A zero
-// withholdTime is a network that has left no tier, so only the team tier sends. The server's DKIM route asks
-// the same, so a selector is never published under a domain the gate would refuse.
-func SmtpCustomDomainSendable(tier string, withholdTime time.Time, now time.Time) bool {
-	if tier == smtpTierTeam {
-		return true
-	}
-	return !withholdTime.IsZero() && now.Before(withholdTime)
+// All known plans permit custom domains. The old withholding time in a cached feed has no effect (D-TIER-26).
+func SmtpCustomDomainSendable(tier string, _ time.Time, _ time.Time) bool {
+	return tier == smtpTierCommunity || tier == smtpTierPro || tier == smtpTierTeam
 }
 
 // Whether domain, lowercase with no final dot, is one of facts' verified domains outside root.

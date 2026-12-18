@@ -801,6 +801,7 @@ message InferCatalogModel {
   int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
   int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
   string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21; InferCatalogCache cache = 22;
+  InferCatalogCachedPriceCheck cached_price_check = 23;
 }
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
@@ -825,6 +826,11 @@ message InferCatalogCache {
   repeated InferCatalogCacheLifetime lifetimes = 4; bool read_renews = 5; InferCatalogCacheRoutingKey routing_key = 6;
   bool honors_salt = 7; InferCatalogCacheAffinity affinity = 8; bool reports_cached = 9; bool bills_cached = 10;
 }
+// DESIGN-SECOND-PASS.md entry 25 §50.11's cached-price check (D-CACHE-25), which the entry gives in words until its fold
+// as DESIGN-COMPUTE.md §50: a TEE model's cached price follows the seller's bill once the broker's monthly check
+// confirms it, so the entry carries the month whose bill did and the price the seller's catalog listed then, numbered
+// in the order written (cache-price-check-dcache25).
+message InferCatalogCachedPriceCheck { int64 month_ms = 1; int64 listed_nano_usd_per_million = 2; }
 // DESIGN-COMPUTE.md §6.6's direct path, step 2: POST compute/v1/infer/authorize's request, the fields its diagram lists
 // ({catalog_version, model, request_id, agent_id, max tokens, body hash, nonce}), and its answer, btauth/1's six headers,
 // the target they sign, the operation key and the settlement tag with the broker's clock, which the design writes
@@ -1108,6 +1114,27 @@ enum AutoRule {
 // DESIGN-COMPUTE.md §29.10's standing decision basis (QD-1520).
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
 
+// sidecar/protocol/record.proto
+// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (Appendix D), which the fold of entry 4 gives as a field list
+// without numbers: numbered in the order written, the replaced version second as kind 58's is (QD-451, QD-1516;
+// question thr-thread-record-end-check-thread-body).
+message ThreadBody {
+  bytes thread_id = 1; bytes replaces = 2; uint32 kind = 3; uint32 what = 4; ThreadSource source = 5;
+  string title = 6; string why = 7; string next = 8; ThreadWhere where = 9; int64 opened_ms = 10;
+  int64 activity_ms = 11; int64 seen_ms = 12; uint32 state = 13; ThreadClose close = 14; uint32 waits_on = 15;
+  string default_choice = 16; bool found = 17; bool unverified = 18;
+}
+message ThreadSource {
+  uint32 kind = 1; bytes run_id = 2; string session = 3; string folder = 4; bytes sidecar_id = 5; string harness = 6;
+  string model = 7; bytes agent_id = 8;
+}
+message ThreadWhere {
+  string repository = 1; string branch = 2; repeated string paths = 3; string pull_request = 4; string message = 5;
+  bytes oid = 6; uint32 count = 7; string worktree = 8; bool at_risk = 9; int64 refs_read_ms = 10;
+  bytes fingerprint = 11;
+}
+message ThreadClose { uint32 by = 1; int64 at_ms = 2; uint32 evidence = 3; string text = 4; string who = 5; }
+
 // sidecar/protocol/program.proto
 // DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
 message ProgramBody {
@@ -1215,6 +1242,8 @@ var testComputeEntryNames = []string{
 	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
 	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
+	// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (question thr-thread-record-end-check-thread-body)
+	"ThreadBody", "ThreadSource", "ThreadWhere", "ThreadClose",
 }
 
 // Fields the owner's answers add to messages the design fences, ahead of design-records' fold, each with the question
