@@ -57,6 +57,17 @@ func runUrHarnessDeadline(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}
 	tty.Close()
 	params := &sidecar.HarnessDeadlineParams{Agent: urOptionString(options, "<agent>"), Network: urOptionString(options, "--network")}
+	if change == nil {
+		params.Card = true
+		var card sidecar.HarnessRunCard
+		if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodDeadline, params, true, &card); err != nil {
+			return err
+		}
+		for _, line := range card.Lines() {
+			cli.printf("%s\n", line)
+		}
+		return nil
+	}
 	for {
 		var clock sidecar.HarnessDeadline
 		if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodDeadline, params, true, &clock); err != nil {

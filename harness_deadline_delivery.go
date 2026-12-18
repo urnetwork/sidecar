@@ -267,7 +267,9 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	}
 	result.Notice = !d.notified && self.harness.settings.Deadline.NotifyFirstPass
 	d.notified = true
-	d.results = append(d.results, result)
+	if err := self.recordPass(ctx, result); err != nil {
+		return err
+	}
 	event := newHarnessEventOf(HarnessEventFirstPass, "first_pass", result)
 	event.SetField("stage", result.Stage)
 	self.emitClockEvent(event)
@@ -488,7 +490,9 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 			result.Detail = err.Error()
 		}
 	}
-	d.results = append(d.results, result)
+	if err := self.recordPass(ctx, result); err != nil {
+		return err
+	}
 	self.emitClockEvent(newHarnessEventOf(HarnessEventLaterStep, "later_step", result))
 	return nil
 }

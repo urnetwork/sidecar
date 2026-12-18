@@ -135,6 +135,11 @@ func (self *harnessDurationHistory) allowances(settings HarnessDeadlineSettings,
 
 // A person's review is tied to a real, delivered run and accepted once.
 func (self *Harness) ReviewedFirstPass(agentId, runId Id) error {
+	return self.reviewedFirstPass(agentId, runId, 0)
+}
+
+// A display acquired before a new prompt cannot confirm the next delivery.
+func (self *Harness) reviewedFirstPass(agentId, runId Id, revision uint64) error {
 	agent, err := self.workAgent(agentId, runId)
 	if err != nil {
 		return err
@@ -142,7 +147,7 @@ func (self *Harness) ReviewedFirstPass(agentId, runId Id) error {
 	state := &agent.deadline
 	state.lock.Lock()
 	reading := state.current
-	if reading.FirstReady.IsZero() || state.reviewed {
+	if reading.FirstReady.IsZero() || state.reviewed || revision != 0 && revision != reading.Revision {
 		state.lock.Unlock()
 		return errors.New("no delivered first pass awaiting review")
 	}

@@ -84,14 +84,19 @@ type HarnessDeadline struct {
 
 // A card binds each action to the clock the person actually saw.
 type HarnessDeadlineParams struct {
-	Network string                 `json:"network,omitempty"`
-	Agent   string                 `json:"agent"`
-	Run     Id                     `json:"run,omitzero"`
-	Change  *HarnessDeadlineChange `json:"change,omitempty"`
+	Card           bool                   `json:"card,omitempty"`
+	ReviewRevision uint64                 `json:"review_revision,omitempty"`
+	Network        string                 `json:"network,omitempty"`
+	Agent          string                 `json:"agent"`
+	Run            Id                     `json:"run,omitzero"`
+	Change         *HarnessDeadlineChange `json:"change,omitempty"`
 }
 
 // A reused name or an old revision must never apply a change to a newer run.
 func (self *Harness) DeadlineAction(ctx context.Context, agent HarnessAgent, params *HarnessDeadlineParams) (*HarnessDeadline, error) {
+	if params.Card || params.ReviewRevision != 0 {
+		return nil, errors.New("choose one deadline action")
+	}
 	if params.Change == nil {
 		return self.Deadline(agent.Id(), agent.Run().Id())
 	}
@@ -461,7 +466,7 @@ func (self *harnessAgent) journalDeadlines(ctx context.Context) error {
 		reading := state.events[0]
 		state.events = state.events[1:]
 		state.lock.Unlock()
-		self.emitClockEvent(newHarnessEventOf(HarnessEventDeadline, "deadline", reading))
+		self.emitClockEvent(newHarnessEventOf(HarnessEventDeadline, "deadline", reading, "observed", self.harness.clock.Now()))
 		state.lock.Lock()
 	}
 	state.publishing = false
@@ -494,6 +499,12 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			}
 			continue
 		}
+		if kind == harnessPassResultEntry {
+			if err := self.restorePass(node); err != nil {
+				return err
+			}
+			continue
+		}
 		if kind != harnessDeadlineEntry {
 			continue
 		}
@@ -501,6 +512,9 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		if node.Untrusted || node.untrustedAccounting || json.Unmarshal(entry.Field("data"), &reading) != nil || reading.Revision <= self.deadline.current.Revision ||
 			reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
+		}
+		if !self.deadline.current.Requested.Equal(reading.Requested) {
+			self.delivery.results = nil
 		}
 		self.deadline.current = reading
 		if !reading.FirstReady.IsZero() {
