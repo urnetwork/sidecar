@@ -278,6 +278,9 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 			if readErr != nil {
 				return nil, readErr
 			}
+			choices = attachedVisibleChoices(choices, func(binary string) error {
+				return self.checkAttachedModel(ctx, binary)
+			})
 			if len(input) != 0 {
 				match := &attachedSearch{}
 				if err := vault.decode(input, match); err != nil {
@@ -339,4 +342,21 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 		return nil, err
 	}
 	return json.Marshal(result)
+}
+
+// Personal offers hide refused sessions before matching a name or
+// disclosing the project. One current decision covers the rows of a
+// binary in this snapshot. Starting a run rereads both policies.
+func attachedVisibleChoices(choices []*AttachedModelChoice, check func(string) error) []*AttachedModelChoice {
+	allowed := map[string]bool{}
+	visible := []*AttachedModelChoice{}
+	for _, choice := range choices {
+		if _, seen := allowed[choice.Binary]; !seen {
+			allowed[choice.Binary] = check(choice.Binary) == nil
+		}
+		if allowed[choice.Binary] {
+			visible = append(visible, choice)
+		}
+	}
+	return visible
 }
