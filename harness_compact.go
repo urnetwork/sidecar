@@ -404,7 +404,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	var failure *InferError
 	var usage *InferUsage
 	started := false
-	err = self.inferWithObservedWork(ctx, rendered, selection, activity, "K-25", func(event *InferEvent) {
+	err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
