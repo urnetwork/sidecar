@@ -130,7 +130,7 @@ type gitMemoryWriter struct {
 	entry     *harnessMemoryEntry
 }
 
-// Create a file or truncate an existing one. Exclusive creation of an
+// Opens a new file or truncates an existing one. Exclusive creation of an
 // index or reference lock is atomic with the path charge.
 func (self *gitMemoryWorkspace) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
 	held, err := self.held(name)
