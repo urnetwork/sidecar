@@ -78,3 +78,31 @@ func TestMailExtractOneTimeCodeOrderAndBounds(t *testing.T) {
 		t.Errorf("a run past 8 digits: %q", got)
 	}
 }
+
+// The code view and the rolling index must take their distances from the same rule set. A separate
+// instance with a shorter reach must not alter another instance or the shared production classifier.
+func TestMailExtractOneTimeCodeDistancesOwnTheIndexContext(t *testing.T) {
+	normal, narrow := DefaultMailSignInSettings(), DefaultMailSignInSettings()
+	narrow.CodeAfterByteCount = 3
+	narrow.CodeBeforeByteCount = 5
+	for _, row := range []struct {
+		text     string
+		accepted bool
+	}{
+		{text: "code   562875", accepted: true},
+		{text: "code    562875"},
+		{text: "562875     code", accepted: true},
+		{text: "562875      code"},
+	} {
+		candidates := mailCodeCandidates(row.text)
+		words := mailCodeWordSpans(row.text)
+		if len(candidates) != 1 || narrow.mailCodeAccepted(row.text, words, candidates[0]) != row.accepted ||
+			!normal.mailCodeAccepted(row.text, words, candidates[0]) || MailExtractOneTimeCode("", row.text) != "562875" {
+			t.Fatalf("crossed the configured distance in %q", row.text)
+		}
+	}
+	mask := newIndexMailMask(nil, DefaultIndexFormatSettings())
+	if mask.context != normal.indexMailMaskContext() || narrow.indexMailMaskContext() != 2*(narrow.CodeBeforeByteCount+narrow.CodeAfterByteCount) || mask.context <= narrow.indexMailMaskContext() {
+		t.Fatal("the rolling index and the code classifier diverged")
+	}
+}
