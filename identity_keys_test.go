@@ -220,6 +220,8 @@ func TestEverySignedTypeHasAnIdentityPurposeOrIsRefused(t *testing.T) {
 		bridge.SignedType_SIGNED_SIDECAR_BINDING: true,
 		// the identity key signs it only for the dispatcher's Hellos, never for Sign's callers (rpc_session_proof.go)
 		bridge.SignedType_SIGNED_SESSION_PROOF: true,
+		// QD-2000 signs only inside a verified presence act.
+		bridge.SignedType_SIGNED_HUMAN_INPUT: true,
 	}
 	for number := range bridge.SignedType_name {
 		signedType := bridge.SignedType(number)
