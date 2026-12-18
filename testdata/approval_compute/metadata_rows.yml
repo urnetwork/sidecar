@@ -17,6 +17,8 @@ EnclaveFields.provider: {number: 4, type: string, row: compute-4, sees: "provide
 EnclaveFields.label: {number: 5, type: string, row: compute-4, sees: "the label and price per hour its create's action shows"}
 EnclaveFields.price_per_hour: {number: 6, type: uint64, row: compute-4, sees: "price per hour its create's action shows"}
 EnclaveFields.incarnation: {number: 7, type: uint64, row: compute-4, sees: "incarnations"}
+EnclaveFields.reserve_month: {number: 8, type: uint32, row: compute-4, sees: "each month reserved for it"}
+EnclaveFields.reserve_nano_usd: {number: 9, type: uint64, row: compute-4, sees: "each month reserved for it, its period, amount"}
 
 # kind 21's raise: the budget it passes (field 38, sealed, keeps fields.yml's line)
 CanonicalAction.budget: {number: 43, type: BudgetFields, row: compute-6, sees: "each raise kind 21 approved"}
