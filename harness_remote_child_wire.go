@@ -95,7 +95,7 @@ func harnessOfferedChild(cmd *HarnessRpcCommand) (*harnessChildOffer, error) {
 func (self *harnessChildOffer) valid(origin *HarnessOrigin, h *Harness) bool {
 	if !sshLaunchRun(origin) || self.Parent != *origin.AgentId || self.Card == (Id{}) || self.ParentName == "" || self.Leaf == "" ||
 		self.Marks & ^harnessMarkAll != 0 || self.Depth < 2 || self.Depth > h.settings.AgentDepthCount ||
-		self.Model == "" || self.Instructions == "" || len(self.Tools) == 0 || self.Turns <= 0 || self.Turns > h.settings.MaxTurnCount ||
+		self.Name == "" || self.Model == "" || self.Instructions == "" || len(self.Tools) == 0 || self.Turns <= 0 || self.Turns > h.settings.MaxTurnCount ||
 		!self.Deadline.IsZero() && !h.clock.Now().Before(self.Deadline) {
 		return false
 	}

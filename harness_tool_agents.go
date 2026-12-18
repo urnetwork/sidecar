@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
-// The sub-agent tools, locally (DESIGN-COMPUTE §7.5's agent_launch, agent_prompt, agent_wait and agent_stop row, §7.9,
-// R-HARN-3, D-HARN-8; HARN-M11-07): each reaches the agents of this Harness; their remote reach, into an enclave's
-// Harness over the attach link's management mode, is HARN-M14-04's, and is refused here.
+// The native sub-agent tools (DESIGN-COMPUTE §7.5's agent_launch, agent_prompt, agent_wait and agent_stop row, §7.9,
+// R-HARN-3, D-HARN-8, HARN-M11-07, HARN-M14-04). Remote launches,
+// waits and stops are confined to the parent's signed child link.
 //
 //	agent_launch  W: Harness.Launch (harness_launch.go), with where local; a refused launch answers its code
 //	              (model_refused, disclosure_required, depth_limit, budget_limit, tool_budget, where_refused) and leaves
@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -65,7 +66,7 @@ var (
 		`"model":{"type":"string","description":"A model's canonical name, from models_list."},` +
 		`"instructions":{"type":"string","description":"What it is to do: its first prompt."},` +
 		`"tools":{"type":"array","items":{"type":"string"},"description":"Its tools; empty for its profile's set."},` +
-		`"where":{"type":"string","enum":["local"],"description":"local: in this Harness."},` +
+		`"where":{"type":"string","description":"local, device:<sidecar id> or enclave:<name>. Remote children answer through agent_wait."},` +
 		`"budget":{"type":"object","properties":{"day":{"type":"number","minimum":0},"month":{"type":"number","minimum":0},` +
 		`"run":{"type":"number","minimum":0}},"additionalProperties":false,"description":"USD per day, month and run, out of yours."}},` +
 		`"required":["name","model","instructions"],"additionalProperties":false}`)
@@ -256,6 +257,13 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}
 	}
+	if strings.HasPrefix(spec.Where, harnessLaunchWhereEnclavePrefix) || strings.HasPrefix(spec.Where, "device:") {
+		out, err := tool.harness.launchOnRemote(ctx, caller, spec)
+		if err != nil {
+			return nil, err
+		}
+		return harnessAgentResult(out, HarnessToolTrusted)
+	}
 	child, err := tool.harness.launch(ctx, caller.id, spec)
 	if err != nil {
 		// a refusal's code leads its text, so the agent reads why and picks another model or tells the person
@@ -338,6 +346,11 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 			return nil, errHarnessAgentTimeout
 		}
 	}
+	if child, err := caller.linkedChild(in.Agent); err != nil {
+		return nil, err
+	} else if child != nil {
+		return caller.remoteWait(ctx, call, child, timeout)
+	}
 	target, err := tool.target(caller, in.Agent)
 	if err != nil {
 		return nil, err
@@ -401,6 +414,15 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	in := &harnessAgentStopIn{}
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessAgentArguments
+	}
+	if child, err := caller.linkedChild(in.Agent); err != nil {
+		return nil, err
+	} else if child != nil {
+		if call.Run() != caller.run {
+			return nil, ErrHarnessAgentUnknown
+		}
+		child.Cancel()
+		return harnessAgentResult(child.agentResult("stopped"), HarnessToolTrusted)
 	}
 	target, err := tool.target(caller, in.Agent)
 	if err != nil {

@@ -214,7 +214,11 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	}
 	request, ok = <-requests
 	if !ok {
-		// A reachability probe closes here, with no exec or session.
+		// Probes have no purpose proof. A tainted parent may only
+		// continue through its independently signed launch.
+		if !sshDeviceOriginAllowed(header.Origin, Id{}) {
+			return ErrHarnessAttachOriginRefused
+		}
 		return nil
 	}
 	if request.Type == sshLaunchRequest {

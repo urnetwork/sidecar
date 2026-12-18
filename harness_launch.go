@@ -101,7 +101,12 @@ var (
 )
 
 // Parent stop applies immediately to every linked child.
-type harnessRemoteReference interface{ Cancel() }
+type harnessRemoteReference interface {
+	Cancel()
+	Done() <-chan struct{}
+	readAnswer(context.Context, bool) (*HarnessOrigin, string, error)
+	agentResult(string) *harnessAgentOut
+}
 
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
@@ -364,8 +369,8 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 	switch {
 	case spec.Where == "" || spec.Where == HarnessLaunchWhereLocal:
 	case strings.HasPrefix(spec.Where, harnessLaunchWhereEnclavePrefix):
-		// the attach link's management mode, HARN-M14-04's: refused until it is built
-		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "launching into an enclave is not built in this release"}
+		// This method returns a local agent. A remote launch has a separate scoped handle.
+		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "an enclave launch requires the native agent tool or scheduler"}
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
 	}
