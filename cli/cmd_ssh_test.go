@@ -113,3 +113,52 @@ func TestUrSshSpelling(t *testing.T) {
 		}
 	}
 }
+
+// A command-only connection never receives a confirmation or a login.
+type testUrSshRun struct {
+	t     *testing.T
+	in    *sidecar.DaemonSshRunParams
+	reply sidecar.DaemonSshRunReply
+	err   error
+	calls int
+}
+
+// Observe the actual request and simulate a lost reply after execution.
+func (self *testUrSshRun) Call(ctx context.Context, method string, in any, confirmed bool, result any) error {
+	self.calls++
+	if self.calls != 1 || confirmed || method != sidecar.DaemonMethodSshRun || self.in != in {
+		self.t.Fatal("command retried or confirmed")
+	}
+	*result.(*sidecar.DaemonSshRunReply) = self.reply
+	return self.err
+}
+
+// Never downshift a lost response to a terminal. A person starts an
+// independent review only on a positive no-run proof.
+func TestUrSshRunControl(t *testing.T) {
+	for _, tool := range []string{"ur ssh", "ur enclave ssh"} {
+		for _, mode := range []string{"answer", "person", "lost", "both", "empty", "timed out"} {
+			cli, out, stderr := newTestUrCli("unreachable")
+			in := &sidecar.DaemonSshRunParams{Network: "example", Tool: tool, Host: "guest", Command: "synthetic"}
+			test := &testUrSshRun{t: t, in: in}
+			if mode != "empty" && mode != "person" {
+				test.reply.Result = &sidecar.SshExecResult{Stdout: "a\x1b[2J\n", Stderr: "b\n", Truncated: true, TimedOut: mode == "timed out"}
+			}
+			test.reply.NeedsTerminal = mode == "person" || mode == "both"
+			if mode == "lost" {
+				test.err = io.EOF
+			}
+			done, err := urSshRun(t.Context(), cli, test, in)
+			if test.calls != 1 || (mode == "person") == done || (err == nil) != (mode == "answer" || mode == "person") {
+				t.Fatal(tool, mode, err)
+			}
+			if mode == "answer" || mode == "timed out" {
+				if out.String() != "a�[2J\n" || !strings.HasPrefix(stderr.String(), "b\n") || !strings.Contains(stderr.String(), "truncated") {
+					t.Fatal(tool, mode, out, stderr)
+				}
+			} else if out.Len() != 0 || stderr.Len() != 0 {
+				t.Fatal("unconfirmed bytes escaped")
+			}
+		}
+	}
+}

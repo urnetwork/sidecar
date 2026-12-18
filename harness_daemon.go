@@ -217,6 +217,7 @@ type HarnessCloseReply struct {
 
 // What the methods are built on: the Harness a call reaches, and whether its caller runs under a harness.
 type harnessDaemonSource struct {
+	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
@@ -240,6 +241,7 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		networks = hosted[0]
 	}
 	return harnessDaemonMethods(&harnessDaemonSource{
+		hosted:   networks,
 		presence: presence,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
@@ -411,7 +413,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	return []*DaemonMethod{
-		harnessRemoteDaemonMethod(person, source.presence),
+		harnessRemoteDaemonMethod(person, source.presence, source.hosted),
 		{
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
