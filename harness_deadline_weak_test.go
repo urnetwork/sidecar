@@ -97,8 +97,13 @@ func TestHarnessDeadlineWeakLaterWork(t *testing.T) {
 		if err := agent.Prompt(t.Context(), "Release the report in 20 minutes", nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := agent.WaitForIdle(t.Context()); err != nil {
-			t.Fatal(err)
+		// The synthetic clock cannot advance a retry after a missing
+		// scripted response. Bound only the outer join.
+		guard, cancel := context.WithTimeout(t.Context(), ScaledForTest(30*time.Second))
+		err := agent.WaitForIdle(guard)
+		cancel()
+		if err != nil {
+			t.Fatalf("waiting after %d model calls: %v", len(scripted.made()), err)
 		}
 		calls := scripted.made()
 		wantEarly := "doing/todo"
