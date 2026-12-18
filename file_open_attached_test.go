@@ -7,7 +7,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One synchronous round trip on an admitted in-process session.
@@ -93,9 +98,18 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	if err != nil || string(start.data) != "before" || start.token == "" || start.location != "demo" {
 		t.Fatalf("read %v, %v", start, err)
 	}
+	activity := proto.CloneOf(start.link)
+	activity.Who, activity.Kind, activity.AgentId = 2, 2, agentId.Bytes()
+	workspace.names.remember([]fileWords{{text: "read the note"}}, []*protocol.FileLink{activity}, core.clock.Now(), false, false)
 	saved, err := target.save(ctx, start, []byte("after"))
 	if err != nil || saved.token == start.token || !bytes.Equal(start.link.FileId, saved.link.FileId) {
 		t.Fatalf("save %v, %v", saved, err)
+	}
+	key, _ := fileLinkIdentity(saved.link)
+	notice := harness.agents[agentId].fileNotices[key]
+	if notice == nil || notice.token != saved.token || notice.link.Who != 1 || notice.link.Kind != 3 ||
+		!strings.Contains(notice.text, "-before") || !strings.Contains(notice.text, "+after") {
+		t.Fatalf("missing host notice %v", notice)
 	}
 	if data, _, err := workspace.ReadFile(name, 1024); err != nil || string(data) != "after" {
 		t.Fatalf("saved bytes %q, %v", data, err)
@@ -117,5 +131,19 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	current, err := replacement.read(ctx, name)
 	if err != nil || string(current.data) != "parallel" {
 		t.Fatalf("replacement %v, %v", current, err)
+	}
+	binary := []byte{1, 0, 2}
+	if _, err := workspace.WriteFile(name, binary); err != nil {
+		t.Fatal(err)
+	}
+	readonly, err := replacement.read(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replacement.save(ctx, readonly, []byte("replace")); !errors.Is(err, errHarnessDesignNotAllowed) {
+		t.Fatalf("binary replacement %v", err)
+	}
+	if data, _, err := workspace.ReadFile(name, 1024); err != nil || !bytes.Equal(data, binary) {
+		t.Fatalf("binary changed %q, %v", data, err)
 	}
 }

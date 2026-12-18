@@ -319,8 +319,30 @@ func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *Harne
 				if err != nil || base.token != token {
 					return refuse(ErrFileVersionChanged)
 				}
+				if base.viewOnly != "" || fileEditorDecode(base.data, settings).reason != "" {
+					return refuse(ErrFileEditorReadOnly)
+				}
+			}
+			// The caller records the person's version. Agents with this
+			// workspace live here and need the host's redacted notice.
+			spool, spoolErr := self.Spool()
+			if spoolErr != nil || spool.Redactor() == nil {
+				return refuse(ErrThreadVaultUnavailable)
+			}
+			redactor := spool.Redactor()
+			if _, matches := redactor.Redact([]byte(name)); len(matches) != 0 {
+				return refuse(errHarnessDesignNotAllowed)
 			}
 			version, err = workspace.save(ctx, base, []byte(text))
+			if err == nil {
+				link, linkErr := filePersonLink(version, 3, redactor)
+				if linkErr != nil {
+					return refuse(linkErr)
+				}
+				before, _ := redactor.Redact(base.data)
+				after, _ := redactor.Redact(version.data)
+				self.fileSaveNotice(link, base, version, before, after)
+			}
 		}
 		if err != nil || version == nil || version.token == "" {
 			return refuse(err)
