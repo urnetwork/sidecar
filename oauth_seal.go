@@ -150,9 +150,8 @@ const (
 	DeviceSealPlatformAny DeviceSealPlatform = "any"
 )
 
-// The platform a build for goos says its device is: ios and android for those; none for js, ur.io's page Worker,
-// which takes no copy until CONN-M13-11 settles which values a page may hold (compute-plan-urio-connections), so it
-// is refused as a device that names no platform; desktop for every other GOOS, an enclave's linux among them.
+// The platform a build for goos says its device is: ios and android for those; none for js. Only the enrolled member Worker
+// under a purpose-specific sealer can ask as a page (QD-2038); desktop for every other GOOS, an enclave's linux among them.
 func DeviceSealPlatformOfGoos(goos string) DeviceSealPlatform {
 	switch goos {
 	case "ios":
@@ -168,7 +167,7 @@ func DeviceSealPlatformOfGoos(goos string) DeviceSealPlatform {
 // Whether a device may say it is of this platform: desktop, ios or android.
 func (self DeviceSealPlatform) deviceValid() bool {
 	switch self {
-	case DeviceSealPlatformDesktop, DeviceSealPlatformIos, DeviceSealPlatformAndroid:
+	case DeviceSealPlatformDesktop, DeviceSealPlatformIos, DeviceSealPlatformAndroid, DeviceSealPlatformPage:
 		return true
 	}
 	return false
@@ -186,7 +185,7 @@ func (self DeviceSealPlatform) valueValid() bool {
 
 // Whether a value of this platform serves a device that says it is of device's.
 func (self DeviceSealPlatform) Serves(device DeviceSealPlatform) bool {
-	return self.valueValid() && device.deviceValid() && (self == DeviceSealPlatformAny || self == device)
+	return device != DeviceSealPlatformPage && self.valueValid() && device.deviceValid() && (self == DeviceSealPlatformAny || self == device)
 }
 
 // A value sealed again inside its repo, once per device that uses it: the JSON value a record embeds where it holds a
@@ -416,9 +415,11 @@ type deviceSealerArgs struct {
 // One device's side of the seal: what it seals to others and opens of its own. See the file header. Safe for
 // concurrent use.
 type DeviceSealer struct {
-	host     deviceSealHost
-	settings *DeviceSealSettings
-	clock    Clock
+	// An enrolled member Worker only. Nil authorizes no page purpose.
+	pagePurpose func(*DeviceSealedSecret) bool
+	host        deviceSealHost
+	settings    *DeviceSealSettings
+	clock       Clock
 }
 
 // A seal over args.
@@ -449,7 +450,7 @@ func (self *DeviceSealer) member(repoId Id) (*deviceSealSelf, Id, error) {
 	if err != nil {
 		return nil, Id{}, err
 	}
-	if !me.Platform.deviceValid() {
+	if !me.Platform.deviceValid() || me.Platform == DeviceSealPlatformPage && self.pagePurpose == nil {
 		return nil, Id{}, fmt.Errorf("%w: this device names no platform", ErrDeviceSealRefused)
 	}
 	repo, err := self.host.repo(repoId)
@@ -613,7 +614,7 @@ func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, 
 	if err != nil {
 		return err
 	}
-	if !self.Platform.Serves(me.Platform) {
+	if !sealer.serves(self, me.Platform) {
 		return ErrDeviceSealPlatform
 	}
 	now := sealer.clock.Now()
@@ -667,7 +668,7 @@ func (self *DeviceSealedSecret) Open(ctx context.Context, sealer *DeviceSealer, 
 	if err != nil {
 		return nil, false, err
 	}
-	if !self.Platform.Serves(me.Platform) {
+	if !sealer.serves(self, me.Platform) {
 		return nil, false, ErrDeviceSealPlatform
 	}
 	entry := self.Entry(me.SidecarId)

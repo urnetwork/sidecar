@@ -371,6 +371,20 @@ func (self *ServiceComponent) Request(ctx context.Context, env *ConnectionReques
 	if err != nil {
 		return nil, err
 	}
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	platform, err := store.sealer.Platform()
+	if err != nil {
+		return nil, err
+	}
+	if servicePageLeg || platform == DeviceSealPlatformPage {
+		return nil, &ServiceToolError{
+			Code:   ServiceCodeConnectOnDevice,
+			Reason: "Connect this service in the app or with ur connect on your own device. The page cannot start a sign-in.",
+		}
+	}
 	card, err := self.requestCard(ctx, args, env.Tainted())
 	if err != nil {
 		if ctx.Err() != nil {
