@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // Complete native-loop waits using only a synthetic private host.
 package sidecar
