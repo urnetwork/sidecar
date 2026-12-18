@@ -1,0 +1,205 @@
+//go:build !ios_extension && !sidecar_http
+
+// A local, single-use authorization for exactly one private prompt
+// (QD-2000). The ordinary approval log and gate never see this statement.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"slices"
+	"sync"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The signed input format has its own purpose and version. Neither a
+// clear value nor a digest of a value is part of the authorization.
+const humanInputVersion = 1
+
+// The secure app returns the selected uses and the entered buffers. The
+// core obtains device identity and verified user presence independently.
+type HumanInputDialog func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error)
+
+// One live issuance, indexed by the signed bytes. Cancellation or the
+// first verification attempt retires it.
+type humanInputIssued struct {
+	generation int64
+	untilMs    int64
+	ctx        context.Context
+	release    func() bool
+}
+
+// This host is local to a Sidecar. No exported signing endpoint accepts
+// arbitrary challenges. No lock spans application or key-store calls.
+type humanInputDevice struct {
+	owner     *Sidecar
+	dialog    HumanInputDialog
+	check     SidecarPresenceCheck
+	stateLock sync.Mutex
+	issued    map[[sha256.Size]byte]*humanInputIssued
+}
+
+// Bind the device's secure UI to the same owner as its vault.
+func (self *Sidecar) NewHumanInputDevice(dialog HumanInputDialog, check SidecarPresenceCheck) (*HumanInput, error) {
+	if self == nil || dialog == nil || check == nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	return self.NewHumanInput(&humanInputDevice{owner: self, dialog: dialog, check: check})
+}
+
+// One version byte, two raw ids, and the digest of the exact ordered
+// request and choices under HumanInputRequest.Approval.
+func humanInputAuthorization(networkId, memberId Id, transcript []byte) []byte {
+	digest := sha256.Sum256(transcript)
+	body := []byte{humanInputVersion}
+	body = append(body, networkId.Bytes()...)
+	body = append(body, memberId.Bytes()...)
+	return append(body, digest[:]...)
+}
+
+// Apply the same admission, consent, authority hold and current-device
+// checks as ordinary approvals. No approval is created or filed.
+func (self *humanInputDevice) standing(deviceId Id) (SidecarAuthority, *SidecarIdentity, *AclSidecar, error) {
+	authority, identity, own, err := (&ApprovalApprover{sidecar: self.owner}).standing()
+	if err != nil || identity.SidecarId != deviceId || identity.NetworkId == (Id{}) || own.MemberId == (Id{}) {
+		return nil, nil, nil, ErrHumanInputUnavailable
+	}
+	return authority, identity, own, nil
+}
+
+// Check the full set before asking the user to authenticate.
+func humanInputDialogAnswer(request *HumanInputRequest, answer *HumanInputAnswer) bool {
+	if answer == nil || len(answer.Proof) != 0 || answer.DeviceId != (Id{}) && answer.DeviceId != request.DeviceId ||
+		len(answer.Values) != len(request.Fields) || len(answer.Uses) != len(request.Fields) {
+		return false
+	}
+	for i, field := range request.Fields {
+		value, use := answer.Values[i], answer.Uses[i]
+		if field.Saved {
+			if len(value) != 0 || use != "" {
+				return false
+			}
+			continue
+		}
+		if len(value) == 0 || len(value) > DefaultHumanInputSettings().ValueByteCount || !utf8.Valid(value) ||
+			(use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") {
+			return false
+		}
+	}
+	return true
+}
+
+// Read authority after the dialog and verify again at use.
+func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	if request == nil || request.RequestId == (Id{}) || request.RunId == (Id{}) || len(request.Fields) == 0 ||
+		self.dialog == nil || self.check == nil || ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+		return nil, ErrHumanInputUnavailable
+	}
+	authority, identity, own, err := self.standing(request.DeviceId)
+	if err != nil || len(authority.LiveKeys(identity.SidecarId)) == 0 {
+		return nil, ErrHumanInputUnavailable
+	}
+	shown := *request
+	shown.Fields = slices.Clone(request.Fields)
+	answer, err := self.dialog(ctx, &shown)
+	ok := false
+	defer func() {
+		if !ok {
+			answer.clear()
+		}
+	}()
+	if err != nil || ctx.Err() != nil {
+		return nil, ErrHumanInputDeclined
+	}
+	if !humanInputDialogAnswer(request, answer) {
+		return nil, ErrHumanInputField
+	}
+	transcript, err := request.Approval(answer.Uses)
+	if err != nil {
+		return nil, ErrHumanInputField
+	}
+	body := humanInputAuthorization(identity.NetworkId, own.MemberId, transcript)
+	authority, now, member, err := self.standing(request.DeviceId)
+	if err != nil || member.MemberId != own.MemberId || identity.NetworkId != now.NetworkId || identity.Generation != now.Generation ||
+		self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+		return nil, ErrHumanInputUnavailable
+	}
+	signed, err := self.owner.signPresenceCountersigned(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, body,
+		self.check, approverPresenceKey(authority, now, member))
+	if err != nil || ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+		return nil, ErrHumanInputDeclined
+	}
+	answer.DeviceId = request.DeviceId
+	answer.Proof, err = proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	key := sha256.Sum256(answer.Proof)
+	issued := &humanInputIssued{ctx: ctx, generation: identity.Generation, untilMs: request.NotAfterMs}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.issued == nil {
+		self.issued = map[[sha256.Size]byte]*humanInputIssued{}
+	}
+	if _, exists := self.issued[key]; exists || ctx.Err() != nil {
+		return nil, ErrHumanInputDeclined
+	}
+	issued.release = context.AfterFunc(ctx, func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.issued[key] == issued {
+			delete(self.issued, key)
+		}
+	})
+	self.issued[key] = issued
+	ok = true
+	return answer, nil
+}
+
+// A forged, altered or previously used proof has no outstanding request.
+// Consume before validation, so concurrent verifiers cannot both succeed.
+func (self *humanInputDevice) Verify(ctx context.Context, deviceId Id, transcript, proof []byte) error {
+	digest := sha256.Sum256(proof)
+	self.stateLock.Lock()
+	issued := self.issued[digest]
+	delete(self.issued, digest)
+	self.stateLock.Unlock()
+	if issued == nil {
+		return ErrHumanInputUnavailable
+	}
+	issued.release()
+	if ctx.Err() != nil || issued.ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= issued.untilMs {
+		return ErrHumanInputDeclined
+	}
+	authority, identity, own, err := self.standing(deviceId)
+	if err != nil || identity.Generation != issued.generation {
+		return ErrHumanInputUnavailable
+	}
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(proof, signed) != nil || !bytes.Equal(signed.GetSignerId(), deviceId.Bytes()) ||
+		!bytes.Equal(signed.GetBody(), humanInputAuthorization(identity.NetworkId, own.MemberId, transcript)) ||
+		signed.GetWebauthn().GetActSize() != 1 || signed.GetWebauthn().GetActIndex() != 0 || len(signed.GetWebauthn().GetActPath()) != 0 {
+		return ErrHumanInputUnavailable
+	}
+	key := approverPresenceKey(authority, identity, own)(signed.GetWebauthn().GetKeyId())
+	if VerifyPresenceSigned(signed, humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, identity.IdentityPublicKey, key) != nil ||
+		ctx.Err() != nil || issued.ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= issued.untilMs {
+		return ErrHumanInputUnavailable
+	}
+	return nil
+}
+
+// Clear all host-owned material on transfer, rejection or cancellation.
+func (self *HumanInputAnswer) clear() {
+	if self != nil {
+		for _, value := range self.Values {
+			clear(value)
+		}
+		clear(self.Proof)
+	}
+}

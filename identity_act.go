@@ -474,7 +474,7 @@ func (self *Sidecar) signPresenceCountersigned(
 	if err := VerifyPresenceCountersignature(countersigned, purpose, row); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
-	signed, err := self.Sign(purpose, signedType, body, nil)
+	signed, err := self.signIdentityStatement(purpose, signedType, body, nil, true)
 	if err != nil {
 		return nil, err
 	}
