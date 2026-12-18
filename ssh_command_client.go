@@ -125,7 +125,7 @@ func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Re
 	if self.op.operation == "shell" {
 		body = ssh.Marshal(self.op.shell)
 	} else {
-		body = ssh.Marshal(self.op.exec)
+		body = self.op.execBody()
 	}
 	defer clear(body)
 	accepted, err = link.channel.SendRequest(self.op.operation, true, body)

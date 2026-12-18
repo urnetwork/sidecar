@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -47,6 +48,53 @@ type sshExecFields struct {
 	Stdin   []byte
 }
 
+// Only a noninteractive agent command from a run uses version 2.
+// The guest rederives both reach fields before claiming the effect.
+type sshRunExecFields struct {
+	Command string
+	Cwd     string
+	Stdin   []byte
+	Egress  string
+	Dials   bool
+}
+
+// Keep the version 1 representation unchanged for a human request.
+func (self *sshOperation) execBody() []byte {
+	if self.egress == "" {
+		return ssh.Marshal(self.exec)
+	}
+	return ssh.Marshal(sshRunExecFields{Command: self.exec.Command, Cwd: self.exec.Cwd, Stdin: self.exec.Stdin, Egress: string(self.egress), Dials: self.dials})
+}
+
+// Prefixes, optional zero reach, ambiguous booleans and trailing
+// bytes are invalid even with a valid signature over other bytes.
+func (self *sshOperation) readExec(version uint32, raw []byte) bool {
+	switch version {
+	case 1:
+		if ssh.Unmarshal(raw, &self.exec) != nil {
+			return false
+		}
+	case 2:
+		var v sshRunExecFields
+		if ssh.Unmarshal(raw, &v) != nil || v.Egress == "" {
+			return false
+		}
+		self.exec = sshExecFields{Command: v.Command, Cwd: v.Cwd, Stdin: v.Stdin}
+		self.egress, self.dials = EnclaveEgressMode(v.Egress), v.Dials
+	default:
+		return false
+	}
+	return bytes.Equal(raw, self.execBody())
+}
+
+// No version downgrade for a command sent by a run.
+func sshOperationVersion(origin *HarnessOrigin, operation string) uint32 {
+	if operation == "exec" && sshLaunchRun(origin) {
+		return 2
+	}
+	return 1
+}
+
 // A person’s shell has only an initial size. The authenticated SSH
 // user selects its namespace, never a field provided by the peer.
 type sshShellSize struct {
@@ -62,6 +110,8 @@ func (self sshShellSize) valid() bool {
 // These bytes are short-lived. Do not hash a resolved dialog value or
 // material drawn from a credential store.
 type sshOperation struct {
+	egress    EnclaveEgressMode
+	dials     bool
 	user      string
 	operation string
 	key       []byte
@@ -81,6 +131,14 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 		harnessOriginCheck(origin) != nil || origin.Kind != HarnessOriginPerson && (!sshLaunchRun(origin) || self.user != "agent") {
 		return nil, ErrSshCommandRefused
 	}
+	version := sshOperationVersion(origin, self.operation)
+	if version == 2 {
+		if !slices.Contains(EnclaveEgressModes, self.egress) {
+			return nil, ErrSshCommandRefused
+		}
+	} else if self.egress != "" || self.dials {
+		return nil, ErrSshCommandRefused
+	}
 	fields := self.exec
 	hasExec := fields.Command != "" || fields.Cwd != "" || len(fields.Stdin) != 0
 	var body []byte
@@ -92,7 +150,7 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 			len(fields.Stdin) > settings.ExecInputMaxByteCount {
 			return nil, ErrSshCommandRefused
 		}
-		body = ssh.Marshal(fields)
+		body = self.execBody()
 	case "shell":
 		if hasExec || !self.shell.valid() || origin.Kind != HarnessOriginPerson {
 			return nil, ErrSshCommandRefused
@@ -109,7 +167,7 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 		Operation, User string
 		Fields          []byte
 	}{Operation: self.operation, User: self.user, Fields: body}))
-	return ssh.Marshal(sshEffectScope{Version: 1, Operation: self.operation, Key: self.key, Digest: digest[:]}), nil
+	return ssh.Marshal(sshEffectScope{Version: version, Operation: self.operation, Key: self.key, Digest: digest[:]}), nil
 }
 
 // The length of the original exchange is authenticated too. No other
@@ -164,7 +222,7 @@ func sshCheckEffectProof(raw, identity []byte, expect *HarnessAttachExpect, firs
 	var scope sshEffectScope
 	signed := &bridge.Signed{}
 	if first == nil || expect == nil || first.SidecarId != expect.SidecarId || first.Mode != HarnessAttachModeCarried || expect.EnclaveId == (Id{}) || expect.Incarnation == 0 || len(expect.ExchangeHash) == 0 ||
-		ssh.Unmarshal(raw, &wire) != nil || ssh.Unmarshal(wire.Scope, &scope) != nil || scope.Version != 1 ||
+		ssh.Unmarshal(raw, &wire) != nil || ssh.Unmarshal(wire.Scope, &scope) != nil || scope.Version != sshOperationVersion(first.Origin, scope.Operation) ||
 		!sshEffectKeyValid(scope.Key) || !sshEffectKeyValid(scope.Digest) || scope.Operation != "exec" && scope.Operation != "shell" && scope.Operation != "lookup" ||
 		proto.Unmarshal(wire.Proof, signed) != nil {
 		return nil, ErrSshCommandRefused

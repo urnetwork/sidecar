@@ -9,9 +9,30 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// A valid reach exemption requires the guest’s independently applied
+// network settings. Commands retain the same sponsor for every byte.
+func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDeviceGrant, op *sshOperation) bool {
+	role, ok := self.target.container.(harnessCrossingRole)
+	if !ok || login.enclave == nil || login.login != "agent" {
+		return false
+	}
+	view, err := role.crossingView(ctx)
+	if err != nil || !view.valid() || view.guest != login.target || Id(view.enclave.GetEnclaveId()) != login.enclave.id ||
+		view.enclave.GetIncarnation() != login.enclave.incarnation || view.mode != op.egress || view.dials != op.dials {
+		return false
+	}
+	state, at := login.local.registry.current()
+	if state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl.harnessDeviceMember(login.source, time.UnixMilli(at)) == view.sponsor && state == sshKeyConfigState(login.local.registry.client)
+}
 
 // Only the private, admitted guest may supply this host. An unavailable
 // user, namespace or terminal capability fails before the claim.
@@ -118,7 +139,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	}
 	switch scope.Operation {
 	case "exec":
-		if ssh.Unmarshal(request.Payload, &op.exec) != nil {
+		if !op.readExec(scope.Version, request.Payload) {
 			return refuse()
 		}
 		defer clear(op.exec.Stdin)
@@ -128,6 +149,10 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 		}
 	default:
 		return refuse()
+	}
+	if scope.Version == 2 {
+		authority := current
+		current = func() bool { return authority() && self.commandReach(ctx, &login, op) }
 	}
 	if !matches() || !current() {
 		return refuse()
