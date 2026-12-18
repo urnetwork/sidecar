@@ -211,9 +211,10 @@ func TestUrImportSkillsConsole(t *testing.T) {
 	if imports.Load() != 1 || !strings.Contains(draw(), "ur harness --enclave superpowers") {
 		t.Fatal(imports.Load(), menu.message)
 	}
+	testFeaturedInstallRequest(t, started.socketPath, skill, &imports)
 	empty.Store(true)
 	reopen()
-	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 1 {
+	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 2 {
 		t.Fatal("empty release was not held")
 	}
 	view.person = false

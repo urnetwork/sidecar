@@ -61,22 +61,30 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 // A card names the exact source, tree and hourly price. A changed release
 // or a new price must be read from the beginning.
 func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error {
-	card := self.rows[self.index]
+	review, err := urReviewSkill(ctx, view.cli, self.network, self.rows[self.index])
+	if err != nil {
+		return err
+	}
+	self.review = review
+	return self.nextNotice(ctx, view)
+}
+
+// Review the same signed release entry from the picker and install checklist.
+func urReviewSkill(ctx context.Context, cli *urCli, network string, card sidecar.ProgramImportCard) (*sidecar.ProgramPackReview, error) {
 	skill := card.Skill
 	review := &sidecar.ProgramPackReview{}
-	request := &sidecar.ProgramPackRequest{Network: self.network, Input: skill.Name}
-	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodPackDetect, request, false, review); err != nil {
-		return err
+	request := &sidecar.ProgramPackRequest{Network: network, Input: skill.Name}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackDetect, request, false, review); err != nil {
+		return nil, err
 	}
 	ref := review.Reference
 	if ref == nil || ref.Name != skill.Name || ref.Task != "build" || ref.Fields == nil || ref.Fields.GetFeatured().GetName() != skill.Name ||
 		ref.Fields.Source != "https://github.com/"+skill.Repo || ref.Fields.Commit != skill.Commit ||
 		hex.EncodeToString(ref.Fields.TreeSha256) != skill.TreeSha256 || ref.Fields.Harness != skill.Harness ||
 		review.Offer == nil || review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "" {
-		return sidecar.ErrProgramImportChanged
+		return nil, sidecar.ErrProgramImportChanged
 	}
-	self.review = review
-	return self.nextNotice(ctx, view)
+	return review, nil
 }
 
 // First use is personal and versioned. Never treat a skill's confirmation
