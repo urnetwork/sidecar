@@ -29,19 +29,22 @@ type AttachedHarnessRelay struct {
 // A hook event on the same process, resolved network and session. A missing
 // model on a later status event leaves the current model unchanged.
 type AttachedHarnessHook struct {
-	NetworkId  Id
-	Binary     string
-	Session    string
-	Version    string
-	Process    ProcessIdentity
-	Project    string
-	Model      string
-	Effort     string
-	Permission string
-	Paths      []string
-	Start      bool
-	End        bool
-	Idle       bool
+	// Seals only the verified provenance of the task into this session’s
+	// current record. A task cannot start without a positive receipt.
+	RecordStart func(context.Context, AttachedTaskOrigin) error
+	NetworkId   Id
+	Binary      string
+	Session     string
+	Version     string
+	Process     ProcessIdentity
+	Project     string
+	Model       string
+	Effort      string
+	Permission  string
+	Paths       []string
+	Start       bool
+	End         bool
+	Idle        bool
 }
 
 // The host projection kept until the associated relay closes.
@@ -271,4 +274,33 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// Exactly the facts §7.12 keeps in a session's vault-only context entry.
+// No prompt, permission text, file reference or result can enter this type.
+type AttachedTaskOrigin struct {
+	ThreadId  AgentThreadId
+	SidecarId Id
+	MemberId  Id
+	Agent     AgentName
+	Tainted   bool
+}
+
+// A control command cannot supply or override these values. The signed
+// first push and the current agent registration are the only sources.
+func (self *attachedVault) taskOrigin(opening *AgentMessageRead) (AttachedTaskOrigin, error) {
+	if !self.place.attachedSender(opening, false) || opening.Message.Kind != AgentMessageKindRun ||
+		opening.Message.Run == nil || opening.Message.Run.Op != "request" || opening.Message.Seq != 1 ||
+		opening.Message.Thread == (AgentThreadId{}) || len(opening.Rewritten) > 0 {
+		return AttachedTaskOrigin{}, errAttachedStale
+	}
+	sender := opening.Trust.Sender
+	origin := AttachedTaskOrigin{ThreadId: opening.Message.Thread, SidecarId: opening.SignerSidecarId, MemberId: sender.MemberId, Tainted: opening.attachedTaint}
+	if !opening.Message.From.Person {
+		if sender.Name == "" || sender.Name != opening.Message.From.Name {
+			return AttachedTaskOrigin{}, errAttachedStale
+		}
+		origin.Agent = sender.Name
+	}
+	return origin, nil
 }

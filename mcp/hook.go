@@ -91,6 +91,8 @@ const (
 // One harness hook event, as every adapter reads its harness's payload (§16.7). Paths, prompts and commands are the
 // person's own and stay local; nothing here is logged.
 type HookEvent struct {
+	// Only the local ingest can produce this binding, after a verified hook.
+	attached       *attachedRecordTarget
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.

@@ -149,6 +149,14 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
 		Start: event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
 		Idle:  event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
+	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
+		hook.RecordStart = event.attached.start
+	} else if !hook.End {
+		// A locked, drifted or unbound event cannot establish or renew
+		// a task route. Withdraw any preceding offer on that binding.
+		hook.Start = false
+		hook.End = true
+	}
 	if field := mcpHarnesses[event.Harness].versionField; field != "" {
 		hook.Version = ingestPayloadString(payload, field)
 	}

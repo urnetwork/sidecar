@@ -575,6 +575,8 @@ type AgentMessageRead struct {
 	teamOwnPerson bool
 	// A direct signed push with no imported or limited-use provenance.
 	attachedOrigin bool
+	// The first authenticated push supplied this bit, not the task body.
+	attachedTaint bool
 }
 
 // Whether this member's person authored the message, including Team delivery where the verified
@@ -639,6 +641,7 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		SignerSidecarId: first.version.SignerSidecarId, Time: first.version.Time,
 	}
 	if provenance := first.provenance; provenance != nil {
+		read.attachedTaint = provenance.Tainted
 		read.attachedOrigin = !provenance.Imported && !provenance.Refused && !provenance.LimitedUse &&
 			(provenance.State == EvsProvenanceVerified && provenance.AgentId != nil ||
 				provenance.State == EvsProvenanceUnattributed && provenance.AgentId == nil && !provenance.Tainted)
