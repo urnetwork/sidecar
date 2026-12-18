@@ -164,17 +164,24 @@ func (self *agentWorkRun) applyPlanMove(move HarnessPlanMove, at time.Time, scop
 }
 
 // Read the display order and the exact revision that produced it together.
-func (self *agentWorkRun) cardSteps() (uint64, []HarnessCardStep) {
+func (self *agentWorkRun) fillCard(card *HarnessRunCard) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	var steps []HarnessCardStep
+	card.WorkRevision = self.revision
 	if self.current != nil {
+		card.Goal = self.current.goal
+		if intent := self.current.intent; intent != nil {
+			card.FirstPass = slices.Clone(intent.FirstPass)
+			card.Estimate = intent.Estimate
+			for _, item := range intent.Later {
+				card.Later = append(card.Later, HarnessCardLater{Text: item.Text, Why: item.Why, Kind: item.Kind})
+			}
+		}
 		for _, row := range self.current.steps {
 			step := row.step
-			steps = append(steps, HarnessCardStep{Id: step.Id, Title: step.Title, State: step.State, Estimate: step.Estimate, Later: step.Pass == AgentWorkLater, Skeleton: step.Skeleton})
+			card.Steps = append(card.Steps, HarnessCardStep{Id: step.Id, Title: step.Title, State: step.State, Estimate: step.Estimate, Later: step.Pass == AgentWorkLater, Skeleton: step.Skeleton})
 		}
 	}
-	return self.revision, steps
 }
 
 // Serialize a personal edit with the ordinary native work receipts. Keep

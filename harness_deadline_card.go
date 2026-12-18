@@ -73,9 +73,21 @@ type HarnessCardStep struct {
 	Skeleton bool           `json:"skeleton,omitempty"`
 }
 
+// An untrusted, ranked improvement from the private plan. An offer does
+// not grant permission to start the proposed work.
+type HarnessCardLater struct {
+	Text string `json:"text"`
+	Why  string `json:"why"`
+	Kind string `json:"kind"`
+}
+
 // Host data and result evidence are visible only to the person. Refreshing
 // a view does not signal review, change an estimate or launch later work.
 type HarnessRunCard struct {
+	Goal         string              `json:"goal,omitempty"`
+	FirstPass    []string            `json:"first_pass,omitempty"`
+	Estimate     int                 `json:"estimate,omitempty"`
+	Later        []HarnessCardLater  `json:"later,omitempty"`
 	WorkRevision uint64              `json:"work_revision,omitempty"`
 	At           time.Time           `json:"at"`
 	Agent        Id                  `json:"agent"`
@@ -199,7 +211,7 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	}
 	card.Clock.phaseAt(card.At, self.settings.Deadline)
 	card.Fit = agent.deadlineFit(card.At)
-	card.WorkRevision, card.Steps = agent.run.work.cardSteps()
+	agent.run.work.fillCard(card)
 	card.Hosts = self.hosts.cardHosts(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err

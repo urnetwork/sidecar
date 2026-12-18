@@ -34,6 +34,7 @@ var (
 type HarnessInstructions struct {
 	ChangedAt    time.Time `json:"changed_at,omitzero"`
 	mentors      *harnessMentorSettings
+	Parallel     *HarnessParallelDefaults `json:"parallel,omitempty"`
 	Deadline     *HarnessDeadlineDefaults `json:"deadline,omitempty"`
 	Text         string                   `json:"text"`
 	VaultId      Id                       `json:"vault"`
@@ -164,7 +165,11 @@ func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessInstructions{ChangedAt: changed, Deadline: defaults, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
+	parallel, err := harnessParallelDefaultsFromConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	return &HarnessInstructions{ChangedAt: changed, Parallel: parallel, Deadline: defaults, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
 }
 
 // Reads exactly one UTF-8 string. Strict decoding refuses lone surrogate escapes

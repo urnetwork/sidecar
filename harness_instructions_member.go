@@ -36,6 +36,8 @@ type HarnessInstructionsSetParams struct {
 	VaultId        Id                       `json:"vault"`
 	Before         *string                  `json:"before"`
 	Text           *string                  `json:"text"`
+	BeforeParallel *HarnessParallelDefaults `json:"before_parallel,omitempty"`
+	Parallel       *HarnessParallelDefaults `json:"parallel,omitempty"`
 	BeforeDeadline *HarnessDeadlineDefaults `json:"before_deadline,omitempty"`
 	Deadline       *HarnessDeadlineDefaults `json:"deadline,omitempty"`
 }
@@ -109,6 +111,18 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 		return err
 	}
 	return self.saveHarnessPreferences(ctx, vaultId, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
+}
+
+// Save the two confirmed parallel defaults in the current member vault.
+func (self *Sidecar) SetHarnessParallelDefaults(ctx context.Context, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, next HarnessParallelDefaults) error {
+	if err := checkHarnessConfigConfirmation(args); err != nil {
+		return err
+	}
+	change, err := harnessParallelDefaultsChange(vaultId, before, next)
+	if err != nil {
+		return err
+	}
+	return self.saveHarnessPreferences(ctx, vaultId, change)
 }
 
 // Save the personal deadline defaults shown by the same member's editor.

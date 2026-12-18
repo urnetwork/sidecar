@@ -21,6 +21,16 @@ func TestHarnessDeadlineMoveLater(t *testing.T) {
 	if err != nil || len(card.Steps) != 3 {
 		t.Fatalf("plan %+v, %v", card, err)
 	}
+	if card.Goal != "Prepare the report" || card.Estimate != 8 || len(card.FirstPass) != 1 || card.FirstPass[0] != "report" ||
+		len(card.Later) != 2 || card.Later[0].Kind != "do" || card.Later[1].Kind != "offer" || card.Later[1].Text != "Archive" || card.Later[1].Why != "backup" {
+		t.Fatalf("incomplete plan %+v", card)
+	}
+	card.FirstPass[0] = "changed on screen"
+	card.Later[1].Text = "changed on screen"
+	fresh, err := world.harness.RunCard(ctx, agent.id, agent.run.Id())
+	if err != nil || fresh.FirstPass[0] != "report" || fresh.Later[1].Text != "Archive" {
+		t.Fatal("plan changed through a stale reference")
+	}
 	move := &HarnessPlanMove{Revision: card.Clock.Revision, WorkRevision: card.WorkRevision, Step: "archive", Before: "index"}
 	params := &HarnessDeadlineParams{Agent: agent.id.String(), Run: card.Clock.Run, Card: true, Move: move}
 	for _, invalid := range []*HarnessPlanMove{

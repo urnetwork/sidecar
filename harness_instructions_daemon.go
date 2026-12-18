@@ -52,6 +52,12 @@ func HarnessInstructionsDaemonMethods(underHarness func(context.Context, *Daemon
 					params.VaultId == (Id{}) {
 					return nil, errHarnessInstructionsDaemonParams
 				}
+				if params.BeforeParallel != nil || params.Parallel != nil {
+					if params.BeforeParallel == nil || params.Parallel == nil || params.BeforeDeadline != nil || params.Deadline != nil || params.Before != nil || params.Text != nil {
+						return nil, errHarnessInstructionsDaemonParams
+					}
+					return nil, call.Sidecar.SetHarnessParallelDefaults(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.VaultId, *params.BeforeParallel, *params.Parallel)
+				}
 				if params.BeforeDeadline != nil || params.Deadline != nil {
 					if params.BeforeDeadline == nil || params.Deadline == nil || params.Before != nil || params.Text != nil {
 						return nil, errHarnessInstructionsDaemonParams
