@@ -1153,6 +1153,8 @@ message ProgramBody {
   bool favorite = 13;
   bytes manifest_sha256 = 14;
   bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
+  uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
 }
 
 message ProgramAgentBody {

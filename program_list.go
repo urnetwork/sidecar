@@ -327,6 +327,9 @@ type ProgramPageRun struct {
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
+	// Elapsed seconds, from the signed definition.
+	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
+	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
 	// One row per open problem of this program, including unattended runs.
 	Problems    []*HarnessThreadView `json:"problems,omitempty"`
 	Program     *ProgramListRow      `json:"program"`
@@ -807,7 +810,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	program := version.Program
 	agents := self.liveAgents(read)
 	page := &ProgramPage{
-		Program: self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
+		DeadlineSeconds:     uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
+		Program:             self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
 		Nodes: []*ProgramPageNode{}, Edges: []ProgramEdge{}, Inputs: []ProgramInput{},
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,

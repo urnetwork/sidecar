@@ -27,6 +27,8 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},
 		{message: &ProgramBody{}, name: "manifest_sha256", number: 14},
 		{message: &ProgramBody{}, name: "work_json", number: 15},
+		{message: &ProgramBody{}, name: "deadline_seconds", number: 19},
+		{message: &ProgramBody{}, name: "item_deadline_seconds", number: 20},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
@@ -146,7 +148,7 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+			if len(message.GetField()) != 17 || message.GetField()[15].GetNumber() != 19 || message.GetField()[16].GetNumber() != 20 || message.GetField()[14].GetNumber() != 15 {
 				t.Fatal("unexpected ProgramBody field layout")
 			}
 			message.Field = message.Field[:14]
@@ -173,5 +175,41 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	dropped, err := encode.Marshal(old)
 	if err != nil || !bytes.Equal(dropped, absent) {
 		t.Fatalf("dropping the unknown field did not produce the stripped body: %v", err)
+	}
+}
+
+// An older application can forward either kind of bound without knowing
+// it. Reopening the program still verifies its standing approval digest.
+func TestProgramDeadlinePreviousReader(t *testing.T) {
+	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "ProgramBody" {
+			fields := message.Field[:0]
+			for _, field := range message.Field {
+				if field.GetNumber() != 19 && field.GetNumber() != 20 {
+					fields = append(fields, field)
+				}
+			}
+			message.Field = fields
+		}
+	}
+	descriptor, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, current := range []*ProgramBody{{DeadlineSeconds: 1800}, {ItemDeadlineSeconds: 7200}} {
+		raw, err := proto.Marshal(current)
+		if err != nil || len(raw) == 0 {
+			t.Fatal("no encoded deadline")
+		}
+		old := dynamicpb.NewMessage(descriptor.Messages().ByName("ProgramBody"))
+		if err := proto.Unmarshal(raw, old); err != nil || !bytes.Equal(raw, old.GetUnknown()) {
+			t.Fatalf("prior reader lost the clock: %v", err)
+		}
+		kept, err := proto.Marshal(old)
+		reopened := &ProgramBody{}
+		if err != nil || proto.Unmarshal(kept, reopened) != nil || !proto.Equal(reopened, current) {
+			t.Fatalf("forwarded deadline changed %+v", reopened)
+		}
 	}
 }

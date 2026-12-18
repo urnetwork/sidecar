@@ -196,15 +196,24 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		requested = self.harness.clock.Now()
 	}
 	reading := HarnessDeadline{Requested: requested, Due: requested.Add(settings.Default), Source: HarnessDeadlineDefault}
+	if self.spec.programWindow > 0 {
+		reading.Due, reading.Source = requested.Add(self.spec.programWindow), HarnessDeadlineProgram
+	}
 	if !self.spec.Deadline.IsZero() {
 		reading.Due, reading.Source = self.spec.Deadline, HarnessDeadlineSpec
+		if self.spec.programStart {
+			reading.Source = HarnessDeadlinePerson
+		}
 	}
 	if scheduled, ok := any(self.run).(interface{ ScheduledDeadline() time.Time }); ok {
 		if due := scheduled.ScheduledDeadline(); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlineProgram
 		}
 	}
-	if reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
+	if self.spec.continuousProgram {
+		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
+	}
+	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
 		if due := harnessRequestDeadline(input.text, requested, settings.Zone); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}

@@ -40,6 +40,12 @@ import (
 type HarnessAgentSpec struct {
 	// Inherited from a later step by the native launch path only.
 	laterStep bool
+	// Signed duration from the program manifest. Only the entry agent
+	// receives these settings, children inherit their own bounded clocks.
+	programWindow     time.Duration
+	programItemWindow time.Duration
+	continuousProgram bool
+	programStart      bool
 	// A default absolute bound below the person's and the program's deadline.
 	Deadline time.Time
 	// Restricts a prompt to reads until the person accepts the plan.
