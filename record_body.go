@@ -34,6 +34,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -839,6 +840,11 @@ func RecordBodyValidateStored(kind RecordKind, stored []byte) error {
 	if !ok {
 		return nil
 	}
+	if kind == RecordKindContext {
+		if err := recordContextRunWire(stored, true); err != nil {
+			return err
+		}
+	}
 	if err := proto.Unmarshal(stored, body); err != nil {
 		return fmt.Errorf("%w: a body that does not parse as %s: %v", ErrRecordBodyOverCap, proto.MessageName(body), err)
 	}
@@ -895,6 +901,28 @@ func recordCoordinationValidate(kind RecordKind, body *protocol.CoordinationBody
 	)
 }
 
+// A protobuf reader merges two occurrences of a singular message. Count the run before it merges them.
+// The unknown fields of an already decoded context must carry neither a second run nor the old draft (QD-1989).
+func recordContextRunWire(stored []byte, allowRun bool) error {
+	for 0 < len(stored) {
+		number, wireType, size := protowire.ConsumeField(stored)
+		if size < 0 {
+			return fmt.Errorf("%w: malformed context field", ErrRecordBodyOverCap)
+		}
+		switch number {
+		case 18:
+			if !allowRun || wireType != protowire.BytesType {
+				return fmt.Errorf("%w: duplicate or malformed context run", ErrRecordBodyOverCap)
+			}
+			allowRun = false
+		case 19, 20, 21:
+			return fmt.Errorf("%w: reserved context field %d", ErrRecordBodyOverCap, number)
+		}
+		stored = stored[size:]
+	}
+	return nil
+}
+
 // context.
 func recordContextValidate(body *protocol.ContextBody) error {
 	settings := DefaultRecordBodySettings()
@@ -913,6 +941,18 @@ func recordContextValidate(body *protocol.ContextBody) error {
 		recordBodyRule(recordBodyLength(body.GetConfigSha256(), recordHashByteCount, true), "config_sha256 of %d bytes", len(body.GetConfigSha256())),
 		recordBodyRule(recordBodyLength(body.GetContinuesRunId(), recordIdByteCount, true), "continues_run_id of %d bytes", len(body.GetContinuesRunId())),
 		recordBodyRule(recordBodyLength(body.GetContinuesEntryId(), recordIdByteCount, true), "continues_entry_id of %d bytes", len(body.GetContinuesEntryId())),
+	}
+	if unknown := body.ProtoReflect().GetUnknown(); 0 < len(unknown) {
+		checks = append(checks, recordContextRunWire(unknown, false))
+	}
+	if run := body.GetRun(); run != nil {
+		checks = append(checks,
+			recordBodyRule(body.GetStage() == 2, "attached task outside stage 2"),
+			recordBodyRule(len(run.GetThreadId()) == recordIdByteCount, "run thread_id of %d bytes", len(run.GetThreadId())),
+			recordBodyRule(len(run.GetSidecarId()) == recordIdByteCount, "run sidecar_id of %d bytes", len(run.GetSidecarId())),
+			recordBodyRule(len(run.GetMemberId()) == recordIdByteCount, "run member_id of %d bytes", len(run.GetMemberId())),
+			recordBodyRule(run.GetAgent() == "" || recordAgentLabelPattern.MatchString(run.GetAgent()), "invalid asking agent label"),
+		)
 	}
 	for _, sessionId := range body.GetSessionIds() {
 		checks = append(checks, recordBodyRule(len(sessionId) <= settings.SessionIdByteCount, "a session id of %d bytes", len(sessionId)))
@@ -1119,7 +1159,7 @@ var recordKindsProjected = []RecordKind{
 // record.proto's V: marks, by message and field name: what T's projection leaves empty. record_body_test.go holds this
 // table to record.proto's comments.
 var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
-	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts"},
+	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts", "run"},
 	"urnetwork.sidecar.InstructionFile":    {"name"},
 	"urnetwork.sidecar.ChangedPath":        {"path", "blob_entry_id"},
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},
