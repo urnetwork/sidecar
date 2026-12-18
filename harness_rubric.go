@@ -27,6 +27,21 @@ const (
 	harnessAdvisoryJudge
 )
 
+// The transport closes the wait on its final event. An independent
+// grade streams as an ordinary inference, without a mentor or summary.
+func (self harnessAdvisoryMode) waitRow() string {
+	switch self {
+	case harnessAdvisorySummary:
+		return "K-25"
+	case harnessAdvisoryMentor:
+		return "K-91"
+	case harnessAdvisoryDelivery:
+		return "K-92"
+	default:
+		return "K-6"
+	}
+}
+
 // Save only bounded bytes of a successfully fetched page, scoped to the
 // current prompt. A URL in an answer cannot initiate a fetch of its own.
 func (self *harnessAgent) keepPage(args []byte, text string) {
