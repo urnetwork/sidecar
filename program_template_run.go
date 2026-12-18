@@ -46,6 +46,7 @@ type templateRun struct {
 	settings     *ProgramSettings
 	approval     *ProgramStandingApproval
 	template     *ProgramTemplate
+	health       *templateHealthRecord
 	work         templateRunWorkspace
 	guard        templateGuard
 	checks       []ProgramTemplateCheck
@@ -58,6 +59,7 @@ type templateRun struct {
 // The candidate stays private until its separate delivery review.
 type templateRunResult struct {
 	tree     map[string]string
+	paused   []string
 	attempts int
 	failures []string
 	refusals []string
@@ -216,13 +218,20 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	if err := self.verify(ctx); err != nil {
 		return nil, err
 	}
+	paused, err := self.health.paused(self.template, self.settings.TemplateMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
 	base, err := self.read(ctx, self.guard.base)
 	if err != nil {
 		return nil, err
 	}
-	result := &templateRunResult{}
+	result := &templateRunResult{paused: slices.Sorted(maps.Keys(paused))}
 	var findings []string
 	for i, report := range base {
+		if paused[templateCheckName(self.checks[i])] {
+			continue
+		}
 		for _, finding := range report.findings {
 			findings = append(findings, self.checks[i].Tool+" "+finding)
 		}
@@ -275,6 +284,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		var failures []string
 		left := 0
 		for i, report := range candidate {
+			if paused[templateCheckName(self.checks[i])] {
+				// Still enforce CI. Never send the paused diagnostic to a fixer.
+				if err := report.against(base[i], witness); err != nil {
+					return result, ErrProgramStandingNotCovered
+				}
+				continue
+			}
 			if err := report.against(base[i], witness); err != nil {
 				failures = append(failures, self.checks[i].Tool+": "+err.Error())
 			}
