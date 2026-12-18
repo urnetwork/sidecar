@@ -192,3 +192,33 @@ func TestProgramRefineDeclineKeepsPlainWorker(t *testing.T) {
 		t.Fatalf("declined raise: %d asks, %d extra calls", refusal.calls, len(world.router.made()))
 	}
 }
+
+// The enabled state on the owner's page carries the terms the owner reviewed. A tagged
+// sidecar cannot read even the current choice.
+func TestProgramRefineOwnerPage(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("release", "entry")
+	list := world.list(t)
+	choice := &programRefinement{Model: harnessTestModel, Label: ComputeLabelLocal}
+	list.sources.refineSetting = func(ctx context.Context, id Id) (*programRefinement, error) {
+		if world.tagged || id != program.Id {
+			t.Fatal("read a refinement outside its owner's page")
+		}
+		return choice, nil
+	}
+	page, err := list.Show(t.Context(), program.Id)
+	if err != nil || page.Refinement == nil {
+		t.Fatalf("no owner view: %+v %v", page, err)
+	}
+	preview := &ProgramRefineView{}
+	preview.describeRefinement()
+	view := page.Refinement
+	if !view.Enabled || view.Model != choice.Model || view.Label != choice.Label || view.Cost != preview.Cost || !strings.Contains(view.Cost, "not measured for this model") || view.Approval != preview.Approval || !strings.Contains(view.Approval, "approval") {
+		t.Fatalf("incomplete terms: %+v", view)
+	}
+	world.tagged = true
+	page, err = list.Show(t.Context(), program.Id)
+	if err != nil || page.Refinement != nil {
+		t.Fatalf("tagged view: %+v %v", page, err)
+	}
+}

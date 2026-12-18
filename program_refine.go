@@ -125,9 +125,14 @@ func (self *Sidecar) programRefineChoice(ctx context.Context, program *Program, 
 			return nil, ErrProgramRefineChanged
 		}
 	}
-	view.Cost = "About 6 to 8 times a run's tokens and three runs' wait, not measured for this model."
-	view.Approval = "A refined run asks you before every outward action. A scheduled run waits for your approval."
+	view.describeRefinement()
 	return &chosen, nil
+}
+
+// Use the same unmeasured estimate on the program page and the confirmation screen.
+func (self *ProgramRefineView) describeRefinement() {
+	self.Cost = "About 6 to 8 times a run's tokens and three runs' wait, not measured for this model."
+	self.Approval = "A refined run asks you before every outward action. A scheduled run waits for your approval."
 }
 
 // Recheck the read used to submit even on a concurrent store retry. Keep sibling preferences.

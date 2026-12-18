@@ -826,6 +826,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 			page.Unavailable = read.unavailable
 		} else if choice != nil {
 			page.Refinement = &ProgramRefineView{Program: id, Enabled: true, Model: choice.Model, Label: choice.Label}
+			page.Refinement.describeRefinement()
 		}
 	}
 	for _, share := range read.shares {
