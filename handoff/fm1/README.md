@@ -9,6 +9,9 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --bar
 "$F/board-progress" --audit
 "$F/board-progress" --ready
+"$F/board-progress" --codex
+"$F/board-progress" --codex --lane 67-plans
+"$F/board-progress" --codex --role lander
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
 "$F/board-progress" --verify plan-m12-03
@@ -22,13 +25,34 @@ The optional `--pipeline` groups every outstanding track once. The bar and the J
 
 ## Continuous execution
 
-Use one worker per active lane and one batch lander. Assign ready work as capacity permits within the 30-lane limit and the machine guards in FINALIZE2. Recheck dependencies and each grouped track on every pass. No earlier session or cached journal is required.
+### Codex
 
-The JavaScript files use the Claude Workflow runtime. Pass board-progress --launch arguments to workflows/fm1-lane-v2.js. It reads live membership, requests verification separately and retries actionable gaps. A repeated unchanged result or provider interruption returns unresolved evidence for the coordinator. Resolve its cause and relaunch from the live board. Start workflows/fm1-batch-lander.js once. It detects the next free batch number and resumes outstanding claims first. A lost or malformed claim triggers a fresh queue read. A lost audit retries the read-only verification and preserves unresolved members if it cannot recover. Only a concrete discrepancy sends a batch back for correction. Empty polls keep it available until the board contains only completed and explicitly held work. Pass maxIdle for a bounded observation window. The remaining scripts cover dedicated fixes, remaining merges and ordered folds.
+Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON array of candidate lane assignments for Codex. Each includes the model `gpt-6.3-astra`, reasoning effort `xhigh`, task name and self-contained instructions for a fresh context. The command reads the board and starts no jobs. A coordinator can apply a message to an existing worker with that profile or use the assignment fields when launching an authorized worker. Select one lane with `--lane <id>`. No scheduler, account changes, outside service or prior session journal is required.
 
-For a missing reply, timeout or broken connection, retry the affected read. After an interrupted delivery, check the receipt and actual worktree before resuming anything that can write. An interrupted batch still goes through its original audit. Explicit cancellation stops the run.
+1. Check current workers, logs and queue claims. Use one worker per active lane and one batch lander. Fill available capacity from ready lanes within FINALIZE2 §9. While the reduced schedule is active, use up to 20 lanes and a single verification stream in each.
+2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
+3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check current evidence and skip delivered work.
+4. The coordinator regularly reports the latest `--bar` result, checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. The watch command only observes state. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
 
-Without Workflow, give the same objectives and acceptance checks to local workers per FINALIZE2 §6.5. The coordinator watches the board and claims, inspects stalled work, resolves questions, runs tip checks and reports progress. The watch command only observes state.
+### Workflow compatibility
+
+The standalone JavaScript adapters preserve existing Workflow entry points. This run uses the Codex path above. The adapters inherit their host's model and request xhigh on every call, including reads. They ignore stale model and effort fields. Only use an adapter for this run when the host supplies the requested model and effort. Keep provider-specific model identifiers out of Workflow arguments.
+
+Use `--launch` for the existing `workflows/fm1-lane-v2.js` argument format. It includes waiting lanes for compatibility. The lane refreshes grouped membership and asks for independent verification. The sole batch lander resumes existing claims first. Empty polls keep it available until every member is delivered or explicitly held. The optional `maxIdle` bounds an observation window. A lost audit retries only the read. A confirmed gap triggers a repair and recheck. Read-retry limits do not limit corrections to distinct gaps. Repeated unresolved evidence returns to the coordinator for diagnosis. Explicit cancellation stops the run.
+
+The five standalone merge and repair scripts share [one source](direct.mjs). After editing it run `node handoff/fm1/direct.mjs --write` from the sidecar worktree. The Workflow suite checks the generated entry points and simulates interrupted writes, read failures, holds and selective repair.
+
+### Instruction inventory
+
+The December 18 review covered these sources for FINAL-MERGE1.
+
+| Source | Purpose |
+|---|---|
+| FINALIZE2, BRIEF and LANES | Operational reference, standing objectives and acceptance checks. These replace historical session, escalation, scheduling and retry directions. |
+| 82 lane files with 470 items and 42 directly linked briefs | Product scope, ownership, grouped and moved tracks, dependencies, pre-existing evidence and required checks. Keep pinned inputs and individual recovery notes. |
+| Board selector, eight Workflow scripts and two top-level lane aliases | Current dispatch and recovery. Both aliases use the same lane script. The old lane template and prior run journals are historical. |
+| Queue, status, item, wait and check helpers | Preserve receipts, validate eligibility and retain evidence through interruption. The installation check covers these alongside dispatch and the shared briefs. |
+| Repository instructions | Keep the deterministic test and author rules in userwireguard and its build submodule. The public ur.io agents pages, harness prompts, installation fixtures and dependency caches belong to their respective products and tests. |
 
 ## Verification and installation
 
@@ -43,6 +67,7 @@ python3 -I handoff/fm1/test_heavy.py
 python3 -I handoff/fm1/test_check_run.py
 python3 -I handoff/fm1/check_decisions.py ../.stack/decisions/LEDGER.json
 node --test handoff/fm1/test_workflow.mjs
+python3 -I handoff/fm1/check_workflows.py ../.stack
 /bin/bash handoff/fm1/test_keeper.sh
 ```
 
@@ -66,7 +91,7 @@ The heavy job wrapper gives each pool its own admission queue. New callers reser
 
 For an older installation, copy the current heavy-slot into a scratch directory and apply heavy-order.patch there using `patch -p0`. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for test_heavy.py. Keep a backup of the current wrapper. Install heavy-order.py beside it in .stack/tools and replace the wrapper by atomic rename. Preserve the wrapper’s executable mode. The test runs on private slot files. It verifies order, cancellation, competing jobs, separate pools, command status and pressure handling.
 
-To update the active tools, back up the live files under a new scratch directory. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, done, land-enqueue, landq-batch-claim, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match before dispatch.
+To update the active tools, back up the live files under a new scratch directory. Stage and verify the [installation manifest](check_workflows.py), check that the original files remain unchanged and replace each changed file atomically. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, check-run, done, land-enqueue, landq-batch-claim, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match on the same snapshot. Run check_workflows.py with the installed .stack directory. It checks all 19 active files, aliases and command modes.
 
 ## Long compiler waits
 
