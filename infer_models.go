@@ -57,6 +57,8 @@ type InferModelsLocal struct {
 type InferModelsEntry struct {
 	// Present only for a task on a particular session.
 	Attached *AttachedModelChoice `json:"attached,omitempty"`
+	// The policy check that refused this task. No member globs or host errors enter the listing.
+	RefusedBy ComputeModelRule `json:"refused_by,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.

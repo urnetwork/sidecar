@@ -4,7 +4,10 @@
 // belongs to the listing, never to the inference router's catalog.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // A task sent to a session on one of this member's devices (§7.12).
 const InferCatalogKindAttached InferCatalogKind = "attached"
@@ -20,7 +23,7 @@ func (self *AttachedModelChoice) Display() string {
 func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed func(string) error) []*InferModelsEntry {
 	rows := []*InferModelsEntry{}
 	for _, choice := range choices {
-		if !choice.matchesEffort("") {
+		if choice == nil || choice.model == nil || len(choice.model.Efforts) == 0 || !choice.matchesEffort("") {
 			continue
 		}
 		selector := "harness:" + choice.Binary
@@ -33,12 +36,14 @@ func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed 
 		for _, effort := range choice.model.Efforts {
 			entry.Efforts = append(entry.Efforts, InferEffort(effort))
 		}
-		switch {
-		case choice.Closed:
+		if choice.Closed {
 			entry.Unavailable = "session closed"
-		case allowed(choice.Binary) != nil:
+		} else if err := allowed(choice.Binary); err != nil {
 			entry.Unavailable = "model_refused"
-		case choice.Disclosure == nil:
+			if refusal, ok := errors.AsType[*ComputeModelRefusedError](err); ok {
+				entry.RefusedBy = refusal.Rule
+			}
+		} else if choice.Disclosure == nil {
 			entry.Unavailable = "disclosure_required"
 		}
 		if choice.Disclosure != nil {
