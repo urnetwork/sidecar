@@ -1,0 +1,152 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Sponsor inventory and attach for one measured agents' incarnation.
+// Neither the list nor the dialer accepts addresses or key material
+// from a command. Resolve both from current confirmed state.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Offer a target only to the sponsor who can read this directory.
+// A missing vault cannot prevent a person from seeing their devices.
+func (self *Sidecar) sshEnclaveRoster(ctx context.Context, member Id) ([]RemoteHarnessEnclave, error) {
+	store, err := self.EnclaveSettingsStore()
+	if err != nil || store == nil {
+		return nil, ctx.Err()
+	}
+	place, err := store.place()
+	if err != nil || place.memberId != member {
+		return nil, ctx.Err()
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return nil, err
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	var rows []RemoteHarnessEnclave
+	now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
+	err = store.walk(ctx, func(file *EnclaveSettingsFile) error {
+		if file.Role != "agents" || len(file.Incarnations) == 0 {
+			return nil
+		}
+		last := file.Incarnations[len(file.Incarnations)-1]
+		row := RemoteHarnessEnclave{
+			Name: file.Name, EnclaveId: file.EnclaveId, Incarnation: last.Incarnation, State: "unavailable",
+		}
+		if last.Step == EnclaveStepRunning && last.SidecarId != nil {
+			peer := *last.SidecarId
+			admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(peer))
+			if ok && admission.Agents && admission.MemberId == member &&
+				admission.EnclaveTagId == EnclaveIdTagAtom(file.EnclaveId) && acl.EvsMember(peer, member, now) {
+				row.SidecarId = peer
+			}
+		}
+		rows = append(rows, row)
+		return nil
+	})
+	if errors.Is(err, ErrEnclaveSettingsUnavailable) || errors.Is(err, ErrEnclaveSettingsWriter) {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// The newest settings record must still name the same running host.
+// A new incarnation displaces the old one even before it is ready.
+func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarget, formats *EnclaveFormatSettings) (*sshEnclaveInstance, error) {
+	if file == nil || file.Role != "agents" || file.EnclaveId != target.EnclaveId || file.Name == "" ||
+		target.Name != "enclave:"+file.Name || target.DeviceId != (Id{}) || len(file.Incarnations) == 0 {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	last := file.Incarnations[len(file.Incarnations)-1]
+	if last == nil || last.Step != EnclaveStepRunning || last.Incarnation != target.Incarnation ||
+		last.SidecarId == nil || *last.SidecarId != target.writer {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	keys, err := last.PublicKeys()
+	if err != nil || keys == nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	result, err := last.AttestationResult()
+	if err != nil || result == nil || result.GetProvider() != file.Provider || result.GetLabel() != file.Label {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	instance := &sshEnclaveInstance{
+		id: file.EnclaveId, network: target.NetworkId, device: target.writer,
+		incarnation: last.Incarnation, bootstrap: last.Bootstrap, keys: keys, result: result,
+	}
+	if _, err := instance.check(formats); err != nil {
+		return nil, err
+	}
+	return instance, nil
+}
+
+// Reopen the member's selected file at each new connection. Key and
+// sponsor checks precede dialing. The receiving endpoint repeats them.
+func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHarnessTarget, session Id,
+	origin *HarnessOrigin, probe bool, dial SshDeviceDial) (*HarnessRemoteSessionArgs, error) {
+	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.scope.Current() ||
+		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshDeviceOriginAllowed(origin, session) {
+		return nil, ErrHarnessRpcRefused
+	}
+	local, err := self.sshAttachIdentity()
+	if err != nil || local.network != target.NetworkId || local.device != target.CallerId || local.device == target.writer {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	store, err := self.EnclaveSettingsStore()
+	if err != nil || store == nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	place, err := store.place()
+	if err != nil || place.sidecarId != local.device || place.memberId != target.MemberId {
+		return nil, ErrHarnessRpcRefused
+	}
+	id, err := store.ResolveName(ctx, target.Name[len("enclave:"):])
+	if err != nil || id != target.EnclaveId {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	read, err := store.readAt(ctx, place, id)
+	if err != nil || read == nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	verifier, err := self.EnclaveVerifier()
+	if err != nil || verifier == nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	instance, err := sshEnclaveFromSettings(read.File, target, verifier.formats)
+	if err != nil {
+		return nil, err
+	}
+	key, err := local.registry.HostKey(instance.id, target.writer, instance.keys.GetSshHostPublicKey())
+	if err != nil {
+		return nil, err
+	}
+	grant := &sshDeviceGrant{
+		local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer,
+		sourceKey: local.signer.PublicKey(), targetKey: key,
+	}
+	if grant.verify() != nil || !target.scope.Current() {
+		return nil, ErrHarnessRpcRefused
+	}
+	conn, err := dial(ctx, target.NetworkId, target.writer)
+	if err != nil {
+		return nil, err
+	}
+	if conn == nil || !target.scope.Current() || grant.verify() != nil {
+		if conn != nil {
+			conn.Close()
+		}
+		return nil, ErrHarnessRpcRefused
+	}
+	return local.openAttachChannel(ctx, conn, target.writer, session, self.SignHarnessAttachOrigin, origin, probe, instance, verifier)
+}

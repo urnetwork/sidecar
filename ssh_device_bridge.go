@@ -21,6 +21,9 @@ type sshDeviceBridge struct {
 	owner   *Sidecar
 	ctx     context.Context
 
+	// The measured role can only serve the daemon's enclave Harness.
+	enclave   bool
+	sessions  sync.WaitGroup
 	stateLock sync.Mutex
 	endpoint  *SshDeviceEndpoint
 }
@@ -63,6 +66,9 @@ func (self *sshDeviceBridge) current() (*SshDeviceEndpoint, error) {
 	if self.endpoint != nil && self.endpoint.local.active() {
 		return self.endpoint, nil
 	}
+	if self.enclave {
+		return nil, ErrSshDeviceKeyRefused
+	}
 	endpoint, err := self.owner.NewSshDeviceEndpoint(self.flow)
 	if err != nil {
 		return nil, err
@@ -90,9 +96,19 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 		server.Close()
 		return nil, err
 	}
+	self.stateLock.Lock()
+	if self.ctx.Err() != nil || self.endpoint != endpoint {
+		self.stateLock.Unlock()
+		upstream.Close()
+		server.Close()
+		return nil, ErrSshDeviceKeyRefused
+	}
+	self.sessions.Add(1)
+	self.stateLock.Unlock()
 	serve, cancel := context.WithDeadline(ctx, who.NotAfter)
 	stop := context.AfterFunc(self.ctx, cancel)
 	go func() {
+		defer self.sessions.Done()
 		defer stop()
 		defer cancel()
 		defer server.Close()
@@ -104,12 +120,32 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 // Delegate to the same userspace bridge as an authenticated forward,
 // while permitting only the selected device's current overlay route.
 func (self *DaemonBridges) DialSshDevice(ctx context.Context, running *Sidecar, networkId, deviceId Id) (net.Conn, error) {
+	return self.dialSshTarget(ctx, running, networkId, deviceId, false)
+}
+
+// Dial the selected incarnation only through its tagged route. A backend
+// that knows only untagged devices cannot reach this service.
+func (self *DaemonBridges) DialSshEnclave(ctx context.Context, running *Sidecar, networkId, deviceId Id) (net.Conn, error) {
+	return self.dialSshTarget(ctx, running, networkId, deviceId, true)
+}
+
+// Bind a dial to the running Sidecar's own network.
+func (self *DaemonBridges) dialSshTarget(ctx context.Context, running *Sidecar, networkId, deviceId Id, enclave bool) (net.Conn, error) {
 	if self == nil || running == nil || networkId == (Id{}) || deviceId == (Id{}) || ctx.Err() != nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	backend, err := self.backend(ctx, networkId, running)
 	if err != nil {
 		return nil, err
+	}
+	if enclave {
+		dialer, ok := backend.(interface {
+			DialSshEnclave(context.Context, Id, Id) (net.Conn, error)
+		})
+		if !ok {
+			return nil, ErrRemoteHarnessUnavailable
+		}
+		return dialer.DialSshEnclave(ctx, networkId, deviceId)
 	}
 	dialer, ok := backend.(interface {
 		DialSshDevice(context.Context, Id, Id) (net.Conn, error)

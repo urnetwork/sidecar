@@ -17,10 +17,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The SSH and Harness implementations are installed by their enclave-role tracks. Indexers use their own role.
+// The Harness and indexer use separate role services.
 // None of these hooks starts a general daemon control socket.
 var (
-	urEnclaveStartSsh     func(context.Context, *sidecar.Sidecar, netip.Addr, *sidecar.EnclaveHostKeySocket) (*sidecar.EnclaveDaemonService, error)
 	urEnclaveBuildHarness func(*sidecar.Sidecar, *sidecar.EnclaveContainer, func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), func()) (*urEnclaveHarness, error)
 	urEnclaveStartIndexer func(context.Context, *sidecar.Sidecar, netip.Addr) (*sidecar.EnclaveDaemonIndexer, error)
 )
@@ -109,6 +108,15 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	}
 	defer follower.Close()
 
+	var sshBinding *sidecar.EnclaveSshBinding
+	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		sshBinding, err = running.NewEnclaveSshBinding(ctx, boot.Guest, joined)
+		if err != nil {
+			return err
+		}
+		defer sshBinding.Close()
+	}
+
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, boot.Settings.Log)
 	bridgeArgs.Build = func(ctx context.Context, networkId sidecar.Id, running *sidecar.Sidecar) (*urBridgeNetwork, error) {
 		client := follower.Client()
@@ -118,7 +126,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		wire, err := newUrBridgeWire(ctx, &urBridgeWireArgs{
 			NetworkId: networkId, Sidecar: running, Config: client, Heads: follower.Heads(),
 			Rows: follower.Rows(), RepoKeyAt: follower.RepoKeyAt, AclLocal: follower.AclLocal,
-			StateDirectory: runtime, SidecarSettings: boot.Settings, Log: boot.Settings.Log, EnclaveEgressNone: true,
+			StateDirectory: runtime, SidecarSettings: boot.Settings, Log: boot.Settings.Log, EnclaveEgressNone: true, EnclaveSsh: sshBinding.Endpoint(),
 		})
 		if err != nil {
 			return nil, err
@@ -160,7 +168,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		},
 	}
 	var daemon *sidecar.EnclaveDaemon
-	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && urEnclaveStartSsh != nil && urEnclaveBuildHarness != nil {
+	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil && urEnclaveBuildHarness != nil {
 		readSettings, err := running.EnclaveDaemonSponsorReader(enclaveId, joined.SidecarId)
 		if err != nil {
 			return err
@@ -171,7 +179,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				return running.RegisterEnclaveHostKey(ctx, enclaveId, joined.SidecarId, public)
 			},
 			StartSSH: func(ctx context.Context, address netip.Addr, signer *sidecar.EnclaveHostKeySigner) (*sidecar.EnclaveDaemonService, error) {
-				return startUrEnclaveSsh(ctx, running, address, signer, settings)
+				return startUrEnclaveSsh(ctx, sshBinding, address, signer, settings)
 			},
 			StartHarness: func(ctx context.Context, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)) (*sidecar.EnclaveDaemonService, error) {
 				service, err := startUrEnclaveHarness(ctx, boot, runtime, address, readSettings, func() {
@@ -182,6 +190,15 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				})
 				if err != nil {
 					return nil, err
+				}
+				if err := sshBinding.Enable(); err != nil {
+					service.Close()
+					return nil, err
+				}
+				stopHarness := service.Close
+				service.Close = func() {
+					sshBinding.Close()
+					stopHarness()
 				}
 				// The daemon, outside the container, owns both components.
 				remove, err := running.HostEnclavePrograms(ctx, enclaveId)
@@ -290,12 +307,20 @@ func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, followe
 }
 
 // startUrEnclaveSsh gives the outside SSH server signing access and closes the channel with that server.
-func startUrEnclaveSsh(ctx context.Context, running *sidecar.Sidecar, address netip.Addr, signer *sidecar.EnclaveHostKeySigner, settings *sidecar.EnclaveDaemonSettings) (*sidecar.EnclaveDaemonService, error) {
+func startUrEnclaveSsh(ctx context.Context, binding *sidecar.EnclaveSshBinding, address netip.Addr, signer *sidecar.EnclaveHostKeySigner, settings *sidecar.EnclaveDaemonSettings) (*sidecar.EnclaveDaemonService, error) {
+	if !address.IsValid() || binding == nil {
+		return nil, sidecar.ErrEnclaveDaemonUnavailable
+	}
 	socket, err := sidecar.ListenEnclaveHostKey(ctx, signer, settings)
 	if err != nil {
 		return nil, err
 	}
-	ssh, err := urEnclaveStartSsh(ctx, running, address, socket)
+	client, err := sidecar.NewEnclaveHostKeyClient(socket.Path, socket.PublicKey, settings)
+	if err != nil {
+		socket.Close()
+		return nil, err
+	}
+	ssh, err := binding.Start(ctx, client)
 	if ssh == nil || ssh.Close == nil {
 		socket.Close()
 		return nil, errors.Join(err, sidecar.ErrEnclaveDaemonUnavailable)
@@ -303,8 +328,8 @@ func startUrEnclaveSsh(ctx context.Context, running *sidecar.Sidecar, address ne
 	return &sidecar.EnclaveDaemonService{
 		Done: ssh.Done, Dependencies: ssh.Dependencies,
 		Close: func() {
-			socket.Close()
 			ssh.Close()
+			socket.Close()
 		},
 	}, err
 }

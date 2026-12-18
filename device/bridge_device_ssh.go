@@ -23,6 +23,17 @@ type BridgeDeviceSsh struct {
 // current exclusive route points back to it. A shared route, an exit, a
 // neighboring device or a missing overlay route never identifies a peer.
 func (self *Bridge) DeviceSshAddress(networkId, sidecarId connect.Id) (netip.AddrPort, bool) {
+	return self.sshAddress(networkId, sidecarId, false)
+}
+
+// Look up the tagged peer selected by the caller after validating its
+// current signed admission and registered attested host key.
+func (self *Bridge) EnclaveSshAddress(networkId, sidecarId connect.Id) (netip.AddrPort, bool) {
+	return self.sshAddress(networkId, sidecarId, true)
+}
+
+// Reject any change of peer role as well as any change of route.
+func (self *Bridge) sshAddress(networkId, sidecarId connect.Id, tagged bool) (netip.AddrPort, bool) {
 	if self == nil || self.settings.DeviceSsh == nil || self.settings.PolicyProfile != BridgePolicyProfileHost ||
 		networkId == (connect.Id{}) || sidecarId == (connect.Id{}) || self.ctx.Err() != nil {
 		return netip.AddrPort{}, false
@@ -32,7 +43,7 @@ func (self *Bridge) DeviceSshAddress(networkId, sidecarId connect.Id) (netip.Add
 		return netip.AddrPort{}, false
 	}
 	peer := state.subjectBySidecarId[sidecarId]
-	if peer == nil || peer.tagged || !peer.hasIdentity || !peer.admitted {
+	if peer == nil || peer.tagged != tagged || !peer.hasIdentity || !peer.admitted {
 		return netip.AddrPort{}, false
 	}
 	now := self.clock.Now()

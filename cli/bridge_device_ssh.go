@@ -16,6 +16,17 @@ import (
 // Dial only the current device route through the bridge. Its existing
 // tunnel or userspace stack owns the receiver on this network.
 func (self *urBridgeBackend) DialSshDevice(ctx context.Context, networkId, deviceId sidecar.Id) (net.Conn, error) {
+	return self.dialSshTarget(ctx, networkId, deviceId, false)
+}
+
+// The specific incarnation's registration and key are checked on both
+// sides. The bridge requires a tagged route for this connection.
+func (self *urBridgeBackend) DialSshEnclave(ctx context.Context, networkId, deviceId sidecar.Id) (net.Conn, error) {
+	return self.dialSshTarget(ctx, networkId, deviceId, true)
+}
+
+// A change of role, network or route invalidates the dial.
+func (self *urBridgeBackend) dialSshTarget(ctx context.Context, networkId, deviceId sidecar.Id, enclave bool) (net.Conn, error) {
 	if self.network == nil || self.network.networkId != networkId || deviceId == (sidecar.Id{}) {
 		return nil, sidecar.ErrRemoteHarnessUnavailable
 	}
@@ -23,7 +34,11 @@ func (self *urBridgeBackend) DialSshDevice(ctx context.Context, networkId, devic
 	if !ok {
 		return nil, sidecar.ErrRemoteHarnessUnavailable
 	}
-	address, ok := bridge.DeviceSshAddress(connect.Id(networkId), connect.Id(deviceId))
+	resolve := bridge.DeviceSshAddress
+	if enclave {
+		resolve = bridge.EnclaveSshAddress
+	}
+	address, ok := resolve(connect.Id(networkId), connect.Id(deviceId))
 	if !ok {
 		return nil, sidecar.ErrRemoteHarnessUnavailable
 	}
@@ -31,7 +46,7 @@ func (self *urBridgeBackend) DialSshDevice(ctx context.Context, networkId, devic
 	if err != nil {
 		return nil, err
 	}
-	current, ok := bridge.DeviceSshAddress(connect.Id(networkId), connect.Id(deviceId))
+	current, ok := resolve(connect.Id(networkId), connect.Id(deviceId))
 	if !ok || address != current || ctx.Err() != nil {
 		conn.Close()
 		return nil, sidecar.ErrRemoteHarnessUnavailable
@@ -51,5 +66,11 @@ func (self *urBridgeBuildArgs) installDeviceSsh(running *sidecar.Sidecar, networ
 		}
 		return self.DaemonBridges().DialSshDevice(ctx, running, networkId, deviceId)
 	}
-	return running.InstallDeviceSshRoster(dial, bridge.AddChangeCallback)
+	dialEnclave := func(ctx context.Context, networkId, deviceId sidecar.Id) (net.Conn, error) {
+		if networkId != network.networkId {
+			return nil, sidecar.ErrRemoteHarnessUnavailable
+		}
+		return self.DaemonBridges().DialSshEnclave(ctx, running, networkId, deviceId)
+	}
+	return running.InstallSshRoster(dial, dialEnclave, bridge.AddChangeCallback)
 }

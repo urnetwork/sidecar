@@ -236,6 +236,12 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*R
 					row.State = "reachable"
 				}
 			}
+			if row.Kind == "enclave" && target.writer != (Id{}) {
+				row.State = "not answering"
+				if observation.Answered {
+					row.State = "running"
+				}
+			}
 			if observation.Answered {
 				row.Agents = slices.Clone(observation.Agents)
 			}

@@ -67,11 +67,13 @@ type sshDeviceProbes struct {
 // An observation has no commands, names or credentials. A changed
 // enrollment or verified state cannot reuse its authority.
 type sshDeviceProbe struct {
-	caller   Id
-	state    *ConfigState
-	until    time.Time
-	done     chan struct{}
-	answered bool
+	caller      Id
+	enclave     Id
+	incarnation uint64
+	state       *ConfigState
+	until       time.Time
+	done        chan struct{}
+	answered    bool
 }
 
 // Coalesce simultaneous requests. A stale observation cannot authorize
@@ -92,11 +94,11 @@ func (self *sshDeviceProbes) observe(ctx context.Context, target RemoteHarnessTa
 	entry := self.entries[target.DeviceId]
 	launch := entry == nil && ask != nil
 	if launch {
-		entry = &sshDeviceProbe{caller: target.CallerId, state: target.scope.state, until: now.Add(interval), done: make(chan struct{})}
+		entry = &sshDeviceProbe{caller: target.CallerId, enclave: target.EnclaveId, incarnation: target.Incarnation, state: target.scope.state, until: now.Add(interval), done: make(chan struct{})}
 		self.entries[target.DeviceId] = entry
 	}
 	self.stateLock.Unlock()
-	if entry == nil || entry.caller != target.CallerId || entry.state != target.scope.state {
+	if entry == nil || entry.caller != target.CallerId || entry.enclave != target.EnclaveId || entry.incarnation != target.Incarnation || entry.state != target.scope.state {
 		return false, false
 	}
 	if launch {
@@ -160,15 +162,33 @@ func sshDeviceAgentRows(reads []*AgentRead, device Id) []HarnessManageAgent {
 // Install the daemon's verified device inventory and client transport
 // together, so that a detached host cannot open new sessions.
 func (self *Sidecar) InstallDeviceSshRoster(dial SshDeviceDial, watch func(func()) func()) (func(), error) {
+	return self.InstallSshRoster(dial, nil, watch)
+}
+
+// Keep separate dialers for untagged devices and authenticated agents'
+// incarnations. Neither is a fallback for the other.
+func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch func(func()) func()) (func(), error) {
 	if self == nil || self.settings == nil || self.settings.Ssh == nil || dial == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	settings := self.settings.Ssh
 	probes := &sshDeviceProbes{}
 	host := RemoteHarnessHost{Watch: watch}
+	if dialEnclave != nil {
+		host.Enclaves = self.sshEnclaveRoster
+		host.Open = func(ctx context.Context, target RemoteHarnessTarget, session Id) (*HarnessRemoteSessionArgs, error) {
+			if _, agent := HarnessCallFromContext(ctx); agent {
+				return nil, ErrHarnessRpcRefused
+			}
+			return self.openSshEnclaveHarness(ctx, target, session, HarnessPersonOrigin(), false, dialEnclave)
+		}
+		host.Manage = func(ctx context.Context, target RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+			return host.Open(ctx, target, Id{})
+		}
+	}
 	host.Observe = func(ctx context.Context, target RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
 		origin, live := sshDeviceListOrigin(ctx)
-		if origin == nil || target.DeviceId == (Id{}) || target.scope == nil || !target.scope.Current() {
+		if origin == nil || target.writer == (Id{}) || target.scope == nil || !target.scope.Current() {
 			return nil, nil
 		}
 		var ask func() bool
@@ -176,6 +196,10 @@ func (self *Sidecar) InstallDeviceSshRoster(dial SshDeviceDial, watch func(func(
 			ask = func() bool {
 				probe, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout)
 				defer cancel()
+				if target.EnclaveId != (Id{}) {
+					_, err := self.openSshEnclaveHarness(probe, target, Id{}, origin, true, dialEnclave)
+					return err == nil && target.scope.Current()
+				}
 				local, conn, err := self.dialDeviceRoster(probe, target, dial)
 				if err != nil {
 					return false
@@ -184,7 +208,9 @@ func (self *Sidecar) InstallDeviceSshRoster(dial SshDeviceDial, watch func(func(
 				return err == nil && target.scope.Current()
 			}
 		}
-		answered, known := probes.observe(ctx, target, clockOrReal(self.clock).Now(), settings.RemoteHarnessProbeInterval, ask)
+		key := target
+		key.DeviceId = target.writer
+		answered, known := probes.observe(ctx, key, clockOrReal(self.clock).Now(), settings.RemoteHarnessProbeInterval, ask)
 		if !known {
 			return nil, ctx.Err()
 		}
@@ -194,7 +220,7 @@ func (self *Sidecar) InstallDeviceSshRoster(dial SshDeviceDial, watch func(func(
 		}
 		if client, err := self.AgentsClient(); err == nil {
 			if read, err := client.ReadAgents(ctx, nil); err == nil && read != nil {
-				result.Agents = sshDeviceAgentRows(read.Agents, target.DeviceId)
+				result.Agents = sshDeviceAgentRows(read.Agents, target.writer)
 			}
 		}
 		return result, ctx.Err()
@@ -204,11 +230,17 @@ func (self *Sidecar) InstallDeviceSshRoster(dial SshDeviceDial, watch func(func(
 		if !live || !sshDeviceOriginAllowed(origin, Id{}) || origin.Kind != HarnessOriginRun {
 			return nil, ErrHarnessRpcRefused
 		}
-		local, conn, err := self.dialDeviceRoster(ctx, target, dial)
-		if err != nil {
-			return nil, err
+		var args *HarnessRemoteSessionArgs
+		var err error
+		if target.EnclaveId != (Id{}) {
+			args, err = self.openSshEnclaveHarness(ctx, target, Id{}, origin, false, dialEnclave)
+		} else {
+			local, conn, dialErr := self.dialDeviceRoster(ctx, target, dial)
+			if dialErr != nil {
+				return nil, dialErr
+			}
+			args, err = local.openDeviceChannel(ctx, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, false)
 		}
-		args, err := local.openDeviceChannel(ctx, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, false)
 		if err != nil {
 			return nil, err
 		}
