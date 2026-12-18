@@ -205,6 +205,7 @@ func computeProjectionIntervalStart(settings *ComputeLedgerSettings, start time.
 	return millis, nil
 }
 
+// Apply the hold mode, retry time and monthly contribution in one projection update.
 func computeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool, pendingMillis int64, monthNanoUsd int64) (ComputeScriptOutcome, error) {
 	if mode != ComputeIntervalHoldRequested && mode != ComputeIntervalHoldRunning {
 		return "", ErrComputeHoldPathUnbuilt

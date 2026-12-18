@@ -477,6 +477,7 @@ func TestNewSessionStartsPromptProgram(t *testing.T) {
 	}
 }
 
+// Check that a new run receives only the redacted first turn through the daemon.
 func TestPromptProgramRedactedFirstTurnThroughDaemonAndRunAgain(t *testing.T) {
 	host := newTestProgramHost(t)
 	host.router.answers = []string{"Prepared.", "Updated.", "Repeated."}

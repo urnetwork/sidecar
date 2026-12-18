@@ -1,8 +1,7 @@
-package computeservice
-
 // The orchestrator's month hooks (enclave_reserve.go; DESIGN-SECOND-PASS.md §48.13): a start that asks for its month
 // reserves it before its first interval is held and before any provider call; an unfunded month refuses the start; a
 // stop ends it. The ledger's half runs in server/computet3/compute_enclave_reserve_t3_test.go.
+package computeservice
 
 import (
 	"context"
@@ -20,11 +19,13 @@ type testEnclaveMonthReserve struct {
 	ended      []*EnclaveRecord
 }
 
+// Record the quoted price and incarnation before applying the configured reservation outcome.
 func (self *testEnclaveMonthReserve) Reserve(ctx context.Context, record *EnclaveRecord) error {
 	*self.calls = append(*self.calls, fmt.Sprintf("reserve %d at %d", record.Ref.Incarnation, record.PricePerHourNanoUsd))
 	return self.reserveErr
 }
 
+// Retain each stopped record so the test can check the order and state at release.
 func (self *testEnclaveMonthReserve) Ended(ctx context.Context, record *EnclaveRecord) error {
 	*self.calls = append(*self.calls, fmt.Sprintf("ended %d %v", record.Ref.Incarnation, record.State))
 	self.ended = append(self.ended, record)
@@ -37,11 +38,13 @@ type testEnclaveOrderedHold struct {
 	calls *[]string
 }
 
+// Trace the first interval alongside the monthly reservation.
 func (self *testEnclaveOrderedHold) Hold(ctx context.Context, record *EnclaveRecord) error {
 	*self.calls = append(*self.calls, fmt.Sprintf("hold %d", record.Ref.Incarnation))
 	return self.testEnclaveFirstHold.Hold(ctx, record)
 }
 
+// A successful start must fund the month before the first hold and return the month at stop.
 func TestEnclaveMonthIsReservedBeforeTheFirstHoldAndEndedAtStop(t *testing.T) {
 	orchestrator, _, provider, _, _, request := newTestEnclaveLifecycle(t)
 	calls := []string{}
@@ -65,6 +68,7 @@ func TestEnclaveMonthIsReservedBeforeTheFirstHoldAndEndedAtStop(t *testing.T) {
 	}
 }
 
+// A refused reservation must leave both the interval ledger and the provider untouched.
 func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
 	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
 	calls := []string{}
@@ -81,6 +85,7 @@ func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
 	}
 }
 
+// A task pays for its intervals without taking out a monthly reservation.
 func TestEnclaveTaskStartReservesNoMonth(t *testing.T) {
 	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
 	calls := []string{}
