@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionConfig = 2
+const supportLogRegistryVersionConfig = 3
 
 // The config component.
 const SupportLogComponentConfig SupportLogComponent = 7
@@ -18,6 +18,14 @@ const (
 	SupportLogCodeConfigMemberPageAdmissionRefused SupportLogCode = 7002
 	// config.member_page_admission_failed, failed: no fields
 	SupportLogCodeConfigMemberPageAdmissionFailed SupportLogCode = 7003
+	// config.base_applied, info: count
+	SupportLogCodeConfigBaseApplied SupportLogCode = 7004
+	// config.withheld, degraded: count
+	SupportLogCodeConfigWithheld SupportLogCode = 7005
+	// config.feature_held, degraded: no fields
+	SupportLogCodeConfigFeatureHeld SupportLogCode = 7006
+	// config.fork_stopped, failed: no fields
+	SupportLogCodeConfigForkStopped SupportLogCode = 7007
 )
 
 var supportLogRegistryPartConfig = supportLogRegistryPart{
@@ -26,5 +34,9 @@ var supportLogRegistryPartConfig = supportLogRegistryPart{
 		SupportLogCodeConfigMemberPageAdmissionPostPending: {component: SupportLogComponentConfig, name: "member_page_admission_post_pending", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeConfigMemberPageAdmissionRefused:     {component: SupportLogComponentConfig, name: "member_page_admission_refused", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeConfigMemberPageAdmissionFailed:      {component: SupportLogComponentConfig, name: "member_page_admission_failed", severity: SupportLogSeverityFailed, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeConfigBaseApplied:                    {component: SupportLogComponentConfig, name: "base_applied", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
+		SupportLogCodeConfigWithheld:                       {component: SupportLogComponentConfig, name: "withheld", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
+		SupportLogCodeConfigFeatureHeld:                    {component: SupportLogComponentConfig, name: "feature_held", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeConfigForkStopped:                    {component: SupportLogComponentConfig, name: "fork_stopped", severity: SupportLogSeverityFailed, fields: []SupportLogFieldNumber{}},
 	},
 }

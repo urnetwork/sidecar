@@ -33,3 +33,6 @@ func urHarnessConsoleLocalPath(file *os.File, _ unix.Stat_t) string {
 	}
 	return path
 }
+
+// Native ioctl for checking the shell's line discipline before entering raw mode.
+const urHarnessConsoleReadTermios = unix.TCGETS

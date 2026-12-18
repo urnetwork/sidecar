@@ -104,6 +104,11 @@ type McpToolSpec[In any] struct {
 	// call is, with no approval; the handler reads McpCoveringGrant to know. Nil, or a nil grant, leaves the call O.
 	// Only an O tool takes one.
 	Covering func(call *McpCall, in *In) (*McpAccess, error)
+	// The tool reads only the release's own text, as skill_read does (tools_skill.go): it resolves no network, takes
+	// no network argument and checks no grant, so it answers whatever state the daemon's networks are in, Locked and
+	// Unenrolled included. Only an R tool with no Targets, Access, Covering, uses or outward action is one; its call
+	// carries the session alone (McpCall.Network nil).
+	Release bool
 }
 
 // A tool's handler: the decoded input, the call, and the result it tags; its output is the result's data.
@@ -118,8 +123,11 @@ func AddTool[In, Out any](catalog *McpCatalog, spec *McpToolSpec[In], handler Mc
 
 // Only a separately installed, compatible evs_read can return an unknown byte count.
 func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpToolSpec[In], handler McpToolHandler[In, Out]) {
-	if spec == nil || spec.Name == "" || spec.Description == "" || handler == nil || spec.Access == nil {
-		panic("mcp.AddTool: a spec needs a name, a description, an Access function and a handler")
+	if spec == nil || spec.Name == "" || spec.Description == "" || handler == nil || (spec.Access == nil) != spec.Release {
+		panic("mcp.AddTool: a spec needs a name, a description, a handler and an Access function, which a release read has none of")
+	}
+	if spec.Release && (spec.Tier != McpTierRead || spec.Targets != nil || spec.Covering != nil || spec.MultiUse || spec.MayAct) {
+		panic(fmt.Sprintf("mcp.AddTool %q: a release read is R and touches nothing a grant or the guard names", spec.Name))
 	}
 	if spec.Tier < McpTierRead || McpTierOutward < spec.Tier {
 		panic(fmt.Sprintf("mcp.AddTool %q: tier %d", spec.Name, spec.Tier))
@@ -147,9 +155,11 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 	if inSchema.Properties == nil {
 		inSchema.Properties = map[string]*jsonschema.Schema{}
 	}
-	inSchema.Properties[mcpNetworkArgumentName] = &jsonschema.Schema{
-		Type:        "string",
-		Description: "the network to act on, by id or name; omitted, the project's or the only one",
+	if !spec.Release {
+		inSchema.Properties[mcpNetworkArgumentName] = &jsonschema.Schema{
+			Type:        "string",
+			Description: "the network to act on, by id or name; omitted, the project's or the only one",
+		}
 	}
 	if spec.MultiUse {
 		inSchema.Properties[mcpUsesArgumentName] = &jsonschema.Schema{
@@ -206,7 +216,8 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		return result, nil
 	}
 	catalog.add(&mcpCatalogTool{
-		tool: tool, tier: spec.Tier, mayAct: spec.MayAct, multiUse: spec.MultiUse, targeted: spec.Targets != nil, handler: wrapped,
+		tool: tool, tier: spec.Tier, mayAct: spec.MayAct, multiUse: spec.MultiUse, targeted: spec.Targets != nil,
+		release: spec.Release, handler: wrapped,
 	})
 }
 
@@ -265,6 +276,9 @@ func mcpRunTool[In, Out any](
 ) (*gomcp.CallToolResult, []byte, bool, error) {
 	if call == nil {
 		return nil, nil, false, errMcpNoCall
+	}
+	if spec.Release {
+		return mcpRunReleaseTool(ctx, catalog, handler, inResolved, call, request, arguments, result)
 	}
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -352,6 +366,48 @@ func mcpRunTool[In, Out any](
 		return nil, nil, covering.covered, err
 	}
 	return shaped, shapedBytes, covering.covered, nil
+}
+
+// One call of a release read (McpToolSpec.Release): its arguments decoded, its handler run, and its result shaped,
+// with no network, grant or guard to check. The data is the release's own text, so the redactor's token forms alone
+// screen it, as a call's errors are screened where no network's credentials can be read (mcpCheckedError).
+func mcpRunReleaseTool[In, Out any](
+	ctx context.Context,
+	catalog *McpCatalog,
+	handler McpToolHandler[In, Out],
+	inResolved *jsonschema.Resolved,
+	call *McpCall,
+	request *gomcp.CallToolRequest,
+	arguments []byte,
+	result *McpResult,
+) (*gomcp.CallToolResult, []byte, bool, error) {
+	in, _, err := mcpDecodeInput[In](inResolved, arguments, false)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	meter := &mcpMeter{}
+	out, err := handler(withMcpMeter(ctx, meter), call, in, result)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return nil, nil, false, errMcpFailed
+	}
+	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
+	if err != nil {
+		return nil, nil, false, err
+	}
+	// nil matches the redactor's token forms alone
+	var matcher *sidecar.SecretMatcher
+	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+		return nil, nil, false, errMcpResultSecret
+	}
+	shaped, shapedBytes, err := mcpShapeResult(envelope, mcpProtocolVersion(request), catalog.settings.ResultByteCount, "")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return shaped, shapedBytes, false, nil
 }
 
 // Whether a covering grant ran an O call as W, and that grant's id.
