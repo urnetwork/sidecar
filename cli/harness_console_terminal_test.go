@@ -54,7 +54,7 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		{name: "global help", args: []string{"help"}, stdinTty: true, stdoutTty: true, code: urExitOk, out: "ur speaks MCP"},
 		{name: "harness help", args: []string{"harness", "--help"}, stdinTty: true, stdoutTty: true, code: urExitOk, out: "[--plain | --json]"},
 		{name: "enclave plain", args: []string{"harness", "--enclave=build1", "--plain"}, stdinTty: true, stdoutTty: true,
-			code: urExitFailed, diagnosis: errUrHarnessAttachNotBuilt.Error()},
+			code: urExitFailed, diagnosis: errUrNoTty.Error()},
 		{name: "runs subcommand", args: []string{"harness", "runs", "--size"}, stdinTty: true, stdoutTty: true,
 			mode: sidecar.DaemonModeControl, code: urExitFailed},
 	} {

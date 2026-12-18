@@ -792,6 +792,12 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 // over nonce, SHA-256(B) and H, with the five public keys; each nonce answered once (ErrEnclaveGuestNonce), and none
 // before the keys exist.
 func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.quoteEvidence(ctx, nonce, nil)
+}
+
+// Only the authenticated SSH transport supplies the exchange hash. Consume the
+// nonce under the same lock as provisioning, then release it before quoting.
+func (self *EnclaveGuest) quoteEvidence(ctx context.Context, nonce, exchange []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	var bootstrapSha256 [sha256.Size]byte
 	var public *protocol.EnclavePublicKeys
 	var keysSha256 [sha256.Size]byte
@@ -812,21 +818,33 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 		}
 		self.nonces[string(nonce)] = true
 		bootstrapSha256 = self.bootstrapSha256
-		public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
-		keysSha256 = self.keys.keysSha256
+		if exchange == nil {
+			public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
+			keysSha256 = self.keys.keysSha256
+		} else if len(exchange) == 0 || self.bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+			return ErrEnclaveGuestNonce
+		}
 		return nil
 	}()
 	if err != nil {
 		return nil, err
 	}
 	// setup over SSH's s is held with that form (QD-1634): none rides the report data
-	reportData, err := AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+	var reportData [attestReportDataByteCount]byte
+	if exchange == nil {
+		reportData, err = AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+	} else {
+		reportData, err = AttestReportDataEnclaveSession(nonce, exchange)
+	}
 	if err != nil {
 		return nil, err
 	}
 	quote, err := self.args.Quoter.Quote(ctx, reportData)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
+	}
+	if quote == nil || len(quote.Evidence) == 0 {
+		return nil, ErrEnclaveGuestQuote
 	}
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))

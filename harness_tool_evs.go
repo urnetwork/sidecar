@@ -301,6 +301,8 @@ func harnessEvsError(err error) error {
 	}
 	var conflict *EvsPathConflictError
 	switch {
+	case errors.Is(err, ErrHarnessVersionHeld):
+		return ErrHarnessVersionHeld
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
 		return errHarnessEvsConflict
 	case errors.Is(err, ErrEvsGitRef):
@@ -388,6 +390,7 @@ type harnessEvsListIn struct {
 
 // One child a listing names, MCP's.
 type harnessEvsEntryOut struct {
+	Held       bool   `json:"held,omitempty"`
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
 	Versioning string `json:"versioning,omitempty"`
@@ -423,6 +426,7 @@ type harnessEvsVersionOut struct {
 
 // evs_history's data, MCP's.
 type harnessEvsHistoryOut struct {
+	Held        bool                    `json:"held,omitempty"`
 	Path        string                  `json:"path"`
 	HeadVersion uint64                  `json:"head_version"`
 	Versions    []*harnessEvsVersionOut `json:"versions"`
@@ -438,6 +442,7 @@ type harnessEvsReadIn struct {
 
 // evs_read's data, MCP's.
 type harnessEvsReadOut struct {
+	Held            bool   `json:"held,omitempty"`
 	Path            string `json:"path"`
 	Version         uint64 `json:"version"`
 	CommitVersion   uint64 `json:"commit_version"`
@@ -544,6 +549,11 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(repoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, repoId)
 	if err != nil {
 		return nil, err
@@ -564,7 +574,7 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 		if !in.IncludeIndex && (full == harnessEvsIndexName || strings.HasPrefix(full, harnessEvsIndexName+"/")) {
 			continue
 		}
-		shown := &harnessEvsEntryOut{Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
+		shown := &harnessEvsEntryOut{Held: entry.Held, Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
 		if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
 			shown.Versioning = harnessEvsVersioningName(entry.Versioning)
 		}
@@ -593,6 +603,11 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(repoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, repoId)
 	if err != nil {
 		return nil, err
@@ -604,7 +619,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err != nil {
 		return nil, harnessEvsError(err)
 	}
-	out := &harnessEvsHistoryOut{Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
+	out := &harnessEvsHistoryOut{Held: history.Held, Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
 	for _, version := range history.Versions {
 		state := version.State
 		if state == "" {
@@ -661,6 +676,8 @@ func harnessEvsReadOf(network harnessDesignNetwork, call *HarnessCall, in *harne
 func harnessEvsTrust(info *EvsFileInfo, ownSidecarId Id) string {
 	provenance := info.Provenance
 	switch {
+	case info.ContainerRead:
+		return harnessDesignTrustUntrusted
 	case provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused:
 		return harnessDesignTrustUntrusted
 	case info.SignerSidecarId == ownSidecarId:
@@ -715,6 +732,11 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(ref.RepoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(ref.RepoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, ref.RepoId)
 	if err != nil {
 		return nil, err
@@ -761,7 +783,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		}
 	}
 	result.Meter(int64(content.buffer.Len()))
-	out := &harnessEvsReadOut{
+	out := &harnessEvsReadOut{Held: info.Held,
 		Path:          ref.Path,
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
@@ -895,6 +917,36 @@ func harnessEvsWriteTier(tool *harnessDesignTool, call *HarnessCall, args []byte
 	return HarnessToolTierOutward
 }
 
+// A parked approval names a specific version. Recheck read access and the live
+// version before presenting the effect again. The write still compares that
+// version at commit, so a second intervening change cannot slip through.
+func harnessEvsParkedBase(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, plan *harnessEvsWritePlan) (uint64, error) {
+	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, plan.repoId, harnessRepoRead, plan.path)}); err != nil {
+		return 0, err
+	}
+	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(plan.repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
+		return 0, err
+	}
+	repo, err := harnessEvsRepoOf(network, plan.repoId)
+	if err != nil {
+		return 0, err
+	}
+	history, err := repo.History(ctx, &EvsReadArgs{Path: plan.path, Fresh: true, NewestLife: true})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, harnessEvsError(err)
+	}
+	if history == nil || len(history.Versions) == 0 || history.Versions[0] == nil || history.Versions[0].Ignored {
+		return 0, errHarnessEvsConflict
+	}
+	if history.Versions[0].Removed {
+		return 0, nil
+	}
+	return history.Versions[0].Version, nil
+}
+
 // The agent-config write's action, bound to the run and agent by HarnessRun.Authorize, and the evs effect, sealing the
 // same agent id and the run's taint as the call reads it. A write that names its versioning carries it as field 37 at
 // version 2 (§16.8).
@@ -905,6 +957,17 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	}
 	if !plan.outward {
 		return nil, ErrHarnessToolUngated
+	}
+	summary := ""
+	if len(call.announcedApprovals) != 0 {
+		base, err := harnessEvsParkedBase(ctx, tool, network, plan)
+		if err != nil {
+			return nil, err
+		}
+		if base != plan.base {
+			summary = "The target changed from version " + strconv.FormatUint(plan.base, 10) + " to " + strconv.FormatUint(base, 10)
+			plan.base = base
+		}
 	}
 	kind := SidecarActionAgentConfigWrite
 	action := &protocol.CanonicalAction{RepoId: plan.repoId.Bytes(), Path: plan.path, BaseVersion: plan.base}
@@ -943,6 +1006,7 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 		Action:         stored,
 		PolicyRisk:     SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal,
+		Summary:        summary,
 		Effect:         sidecarEffect,
 	}, nil
 }

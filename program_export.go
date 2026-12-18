@@ -206,6 +206,8 @@ func (self *programExportReview) scan(ctx context.Context, program *Program) (*P
 
 	frozen := *program
 	frozen.Trusted, frozen.Favorite = false, false
+	// Scan the exact joined markdown once, including any matches across the join.
+	frozen.startingPrompt = ""
 	frozen.Agents = slices.Clone(program.Agents)
 	frozen.Edges = slices.Clone(program.Edges)
 	frozen.Inputs = slices.Clone(program.Inputs)
@@ -248,6 +250,7 @@ func (self *programExportReview) scan(ctx context.Context, program *Program) (*P
 	for i := range frozen.Agents {
 		agent := &frozen.Agents[i]
 		spec := &agent.Spec
+		spec.Instructions = program.archiveInstructions(spec)
 		// The entry and every edge name have already been validated against these names.
 		path := "agents/" + spec.Name
 		if !clean(spec.Name) || !clean(path+".json") || !clean(path+".md") ||

@@ -38,9 +38,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Where a child runs: this Harness. enclave:<name> is HARN-M14-04's.
@@ -98,8 +100,20 @@ var (
 	ErrHarnessNoWorkSlots = errors.New("this Harness starts no agent's work")
 )
 
+// Parent stop applies immediately to every linked child.
+type harnessRemoteReference interface {
+	Cancel()
+	Done() <-chan struct{}
+	readAnswer(context.Context, bool) (*HarnessOrigin, string, error)
+	agentResult(string) *harnessAgentOut
+}
+
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	// Absolute cap for a remote child. The live parent's earlier bounds still apply.
+	Deadline time.Time
+	// A closed answer schema requires the typed reader on both hosts.
+	AnswerSchema json.RawMessage
 	// Registered at start (§20.5).
 	Name string
 	// A canonical name, or an alias, from models_list.
@@ -123,10 +137,30 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 	if cap(slots) == 0 {
 		return ErrHarnessNoWorkSlots
 	}
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		changed := func() chan struct{} {
+			self.harness.stateLock.Lock()
+			defer self.harness.stateLock.Unlock()
+			select {
+			case slots <- struct{}{}:
+				return nil
+			default:
+				if self.harness.workSlotChanged == nil {
+					self.harness.workSlotChanged = make(chan struct{})
+				}
+				return self.harness.workSlotChanged
+			}
+		}()
+		if changed == nil {
+			break
+		}
+		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
+		if err := self.harness.Wait(ctx, wait, changed, nil); err != nil {
+			return err
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -161,7 +195,13 @@ func (self *harnessAgent) releaseWorkSlot() {
 		return held
 	}()
 	if held {
+		self.harness.stateLock.Lock()
+		defer self.harness.stateLock.Unlock()
 		<-self.harness.workSlots
+		if self.harness.workSlotChanged != nil {
+			close(self.harness.workSlotChanged)
+			self.harness.workSlotChanged = nil
+		}
 	}
 }
 
@@ -277,6 +317,7 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 	runId, agentId := parent.run.Id(), parent.id
 	request := &InferRequest{Model: model}
 	parent.run.bindInferRequest(request)
+	ctx = parent.run.schedule.modelContext(ctx, model)
 	err := self.router.Check(ctx, request)
 	inferError := &InferError{}
 	if err == nil || !errors.As(err, &inferError) {
@@ -289,11 +330,17 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		refused := &HarnessLaunchError{Code: HarnessLaunchDisclosureRequired, Model: model, DisclosureId: inferError.DisclosureId,
 			DisclosureVersion: inferError.DisclosureVersion, Err: err,
 			Message: "the model's disclosure is not acknowledged: pick another model, or ask the person to acknowledge it"}
-		if !self.ui.Attached(runId) {
+		if parent.run.schedule != nil || !self.ui.Attached(runId) {
 			return refused
 		}
-		_, askErr := self.ui.Ask(ctx, runId, agentId, &HarnessUiRequest{Method: HarnessUiDisclosure,
-			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion})
+		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
+			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion}
+		var askErr error
+		if call, ok := HarnessCallFromContext(ctx); ok && call.agent == parent {
+			_, askErr = call.Ask(ctx, disclosure)
+		} else {
+			_, askErr = self.ui.Ask(ctx, runId, agentId, disclosure)
+		}
 		if askErr != nil {
 			refused.Err = askErr
 			return refused
@@ -322,8 +369,8 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 	switch {
 	case spec.Where == "" || spec.Where == HarnessLaunchWhereLocal:
 	case strings.HasPrefix(spec.Where, harnessLaunchWhereEnclavePrefix):
-		// the attach link's management mode, HARN-M14-04's: refused until it is built
-		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "launching into an enclave is not built in this release"}
+		// This method returns a local agent. A remote launch has a separate scoped handle.
+		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "an enclave launch requires the native agent tool or scheduler"}
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
 	}

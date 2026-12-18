@@ -305,6 +305,15 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 			return 0, 0, agentxRefusal("expanded archive bytes")
 		}
 		remaining -= int64(len(spec.Instructions))
+		if spec.Name == program.Entry && program.startingPrompt != "" {
+			if spec.Instructions != "" {
+				remaining -= int64(len("\n\n"))
+			}
+			if remaining < int64(len(program.startingPrompt)) {
+				return 0, 0, agentxRefusal("expanded archive bytes")
+			}
+			remaining -= int64(len(program.startingPrompt))
+		}
 		if err := agentxCountQuotedText(&remaining, spec.Name, spec.Model, string(spec.Profile), agent.Role); err != nil {
 			return 0, 0, err
 		}
@@ -371,6 +380,18 @@ func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepare
 	return archive.Bytes(), nil
 }
 
+// The archive carries the redacted task as ordinary entry instructions. Imports never
+// gain a trusted capture or an additional input from it.
+func (self *Program) archiveInstructions(spec *HarnessAgentSpec) string {
+	if spec.Name != self.Entry || self.startingPrompt == "" {
+		return spec.Instructions
+	}
+	if spec.Instructions == "" {
+		return self.startingPrompt
+	}
+	return spec.Instructions + "\n\n" + self.startingPrompt
+}
+
 // Encodes through the common tar and gzip writer. The destination is private staging until this succeeds.
 func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, created time.Time, prepared *agentxPreparedMembers,
 	settings *ProgramSettings, stage *agentxStaging) error {
@@ -425,7 +446,8 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		if err != nil {
 			return err
 		}
-		instructions, err := writer.member(path+".md", strings.NewReader(spec.Instructions), int64(len(spec.Instructions)))
+		text := program.archiveInstructions(&spec)
+		instructions, err := writer.member(path+".md", strings.NewReader(text), int64(len(text)))
 		if err != nil {
 			return err
 		}

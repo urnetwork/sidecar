@@ -120,6 +120,9 @@ func runUrGatewayToken(ctx context.Context, cli *urCli, options docopt.Opts) err
 		Network:     urOptionString(options, "--network"),
 		Interactive: cli.stdoutIsTerminal(),
 	}
+	if cli.container {
+		return urContainerGatewayToken(ctx, cli.callDaemon, cli.stdout, params)
+	}
 	key := &sidecar.GatewayListenerKey{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayKey, struct{}{}, false, key); err != nil {
 		return fmt.Errorf("no token: the daemon gave no listener key: %w", err)

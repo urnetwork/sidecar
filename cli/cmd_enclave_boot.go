@@ -154,6 +154,9 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		releaseAuthority()
 	}()
 
+	if err := settings.Harness.ReserveEnclaveProfile(); err != nil {
+		return err
+	}
 	keyStore := sidecar.NewSidecarMemoryKeyStore()
 	instance, err := sidecar.NewSidecarInstance(authorityCtx, &sidecar.SidecarInstanceArgs{
 		Backend:  sidecar.NewSidecarMemoryBackend(),

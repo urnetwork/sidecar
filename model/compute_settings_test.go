@@ -95,7 +95,6 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "GraceMaxAge", got: settings.GraceMaxAge, want: time.Hour},
 		{name: "BurnWindow", got: settings.BurnWindow, want: 24 * time.Hour},
 		{name: "LowBurnTime", got: settings.LowBurnTime, want: 24 * time.Hour},
-		{name: "IndexerReserveTime", got: settings.IndexerReserveTime, want: 7 * day},
 		{name: "IndexerGraceTime", got: settings.IndexerGraceTime, want: 72 * time.Hour},
 		// §9.11's searches and enclaves
 		{name: "SearchCapNew", got: settings.SearchCapNew, want: int64(200)},
@@ -127,16 +126,10 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		}
 	}
 	for name, credits := range map[string][]int64{
-		"StripePackCredits":        {10, 25, 50, 100, 250, 500},
-		"StoreConsumableCredits":   {10, 25, 50, 100},
-		"StoreSubscriptionCredits": {10, 25, 50, 100},
-		"MonthlyPlanCredits":       {10, 25, 50, 100, 250},
+		"StripePackCredits": {10, 25, 50, 100, 250, 500},
 	} {
 		got := map[string][]int64{
-			"StripePackCredits":        settings.StripePackCredits,
-			"StoreConsumableCredits":   settings.StoreConsumableCredits,
-			"StoreSubscriptionCredits": settings.StoreSubscriptionCredits,
-			"MonthlyPlanCredits":       settings.MonthlyPlanCredits,
+			"StripePackCredits": settings.StripePackCredits,
 		}[name]
 		if !slices.Equal(got, credits) {
 			t.Errorf("%s defaults to %v, want %v", name, got, credits)

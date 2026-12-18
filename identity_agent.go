@@ -525,6 +525,12 @@ func sidecarAgentRevoked(secrets SidecarSecrets, agentId Id) (bool, error) {
 // over it. Takes turns with AgentSubkey, SignProvenance and AgentRevoke under agentSubkeyLock, so two first asks draw
 // one id.
 func (self *Sidecar) ResolveAgentId(label string) (Id, error) {
+	return self.resolveAgentId(label, true)
+}
+
+// An existing grant can check its exact registration without assigning
+// another identity after revocation.
+func (self *Sidecar) resolveAgentId(label string, register bool) (Id, error) {
 	if err := DefaultSidecarAgentLabelSettings().Check(label); err != nil {
 		return Id{}, err
 	}
@@ -553,6 +559,9 @@ func (self *Sidecar) ResolveAgentId(label string) (Id, error) {
 	case errors.Is(err, ErrSidecarStoreAbsent):
 	default:
 		return Id{}, err
+	}
+	if !register {
+		return Id{}, ErrSidecarStoreAbsent
 	}
 	agentId := NewId()
 	hookKey := agentId.String()

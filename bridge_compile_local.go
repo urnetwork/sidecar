@@ -77,6 +77,8 @@ type BridgeCompileLocal struct {
 	// Named devices the person selected for model calls. The compile still requires
 	// an internet route permission and a current exit advertisement for each one.
 	ModelExitIds []Id
+	// The consuming device proves it handles the separate restricted SSH policy (QD-2105).
+	DedicatedHarness bool
 	// The sources whose reach the compile answers, nil for every sidecar's: a listeners viewer's badge compiles a host's
 	// state with its own subject's rows alone (DESIGN-COMPUTE §26.7, §26.8; LSTN-M13-11), a state no host enforces, so
 	// the viewer's compile of a network's every host is one subject's work each.

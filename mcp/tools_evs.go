@@ -160,7 +160,11 @@ func (self *mcpSidecarNetwork) EvsRepo(repoId sidecar.Id) McpEvsRepo {
 	if client == nil {
 		return nil
 	}
-	return client.Repo(repoId)
+	repo := client.Repo(repoId)
+	if held := self.Sidecar.HeldAgentRepo(repo); held != nil {
+		return held
+	}
+	return repo
 }
 
 // The evs effect over the client's repo.
@@ -322,6 +326,8 @@ func mcpEvsError(err error) error {
 	}
 	var conflict *sidecar.EvsPathConflictError
 	switch {
+	case errors.Is(err, sidecar.ErrHarnessVersionHeld):
+		return sidecar.ErrHarnessVersionHeld
 	case errors.As(err, &conflict), errors.Is(err, sidecar.ErrEvsPathMoved):
 		return errMcpEvsConflict
 	case errors.Is(err, sidecar.ErrEvsGitRef):
@@ -501,6 +507,7 @@ type mcpEvsListIn struct {
 
 // One child of a directory.
 type mcpEvsEntryOut struct {
+	Held bool   `json:"held,omitempty"`
 	Name string `json:"name"`
 	// file, directory, symlink or gitlink
 	Kind string `json:"kind"`
@@ -542,6 +549,7 @@ type mcpEvsVersionOut struct {
 
 // evs_history's data.
 type mcpEvsHistoryOut struct {
+	Held        bool                `json:"held,omitempty"`
 	Path        string              `json:"path"`
 	HeadVersion uint64              `json:"head_version"`
 	Versions    []*mcpEvsVersionOut `json:"versions"`
@@ -560,6 +568,7 @@ type mcpEvsReadIn struct {
 
 // evs_read's data, and ur://evs's.
 type mcpEvsReadOut struct {
+	Held          bool   `json:"held,omitempty"`
 	Path          string `json:"path"`
 	Version       uint64 `json:"version"`
 	CommitVersion uint64 `json:"commit_version"`
@@ -709,6 +718,8 @@ func mcpEvsEntryKindName(kind protocol.EvsEntryKind) string {
 func mcpEvsTrust(info *sidecar.EvsFileInfo, ownSidecarId sidecar.Id) McpTrust {
 	provenance := info.Provenance
 	switch {
+	case info.ContainerRead:
+		return McpTrustUntrusted
 	case info.Queued != nil || provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused:
 		return McpTrustUntrusted
 	case info.SignerSidecarId == ownSidecarId:
@@ -861,7 +872,7 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 	// the cache's copy names its holder (§16.5's offline row)
 	result.SetOffline(info.Offline)
 	self.meter(ctx, call, info, int64(content.buffer.Len()), report, result)
-	out := &mcpEvsReadOut{
+	out := &mcpEvsReadOut{Held: info.Held,
 		Path:          path,
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
@@ -1261,7 +1272,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			if !in.IncludeIndex && (full == mcpEvsIndexName || strings.HasPrefix(full, mcpEvsIndexName+"/")) {
 				continue
 			}
-			shown := &mcpEvsEntryOut{Name: string(entry.Name), Kind: mcpEvsEntryKindName(entry.Kind)}
+			shown := &mcpEvsEntryOut{Held: entry.Held, Name: string(entry.Name), Kind: mcpEvsEntryKindName(entry.Kind)}
 			if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
 				shown.Versioning = mcpEvsVersioningName(entry.Versioning)
 			}
@@ -1304,7 +1315,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, mcpEvsError(err)
 		}
-		out := &mcpEvsHistoryOut{Path: in.Path, HeadVersion: history.HeadVersion, Versions: []*mcpEvsVersionOut{}}
+		out := &mcpEvsHistoryOut{Held: history.Held, Path: in.Path, HeadVersion: history.HeadVersion, Versions: []*mcpEvsVersionOut{}}
 		for _, version := range history.Versions {
 			state := version.State
 			if state == "" {

@@ -1,0 +1,143 @@
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+
+// Join one live management channel to the existing signed inbox. The
+// transport and the thread authenticate independently (QD-2086, QD-2087).
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+)
+
+// The exchange hash and run identify the concrete receiver, including
+// after a restart of the same agent or reconnection by the same person.
+func harnessManagementSubject(mode string, agent, run Id, exchange []byte) string {
+	key := sha256.New()
+	key.Write([]byte("urnetwork-sidecar-v1/harness-thread\x00"))
+	key.Write(exchange)
+	key.Write(run[:])
+	return "ur:manage:1:" + mode + ":" + agentCardIdText(agent) + ":" + hex.EncodeToString(key.Sum(nil)[:16])
+}
+
+// Bind the exact text carried by the command, without a newline or normalization.
+func harnessManagementDigest(body string) string {
+	d := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(d[:])
+}
+
+// Recover an exact command reference. Only the receiver's verified
+// message can establish what the referenced path contains.
+func harnessManagementReference(cmd *HarnessRpcCommand) (Id, string, string, bool) {
+	var repo, path, digest string
+	if !cmd.Decode("message_repo_id", &repo) || !cmd.Decode("message_path", &path) || !cmd.Decode("text_sha256", &digest) {
+		return Id{}, "", "", false
+	}
+	id, err := parseAgentCardId(repo, "message_repo_id", false)
+	thread, message, ok := ParseAgentMessagePath(path)
+	bytes, de := hex.DecodeString(digest)
+	if err != nil || !ok || AgentMessagePath(thread, message) != path || de != nil || len(bytes) != sha256.Size || hex.EncodeToString(bytes) != digest {
+		return Id{}, "", "", false
+	}
+	return id, path, digest, true
+}
+
+// A caller with independent access to the exact address can use a
+// requested grant without opening the sponsor's cards or status feed.
+type harnessManagementAddress struct {
+	to  AgentAddress
+	run Id
+}
+
+// Resolve the current target from the enrolled member's verified card
+// and status. Duplicate ids, retired cards and stale hosts are unusable.
+func (self *AgentsClient) managementAddress(ctx context.Context, target, agent Id) (*harnessManagementAddress, error) {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := self.ReadAgents(ctx, &AgentsReadArgs{})
+	if err != nil {
+		return nil, err
+	}
+	var result *harnessManagementAddress
+	for _, row := range rows.Agents {
+		card := row.Card.Card
+		if card == nil || card.AgentId != agent {
+			continue
+		}
+		if result != nil || card.IsRetired() || card.Person() || card.SidecarId != target || row.Card.WriterSidecarId != target || len(row.Card.PassedOver) != 0 ||
+			row.Status == nil || row.Status.Status == nil || row.Status.WriterSidecarId != target || len(row.Status.PassedOver) != 0 ||
+			row.Status.Status.RunId == (Id{}) || row.Status.State == AgentStateOffline {
+			return nil, ErrHarnessRpcRefused
+		}
+		result = &harnessManagementAddress{to: AgentAddress{MemberId: place.memberId, Name: card.Name, RepoId: card.AgentRepo}, run: row.Status.Status.RunId}
+	}
+	if result == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return result, nil
+}
+
+// Called only after acquiring the link's single request slot. The send
+// is durable, so an ambiguous failure must never cause an automatic retry.
+func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *HarnessRpcCommand, explicit *harnessManagementAddress) error {
+	link, ok := self.codec.link.(*sshDeviceLink)
+	var text string
+	agent, err := ParseId(cmd.Agent())
+	if !ok || !sshAgentManagement(link) || len(link.exchange) == 0 || link.grant.local.core == nil || link.grant.source.Id != link.grant.local.device ||
+		err != nil || agent == (Id{}) || agent.String() != cmd.Agent() || len(cmd.fields) != 2 || !cmd.Decode("message", &text) || text == "" {
+		return ErrHarnessRpcRefused
+	}
+	requested := sshRequestedManagement(link)
+	if requested != (explicit != nil) || requested && cmd.Type == HarnessRpcFollowUp {
+		return ErrHarnessRpcRefused
+	}
+	client, err := link.grant.local.core.AgentsClient()
+	if err != nil {
+		return ErrHarnessRpcRefused
+	}
+	address := explicit
+	if address == nil {
+		address, err = client.managementAddress(ctx, link.grant.target, agent)
+		if err != nil {
+			return ErrHarnessRpcRefused
+		}
+	} else {
+		place, err := client.placeWithRepo()
+		if err != nil || address.run == (Id{}) || address.to.MemberId == place.memberId || client.checkAddress(ctx, place, &address.to) != nil {
+			return ErrHarnessRpcRefused
+		}
+		owner, live := place.authority.MemberOf(link.grant.target)
+		if !live || owner != address.to.MemberId {
+			return ErrHarnessRpcRefused
+		}
+	}
+	subject := harnessManagementSubject(cmd.Type, agent, address.run, link.exchange)
+	if _, _, _, valid := parseAgentManagementSubject(subject); !valid || !self.allowed(ctx) {
+		return ErrHarnessRpcRefused
+	}
+	sent, err := client.Send(ctx, &AgentSendArgs{management: true, Person: true, ToAddress: &address.to, Subject: subject, Body: text})
+	if err != nil || sent == nil || sent.Message == nil || sent.Message.To == nil || *sent.Message.To != address.to || sent.Message.Body != text || sent.Message.Subject != subject ||
+		sent.Path != sent.Message.Path() || sent.Duplicate || !self.allowed(ctx) {
+		return ErrHarnessRpcRefused
+	}
+	repo := sent.RepoId
+	if requested {
+		repo = sent.DepositRepoId
+	}
+	if repo == (Id{}) || cmd.SetField("message_repo_id", agentCardIdText(repo)) != nil || cmd.SetField("message_path", sent.Path) != nil || cmd.SetField("text_sha256", harnessManagementDigest(text)) != nil {
+		return ErrHarnessRpcRefused
+	}
+	return nil
+}
+
+// Address only an independently known destination on a requested
+// management grant. A receipt or link alone cannot resolve an address.
+func (self *HarnessRemoteSession) ManageAddressedAgent(ctx context.Context, id, run Id, to AgentAddress, operation, text string) error {
+	if self == nil || !sshRequestedManagement(self.codec.link) || text == "" || (operation != HarnessRpcPrompt && operation != HarnessRpcSteer) {
+		return ErrHarnessRpcRefused
+	}
+	_, err := self.manageAgent(ctx, id, operation, text, &harnessManagementAddress{to: to, run: run})
+	return err
+}

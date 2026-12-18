@@ -36,6 +36,13 @@ func ParseProgramTrigger(trigger string, zone string, settings *ProgramSettings)
 	return &ProgramTrigger{programTriggerForm: *form, location: location}, nil
 }
 
+// The signed window length, or zero to use the program's deadline rules.
+// Clock differences are measured on a neutral calendar. The actual start
+// gets the full duration over a clock change or a late catch-up (QD-1980).
+func (self *ProgramTrigger) Window() time.Duration {
+	return self.window
+}
+
 // The first fire strictly after the supplied instant, or false for an exhausted one-time trigger.
 // An hourly interval measures elapsed time from the previous fire. A calendar trigger fires once
 // on a matching local date, including when the clocks move back.

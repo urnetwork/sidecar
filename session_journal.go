@@ -442,6 +442,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	body := &protocol.SessionEntryBody{Type: uint32(node.Type), Marks: run.Marks & recordSessionMarkBits}
 	if node.ProgramId != nil {
 		body.ProgramId = node.ProgramId.Bytes()
+		if node.scheduleId != nil {
+			body.ScheduleId = node.scheduleId.Bytes()
+		}
 	}
 	var parentChain []byte
 	switch {
@@ -523,6 +526,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 				return len(matches) > 0
 			})
 		}
+	}
+	if node.fileEdit != nil && node.Type == SessionNodeFileEdit && !node.FromHarness && counts.redactions == 0 {
+		body.Links = []*protocol.FileLink{proto.CloneOf(node.fileEdit.link)}
 	}
 	written := &SessionJournaled{
 		links: sessionFileLinks(body),

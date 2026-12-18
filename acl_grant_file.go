@@ -113,7 +113,7 @@ func (self *AclEngine) ActiveGrant(action *StoredCanonicalAction, spender Id, no
 		grantAction.RuleId = make([]byte, aclAtomByteCount)
 	}
 	ask, err := ParseAclGrantAction(grantAction)
-	if err != nil || ask.Subject != spender || ask.share() {
+	if err != nil || ask.Subject != spender || ask.share() || ask.harnessRequest() {
 		return false
 	}
 	// a use is reserved only until the skew before its grant ends (§16.6)
@@ -539,6 +539,13 @@ func (self *AclGrantFiler) Register() func() {
 	for _, kind := range []SidecarActionKind{SidecarActionForward, SidecarActionListen, SidecarActionPublish} {
 		removes = append(removes, self.sidecar.RegisterEffectLookup(kind, self.Lookup))
 	}
+	removes = append(removes, self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
+		action, err := ParseStoredCanonicalAction(canonical)
+		if err != nil || action.Action.GetVersion() != canonicalActionVersionHarnessGrant {
+			return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
+		}
+		return self.Lookup(ctx, canonical, key)
+	}))
 	return func() {
 		for _, remove := range removes {
 			remove()

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -105,6 +106,7 @@ var _ HarnessRunStore = (*RunStore)(nil)
 
 // What a run is built on.
 type HarnessRunArgs struct {
+	harness *Harness
 	RunId   Id
 	AgentId Id
 	// The signed registration this run spends against, when the skill holds one.
@@ -130,20 +132,29 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
-	runId          Id
-	agentId        Id
-	billingAgentId *Id
-	runs           HarnessRunStore
-	gate           HarnessGate
-	approvals      HarnessApprovals
-	autoVerdicts   HarnessAutoVerdicts
-	emit           func(agentId Id, event *HarnessEvent) error
+	// Serialize the private and container transitions on a measured guest.
+	crossingLock sync.Mutex
+	harness      *Harness
+	// Set only from the local scheduler after a durable claim.
+	schedule *programScheduledRun
+	// A resumed file can retain the restriction without authority to proceed.
+	scheduleRestricted bool
+	runId              Id
+	agentId            Id
+	billingAgentId     *Id
+	runs               HarnessRunStore
+	gate               HarnessGate
+	approvals          HarnessApprovals
+	autoVerdicts       HarnessAutoVerdicts
+	emit               func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
 	// lazily populated by work_plan and work_items for this agent and run
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
 	affinityRunId Id
+	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
+	parkPolicy atomic.Pointer[harnessParkPolicy]
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.
@@ -152,6 +163,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		return nil, ErrHarnessRunInvalid
 	}
 	run := &HarnessRun{
+		harness:        args.harness,
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,
@@ -165,7 +177,17 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
 	}
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true})
+	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled})
+	run.scheduleRestricted = scheduled
+	if errors.Is(err, ErrRunExists) {
+		previous, readErr := args.Runs.Get(args.RunId)
+		if readErr != nil || previous == nil || scheduled && !previous.Scheduled {
+			return nil, ErrHarnessRunInvalid
+		}
+		run.scheduleRestricted = previous.Scheduled
+	}
 	if err != nil && !errors.Is(err, ErrRunExists) {
 		return nil, err
 	}
@@ -222,6 +244,9 @@ func (self *HarnessRun) PromptCount() uint64 {
 // Taints the run for good, write-ahead: fsynced before this returns, so the caller lets the data that tainted it
 // reach the model or return only after. An error fails the caller's call; the run reads tainted all the same.
 func (self *HarnessRun) Taint(ctx context.Context, reason RunTaintReason) error {
+	if role := self.crossingRole(); role != nil && reason == harnessContainerTaint {
+		return self.enterContainer(ctx, role)
+	}
 	return self.runs.Taint(ctx, self.runId, reason)
 }
 
@@ -238,6 +263,15 @@ func (self *HarnessRun) TaintReasons() []RunTaintReason {
 // Marks the run for good with each mark set in marks, write-ahead: fsynced before this returns, so the caller lets the
 // data that gave them leave only after. An error fails the caller's call.
 func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
+	if role := self.crossingRole(); role != nil && marks&HarnessMarkPrivate != 0 {
+		if !self.crossingLock.TryLock() {
+			return ErrConnectionPrivateContainer
+		}
+		defer self.crossingLock.Unlock()
+		if err := self.crossing(ctx, role, true); err != nil {
+			return err
+		}
+	}
 	for _, name := range marks.Names() {
 		if err := self.runs.Mark(ctx, self.runId, name); err != nil {
 			return fmt.Errorf("the run's %s mark did not persist: %w", name, err)
@@ -254,4 +288,14 @@ func (self *HarnessRun) Marks() (HarnessMark, error) {
 		return harnessMarkAll, err
 	}
 	return HarnessMarkOf(names), nil
+}
+
+// Only the outward request carries a clean schedule's reason to ask.
+// The run and any other message retain the actual taint state.
+func (self *HarnessRun) scheduledRequestReasons() []RunTaintReason {
+	reasons := self.TaintReasons()
+	if self.scheduleRestricted && len(reasons) == 0 && !self.Tainted() {
+		return []RunTaintReason{RunTaintReason(approvalScheduledScopeReason)}
+	}
+	return reasons
 }

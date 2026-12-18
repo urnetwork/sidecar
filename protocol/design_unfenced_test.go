@@ -175,6 +175,9 @@ message BridgeRules {
   // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
   // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
   repeated BridgeRuleComputeExit compute_exits = 12;
+  // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
+  repeated BridgeRuleEntry harness_targets = 13;
+  repeated BridgeRuleSubject harness_callers = 14;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -1153,6 +1156,7 @@ message ProgramBody {
   bool favorite = 13;
   bytes manifest_sha256 = 14;
   bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
 }
 
 message ProgramAgentBody {
@@ -1228,6 +1232,8 @@ var testComputeEntryNames = []string{
 	"TagClaimRow",
 	// QD-1478's compute exits as links, DESIGN-COMPUTE-AMENDMENTS.md's (bridge/bridge.proto)
 	"BridgeRules.compute_exits", "BridgeRuleComputeExit",
+	// QD-2105's private agents' enclave SSH witnesses.
+	"BridgeRules.harness_targets", "BridgeRules.harness_callers",
 	// DESIGN-COMPUTE §26.7's listeners rule (bridge/bridge.proto)
 	"BridgeRuleSubject.listener", "BridgeRuleSubject.addresses",
 	// DESIGN-COMPUTE.md §25.10's limited_use bit (evs.proto)
@@ -1434,12 +1440,7 @@ type testSecondPassMessage struct {
 // written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
-var testSecondPassFields = []testSecondPassField{
-	// Entry 9, files a person shared or exported (DESIGN-COMPUTE.md §39.19).
-	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
-}
+var testSecondPassFields = []testSecondPassField{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.

@@ -6,9 +6,9 @@
 //
 //	run      `/bin/bash -c <command>` as root in the agents' container (HarnessContainer), with no stdin, HOME=/root
 //	         and the container's search path, from its root directory
-//	order    the arguments and the time are checked first, a refused call starting nothing and tainting nothing; a run
-//	         with the private mark is refused (QD-1315: private data or the container, not both, until HARN-M14-06's
-//	         crossing asks the person); then the run is tainted (harnessContainerTaint), write-ahead, and only then the
+//	order    the arguments and the time are checked first, a refused call starting nothing and tainting nothing; a private run
+//	         requires the daemon's crossing check (QD-2062 and QD-2066), including its conservative write-ahead
+//	         taint (harnessContainerTaint) even when the person declines, and only then the
 //	         process starts
 //	limit    timeout_s, or BashTimeout where it names none (harness_enclave_timeout.go); at the limit the command and
 //	         everything it started are stopped and joined, and the output read so far returns with timed_out
@@ -152,9 +152,9 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if self.settings.BashStopTimeout <= 0 {
 		return nil, fmt.Errorf("%w: no time to stop a command", errHarnessEnclaveProcessArgs)
 	}
-	// a run holds its person's private data or the agents' container, not both (QD-1315, §7.8): until HARN-M14-06's
-	// crossing asks the person, a run with the private mark, or whose marks do not read, starts no command
-	if marks, err := call.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 {
+	// Only a measured daemon can offer the person a crossing (§7.8).
+	// The run checks it while recording the container taint below.
+	if marks, err := call.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 && call.Run().crossingRole() == nil {
 		return nil, errHarnessBashPrivate
 	}
 	// write-ahead: the run reads as the container's before anything runs there (D-HARN-11)
@@ -175,6 +175,9 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	go capture.own(process, self.clock)
 	outcome, err := capture.wait(ctx, self.clock, timeout, self.settings.BashStopTimeout)
 	if err != nil {
+		return nil, err
+	}
+	if err := call.rescanContainerFiles(self.container); err != nil {
 		return nil, err
 	}
 	text, err := outcome.result()

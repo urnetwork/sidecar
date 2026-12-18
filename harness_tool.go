@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,8 +120,23 @@ type HarnessCall struct {
 	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
 	attached   func() bool
 	workspace  *harnessWorkspace
+	// The call's model arguments before any interactive reply, token or
+	// credential substitution by the service.
+	dispatchHash []byte
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
+	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
+	parkable func() bool
+	// The native caller whose lifetime owns pending questions and approvals.
+	agent *harnessAgent
+	// The approvals a parked call made again already announced, which approval_pending does not show twice.
+	announcedApprovals []Id
+	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
+	parkedDialog *harnessParkedError
+	// A service or calendar batch can request an approval while preparing its one effect.
+	parkedRequest *harnessParkedError
+	resumingTier  string
+	dialogAnswer  *harnessDialogAnswer
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -236,6 +252,11 @@ func (self *HarnessCall) Ask(ctx context.Context, request *HarnessUiRequest) (*H
 		}
 		return nil, ErrHarnessUiUnattached
 	}
+	if request != nil && self.agent != nil && self.outcome == nil && self.Attached() {
+		if response, err := self.parkDialog(request); response != nil || err != nil {
+			return response, err
+		}
+	}
 	return self.ask(ctx, request)
 }
 
@@ -315,7 +336,31 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err != nil {
 		return nil, err
 	}
+	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
+		return nil, ErrHarnessToolTierInvalid
+	}
+	if call.resumingTier != "" && tier != call.resumingTier {
+		return nil, ErrHarnessToolUngated
+	}
 	call.tier = tier
+	if call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
+		hash := sha256.Sum256(args)
+		call.dispatchHash = hash[:]
+		ctx = harnessCallContext(ctx, call)
+	}
+	if call.run != nil && call.run.scheduleRestricted {
+		// The durable restriction survives a restart even when there is
+		// no active claim. Then no caller can use a standing permission.
+		if call.run.schedule != nil {
+			ctx = call.run.schedule.bind(ctx)
+		} else {
+			ctx = context.WithValue(ctx, approvalScheduleContextKey{}, call.run.Id())
+		}
+		ctx = harnessCallContext(ctx, call)
+	}
+	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
+		return nil, err
+	}
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
 	if tier == HarnessToolTierOutward {
@@ -325,13 +370,16 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, call.toolName)
 		}
 		request, err := outward.Outward(ctx, call, args)
+		if call.parkedDialog != nil {
+			return nil, call.parkedDialog
+		}
 		if err != nil {
 			return nil, err
 		}
 		if call.run == nil {
 			return nil, ErrSidecarGateDenied
 		}
-		outcome, err := call.run.authorize(ctx, request, call.approvalWait)
+		outcome, err := call.run.authorize(ctx, request, call)
 		if err != nil {
 			return nil, err
 		}
@@ -341,6 +389,13 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		update = func(*HarnessToolUpdate) {}
 	}
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
+	if call.parkedRequest != nil {
+		return nil, call.parkedRequest
+	}
+	if err != nil && call.parkedDialog != nil {
+		// Some tools replace the broker's error with their own refusal.
+		return nil, call.parkedDialog
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -226,6 +226,11 @@ func (self *ComputeDisclosureCheck) checkCoveredBy(
 		}
 		return nil, &DisclosureRequiredError{Id: id, cause: err}
 	}
+	if scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); scheduled != nil {
+		if verdict, applies := scheduled.disclosure(ctx, disclosure); applies {
+			return verdict, nil
+		}
+	}
 	verdict := &ComputeDisclosureVerdict{Id: disclosure.Id.String(), Version: disclosure.Version(), Asks: disclosure.Asks}
 	scope, versions, readErr := covering(ctx)
 	if readErr == nil {
@@ -418,6 +423,14 @@ type computeDisclosureInferAcks struct {
 
 // See InferAcknowledgments: the person's on a member's device, the network's on a tagged or cloud sidecar.
 func (self *computeDisclosureInferAcks) Covering(ctx context.Context) (*InferAcknowledgmentSet, error) {
+	if source := self.sidecar.enclaveInferenceSponsor(); source != nil {
+		config, err := source.sponsorConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		acks := readComputeDisclosureAcks(config)
+		return &InferAcknowledgmentSet{Scope: InferAcknowledgmentPerson, Versions: acks.Versions}, nil
+	}
 	check, err := self.sidecar.ComputeDisclosureCheck()
 	if err != nil {
 		return nil, err

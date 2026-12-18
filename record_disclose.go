@@ -62,6 +62,7 @@ const (
 	RecordDisclosureActPacket  = 1
 	RecordDisclosureActOpening = 2
 	RecordDisclosureActExport  = 3
+	RecordDisclosureActFile    = 4
 )
 
 var (
@@ -155,9 +156,23 @@ func (self *SidecarRecord) Disclosure() *RecordDisclosure {
 
 // Holds a disclosure body to section 11's caps.
 func recordDisclosureValidate(body *protocol.DisclosureBody) error {
+	if body.GetAct() == RecordDisclosureActFile {
+		file := body.GetFile()
+		if body.GetDestination() < 1 || body.GetDestination() > 3 || len(body.GetTarget()) > DefaultRecordBodySettings().FileTargetByteCount ||
+			!recordFileLinkValid(file, DefaultRecordBodySettings()) || file.GetKind() != 8 || file.GetWho() != 1 ||
+			!recordBodyLength(file.GetSha256(), recordHashByteCount, false) || file.GetWhere() == 1 && file.GetVersion() == 0 ||
+			len(body.GetPacketSha256()) != 0 || len(body.GetEntryIds()) != 0 || body.GetRecipient() != "" || body.GetPurpose() != "" ||
+			body.GetSinceMillis() != 0 || body.GetUntilMillis() != 0 || body.GetFormat() != 0 || body.GetBodies() || len(body.GetKinds()) != 0 || len(body.GetRunId()) != 0 {
+			return recordBodyRule(false, "invalid file disclosure")
+		}
+		return nil
+	}
+	if body.GetDestination() != 0 || body.GetTarget() != "" || body.GetFile() != nil {
+		return recordBodyRule(false, "unexpected file disclosure")
+	}
 	packetAct := body.GetAct() == RecordDisclosureActPacket || body.GetAct() == RecordDisclosureActOpening
 	checks := []error{
-		recordBodyRule(RecordDisclosureActPacket <= body.GetAct() && body.GetAct() <= RecordDisclosureActExport, "disclosure act %d", body.GetAct()),
+		recordBodyRule(RecordDisclosureActPacket <= body.GetAct() && body.GetAct() <= RecordDisclosureActFile, "disclosure act %d", body.GetAct()),
 		recordBodyRule(recordBodyLength(body.GetPacketSha256(), recordHashByteCount, !packetAct) && (packetAct || len(body.GetPacketSha256()) == 0), "packet_sha256 of %d bytes for act %d", len(body.GetPacketSha256()), body.GetAct()),
 		recordBodyRule(len(body.GetEntryIds()) <= recordDisclosureEntryCount && (packetAct || len(body.GetEntryIds()) == 0), "%d entry ids for act %d", len(body.GetEntryIds()), body.GetAct()),
 		recordBodyRule(len(body.GetRecipient()) <= recordDisclosureRecipientByteCount, "recipient of %d bytes", len(body.GetRecipient())),

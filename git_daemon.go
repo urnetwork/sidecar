@@ -27,7 +27,7 @@
 //
 // The call is held to the daemon's request bound (SidecarLocalSettings.RequestTimeout), so a clone or fetch of a long
 // history can pass it (incomplete: no longer bound for a git call). In an enclave the agents' container reaches git.run
-// through its container socket, every call a tainted run's (ENC-M14-03's, not wired here).
+// through a separate, restricted handler on its container socket (git_container_linux.go).
 
 package sidecar
 

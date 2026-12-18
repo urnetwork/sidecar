@@ -778,9 +778,12 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 			(0 < len(row.Version7) && row.Kind != SidecarActionPublish) {
 			t.Errorf("kind %d has version-7 fields %v and versions %v", row.Kind, row.Version7, row.Versions)
 		}
+		if slices.Contains(row.Versions, canonicalActionVersionHarnessGrant) != (row.Kind == SidecarActionAccessRequest) {
+			t.Errorf("kind %d has incorrect Harness grant versions %v", row.Kind, row.Versions)
+		}
 		for _, number := range slices.Concat(row.Server, row.TemplateRequired) {
 			if !row.allows(number, row.Versions[0]) && !slices.Contains(row.Version2, number) && !slices.Contains(row.Version6, number) &&
-				!slices.Contains(row.Version7, number) {
+				!slices.Contains(row.Version7, number) && !row.allows(number, canonicalActionVersionHarnessGrant) {
 				t.Errorf("kind %d lets a server see, or has a template fill, field %d, which it never fills", row.Kind, number)
 			}
 		}

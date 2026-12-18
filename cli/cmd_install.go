@@ -153,7 +153,15 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		return errors.New("choose names or --all")
 	}
 	yes, dryRun := urOptionBool(options, "--yes"), urOptionBool(options, "--dry-run")
-	if err := urInstallCheckCaller(ctx, cli, yes, dryRun); err != nil {
+	if cli.container {
+		// Files are private to the agents' image. No person, desktop
+		// credentials or unit participates in this installation.
+		if len(names) != 1 || !urOptionBool(options, "--gateway") || urOptionBool(options, "--project") ||
+			urOptionString(options, "--cloud-key-file") != "" || urOptionBool(options, "--default") {
+			return sidecar.ErrEnclaveContainerNoGrant
+		}
+		yes = true
+	} else if err := urInstallCheckCaller(ctx, cli, yes, dryRun); err != nil {
 		return err
 	}
 	single := len(names) == 1
@@ -190,7 +198,10 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		}
 		tty.Close()
 	}
-	teamRequired, requiredNote := urInstallHarnessTeamRequired(ctx, cli)
+	teamRequired, requiredNote := true, ""
+	if !cli.container {
+		teamRequired, requiredNote = urInstallHarnessTeamRequired(ctx, cli)
+	}
 	if !single {
 		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote)
 	}
@@ -308,7 +319,7 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	}
 	// the exporter's settings (QD-822): a user install's, of a harness that exports, while model calls are captured
 	exporterNote := ""
-	if cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
+	if !cli.container && cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
 		if mcp.HarnessExportsTelemetry(harness) {
 			args.Telemetry, err = urHarnessTelemetry(cli.ingest, stateDirectory)
 			if err != nil {

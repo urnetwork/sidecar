@@ -93,6 +93,11 @@ type EvsReadArgs struct {
 
 // One file version as a read shows it, verified against its signed statement (§11.9).
 type EvsFileInfo struct {
+	// An agent reads an earlier visible version because the newest is held.
+	Held bool `json:"held,omitempty"`
+	// A measured container result must be treated as untrusted.
+	ContainerRead bool `json:"-"`
+
 	RefId Id
 	Path  string
 	// The path's version, and the ref version its push committed at.
@@ -190,6 +195,9 @@ type EvsListing struct {
 
 // One child.
 type EvsListEntry struct {
+	// An agent reads an earlier visible version because the newest is held.
+	Held bool `json:"held,omitempty"`
+
 	Name []byte
 	Kind protocol.EvsEntryKind
 	// The source path epoch a carried row keeps its token and AAD under, else 0 (§11.6).
@@ -201,6 +209,9 @@ type EvsListEntry struct {
 // One path's versions, newest first, as History walks them (§11.7's history row): across each creation into the
 // removal before it and the life that removal ended (owner decision 380; QD-888).
 type EvsHistory struct {
+	// An agent reads an earlier visible version because the newest is held.
+	Held bool `json:"held,omitempty"`
+
 	RefId       Id
 	Path        string
 	HeadVersion uint64

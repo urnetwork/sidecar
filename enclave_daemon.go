@@ -109,8 +109,9 @@ type EnclaveDaemonService struct {
 
 // The two read-only vault results the agents' role consumes.
 type EnclaveDaemonSponsorSettings struct {
-	Enclave *EnclaveSettingsFile
-	Harness *MemberHarnessConfigRead
+	enclaveRead *EnclaveSettingsRead
+	Enclave     *EnclaveSettingsFile
+	Harness     *MemberHarnessConfigRead
 }
 
 // The agents' service dependencies. The settings callback remains the
@@ -350,11 +351,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		return nil
 	}
 	roleReady := func() bool {
-		status := self.Readiness()
-		if self.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
-			return status.MailReceiverUp && status.SearchUp
-		}
-		return status.HarnessServing && status.CardsTakenOver
+		return self.Readiness().RoleReady(self.bootstrap.GetRole())
 	}
 	var readinessCheck <-chan time.Time
 	if roleReady() {
@@ -841,7 +838,7 @@ func readEnclaveDaemonSponsorSettings(ctx context.Context, enclaveId Id, enclave
 	}
 	switch harnessRead.Source {
 	case MemberHarnessConfigSourceFile, MemberHarnessConfigSourceMissing:
-		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead}, nil
+		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead, enclaveRead: enclaveRead}, nil
 	default:
 		return nil, ErrHarnessConfigUnavailable
 	}

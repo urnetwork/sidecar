@@ -67,6 +67,8 @@ type GitFetchTrust func(ctx context.Context, signerSidecarId Id, provenance *Evs
 
 // The evs side of a repository's fetches.
 type GitEvsArgs struct {
+	// Present only for one measured container call.
+	container *gitContainerGuard
 	// The evs client of the remote's network, which the caller resolves from <net>.
 	Evs *EvsClient
 	// The run's taint; nil refuses a fetch that meets an untrusted push.
@@ -131,11 +133,12 @@ type GitFetchedRef struct {
 
 // Judges each push a fetch takes objects from and taints the run once, before the first untrusted one's objects.
 type gitFetchGate struct {
-	client  *EvsClient
-	repoId  Id
-	taint   GitFetchTaint
-	trust   GitFetchTrust
-	tainted bool
+	container *gitContainerGuard
+	client    *EvsClient
+	repoId    Id
+	taint     GitFetchTaint
+	trust     GitFetchTrust
+	tainted   bool
 }
 
 // A gate over args for the repo.
@@ -144,11 +147,16 @@ func newGitFetchGate(args *GitEvsArgs, repoId Id) *gitFetchGate {
 	if trust == nil {
 		trust = GitFetchTrustOf(args.Evs)
 	}
-	return &gitFetchGate{client: args.Evs, repoId: repoId, taint: args.Taint, trust: trust}
+	return &gitFetchGate{container: args.container, client: args.Evs, repoId: repoId, taint: args.Taint, trust: trust}
 }
 
 // Judges one push, its sealed metadata opened, tainting the run before anything of it is written where it is untrusted.
 func (self *gitFetchGate) see(ctx context.Context, refId Id, statement *EvsStatement, metadata *protocol.EvsSealedMetadata) error {
+	if self.container != nil {
+		if err := self.container.statement(ctx, refId, statement); err != nil {
+			return err
+		}
+	}
 	if self.tainted {
 		return nil
 	}
@@ -239,10 +247,15 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			return nil, err
 		}
 	}
-	states, err := self.readReplayStates()
-	if err != nil {
-		return nil, err
+	var states map[Id]*EvsGitReplayState
+	if evsArgs.container == nil {
+		states, err = self.readReplayStates()
+		if err != nil {
+			return nil, err
+		}
 	}
+	// A worker's old replay files are hints, never a verified starting
+	// chain. Container fetches walk again from the beginning.
 	gate := self.gate(evsArgs, repo.repoId)
 	options := &evsGitReplayOptions{
 		resume: states,
@@ -270,6 +283,9 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			return nil, err
 		}
 		replayer.reading(done)
+		if err := evsArgs.container.checkHead(ctx, head); err != nil {
+			return nil, err
+		}
 		fetched := &GitFetchedRef{Branch: branch}
 		if fetched.OldTip, err = self.refs.Read(GitRemotePrefix + branch); err != nil {
 			return nil, err

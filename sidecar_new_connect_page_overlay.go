@@ -345,7 +345,7 @@ func (self *PageOverlay) hold(ctx context.Context, sidecarId Id, address netip.A
 		}
 		return nil, fmt.Errorf("%w: %w", ErrPageOverlayUnavailable, err)
 	}
-	link, err := pageOverlayLink(compiled, sidecarId, address)
+	link, err := self.authorizedLink(compiled, sidecarId, address)
 	if err != nil {
 		return nil, err
 	}
@@ -477,8 +477,15 @@ func (self *PageOverlay) sign(window *pageOverlayWindow, request *BridgeDelegati
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeDelegationRefused, err)
 	}
-	if link, err := pageOverlayLink(compiled, window.sidecarId, window.address); err != nil || !pageOverlaySameLink(link, window.link) {
+	if link, err := self.authorizedLink(compiled, window.sidecarId, window.address); err != nil || !pageOverlaySameLink(link, window.link) {
 		return nil, fmt.Errorf("%w: the rules no longer link the device", ErrBridgeDelegationRefused)
+	}
+	if private, ok := self.network.(privateHarnessOverlay); ok && private.dedicatedTarget() == window.sidecarId {
+		// Only this preauthorized, exact private window can request
+		// delegation. The public signer never sees a new LinkTarget.
+		selected := *compiled
+		selected.LinkTargets = []Id{window.sidecarId}
+		compiled = &selected
 	}
 	return bridgeSignWindowDelegation(request, identity, compiled, self.settings.WindowDelegationMaxLifetime, self.clock.Now(), self.network.Sign, nil)
 }
@@ -524,7 +531,7 @@ func (self *PageOverlay) holdWindowsToRules() {
 	for _, window := range windows {
 		stands := false
 		if err == nil {
-			link, linkErr := pageOverlayLink(compiled, window.sidecarId, window.address)
+			link, linkErr := self.authorizedLink(compiled, window.sidecarId, window.address)
 			stands = linkErr == nil && pageOverlaySameLink(link, window.link)
 		}
 		if !stands {
@@ -731,9 +738,11 @@ func pageOverlaySameLink(one *bridge.BridgeRuleLink, other *bridge.BridgeRuleLin
 // The overlay's network over a page Worker's Sidecar: the rules compiled from its config follower's newest state, with
 // the bindings fetched from the Sidecar's api and verified under the identity key the config admits.
 type pageOverlaySidecarNetwork struct {
-	sidecar  *Sidecar
-	settings *PageOverlaySettings
-	bindings *BridgeBindingCache
+	dedicated bool
+	app       bool
+	sidecar   *Sidecar
+	settings  *PageOverlaySettings
+	bindings  *BridgeBindingCache
 
 	stateLock sync.Mutex
 	// the newest compile, and what it was compiled from
@@ -772,6 +781,10 @@ func (self *pageOverlaySidecarNetwork) Generation() (*pageOverlayGeneration, err
 	if err != nil {
 		return nil, err
 	}
+	spec, description := pageOverlayDeviceSpec, pageOverlayDeviceDescription
+	if self.app {
+		spec, description = "ur-app-overlay", "ur app overlay"
+	}
 	return &pageOverlayGeneration{
 		ctx:      generation.ctx,
 		clientId: generation.clientId,
@@ -790,8 +803,8 @@ func (self *pageOverlaySidecarNetwork) Generation() (*pageOverlayGeneration, err
 				generation.apiUrl,
 				generation.byJwt,
 				generation.platformUrl,
-				pageOverlayDeviceDescription,
-				pageOverlayDeviceSpec,
+				description,
+				spec,
 				Version,
 				&sourceClientId,
 				func() *connect.ClientSettings {
@@ -903,6 +916,7 @@ func (self *pageOverlaySidecarNetwork) Compile(ctx context.Context, sidecarId Id
 	}()
 	compiled, err := CompileBridgeState(view, &BridgeCompileLocal{
 		SidecarId:           identity.SidecarId,
+		DedicatedHarness:    self.dedicated,
 		Bindings:            self.bindings.Snapshot(),
 		PreviousBlock:       block,
 		PreviousBlockRecord: blockRecord,
@@ -990,4 +1004,78 @@ func (self *pageOverlaySidecarNetwork) AddChangeCallback(changed func()) (func()
 		cancel()
 		removeEntry()
 	}, nil
+}
+
+// Only the in-process SSH admission can supply this private capability.
+// A regular PageOverlay.DialContext and the public delegation service
+// always consult the ordinary address and link tables.
+type privateHarnessOverlay interface {
+	dedicatedTarget() Id
+}
+
+// Select exactly one policy table. A missing private receipt cannot
+// become an ordinary device dial.
+func (self *PageOverlay) authorizedLink(compiled *BridgeCompiled, target Id, address netip.Addr) (*bridge.BridgeRuleLink, error) {
+	if private, ok := self.network.(privateHarnessOverlay); ok && private.dedicatedTarget() != (Id{}) {
+		endpoint, link, err := dedicatedHarnessRoute(compiled, target)
+		if err != nil || target != private.dedicatedTarget() || endpoint.Addr() != address {
+			return nil, ErrPageOverlayRefused
+		}
+		return link, nil
+	}
+	return pageOverlayLink(compiled, target, address)
+}
+
+// Interpret the current signed private /32 only. A forwarding host,
+// ordinary route, ambiguous link or absent role supplies no evidence.
+func dedicatedHarnessRoute(compiled *BridgeCompiled, target Id) (netip.AddrPort, *bridge.BridgeRuleLink, error) {
+	var address netip.AddrPort
+	var link *bridge.BridgeRuleLink
+	rules := &bridge.BridgeRules{}
+	if target == (Id{}) || compiled == nil || compiled.State == nil || proto.Unmarshal(compiled.State.GetRules(), rules) != nil ||
+		len(rules.GetHarnessCallers()) != 0 || rules.GetBlock().GetLength() != 16 {
+		return address, nil, ErrPageOverlayRefused
+	}
+	for _, entry := range rules.GetHarnessTargets() {
+		if len(entry.GetLinks()) != 1 {
+			return netip.AddrPort{}, nil, ErrPageOverlayRefused
+		}
+		item := entry.GetLinks()[0]
+		if !bytes.Equal(item.GetTargetSidecarId(), target[:]) {
+			continue
+		}
+		raw := entry.GetPrefix().GetAddress()
+		host := netip.AddrFrom4([4]byte{byte(raw >> 24), byte(raw >> 16), byte(raw >> 8), byte(raw)})
+		expected := &bridge.BridgeRuleLink{TargetSidecarId: target.Bytes(), TargetClientId: item.GetTargetClientId(), TargetIdentityKeySha256: item.GetTargetIdentityKeySha256(), Weight: 1}
+		if link != nil || entry.GetKind() != bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_LINK || entry.GetPrefix().GetLength() != 32 ||
+			!host.IsGlobalUnicast() || raw&0xffff0000 != rules.GetBlock().GetAddress() || raw&0xffff < 256 || raw&0x8000 != 0 || byte(raw) == 0 || byte(raw) == 255 ||
+			len(item.GetTargetClientId()) != len(Id{}) || Id(item.GetTargetClientId()) == (Id{}) || len(item.GetTargetIdentityKeySha256()) != bridge.SigningKeyHashSize ||
+			[bridge.SigningKeyHashSize]byte(item.GetTargetIdentityKeySha256()) == ([bridge.SigningKeyHashSize]byte{}) ||
+			!proto.Equal(item, expected) || slices.Contains(rules.GetAddresses(), raw) {
+			return netip.AddrPort{}, nil, ErrPageOverlayRefused
+		}
+		// Only an otherwise unassigned address can be a private target.
+		unassigned := false
+		for _, ordinary := range rules.GetEntries() {
+			prefix, err := bridgePrefixOf(ordinary.GetPrefix())
+			if err != nil {
+				return netip.AddrPort{}, nil, ErrPageOverlayRefused
+			}
+			if !prefix.containsAddress(raw) {
+				continue
+			}
+			if ordinary.GetKind() != bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_UNASSIGNED || len(ordinary.GetLinks()) != 0 {
+				return netip.AddrPort{}, nil, ErrPageOverlayRefused
+			}
+			unassigned = true
+		}
+		if !unassigned {
+			return netip.AddrPort{}, nil, ErrPageOverlayRefused
+		}
+		address, link = netip.AddrPortFrom(host, bridgeHarnessPort), item
+	}
+	if link == nil {
+		return netip.AddrPort{}, nil, ErrPageOverlayRefused
+	}
+	return address, link, nil
 }

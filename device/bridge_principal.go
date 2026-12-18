@@ -59,6 +59,9 @@ func (self *BridgeEgressPolicy) VerifyPrincipal(source connect.TransferPath, pee
 		// a share link's, from another network (bridge_share.go)
 		return self.verifySharePrincipal(source.SourceId, sessionKey[:], peer.SourceNetwork, peer.WindowDelegation)
 	}
+	if ssh := self.settings.DeviceSsh; ssh != nil && ssh.Agents && !peer.SourceSubjectSidecarHeld {
+		return nil
+	}
 	return self.verifyPrincipal(source.SourceId, sessionKey[:], peer.SourceNetwork, peer.SourceSubject, peer.WindowDelegation)
 }
 
@@ -78,6 +81,14 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 	// a same-network link: the sealed network is this one, and the delegation must name it too
 	if state.networkId == (connect.Id{}) || sealedNetwork != state.networkId {
 		return nil
+	}
+	subjects, clients := state.subjectBySidecarId, state.subjectByClientId
+	agents := self.settings.DeviceSsh != nil && self.settings.DeviceSsh.Agents
+	if agents {
+		if self.profile != BridgePolicyProfileHost || self.settings.DeviceSsh.Endpoint == nil {
+			return nil
+		}
+		subjects, clients = state.harnessBySidecarId, state.harnessByClientId
 	}
 	self.principalVerifiedCount.Add(1)
 	// the state holds each key's hash alone (D-TEAM-44): the key is the one the delegation carries in Signed.public_key,
@@ -103,7 +114,7 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 			if len(sidecarId) != len(connect.Id{}) {
 				return nil, false
 			}
-			subject := state.subjectBySidecarId[connect.Id(sidecarId)]
+			subject := subjects[connect.Id(sidecarId)]
 			if subject == nil || !subject.admitted || !subject.hasIdentity {
 				return nil, false
 			}
@@ -112,7 +123,7 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 			return key, key != nil
 		},
 		ForwardingKey: func(delegationId []byte) ([]byte, []byte, bool) {
-			if len(delegationId) != sha256.Size {
+			if agents || len(delegationId) != sha256.Size {
 				return nil, nil, false
 			}
 			subject := state.subjectByForwardDelegationId[[sha256.Size]byte(delegationId)]
@@ -129,8 +140,9 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 		return nil
 	}
 	delegation := admission.Delegation
-	subject := state.subjectBySidecarId[connect.Id(delegation.GetSubjectSidecarId())]
-	if subject == nil || state.subjectByClientId[sealedSubject] != subject {
+	subject := subjects[connect.Id(delegation.GetSubjectSidecarId())]
+	if subject == nil || clients[sealedSubject] != subject ||
+		agents && subject.allowDial(bridgeProtocolTcp, BridgeDeviceSshPort, self.clock.Now()) == nil {
 		// the operator sealed a subject the customer's delegation does not bind
 		self.principalMismatchCount.Add(1)
 		return nil

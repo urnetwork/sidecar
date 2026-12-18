@@ -102,6 +102,8 @@ const (
 	// A one-publisher re-file of a live publication, naming its predecessor and publication in fields 122 and 123
 	// (BR5; the owner's answer to tls-signin-br5-atomic-refile-action, QD-1867).
 	canonicalActionVersionTlsRefile = 7
+	// A single owner-approved Harness grant under kind 15 (QD-2084).
+	canonicalActionVersionHarnessGrant = 8
 )
 
 // The byte count of a version-7 re-file's publish_generation, the random nonce naming one live publication on its
@@ -168,11 +170,12 @@ var canonicalActionSealedGrantAllows = []string{"dial", "route"}
 // agent-config writes alone take; the evs write honors field 37 only under §19.11's format2 gate (EvsVersioningFor);
 // and 5, DESIGN-COMPUTE.md's kinds 19 to 26 and kind 5's field 49, at M12a (CACL-M12-01), whose rules are
 // approval_compute_kinds.go's; 6, a publish's sign-in fields, with §13.17's v1 (owner decisions 811 to 813); and 7, a
-// one-publisher re-file of a live publication (BR5; QD-1867).
+// one-publisher re-file of a live publication (BR5, QD-1867). Version 8
+// identifies a single requested Harness grant under kind 15 (QD-2084).
 func CanonicalActionVersionKnown(version uint32) bool {
 	switch version {
 	case 1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
-		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile:
+		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile, canonicalActionVersionHarnessGrant:
 		return true
 	}
 	return false
@@ -306,6 +309,12 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 		return fmt.Errorf("%w: kind %s at version %d", ErrCanonicalActionInvalid, kind, version)
 	}
 	accessRequest := kind == protocol.SidecarActionKind_SIDECAR_ACTION_KIND_ACCESS_REQUEST
+	if version == canonicalActionVersionHarnessGrant {
+		if !aclHarnessGrantAction(action) {
+			return fmt.Errorf("%w: malformed Harness grant", ErrCanonicalActionInvalid)
+		}
+		return nil
+	}
 	if accessRequest != (version == canonicalActionVersionAccessRequest) {
 		return fmt.Errorf("%w: kind %s at version %d", ErrCanonicalActionInvalid, kind, version)
 	}

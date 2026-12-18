@@ -104,6 +104,8 @@ type AgentsClient struct {
 
 	stateLock      sync.Mutex
 	alarmedPushIds map[Id]bool
+	// One ephemeral, session-bound proof slot per active receiving management connection.
+	managementDeposits map[*agentsManagementDeposit]bool
 	// held across a taken record's read and rewrite in the sealed store (agents_deliver.go), never with stateLock
 	takenLock sync.Mutex
 	// The person's callbacks in flight and the accepted messages whose seen records need a retry. Protected by takenLock.

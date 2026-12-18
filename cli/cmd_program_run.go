@@ -57,20 +57,22 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		inputs[name] = value
 	}
 	enclave := urOptionString(options, "--enclave")
-	if enclave == "" {
-		// the inputs the program asks for, from its page; a run in an enclave is refused before any is read
-		page := &sidecar.ProgramPage{}
-		params := &sidecar.DaemonProgramParams{Network: network, Program: id.String()}
-		if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramShow, params, false, page); err != nil {
-			return err
-		}
-		if inputs, err = urProgramRunInputs(cli, page.Inputs, inputs); err != nil {
-			return err
-		}
+	// A remote entry takes the same checked inputs, including file contents, after confirmation.
+	page := &sidecar.ProgramPage{}
+	show := &sidecar.DaemonProgramParams{Network: network, Program: id.String()}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramShow, show, false, page); err != nil {
+		return err
+	}
+	if inputs, err = urProgramRunInputs(cli, page.Inputs, inputs); err != nil {
+		return err
+	}
+	question := fmt.Sprintf("Run program %s?", id)
+	if enclave != "" {
+		question = fmt.Sprintf("Run program %s with these inputs on enclave %s?", id, sidecar.HarnessSanitizeLine(enclave))
 	}
 	params := &sidecar.DaemonProgramRunParams{Network: network, Program: id.String(), Inputs: inputs, Enclave: enclave}
 	result := &sidecar.ProgramRunResult{}
-	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, fmt.Sprintf("Run program %s?", id), result)
+	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, question, result)
 	if err != nil {
 		return err
 	}
@@ -87,7 +89,11 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if result.Tainted {
 		cli.printf("The program is not trusted, so its run started tainted: every outward action asks you first.\n")
 	}
-	cli.printf("Follow it with ur harness --agent=%s\n", name)
+	if enclave != "" {
+		cli.printf("Started on enclave %s.\n", sidecar.HarnessSanitizeLine(enclave))
+	} else {
+		cli.printf("Follow it with ur harness --agent=%s\n", name)
+	}
 	return nil
 }
 

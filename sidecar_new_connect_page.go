@@ -167,7 +167,9 @@ func NewPageConnect(args *PageConnectArgs) (connectParts *PageConnect, remove fu
 	ctx, cancel := context.WithCancel(args.Sidecar.ctx)
 	network := args.overlayNetwork
 	if network == nil {
-		network = newPageOverlaySidecarNetwork(args.Sidecar, settings.Overlay)
+		built := newPageOverlaySidecarNetwork(args.Sidecar, settings.Overlay)
+		built.dedicated = bridgeSupportsDedicatedHarness(args.OverlayLinks)
+		network = built
 	}
 	overlay, err := newPageOverlay(ctx, args.Sidecar, network, args.OverlayLinks, settings.Overlay)
 	if err != nil {

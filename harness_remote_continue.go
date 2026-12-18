@@ -1,0 +1,268 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The plan contains no session bytes. Each side derives the target
+// from its own live view and reads the selected history independently.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+)
+
+// Only the native launcher can originate the reviewed-person operation.
+type harnessContinueLink struct{ owner *Sidecar }
+
+// The local record's live enrollment is the sole native provider. A
+// Worker has no SSH implementation and keeps the existing refusal.
+func (self *sidecarSessionLiveness) sessionLink() SessionEnclaveLink {
+	if self == nil || self.sidecar == nil {
+		return nil
+	}
+	return &harnessContinueLink{owner: self.sidecar}
+}
+
+// Derive exactly what the person reviews without opening a transport.
+// Do not let a second file with the same name redirect a continuation.
+func (self *harnessContinueLink) LocalTarget(ctx context.Context, name string) (SessionEnclaveTarget, error) {
+	var none SessionEnclaveTarget
+	if _, run := HarnessCallFromContext(ctx); run || self == nil || self.owner == nil || ctx.Err() != nil || name == "" || strings.TrimSpace(name) != name {
+		return none, ErrSessionContinueEnclave
+	}
+	core := self.owner
+	local, err := core.sshAttachIdentity()
+	if err != nil {
+		return none, ErrSessionContinueEnclave
+	}
+	store, err := core.EnclaveSettingsStore()
+	if err != nil || store == nil {
+		return none, ErrSessionContinueEnclave
+	}
+	place, err := store.place()
+	if err != nil || place == nil || place.sidecarId != local.device {
+		return none, ErrSessionContinueEnclave
+	}
+	scope, err := core.CaptureMemberTeamScope(ctx, place.memberId)
+	if err != nil || scope == nil || !scope.Current() {
+		return none, ErrSessionContinueEnclave
+	}
+	id, err := store.ResolveName(ctx, name)
+	if err != nil {
+		return none, err
+	}
+	read, err := store.readAt(ctx, place, id)
+	if err != nil || read == nil || read.File == nil || read.File.Name != name || read.File.Role != "agents" || len(read.File.Incarnations) == 0 || len(read.PassedOver) != 0 || read.Version != read.base {
+		return none, ErrSessionContinueEnclave
+	}
+	last := read.File.Incarnations[len(read.File.Incarnations)-1]
+	if last == nil || last.SidecarId == nil || *last.SidecarId == (Id{}) || last.Step != EnclaveStepRunning {
+		return none, ErrSessionContinueEnclave
+	}
+	target := RemoteHarnessTarget{Name: "enclave:" + name, NetworkId: local.network, MemberId: place.memberId, CallerId: local.device, EnclaveId: id, Incarnation: last.Incarnation, writer: *last.SidecarId, scope: scope}
+	verifier, err := core.EnclaveVerifier()
+	if err != nil || verifier == nil {
+		return none, ErrSessionContinueEnclave
+	}
+	instance, err := sshEnclaveFromSettings(read.File, target, verifier.formats)
+	if err != nil {
+		return none, ErrSessionContinueEnclave
+	}
+	key, err := local.registry.HostKey(id, target.writer, instance.keys.GetSshHostPublicKey())
+	if err != nil || key == nil {
+		return none, ErrSessionContinueEnclave
+	}
+	grant := &sshDeviceGrant{local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer, sourceKey: local.signer.PublicKey(), targetKey: key}
+	view, err := core.childReach(ctx, target)
+	if err != nil || !view.valid() || view.read == nil || view.read.Version != read.Version || grant.verify() != nil || !scope.Current() {
+		return none, ErrSessionContinueEnclave
+	}
+	return harnessContinuationTarget(view, instance)
+}
+
+// Current guest policy includes service and listener dials even when
+// the default route is off. A bootstrap mismatch is never a new target.
+func harnessContinuationTarget(view *harnessCrossingView, instance *sshEnclaveInstance) (SessionEnclaveTarget, error) {
+	if !view.valid() || instance == nil || view.guest != instance.device || view.enclave.Name == "" || Id(view.enclave.EnclaveId) != instance.id || view.enclave.Incarnation != instance.incarnation {
+		return SessionEnclaveTarget{}, ErrSessionContinueEnclave
+	}
+	return SessionEnclaveTarget{EnclaveId: instance.id, SidecarId: instance.device, SponsorId: view.sponsor, Incarnation: instance.incarnation, Name: view.enclave.Name, Role: "agents", Egress: view.mode, ReachesListeners: view.dials}, nil
+}
+
+// Never compare only a roster name or accept a caller's re-stated
+// destination. The measured host checks its applied runtime policy.
+func (self *Harness) continuationReceiver(ctx context.Context, link HarnessAttachLink, caller Id) (*SessionEnclaveContinue, error) {
+	native, ok := link.(*sshDeviceLink)
+	if !ok || !harnessSponsorPerson(link) || native.grant.enclave == nil || native.grant.source.Id != caller || self.profile() != HarnessProfileEnclave {
+		return nil, ErrSessionContinueEnclave
+	}
+	grant := native.grant
+	core := grant.local.core
+	role, ok := self.container.(harnessCrossingRole)
+	if core == nil || !ok || grant.target != grant.local.device || grant.verify() != nil {
+		return nil, ErrSessionContinueEnclave
+	}
+	continues, err := core.SessionContinue()
+	if err != nil || continues == nil || continues.harness != self {
+		return nil, ErrSessionContinueEnclave
+	}
+	return NewSessionEnclaveContinue(continues, core.LocalStore(), func(ctx context.Context) (SessionEnclaveTarget, error) {
+		view, err := role.crossingView(ctx)
+		if err != nil || !view.valid() || view.owner != core || grant.verify() != nil || ctx.Err() != nil {
+			return SessionEnclaveTarget{}, ErrSessionContinueEnclave
+		}
+		return harnessContinuationTarget(view, grant.enclave)
+	})
+}
+
+// The catalog is local. Every other field is part of the person's decision,
+// including where the reviewed path ends and the marks it carries (QD-2091).
+func harnessContinuationStamp(plan SessionContinuePlan) (string, error) {
+	if plan.Enclave == nil || plan.Enclave.ConfirmationId == (Id{}) || plan.RunId == (Id{}) ||
+		plan.NodeId == (Id{}) || plan.AgentId == (Id{}) || plan.Model == "" || plan.Live || plan.LiveUnknown != "" ||
+		plan.Act != SessionContinueActContinue && plan.Act != SessionContinueActFork {
+		return "", ErrSessionEnclaveConfirm
+	}
+	plan.PreviousModelHere = false
+	data, err := json.Marshal(plan)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(data)
+	return "ur:continue:1:" + plan.Enclave.ConfirmationId.String() + ":" + hex.EncodeToString(digest[:]), nil
+}
+
+// Select held history. No instructions, approval, caller identity or
+// context bytes may accompany a continuation.
+func harnessContinuationCommand(plan SessionContinuePlan) (*HarnessRpcCommand, error) {
+	stamp, err := harnessContinuationStamp(plan)
+	if err != nil {
+		return nil, err
+	}
+	cmd := NewHarnessRpcCommand(stamp, HarnessRpcContinue)
+	if cmd.SetField("run", plan.RunId) != nil || cmd.SetField("at", plan.NodeId) != nil ||
+		cmd.SetField("act", plan.Act) != nil || cmd.SetField("model", plan.Model) != nil ||
+		plan.Enclave.AgentName != "" && cmd.SetField("agent", plan.Enclave.AgentName) != nil {
+		return nil, ErrSessionEnclaveConfirm
+	}
+	return cmd, nil
+}
+
+// Require the exact version and canonical selectors at the receiver.
+// The authenticated peer supplies the person origin, never a line field.
+func harnessContinuationSpec(cmd *HarnessRpcCommand) (*SessionContinueSpec, Id, error) {
+	if cmd == nil || cmd.Type != HarnessRpcContinue || harnessOriginCheck(cmd.Origin) != nil ||
+		cmd.Origin.Kind != HarnessOriginPerson {
+		return nil, Id{}, ErrSessionEnclaveConfirm
+	}
+	frame, ok := strings.CutPrefix(cmd.Id, "ur:continue:1:")
+	text, digest, split := strings.Cut(frame, ":")
+	confirmation, valid := harnessWatchId(text)
+	if !ok || !split || !valid || len(digest) != 2*sha256.Size || strings.ToLower(digest) != digest {
+		return nil, Id{}, ErrSessionEnclaveConfirm
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return nil, Id{}, ErrSessionEnclaveConfirm
+	}
+	run, runOk := harnessWatchId(cmd.fields.str("run"))
+	node, nodeOk := harnessWatchId(cmd.fields.str("at"))
+	spec := &SessionContinueSpec{RunId: run, At: node.String()}
+	if !runOk || !nodeOk || !cmd.Decode("act", &spec.Act) || spec.Act != SessionContinueActContinue && spec.Act != SessionContinueActFork {
+		return nil, Id{}, ErrSessionEnclaveConfirm
+	}
+	expected := 3
+	if cmd.Field("agent") != nil {
+		if !cmd.Decode("agent", &spec.Name) || spec.Name == "" {
+			return nil, Id{}, ErrSessionEnclaveConfirm
+		}
+		expected++
+	}
+	if cmd.Field("model") != nil {
+		if !cmd.Decode("model", &spec.Model) || spec.Model == "" {
+			return nil, Id{}, ErrSessionEnclaveConfirm
+		}
+		expected++
+	}
+	if len(cmd.fields) != expected {
+		return nil, Id{}, ErrSessionEnclaveConfirm
+	}
+	return spec, confirmation, nil
+}
+
+// The guest checks admission before reading its own vault. Recompute the
+// review from that vault, then recheck it at the durable spend and start.
+func (self *HarnessRpcServer) continueHere(ctx context.Context, link HarnessAttachLink, peer Id, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	spec, confirmation, err := harnessContinuationSpec(command)
+	if err != nil || !self.mayListAgents(ctx, link, peer) {
+		return nil, ErrSessionContinueEnclave
+	}
+	receiver, err := self.harness.continuationReceiver(ctx, link, peer)
+	if err != nil {
+		return nil, err
+	}
+	current, err := receiver.current(ctx)
+	if err != nil || receiver.continues.checkTarget(current, peer) != nil || current.SidecarId != receiver.continues.reader.record.writer.sidecarId {
+		return nil, ErrSessionContinueEnclave
+	}
+	work, err := receiver.continues.plan(ctx, spec)
+	if err != nil || work.liveErr != nil {
+		return nil, ErrSessionContinueRefused
+	}
+	work.plan.Enclave = &SessionEnclaveReview{Target: current, ConfirmationId: confirmation, AgentName: spec.Name}
+	stamp, err := harnessContinuationStamp(*work.plan)
+	if err != nil || stamp != command.Id || !self.mayListAgents(ctx, link, peer) {
+		return nil, ErrSessionEnclaveConfirm
+	}
+	started, err := receiver.Receive(ctx, peer, SidecarActConfirmed, *work.plan)
+	if err != nil || !self.mayListAgents(ctx, link, peer) {
+		return nil, ErrSessionContinueRefused
+	}
+	return NewHarnessRpcSuccess(command.Id, command.Type, started)
+}
+
+// Use exactly one verified management link and one send. A lost reply can
+// never justify replay, local execution or transfer to another incarnation.
+func (self *harnessContinueLink) SendContinuation(ctx context.Context, plan SessionContinuePlan) (*SessionContinued, error) {
+	cmd, err := harnessContinuationCommand(plan)
+	if err != nil {
+		return nil, err
+	}
+	target := plan.Enclave.Target
+	current, err := self.LocalTarget(ctx, target.Name)
+	if err != nil || current != target {
+		return nil, ErrSessionContinueEnclave
+	}
+	lease, err := self.owner.OpenHarnessManagement(ctx, "enclave:"+target.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Close()
+	lease.host.lock.Lock()
+	defer lease.host.lock.Unlock()
+	session, err := lease.currentWithLock(ctx)
+	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+		return nil, ErrSessionContinueEnclave
+	}
+	pin := session.codec.link.(*sshDeviceLink).grant.enclave
+	if pin == nil || pin.id != target.EnclaveId || pin.device != target.SidecarId || pin.incarnation != target.Incarnation {
+		return nil, ErrSessionContinueEnclave
+	}
+	if fresh, err := self.LocalTarget(ctx, target.Name); err != nil || fresh != target {
+		return nil, ErrSessionContinueEnclave
+	}
+	reply, err := session.call(ctx, cmd, HarnessRpcContinue)
+	if err != nil {
+		return nil, err
+	}
+	var started SessionContinued
+	if reply == nil || !reply.Success || json.Unmarshal(reply.Data, &started) != nil || started.Plan == nil ||
+		started.Name == "" || started.AgentId == (Id{}) || started.NewRunId == (Id{}) || started.NewRunId == plan.RunId {
+		return nil, ErrSessionContinueRefused
+	}
+	if stamp, err := harnessContinuationStamp(*started.Plan); err != nil || stamp != cmd.Id {
+		return nil, ErrSessionEnclaveConfirm
+	}
+	started.Plan = &plan
+	return &started, nil
+}

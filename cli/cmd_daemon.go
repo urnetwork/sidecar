@@ -169,6 +169,7 @@ type urNetworksTarget interface {
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
+	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
 	daemon       *sidecar.Daemon
 	noSidecar    string
@@ -203,6 +204,13 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 		if _, err := self.daemon.HostRemoteSearch(networkId, self.searchBudget); err != nil {
 			self.daemon.RemoveSidecar(networkId)
 			return err
+		}
+	}
+	// A schedule may run only in a daemon with its own standing
+	// config follower. Failure leaves the other services available.
+	if running.ConfigFollower() != nil {
+		if _, err := self.daemon.HostLocalProgramSchedules(networkId); err != nil && self.log != nil {
+			self.log.Info("[ur] the network's scheduled programs are unavailable")
 		}
 	}
 	return nil
@@ -814,7 +822,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network := &urDaemonNetwork{log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
@@ -829,6 +837,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
+		DaemonBridges:  network.sharedDaemonBridges,
 		Settings:       settings,
 		Log:            log,
 		// each network's listeners list the daemon's forwards for it (cmd_listeners_wire.go)
@@ -870,6 +879,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			if err != nil {
 				return nil, err
 			}
+			running.SetFileFolderWatch(func(root string, changed func(string)) (func(), error) {
+				return urFsnotifyWatch(root, settings.Ingest.FileEventDirectoryCount, &mcp.IngestFileWatchSink{
+					Change: func(change *mcp.IngestFileChange) { changed(change.Path) },
+					Lost:   func() { changed("") },
+				})
+			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
 			runningLock.Unlock()

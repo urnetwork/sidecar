@@ -1,0 +1,238 @@
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+
+// Native sessions and their member-scoped list (§7.10 and §15.3).
+// Reading a roster uses local observations only. It performs no probe
+// or remote execution and opens no transport.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"sync"
+)
+
+// The file editor's optional person-only session binding (§39.18).
+// The editor owns the selected workspace and all file operations.
+type remoteHarnessFileHost interface {
+	AttachFileSession(string, interface {
+		Call(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error)
+	}) (func(), error)
+}
+
+// Local sources for an app session. Open returns an already admitted link
+// and a grant check for this exact target. Watch observes local changes.
+type RemoteHarnessHost struct {
+	shared bool // native SSH management has a single transport per target
+	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	// An agent can request current identifiers through this read-only source. It never opens a person's session.
+	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
+	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
+	Enclaves   func(context.Context, Id) ([]RemoteHarnessEnclave, error)
+	Observe    func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error)
+	Open       func(context.Context, RemoteHarnessTarget, Id) (*HarnessRemoteSessionArgs, error)
+	Watch      func(func()) func()
+}
+
+// A read or a session must be admitted by the current observation.
+func (self *RemoteHarnessHost) valid() bool {
+	return self.Observe != nil || self.Open == nil && self.Manage == nil && self.ListAgents == nil && self.launch == nil
+}
+
+// Restrict the opening request to a known target and an existing session.
+func (self *Sidecar) AttachRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
+	if sessionId == (Id{}) {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	return self.openRemoteHarness(ctx, name, sessionId)
+}
+
+// Open the person's management view. Requested devices can be selected
+// by exact id without exposing a directory of another member's devices.
+// File commands belong only to the owner's separate session link.
+func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*HarnessRemoteSession, error) {
+	if self == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if session, requested, err := self.requestedDeviceManagement(ctx, name); requested {
+		return session, err
+	}
+	return self.openRemoteHarness(ctx, name, Id{})
+}
+
+// The host binds the transport to the current target and admission. A
+// detached binding must not authorize a later operation.
+func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
+	list, targets, host, err := self.remoteHarnessList(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
+	if rowIndex < 0 || !list.Harnesses[rowIndex].available() {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	return self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+}
+
+// Open only an authorized and answering target.
+func (self *RemoteHarnessListEntry) available() bool {
+	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
+}
+
+// Pin discovery and opening to the same member, caller and target. The
+// transport has to check the exact grant again before each operation.
+func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
+	target.scopeLock = new(sync.Mutex)
+	if host == nil || ctx.Err() != nil || !target.currentScope() {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil || component.current() != host {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	var args *HarnessRemoteSessionArgs
+	switch {
+	case sessionId == (Id{}) && host.Manage != nil:
+		args, err = host.Manage(ctx, target)
+	case sessionId != (Id{}) && host.Open != nil:
+		args, err = host.Open(ctx, target, sessionId)
+	default:
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	if args == nil || args.Link == nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	options := *args
+	options.targetName, options.sessionId = target.Name, sessionId
+	authorize := options.Authorize
+	options.Authorize = func(ctx context.Context, link HarnessAttachLink, caller Id) error {
+		if caller != target.CallerId || authorize == nil {
+			return ErrHarnessRpcRefused
+		}
+		if ctx.Err() != nil || component.current() != host || !target.currentScope() {
+			return ErrHarnessRpcRefused
+		}
+		return authorize(ctx, link, caller)
+	}
+	if sessionId == (Id{}) {
+		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	if editor, ok := any(self).(remoteHarnessFileHost); ok {
+		register := options.OnOpen
+		options.OnOpen = func(session *HarnessRemoteSession) (func(), error) {
+			var release func()
+			if register != nil {
+				var err error
+				release, err = register(session)
+				if err != nil || release == nil {
+					return release, err
+				}
+			}
+			detach, err := editor.AttachFileSession(target.Name, session)
+			if err != nil || detach == nil {
+				if detach != nil {
+					detach()
+				}
+				if release != nil {
+					release()
+				}
+				return nil, ErrRemoteHarnessUnavailable
+			}
+			return func() {
+				detach()
+				if release != nil {
+					release()
+				}
+			}, nil
+		}
+	}
+	return NewHarnessRemoteSession(ctx, &options)
+}
+
+// A live list is an explicit, read-only request. Keep nonanswering rows
+// visible without substituting cached agent data for an unavailable reply.
+// Never open an unrelated target when the user selected one enclave.
+func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
+	selected := ""
+	if enclave != "" {
+		selected = "enclave:" + enclave
+	}
+	list, targets, host, err := self.remoteHarnessList(ctx, selected)
+	if err != nil {
+		return nil, err
+	}
+	if enclave != "" {
+		id := "enclave:" + enclave
+		index := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == id })
+		if index < 0 {
+			return nil, ErrRemoteHarnessUnavailable
+		}
+		list.Harnesses = []*RemoteHarnessListEntry{list.Harnesses[index]}
+	}
+	if !live {
+		return list, nil
+	}
+	if host == nil || host.Manage == nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	for _, row := range list.Harnesses {
+		row.Agents = nil
+		if !row.available() {
+			continue
+		}
+		if host.shared {
+			link, err := self.OpenHarnessManagement(ctx, row.Id)
+			if err != nil {
+				return nil, err
+			}
+			agents, err := link.Agents(ctx)
+			link.Close()
+			if err != nil {
+				return nil, err
+			}
+			row.Agents, row.Live = agents, true
+			continue
+		}
+		session, err := self.openRemoteHarnessTarget(ctx, host, targets[row.Id], Id{})
+		if err != nil {
+			return nil, err
+		}
+		agents, err := session.listAgents(ctx)
+		session.Close()
+		if err != nil {
+			return nil, err
+		}
+		row.Agents, row.Live = agents, true
+	}
+	for _, row := range list.Harnesses {
+		if !targets[row.Id].scope.Current() {
+			return nil, ErrMemberTeamScopeRefused
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// Read only the metadata reply from the native management endpoint.
+func (self *HarnessRemoteSession) listAgents(ctx context.Context) ([]HarnessManageAgent, error) {
+	if self.codec.Mode() != HarnessRpcModeManage {
+		return nil, ErrHarnessRpcRefused
+	}
+	response, err := self.Call(ctx, NewHarnessRpcCommand(self.codec.newId(), HarnessRpcListAgents))
+	if err != nil {
+		return nil, err
+	}
+	var listing HarnessManageListReply
+	if !response.Success || json.Unmarshal(response.Data, &listing) != nil || listing.Agents == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if sshRequestedManagement(self.codec.link) {
+		harnessRequestedList(&listing)
+	}
+	return listing.Agents, nil
+}

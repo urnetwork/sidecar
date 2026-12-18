@@ -21,6 +21,7 @@ import (
 
 // Shared by find, rg --files and the journal. No callback holds stateLock.
 type workspaceNames struct {
+	enclave   bool
 	remotes   map[string]*fileCandidate
 	stateLock sync.Mutex
 	paths     map[string]*fileCandidate
@@ -71,6 +72,7 @@ func (self *workspaceNames) publishFile(name string, data []byte, now time.Time,
 
 // One point-in-time image. Values are never changed after publication.
 type workspaceSnapshot struct {
+	enclave  bool
 	remotes  map[string]*fileCandidate
 	paths    map[string]*fileCandidate
 	ignores  map[string][]byte
@@ -83,7 +85,7 @@ type workspaceSnapshot struct {
 func (self *workspaceNames) snapshot() *workspaceSnapshot {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return &workspaceSnapshot{remotes: maps.Clone(self.remotes), paths: maps.Clone(self.paths), ignores: maps.Clone(self.ignores), gitRoots: maps.Clone(self.gitRoots), turns: slices.Clone(self.turns), deviceId: self.deviceId}
+	return &workspaceSnapshot{enclave: self.enclave, remotes: maps.Clone(self.remotes), paths: maps.Clone(self.paths), ignores: maps.Clone(self.ignores), gitRoots: maps.Clone(self.gitRoots), turns: slices.Clone(self.turns), deviceId: self.deviceId}
 }
 
 // Directories keep their own ignore scope. A pattern-only find keeps Pi's
@@ -148,7 +150,7 @@ func (self *workspaceSnapshot) candidates(held string, settings *FileFindSetting
 		if prefix != "" {
 			folded = fileFoldName(relative)
 		}
-		rows = append(rows, &fileCandidate{scope: fileScope{where: 2, deviceId: self.deviceId}, file: &file, folded: folded, digest: entry.digest})
+		rows = append(rows, &fileCandidate{scope: fileScope{where: self.where(), deviceId: self.deviceId}, file: &file, folded: folded, digest: entry.digest})
 	}
 	return rows, nil
 }
@@ -254,7 +256,7 @@ func (self *workspaceNames) setDevice(id Id) {
 func (self *workspaceNames) linkIndex() *FileLinkIndex {
 	snapshot := self.snapshot()
 	index := &FileLinkIndex{}
-	scope := fileScope{where: 2, deviceId: snapshot.deviceId}
+	scope := fileScope{where: snapshot.where(), deviceId: snapshot.deviceId}
 	for _, candidate := range snapshot.paths {
 		index.add(scope, candidate.file, candidate.digest)
 	}
@@ -299,4 +301,13 @@ func (self *harnessAgent) workspaceNames() *workspaceNames {
 		return nil
 	}
 	return &self.workspace.names
+}
+
+// Workspace links and agent activity share one scope. Only the measured
+// daemon makes an enclave workspace, independently of a visible host name.
+func (self *workspaceSnapshot) where() uint32 {
+	if self.enclave {
+		return 4
+	}
+	return 2
 }
