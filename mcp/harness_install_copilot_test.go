@@ -177,7 +177,7 @@ func TestCopilotInstallWritesItsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp", "--harness", "copilot"}, "tools": []any{"*"}}
+	want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp", "--harness", "copilot", "--agent", "copilot"}, "tools": []any{"*"}}
 	if !reflect.DeepEqual(entry, want) {
 		t.Errorf("mcpServers.ur is %v, want %v", entry, want)
 	}
