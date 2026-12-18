@@ -71,7 +71,7 @@ func DaemonPlanMethods() []*DaemonMethod {
 			return answer, PlanControlError(err)
 		}})
 	}
-	return append(methods, DaemonPlanGatewayMethod())
+	return append(methods, DaemonPlanGatewayMethod(), daemonPlanEnclaveMethod())
 }
 
 // Stop the sign-in and destroy its verifier as soon as the caller leaves.
@@ -175,4 +175,21 @@ func (self *sidecarPlans) answerPlanAccount(id, confirmation string, replace boo
 	}
 	decision <- replace
 	return nil
+}
+
+// The guarded local control method for the per-enclave choice.
+const DaemonMethodPlanEnclave = "plan.enclave"
+
+// Confirm and process ancestry are both required by the registering daemon.
+func daemonPlanEnclaveMethod() *DaemonMethod {
+	return &DaemonMethod{Name: DaemonMethodPlanEnclave, Network: true, Confirm: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		var args DaemonPlanEnclaveParams
+		if call == nil || !call.Confirmed || call.Sidecar == nil || decodeDaemonSocketParams(call, &args) != nil {
+			return nil, ErrPlanSigninRefused
+		}
+		if err := call.Sidecar.SetPlanEnclaveCopy(ctx, SidecarActConfirmed, &args); err != nil {
+			return nil, PlanControlError(err)
+		}
+		return struct{}{}, nil
+	}}
 }

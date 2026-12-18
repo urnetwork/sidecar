@@ -1,0 +1,284 @@
+//go:build !ios_extension && !sidecar_http
+
+// One person's own agents' enclave as a model exit (§30.8, QD-1740).
+// The device keeps both HTTP and TLS. Its only pre-TLS message is the host.
+// The enclave resolves it and dials the checked result on its own route.
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// This predicate is shared by both ends, evaluated independently against each
+// one's verified config. A tagged sender, including another enclave, fails.
+func modelEnclavePair(state *ConfigState, deviceId Id, enclaveId Id, now time.Time) bool {
+	if state == nil || deviceId == enclaveId {
+		return false
+	}
+	device, standing := state.standingSidecar(deviceId, now.UnixMilli())
+	if !standing || !configRowMemberDevice(device) || state.Suspended(deviceId) {
+		return false
+	}
+	member, ok := configRowMember(device)
+	if !ok {
+		return false
+	}
+	enclave, standing := state.standingSidecar(enclaveId, now.UnixMilli())
+	admission, ok := ConfigRowEnclaveAdmission(enclave)
+	if !standing || !ok || !admission.Agents || admission.MemberId != member {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl.ConsentedFor(deviceId, member) && acl.EvsMember(enclaveId, member, now)
+}
+
+// The sponsor's own name for each running incarnation comes from the
+// signed settings file. A friendly sidecar alias is not an enclave name.
+func (self *Sidecar) modelEnclaveNames(ctx context.Context, state *ConfigState, deviceId Id) (map[Id]string, error) {
+	row, standing := state.standingSidecar(deviceId, self.clock.Now().UnixMilli())
+	if !standing {
+		return nil, ErrServiceEgressUnavailable
+	}
+	member, ok := configRowMember(row)
+	if !ok {
+		return nil, ErrServiceEgressUnavailable
+	}
+	names := map[Id]string{}
+	for _, id := range configEnclaveIncarnationsOf(state, member) {
+		if !modelEnclavePair(state, deviceId, id, self.clock.Now()) {
+			continue
+		}
+		admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(id))
+		if !ok {
+			continue
+		}
+		file, err := self.planEnclaveFile(ctx, admission)
+		if err != nil {
+			return nil, err
+		}
+		if planEnclaveIncarnation(file, admission.EnclaveTagId, id) {
+			names[id] = file.Name
+		}
+	}
+	return names, nil
+}
+
+// Report only unambiguous names a choice can actually resolve.
+func (self *Sidecar) modelEnclaveChoices(state *ConfigState, deviceId Id, policy AclComputeModelEgress) []ModelEgressChoice {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultPlanSettings().EgressWaitMax)
+	defer cancel()
+	names, err := self.modelEnclaveNames(ctx, state, deviceId)
+	if err != nil {
+		return nil
+	}
+	var choices []ModelEgressChoice
+	now := self.clock.Now()
+	for id, name := range names {
+		choice := ModelEgress("enclave:" + name)
+		if !policy.allows(choice) || !modelEnclavePair(state, deviceId, id, now) {
+			continue
+		}
+		if _, unique := modelExitId(names, name); unique {
+			choices = append(choices, ModelEgressChoice{Egress: choice, AddressKind: ModelEgressAddressEnclave})
+		}
+	}
+	slices.SortFunc(choices, func(a, b ModelEgressChoice) int {
+		return cmp.Compare(a.Egress, b.Egress)
+	})
+	return choices
+}
+
+// A dialer for exactly the incarnation the person's name resolved to.
+type modelEnclaveDialer struct {
+	sidecar *Sidecar
+	target  Id
+	choice  ModelEgress
+}
+
+// Open under the target's authenticated Hello before the outer dialer's
+// post-open check. No network-exit or local socket is a fallback.
+func (self *modelEnclaveDialer) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	dispatcher := self.sidecar.runningSubprotocol()
+	if dispatcher == nil || args == nil || args.Exit != self.target.String() {
+		return nil, ErrServiceEgressUnavailable
+	}
+	clientId, err := self.sidecar.listenersHostClient(ctx, dispatcher, self.target)
+	if err != nil {
+		return nil, err
+	}
+	peer, err := (&subprotocolSocketOpener{subprotocol: dispatcher}).verify(ctx, clientId)
+	if err != nil || peer == nil || peer.Restricted || peer.Admission == nil || peer.SidecarId != self.target {
+		return nil, ErrServiceEgressUnavailable
+	}
+	current := func(host string) bool {
+		state, installed, err := self.sidecar.computePolicySnapshot()
+		return err == nil && dispatcher == self.sidecar.runningSubprotocol() &&
+			modelEnclavePair(state, installed.self.Id, self.target, self.sidecar.clock.Now()) && self.sidecar.modelRelayHost(host)
+	}
+	open := func(ctx context.Context, metadata []byte) (net.Conn, error) {
+		stream, err := dispatcher.OpenStream(ctx, clientId, &StreamOpenRequest{Target: enclaveModelTarget, Metadata: metadata})
+		if err != nil {
+			return nil, err
+		}
+		return stream, nil
+	}
+	return &modelEnclaveSession{choice: self.choice, current: current, open: open}, nil
+}
+
+// Resolve binds the host, DialPinned sends that host once to this incarnation.
+// The addresses live only on the enclave. An address supplied here is refused.
+type modelEnclaveSession struct {
+	choice  ModelEgress
+	current func(string) bool
+	open    func(context.Context, []byte) (net.Conn, error)
+
+	stateLock sync.Mutex
+	host      string
+	used      bool
+	closed    bool
+	conn      net.Conn
+}
+
+// A named enclave has no automatic-exit pin.
+func (self *modelEnclaveSession) Exit() (Id, string) { return Id{}, "" }
+
+// Verify the signed name before allowing the enclave to resolve it.
+func (self *modelEnclaveSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	if host == "" || ctx.Err() != nil || !self.current(host) {
+		return nil, &ModelEgressUnavailable{Choice: self.choice}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.host != "" {
+		return nil, ErrServiceEgressUnavailable
+	}
+	self.host = host
+	return nil, nil
+}
+
+// An authenticated, data-class stream. The caller's normal TLS stack then
+// verifies the company's name and certificate, just as on other model routes.
+func (self *modelEnclaveSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	refusal := &ModelEgressUnavailable{Choice: self.choice}
+	if host == "" || port != serviceEgressHttpsPort || len(addrs) != 0 || ctx.Err() != nil || !self.current(host) {
+		return nil, refusal
+	}
+	if !func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.used || host != self.host {
+			return false
+		}
+		self.used = true
+		return true
+	}() {
+		return nil, refusal
+	}
+	metadata, err := proto.Marshal(&protocol.EnclaveModelOpen{Host: host})
+	if err != nil {
+		return nil, refusal
+	}
+	conn, err := self.open(ctx, metadata)
+	if err != nil {
+		return nil, refusal
+	}
+	if ctx.Err() != nil || !self.current(host) || !func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return false
+		}
+		self.conn = conn
+		return true
+	}() {
+		conn.Close()
+		return nil, refusal
+	}
+	return conn, nil
+}
+
+// Stop an opening attempt from handing a stream back and end any live stream.
+func (self *modelEnclaveSession) Close() error {
+	conn := func() net.Conn {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+		conn := self.conn
+		self.conn = nil
+		return conn
+	}()
+	if conn != nil {
+		return conn.Close()
+	}
+	return nil
+}
+
+// The daemon's own window. A device choice made on an enclave follows the
+// firewall's mode, and never falls through to the host's ordinary network.
+type modelEnclaveLocalDialer struct {
+	open FetchSessionOpener
+}
+
+// Translate the enclave route's checked fetch session to the model dialer.
+func (self *modelEnclaveLocalDialer) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	if args == nil || args.Egress != AclComputeEgressDirect {
+		return nil, ErrServiceEgressUnavailable
+	}
+	window, err := self.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &modelEnclaveLocalSession{FetchSession: window}, nil
+}
+
+// Resolve and dial both come from the same installed mode's window.
+type modelEnclaveLocalSession struct {
+	FetchSession
+}
+
+// This is the incarnation's route, independent of the person's automatic pin.
+func (self *modelEnclaveLocalSession) Exit() (Id, string) { return Id{}, "" }
+
+// On the daemon the sponsor's authenticated Harness file is the read source.
+// The ordinary member writer continues to reject the enclave's identity.
+func (self *Sidecar) modelEnclaveConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	state, err := self.enclaveDaemonState()
+	if err != nil {
+		return nil, err
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrPlanEnclave
+	}
+	device := identity.SidecarId
+	admission, ok := planEnclaveAdmission(state, device, self.clock.Now())
+	if !ok {
+		return nil, ErrPlanEnclave
+	}
+	file, err := self.planEnclaveFile(ctx, admission)
+	if err != nil || !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
+		return nil, ErrPlanEnclave
+	}
+	read, err := self.EnclaveDaemonSponsorReader(file.EnclaveId, device)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
+		return nil, ErrPlanEnclave
+	}
+	return settings.Harness, nil
+}

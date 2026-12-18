@@ -24,9 +24,13 @@ import (
 // The plans component's name among the Sidecar's compute components.
 const planComponentName = "plans"
 
+// The scoped sealer for personal plan records alone.
+const planConnectionComponentName = "plan_connections"
+
 // Registers the plans component, which every Sidecar on a compute leg then constructs.
 func init() {
 	registerComputeComponent(planComponentName, newSidecarPlans, nil)
+	registerComputeComponent(planConnectionComponentName, newPlanConnectionStore, (*ConnectionStore).close)
 }
 
 // The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
@@ -53,7 +57,7 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 	if self.store != nil {
 		return self.store, nil
 	}
-	connections, err := sidecar.ConnectionStore()
+	connections, err := sidecarComputeComponent[ConnectionStore](sidecar, planConnectionComponentName)
 	if err != nil {
 		return nil, err
 	}

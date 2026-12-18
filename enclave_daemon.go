@@ -121,6 +121,8 @@ type EnclaveDaemonAgents struct {
 	StartSSH        func(context.Context, netip.Addr, *EnclaveHostKeySigner) (*EnclaveDaemonService, error)
 	StartHarness    func(context.Context, netip.Addr, func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonService, error)
 	TakeOverCards   func(context.Context) error
+	// The daemon's own data-class listener, never installed for an indexer.
+	StartModelRelay func(context.Context, Id) error
 }
 
 // The indexer's service and its own mail and search health sources.
@@ -446,6 +448,11 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	self.lock.Lock()
 	self.ssh, self.harness = ssh, harness
 	self.lock.Unlock()
+	if agents.StartModelRelay != nil {
+		if err := agents.StartModelRelay(serviceCtx, self.args.Joined.SidecarId); err != nil {
+			return services, err
+		}
+	}
 	if err := agents.TakeOverCards(joinCtx); err != nil {
 		return services, err
 	}

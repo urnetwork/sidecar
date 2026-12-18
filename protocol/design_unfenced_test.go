@@ -777,6 +777,8 @@ message EnclaveEvidenceResult {
 // (QD-1543), a design addition (cloud-enclave-provider).
 message EnclaveSettingsRequest { bytes sealed_bundle = 1; }
 message EnclaveSettingsResult { bytes sealed_bundle_sha256 = 1; }
+// plan-m14-01-enclave-model-stream (QD-2023)
+message EnclaveModelOpen { string host = 1; }
 // POST compute/v1/enclaves/{id}/evidence's body and long-poll answer, which §14.3 gives no body: the VM's post carries
 // the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246), or B for a room
 // launched without it (QD-1703).
@@ -1384,6 +1386,7 @@ var testFenceValueAdditions = []testFenceValueAddition{
 	// pair beside EVIDENCE (cloud-enclave-provider)
 	{enum: "MessageType", name: "ENCLAVE_SETTINGS", number: 0x1408, question: "storage-plan-cloud-settings-rpc (QD-1543)"},
 	{enum: "MessageType", name: "ENCLAVE_SETTINGS_RESULT", number: 0x1409, question: "storage-plan-cloud-settings-rpc (QD-1543)"},
+	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

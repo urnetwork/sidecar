@@ -716,6 +716,13 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 	if err != nil {
 		return nil, err
 	}
+	if self.webFetchEnclave() {
+		config, err := self.modelEnclaveConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return readHarnessModelsKey(config, models.settings, models.infer), nil
+	}
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }
 
