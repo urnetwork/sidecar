@@ -8,6 +8,8 @@ import "time"
 
 // Limits for a program's definition, archive, schedules and reviews (DESIGN-COMPUTE §29).
 type ProgramSettings struct {
+	// Set only on a dedicated, verified import runtime.
+	importWrites *ProgramImportWrites
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
