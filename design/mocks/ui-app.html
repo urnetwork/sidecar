@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -4453,6 +4453,366 @@ Private
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T24 · CO-108 · COMPUTE §46</small><strong id="google-plan-exit-title">Choose the origin</strong>Show only the machines that run this person’s Antigravity. The origin is the machine that makes the call.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="parallel">
+<header>
+<h2>Parallel work</h2>
+<p>Follow a guide review while its agent waits for a choice. Compare jobs and approvals, then try each outcome when the next task reaches a busy harness.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Parallel work">
+<a href="#parallel-question"><b>T32</b>Working while asking</a>
+<a href="#parallel-withdrawn"><b>T32</b>The agent found the answer</a>
+<a href="#parallel-approval"><b>T1</b>A call waiting for approval</a>
+<a href="#parallel-changed"><b>T1</b>The target changed</a>
+<a href="#parallel-job"><b>T1</b>A job in the run</a>
+<a href="#parallel-result"><b>T1</b>When the job ends</a>
+<a href="#parallel-console"><b>CN1</b>Background job in the console</a>
+<a href="#parallel-activity"><b>T14</b>Three running and one waiting</a>
+<a href="#parallel-paths"><b>T25</b>Concurrent steps</a>
+<a href="#parallel-busy-continue"><b>T19</b>Continue the work</a>
+<a href="#parallel-busy-folder"><b>T19</b>One writer per folder</a>
+<a href="#parallel-busy-capacity"><b>T19</b>Extra sessions full</a>
+<a href="#parallel-busy-unsupported"><b>T19</b>Single-session harness</a>
+<a href="#parallel-busy-read"><b>T19</b>Independent read</a>
+<a href="#parallel-busy-elsewhere"><b>T19</b>Another folder</a>
+<a href="#parallel-alternates"><b>T4</b>Model alternates</a>
+<a href="#parallel-settings"><b>T72</b>Hedging and busy sessions</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="parallel-question" aria-labelledby="parallel-question-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the guide</h3>
+<span class="ex-tag ex-ok">Working</span><span class="ex-tag ex-warn">1 waiting on you</span>
+<div class="ex-chunk">
+<h4>Where should the examples go?</h4>
+<div class="ex-row"><span>In the guide<small>Next to each step</small></span><b>Recommended</b></div>
+<div class="ex-row"><span>A separate file<small>Keep the guide short</small></span></div>
+<div class="ex-row"><span>Other<small>Type an answer…</small></span></div>
+</div>
+<p>Checking links while you decide.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T32 · CO-67 · COMPUTE §34</small><strong id="parallel-question-title">Working while asking</strong>A choice is an answer to a question. The agent keeps working on independent steps.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-withdrawn" aria-labelledby="parallel-withdrawn-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the guide</h3>
+<div class="ex-chunk">
+<h4>Where should the examples go?</h4>
+<p>Withdrawn: the style guide already puts them beside each step.</p>
+</div>
+<p>I’ll keep the examples with their steps.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T32 · CO-67 · COMPUTE §34</small><strong id="parallel-withdrawn-title">The agent found the answer</strong>No answer controls remain on a withdrawn question.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-approval" aria-labelledby="parallel-approval-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release notes</h3>
+<span class="ex-tag ex-ok">Working</span><span class="ex-tag ex-warn">1 waiting on you</span>
+<div class="ex-chunk ex-warn">
+<h4>Push release notes?</h4>
+<small>Call 7 · build-helper · 2 min</small>
+<code>acme/docs · main
+32fe04a → 46aa83e
+1 commit · Edit installation guide</code>
+<div class="ex-ops"><span>Approve once</span><span>Deny</span></div>
+</div>
+<p>Reviewing the other examples while this waits.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-67 · COMPUTE §34</small><strong id="parallel-approval-title">A call waiting for approval</strong>No change is sent before approval. The actual effect is checked again before execution.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-changed" aria-labelledby="parallel-changed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release notes</h3>
+<div class="ex-chunk">
+<span class="ex-tag ex-warn">Changed</span>
+<h4>Review this push again</h4>
+<p>Another commit reached main. The previous approval wasn’t used.</p>
+<div class="ex-row"><span>Previous head</span><b>32fe04a</b></div>
+<div class="ex-row"><span>Current head</span><b>5431bbb</b></div>
+<code>acme/docs · main
+5431bbb → 291fdb4
+1 commit · Edit installation guide</code>
+<div class="ex-ops"><span>Approve once</span><span>Deny</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-67 · COMPUTE §34</small><strong id="parallel-changed-title">The target changed</strong>A different target requires a new approval showing the rebuilt operation. Deny leaves the branch untouched.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-job" aria-labelledby="parallel-job-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Check links</h3>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-chunk">
+<h4>Link checker · job 4</h4>
+<p>Running in the background · 1 min 20 s</p>
+<code>install.md     34 links OK
+upgrade.md     12 links OK
+Checking 8 more…</code>
+<div class="ex-ops"><span>Stop job</span></div>
+</div>
+<p>I’m reviewing the examples while the check finishes.</p>
+<div class="ex-ops"><span class="ex-link">Stop run</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-67 · COMPUTE §34</small><strong id="parallel-job-title">A job in the run</strong>Stop job ends that job alone and keeps its partial output. The Stop pill still ends the run.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-result" aria-labelledby="parallel-result-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Check links</h3>
+<div class="ex-chunk">
+<h4>Link checker · job 4</h4>
+<span class="ex-tag ex-ok">Finished · 1 min 38 s</span>
+<code>54 links checked
+1 failed · docs/shell.md</code>
+</div>
+<p>I’ll correct the shell guide link.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-67 · COMPUTE §34</small><strong id="parallel-result-title">When the job ends</strong>Replace the running card in place. Show the job result between turns, even when the original turn already ended.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="parallel-console" aria-labelledby="parallel-console-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Guide review</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Guide review    Model    Harness    Agents 3    $8.16    Needs you 1    Stop
+
+Job 4 · Check links · running in the background · 1 min 20 s
+  install.md   34 links OK
+  upgrade.md   12 links OK
+  Checking 8 more…
+  [ Stop job 4 ]
+
+› _
+Esc prompt    Stop ends the run</pre>
+</div>
+</div>
+<figcaption><small>CN1 · CO-67 · COMPUTE §34</small><strong id="parallel-console-title">Background job in the console</strong>The job card and its scoped action sit in the session. Narrow terminals wrap the summary and preserve the prompt.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-activity" aria-labelledby="parallel-activity-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release guide</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="active"></i><i class="active"></i><i class="pending"></i></div>
+<p>2 of 6 · about 10 min left</p>
+<span class="ex-tag ex-ok">Working</span><span class="ex-tag">3 running</span><span class="ex-tag ex-warn">1 waiting on you</span>
+<div class="ex-row"><span>Writer<small>Drafting examples</small></span><b>Working</b></div>
+<div class="ex-row"><span>Verifier<small>Checking links</small></span><b>Working</b></div>
+<div class="ex-row"><span>Editor<small>Reviewing text</small></span><b>Working</b></div>
+<div class="ex-row"><span>Publisher<small>Approval to push · 2 min</small></span><b>Waiting</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · CO-67 · COMPUTE §34</small><strong id="parallel-activity-title">Three running and one waiting</strong>Waiting replaces Working only when all agents wait. Preserve the progress indicator independently of the activity label.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-paths" aria-labelledby="parallel-paths-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Program</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Prepare a release</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="active"></i><i class="active"></i><i class="held"></i><i class="pending"></i></div>
+<p>1 of 5 · about 8 min left</p>
+<h4>Doing</h4>
+<div class="ex-row"><span>2 · Build package<small>Maker · after 1 · critical path</small></span><b>5 min</b></div>
+<div class="ex-row"><span>3 · Check links<small>Verifier · after 1</small></span><b>2 min</b></div>
+<h4>Blocked</h4>
+<div class="ex-row"><span>4 · Review build<small>After 2, 3 · critical path</small></span><b>2 min</b></div>
+<h4>To do</h4>
+<div class="ex-row"><span>5 · Deliver<small>After 4 · critical path</small></span><b>1 min</b></div>
+<div class="ex-row"><span>1 · Read changes<small>Critical path</small></span><b>Done</b></div>
+<p>Critical path · 1 → 2 → 4 → 5</p>
+<small>Reported by the program</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T25 · CO-67 · COMPUTE §34</small><strong id="parallel-paths-title">Concurrent steps</strong>The chain with the longest remaining work sets the estimate. Steps 2 and 3 can run together. A failed dependency blocks only downstream steps.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-busy-continue" aria-labelledby="parallel-busy-continue-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send a task</h3>
+<small>Claude Code · dana-laptop · Guide review</small>
+<div class="ex-row"><span>Busy session<small>New session · Queue · Auto</small></span><b>Auto</b></div>
+<div class="ex-chunk">
+<h4>Queued</h4>
+<p>queued: it continues the current work</p>
+<p>First in line. Starts when the session next finishes a turn.</p>
+<div class="ex-ops"><span>Start now instead</span><span class="ex-link">Withdraw</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-67 · COMPUTE §34</small><strong id="parallel-busy-continue-title">Continue the work</strong>Show a switch only when the other choice is possible. A new session uses the same account and permissions. Queue limits and conflicts still apply.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-busy-folder" aria-labelledby="parallel-busy-folder-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send a task</h3>
+<small>Claude Code · dana-laptop · Guide review</small>
+<div class="ex-row"><span>Busy session<small>New session · Queue · Auto</small></span><b>Auto</b></div>
+<div class="ex-chunk">
+<h4>Queued</h4>
+<p>queued: it would write in the same folder</p>
+<p>First in line. Starts when the session next finishes a turn.</p>
+<div class="ex-ops"><span class="ex-link">Withdraw</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-67 · COMPUTE §34</small><strong id="parallel-busy-folder-title">One writer per folder</strong>Show a switch only when the other choice is possible. A new session uses the same account and permissions. Queue limits and conflicts still apply.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-busy-capacity" aria-labelledby="parallel-busy-capacity-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send a task</h3>
+<small>Claude Code · dana-laptop · Guide review</small>
+<div class="ex-row"><span>Busy session<small>New session · Queue · Auto</small></span><b>Auto</b></div>
+<div class="ex-chunk">
+<h4>Queued</h4>
+<p>queued: 2 extra sessions already running</p>
+<p>First in line. Starts when the session next finishes a turn.</p>
+<div class="ex-ops"><span class="ex-link">Withdraw</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-67 · COMPUTE §34</small><strong id="parallel-busy-capacity-title">Extra sessions full</strong>Show a switch only when the other choice is possible. A new session uses the same account and permissions. Queue limits and conflicts still apply.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-busy-unsupported" aria-labelledby="parallel-busy-unsupported-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send a task</h3>
+<small>Attached harness · dana-laptop · Guide review</small>
+<div class="ex-row"><span>Busy session<small>New session · Queue · Auto</small></span><b>Auto</b></div>
+<div class="ex-chunk">
+<h4>Queued</h4>
+<p>queued: this harness can’t start another session</p>
+<p>First in line. Starts when the session next finishes a turn.</p>
+<div class="ex-ops"><span class="ex-link">Withdraw</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-67 · COMPUTE §34</small><strong id="parallel-busy-unsupported-title">Single-session harness</strong>Show a switch only when the other choice is possible. A new session uses the same account and permissions. Queue limits and conflicts still apply.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-busy-read" aria-labelledby="parallel-busy-read-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send a task</h3>
+<small>Claude Code · dana-laptop · Guide review</small>
+<div class="ex-row"><span>Busy session<small>New session · Queue · Auto</small></span><b>Auto</b></div>
+<div class="ex-chunk">
+<h4>New session</h4>
+<p>started in a new session: it only reads</p>
+<p>Uses this session’s permissions.</p>
+<div class="ex-ops"><span>Queue instead</span><span class="ex-link">Stop</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-67 · COMPUTE §34</small><strong id="parallel-busy-read-title">Independent read</strong>Show a switch only when the other choice is possible. A new session uses the same account and permissions. Queue limits and conflicts still apply.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-busy-elsewhere" aria-labelledby="parallel-busy-elsewhere-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send a task</h3>
+<small>Claude Code · dana-laptop · Guide review</small>
+<div class="ex-row"><span>Busy session<small>New session · Queue · Auto</small></span><b>Auto</b></div>
+<div class="ex-chunk">
+<h4>New session</h4>
+<p>started in a new session: it works in another folder</p>
+<p>Uses this session’s permissions.</p>
+<div class="ex-ops"><span>Queue instead</span><span class="ex-link">Stop</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · CO-67 · COMPUTE §34</small><strong id="parallel-busy-elsewhere-title">Another folder</strong>Show a switch only when the other choice is possible. A new session uses the same account and permissions. Queue limits and conflicts still apply.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-alternates" aria-labelledby="parallel-alternates-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Another provider of this model</h3>
+<small>deepseek-r2 · same label</small>
+<div class="ex-row"><span>engy<small>Current provider</small></span><b>Busy</b></div>
+<div class="ex-row"><span>SayGM<small>Can serve this model</small></span><b>Available</b></div>
+<div class="ex-ops"><span>Once</span><span>Always</span><span>Cancel</span></div>
+<p>Always adds SayGM to your alternates.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · CO-67 · COMPUTE §34</small><strong id="parallel-alternates-title">Model alternates</strong>Only a provider selected by the person can serve as a cross-provider alternate. Display the answering provider on the result and the cost of any hedge.</figcaption>
+</figure>
+<figure class="ex-sheet" id="parallel-settings" aria-labelledby="parallel-settings-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Agents</h3>
+<div class="ex-chunk">
+<h4>Run a second copy if the first is slow</h4>
+<div class="ex-row"><span>Hedge<small>Auto · On · Off</small></span><b>Auto</b></div>
+<p>Auto hedges while you’re present. Each extra call can cost more.</p>
+</div>
+<div class="ex-chunk">
+<h4>When a session is busy</h4>
+<div class="ex-row"><span>Auto<small>Queue related work. Start a new session for independent work.</small></span><b>Selected</b></div>
+<div class="ex-row"><span>New session<small>When one can start</small></span></div>
+<div class="ex-row"><span>Queue<small>Wait for this session</small></span></div>
+</div>
+<div class="ex-row"><span>Instructions</span><b>›</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T72 · CO-67 · COMPUTE §34</small><strong id="parallel-settings-title">Hedging and busy sessions</strong>The hedge setting belongs to this agent. The busy-session default can be changed for an individual task.</figcaption>
 </figure>
 </div>
 </div>
