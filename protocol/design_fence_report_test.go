@@ -464,7 +464,7 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 			want: "IndexerSet.retire is 14, and its fence writes 4", mutate: renumber("protocol/config.proto", "IndexerSet", "retire", 14),
 		},
 		{
-			name:   "an unlisted value addition",
+			name:   "a folded audience value",
 			want:   "AclAudience.ACL_AUDIENCE_ACCOUNTS is 9, and its fence writes 5",
 			mutate: renumberValue("protocol/acl.proto", "AclAudience", "ACL_AUDIENCE_ACCOUNTS", 9),
 		},
