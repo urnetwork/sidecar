@@ -227,18 +227,16 @@ func TestSafetyWorkflowReleaseOff(t *testing.T) {
 	env.ask(env.fetch("https://docs.example/ab"), SafetyReasonUnavailable, 0)
 }
 
-// An unshared calendar and a known link. No attendee is implicit, and
-// adding one must always leave the event with the person.
-func TestSafetyWorkflowCalendar(t *testing.T) {
-	env := newTestSafetyWorkflow(t, "ab", SafetyInputHeldWhole)
+// Prepare a known, unshared calendar for a single synthetic event.
+func (self *testSafetyWorkflow) calendar() *CalendarWriteActionArgs {
 	repo := NewId()
-	env.known.keys[repo.String()] = true
-	env.approver.args.Calendar = func(ctx context.Context, request *StoredApprovalRequest) (*SafetyCalendarFacts, error) {
+	self.known.keys[repo.String()] = true
+	self.approver.args.Calendar = func(ctx context.Context, request *StoredApprovalRequest) (*SafetyCalendarFacts, error) {
 		return &SafetyCalendarFacts{Unshared: bytes.Equal(request.Action.Action.GetCalendarLink(), repo[:])}, nil
 	}
 	start := time.Date(2030, time.January, 3, 15, 0, 0, 0, time.UTC)
 	event := &CalendarEvent{Uid: "planning@calendar.example.test", Title: "Planning", Start: start, End: start.Add(time.Hour), Zone: "UTC"}
-	args := &CalendarWriteActionArgs{
+	return &CalendarWriteActionArgs{
 		Link: &CalendarLink{
 			Format: 1, Form: CalendarLinkFormCaldav, Label: "personal", Calendar: &CalendarLinkCalendar{Name: "Personal"}, Writable: true,
 			Account: "https://calendar.example.test/person/", Url: "https://calendar.example.test/person/personal/",
@@ -246,6 +244,14 @@ func TestSafetyWorkflowCalendar(t *testing.T) {
 		},
 		RepoId: repo, Events: []*CalendarActionEvent{{Operation: approvalComputeEventOperationAdd, Event: event}}, Secrets: &testSafetySecrets{},
 	}
+}
+
+// An unshared calendar and a known link. No attendee is implicit, and
+// adding one must always leave the event with the person.
+func TestSafetyWorkflowCalendar(t *testing.T) {
+	env := newTestSafetyWorkflow(t, "ab", SafetyInputHeldWhole)
+	args := env.calendar()
+	event := args.Events[0].Event
 	stored, err := CalendarWriteAction(args)
 	if err != nil {
 		t.Fatal(err)
