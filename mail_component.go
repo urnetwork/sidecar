@@ -354,6 +354,7 @@ func (self *MailClient) Close() {
 		run.cancel()
 	}
 	self.closeParts()
+	self.closePairedMailWake()
 }
 
 // Whether mail is on, which keeps a daemon from idling out (§5.8).
@@ -743,6 +744,8 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 				// a merge's message is no new mail: nothing to judge or forward (mail_merge.go)
 				return
 			}
+			// new mail for the member: its paired devices' closed apps are woken (mail_remote_wake.go)
+			self.notePairedMail()
 			self.judgeReceiver(binding, message)
 			// an opted-in burner's mail forwarded, and a reply to a reverse alias relayed (MAIL-M9-04)
 			if _, err := self.considerForward(run.ctx, message); err != nil {
