@@ -198,6 +198,7 @@ func (self *recordWriter) enqueue(route *recordRoute, sealed *RecordSealedEntry,
 
 // enqueue, a riding entry waiting for a batch an ordinary one makes due, ReleaseRides, or the ride interval.
 func (self *recordWriter) enqueueRiding(route *recordRoute, sealed *RecordSealedEntry, kind RecordKind, rides bool) {
+	self.support.journalAppended()
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

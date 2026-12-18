@@ -379,7 +379,7 @@ func TestEnclaveSkillManagingLines(t *testing.T) {
 			t.Errorf("%s, manages %v: managing %v, being managed %v", c.profile, c.manages, strings.Contains(text, "- managing harnesses"),
 				strings.Contains(text, "- being managed"))
 		}
-		if words := skillTextWordCount(text); DefaultSkillSettings().TextWordCount < words {
+		if words := skillTextWordCount(text); DefaultSkillSettings().WordCounts[SkillName] < words {
 			t.Errorf("%s, manages %v: %d words", c.profile, c.manages, words)
 		}
 	}
