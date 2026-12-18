@@ -203,9 +203,11 @@ func attachedDaemonWrite(ctx context.Context, backends *DaemonAgentsBackends, ca
 
 // Typed projections for the local terminal. These are the same messages
 // the personal app consumes. No entry grants a right to act on a thread.
-type DaemonRunCard = attachedCard
-type DaemonRunStart = attachedStart
-type DaemonRunSearch = attachedSearch
-type DaemonRunDisclosure = attachedNoticeId
-type DaemonRunStarted = attachedStartResult
-type DaemonRunAnswer = attachedAnswer
+type (
+	DaemonRunCard       = attachedCard
+	DaemonRunStart      = attachedStart
+	DaemonRunSearch     = attachedSearch
+	DaemonRunDisclosure = attachedNoticeId
+	DaemonRunStarted    = attachedStartResult
+	DaemonRunAnswer     = attachedAnswer
+)
