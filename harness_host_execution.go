@@ -136,7 +136,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 }
 
 // A restartable read has no outward effects. A platform pressure stop
-// is the only cancellation here that authorizes a fresh attempt.
+// or first-pass preemption may authorize a fresh attempt.
 func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	started := false
 	for {

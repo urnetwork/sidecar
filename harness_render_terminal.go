@@ -284,7 +284,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			}
 		}
 	case HarnessEventHosts:
-		if line := harnessHostsLine(event.Hosts(), DefaultHarnessSettings().Hosts); line != "" {
+		if line := event.hostsLine(DefaultHarnessSettings().Hosts); line != "" {
 			self.noteWithLock(prefix, line)
 		}
 	case HarnessEventDeadline:

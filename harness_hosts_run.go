@@ -67,7 +67,9 @@ func (self *harnessHostReporter) tick() {
 		return
 	}
 	if len(samples) > 0 {
-		_, _ = self.agent.harness.publishEvent(self.agent.id, newHarnessEventOf(HarnessEventHosts, "run", self.agent.run.Id(), "hosts", samples), nil)
+		run := self.agent.run.Id()
+		idle := pool.idleReady(run, samples)
+		_, _ = self.agent.harness.publishEvent(self.agent.id, newHarnessEventOf(HarnessEventHosts, "run", run, "hosts", samples, "idle_ready", idle), nil)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -131,6 +133,29 @@ func harnessHostsLine(samples []HarnessHostSample, settings HarnessHostSettings)
 		label = "host"
 	}
 	return fmt.Sprintf("CPU %.0f%% on %d %s", math.Round(used*100/total), len(samples), label)
+}
+
+// Render an authenticated observation only beside its authorized samples.
+// Missing or out-of-range values leave the ordinary load line intact.
+func (self *HarnessEvent) hostsLine(settings HarnessHostSettings) string {
+	samples := self.Hosts()
+	base := harnessHostsLine(samples, settings)
+	var idle int
+	if base == "" || !self.Decode("idle_ready", &idle) || idle < 1 {
+		return base
+	}
+	var logical int
+	for _, sample := range samples {
+		logical += min(math.MaxInt-logical, sample.Logical)
+	}
+	if idle > logical {
+		return base
+	}
+	label := "cores"
+	if idle == 1 {
+		label = "core"
+	}
+	return fmt.Sprintf("%s · %d %s idle with work ready", base, idle, label)
 }
 
 // Sum only reachable sources which hold an active grant for this run.

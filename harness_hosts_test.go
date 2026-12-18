@@ -463,3 +463,122 @@ func TestHarnessHostsPersonReturns(t *testing.T) {
 		t.Fatalf("attendance leaked into the private report: %s", data)
 	}
 }
+
+// DUE-21. Reclaim only the needed interruptible capacity. Never hand a
+// token to the first pass while its previous holder is still cleaning up.
+func TestHarnessHostsPreemptHelpers(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	if err := h.hosts.measure(sample.SidecarId, "read", 1<<20, .1, false); err != nil {
+		t.Fatal(err)
+	}
+	work := testHarnessHostWork(sample.SidecarId, "read")
+	work.on.Deadline = clock.Now().Add(time.Hour)
+	work.threads = 8
+	work.restartable = true
+	work.rank = harnessHostHelp
+	help, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer help.close()
+	work.rank = harnessHostLater
+	later, err := h.reserveHost(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer later.close()
+	work.rank = harnessHostFirst
+	work.threads = 24
+	work.restartable = false
+	result := make(chan *harnessHostLease, 1)
+	go func() {
+		first, _ := h.reserveHost(t.Context(), work)
+		result <- first
+	}()
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if help.ctx.Err() == nil || !help.interrupted() || later.ctx.Err() != nil || later.interrupted() {
+		t.Fatal("a later task displaced a low-priority helper")
+	}
+	select {
+	case <-result:
+		t.Fatal("reused a token before release")
+	default:
+	}
+	help.close()
+	first := <-result
+	if first == nil {
+		t.Fatal("first pass lost the released capacity")
+	}
+	first.close()
+}
+
+// DUE-21. Even a first pass cannot preempt a writer or discard work
+// that will not resolve the shortage.
+func TestHarnessHostsPreemptionLimits(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{2})
+	h := testHarnessHostPool(t, clock, &sample)
+	if err := h.hosts.measure(sample.SidecarId, "read", 1<<20, .2, false); err != nil {
+		t.Fatal(err)
+	}
+	request := testHarnessHostWork(sample.SidecarId, "read")
+	request.rank = harnessHostLater
+	request.threads = 8
+	request.restartable = true
+	request.writer = true
+	writer, err := h.reserveHost(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.close()
+	request.writer = false
+	read, err := h.reserveHost(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.close()
+	request.threads = 32
+	request.rank = harnessHostCheck
+	pool := h.hosts
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	host := pool.hosts[sample.SidecarId]
+	fit := pool.fitWithLock(host, request, request.targets[0], clock.Now())
+	if fit.resource != "CPU" || len(pool.yieldWithLock(&harnessHostRequest{work: request}, &fit, clock.Now())) != 0 ||
+		writer.stopped || read.stopped {
+		t.Fatal("interrupted a writer or a request that could not make room")
+	}
+}
+
+// DUE-21. Expose only this run's pending demand on its eligible hosts.
+func TestHarnessHostsReadyMeter(t *testing.T) {
+	clock := newHarnessTestClock()
+	var samples []HarnessHostSample
+	for _, cores := range []int{4, 4, 5} {
+		sample := testHarnessHostSample(clock, NewId())
+		sample.Logical, sample.Physical, sample.Load = cores, cores, .61
+		samples = append(samples, sample)
+	}
+	h := testHarnessHostPool(t, clock, &samples[0], &samples[1], &samples[2])
+	request := testHarnessHostWork(samples[0].SidecarId, "read")
+	for _, sample := range samples[1:] {
+		request.targets = append(request.targets, harnessHostTarget{id: sample.SidecarId})
+	}
+	h.hosts.queue = []*harnessHostRequest{{work: request}}
+	if h.hosts.idleReady(NewId(), samples) != 0 || h.hosts.idleReady(request.on.RunId, samples[:1]) != 1 {
+		t.Fatal("queue disclosed unrelated demand")
+	}
+	idle := h.hosts.idleReady(request.on.RunId, samples)
+	event := newHarnessEventOf(HarnessEventHosts, "run", request.on.RunId, "hosts", samples, "idle_ready", idle)
+	if line := event.hostsLine(h.settings.Hosts); line != "CPU 61% on 3 hosts · 5 cores idle with work ready" {
+		t.Fatalf("ready line %q", line)
+	}
+	h.hosts.queue = nil
+	if h.hosts.idleReady(request.on.RunId, samples) != 0 {
+		t.Fatal("empty queue still ready")
+	}
+}
