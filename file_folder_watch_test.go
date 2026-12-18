@@ -115,3 +115,78 @@ func TestFileFindFolderRestart(t *testing.T) {
 		t.Fatalf("other enrollment: %d %v", len(rows), err)
 	}
 }
+
+// A second registration by an alias shares the canonical watch. Moving
+// its parent may revoke a lookup but must never move or redirect removal.
+func TestFileFindFolderParentAlias(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestRemoteHarnessRoster(t)
+	if core.ctx == nil {
+		core.ctx = t.Context()
+	}
+	if core.Identity() == nil {
+		t.Fatal("missing fixture identity")
+	}
+	registry := core.folderSet()
+	// Seed the two ready watches just as an earlier session's scan did.
+	seed := func(parent string) (string, context.Context, Id) {
+		t.Helper()
+		work := filepath.Join(home, parent, "work")
+		if err := os.MkdirAll(work, 0700); err != nil {
+			t.Fatal(err)
+		}
+		root, err := fileFolderPath(work, home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		device := core.Identity().SidecarId
+		held := &fileFolder{root: root, cancel: cancel, deviceId: device, ready: true, names: &workspaceNames{deviceId: device}}
+		held.names.publishFile("notes.md", []byte(parent), core.clock.Now(), nil)
+		registry.folders[root] = held
+		return work, ctx, held.names.snapshot().paths["notes.md"].file.FileId
+	}
+	first, one, id := seed("first")
+	second, two, other := seed("second")
+	link := filepath.Join(home, "via")
+	if err := os.Symlink(filepath.Dir(first), link); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(link, "work")
+	if err := core.WatchFilePaths(alias, home, nil); err != nil {
+		t.Fatal(err)
+	}
+	if core.FileFolderIds(alias)["notes.md"] != id {
+		t.Error("registered spelling lost its file id")
+	}
+	if core.FileFolderIds(first)["notes.md"] != id {
+		t.Fatal("canonical spelling lost its file id")
+	}
+	if err := os.Symlink(filepath.Dir(second), link+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(link+"-new", link); err != nil {
+		t.Fatal(err)
+	}
+	if core.FileFolderIds(alias) != nil {
+		t.Error("changed parent redirected the query")
+	}
+	if err := core.WatchFilePaths(alias, home, nil); err == nil {
+		t.Error("changed parent redirected the registration")
+	}
+	core.UnwatchFileFolder(alias)
+	if one.Err() == nil || core.FileFolderIds(first) != nil {
+		t.Error("original watch survived removal by its registered spelling")
+	}
+	if two.Err() != nil || core.FileFolderIds(second)["notes.md"] != other {
+		t.Error("removal followed a changed parent")
+	}
+	core.UnwatchFileFolder(alias)
+	if two.Err() != nil {
+		t.Error("repeated removal followed a changed parent")
+	}
+}
