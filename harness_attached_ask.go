@@ -202,7 +202,7 @@ func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVau
 	}
 	choice := matches[0]
 	run := &AgentAttachedRun{Op: "request", Model: choice.Name, Effort: choice.Effort, Offer: choice.offer.name(), Task: request.Task,
-		WhenBusy: request.WhenBusy, Dir: request.Dir, ReadOnly: request.ReadOnly}
+		WhenBusy: choice.busyChoice(request.WhenBusy), Dir: request.Dir, ReadOnly: request.ReadOnly}
 	if !run.valid(vault.agents.settings) || request.Disclosure != nil && request.Offer == "" {
 		return nil, errAttachedInput
 	}
