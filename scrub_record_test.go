@@ -1,4 +1,4 @@
-//go:build !js && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // QD-2021 candidate bodies and their refusal boundaries. No writer is
 // enabled by these tests. The signatures and commitments are real, over
