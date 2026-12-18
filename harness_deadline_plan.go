@@ -184,7 +184,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	}
 	pathEstimate := self.correctedPath(remaining)
 	minutes := harnessDueMinutes(pathEstimate)
-	settings := self.harness.settings.Deadline
+	settings := self.deadlineSettings()
 	recheckChildren := false
 	defer func() {
 		if recheckChildren {

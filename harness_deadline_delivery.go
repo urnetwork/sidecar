@@ -265,7 +265,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 			result.Review = advice
 		}
 	}
-	result.Notice = !d.notified && self.harness.settings.Deadline.NotifyFirstPass
+	result.Notice = !d.notified && self.deadlineSettings().NotifyFirstPass
 	d.notified = true
 	d.results = append(d.results, result)
 	event := newHarnessEventOf(HarnessEventFirstPass, "first_pass", result)

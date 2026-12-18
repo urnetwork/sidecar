@@ -193,7 +193,7 @@ func harnessRequestDeadline(text string, now time.Time, zone *time.Location) tim
 
 // Use the person's signed proposal policy only when the accepted estimate is known.
 func (self *harnessAgent) startDeadline(input *harnessInput) {
-	settings := self.harness.settings.Deadline
+	settings := self.deadlineSettings()
 	requested := input.requested
 	if requested.IsZero() {
 		requested = self.harness.clock.Now()
