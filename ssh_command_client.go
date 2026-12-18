@@ -64,6 +64,7 @@ type sshCommandClient struct {
 	onOutput   func(stderr bool, chunk []byte) error
 	outputLock sync.Mutex
 	exit       uint32
+	timedOut   bool
 	claimed    bool
 }
 
@@ -153,14 +154,12 @@ func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Re
 		return ErrSshCommandRefused
 	}
 	request, ok := <-requests
-	var status struct{ Code uint32 }
-	if !ok || request == nil || !request.WantReply || request.Type != "exit-status" || ssh.Unmarshal(request.Payload, &status) != nil || !live() {
+	if !ok || request == nil || !request.WantReply || request.Type != "exit-status" || !self.readExitStatus(request.Payload) || !live() {
 		return ErrSshCommandRefused
 	}
 	if err := request.Reply(true, nil); err != nil {
 		return ErrSshCommandRefused
 	}
-	self.exit = status.Code
 	return nil
 }
 

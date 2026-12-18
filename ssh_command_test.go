@@ -164,7 +164,7 @@ func TestSshEffectInterruptedOpening(t *testing.T) {
 
 // Alter the bytes after signing, including on the carried-run path.
 func TestSshEffectBoundRequest(t *testing.T) {
-	for _, mode := range []string{"command", "cwd", "input", "purpose", "mode", "dials", "exchange", "denied", "zero", "other-user", "host"} {
+	for _, mode := range []string{"command", "cwd", "input", "purpose", "mode", "timeout", "dials", "exchange", "denied", "zero", "other-user", "host"} {
 		test := newTestSshCommand(t)
 		c := test.client("exec")
 		test.reach(t, c)
@@ -193,6 +193,8 @@ func TestSshEffectBoundRequest(t *testing.T) {
 					c.op.operation = "shell"
 				case "mode":
 					c.op.egress = EnclaveEgressAuto
+				case "timeout":
+					c.op.timeout++
 				case "dials":
 					c.op.dials = true
 				case "exchange":

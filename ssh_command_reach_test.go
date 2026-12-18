@@ -17,13 +17,14 @@ func (self *testSshCommand) reach(t *testing.T, c *sshCommandClient) *harnessCro
 	self.caller.server.target.container = role
 	c.origin = HarnessRunOrigin(NewId(), NewId(), true)
 	c.op.egress = EnclaveEgressNone
+	c.op.timeout = 120
 	return v
 }
 
 // A run's proof requires both the mode and the service-dial bit even
 // when those fields say the guest is isolated.
 func TestSshCommandReach(t *testing.T) {
-	for _, change := range []string{"none", "routed", "service", "absent", "missing", "mode", "dial", "guest", "sponsor", "id", "incarnation"} {
+	for _, change := range []string{"none", "routed", "service", "absent", "missing", "zero-time", "long-time", "mode", "dial", "guest", "sponsor", "id", "incarnation"} {
 		test := newTestSshCommand(t)
 		client := test.client("exec")
 		view := test.reach(t, client)
@@ -39,6 +40,10 @@ func TestSshCommandReach(t *testing.T) {
 			test.caller.server.target.container = nil
 		case "missing":
 			client.op.egress = ""
+		case "zero-time":
+			client.op.timeout = 0
+		case "long-time":
+			client.op.timeout = 86401
 		case "mode":
 			view.mode = EnclaveEgressAuto
 		case "dial":
@@ -81,7 +86,7 @@ func TestSshCommandReachVersion(t *testing.T) {
 		new(sshOperation).readExec(1, run) || new(sshOperation).readExec(2, human) || new(sshOperation).readExec(3, run) {
 		t.Fatal("version confusion")
 	}
-	run[len(run)-1] = 2
+	run[len(run)-5] = 2
 	if new(sshOperation).readExec(2, run) {
 		t.Fatal("ambiguous service reach")
 	}

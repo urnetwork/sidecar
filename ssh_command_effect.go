@@ -56,6 +56,7 @@ type sshRunExecFields struct {
 	Stdin   []byte
 	Egress  string
 	Dials   bool
+	Timeout uint32
 }
 
 // Keep the version 1 representation unchanged for a human request.
@@ -63,7 +64,7 @@ func (self *sshOperation) execBody() []byte {
 	if self.egress == "" {
 		return ssh.Marshal(self.exec)
 	}
-	return ssh.Marshal(sshRunExecFields{Command: self.exec.Command, Cwd: self.exec.Cwd, Stdin: self.exec.Stdin, Egress: string(self.egress), Dials: self.dials})
+	return ssh.Marshal(sshRunExecFields{Command: self.exec.Command, Cwd: self.exec.Cwd, Stdin: self.exec.Stdin, Egress: string(self.egress), Dials: self.dials, Timeout: self.timeout})
 }
 
 // Prefixes, optional zero reach, ambiguous booleans and trailing
@@ -76,11 +77,11 @@ func (self *sshOperation) readExec(version uint32, raw []byte) bool {
 		}
 	case 2:
 		var v sshRunExecFields
-		if ssh.Unmarshal(raw, &v) != nil || v.Egress == "" {
+		if ssh.Unmarshal(raw, &v) != nil || v.Egress == "" || v.Timeout == 0 {
 			return false
 		}
 		self.exec = sshExecFields{Command: v.Command, Cwd: v.Cwd, Stdin: v.Stdin}
-		self.egress, self.dials = EnclaveEgressMode(v.Egress), v.Dials
+		self.egress, self.dials, self.timeout = EnclaveEgressMode(v.Egress), v.Dials, v.Timeout
 	default:
 		return false
 	}
@@ -110,6 +111,7 @@ func (self sshShellSize) valid() bool {
 // These bytes are short-lived. Do not hash a resolved dialog value or
 // material drawn from a credential store.
 type sshOperation struct {
+	timeout   uint32
 	egress    EnclaveEgressMode
 	dials     bool
 	user      string
@@ -133,10 +135,10 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 	}
 	version := sshOperationVersion(origin, self.operation)
 	if version == 2 {
-		if !slices.Contains(EnclaveEgressModes, self.egress) {
+		if self.timeout == 0 || !slices.Contains(EnclaveEgressModes, self.egress) {
 			return nil, ErrSshCommandRefused
 		}
-	} else if self.egress != "" || self.dials {
+	} else if self.egress != "" || self.dials || self.timeout != 0 {
 		return nil, ErrSshCommandRefused
 	}
 	fields := self.exec

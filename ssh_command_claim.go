@@ -26,7 +26,7 @@ func sshClaimName(key []byte) string {
 // A committed receipt can be queried only by the same login and
 // authenticated peer on this precise incarnation. Neither the key nor
 // executable bytes become part of the receiver’s stored record.
-func (self *sshDeviceGrant) commandAction(key []byte) ([sha256.Size]byte, error) {
+func (self *sshDeviceGrant) commandAction(key []byte, origin *HarnessOrigin) ([sha256.Size]byte, error) {
 	if self == nil || self.enclave == nil || self.source.Kind != AclSubjectSidecar || self.source.Id == (Id{}) || self.target == (Id{}) || self.target != self.enclave.device ||
 		self.enclave.network == (Id{}) || self.enclave.id == (Id{}) || self.enclave.incarnation == 0 || len(self.requested) != 0 ||
 		self.login != "root" && self.login != "agent" || !sshEffectKeyValid(key) {
@@ -38,6 +38,18 @@ func (self *sshDeviceGrant) commandAction(key []byte) ([sha256.Size]byte, error)
 		User                             string
 		Key                              []byte
 	}{Network: self.enclave.network[:], Caller: self.source.Id[:], Target: self.target[:], Enclave: self.enclave.id[:], Incarnation: uint64(self.enclave.incarnation), User: self.login, Key: key})
+	if harnessOriginCheck(origin) != nil {
+		return [sha256.Size]byte{}, ErrSshCommandRefused
+	}
+	if origin.Kind != HarnessOriginPerson {
+		if !sshLaunchRun(origin) || self.login != "agent" {
+			return [sha256.Size]byte{}, ErrSshCommandRefused
+		}
+		header = append(header, ssh.Marshal(struct {
+			Run, Agent []byte
+		}{Run: origin.RunId.Bytes(), Agent: origin.AgentId.Bytes()})...)
+		return sha256.Sum256(append([]byte("urnetwork-sidecar-v2/ssh/run-receipt\x00"), header...)), nil
+	}
 	return sha256.Sum256(append([]byte("urnetwork-sidecar-v1/ssh/receipt\x00"), header...)), nil
 }
 
