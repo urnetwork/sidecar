@@ -24,7 +24,7 @@ func harnessTestFileTools(t *testing.T) map[string]HarnessTool {
 		if !ok {
 			t.Fatalf("%s is not registered", name)
 		}
-		if !spec.BuiltIn || !slices.Equal(spec.Profiles, []HarnessProfile{HarnessProfileLocal}) {
+		if !spec.BuiltIn || !slices.Equal(spec.Profiles, harnessFileProfiles()) {
 			t.Fatalf("%s: built in %v, profiles %v", name, spec.BuiltIn, spec.Profiles)
 		}
 		tool, err := spec.New(harness)

@@ -21,7 +21,7 @@ func (self *harnessWorkspace) rescanNames(held string) error {
 	roots := map[string]bool{}
 	format := DefaultIndexFormatSettings()
 	ignoreLimit := DefaultFileFindSettings().IgnoreFileByteCount
-	err := fs.WalkDir(self.root.FS(), held, func(name string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(self.walkFS(), held, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -58,7 +58,7 @@ func (self *harnessWorkspace) rescanNames(held string) error {
 				control = true
 				limit = max(limit, ignoreLimit+1)
 			}
-			f, err := self.root.Open(harnessWorkspaceHostName(name))
+			f, _, err := self.Open(name)
 			if err != nil {
 				return err
 			}

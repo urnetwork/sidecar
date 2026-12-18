@@ -369,7 +369,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := newHarnessWorkspace(self.workspaceArgs())
+	workspace, err := self.agentWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -45,7 +45,7 @@ func (self *workspaceNames) localActivity(ctx context.Context, callId, held stri
 	if row == nil {
 		return
 	}
-	link := &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: 2, SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: held, Path: held, Sha256: row.digest}
+	link := &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: snapshot.where(), SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: held, Path: held, Sha256: row.digest}
 	self.activity(callId, link)
 }
 

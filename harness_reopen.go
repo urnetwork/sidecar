@@ -538,7 +538,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened run's downtime was not counted: %v", err)
 		}
 	}
-	workspace, err := newHarnessWorkspace(self.workspaceArgs())
+	workspace, err := self.agentWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}

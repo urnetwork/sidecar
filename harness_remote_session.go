@@ -20,6 +20,7 @@ type HarnessRemoteHandler func(context.Context, *HarnessRpcCommand) (*HarnessRpc
 type HarnessRemoteSessionArgs struct {
 	// Installed only by the verified enclave transport, never a device list grant.
 	enclaveEntry bool
+	fileGuest    Id
 	Link         HarnessAttachLink
 	Settings     *HarnessSettings
 	Authorize    func(context.Context, HarnessAttachLink, Id) error
@@ -32,6 +33,7 @@ type HarnessRemoteSessionArgs struct {
 // link until its matching response or closure. Waiting calls may cancel.
 type HarnessRemoteSession struct {
 	enclaveEntry bool
+	fileGuest    Id
 	codec        *HarnessRpcCodec
 	authorize    func(context.Context, HarnessAttachLink, Id) error
 	peer         Id
@@ -65,6 +67,10 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 		enclaveEntry: args.enclaveEntry && mode == HarnessRpcModeManage && codec.Header().Origin != nil && codec.Header().Origin.Kind == HarnessOriginPerson,
 		runList:      mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
 		busy:         make(chan struct{}, 1), closed: make(chan struct{}),
+	}
+	if args.enclaveEntry && mode == HarnessRpcModeSession && codec.Header().Origin != nil &&
+		codec.Header().Origin.Kind == HarnessOriginPerson && role == HarnessRpcCaller {
+		session.fileGuest = args.fileGuest
 	}
 	session.stateLock.Lock()
 	session.stop = context.AfterFunc(ctx, func() { session.Close() })
@@ -239,3 +245,7 @@ func ServeHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionAr
 		}
 	}
 }
+
+// Only the caller's verified agents' transport sets this identity, once
+// for this session. An ordinary device and a management link return zero.
+func (self *HarnessRemoteSession) fileSessionGuest() Id { return self.fileGuest }

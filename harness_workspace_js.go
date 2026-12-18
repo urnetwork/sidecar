@@ -27,3 +27,6 @@ func (self *harnessAgent) closeThreadWorkspace() error {
 
 // The browser has no bundled repository to connect.
 func (self *harnessAgent) threadScanEvs() ThreadScanEvs { return nil }
+
+// The browser has no agents' namespace.
+func (self *HarnessCall) rescanContainerFiles(HarnessContainer) error { return nil }

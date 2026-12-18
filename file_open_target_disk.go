@@ -170,6 +170,16 @@ func (self *fileMountedTarget) external(ctx context.Context, base *fileEditorVer
 // a program running outside the mutation queue. Keep its normal quota.
 func (self *fileWorkspaceTarget) write(ctx context.Context, base *fileEditorVersion, data []byte) error {
 	workspace := self.agent.workspace
+	if workspace.container != nil {
+		var expected []byte
+		if base.token != "" {
+			expected = base.link.Sha256
+			if len(expected) == 0 {
+				return ErrFileVersionChanged
+			}
+		}
+		return workspace.saveContainerFile(base.path, data, expected, base.token == "")
+	}
 	used, err := workspace.Usage()
 	if err != nil {
 		return err

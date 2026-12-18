@@ -97,7 +97,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		return ctx.Err()
 	}
 	var files HarnessRemoteHandler
-	if editor != nil {
+	if editor != nil && args.enclaveEntry == (self.profile() == HarnessProfileEnclave) {
 		files = editor.FileSessionHandler(agent.Id())
 	}
 	return ServeHarnessRemoteSession(ctx, &session, func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {

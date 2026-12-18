@@ -177,6 +177,9 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
+	if err := call.rescanContainerFiles(self.container); err != nil {
+		return nil, err
+	}
 	text, err := outcome.result()
 	if err != nil {
 		return nil, err
