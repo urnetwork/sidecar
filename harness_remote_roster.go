@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // One open agent in a receiving Harness's management listing.
@@ -204,7 +205,16 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList,
 		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
 	} else {
 		for _, row := range list.Harnesses {
-			observation, err := host.Observe(ctx, targets[row.Id])
+			target := targets[row.Id]
+			if target.DeviceId != (Id{}) {
+				acl, err := state.Acl()
+				now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
+				if err != nil || !acl.AllowsDeviceHarnessAttach(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), "agent", now) {
+					row.Reach = "denied"
+					continue
+				}
+			}
+			observation, err := host.Observe(ctx, target)
 			if err != nil {
 				return nil, nil, nil, err
 			}
