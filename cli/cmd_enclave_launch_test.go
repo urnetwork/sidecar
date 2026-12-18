@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -20,6 +21,8 @@ type testUrEnclaveLaunch struct {
 	ask       bool
 	refused   error
 	badAmount bool
+	quotes    atomic.Int32
+	lists     atomic.Int32
 
 	stateLock    sync.Mutex
 	acknowledged bool
@@ -37,8 +40,32 @@ func (self *testUrEnclaveLaunch) enclaveLauncher(ctx context.Context, call *side
 	return self, nil
 }
 
+// The device chooses the room from its own observations.
+func (self *testUrEnclaveLaunch) IndexerShape(context.Context) (string, error) {
+	return "cpu-2s", nil
+}
+
+// Only the selected network can supply a room. A client cannot set the count.
+func TestUrEnclaveIndexerShape(t *testing.T) {
+	target := &testUrEnclaveLaunch{}
+	daemon := target.daemon(t)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	answer := &struct {
+		Shape string `json:"indexer_shape"`
+	}{}
+	if err := cli.callDaemon(t.Context(), urEnclaveIndexerShapeMethod, map[string]string{"network": "work"}, false, answer); err != nil || answer.Shape != "cpu-2s" {
+		t.Fatal(answer, err)
+	}
+	for _, params := range []map[string]any{{"network": "other"}, {"network": "work", "mailbox_count": 1}} {
+		if err := cli.callDaemon(t.Context(), urEnclaveIndexerShapeMethod, params, false, answer); err == nil {
+			t.Fatal("accepted an invalid shape request", params)
+		}
+	}
+}
+
 // A stopped enclave has a keeper. A new indexer defaults to a month too.
 func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveLaunchSpec) (*sidecar.EnclaveLaunchReview, error) {
+	self.quotes.Add(1)
 	review := &sidecar.EnclaveLaunchReview{
 		NetworkId: self.networkId, EnclaveId: self.id, Incarnation: 1,
 		Name: spec.Name, Role: spec.Role, Shape: spec.Shape, Egress: spec.Egress, Store: spec.Store,
@@ -218,5 +245,65 @@ func TestUrEnclaveNoProvider(t *testing.T) {
 		if code := cli.main(t.Context(), args); code == urExitOk || !strings.Contains(stderr.String(), refusal.Error()) || tty.written.Len() != 0 {
 			t.Fatal("refusal", refusal, code, stderr.String())
 		}
+	}
+}
+
+// A paired catalog has an Intel machine and an AMD machine in reverse order.
+func (self *testUrEnclaveLaunch) Machines(ctx context.Context) ([]*sidecar.EnclaveShape, error) {
+	self.lists.Add(1)
+	return []*sidecar.EnclaveShape{
+		{Provider: "intel-offer", ShapeId: "cpu-4", Cpu: sidecar.ComputePolicyCpuTdx, Label: "A1"},
+		{Provider: "amd-offer", ShapeId: "cpu-2", Cpu: sidecar.ComputePolicyCpuSnp, Label: "AP"},
+	}, nil
+}
+
+// Even a working terminal cannot turn this read into a purchase or use
+// a disclosure acknowledgment. No launch option is legal on the read.
+func TestEnclaveCreateListsAmdFirst(t *testing.T) {
+	target := &testUrEnclaveLaunch{ask: true}
+	daemon := target.daemon(t)
+	for _, extra := range []string{"", "studio", "--shape=cpu-4", "--provider=amd-offer", "--store", "--role=indexer",
+		"--egress=none", "--reserve-month", "--no-reserve-month", "--confirm"} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{sidecar.HarnessDisclosureAcknowledgment, "y"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		args := []string{"ur", "enclave", "create", "--machines", "--network=work"}
+		if extra != "" {
+			args = append(args, extra)
+		}
+		code := cli.main(t.Context(), args)
+		if (code == urExitOk) != (extra == "") || tty.written.Len() != 0 {
+			t.Fatal(extra, code, stderr.String())
+		}
+		if extra == "" {
+			text := stdout.String()
+			amd, intel := strings.Index(text, "AMD SEV-SNP  AP"), strings.Index(text, "Intel TDX  A1")
+			if amd < 0 || intel <= amd || !strings.Contains(text, "amd-offer  cpu-2") {
+				t.Fatal("wrong machine order or label", text)
+			}
+		}
+	}
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	var reply []*sidecar.EnclaveShape
+	if err := cli.callDaemon(t.Context(), urEnclaveMachinesMethod, &urEnclaveOfferParams{Network: "work"}, true, &reply); err == nil {
+		t.Fatal("a confirmation reached the catalog")
+	}
+	if launch, ack := target.result(); launch != nil || ack || target.quotes.Load() != 0 || target.lists.Load() != 1 {
+		t.Fatal("listing reached the purchase or disclosure paths", launch, ack, target.quotes.Load(), target.lists.Load())
+	}
+}
+
+// The no-shape form asks the device for its current network's room,
+// then shows the ordinary price and separate confirmation for that shape.
+func TestUrEnclaveCreateIndexerUsesVerifiedShape(t *testing.T) {
+	target := &testUrEnclaveLaunch{}
+	daemon := target.daemon(t)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "studio", "--role=indexer", "--network=work"})
+	launch, _ := target.result()
+	if code != urExitOk || launch == nil || launch.Shape != "cpu-2s" || !strings.Contains(tty.written.String(), "cpu-2s") {
+		t.Fatal(code, launch, stderr.String(), tty.written.String())
 	}
 }

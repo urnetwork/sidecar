@@ -6,8 +6,8 @@
 //	GET  /compute/balance        available, held, the balance the states read, the state, auto-renew, whether the
 //	                             caller may buy and whether sales are open (Q-BAL-13), and §9.9's notice's enclaves
 //	                             and indexer days
-//	POST /compute/checkout       a Stripe Checkout session for a pack, or the monthly plan, with the auto-renew mode
-//	                             the paying person turns on in that act (§9.5)
+//	POST /compute/checkout       a Stripe Checkout session for credits in $5 steps (§48.7), with the auto-renew mode
+//	                             the paying person turns on in that act (§9.5), or for a compute tier (§48.6)
 //	GET  /compute/auto-renew     threshold and monthly settings (§9.8)
 //	POST /compute/auto-renew     one mode's change, a mode turned on naming a card the person turning it on saved
 //	GET  /compute/charges        per-request charges, a page at a time (§9.10's roles, filtered server-side)
@@ -64,6 +64,9 @@ const (
 	computeCheckoutSchemeHttps = "https"
 )
 
+// A credit, one US dollar of compute, in nano-USD (D-BAL-2): the unit's identifier, as the ledger's ComputeCreditNanoUsd.
+const computeCreditNanoUsd int64 = 1_000_000_000
+
 // §14.3's and §9's refusal codes the device acts on, as api answers them in a refusal's code.
 const (
 	// The network's balance cannot pay (§9.9): grace or suspended.
@@ -108,6 +111,9 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search.
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	ComputeChargeKindStorage   ComputeChargeKind = 7
+	// An agent's own payment, counted on its budgets alone (QD-1904).
+	ComputeChargeKindX402Topup ComputeChargeKind = 8
 )
 
 // The kinds a charge may carry at launch: every one but enclave_disk.
@@ -117,6 +123,7 @@ var computeChargeKindsWritten = []ComputeChargeKind{
 	ComputeChargeKindEnclaveHostEgress,
 	ComputeChargeKindAdjustment,
 	ComputeChargeKindWebSearch,
+	ComputeChargeKindStorage,
 }
 
 // §9.6's name, or kind<n> for a number §9.6 does not name.
@@ -134,6 +141,10 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindStorage:
+		return "storage"
+	case ComputeChargeKindX402Topup:
+		return "x402_topup"
 	}
 	return "kind" + strconv.Itoa(int(self))
 }
@@ -147,6 +158,8 @@ func (self ComputeChargeKind) Service() ComputeService {
 		return ComputeServiceEnclaves
 	case ComputeChargeKindWebSearch:
 		return ComputeServiceWebSearch
+	case ComputeChargeKindStorage:
+		return ComputeServiceStorage
 	}
 	return ComputeServiceAdjustments
 }
@@ -161,6 +174,7 @@ const (
 	ComputeServiceEnclaves ComputeService = "enclaves"
 	// Web search: kind 6.
 	ComputeServiceWebSearch ComputeService = "web_search"
+	ComputeServiceStorage   ComputeService = "storage"
 	// Adjustments: kind 5, net.
 	ComputeServiceAdjustments ComputeService = "adjustments"
 )
@@ -179,6 +193,7 @@ const (
 	ComputeLotKindSubscription ComputeLotKind = 2
 	ComputeLotKindPromotion    ComputeLotKind = 3
 	ComputeLotKindAdjustment   ComputeLotKind = 4
+	ComputeLotKindPaygoBlock   ComputeLotKind = 5
 )
 
 // Where a lot came from (§9.4), as compute_lot.market holds it.
@@ -190,6 +205,8 @@ const (
 	ComputeMarketGooglePlay ComputeMarket = 3
 	ComputeMarketManual     ComputeMarket = 4
 	ComputeMarketPromotion  ComputeMarket = 5
+	ComputeMarketCrypto     ComputeMarket = 6
+	ComputeMarketX402       ComputeMarket = 7
 )
 
 // The market's word: stripe, app_store, google_play, manual or promotion, or market<n> for one §9.4 does not name.
@@ -205,6 +222,10 @@ func (self ComputeMarket) String() string {
 		return "manual"
 	case ComputeMarketPromotion:
 		return "promotion"
+	case ComputeMarketCrypto:
+		return "crypto"
+	case ComputeMarketX402:
+		return "x402"
 	}
 	return "market" + strconv.Itoa(int(self))
 }
@@ -241,28 +262,34 @@ const (
 
 // A charge's units (§9.4's typed columns), each a count: tokens, seconds in running, egress bytes and searches.
 type ComputeUnits struct {
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
-	CachedTokens int64 `json:"cached_tokens"`
-	Seconds      int64 `json:"seconds"`
-	EgressBytes  int64 `json:"egress_bytes"`
-	Searches     int64 `json:"searches"`
+	InputTokens          int64 `json:"input_tokens"`
+	OutputTokens         int64 `json:"output_tokens"`
+	CachedTokens         int64 `json:"cached_tokens"`
+	CacheWriteTokens     int64 `json:"cache_write_tokens"`
+	CacheWriteLongTokens int64 `json:"cache_write_long_tokens,omitempty"`
+	Seconds              int64 `json:"seconds"`
+	EgressBytes          int64 `json:"egress_bytes"`
+	Searches             int64 `json:"searches"`
 }
 
 // The sum of two units.
 func (self ComputeUnits) add(other ComputeUnits) ComputeUnits {
 	return ComputeUnits{
-		InputTokens:  self.InputTokens + other.InputTokens,
-		OutputTokens: self.OutputTokens + other.OutputTokens,
-		CachedTokens: self.CachedTokens + other.CachedTokens,
-		Seconds:      self.Seconds + other.Seconds,
-		EgressBytes:  self.EgressBytes + other.EgressBytes,
-		Searches:     self.Searches + other.Searches,
+		InputTokens:          self.InputTokens + other.InputTokens,
+		OutputTokens:         self.OutputTokens + other.OutputTokens,
+		CachedTokens:         self.CachedTokens + other.CachedTokens,
+		CacheWriteTokens:     self.CacheWriteTokens + other.CacheWriteTokens,
+		CacheWriteLongTokens: self.CacheWriteLongTokens + other.CacheWriteLongTokens,
+		Seconds:              self.Seconds + other.Seconds,
+		EgressBytes:          self.EgressBytes + other.EgressBytes,
+		Searches:             self.Searches + other.Searches,
 	}
 }
 
 // What GET /compute/balance answers (§9.7, §9.9, §14.3).
 type ComputeBalance struct {
+	StorageReserve *ComputeStorageReserve `json:"storage_reserve"`
+	Reserves       []*ComputeReserve      `json:"reserves"`
 	// settled less unsettled charges less open holds: what admission reads.
 	AvailableNanoUsd int64 `json:"available_nano_usd"`
 	// Open holds and a running enclave's current 10 minutes, shown apart as held (§9.13).
@@ -340,25 +367,28 @@ type ComputeAutoRenewChange struct {
 	Credits int64 `json:"credits,omitempty"`
 }
 
-// What POST /compute/checkout takes: a pack bought once, with threshold top-up turned on in the same act or not, or
-// the monthly plan alone, which Checkout opens as a subscription (§9.5, §9.8).
+// What POST /compute/checkout takes: credits bought once, in §48.7's steps of $5 from $5 to $500, with threshold top-up
+// turned on in the same act or not, or a compute tier alone, which Checkout opens as a subscription replacing the
+// network's Pro subscription on Stripe with proration (§9.5, §48.6, §48.7).
 type ComputeCheckoutArgs struct {
-	// A Stripe pack, in credits; zero for the monthly plan alone.
-	PackCredits int64 `json:"pack_credits,omitempty"`
+	// The credits bought, a credit a dollar, in the settings' $5 steps from $5 to $500; zero for a tier.
+	Credits int64 `json:"credits,omitempty"`
 	// The mode the paying person turns on in this act, which saves their card for it; empty for none.
 	AutoRenew ComputeAutoRenewMode `json:"auto_renew,omitempty"`
 	// threshold's T, P and L, where AutoRenew is threshold; zero for the defaults
 	BelowNanoUsd      int64 `json:"below_nano_usd,omitempty"`
 	TopUpPackCredits  int64 `json:"top_up_pack_credits,omitempty"`
 	MonthLimitNanoUsd int64 `json:"month_limit_nano_usd,omitempty"`
-	// monthly's M, where AutoRenew is monthly
-	MonthlyCredits int64 `json:"monthly_credits,omitempty"`
+	// A compute tier (§48.5), alone; zero for credits.
+	Tier ComputeTier `json:"tier,omitempty"`
 }
 
-// What POST /compute/checkout answers: the url a surface opens, which no log carries.
+// What POST /compute/checkout answers: the url a surface opens, which no log carries; or, for a tier the network
+// already holds on Stripe, the change made in place, prorated, with no url.
 type ComputeCheckout struct {
-	Url        string    `json:"url"`
-	ExpireTime time.Time `json:"expire_time"`
+	Url        string    `json:"url,omitempty"`
+	ExpireTime time.Time `json:"expire_time,omitempty"`
+	Changed    bool      `json:"changed,omitempty"`
 }
 
 // What POST /compute/promo/redeem answers: the redemption's lot, which lapses at its expire time (§9.11).
@@ -606,6 +636,7 @@ func computeChargeKindValid(kind ComputeChargeKind) bool {
 
 // GET /compute/balance's body, every required field a pointer, so an absent one is told from a zero.
 type computeBalanceAnswer struct {
+	StorageReserve   *ComputeStorageReserve  `json:"storage_reserve"`
 	AvailableNanoUsd *int64                  `json:"available_nano_usd"`
 	HeldNanoUsd      *int64                  `json:"held_nano_usd"`
 	BalanceNanoUsd   *int64                  `json:"balance_nano_usd"`
@@ -744,12 +775,16 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
 	}
+	if row := answer.StorageReserve; row != nil && (row.AmountNanoUsd < 0 || row.HeldBytes < 0 || row.TargetNanoUsd < 0) {
+		return nil, computeReplyError(computeBalanceRoute, "a negative storage reserve")
+	}
 	autoRenew, err := answer.AutoRenew.read(computeBalanceRoute)
 	if err != nil {
 		return nil, err
 	}
 	balance := &ComputeBalance{
 		AvailableNanoUsd: *answer.AvailableNanoUsd,
+		StorageReserve:   answer.StorageReserve,
 		HeldNanoUsd:      *answer.HeldNanoUsd,
 		BalanceNanoUsd:   *answer.BalanceNanoUsd,
 		PromoNanoUsd:     answer.PromoNanoUsd,
@@ -784,21 +819,39 @@ func computeCheckoutUrlValid(checkoutUrl string, settings *ComputeClientSettings
 	return slices.Contains(settings.CheckoutHosts, parsed.Host)
 }
 
-// POST /compute/checkout (§9.5, §14.3): a Checkout session for args, whose url a surface opens in the person's
-// browser. A pack must be one of §9.5's, a monthly plan one of §9.8's, and threshold rides a pack; the server refuses
-// a caller who may not buy, closed sales and a purchase past the limits.
+// Whether credits is a purchase §48.7 sells: a whole number of the settings' steps within their range, a credit a
+// dollar, as api's ledger checks it again; what a surface checks before it asks for a Checkout.
+func ComputeCreditsSold(settings *ComputeClientSettings, credits int64) bool {
+	if credits <= 0 || settings.CreditStepNanoUsd <= 0 || settings.CreditMaxNanoUsd/computeCreditNanoUsd < credits {
+		return false
+	}
+	amount := credits * computeCreditNanoUsd
+	return settings.CreditMinNanoUsd <= amount && amount <= settings.CreditMaxNanoUsd && amount%settings.CreditStepNanoUsd == 0
+}
+
+// POST /compute/checkout (§9.5, §14.3, §48.17): a Checkout session for args, whose url a surface opens in the person's
+// browser. Credits must be on §48.7's $5 steps, from $5 to $500, and threshold rides credits; a tier one of §48.5's,
+// alone; the server refuses a caller who may not buy, closed sales and a purchase past the limits.
 func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
 	settings := self.computeSettings()
 	if args == nil {
 		return nil, computeArgsError(computeCheckoutRoute, "no purchase")
 	}
+	if args.Tier != 0 {
+		if args.Tier.String() == "" {
+			return nil, computeArgsError(computeCheckoutRoute, "a compute tier is mini, pro or ultra")
+		}
+		if args.Credits != 0 || args.AutoRenew != "" || args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0 {
+			return nil, computeArgsError(computeCheckoutRoute, "a compute tier opens alone")
+		}
+		return self.computeCheckoutSend(ctx, settings, args)
+	}
 	switch args.AutoRenew {
 	case "", ComputeAutoRenewThreshold:
-		if !slices.Contains(settings.StripePackCredits, args.PackCredits) {
-			return nil, computeArgsError(computeCheckoutRoute, "a pack is one of %v credits", settings.StripePackCredits)
-		}
-		if args.MonthlyCredits != 0 {
-			return nil, computeArgsError(computeCheckoutRoute, "a monthly plan without the monthly mode")
+		if !ComputeCreditsSold(settings, args.Credits) {
+			return nil, computeArgsError(computeCheckoutRoute, "credits are bought in steps of $%d, from $%d to $%d",
+				settings.CreditStepNanoUsd/computeCreditNanoUsd, settings.CreditMinNanoUsd/computeCreditNanoUsd,
+				settings.CreditMaxNanoUsd/computeCreditNanoUsd)
 		}
 		if args.AutoRenew == "" && (args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0) {
 			return nil, computeArgsError(computeCheckoutRoute, "threshold settings without the threshold mode")
@@ -807,18 +860,19 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 			return nil, computeArgsError(computeCheckoutRoute, "a negative threshold")
 		}
 	case ComputeAutoRenewMonthly:
-		if args.PackCredits != 0 || args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0 {
-			return nil, computeArgsError(computeCheckoutRoute, "the monthly plan opens alone")
-		}
-		if !slices.Contains(settings.MonthlyPlanCredits, args.MonthlyCredits) {
-			return nil, computeArgsError(computeCheckoutRoute, "a monthly plan is one of %v credits", settings.MonthlyPlanCredits)
-		}
+		return nil, computeArgsError(computeCheckoutRoute, "the monthly plan is a compute tier")
 	default:
-		return nil, computeArgsError(computeCheckoutRoute, "an auto-renew mode is threshold or monthly")
+		return nil, computeArgsError(computeCheckoutRoute, "an auto-renew mode is threshold")
 	}
+	return self.computeCheckoutSend(ctx, settings, args)
+}
+
+// Sends a checked checkout and reads its answer: a session's url and expiry, or a tier changed in place.
+func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
 	answer := struct {
 		Url          *string `json:"url"`
 		ExpireTimeMs *int64  `json:"expire_time_ms"`
+		Changed      bool    `json:"changed"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeCheckoutRoute,
@@ -829,6 +883,9 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 	}, args, &answer)
 	if err != nil {
 		return nil, err
+	}
+	if answer.Changed && args.Tier != 0 && answer.Url == nil {
+		return &ComputeCheckout{Changed: true}, nil
 	}
 	if answer.Url == nil || answer.ExpireTimeMs == nil || *answer.ExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeCheckoutRoute, "no url or expiry")
@@ -858,7 +915,6 @@ func (self *SidecarApi) ComputeAutoRenew(ctx context.Context) (*ComputeAutoRenew
 // POST /compute/auto-renew (§9.8, §14.3): one mode's change, answered with both modes as they now stand. A mode
 // turned on must name a card the person turning it on saved for it, which api checks (card_required otherwise).
 func (self *SidecarApi) ComputeSetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	settings := self.computeSettings()
 	if change == nil {
 		return nil, computeArgsError(computeSetAutoRenewRoute, "no change")
 	}
@@ -874,8 +930,8 @@ func (self *SidecarApi) ComputeSetAutoRenew(ctx context.Context, change *Compute
 		if change.BelowNanoUsd != 0 || change.PackCredits != 0 || change.MonthLimitNanoUsd != 0 {
 			return nil, computeArgsError(computeSetAutoRenewRoute, "threshold settings on the monthly mode")
 		}
-		if change.Credits != 0 && !slices.Contains(settings.MonthlyPlanCredits, change.Credits) {
-			return nil, computeArgsError(computeSetAutoRenewRoute, "a monthly plan is one of %v credits", settings.MonthlyPlanCredits)
+		if change.Credits != 0 && !computeTierCreditsSold(change.Credits) {
+			return nil, computeArgsError(computeSetAutoRenewRoute, "a monthly plan is a compute tier, named by its compute credits")
 		}
 	default:
 		return nil, computeArgsError(computeSetAutoRenewRoute, "a mode is threshold or monthly")
@@ -1088,8 +1144,8 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		if lot == nil || lot.LotId == nil || lot.Kind == nil || lot.Market == nil || lot.AmountNanoUsd == nil || lot.CreateTimeMs == nil {
 			return nil, computeReplyError(computeStatementRoute, "lot %d lacks a required field", index)
 		}
-		if *lot.Kind < ComputeLotKindPurchase || ComputeLotKindAdjustment < *lot.Kind ||
-			*lot.Market < ComputeMarketStripe || ComputeMarketPromotion < *lot.Market {
+		if *lot.Kind < ComputeLotKindPurchase || ComputeLotKindPaygoBlock < *lot.Kind ||
+			*lot.Market < ComputeMarketStripe || ComputeMarketX402 < *lot.Market {
 			return nil, computeReplyError(computeStatementRoute, "lot %d's kind or market", index)
 		}
 		if *lot.AmountNanoUsd < 0 || lot.RemainingNanoUsd < 0 || (lot.LapsedNanoUsd != nil && *lot.LapsedNanoUsd < 0) {
@@ -1134,12 +1190,14 @@ func (self *computeSpendField[T]) UnmarshalJSON(encoded []byte) error {
 
 // The six unit counters emitted in every Spend figure.
 type computeSpendUnitsAnswer struct {
-	InputTokens  computeSpendField[int64] `json:"input_tokens"`
-	OutputTokens computeSpendField[int64] `json:"output_tokens"`
-	CachedTokens computeSpendField[int64] `json:"cached_tokens"`
-	Seconds      computeSpendField[int64] `json:"seconds"`
-	EgressBytes  computeSpendField[int64] `json:"egress_bytes"`
-	Searches     computeSpendField[int64] `json:"searches"`
+	InputTokens          computeSpendField[int64] `json:"input_tokens"`
+	OutputTokens         computeSpendField[int64] `json:"output_tokens"`
+	CachedTokens         computeSpendField[int64] `json:"cached_tokens"`
+	CacheWriteTokens     computeSpendField[int64] `json:"cache_write_tokens"`
+	CacheWriteLongTokens computeSpendField[int64] `json:"cache_write_long_tokens,omitempty"`
+	Seconds              computeSpendField[int64] `json:"seconds"`
+	EgressBytes          computeSpendField[int64] `json:"egress_bytes"`
+	Searches             computeSpendField[int64] `json:"searches"`
 }
 
 // One Spend figure's body, including which fields the explicit view can validate.
@@ -1156,6 +1214,9 @@ func (self *computeSpendFiguresAnswer) read(requireComplete bool) (*ComputeSpend
 		return nil, false
 	}
 	units := &self.Units.value
+	if units.CacheWriteLongTokens.value < 0 || units.CacheWriteLongTokens.value > units.CacheWriteTokens.value {
+		return nil, false
+	}
 	if requireComplete && (!self.AmountNanoUsd.presentOnce || !self.RefundedNanoUsd.presentOnce || !self.Count.presentOnce || !self.Units.presentOnce ||
 		!units.InputTokens.presentOnce || !units.OutputTokens.presentOnce || !units.CachedTokens.presentOnce ||
 		!units.Seconds.presentOnce || !units.EgressBytes.presentOnce || !units.Searches.presentOnce ||
@@ -1168,12 +1229,14 @@ func (self *computeSpendFiguresAnswer) read(requireComplete bool) (*ComputeSpend
 		RefundedNanoUsd: self.RefundedNanoUsd.value,
 		Count:           self.Count.value,
 		Units: ComputeUnits{
-			InputTokens:  units.InputTokens.value,
-			OutputTokens: units.OutputTokens.value,
-			CachedTokens: units.CachedTokens.value,
-			Seconds:      units.Seconds.value,
-			EgressBytes:  units.EgressBytes.value,
-			Searches:     units.Searches.value,
+			InputTokens:          units.InputTokens.value,
+			OutputTokens:         units.OutputTokens.value,
+			CachedTokens:         units.CachedTokens.value,
+			CacheWriteTokens:     units.CacheWriteTokens.value,
+			CacheWriteLongTokens: units.CacheWriteLongTokens.value,
+			Seconds:              units.Seconds.value,
+			EgressBytes:          units.EgressBytes.value,
+			Searches:             units.Searches.value,
 		},
 	}, true
 }
@@ -1511,4 +1574,14 @@ func ComputeRefusalCodeOf(err error) string {
 		return apiErr.Code
 	}
 	return ""
+}
+
+// Whether credits are a compute tier's compute credits, by which auto-renew's monthly mode names its tier.
+func computeTierCreditsSold(credits int64) bool {
+	for _, product := range ComputeStoreProducts(nil) {
+		if product.ComputeCredits == credits {
+			return true
+		}
+	}
+	return false
 }

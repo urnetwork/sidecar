@@ -230,43 +230,6 @@ func ComputeAutoRenewBySubscriptionInTx(env operator.Env, ctx context.Context, t
 	return rows[0], nil
 }
 
-// Up to limit networks with threshold on whose id is past after, nil for the first, in network order: one run of
-// compute_auto_renew's cursor, on the primary key's order.
-func ComputeAutoRenewThresholdNetworks(env operator.Env, ctx context.Context, after *operator.Id, limit int) ([]operator.Id, error) {
-	if limit <= 0 {
-		return []operator.Id{}, nil
-	}
-	db, err := env.Db()
-	if err != nil {
-		return nil, err
-	}
-	networkIds := []operator.Id{}
-	err = db.Db(ctx, func(conn operator.DbConn) error {
-		networkIds = networkIds[:0]
-		sql := `SELECT network_id FROM compute_auto_renew WHERE mode = $1 AND enabled`
-		args := []any{int16(ComputeAutoRenewModeThreshold)}
-		if after != nil {
-			sql += ` AND network_id > $2`
-			args = append(args, *after)
-		}
-		sql += fmt.Sprintf(` ORDER BY network_id LIMIT %d`, limit)
-		rows, err := conn.Query(ctx, sql, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var networkId operator.Id
-			if err := rows.Scan(&networkId); err != nil {
-				return err
-			}
-			networkIds = append(networkIds, networkId)
-		}
-		return rows.Err()
-	})
-	return networkIds, err
-}
-
 // networkId's monthly grants from market credited at or after since, in tx, newest first, at most limit: the store
 // grants a closure asks the store about (§9.12), read on compute_lot_draw's (network_id, kind) and never locked.
 func ComputeStoreGrantsInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, market ComputeMarket, since time.Time, limit int) ([]*ComputeLot, error) {

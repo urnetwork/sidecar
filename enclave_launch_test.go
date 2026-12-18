@@ -19,19 +19,62 @@ import (
 
 // The local quote, synthetic approval and one observable provisioning call.
 type testEnclaveLaunch struct {
-	launch   *EnclaveLauncher
-	net      *testEnclaveNet
-	vault    *testEnclaveDirectory
-	quote    EnclaveLaunchQuote
-	verdict  ComputeDisclosureVerdict
-	request  []byte
-	deciding func()
-	done     *EnclaveLaunchReview
+	launch    *EnclaveLauncher
+	net       *testEnclaveNet
+	vault     *testEnclaveDirectory
+	quote     EnclaveLaunchQuote
+	mailboxes int
+	verdict   ComputeDisclosureVerdict
+	request   []byte
+	deciding  func()
+	done      *EnclaveLaunchReview
 }
 
 // Replies only from the mutable local offer.
 func (self *testEnclaveLaunch) Quote(ctx context.Context, review EnclaveLaunchReview) (EnclaveLaunchQuote, error) {
 	return self.quote, nil
+}
+
+// The signed network's current mailbox count can change during an approval.
+func (self *testEnclaveLaunch) QuoteIndexer(ctx context.Context, networkId Id, reserveMonth bool) (EnclaveIndexerQuote, error) {
+	if networkId != self.net.networkId {
+		return EnclaveIndexerQuote{}, ErrEnclaveIndexerUnavailable
+	}
+	quote := EnclaveIndexerQuote{
+		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: EnclaveIndexerShapeFor(nil, self.mailboxes).ShapeId,
+		MailboxCount: self.mailboxes, MonthlyNanoUsd: 4_380_000_000, HourNanoUsd: self.quote.HourNanoUsd,
+		ReserveOptOut: !reserveMonth, ReserveFunded: true, PinnedHost: true, Disclosure: "Synthetic room",
+	}
+	if reserveMonth {
+		quote.ReserveNanoUsd = 4_320_000_000
+	}
+	return quote, nil
+}
+
+// A change of room after the review cannot authorize a different shape.
+func TestEnclaveLaunchIndexerShape(t *testing.T) {
+	test := newTestEnclaveLaunch(t, true)
+	test.mailboxes = 5
+	ctx := t.Context()
+	shape, err := test.launch.IndexerShape(ctx)
+	if err != nil || shape != "cpu-1" {
+		t.Fatal("small network", shape, err)
+	}
+	spec := EnclaveLaunchSpec{Name: "studio", Role: "indexer", Shape: shape}
+	review, err := test.launch.Plan(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.deciding = func() { test.mailboxes++ }
+	if err := test.launch.Launch(ctx, spec, *review, SidecarActConfirmed); !errors.Is(err, ErrSidecarEffectNotDone) || test.done != nil {
+		t.Fatal("outdated shape reached the provider", err)
+	}
+	if shape, err := test.launch.IndexerShape(ctx); err != nil || shape != "cpu-2s" {
+		t.Fatal("additional mailboxes", shape, err)
+	}
+	if _, err := newTestEnclaveLaunch(t, false).launch.IndexerShape(ctx); !errors.Is(err, ErrEnclaveIndexerAdmin) {
+		t.Fatal("ordinary member received a network quote", err)
+	}
 }
 
 // Retain exactly what the approving device was asked to sign. A change
@@ -277,5 +320,48 @@ func TestEnclaveLaunchSelectedProvider(t *testing.T) {
 	test.quote.Provider = "replacement"
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
 		t.Fatal("a seller change reached approval", err)
+	}
+}
+
+// Bind offers to the same synthetic host that counts approval and launch.
+type testEnclaveMachineHost struct {
+	*testEnclaveLaunch
+	shapes []*EnclaveShape
+}
+
+// Return the host's own slice to exercise copy isolation.
+func (self *testEnclaveMachineHost) EnclaveShapes(ctx context.Context) ([]*EnclaveShape, error) {
+	return self.shapes, nil
+}
+
+// A display preference confers no attestation and never changes a label.
+func TestLabelUnchanged(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	host := &testEnclaveMachineHost{testEnclaveLaunch: test}
+	test.launch.host = host
+	if _, err := test.launch.Machines(t.Context()); !errors.Is(err, ErrEnclaveNoProvider) {
+		t.Fatal("offered an unverified machine", err)
+	}
+	host.shapes = []*EnclaveShape{
+		{Provider: "first", ShapeId: "cpu-4", Label: "A1", Cpu: ComputePolicyCpuTdx},
+		{Provider: EnclaveProviderCathedral, ShapeId: "cpu-1"},
+		{Provider: "second", ShapeId: "cpu-2", Label: "AP", Cpu: ComputePolicyCpuSnp},
+		{Provider: "third", ShapeId: "cpu-8", Label: "A1", Cpu: ComputePolicyCpuSnp},
+	}
+	offers, err := test.launch.Machines(t.Context())
+	if err != nil || len(offers) != len(host.shapes) {
+		t.Fatal(offers, err)
+	}
+	for i, original := range []int{2, 3, 0, 1} {
+		if *offers[i] != *host.shapes[original] || offers[i] == host.shapes[original] {
+			t.Fatalf("offer %d changed or exposed its catalog", i)
+		}
+	}
+	host.shapes[1].Label = "A1"
+	if _, err := test.launch.Machines(t.Context()); !errors.Is(err, ErrEnclaveShapeUnoffered) {
+		t.Fatal("upgraded an unattested room", err)
+	}
+	if test.request != nil || test.done != nil {
+		t.Fatal("a listing attempted an approval or launch")
 	}
 }

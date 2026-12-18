@@ -34,9 +34,9 @@ import (
 // A lot the ledger cannot take: an amount out of range, a kind and market that do not go together, no reference.
 var ErrComputeLotArgs = errors.New("compute lot: arguments refused")
 
-// The kinds that were bought with money (§9.11's "paid lot"): a purchase and a subscription grant.
+// The kinds that were bought with money (§9.11's "paid lot"): a purchase, a subscription grant and a metered block.
 func (self ComputeLotKind) Paid() bool {
-	return self == ComputeLotKindPurchase || self == ComputeLotKindSubscription
+	return self == ComputeLotKindPurchase || self == ComputeLotKindSubscription || self == ComputeLotKindPaygoBlock
 }
 
 // The lot's state as the statement takes and returns it.
@@ -313,12 +313,12 @@ func ComputeNetworkLoadsInTx(env operator.Env, ctx context.Context, tx operator.
 	loads := &ComputeNetworkLoads{}
 	rows, err := tx.Query(ctx, `
 		SELECT
-			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3, $4) AND create_time >= $5 AND create_time < $6), 0)::bigint,
-			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3) AND create_time >= $5 AND create_time < $6), 0)::bigint,
-			min(create_time) FILTER (WHERE kind IN ($2, $3))
+			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3, $4, $7) AND create_time >= $5 AND create_time < $6), 0)::bigint,
+			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3, $7) AND create_time >= $5 AND create_time < $6), 0)::bigint,
+			min(create_time) FILTER (WHERE kind IN ($2, $3, $7))
 		FROM compute_lot
 		WHERE network_id = $1
-	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), int16(ComputeLotKindPromotion), day, day.AddDate(0, 0, 1))
+	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), int16(ComputeLotKindPromotion), day, day.AddDate(0, 0, 1), int16(ComputeLotKindPaygoBlock))
 	if err != nil {
 		return nil, err
 	}
@@ -340,8 +340,8 @@ func ComputeNetworkLoadsInTx(env operator.Env, ctx context.Context, tx operator.
 	start := ComputeUtcDay(first)
 	rows, err = tx.Query(ctx, `
 		SELECT coalesce(sum(amount_nano_usd), 0)::bigint FROM compute_lot
-		WHERE network_id = $1 AND kind IN ($2, $3) AND create_time >= $4 AND create_time < $5
-	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), start, start.Add(window))
+		WHERE network_id = $1 AND kind IN ($2, $3, $6) AND create_time >= $4 AND create_time < $5
+	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), start, start.Add(window), int16(ComputeLotKindPaygoBlock))
 	if err != nil {
 		return nil, err
 	}

@@ -188,6 +188,7 @@ func TestEnclaveMeterCandidatesFreshPassIncludesLateReadiness(t *testing.T) {
 	orchestrator, lifecycle, _, _, clock, request := newTestEnclaveLifecycle(t)
 	ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: sidecar.Id{1}, Incarnation: 1}
 	request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, orchestrator.settings.Enclave.Formats)
+	testPrepareEnclaveApproval(t, request)
 	created, err := orchestrator.Create(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)

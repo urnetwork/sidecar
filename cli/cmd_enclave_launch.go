@@ -17,15 +17,17 @@ import (
 
 // A read and a distinct Confirm method.
 const (
-	urEnclaveLaunchPlanMethod = "enclave.launch_plan"
-	urEnclaveLaunchMethod     = "enclave.launch"
+	urEnclaveLaunchPlanMethod   = "enclave.launch_plan"
+	urEnclaveLaunchMethod       = "enclave.launch"
+	urEnclaveIndexerShapeMethod = "enclave.indexer_shape"
+	urEnclaveMachinesMethod     = "enclave.machines"
 )
 
 // Install both commands in the shared family.
 func init() {
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"create"},
-		usage: "  ur enclave create <name> --shape=<s> [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--network=<net>]",
+		usage: "  ur enclave create --machines [--network=<net>]\n  ur enclave create <name> [--shape=<s>] [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--network=<net>]",
 		run:   runUrEnclaveLaunch,
 	})
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
@@ -46,6 +48,8 @@ type urEnclaveLaunchParams struct {
 
 // The launcher's local methods, shared across the daemon and app paths.
 type urEnclaveLauncher interface {
+	Machines(context.Context) ([]*sidecar.EnclaveShape, error)
+	IndexerShape(context.Context) (string, error)
 	Plan(context.Context, sidecar.EnclaveLaunchSpec) (*sidecar.EnclaveLaunchReview, error)
 	Launch(context.Context, sidecar.EnclaveLaunchSpec, sidecar.EnclaveLaunchReview, sidecar.SidecarActOrigin) error
 }
@@ -76,6 +80,41 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	return []*sidecar.DaemonMethod{
+		{
+			Name: urEnclaveMachinesMethod,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if call.Confirmed {
+					return nil, sidecar.ErrEnclaveSettingsInvalid
+				}
+				params := &urEnclaveOfferParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				launcher, err := host.enclaveLauncher(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return launcher.Machines(ctx)
+			},
+		},
+		{
+			Name: urEnclaveIndexerShapeMethod,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urEnclaveOfferParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				launcher, err := host.enclaveLauncher(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				shape, err := launcher.IndexerShape(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &urEnclaveIndexerShape{Shape: shape}, nil
+			},
+		},
 		{
 			Name: urEnclaveLaunchPlanMethod,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -201,6 +240,46 @@ func urEnclaveLaunchTerms(spec sidecar.EnclaveLaunchSpec, review *sidecar.Enclav
 	return nil
 }
 
+// Read-only machine and indexer offers share the selected network.
+type urEnclaveOfferParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// Only the device's verified room can fill in an omitted indexer shape.
+type urEnclaveIndexerShape struct {
+	Shape string `json:"indexer_shape"`
+}
+
+// List the catalog without acknowledging a disclosure or asking to launch.
+func urEnclaveMachines(ctx context.Context, cli *urCli, network string) error {
+	var machines []*sidecar.EnclaveShape
+	if err := cli.callDaemon(ctx, urEnclaveMachinesMethod, &urEnclaveOfferParams{Network: network}, false, &machines); err != nil {
+		return err
+	}
+	ordered, err := sidecar.EnclaveMachinesInOrder(machines)
+	if err != nil {
+		return err
+	}
+	for _, machine := range ordered {
+		cpu := machine.Cpu
+		switch cpu {
+		case sidecar.ComputePolicyCpuSnp:
+			cpu = "AMD SEV-SNP"
+		case sidecar.ComputePolicyCpuTdx:
+			cpu = "Intel TDX"
+		case "":
+			cpu = "CPU unspecified"
+		}
+		label := machine.Label
+		if label == "" {
+			label = "unattested"
+		}
+		cli.printf("%s  %s  %s  %s\n", sidecar.HarnessSanitizeLine(machine.Provider), sidecar.HarnessSanitizeLine(machine.ShapeId),
+			sidecar.HarnessSanitizeLine(cpu), sidecar.HarnessSanitizeLine(label))
+	}
+	return nil
+}
+
 // Use the saved id for a start and the fresh id from the plan for a create.
 func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	choice, err := urEnclaveMonthChoice(options)
@@ -208,6 +287,9 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return err
 	}
 	params := &urEnclaveLaunchParams{Network: urOptionString(options, "--network")}
+	if list, _ := options["--machines"].(bool); list {
+		return urEnclaveMachines(ctx, cli, params.Network)
+	}
 	spec := &params.Spec
 	spec.Name, spec.ReserveMonth = urOptionString(options, "<name>"), choice
 	act := "Create"
@@ -219,6 +301,19 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 	} else {
 		spec.Shape, spec.Role = urOptionString(options, "--shape"), urOptionString(options, "--role")
+		if spec.Shape == "" {
+			if spec.Role != "indexer" {
+				return errors.New("choose a shape with --shape or list machines with ur enclave create --machines")
+			}
+			room := &urEnclaveIndexerShape{}
+			if err := cli.callDaemon(ctx, urEnclaveIndexerShapeMethod, &urEnclaveOfferParams{Network: params.Network}, false, room); err != nil {
+				return err
+			}
+			if room.Shape != "cpu-1" && room.Shape != "cpu-2s" {
+				return sidecar.ErrEnclaveShapeUnoffered
+			}
+			spec.Shape = room.Shape
+		}
 		spec.Provider = urOptionString(options, "--provider")
 		spec.Egress = urOptionString(options, "--egress")
 		spec.Store, _ = options["--store"].(bool)

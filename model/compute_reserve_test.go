@@ -39,15 +39,46 @@ func TestComputeStorageReserveWriteRefusesBeforeAnyStatement(t *testing.T) {
 	}
 }
 
-// The projection's and the balance's sum reads only the network's open storage reserve, through the partial index's
-// predicate, so it never scans the enclaves' months.
-func TestComputeStorageReservedSqlReadsTheOpenStorageReserve(t *testing.T) {
+// The reserved sums read only the network's open storage reserve, through the partial index's predicate, and the
+// network's enclave months with anything left, each with its unbooked intervals within its period.
+func TestComputeReservedSqlReadsTheOpenReserves(t *testing.T) {
 	for _, part := range []string{"r.network_id = $1", "r.kind = 2", "r.end_time IS NULL", "coalesce(sum(r.amount_nano_usd), 0)"} {
 		if !strings.Contains(computeStorageReservedSql, part) {
-			t.Errorf("the reserved sum lacks %q", part)
+			t.Errorf("the storage sum lacks %q", part)
 		}
 	}
-	if int16(ComputeReserveKindStorageRetention) != 2 {
-		t.Error("the sum's kind is not storage retention's")
+	for _, part := range []string{
+		"r.network_id = $1", "r.kind = 1", "r.amount_nano_usd > r.drawn_nano_usd + coalesce(r.returned_nano_usd, 0)",
+		"o.state = $2", "o.state = $3", "o.kind IN ($4, $5)", "o.enclave_id = r.enclave_id", "o.start_time >= r.period_start",
+		"o.start_time < least(r.period_end, r.end_time)",
+	} {
+		if !strings.Contains(computeEnclaveReservedSql, part) {
+			t.Errorf("the months' sum lacks %q", part)
+		}
+	}
+	if int16(ComputeReserveKindStorageRetention) != 2 || int16(ComputeReserveKindEnclaveMonth) != 1 {
+		t.Error("the sums' kinds are not storage retention's and an enclave's month")
+	}
+}
+
+// A month's part: what is left less its settled intervals' draws, the open holds standing on what remains; a month
+// its pending intervals pass is wholly theirs, and nothing goes below zero.
+func TestComputeEnclaveReserveSplitCountsNothingTwice(t *testing.T) {
+	cases := []struct {
+		left, settled, open int64
+		balance, held       int64
+	}{
+		{left: 4_320_000_000, balance: 4_320_000_000},
+		{left: 4_320_000_000, open: 1_000_000, balance: 4_320_000_000, held: 1_000_000},
+		{left: 4_320_000_000, settled: 1_000_000, open: 1_000_000, balance: 4_319_000_000, held: 1_000_000},
+		{left: 1_500_000, settled: 1_000_000, open: 1_000_000, balance: 500_000, held: 500_000},
+		{left: 500_000, settled: 1_000_000, open: 1_000_000, balance: 0, held: 0},
+		{left: 0, balance: 0},
+	}
+	for _, c := range cases {
+		balance, held := computeEnclaveReserveSplit(c.left, c.settled, c.open)
+		if balance != c.balance || held != c.held {
+			t.Errorf("%+v: %d and %d", c, balance, held)
+		}
 	}
 }

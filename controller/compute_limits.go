@@ -13,7 +13,10 @@
 // A purchase is checked before payment for its network and, once its card is known, its payer (ComputePurchaseCheck);
 // a store purchase, whose payer is known only after the store took the money, is credited and, past a limit, flagged
 // for review (ComputeCreditLot). A promotion counts as a load toward the daily load and the cap, and toward no payer
-// and no new-account limit, which bound cards. Each limit's figure is the ledger's settings'.
+// and no new-account limit, which bound cards. A purchase in a market with no chargeback, a crypto invoice or an
+// agent's x402 top-up (§48.8, D-TIER-14), names no payer and is held to the daily load and the cap alone: the
+// new-account limits, which bound stolen cards, don't bind it, while it counts to its network's sums as a Play purchase
+// does. Each limit's figure is the ledger's settings'.
 
 package controller
 
@@ -131,6 +134,16 @@ type ComputePurchaseRequest struct {
 	// The payer's keyed hash (ComputePayerHash) once its card is known; nil before it is, and for a Play purchase.
 	PayerHash     []byte
 	AmountNanoUsd int64
+	// The market that takes the payment; zero for Stripe's card. crypto and x402 have no chargeback: no new-account
+	// limit binds them, and they name no payer (ComputeMarketWithoutChargeback).
+	Market model.ComputeMarket
+}
+
+// Whether market's payments come with no chargeback, so the new-account limits, which bound stolen cards, don't bind
+// them, and they name no payer (§48.8, §9.11 as entry 23 item 24 amends it): a crypto invoice and an agent's x402
+// top-up.
+func ComputeMarketWithoutChargeback(market model.ComputeMarket) bool {
+	return market == model.ComputeMarketCrypto || market == model.ComputeMarketX402
 }
 
 // What a purchase check answered.
@@ -156,13 +169,18 @@ func (self *ComputePurchaseAnswer) Code() string {
 }
 
 // Checks request against §9.11's limits before payment (see the file header): the network's always, the payer's
-// once its card is known. Unset secrets refuse every purchase: ErrComputeLedgerSecretsUnset, before anything is read.
+// once its card is known; a purchase with no chargeback, the daily load and the cap alone. Unset secrets refuse every
+// purchase: ErrComputeLedgerSecretsUnset, before anything is read.
 func ComputePurchaseCheck(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, secrets ComputeLedgerSecrets, request *ComputePurchaseRequest) (*ComputePurchaseAnswer, error) {
 	if _, err := computePayerKey(secrets); err != nil {
 		return nil, err
 	}
 	if request.AmountNanoUsd <= 0 {
 		return nil, fmt.Errorf("%w: a purchase's amount is positive", ErrComputeLedgerArgs)
+	}
+	withoutChargeback := ComputeMarketWithoutChargeback(request.Market)
+	if withoutChargeback && request.PayerHash != nil {
+		return nil, fmt.Errorf("%w: a purchase with no chargeback names no payer", ErrComputeLedgerArgs)
 	}
 	clock, err := env.Clock()
 	if err != nil {
@@ -176,7 +194,7 @@ func ComputePurchaseCheck(env operator.Env, ctx context.Context, settings *model
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		var err error
 		breaches, err = computeLoadBreachesInTx(env, ctx, tx, settings, &computeLoad{
-			networkId: request.NetworkId, payerHash: request.PayerHash, amount: request.AmountNanoUsd, purchase: true,
+			networkId: request.NetworkId, payerHash: request.PayerHash, amount: request.AmountNanoUsd, purchase: !withoutChargeback,
 		}, clock.Now())
 		return err
 	}, operator.DbIsolationReadCommitted)

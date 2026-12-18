@@ -382,6 +382,16 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		return nil, err
 	}
 	review.ReserveNanoUsd = fields.GetReserveNanoUsd()
+	if spec.StartId == (Id{}) && review.Role == "indexer" && review.Provider == EnclaveProviderCathedral {
+		offer, err := self.indexerOffer(ctx, review)
+		if err != nil {
+			return nil, err
+		}
+		if offer.Store != review.Store || offer.Quote.Shape != review.Shape || offer.Quote.HourNanoUsd != review.HourNanoUsd ||
+			offer.Quote.ReserveNanoUsd != review.ReserveNanoUsd || offer.CreditFirst {
+			return nil, ErrEnclaveLaunchChanged
+		}
+	}
 	disclosure := "enclave:" + quote.Provider
 	verdict, err := self.check(ctx, disclosure)
 	if err != nil {

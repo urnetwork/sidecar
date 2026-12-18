@@ -56,7 +56,9 @@ const (
 // Who calls a route, as the mount verified it. The zero value is no one: every right refuses.
 type ComputeApiCaller struct {
 	Credential ComputeApiCredential
-	NetworkId  operator.Id
+	// A signed-in network login from the web setup page, never a client or API key.
+	WebSignedIn bool
+	NetworkId   operator.Id
 	// The calling sidecar; nil for the network's credential.
 	SidecarId *operator.Id
 	// The member the sidecar's admission names, or the network credential's member; nil for a tagged sidecar.
@@ -75,6 +77,10 @@ type ComputeApiCaller struct {
 	Consented bool
 	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
 	Community bool
+	// The verified network subscription is shared by a Team.
+	Team bool
+	// Bound only for the invoice request, after verifying the current membership.
+	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
 	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
 	CommunityOwnerSignedIn bool
 }

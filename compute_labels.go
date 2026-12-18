@@ -548,7 +548,9 @@ func (self *ComputeLabeler) spendRow(by ComputeSpendBy, row *ComputeSpendRow) *C
 
 // One breakdown row with its name.
 type ComputeSpendViewRow struct {
-	Name *ComputeDisplayName `json:"name"`
+	// Nil where the model saw no input.
+	CacheUseBasisPoints *int64              `json:"cache_use_basis_points,omitempty"`
+	Name                *ComputeDisplayName `json:"name"`
 	// The row's key and figures, as answered.
 	Row *ComputeSpendRow `json:"row"`
 }
@@ -615,7 +617,11 @@ func (self *ComputeLabeler) SpendView(spend *ComputeSpend) *ComputeSpendView {
 			Rows:    []*ComputeSpendViewRow{},
 		}
 		for _, row := range line.Rows {
-			viewLine.Rows = append(viewLine.Rows, &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row})
+			entry := &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row}
+			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference && row.Total != nil {
+				entry.CacheUseBasisPoints = row.Total.Units.CacheUseBasisPoints()
+			}
+			viewLine.Rows = append(viewLine.Rows, entry)
 		}
 		view.Lines = append(view.Lines, viewLine)
 		view.AllTotal = view.AllTotal.add(line.Total)

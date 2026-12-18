@@ -183,17 +183,21 @@ func newTestEnclaveLifecycle(t *testing.T) (*EnclaveOrchestrator, *testEnclaveLi
 	}
 	holds := &testEnclaveFirstHold{}
 	store := &testEnclaveLifecycleStore{}
-	orchestrator := &EnclaveOrchestrator{store: store, provider: provider, redis: redis, firstHold: holds, clock: clock, settings: settings}
+	orchestrator := &EnclaveOrchestrator{
+		store: store, provider: provider, redis: redis, firstHold: holds,
+		chainStop: &testEnclaveChainStop{}, clock: clock, settings: settings,
+	}
 
 	networkId, enclaveId, sidecarId := sidecar.NewId(), sidecar.NewEnclaveId(), sidecar.NewId()
 	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
 	ref := EnclaveIncarnation{NetworkId: networkId, EnclaveId: enclaveId, Incarnation: 1}
 	request := &EnclaveLaunchRequest{
 		NetworkId: networkId, SidecarId: sidecarId, Role: role, PricePerHourNanoUsd: 24_000_000,
-		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId(), EffectKey: sha256.Sum256([]byte("synthetic effect"))},
+		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId()},
 		Shape:         &ComputeProviderShape{ShapeId: "cpu-2", Label: sidecar.ComputeLabelNone},
 		Spec:          testEnclaveLaunchSpec(t, ref, sidecarId, role, settings.Enclave.Formats),
 	}
+	testPrepareEnclaveApproval(t, request)
 	return orchestrator, store, provider, holds, clock, request
 }
 
@@ -264,6 +268,7 @@ func TestEnclaveStartWithoutNewApprovalReplaysSameIncarnation(t *testing.T) {
 	}
 	next := *request
 	next.Authorization = nil
+	next.ApprovedAction = nil
 	nextRef := initial.Ref
 	nextRef.Incarnation++
 	next.Spec = testEnclaveLaunchSpec(t, nextRef, next.SidecarId, next.Role, orchestrator.settings.Enclave.Formats)
@@ -384,12 +389,7 @@ func TestEnclaveProviderBootAndSilenceDoNotEnterOrEndRunning(t *testing.T) {
 	if err != nil || record == nil || record.State != enclaveCreating {
 		t.Fatalf("provider boot moved the state: %+v, %v", record, err)
 	}
-	for next := enclaveAttesting; next <= enclaveRunning; next++ {
-		record, err = orchestrator.Transition(t.Context(), ref, next)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	record = testEnclaveAdvanceMilestones(t, orchestrator, record, enclaveRunning)
 	clock.Advance(orchestrator.settings.Enclave.UnreachableAfter)
 	record, err = orchestrator.Reconcile(t.Context(), ref)
 	if err != nil || record == nil || record.State != enclaveRunning || !orchestrator.Unreachable(record) {

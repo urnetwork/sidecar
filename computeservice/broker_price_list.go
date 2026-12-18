@@ -97,7 +97,7 @@ type ComputePriceListSource struct {
 	sourceSettings *ComputePriceListSourceSettings
 	clock          sidecar.Clock
 	store          computeCatalogVersionStore
-	shapes         func(ctx context.Context, now time.Time) ([]*model.ComputePriceListShapeOffer, error)
+	shapes         func(ctx context.Context, now time.Time, renewal bool) ([]*model.ComputePriceListShapeOffer, error)
 }
 
 // A source over args: settings that do not validate refuse it, and so does one with no database where it reads one.
@@ -134,7 +134,6 @@ func NewComputePriceListSource(args *ComputePriceListSourceArgs) (*ComputePriceL
 		sourceSettings: sourceSettings,
 		clock:          clock,
 		store:          args.testStore,
-		shapes:         args.testShapes,
 	}
 	if self.store == nil {
 		if args.Db == nil {
@@ -142,13 +141,17 @@ func NewComputePriceListSource(args *ComputePriceListSourceArgs) (*ComputePriceL
 		}
 		self.store = NewComputeCatalogStore(args.Db, settings)
 	}
-	if self.shapes == nil {
+	if args.testShapes != nil {
+		self.shapes = func(ctx context.Context, now time.Time, renewal bool) ([]*model.ComputePriceListShapeOffer, error) {
+			return args.testShapes(ctx, now)
+		}
+	} else {
 		if args.Db == nil || args.Registry == nil {
 			return nil, errors.New("compute price list: a database and a registry")
 		}
 		providerStore := NewComputeProviderStore(args.Db, args.Registry.Settings())
-		self.shapes = func(ctx context.Context, now time.Time) ([]*model.ComputePriceListShapeOffer, error) {
-			return computePriceListStoreOffers(ctx, args.Registry, providerStore, now, sourceSettings.ShapeReadMaxAge)
+		self.shapes = func(ctx context.Context, now time.Time, renewal bool) ([]*model.ComputePriceListShapeOffer, error) {
+			return computePriceListStoreOffers(ctx, args.Registry, providerStore, now, sourceSettings.ShapeReadMaxAge, renewal)
 		}
 	}
 	return self, nil
@@ -166,7 +169,7 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 	}
 	answer := proto.Clone(newest[0].Answer).(*protocol.InferCatalogAnswer)
 	computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now).filter(answer)
-	offers, err := self.shapes(ctx, self.clock.Now())
+	offers, err := self.shapes(ctx, self.clock.Now(), false)
 	if err != nil {
 		return nil, fmt.Errorf("compute price list: the shapes did not read: %w", err)
 	}
@@ -185,9 +188,26 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 	})
 }
 
+// Read cpu-1 at renewal from the same currently gated shapes, markup and
+// rounding as the price list. Model publication is independent of enclave
+// prices. A read error must leave the renewal retryable.
+func (self *ComputePriceListSource) EnclaveHourNanoUsd(ctx context.Context, shapeId string) (int64, bool, error) {
+	offers, err := self.shapes(ctx, self.clock.Now(), true)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, row := range model.ComputePriceListEnclaves(offers, self.settings.ledger(), self.sourceSettings.List) {
+		if row.ShapeId == shapeId {
+			return row.HourNanoUsd, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 // Each gated enclave provider's offers from its reads within maxAge of now. A provider whose reads do not answer adds
-// none; statuses that cannot be read refuse them all.
-func computePriceListStoreOffers(ctx context.Context, registry *ComputeProviderRegistry, store *ComputeProviderStore, now time.Time, maxAge time.Duration) ([]*model.ComputePriceListShapeOffer, error) {
+// none on a list. A renewal must be retried if any seller cannot be read.
+// Unavailable statuses refuse both reads.
+func computePriceListStoreOffers(ctx context.Context, registry *ComputeProviderRegistry, store *ComputeProviderStore, now time.Time, maxAge time.Duration, renewal bool) ([]*model.ComputePriceListShapeOffer, error) {
 	adapters, err := registry.EnabledProviders(ctx)
 	if err != nil {
 		return nil, err
@@ -200,6 +220,9 @@ func computePriceListStoreOffers(ctx context.Context, registry *ComputeProviderR
 		since := now.Add(-maxAge)
 		reads, err := store.PriceReads(ctx, adapter.Id(), since.UTC().Truncate(time.Hour), now.Add(time.Hour))
 		if err != nil {
+			if renewal {
+				return nil, err
+			}
 			continue
 		}
 		offers = append(offers, computePriceListReadOffers(reads, since)...)
