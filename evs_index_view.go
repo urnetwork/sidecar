@@ -110,6 +110,9 @@ type indexViewRoot struct {
 	allManifestFile *indexFileVersion
 	// The all shards a/m names, by n.
 	allShards []*indexViewShard
+	// n/m and the shards it covers, opened only for names.
+	namesManifestFile *indexFileVersion
+	namesShardFiles   map[uint32]*indexFileVersion
 	// Ascending by start day.
 	buckets []*indexViewBucket
 }
@@ -177,11 +180,13 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 	refVersion := listing.head.version
 
 	type rootFiles struct {
-		settings    *indexFileVersion
-		lock        *indexFileVersion
-		allManifest *indexFileVersion
-		allShards   map[uint32]*indexFileVersion
-		buckets     map[uint32][]*indexFileVersion
+		settings      *indexFileVersion
+		lock          *indexFileVersion
+		allManifest   *indexFileVersion
+		allShards     map[uint32]*indexFileVersion
+		namesManifest *indexFileVersion
+		namesShards   map[uint32]*indexFileVersion
+		buckets       map[uint32][]*indexFileVersion
 	}
 	rootFileSets := map[uint32]*rootFiles{}
 	for _, file := range listing.files {
@@ -196,7 +201,7 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 		}
 		files := rootFileSets[path.rootNumber]
 		if files == nil {
-			files = &rootFiles{allShards: map[uint32]*indexFileVersion{}, buckets: map[uint32][]*indexFileVersion{}}
+			files = &rootFiles{namesShards: map[uint32]*indexFileVersion{}, allShards: map[uint32]*indexFileVersion{}, buckets: map[uint32][]*indexFileVersion{}}
 			rootFileSets[path.rootNumber] = files
 		}
 		switch path.kind {
@@ -204,6 +209,10 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 			files.settings = file
 		case indexPathLock:
 			files.lock = file
+		case indexPathNamesManifest:
+			files.namesManifest = file
+		case indexPathNamesShard:
+			files.namesShards[path.shardNumber] = file
 		case indexPathAllManifest:
 			files.allManifest = file
 		case indexPathAllShard:
@@ -237,7 +246,7 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 	slices.Sort(rootNumbers)
 	for _, number := range rootNumbers {
 		files := rootFileSets[number]
-		root := &indexViewRoot{number: number, paths: indexNewPaths(args.companion, number)}
+		root := &indexViewRoot{number: number, namesManifestFile: files.namesManifest, namesShardFiles: files.namesShards, paths: indexNewPaths(args.companion, number)}
 		if files.settings != nil {
 			if err := view.loadSettings(ctx, root, refVersion, args.isAdmin); err != nil {
 				return nil, err
@@ -689,9 +698,15 @@ func (self *indexView) shard(ctx context.Context, shard *indexViewShard) (*index
 	}
 	if header := decoded.header; shard.path.kind == indexPathBucketShard &&
 		(header.Type != indexFileBucketShard || header.BucketStartDay != shard.path.bucketStartDay) ||
-		shard.path.kind == indexPathAllShard && header.Type != indexFileAllShard {
+		(shard.path.kind == indexPathAllShard || shard.path.kind == indexPathNamesShard) && header.Type != indexFileAllShard {
 		self.alarm(indexViewAlarmMalformed, shard.file)
 		return nil, nil
+	}
+	for _, document := range decoded.documents {
+		if indexCheckNameRow(shard.path.kind, document.row) != nil {
+			self.alarm(indexViewAlarmMalformed, shard.file)
+			return nil, nil
+		}
 	}
 	shard.decoded = decoded
 	return decoded, nil

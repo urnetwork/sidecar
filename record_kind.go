@@ -12,6 +12,10 @@
 // after 56, auto_verdict (SAFE-M13-08), which stays 56 whichever lands first, and sits in the raw capture block's
 // numbers though its class is action, as 56's does (CONTRACTS C-26).
 //
+// DESIGN-COMPUTE.md §36.5 adds kind 61 thread, class action, an open thread's versions in the person's vault, its body
+// ThreadBody (question thr-thread-record-end-check-thread-body), ahead of the fold that writes it into RECORD.md:
+// record_kind_test.go takes it through its additions list, as it takes 58 to 60 (QD-1366).
+//
 // DESIGN-COMPUTE.md §27.9 adds kind 56 auto_verdict, class action, one verdict of the safety classifier in auto mode,
 // its body AutoVerdictBody (SAFE-M13-08), ahead of the fold that writes it into RECORD.md: record_kind_test.go takes it
 // through its additions list (QD-1366), and section 6.1's exception already gives it the number after 55.
@@ -105,6 +109,8 @@ const (
 	RecordKindProgram         RecordKind = 58
 	RecordKindProgramSchedule RecordKind = 59
 	RecordKindProgramShare    RecordKind = 60
+	// DESIGN-COMPUTE.md §36.5's open thread, a version each change, owner-bound as 58 to 60 are (Appendix D).
+	RecordKindThread RecordKind = 61
 
 	// 64 to 79: derived names, from M10, in search alone: a run card or D's run announcement, and D's worker and
 	// repo announcements.
@@ -276,6 +282,7 @@ var recordKindRows = map[RecordKind]recordKindRow{
 	RecordKindProgram:         {name: "program", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramBody{} }},
 	RecordKindProgramSchedule: {name: "program_schedule", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramScheduleBody{} }},
 	RecordKindProgramShare:    {name: "program_share", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramShareBody{} }},
+	RecordKindThread:          {name: "thread", class: RecordClassAction, body: func() proto.Message { return &protocol.ThreadBody{} }},
 
 	// Derived names hold no class: no header carries one.
 	RecordKindRun:    {name: "run"},

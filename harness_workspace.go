@@ -28,6 +28,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // A local agent's cap on this leg, where no app's host names a phone: the desktop's.
@@ -37,6 +38,7 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 
 // One agent's workspace.
 type harnessWorkspace struct {
+	names        workspaceNames
 	hostPath     string
 	root         *os.Root
 	capByteCount int64
@@ -82,6 +84,11 @@ func (self *harnessWorkspace) CapByteCount() int64 {
 
 // Removes the workspace and everything in it, as its run ends. Every later use is refused.
 func (self *harnessWorkspace) Remove() error {
+	return self.closeWorkspace(true)
+}
+
+// Release the directory handle even when saving unsent work failed and its files must stay.
+func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -94,7 +101,12 @@ func (self *harnessWorkspace) Remove() error {
 	if !first {
 		return nil
 	}
-	self.root.Close()
+	if err := self.root.Close(); err != nil {
+		return err
+	}
+	if !remove {
+		return nil
+	}
 	return os.RemoveAll(self.hostPath)
 }
 
@@ -243,7 +255,12 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 			return harnessWorkspaceError(err)
 		}
 	}
-	return harnessWorkspaceError(self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600))
+	if err := self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600); err != nil {
+		return harnessWorkspaceError(err)
+	}
+	info, _ := self.root.Lstat(harnessWorkspaceHostName(held))
+	self.names.publishFile(held, data, time.Now(), info)
+	return nil
 }
 
 // The entries of a directory of the workspace.

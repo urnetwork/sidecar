@@ -130,7 +130,7 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 		return nil, nil, fmt.Errorf("%w: the continued run's node is not journaled here", ErrSessionNodeRefused)
 	}
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
-	root := &HarnessJournalNode{RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
+	root := &HarnessJournalNode{names: node.names, RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
 		Marks: node.Marks, Untrusted: node.Untrusted, Sender: node.Sender, Tool: node.Tool,
 		ProgramId: node.ProgramId}
 	run, sessionNode, err := SessionNodeOfHarness(root, tool)
@@ -350,6 +350,9 @@ func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRe
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
 		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
+		if node.node.fileEdit != nil {
+			renderNode.Type = SessionNodeFileEdit
+		}
 		if recorded {
 			renderNode.Item = node.journaled.Item
 			renderNode.Parts = node.journaled.Parts
@@ -913,6 +916,10 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
 	toolCallId := message.ToolCallId()
 	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: self.args.Clock.Now().UnixMilli()}
+	if link := self.fileActivity(node, toolCallId, self.args.Clock.Now()); link != nil {
+		body.Links = []*protocol.FileLink{link}
+		body.Paths = []string{link.Path}
+	}
 	if started, ok := run.toolStarted[toolCallId]; ok {
 		body.StartedMillis = started.UnixMilli()
 		delete(run.toolStarted, toolCallId)
@@ -1306,7 +1313,8 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 			return nil, err
 		}
 		archive := &SessionJournaled{
-			Key: node.Entry.Id(), NodeId: Id(read.Body.GetNodeId()),
+			links: sessionFileLinks(read.Body),
+			Key:   node.Entry.Id(), NodeId: Id(read.Body.GetNodeId()),
 			ItemSha256: [sha256.Size]byte(read.Body.GetItemSha256()), ChainSha256: [sha256.Size]byte(read.Body.GetChainSha256()),
 			Item: held.Body.GetItem(), Parts: held.Body.GetParts(), Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs()),
 		}

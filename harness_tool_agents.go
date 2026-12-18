@@ -240,8 +240,9 @@ type harnessAgentOut struct {
 	// agent_prompt's mode
 	Mode string `json:"mode,omitempty"`
 	// agent_wait's: the settled run's stop reason and its last message
-	StopReason string `json:"stop_reason,omitempty"`
-	Message    string `json:"message,omitempty"`
+	StopReason string               `json:"stop_reason,omitempty"`
+	Message    string               `json:"message,omitempty"`
+	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
 }
 
 // agent_launch: a child of the caller in this Harness.
@@ -334,13 +335,14 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := tool.harness.clock.AfterFunc(timeout, cancel)
-	defer stop()
+	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: caller.run.Id(), AgentId: caller.id,
+		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
 	caller.yieldWorkSlot(ctx, func() {
-		settled = target.WaitForIdle(waitCtx) == nil
+		target.stateLock.Lock()
+		idle := target.idle
+		target.stateLock.Unlock()
+		settled = tool.harness.Wait(ctx, wait, idle, nil) == nil
 	})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -353,6 +355,7 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	message, stopReason := func() (*HarnessPiMessage, string) {
 		target.stateLock.Lock()
 		defer target.stateLock.Unlock()
+		out.LeftOpen = target.lastLeftOpen
 		return target.lastMessage, target.lastStopReason
 	}()
 	out.StopReason = stopReason
@@ -369,6 +372,11 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 		}
 	}
 	trust := HarnessToolTrusted
+	for _, thread := range out.LeftOpen {
+		if thread.Untrusted {
+			trust = HarnessToolUntrusted
+		}
+	}
 	if target.run.Tainted() {
 		// a tainted run's answer taints its reader: harnessRunToolCall taints the caller, write-ahead, before it returns
 		trust = HarnessToolUntrusted
@@ -394,7 +402,7 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if call.Run().Tainted() && !target.launchedBy(caller) {
 		// another's agent from a tainted run: only the person's confirmation stops it
 		response, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Stop an agent?",
-			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s, which it did not launch.", target.name)})
+			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s (%s), which it did not launch.", target.name, target.id)})
 		if err != nil || response == nil || response.Confirmed == nil || !*response.Confirmed {
 			return nil, errHarnessAgentStopNo
 		}

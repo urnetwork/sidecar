@@ -1,0 +1,383 @@
+// Open a file from a terminal. A model invoking ur uses the card-only
+// Harness command. Only a person's controlling terminal can run an editor.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/docopt/docopt-go"
+	"github.com/urnetwork/sidecar"
+)
+
+// Register confirmed control calls separately from MCP's name search.
+func init() {
+	registerUrCommand(&urCommand{name: "open", summary: "open a file by path or description", usage: "  ur open <words>... [--network=<network>] [--host=<host>]", run: runUrOpen})
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
+		devices, ok := target.(urDevicesTarget)
+		if !ok || devices.devicesDaemon() == nil {
+			return nil
+		}
+		return sidecar.DaemonFileEditorMethods(devices.devicesDaemon().Sidecars)
+	})
+}
+
+// UI state for one editor, never a reusable credential.
+type urFileEditor struct {
+	host      string
+	tty       urTty
+	call      func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
+	opened    *sidecar.FileEditorResult
+	selection sidecar.FileOpenArgs
+}
+
+// Only the controlling terminal, never redirected input, makes a selection.
+func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	tty, err := cli.openTty()
+	if err != nil {
+		return errUrNoTty
+	}
+	defer tty.Close()
+	network := urOptionString(options, "--network")
+	editor := &urFileEditor{tty: tty, host: urOptionString(options, "--host"), call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		args.Network = network
+		var answer sidecar.FileEditorAnswer
+		if err := cli.callDaemon(ctx, method, args, true, &answer); err != nil {
+			return nil, err
+		}
+		return &answer, nil
+	}}
+	words := strings.TrimSpace(strings.Join(urOptionStrings(options, "<words>"), " "))
+	if words == "" {
+		return errors.New("name a file to open")
+	}
+	var cwd string
+	if editor.host == "" {
+		cwd, err = cli.cwd()
+		if err != nil {
+			return err
+		}
+	}
+	card, err := editor.selectFile(ctx, cwd, words)
+	if err != nil {
+		return err
+	}
+	return editor.openCard(ctx, cli.getenv, card, sidecar.FileOpenArgs{Host: editor.host, Path: card.Path}, false)
+}
+
+// The console presents the card and waits for Enter. At the shell the
+// person's explicit selection is already the request to open it.
+func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) string, card *sidecar.FileCard, selection sidecar.FileOpenArgs, confirm bool) error {
+	tty := self.tty
+	if confirm {
+		fmt.Fprintf(tty, "%s  %s  %d bytes\n", urSearchSafe(card.Name), urSearchSafe(card.Location), card.Size)
+		if card.ChangedSeconds != 0 || card.Writer != "" {
+			timestamp := ""
+			if card.ChangedSeconds != 0 {
+				timestamp = time.Unix(card.ChangedSeconds, 0).Local().Format(time.RFC3339)
+			}
+			fmt.Fprintf(tty, "%s  %s\n", urSearchSafe(card.Writer), timestamp)
+		}
+		for _, line := range strings.Split(card.Preview, "\n") {
+			fmt.Fprintln(tty, urSearchSafe(line))
+		}
+		if card.ReadOnly != "" {
+			fmt.Fprintln(tty, urSearchSafe(card.ReadOnly))
+		}
+		if len(card.DraftIds) > 0 {
+			fmt.Fprintln(tty, "You have unsaved changes")
+		}
+		fmt.Fprintf(tty, "Open %s? [Enter to open, q to quit] ", urSearchSafe(card.Path))
+		line, err := tty.readLine()
+		if err != nil || line != "" {
+			return err
+		}
+	}
+	args := &sidecar.FileEditorCall{FileOpenArgs: selection}
+	if len(card.DraftIds) > 1 {
+		fmt.Fprintf(tty, "%d drafts. Open draft number ", len(card.DraftIds))
+		index, err := urFileNumber(tty, len(card.DraftIds))
+		if err != nil {
+			return err
+		}
+		args.DraftId = card.DraftIds[index]
+	}
+	reply, err := self.call(ctx, "files.open", args)
+	if err != nil {
+		return err
+	}
+	if reply.Editor == nil || reply.Editor.SessionId == "" {
+		return errors.New("the editor is unavailable")
+	}
+	self.opened = reply.Editor
+	self.selection = selection
+	defer func() {
+		self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: self.opened.SessionId})
+	}()
+	command := urFileCommand(getenv, exec.LookPath)
+	if command == "" || self.opened.ReadOnly != "" {
+		return self.builtin(ctx, self.opened.Text, "")
+	}
+	return self.external(ctx, command)
+}
+
+// Select a displayed one-based item, rejecting empty or hidden choices.
+func urFileNumber(tty urTty, count int) (int, error) {
+	line, err := tty.readLine()
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || n < 1 || n > count {
+		return 0, errors.New("no file selected")
+	}
+	return n - 1, nil
+}
+
+// Lexical path normalization is only a request. The daemon checks root,
+// enrollment, membership in the names index and current access.
+func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*sidecar.FileCard, error) {
+	candidate := words
+	uri := strings.HasPrefix(words, "ur://")
+	if !uri && self.host == "" {
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(cwd, words)
+		}
+		candidate = filepath.ToSlash(filepath.Clean(candidate))
+	}
+	reply, err := self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: candidate}})
+	if !uri && !strings.ContainsAny(words, "/\\") && (err != nil || reply.Card == nil || len(reply.Card.Cards) == 0) {
+		reply, err = self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Query: words}})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return self.chooseCard(reply.Card)
+}
+
+// A candidate is never opened just because a tool or an agent named it.
+func (self *urFileEditor) chooseCard(result *sidecar.FileCardResult) (*sidecar.FileCard, error) {
+	if result == nil {
+		return nil, errors.New("file cards unavailable")
+	}
+	for _, gap := range result.Coverage {
+		fmt.Fprintln(self.tty, urSearchSafe(gap))
+	}
+	if len(result.Cards) == 0 {
+		return nil, errors.New("no readable file found")
+	}
+	cards := result.Cards
+	if len(cards) == 1 {
+		return cards[0], nil
+	}
+	for i, card := range cards {
+		fmt.Fprintf(self.tty, "%d. %s  %s\n", i+1, urSearchSafe(card.Path), urSearchSafe(card.Why))
+	}
+	if result.More > 0 {
+		fmt.Fprintf(self.tty, "%d more. Narrow the search to see them.\n", result.More)
+	}
+	fmt.Fprint(self.tty, "Open number ")
+	n, err := urFileNumber(self.tty, len(cards))
+	if err != nil {
+		return nil, err
+	}
+	return cards[n], nil
+}
+
+// A terminal picks a configured editor or a system default. No fallback
+// names a particular application on the person's behalf.
+func urFileCommand(getenv func(string) string, look func(string) (string, error)) string {
+	for _, key := range []string{"VISUAL", "EDITOR"} {
+		if command := strings.TrimSpace(getenv(key)); command != "" {
+			return command
+		}
+	}
+	for _, command := range []string{"sensible-editor", "editor"} {
+		if _, err := look(command); err == nil {
+			return command
+		}
+	}
+	return ""
+}
+
+// Windows verifies the protected current-user ACL on a daemon-created
+// copy before handing its path to another process.
+var urVerifyEditorCopy func(string) error
+
+// After the editor returns, refuse symlinks, paths which escaped the
+// private directory and invalid or oversized replacements.
+func urReadEditorCopy(dir, name string, limit int) (string, error) {
+	if name != filepath.Base(name) || !filepath.IsLocal(name) || name == "." {
+		return "", sidecar.ErrFileEditorReadOnly
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", sidecar.ErrFileEditorReadOnly
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	pinned, err := f.Stat()
+	if err != nil || !os.SameFile(info, pinned) {
+		return "", sidecar.ErrFileVersionChanged
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > limit || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+		return "", sidecar.ErrFileEditorReadOnly
+	}
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), nil
+}
+
+// Give the terminal to a waiting editor, using a copy for EVS, an
+// attached host or a draft that must never overwrite the base on open.
+func (self *urFileEditor) external(ctx context.Context, command string) error {
+	id := self.opened.SessionId
+	if self.host == "" && self.opened.State == "opened" && filepath.IsAbs(filepath.FromSlash(self.opened.Path)) {
+		answer, err := self.call(ctx, "files.external", &sidecar.FileEditorCall{SessionId: id})
+		if err != nil {
+			return err
+		}
+		if answer.Editor == nil || answer.Editor.Path != self.opened.Path {
+			return sidecar.ErrFileVersionChanged
+		}
+		started := time.Now()
+		editErr := editUrHarnessInstructionsOnTty(ctx, command, filepath.FromSlash(answer.Editor.Path))
+		finished, err := self.call(context.WithoutCancel(ctx), "files.written", &sidecar.FileEditorCall{SessionId: id})
+		if err != nil {
+			return err
+		}
+		if finished.Editor == nil {
+			return sidecar.ErrFileVersionChanged
+		}
+		self.report(finished.Editor.State, time.Since(started))
+		return editErr
+	}
+	name := path.Base(self.opened.Path)
+	if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) || strings.ContainsAny(name, "\\:") {
+		return sidecar.ErrFileEditorReadOnly
+	}
+	var file, dir string
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		answer, err := self.call(ctx, "files.copy", &sidecar.FileEditorCall{SessionId: id})
+		if err != nil {
+			return err
+		}
+		if answer.Editor == nil || answer.Editor.SessionId != id || answer.Editor.State != "copy" {
+			return sidecar.ErrFileVersionChanged
+		}
+		file = answer.Editor.Path
+		dir = filepath.Dir(file)
+		if !filepath.IsAbs(file) || filepath.Base(file) != name || !strings.HasPrefix(filepath.Base(dir), "ur-open-") {
+			return sidecar.ErrFileVersionChanged
+		}
+	} else {
+		var err error
+		dir, err = makeUrHarnessInstructionsEditDirectory()
+		if err != nil {
+			return err
+		}
+		file = filepath.Join(dir, name)
+		release, err := prepareUrHarnessInstructionsEditFile(file, self.opened.Text)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	if urVerifyEditorCopy != nil {
+		if err := urVerifyEditorCopy(file); err != nil {
+			return err
+		}
+	}
+	clean := true
+	defer func() {
+		if clean {
+			_ = os.Remove(file)
+			_ = os.Remove(dir)
+		}
+	}()
+	started := time.Now()
+	editErr := editUrHarnessInstructionsOnTty(ctx, command, file)
+	elapsed := time.Since(started)
+	text, err := urReadEditorCopy(dir, name, self.opened.EditByteCount)
+	if err != nil {
+		clean = false
+		return fmt.Errorf("could not read the edit. Recover it from %s: %w", urSearchSafe(file), err)
+	}
+	if text == self.opened.Text {
+		self.report("unchanged", elapsed)
+		return editErr
+	}
+	if _, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: id, Text: text}); err != nil {
+		clean = false
+		return fmt.Errorf("could not keep the draft. Recover it from %s: %w", urSearchSafe(file), err)
+	}
+	if editErr != nil {
+		return editErr
+	}
+	return self.save(ctx, text, "")
+}
+
+// Warn when an editor probably returned before its window closed.
+func (self *urFileEditor) report(state string, elapsed time.Duration) {
+	if state == "unchanged" && elapsed < time.Second {
+		fmt.Fprintln(self.tty, "Your editor returned at once. A graphical one needs to wait, as `code --wait` does.")
+	}
+	fmt.Fprintln(self.tty, urSearchSafe(state))
+}
+
+// A conflict is a human decision. Showing the diff never authorizes a
+// second merge, an overwrite or removal of the person's draft.
+func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
+	answer, err := self.call(ctx, "files.save", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text, Choice: choice})
+	if err != nil {
+		return err
+	}
+	if answer.Editor == nil {
+		return sidecar.ErrFileVersionChanged
+	}
+	if answer.Editor.State != "conflict" {
+		fmt.Fprintf(self.tty, "%s  %s\n", urSearchSafe(answer.Editor.State), urSearchSafe(answer.Editor.Path))
+		return nil
+	}
+	fmt.Fprintln(self.tty, "Changed while you edited", urSearchSafe(answer.Editor.Writer))
+	for _, row := range strings.Split(answer.Editor.Text, "\n") {
+		fmt.Fprintln(self.tty, urSearchSafe(row))
+	}
+	fmt.Fprint(self.tty, "Keep mine (m), take theirs (t), save mine as a copy (c), resolve (r), leave draft (Enter) ")
+	line, err := self.tty.readLine()
+	if err != nil {
+		return err
+	}
+	if line == "r" {
+		return self.builtin(ctx, answer.Editor.Text, "resolve")
+	}
+	if decision := map[string]string{"m": "mine", "t": "theirs", "c": "copy"}[line]; decision != "" {
+		return self.save(ctx, "", decision)
+	}
+	return nil
+}
