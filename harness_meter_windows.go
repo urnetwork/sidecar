@@ -5,7 +5,9 @@ package sidecar
 
 import (
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"runtime"
+	"strings"
 	"time"
 	"unsafe"
 )
@@ -14,6 +16,32 @@ import (
 type harnessWindowsPower struct {
 	line, flags, charge, saving byte
 	lifetime, full              uint32
+}
+
+// The documented size query precedes the snapshot. CPU hotplug
+// between calls leaves the previous conservative estimate in place.
+func harnessWindowsProcessor(kernel *windows.LazyDLL, sample *HarnessHostSample) {
+	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, `HARDWARE\DESCRIPTION\System\CentralProcessor\0`, registry.QUERY_VALUE); err == nil {
+		if name, _, err := key.GetStringValue("ProcessorNameString"); err == nil && strings.TrimSpace(name) != "" {
+			sample.Model = strings.TrimSpace(name)
+		}
+		key.Close()
+	}
+	query := kernel.NewProc("GetLogicalProcessorInformationEx")
+	if query.Find() != nil {
+		return
+	}
+	var size uint32
+	if ok, _, err := query.Call(0, 0, uintptr(unsafe.Pointer(&size))); ok != 0 || err != windows.ERROR_INSUFFICIENT_BUFFER || size == 0 || size > 1<<20 {
+		return
+	}
+	records := make([]byte, size)
+	if ok, _, _ := query.Call(0, uintptr(unsafe.Pointer(&records[0])), uintptr(unsafe.Pointer(&size))); ok == 0 || size > uint32(len(records)) {
+		return
+	}
+	if cores := harnessWindowsCores(records[:size], sample.Logical); cores > 0 {
+		sample.Physical = cores
+	}
 }
 
 // Windows includes idle in kernel time. Battery and power state remain
@@ -33,7 +61,8 @@ func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) e
 	}
 	sample.Load = self.load(idle, system+user)
 	sample.Logical = runtime.NumCPU()
-	sample.Physical = sample.Logical
+	sample.Physical = 1
+	harnessWindowsProcessor(kernel, sample)
 	var power harnessWindowsPower
 	if ok, _, _ := kernel.NewProc("GetSystemPowerStatus").Call(uintptr(unsafe.Pointer(&power))); ok != 0 {
 		sample.OnBattery = power.line == 0
