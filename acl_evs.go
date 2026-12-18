@@ -308,6 +308,10 @@ func (self *AclState) EvsAccess(subject AclSubject, repoId Id, audience AclToken
 		if sidecar == nil {
 			return AclEvsAccess{AclDecision: aclDeny(AclReasonUnadmitted)}
 		}
+		// The scoped path skips resolve, so apply the caller's hard deny before either vault grant.
+		if subject.Deny != 0 {
+			return AclEvsAccess{AclDecision: aclDeny(subject.Deny)}
+		}
 		return self.sidecarEvsAccess(sidecar, repoId, audience, nowMs)
 	}
 	resolved := self.resolve(&subject, nowMs)

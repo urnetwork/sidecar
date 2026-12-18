@@ -95,6 +95,41 @@ func TestAgentsEnclaveSponsorVaultRights(t *testing.T) {
 	}
 }
 
+// Caller refusals apply even when a sponsor or its runner holds a live grant on this vault.
+func TestAgentsEnclaveSponsorVaultCallerDenial(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	vaultId, runner := net.sponsorVaultRunner(true)
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		acl, err := phase.state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.UnixMilli(phase.state.TimeMs())
+		for _, audience := range []AclTokenAudience{AclTokenAudienceEvs, AclTokenAudienceGkm} {
+			for _, subject := range []AclSubject{
+				AclSidecarSubject(net.sponsorDevice.sidecarId),
+				AclSidecarSubject(runner.sidecarId),
+				AclClientSubject(testConfigId("vault client"), net.member, nil, ""),
+				AclRemoteSubject(testConfigId("remote network")),
+				AclPublicSubject(),
+			} {
+				access := acl.EvsAccess(subject, vaultId, audience, at)
+				if access.Allowed != (subject.Kind == AclSubjectSidecar) ||
+					access.Rights.Has(AclEvsRead|AclEvsWrite) != (subject.Kind == AclSubjectSidecar) {
+					t.Fatalf("%s: unexpected initial access for %v at %v: %+v", phase.name, subject, audience, access)
+				}
+				for _, reason := range []AclReason{AclReasonAbuseHalt, AclReasonQuota, AclReasonUnapproved} {
+					subject.Deny = reason
+					access := acl.EvsAccess(subject, vaultId, audience, at)
+					if access.Allowed || access.Rights != 0 || access.Reason != reason {
+						t.Errorf("%s: %v with caller denial %v at %v got %+v", phase.name, subject, reason, audience, access)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Outside the signed interval the runner holds no vault stream and an expired wrap closes the old generation.
 func TestAgentsEnclaveSponsorVaultInterval(t *testing.T) {
 	net := newTestEnclaveNet(t)
