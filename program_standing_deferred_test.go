@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
+// The scheduled approval fixture uses signed journal entries. A synchronized
+// envelope alone cannot prove a run's origin.
 package sidecar_test
 
 import (

@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
+// A test-only bridge to the scheduler's journal reader. It checks entry states
+// in one verified vault without exposing the reader to production callers.
 package sidecar
 
 import (
