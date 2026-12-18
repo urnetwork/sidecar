@@ -66,6 +66,8 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 
 // Both registrations and the caller's identity must stand at one pin.
 type sshDeviceGrant struct {
+	// An enclave grant uses the independently admitted host key and role.
+	enclave   *sshEnclaveInstance
 	local     *sshDeviceIdentity
 	source    AclSubject
 	target    Id
@@ -104,7 +106,14 @@ func (self *sshDeviceGrant) verify() error {
 		return ErrSshDeviceKeyRefused
 	}
 	acl, err := state.Acl()
-	if err != nil || !acl.AllowsDeviceHarnessAttach(self.source, AclSidecarSubject(self.target), "agent", time.UnixMilli(at)) {
+	if err != nil {
+		return ErrHarnessRpcRefused
+	}
+	if self.enclave != nil {
+		if !self.enclave.permits(self, acl, time.UnixMilli(at)) {
+			return ErrHarnessRpcRefused
+		}
+	} else if !acl.AllowsDeviceHarnessAttach(self.source, AclSidecarSubject(self.target), "agent", time.UnixMilli(at)) {
 		return ErrHarnessRpcRefused
 	}
 	key := state.IdentityKey(self.source.Id)
@@ -209,7 +218,8 @@ func (self *sshDeviceLink) Close() error {
 // A link grants only its authenticated caller and its fixed peer.
 func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSessionArgs {
 	return &HarnessRemoteSessionArgs{
-		Link: self,
+		Link:         self,
+		enclaveEntry: grant.enclave != nil,
 		Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 			if ctx.Err() != nil || link != self || peer != grant.source.Id {
 				return ErrHarnessRpcRefused

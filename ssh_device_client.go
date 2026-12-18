@@ -79,6 +79,14 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 // signed run origin grants only the restricted management list.
 func (self *sshDeviceIdentity) openDeviceChannel(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
 	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error), origin *HarnessOrigin, probe bool) (*HarnessRemoteSessionArgs, error) {
+	return self.openAttachChannel(ctx, conn, deviceId, sessionId, sign, origin, probe, nil, nil)
+}
+
+// Open the same restricted channel on a device or on an attested
+// incarnation. Both sides check the selected target before the origin.
+func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error), origin *HarnessOrigin, probe bool,
+	enclave *sshEnclaveInstance, verifier *EnclaveVerifier) (*HarnessRemoteSessionArgs, error) {
 	if conn == nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
@@ -96,13 +104,18 @@ func (self *sshDeviceIdentity) openDeviceChannel(ctx context.Context, conn net.C
 	}
 	grant := &sshDeviceGrant{
 		local: self, source: AclSidecarSubject(self.device), target: deviceId, sourceKey: self.signer.PublicKey(),
+		enclave: enclave,
 	}
 	var hostKey ssh.PublicKey
 	config := &ssh.ClientConfig{
 		User: "agent", Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
+			if enclave != nil {
+				if verifier == nil || !enclave.matchesKey(self.registry, deviceId, key) {
+					return ErrSshDeviceKeyRefused
+				}
+			} else if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
 				return err
 			}
 			hostKey = key
@@ -123,15 +136,24 @@ func (self *sshDeviceIdentity) openDeviceChannel(ctx context.Context, conn net.C
 			channel.Reject(ssh.Prohibited, "a device accepts no reverse channels")
 		}
 	}()
+	if enclave != nil {
+		if err := enclave.challenge(ctx, client, conn, verifier, self.settings); err != nil || grant.verify() != nil {
+			return nil, ErrEnclaveEvidenceInvalid
+		}
+	}
 	channel, requests, err := client.OpenChannel("session", nil)
 	if err != nil {
 		return nil, err
 	}
 	go ssh.DiscardRequests(requests)
-	statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
+	binding := &HarnessAttachOriginArgs{
 		NetworkId: self.network, SidecarId: self.device, DeviceSidecarId: deviceId, ExchangeHash: client.SessionID(),
 		Mode: HarnessAttachModeCarried, Origin: origin,
-	})
+	}
+	if enclave != nil {
+		binding.DeviceSidecarId, binding.EnclaveId, binding.Incarnation = Id{}, enclave.id, enclave.incarnation
+	}
+	statement, err := NewHarnessAttachOrigin(binding)
 	if err != nil {
 		return nil, err
 	}

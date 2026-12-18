@@ -26,12 +26,15 @@ type SshDeviceFlow func(context.Context, net.Conn) (Id, AclSubject, error)
 
 // One endpoint shares limits across all connections to a device.
 type SshDeviceEndpoint struct {
-	local  *sshDeviceIdentity
-	flow   SshDeviceFlow
-	target *Harness
-	editor remoteHarnessFileReceiver
-	writer RecordWriter
-	clock  Clock
+	// Set together by the agents daemon only. Devices never issue evidence.
+	enclave *sshEnclaveInstance
+	quote   func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
+	local   *sshDeviceIdentity
+	flow    SshDeviceFlow
+	target  *Harness
+	editor  remoteHarnessFileReceiver
+	writer  RecordWriter
+	clock   Clock
 
 	stateLock sync.Mutex
 	total     int
@@ -134,6 +137,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			candidate := &sshDeviceGrant{
 				local: self.local, source: AclSidecarSubject(peer), sourceKey: key,
 				target: self.local.device, targetKey: self.local.signer.PublicKey(),
+				enclave: self.enclave,
 			}
 			if err := self.checkFlow(ctx, conn, candidate); err != nil {
 				return nil, err
@@ -148,11 +152,16 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		return err
 	}
 	defer server.Close()
-	go ssh.DiscardRequests(requests)
 	if grant == nil || !self.admit(grant.source.Id) {
 		return ErrSshDeviceKeyRefused
 	}
 	defer self.release(grant.source.Id)
+	if self.enclave != nil {
+		if err := self.sessionEvidence(ctx, conn, server.SessionID(), requests, channels, grant); err != nil {
+			return err
+		}
+	}
+	go ssh.DiscardRequests(requests)
 	next, ok := <-channels
 	if !ok {
 		return ErrHarnessRpcRefused
@@ -187,9 +196,13 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
 	}
-	header, err := VerifyHarnessAttachOrigin(signed, grant.identity, &HarnessAttachExpect{
+	expect := &HarnessAttachExpect{
 		NetworkId: self.local.network, SidecarId: grant.source.Id, DeviceSidecarId: self.local.device, ExchangeHash: exchange,
-	})
+	}
+	if self.enclave != nil {
+		expect.DeviceSidecarId, expect.EnclaveId, expect.Incarnation = Id{}, self.enclave.id, self.enclave.incarnation
+	}
+	header, err := VerifyHarnessAttachOrigin(signed, grant.identity, expect)
 	if err != nil || header.Mode != HarnessAttachModeCarried || !sshDeviceOriginAllowed(header.Origin, Id{}) ||
 		self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
@@ -237,7 +250,8 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	}
 	go ssh.DiscardRequests(requests)
 	args := &HarnessRemoteSessionArgs{
-		Link: link,
+		Link:         link,
+		enclaveEntry: self.enclave != nil,
 		Authorize: func(ctx context.Context, current HarnessAttachLink, peer Id) error {
 			if current != link || peer != grant.source.Id {
 				return ErrHarnessRpcRefused
