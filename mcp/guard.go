@@ -19,7 +19,7 @@
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
 //	                §15.8): only the owner's consented devices read them, through MailVault
 //	inbox settings  the member's private preferences in the mailbox (QD-1727)
-//	recipients      the rcpt/ family on a mailbox or group inbox, including a general repo mailcfg cannot classify
+//	recipients      the rcpt/ and bw/ families on a mailbox or group inbox, including a general repo mailcfg cannot classify
 //	mail            every evs tool but a naming, and the ur://evs resource, on a mailbox's or a group inbox's m/, r/,
 //	                i/ and f/ families, including a general repo mailcfg cannot classify (sidecar.MailAgentRefusedPath;
 //	                DESIGN-COMPUTE §23.4): mail reaches an agent only through mail_list and mail_read, which taint, and
@@ -198,9 +198,9 @@ func (self *McpTarget) onMailboxVault() bool {
 		(self.Path == mcpMailboxVaultFamily || strings.HasPrefix(self.Path, mcpMailboxVaultFamily+"/"))
 }
 
-// The approved recipients' directory, shards and records.
+// The approved recipients and Block Wizard decisions, including their directories.
 func mcpRecipientPath(path string) bool {
-	return path == "rcpt" || strings.HasPrefix(path, "rcpt/")
+	return path == "rcpt" || strings.HasPrefix(path, "rcpt/") || path == "bw" || strings.HasPrefix(path, "bw/")
 }
 
 // An agents' inbox: the directory and everything under it (DESIGN-COMPUTE §20.4).

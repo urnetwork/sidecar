@@ -128,6 +128,7 @@ var testMailMessageFields = map[string][]string{
 	"MailForward":      {"1 string address", "2 repeated string burners", "3 uint64 verified_time_ms"},
 	"MailReverseAlias": {"1 string original_sender", "2 string burner_address"},
 	// QD-1095's and QD-1094's answers
+	"MailBlockKey":          {"1 bytes key"},
 	"MailReverseAliasKey":   {"1 bytes key"},
 	"MailRecipientApproval": {"1 string alias", "2 string recipient", "3 bytes decision", "4 bytes action"},
 	"SmtpOutboxEntry": {

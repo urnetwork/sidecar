@@ -347,6 +347,11 @@ message MailReverseAliasKey {
   bytes key = 1;                   // 32 B, HMAC-SHA-256's
 }
 
+// The member's tag key in vault/<h>/block-key. Rotated when a receiver leaves (§15.9.2).
+message MailBlockKey {
+  bytes key = 1;                   // 32 B, HMAC-SHA-256
+}
+
 // An approved recipient (15.10; owner decision 280, QD-1094): rcpt/<h>/<name> in the repo holding the sending alias's
 // mail, <name> the lowercase base32 of SHA-256(alias || 0x00 || recipient), created only if absent, kept until a person
 // removes it, its decision re-verified at each use.

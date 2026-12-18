@@ -1,0 +1,290 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Block Wizard (§15.9.2). Only a consented mailbox reader builds a batch,
+// and only a completed decision may affect a receiver or a sender.
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"net/mail"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The current choices, accessible only while the device has owner consent.
+func (self *MailClient) blockBook(ctx context.Context) (*mailBlockBook, error) {
+	vault, err := self.Vault()
+	if err != nil {
+		return nil, err
+	}
+	return vault.blockBook(ctx)
+}
+
+// A completed choice, or the first 90 days since an unblock, covers the
+// sender. Later is eligible for another batch.
+func (self *mailBlockBook) covered(now time.Time) map[string]bool {
+	covered := map[string]bool{}
+	for key, record := range self.decisions {
+		if record.Finished != 0 && record.Card.Decision != "later" && (record.Unblocked == 0 || now.Before(time.UnixMilli(record.Unblocked).AddDate(0, 0, 90))) {
+			covered[key] = true
+		}
+	}
+	return covered
+}
+
+// The last 60 days of received mail and the correspondents protected by sent copies.
+func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mailBlockMessage, map[string]bool, string, error) {
+	view, mailbox, parts, err := self.inboxView(nil)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	kinds := self.inboxAddressKinds(ctx)
+	own := map[string]bool{}
+	for address := range kinds {
+		_, domain := mailBlockAddress(address)
+		own[domain] = true
+	}
+	root := self.inboxRoot()
+	network := self.inboxNetwork()
+	for _, label := range append(slices.Clone(network.RetiringAliases), network.Label, network.Alias) {
+		if label != "" {
+			own[strings.ToLower(label+"."+root)] = true
+		}
+	}
+	cutoff := self.clock.Now().AddDate(0, 0, -60)
+	protected := map[string]bool{}
+	binding, _, err := self.bound()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if binding.ContactAddresses != nil {
+		contacts, err := binding.ContactAddresses(ctx)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		for _, contact := range contacts {
+			address, _ := mailBlockAddress(contact)
+			protected[address] = true
+		}
+	}
+	var messages []*mailBlockMessage
+	selected := ""
+	store := parts.store(mailbox)
+	folders := []MailFolder{MailFolderSent, MailFolderInbox, MailFolderSpam}
+	if only != (Id{}) {
+		folders = append(folders, MailFolderArchive, MailFolderTrash)
+	}
+	for _, folder := range folders {
+		outsideFolder := folder == MailFolderArchive || folder == MailFolderTrash
+		if outsideFolder && selected != "" {
+			break
+		}
+		args := &MailListArgs{Folder: folder}
+		for {
+			page, err := view.List(ctx, args)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			older := false
+			for _, entry := range page.Entries {
+				if entry.Waiting || entry.RepoId != mailbox || entry.Entry == nil {
+					continue
+				}
+				message := mailInboxMessageOf(entry, root, kinds)
+				if message.BurnerLabel != "" || message.AddressKind == "group" || message.AddressKind == "burner" || message.AddressKind == "reverse_alias" {
+					continue
+				}
+				at := time.UnixMilli(int64(message.TimeMillis))
+				// B26 can name a received message outside the wizard's window.
+				// Read only that message beyond the window and never a sent copy.
+				direct := outsideFolder || folder != MailFolderSent && at.Before(cutoff)
+				if direct {
+					if only == (Id{}) || selected != "" {
+						older = true
+						break
+					}
+					if mailEntryId(entry.Entry) != only || slices.Contains(message.Labels, MailLabelSent) {
+						continue
+					}
+				}
+				ref, err := ParseMailMessageRef(message.Id)
+				if err != nil {
+					return nil, nil, "", err
+				}
+				blob, _, err := store.ReadBlob(ctx, MailMessagePath(ref.Month, ref.Id), int64(self.settings.ReadMaxByteCount))
+				if err != nil {
+					return nil, nil, "", err
+				}
+				item, header, err := mailBlockRead(ctx, blob, entry, message)
+				blob.Close()
+				if err != nil {
+					if errors.Is(err, ErrMailUnsubscribeHeader) && folder != MailFolderSent {
+						continue
+					}
+					return nil, nil, "", err
+				}
+				if folder == MailFolderSent {
+					for _, name := range []string{"To", "Cc", "Bcc"} {
+						for _, value := range header.Values(name) {
+							addresses, _ := mail.ParseAddressList(value)
+							for _, recipient := range addresses {
+								address, _ := mailBlockAddress(recipient.Address)
+								protected[address] = true
+							}
+						}
+					}
+					continue
+				}
+				if item == nil {
+					continue
+				}
+				address, _ := mailBlockAddress(item.address)
+				item.received = at
+				if direct {
+					item.direct = true
+					item.target = ""
+					return []*mailBlockMessage{item}, own, message.Id, nil
+				}
+				item.protected = item.protected || protected[address] || message.Trust == "member"
+				if ref.Id == only {
+					selected = message.Id
+				}
+				messages = append(messages, item)
+			}
+			if older || page.Next == nil {
+				break
+			}
+			args.After = page.Next
+		}
+	}
+	return messages, own, selected, nil
+}
+
+// Resumes unfinished work before scanning the inbox for eligible senders.
+func (self *MailClient) beginBlockBatch(ctx context.Context, only Id) (*MailBlockBatch, error) {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if records := book.open(); len(records) > 0 {
+		if only != (Id{}) {
+			return nil, ErrMailBlockChoice
+		}
+		return mailBlockBatchOf(records, true, false), nil
+	}
+	messages, own, ref, err := self.scanBlockMessages(ctx, only)
+	if err != nil {
+		return nil, err
+	}
+	if only != (Id{}) && ref == "" {
+		return nil, ErrMailBlockChoice
+	}
+	now := self.clock.Now()
+	candidates := mailBlockCandidates(now, messages, book.covered(now), own, ref)
+	if ref == "" {
+		// A Later choice returns after unseen candidates. Otherwise the same
+		// twelve skipped senders could permanently hide the rest.
+		later := func(key string) int64 {
+			if record := book.decisions[key]; record != nil && record.Card.Decision == "later" {
+				return record.Finished
+			}
+			return 0
+		}
+		slices.SortStableFunc(candidates, func(a, b *mailBlockCandidate) int { return cmp.Compare(later(a.card.Key), later(b.card.Key)) })
+		if mailbox, err := self.mailboxId(); err == nil {
+			candidates = self.blockCounts(mailbox, now, 0, 0).reduceSpam(candidates)
+		}
+	}
+	if ref != "" {
+		if len(candidates) != 1 {
+			return nil, ErrMailBlockChoice
+		}
+		previous := book.decisions[candidates[0].card.Key]
+		candidates[0].fromMessage = previous == nil
+		if previous != nil && (previous.blocked() || previous.State == "kept") {
+			return nil, ErrMailBlockChoice
+		}
+	}
+	return book.start(ctx, candidates)
+}
+
+// The open batch on any owner device, or a newly selected batch.
+func (self *MailClient) GetBlockBatch(ctx context.Context) (*MailBlockBatch, error) {
+	return self.beginBlockBatch(ctx, Id{})
+}
+
+// A single card for the message's sender, including a personal address.
+func (self *MailClient) BlockSender(ctx context.Context, messageId Id) (*MailBlockBatch, error) {
+	if messageId == (Id{}) {
+		return nil, ErrMailBlockChoice
+	}
+	return self.beginBlockBatch(ctx, messageId)
+}
+
+// Stages one choice in the mailbox so another owner device can resume it.
+func (self *MailClient) DecideBlock(ctx context.Context, key, choice string) error {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return err
+	}
+	return book.decide(ctx, key, choice)
+}
+
+// Commits the choices together before publishing the receiver set and scheduling work.
+func (self *MailClient) FinishBlockBatch(ctx context.Context) (*MailBlockBatch, error) {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return nil, err
+	}
+	batch, err := book.finish(ctx, self.clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	if mailbox, err := self.mailboxId(); err == nil {
+		for _, card := range batch.Cards {
+			record := book.decisions[card.Key]
+			if record.FromMessage && record.blocked() {
+				self.blockCounts(mailbox, self.clock.Now(), 0, 1)
+			}
+		}
+	}
+	if err := self.publishMailBlocks(ctx, book); err != nil {
+		return batch, err
+	}
+	self.changedMailBlocks()
+	return batch, nil
+}
+
+// The latest completed decisions and their current outcomes.
+func (self *MailClient) GetBlockHistory(ctx context.Context) (*MailBlockHistory, error) {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return book.history(), nil
+}
+
+// Removes one sender from the active set and publishes its replacement.
+func (self *MailClient) Unblock(ctx context.Context, key string) error {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return err
+	}
+	if err := book.unblock(ctx, key); err != nil {
+		return err
+	}
+	if mailbox, err := self.mailboxId(); err == nil {
+		self.blockCounts(mailbox, self.clock.Now(), 1, 0)
+	}
+	return self.publishMailBlocks(ctx, book)
+}
+
+// Wakes the mail component after a choice or a relevant repo change.
+func (self *MailClient) changedMailBlocks() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.notifyWithLock()
+}

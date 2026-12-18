@@ -1,0 +1,497 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The only block data a receiver gets (§15.9.2, D-BW-5). The repo is
+// member-owned. A reader needs its device's own ReaderKey even when it
+// holds the repo key, so an audit read never opens the set.
+package sidecar
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+const mailBlockFile = "block.json"
+const mailBlockPurpose = "mail/block.json"
+const mailBlockFileMaxBytes = 4 * 1024 * 1024
+
+// An authenticated ciphertext and a separately sealed content key for each receiver.
+type mailBlockEnvelope struct {
+	Readers DeviceSealedSecret `json:"readers"`
+	Data    []byte             `json:"data"`
+}
+
+// A padded set can exceed 128 KiB. Seal its one random content key to
+// each receiver, keeping just one authenticated copy of the tags.
+func mailBlockCipher(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// One intended device and the signed encryption key it serves now.
+type mailBlockReader struct {
+	device Id
+	key    *GkmReaderKey
+}
+
+// A new ReaderKey must cause a new envelope even with unchanged sender tags.
+func mailBlockReaders(ctx context.Context, sealer *DeviceSealer, repo Id, receivers []Id, now time.Time) ([]mailBlockReader, error) {
+	if len(receivers) > sealer.settings.EntryMaxCount {
+		return nil, errMailBlockInvalid
+	}
+	var readers []mailBlockReader
+	var served []*bridge.Signed
+	if len(receivers) != 0 {
+		var err error
+		served, err = sealer.host.servedReaderKeys(ctx, repo, receivers)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(served) != len(receivers) {
+		return nil, ErrDeviceSealNoReaderKey
+	}
+	for i, device := range receivers {
+		identity, err := sealer.host.identityKey(device)
+		if err != nil {
+			return nil, err
+		}
+		if served[i] == nil || len(identity) == 0 {
+			return nil, ErrDeviceSealNoReaderKey
+		}
+		reader, err := CheckGkmReaderKey(served[i], device, identity, now.UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		readers = append(readers, mailBlockReader{device: device, key: reader})
+	}
+	return readers, nil
+}
+
+// Binds the padded set to this repo and its current receivers.
+func mailBlockSeal(sealer *DeviceSealer, repo Id, set *mailBlockSet, readers []mailBlockReader) ([]byte, error) {
+	if !set.valid() {
+		return nil, errMailBlockInvalid
+	}
+	content, err := json.Marshal(set)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(content)
+	key := make([]byte, 32)
+	defer clear(key)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	box, err := mailBlockCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	sealed := mailBlockEnvelope{
+		Readers: DeviceSealedSecret{Purpose: mailBlockPurpose, Platform: DeviceSealPlatformAny},
+		Data:    box.Seal(nil, nil, content, repo[:]),
+	}
+	for _, target := range readers {
+		reader := target.key
+		entry, err := sealer.sealEntry(repo, mailBlockPurpose, target.device, reader.PublicKey, reader.KeySha256, reader.Body.GetNotAfter(), key)
+		if err != nil {
+			return nil, err
+		}
+		sealed.Readers.putEntry(entry)
+	}
+	return json.Marshal(sealed)
+}
+
+// Verifies the device entry, ciphertext and expected mailbox before use.
+func mailBlockOpen(sealer *DeviceSealer, device, repo, mailbox Id, content []byte) (*mailBlockSet, error) {
+	var sealed mailBlockEnvelope
+	if len(content) > mailBlockFileMaxBytes || json.Unmarshal(content, &sealed) != nil || sealed.Readers.Purpose != mailBlockPurpose || sealed.Readers.check(sealer.settings) != nil {
+		return nil, errMailBlockInvalid
+	}
+	entry := sealed.Readers.Entry(device)
+	if entry == nil {
+		return nil, ErrDeviceSealNoEntry
+	}
+	key, err := sealer.openEntry(repo, mailBlockPurpose, entry)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	if len(key) != 32 {
+		return nil, errMailBlockInvalid
+	}
+	box, err := mailBlockCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	data, err := box.Open(nil, nil, sealed.Data, repo[:])
+	if err != nil {
+		return nil, errMailBlockInvalid
+	}
+	defer clear(data)
+	var set mailBlockSet
+	if json.Unmarshal(data, &set) != nil || !set.valid() || set.Mailbox != mailbox {
+		return nil, errMailBlockInvalid
+	}
+	return &set, nil
+}
+
+// Reserve one random repo id at the mailbox holder before any device
+// files its creation. The receipt is owner-only. It detects a changed
+// receiver set even when a departed receiver no longer has a live share.
+type mailBlockPublication struct {
+	Repo      Id     `json:"repo"`
+	Receivers []Id   `json:"receivers"`
+	Digest    []byte `json:"digest"`
+	KeyDigest []byte `json:"key_digest"`
+	Version   uint64 `json:"version"`
+	version   uint64
+}
+
+// The mailbox's private receipt for the one receiver repo.
+func mailBlockPublicationPath() string { return mailShardedPath(mailVaultFamily, "block-ref") }
+
+// Reads the receipt and reserves a repo id at the holder on first use.
+func (self *MailVault) blockPublication(ctx context.Context, create bool) (*mailBlockPublication, error) {
+	if err := self.consented(); err != nil {
+		return nil, err
+	}
+	holder := mailStoreHolderOf(self.store)
+	path := mailBlockPublicationPath()
+	content, version, err := holder.readAtHolder(ctx, path, self.settings.EntryMaxByteCount)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		if !create {
+			return nil, nil
+		}
+		record := &mailBlockPublication{Repo: NewEvsRepoId()}
+		if err := record.save(ctx, self); err != nil {
+			if mailStoreConflictOn(err, path) {
+				return self.blockPublication(ctx, false)
+			}
+			return nil, err
+		}
+		return record, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var record mailBlockPublication
+	if json.Unmarshal(content, &record) != nil || record.Repo == (Id{}) {
+		return nil, errMailBlockInvalid
+	}
+	record.version = version
+	return &record, nil
+}
+
+// Commits the publication receipt only if its previous version still stands.
+func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) error {
+	if err := vault.consented(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(self)
+	if err != nil {
+		return err
+	}
+	versions, err := mailStoreHolderOf(vault.store).writeAtHolder(ctx, []*mailStoreWrite{{Path: mailBlockPublicationPath(), Content: data, IfVersion: self.version}})
+	if err != nil {
+		return err
+	}
+	self.version = versions[0]
+	return nil
+}
+
+// The serving devices for this member at the current verified policy and storage state.
+func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, member Id) ([]Id, error) {
+	if binding.Config == nil {
+		return nil, ErrMailUnbound
+	}
+	config, err := binding.Config()
+	if err != nil {
+		return nil, err
+	}
+	selected, known := MailDesignatedReceivers(config, binding.IndexerServices)
+	if !known {
+		return nil, ErrMailUnbound
+	}
+	network := mailNetworkIndexers(config, selected)
+	storage := self.storageState()
+	var devices []Id
+	for i := range state.sidecars {
+		device := &state.sidecars[i]
+		if !device.valid || device.revoked || device.parked || device.suspended || device.ephemeral {
+			continue
+		}
+		if storage != nil && storage.Mode == string(StorageModeNetwork) {
+			if storage.HolderId == nil || device.id != *storage.HolderId {
+				continue
+			}
+		} else {
+			if !state.MayListen(AclSidecarSubject(device.id), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed || !MailReceiverEligible(config, device.id, binding.IndexerServices) {
+				continue
+			}
+			if !state.ConsentedFor(device.id, member) && !slices.Contains(network, device.id) {
+				continue
+			}
+		}
+		devices = append(devices, device.id)
+	}
+	slices.SortFunc(devices, Id.Cmp)
+	return devices, nil
+}
+
+// Whether a device that held the previous key no longer serves the mailbox.
+func mailBlockDeparture(previous, current []Id) bool {
+	for _, id := range previous {
+		if !slices.Contains(current, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// Withdraws departed receivers and grants access only to current non-owner receivers.
+func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id) error {
+	row := state.repos[repo]
+	if row == nil || row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted || row.ownerId != member || binding.FileStatement == nil {
+		return ErrMailUnbound
+	}
+	shared := map[Id]bool{}
+	for _, share := range row.shares {
+		if !share.valid {
+			continue
+		}
+		shared[share.subject] = true
+		if !slices.Contains(devices, share.subject) && !state.ConsentedFor(share.subject, member) {
+			if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: repo.Bytes(), Subject: share.subject.Bytes()}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, device := range devices {
+		if !state.ConsentedFor(device, member) && !shared[device] {
+			if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: repo.Bytes(), Subject: device.Bytes()}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// An owner-only comparison of the real tags and receivers, independent of padding.
+func mailBlockDigest(key []byte, senders []mailBlockSender, readers []mailBlockReader) []byte {
+	slices.SortFunc(senders, func(a, b mailBlockSender) int {
+		if a.key() < b.key() {
+			return -1
+		}
+		if a.key() > b.key() {
+			return 1
+		}
+		return 0
+	})
+	digest := hmac.New(sha256.New, key)
+	for _, sender := range senders {
+		tag := sender.tag(key)
+		digest.Write(tag[:])
+	}
+	digest.Write([]byte{0})
+	for _, reader := range readers {
+		digest.Write(reader.device[:])
+		digest.Write(reader.key.KeySha256)
+	}
+	return digest.Sum(nil)
+}
+
+// Rotates on departure, conditionally writes the versionless file and updates local delivery.
+func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBook) error {
+	mailbox, err := self.mailboxId()
+	if err != nil {
+		return err
+	}
+	senders := book.blocks()
+	publication, err := book.vault.blockPublication(ctx, len(senders) != 0)
+	if err != nil || publication == nil {
+		return err
+	}
+	key, err := book.vault.blockKey(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	if self.sidecar == nil {
+		// An embedded host with no sidecar has only its local receiver.
+		publication.Version++
+		set, err := newMailBlockSet(mailbox, key, publication.Version, senders)
+		if err != nil {
+			return err
+		}
+		if err := publication.save(ctx, book.vault); err != nil {
+			return err
+		}
+		return self.blocks.install(set)
+	}
+	binding, _, state, err := self.state()
+	if err != nil {
+		return err
+	}
+	if binding.Evs == nil || !binding.Evs.Format2Admitted() {
+		return ErrMailUnbound
+	}
+	owner := book.vault.ownerMemberId
+	devices, err := self.blockReceivers(binding, state, owner)
+	if err != nil {
+		return err
+	}
+	repo := publication.Repo
+	if state.repos[repo] == nil {
+		if _, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo}); err != nil {
+			return err
+		}
+		state = binding.Engine.State()
+		if state == nil {
+			return ErrMailUnbound
+		}
+	}
+	if err := mailBlockShares(ctx, binding, state, owner, repo, devices); err != nil {
+		return err
+	}
+	keyDigest := sha256.Sum256(key)
+	if mailBlockDeparture(publication.Receivers, devices) && hmac.Equal(keyDigest[:], publication.KeyDigest) {
+		rotated, err := book.vault.blockKey(ctx, key)
+		if err != nil {
+			return err
+		}
+		clear(key)
+		key = rotated
+		defer clear(key)
+		keyDigest = sha256.Sum256(key)
+	}
+	store := deviceSealSidecarStore{sidecar: self.sidecar}
+	previous, err := store.readFile(ctx, repo, mailBlockFile, mailBlockFileMaxBytes)
+	if err != nil {
+		return err
+	}
+	sealer, err := newSidecarDeviceSealer(self.sidecar)
+	if err != nil {
+		return err
+	}
+	readers, err := mailBlockReaders(ctx, sealer, repo, devices, self.clock.Now())
+	if err != nil {
+		return err
+	}
+	digest := mailBlockDigest(key, senders, readers)
+	write := &deviceSealWrite{Path: mailBlockFile, Versionless: true}
+	var head *evsSecretWriteHead
+	if previous != nil {
+		head = &previous.head
+		write.IfVersion = previous.Version
+		if hmac.Equal(publication.Digest, digest) && publication.Version == previous.Version {
+			return nil
+		}
+	}
+	version := write.IfVersion + 1
+	set, err := newMailBlockSet(mailbox, key, version, senders)
+	if err != nil {
+		return err
+	}
+	write.Content, err = mailBlockSeal(sealer, repo, set, readers)
+	if err != nil {
+		return err
+	}
+	if err := book.vault.consented(); err != nil {
+		return err
+	}
+	if err := store.write(ctx, repo, []*deviceSealWrite{write}, head); err != nil {
+		return err
+	}
+	if slices.Contains(devices, self.sidecarId) {
+		if err := self.blocks.install(set); err != nil {
+			return err
+		}
+	}
+	publication.KeyDigest = keyDigest[:]
+	publication.Digest = digest
+	publication.Receivers = devices
+	publication.Version = version
+	return publication.save(ctx, book.vault)
+}
+
+// Trusted state supplies the repo and mailbox owners. The envelope cannot
+// nominate a mailbox. An unreadable update leaves the last good set in use.
+func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
+	if self.sidecar == nil {
+		return
+	}
+	sealer, err := newSidecarDeviceSealer(self.sidecar)
+	if err != nil {
+		return
+	}
+	store := deviceSealSidecarStore{sidecar: self.sidecar}
+	for repo, row := range state.repos {
+		if row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted {
+			continue
+		}
+		reader := state.ConsentedFor(self.sidecarId, row.ownerId)
+		for _, share := range row.shares {
+			if share.valid && share.subject == self.sidecarId && (share.expiresMs == 0 || self.clock.Now().UnixMilli() < share.expiresMs) {
+				reader = true
+			}
+		}
+		if !reader {
+			continue
+		}
+		mailbox, _, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(record *protocol.AclRepo) bool { return mailRepoOwnedBy(record, row.ownerId) })
+		if !found {
+			continue
+		}
+		file, err := store.readFile(ctx, repo, mailBlockFile, mailBlockFileMaxBytes)
+		if err != nil || file == nil {
+			continue
+		}
+		set, err := mailBlockOpen(sealer, self.sidecarId, repo, mailbox, file.Content)
+		if err == nil {
+			_ = self.blocks.install(set)
+		}
+	}
+}
+
+// Watch evs head-change pushes without doing storage work in the callback.
+func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() {
+	if run.env == nil || run.env.Subprotocol == nil {
+		return func() {}
+	}
+	remove, err := run.env.Subprotocol.Subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
+		if !notice.Resync && notice.Kind != uint32(protocol.MessageType_EVS_HEAD_CHANGED) {
+			return
+		}
+		repo, err := ParseId(strings.TrimPrefix(notice.Topic, PushTopicEvsPrefix))
+		if err != nil {
+			return
+		}
+		_, _, state, err := self.state()
+		if err != nil {
+			return
+		}
+		row := state.repos[repo]
+		if row != nil && (row.kind == protocol.RepoKind_REPO_KIND_SECRET || (row.kind == protocol.RepoKind_REPO_KIND_MAILBOX && state.ConsentedFor(self.sidecarId, row.ownerId))) {
+			self.changedMailBlocks()
+		}
+	})
+	if err != nil {
+		return func() {}
+	}
+	return remove
+}

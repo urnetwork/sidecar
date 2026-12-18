@@ -83,6 +83,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
+	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
 	// §8's verified state, through the device's own engine.
@@ -270,6 +272,7 @@ type MailClientArgs struct {
 
 // The mail on one device for one network. See the file header.
 type MailClient struct {
+	blocks    mailBlockCache
 	networkId Id
 	sidecarId Id
 	store     SidecarStore

@@ -1,0 +1,48 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The native and remote SDKs use the same owner operations. This is
+// available only over a confirmed app call, never as an agent tool.
+package sidecar
+
+import "context"
+
+// One confirmed operation shared by local and remote application calls.
+type MailBlockRequest struct {
+	Network   string `json:"network,omitempty"`
+	Action    string `json:"action"`
+	Key       string `json:"key,omitempty"`
+	Choice    string `json:"choice,omitempty"`
+	MessageId *Id    `json:"message_id,omitempty"`
+}
+
+// The optional answer to an operation, with neither keys nor request destinations.
+type MailBlockResult struct {
+	Batch   *MailBlockBatch   `json:"batch,omitempty"`
+	History *MailBlockHistory `json:"history,omitempty"`
+}
+
+// Rejects mixed or incomplete arguments before dispatching an owner operation.
+func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequest) (*MailBlockResult, error) {
+	if request == nil || (request.MessageId != nil) != (request.Action == "sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") {
+		return nil, ErrMailBlockChoice
+	}
+	result := &MailBlockResult{}
+	var err error
+	switch request.Action {
+	case "batch":
+		result.Batch, err = self.GetBlockBatch(ctx)
+	case "decide":
+		err = self.DecideBlock(ctx, request.Key, request.Choice)
+	case "finish":
+		result.Batch, err = self.FinishBlockBatch(ctx)
+	case "history":
+		result.History, err = self.GetBlockHistory(ctx)
+	case "unblock":
+		err = self.Unblock(ctx, request.Key)
+	case "sender":
+		result.Batch, err = self.BlockSender(ctx, *request.MessageId)
+	default:
+		err = ErrMailBlockChoice
+	}
+	return result, err
+}

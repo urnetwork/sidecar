@@ -1,0 +1,511 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/textproto"
+	"testing"
+	"time"
+)
+
+func TestMailBlockRetryWindowAndExit(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	job := mailBlockDecision{Card: MailBlockCard{Unsubscribe: "post"}, Finished: now.Add(-7 * 24 * time.Hour).UnixMilli(), State: "approval"}
+	job.next(now, time.Minute)
+	if !job.deadline().IsZero() || job.State != "approval" {
+		t.Fatal("approval started retry window")
+	}
+	job.FirstAttempt = now.UnixMilli()
+	at := now
+	for i, delay := range []time.Duration{time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour, 6 * time.Hour} {
+		job.postResult(at, []int{0, 408, 429, 503, 500}[i])
+		at = at.Add(delay)
+		if job.State != "pending" || job.NextTry != at.UnixMilli() {
+			t.Fatalf("attempt %d, %+v", i, job)
+		}
+	}
+	for _, status := range []int{301, 302, 307, 400, 403, 404, 410} {
+		job.postResult(at, status)
+		if job.State != "failed" || job.NextTry != 0 {
+			t.Fatalf("status %d", status)
+		}
+	}
+	job.postResult(at, 204)
+	if job.State != "unsubscribed" || job.NextTry != 0 {
+		t.Fatal("success")
+	}
+	job.postResult(now.Add(47*time.Hour), 503)
+	if job.NextTry != now.Add(48*time.Hour).UnixMilli() {
+		t.Fatal("deadline cap")
+	}
+	job.postResult(now.Add(48*time.Hour), 503)
+	if job.State != "failed" || job.NextTry != 0 {
+		t.Fatal("deadline")
+	}
+	first, second := NewId(), NewId()
+	job.LastExit = first
+	count := 0
+	open := func(context.Context) (FetchSession, error) {
+		count++
+		if count < 3 {
+			return &testBlockExit{id: first}, nil
+		}
+		return &testBlockExit{id: second}, nil
+	}
+	session, err := job.differentExit(open)(t.Context())
+	if err != nil || count != 3 || job.LastExit != second {
+		t.Fatalf("another exit %d %v", count, err)
+	}
+	session.Close()
+	if _, err := job.differentExit(open)(t.Context()); !errors.Is(err, ErrMailUnsubscribeEgress) {
+		t.Fatal("reused an exit")
+	}
+}
+
+type testBlockExit struct {
+	testMailUnsubscribeSession
+	id Id
+}
+
+func (self *testBlockExit) Exit() (Id, string) { return self.id, "US" }
+
+func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
+	ctx := t.Context()
+	store := newMailVaultTestStore()
+	first := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	second := newMailVaultTestDevice(t, store, testMailVaultOtherId, nil)
+	now := first.clock.Now()
+	book, err := first.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 1), nil, nil, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := batch.Cards[0].Key
+	if err := book.decide(ctx, key, "unsubscribe_block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.finish(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := second.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := book.claim(ctx, book.decisions[key], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.claim(ctx, stale.decisions[key], now); err == nil {
+		t.Fatal("stale claim succeeded")
+	}
+	next, err := second.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.decisions[key].due(now.Add(10*time.Minute - time.Millisecond)) {
+		t.Fatal("claim expired early")
+	}
+	takeover, err := next.claim(ctx, next.decisions[key], now.Add(10*time.Minute))
+	if err != nil || !bytes.Equal(current.effectKey(), takeover.effectKey()) || takeover.Claim != testMailVaultOtherId {
+		t.Fatalf("takeover %v", err)
+	}
+	current.State = "unsubscribed"
+	if err := book.save(ctx, []*mailBlockDecision{current}, true); err == nil {
+		t.Fatal("stale owner wrote")
+	}
+}
+
+func TestMailBlockSlippedDeliveryAndSuppression(t *testing.T) {
+	ctx := t.Context()
+	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
+	now := device.clock.Now()
+	book, err := device.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 1), nil, nil, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := batch.Cards[0].Key
+	header := textproto.MIMEHeader{}
+	header.Set("From", "other@example.org")
+	header.Set("List-Id", "<Letters0.example>")
+	if err := book.decide(ctx, key, "block"); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := device.vault.blockDelivery(ctx, nil, header); err != nil || result.blocked {
+		t.Fatal("blocked before Done", err)
+	}
+	if _, err := book.finish(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := device.vault.blockDelivery(ctx, nil, header); err != nil || !result.blocked {
+		t.Fatal("missed blocked list", err)
+	}
+	if err := book.unblock(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := device.vault.blockDelivery(ctx, nil, header); err != nil || result.blocked {
+		t.Fatal("still blocked", err)
+	}
+	if !book.covered(now.AddDate(0, 0, 89))[key] || book.covered(now.AddDate(0, 0, 90))[key] {
+		t.Fatal("90-day suppression")
+	}
+}
+
+func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
+	world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	now := world.client.clock.Now()
+	clock := &mailTestClock{now: now}
+	world.client.clock = clock
+	list.answer(503)
+	result, err := world.client.Unsubscribe(t.Context(), ref, &MailUnsubscribeArgs{Confirmed: true})
+	if err != nil || result.State != MailUnsubscribeStateQueued || len(list.taken()) != 1 {
+		t.Fatalf("first attempt %v %+v", err, result)
+	}
+	book, err := world.client.blockBook(t.Context())
+	if err != nil || len(book.decisions) != 1 {
+		t.Fatalf("retry job %v", err)
+	}
+	for _, job := range book.decisions {
+		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(now) {
+			t.Fatalf("incorrect standalone job %+v", job)
+		}
+		list.answer(200)
+		clock.now = now.Add(time.Minute)
+		if err := world.client.blockWork(t.Context(), book, job, clock.now); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.taken()) != 2 || book.decisions[job.Card.Key].State != "unsubscribed" {
+			t.Fatalf("retry %+v", book.decisions[job.Card.Key])
+		}
+	}
+}
+
+func TestMailBlockMessageUnsubscribeUsesSignedMailtoWithoutBlocking(t *testing.T) {
+	shape := testMailUnsubscribeDefault()
+	shape.noPost = true
+	shape.list = "<mailto:remove@example.net?subject=leave&cc=other@example.net>"
+	shape.signatures[0].headers = "from:to:subject:list-unsubscribe"
+	world, list, ref := newTestMailUnsubscribeWorld(t, shape)
+	for range 2 {
+		result, err := world.client.Unsubscribe(t.Context(), ref, &MailUnsubscribeArgs{Confirmed: true})
+		if err != nil || result.State != MailUnsubscribeStateQueued {
+			t.Fatalf("mail reply %+v %v", result, err)
+		}
+	}
+	book, err := world.client.blockBook(t.Context())
+	if err != nil || len(book.decisions) != 1 || len(book.blocks()) != 0 || list.dialCount() != 0 {
+		t.Fatalf("one message, no block or HTTP %v", err)
+	}
+	for _, record := range book.decisions {
+		if record.Inbox != testMailIngestRecipient || record.Card.Unsubscribe != "mailto" || record.deadline().Sub(time.UnixMilli(record.Finished)) != 7*24*time.Hour {
+			t.Fatalf("wrong job %+v", record)
+		}
+	}
+}
+
+func TestMailBlockMonthlyCountsStayOnDevice(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	world := newMailClientTestWorld(t)
+	mailbox := world.enable()
+	for range 4 {
+		world.client.blockCounts(mailbox, now, 1, 0)
+	}
+	counts := world.client.blockCounts(mailbox, now, 0, 2)
+	if counts.Wrong != 4 || counts.Missed != 2 {
+		t.Fatalf("counts %+v", counts)
+	}
+	if world.client.blockCounts(NewId(), now, 0, 0) != (mailBlockCounts{}) || world.client.blockCounts(mailbox, now.AddDate(0, 1, 0), 0, 0) != (mailBlockCounts{}) {
+		t.Fatal("crossed month or mailbox")
+	}
+	var spam []*mailBlockCandidate
+	for range 12 {
+		spam = append(spam, &mailBlockCandidate{card: MailBlockCard{Kind: "spam"}})
+	}
+	if fewer := counts.reduceSpam(spam); len(fewer) != 8 {
+		t.Fatalf("spam cards %d", len(fewer))
+	}
+}
+
+func TestMailBlockHistoryChangeWaitsForDone(t *testing.T) {
+	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
+	ctx, now := t.Context(), device.clock.Now()
+	book, err := device.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := book.start(ctx, mailBlockCandidates(now, testBlockMessages(now, 1), nil, nil, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := batch.Cards[0].Key
+	if err := book.decide(ctx, key, "block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.finish(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.decide(ctx, key, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if len(book.blocks()) != 1 || book.history().Entries[0].State != "blocked" {
+		t.Fatal("changed before Done")
+	}
+	resumed, err := device.vault.blockBook(ctx)
+	if err != nil || len(resumed.open()) != 1 || resumed.open()[0].Card.Decision != "keep" {
+		t.Fatalf("resumed change %v", err)
+	}
+	if _, err := resumed.finish(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.blocks()) != 0 || resumed.history().Entries[0].State != "kept" {
+		t.Fatal("change missing")
+	}
+}
+
+func TestMailBlockLateBounceAndSignedLink(t *testing.T) {
+	if mailBlockBounced([]*SmtpDomainOutcome{{Outcome: SmtpOutcomeDeferred}, {Outcome: SmtpOutcomeSent}}) {
+		t.Fatal("delivery or deferral became a failure")
+	}
+	if !mailBlockBounced([]*SmtpDomainOutcome{{Outcome: SmtpOutcomeRefused}}) {
+		t.Fatal("missed permanent delivery refusal")
+	}
+	header := textproto.MIMEHeader{}
+	header.Set("List-Subscribe", "<https://example.org/subscribe>")
+	item := &mailBlockMessage{}
+	item.method(t.Context(), header, nil, nil, false)
+	if item.subscribe != "https://example.org/subscribe" || item.unsubscribe != "" {
+		t.Fatal("list link missing from block-only choice")
+	}
+}
+
+func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
+	world, list, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	ctx, client := t.Context(), world.client
+	clock := client.clock.(*mailTestClock)
+	mailbox, err := client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 || batch.Cards[0].Unsubscribe != "post" {
+		t.Fatalf("batch %+v, %v", batch, err)
+	}
+	key := batch.Cards[0].Key
+	if err := client.DecideBlock(ctx, key, "unsubscribe_block"); err != nil {
+		t.Fatal(err)
+	}
+	book, err := client.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := book.decisions[key].Sender
+	blocked := func() bool {
+		return client.blocks.active(mailbox).contains(sender.Kind, sender.Value)
+	}
+	if blocked() {
+		t.Fatal("staged card changed the receiver")
+	}
+	world.gate.pending = true
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !blocked() || len(list.taken()) != 0 {
+		t.Fatal("Done must activate the block without a network request")
+	}
+	advance := func() *mailBlockDecision {
+		t.Helper()
+		book, err := client.blockBook(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.blockWork(ctx, book, book.decisions[key], clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return book.decisions[key]
+	}
+	if job := advance(); job.State != "approval" || job.FirstAttempt != 0 || len(list.taken()) != 0 {
+		t.Fatalf("waiting %+v", job)
+	}
+	world.gate.pending = false
+	clock.now = clock.now.Add(time.Minute)
+	if job := advance(); job.State != "unsubscribed" || job.FirstAttempt != clock.Now().UnixMilli() || len(list.taken()) != 1 || !blocked() {
+		t.Fatalf("approved %+v", job)
+	}
+	if err := client.Unblock(ctx, key); err != nil || blocked() {
+		t.Fatalf("unblock %v", err)
+	}
+}
+
+func TestMailBlockReplyUsesOneApprovedEnvelope(t *testing.T) {
+	world, _, _ := newMailSendTestWorld(t)
+	ctx, client := t.Context(), world.client
+	signer := newTestMailOutboxSigner(world.device)
+	testMailSendBindOutbox(world, signer, testMailOutboxStanding(AbuseStandingStandard, true))
+	now := client.clock.Now().Truncate(time.Millisecond)
+	record := &mailBlockDecision{
+		Batch: NewId(), Inbox: testMailSendFrom, Finished: now.UnixMilli(),
+		Card:   MailBlockCard{Key: "list:news.example.net", Unsubscribe: "mailto", Decision: "unsubscribe_block"},
+		Target: "mailto:remove@example.net?subject=leave&cc=other@example.net",
+	}
+	for range 2 {
+		record.State = "pending"
+		if err := client.blockReply(ctx, record, now); err != nil || record.State != "queued" {
+			t.Fatalf("reply %s %v", record.State, err)
+		}
+	}
+	files := testMailSendOutbox(t, world)
+	file := files[string(record.effectKey())]
+	if len(files) != 1 || file == nil {
+		t.Fatalf("queued %d replies", len(files))
+	}
+	defer file.Close()
+	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte {
+		if sidecarId == world.device {
+			return signer.publicKey()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := verified.Message
+	if len(message.Recipients) != 1 || message.Recipients[0] != "remove@example.net" || !message.ApprovalNotAfter.Equal(now.Add(7*24*time.Hour)) {
+		t.Fatalf("recipients %v until %v", message.Recipients, message.ApprovalNotAfter)
+	}
+	if testMailSendRead(t, world, MailFolderSent, "leave") != nil {
+		t.Fatal("automatic reply started a thread")
+	}
+	if client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, message.Recipients) {
+		t.Fatal("reply approved future mail")
+	}
+}
+
+func TestMailBlockDeniedApprovalIsFinal(t *testing.T) {
+	world, list, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	ctx, client := t.Context(), world.client
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 {
+		t.Fatalf("batch %+v %v", batch, err)
+	}
+	key := batch.Cards[0].Key
+	if err := client.DecideBlock(ctx, key, "unsubscribe_block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	book, err := client.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.gate.refusal = ErrApprovalDenied
+	now := client.clock.Now()
+	if err := client.blockWork(ctx, book, book.decisions[key], now); err != nil {
+		t.Fatal(err)
+	}
+	job := book.decisions[key]
+	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(now.Add(time.Hour)) || len(list.taken()) != 0 {
+		t.Fatalf("denied job %+v", job)
+	}
+}
+
+func TestMailBlockOldReceiverFilesOnlyInTrash(t *testing.T) {
+	shape := testMailUnsubscribeDefault()
+	world, list, _ := newTestMailUnsubscribeWorld(t, shape)
+	ctx, client := t.Context(), world.client
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 {
+		t.Fatalf("batch %+v, %v", batch, err)
+	}
+	if err := client.DecideBlock(ctx, batch.Cards[0].Key, "block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := world.ingest
+	announced := len(old.messages)
+	deposit := old.depositMessage(shape.raw("Late arrival"))
+	pass := old.ingest(old.ingestor(func(args *MailIngestArgs) {
+		args.blockDelivery = client.mailBlockIngest
+	}))
+	if pass.Ingested != 1 || pass.Consumed != 1 || len(old.messages) != announced || len(list.taken()) != 0 {
+		t.Fatalf("old receiver %+v notifications %d", pass, len(old.messages)-announced)
+	}
+	view := NewMailView(&MailViewArgs{MailboxId: old.repoId, Mailbox: old.store, Settings: DefaultMailStoreSettings()})
+	trash, err := view.List(ctx, &MailListArgs{Folder: MailFolderTrash})
+	if err != nil || len(trash.Entries) != 1 {
+		t.Fatalf("trash %+v, %v", trash, err)
+	}
+	entry := trash.Entries[0]
+	if mailEntryId(entry.Entry) != deposit.id || entry.Flags == nil || entry.Flags.Seen || !entry.Flags.HasLabel(MailLabelBlocked) {
+		t.Fatal("missing blocked, unread message")
+	}
+	inbox, err := view.List(ctx, &MailListArgs{Folder: MailFolderInbox})
+	if err != nil || len(inbox.Entries) != 3 {
+		t.Fatalf("inbox %+v, %v", inbox, err)
+	}
+	notice := testMailIngestTrailer(old.receiverId, nil)
+	notice.MailFrom = nil
+	if delivery, err := client.mailBlockIngest(ctx, old.repoId, notice, nil); err != nil || delivery.blocked {
+		t.Fatalf("blocked a delivery notice %v", err)
+	}
+}
+
+// B26 lets the person refuse the sender of a received message. A message
+// outside the batch cannot authorize an unsubscribe or train the filter.
+func TestMailBlockSenderOutsideBatch(t *testing.T) {
+	for _, location := range []string{"archive", "trash", "old"} {
+		t.Run(location, func(t *testing.T) {
+			world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+			client, ctx := world.client, t.Context()
+			if location == "old" {
+				client.clock = &mailTestClock{now: client.clock.Now().AddDate(0, 0, 61)}
+			} else {
+				yes := true
+				flags := &MailInboxFlags{Archive: &yes}
+				if location == "trash" {
+					flags = &MailInboxFlags{Trash: &yes}
+				}
+				if _, err := client.SetMessageFlags(ctx, []MailMessageRef{ref}, flags); err != nil {
+					t.Fatal(err)
+				}
+			}
+			batch, err := client.GetBlockBatch(ctx)
+			if err != nil || len(batch.Cards) != 0 {
+				t.Fatalf("outside message offered in batch %+v %v", batch, err)
+			}
+			selected, err := client.BlockSender(ctx, ref.Id)
+			if err != nil || len(selected.Cards) != 1 {
+				t.Fatalf("explicit sender %+v %v", selected, err)
+			}
+			card := selected.Cards[0]
+			if card.Unsubscribe != "none" || card.Messages != 1 || list.dialCount() != 0 {
+				t.Fatalf("outside message prompted a request %+v", card)
+			}
+			book, err := client.blockBook(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decision := book.decisions[card.Key]
+			if decision == nil || len(decision.Refs) != 0 || decision.Target != "" {
+				t.Fatalf("outside message offered to worker %+v", decision)
+			}
+			if err := client.DecideBlock(ctx, card.Key, "unsubscribe_block"); !errors.Is(err, ErrMailBlockChoice) {
+				t.Fatalf("accepted unsubscribe %v", err)
+			}
+			if err := client.DecideBlock(ctx, card.Key, "block"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

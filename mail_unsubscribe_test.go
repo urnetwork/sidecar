@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -113,6 +114,8 @@ type testMailUnsubscribeSession struct {
 	list *testMailUnsubscribeList
 }
 
+func (self *testMailUnsubscribeSession) Exit() (Id, string) { return NewId(), "US" }
+
 func (self *testMailUnsubscribeSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("192.0.2.80")}, nil
 }
@@ -191,7 +194,7 @@ func testMailUnsubscribeUse(client *MailClient, list *testMailUnsubscribeList) {
 	state.egress = list.egress
 }
 
-// The world with mail on, bo@ an id, the list's server as its way out, and one message of shape ingested; its ref.
+// The world with mail on, bo@ an id, the list's server as its way out, and three recent messages of shape ingested, newest first.
 func newTestMailUnsubscribeWorld(t *testing.T, shape *testMailUnsubscribeShape) (*mailClientTestWorld, *testMailUnsubscribeList, MailMessageRef) {
 	t.Helper()
 	world := newMailClientTestWorld(t)
@@ -201,10 +204,18 @@ func newTestMailUnsubscribeWorld(t *testing.T, shape *testMailUnsubscribeShape) 
 	}
 	list := newTestMailUnsubscribeList(t)
 	testMailUnsubscribeUse(world.client, list)
-	world.ingest.depositMessage(shape.raw("Weekly list"))
+	clock := &mailTestClock{now: time.UnixMilli(int64(testMailIngestReceiveMillis)).Add(time.Hour)}
+	world.client.clock = clock
+	world.client.partsOverride = &mailCodesTestParts{
+		mailClientTestParts: &mailClientTestParts{world: world}, vaultStore: newMailVaultTestStore(),
+		authority: newMailVaultTestAuthority(world.device, world.member), clock: clock,
+	}
+	for _, subject := range []string{"Weekly list", "Weekly list two", "Weekly list three"} {
+		world.ingest.depositMessage(shape.raw(subject))
+	}
 	world.ingestAll(mailboxId)
 	page, err := world.client.ListSelected(t.Context(), &MailInboxSelect{Inboxes: true}, &MailListArgs{Folder: MailFolderInbox})
-	if err != nil || len(page.Messages) != 1 {
+	if err != nil || len(page.Messages) != 3 {
 		t.Fatalf("the inbox %+v, %v", page, err)
 	}
 	ref, err := ParseMailMessageRef(page.Messages[0].Id)
@@ -305,13 +316,17 @@ func TestMailUnsubscribeSendsTheFixedFormOnceApproved(t *testing.T) {
 	}
 }
 
-// A list that answers anything but a 2xx, a redirect among them, reads refused, and the redirect is never followed.
-func TestMailUnsubscribeKeepsOnlySentOrRefused(t *testing.T) {
+// A redirect or permanent refusal stops. A temporary failure waits for another exit.
+func TestMailUnsubscribeRetriesOnlyTransientFailures(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusNotFound, http.StatusInternalServerError} {
 		world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
 		list.answer(status)
 		result, err := world.client.Unsubscribe(t.Context(), ref, &MailUnsubscribeArgs{Confirmed: true})
-		if err != nil || result.State != MailUnsubscribeStateRefused || result.Status != status {
+		want := MailUnsubscribeStateRefused
+		if status == http.StatusInternalServerError {
+			want = MailUnsubscribeStateQueued
+		}
+		if err != nil || result.State != want || result.Status != status {
 			t.Errorf("status %d: %+v, %v", status, result, err)
 		}
 		if taken := list.taken(); len(taken) != 1 {
@@ -328,10 +343,15 @@ func TestMailUnsubscribeRefusesBeforeAnythingLeaves(t *testing.T) {
 		want  error
 	}{
 		{name: "no list field", shape: func(shape *testMailUnsubscribeShape) { shape.list = "" }, want: ErrMailUnsubscribeHeader},
-		{name: "no post field", shape: func(shape *testMailUnsubscribeShape) { shape.noPost = true }, want: ErrMailUnsubscribeHeader},
+		{name: "no post field", shape: func(shape *testMailUnsubscribeShape) {
+			shape.noPost = true
+			shape.list = "<https://example.com/confirm>"
+		}, want: ErrMailUnsubscribeHeader},
 		{name: "another post value", shape: func(shape *testMailUnsubscribeShape) { shape.post = "List-Unsubscribe=Yes" }, want: ErrMailUnsubscribeHeader},
 		{name: "an http link", shape: func(shape *testMailUnsubscribeShape) { shape.list = "<http://example.com/u/opaque-token>" }, want: ErrMailUnsubscribeTarget},
-		{name: "a mailto link alone", shape: func(shape *testMailUnsubscribeShape) { shape.list = "<mailto:leave@sender.example>" }, want: ErrMailUnsubscribeTarget},
+		{name: "ambiguous mailto addresses", shape: func(shape *testMailUnsubscribeShape) {
+			shape.list = "<mailto:one@sender.example>, <mailto:two@sender.example>"
+		}, want: ErrMailUnsubscribeTarget},
 		{name: "two https links", shape: func(shape *testMailUnsubscribeShape) {
 			shape.list = "<https://example.com/u/one>, <https://example.com/u/two>"
 		}, want: ErrMailUnsubscribeTarget},

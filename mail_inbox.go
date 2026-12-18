@@ -295,8 +295,9 @@ type MailInboxUnread struct {
 
 // What SetMessageFlags changes of each message it names; nil keeps what a message holds.
 type MailInboxFlags struct {
-	Seen    *bool `json:"seen,omitempty"`
-	Flagged *bool `json:"flagged,omitempty"`
+	fromBlock bool
+	Seen      *bool `json:"seen,omitempty"`
+	Flagged   *bool `json:"flagged,omitempty"`
 	// Into Trash, or out of it.
 	Trash *bool `json:"trash,omitempty"`
 	// Into the Archive folder, setting the archive label, or back out of it to the Inbox folder (QD-1477).
@@ -814,6 +815,7 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	for _, month := range months {
 		self.invalidateMonth(mailboxId, month)
 	}
+	self.noteBlockMoves(mailboxId, entries, flags)
 	result := &MailInboxFlagsResult{}
 	if flags.Verdict == "" {
 		return result, nil
