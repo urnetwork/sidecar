@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Recomputation and refresh order for the public evidence. Device choices stay local.
 package sidecar
 

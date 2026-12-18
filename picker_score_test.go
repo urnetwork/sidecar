@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Worked costs, conditional useful work and decimal truncation.
 package sidecar
 

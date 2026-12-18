@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Canonical task ids and the worker and mentor combinations eligible for comparison.
 package sidecar
 

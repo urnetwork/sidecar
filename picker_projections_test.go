@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Synthetic prices and observations exercise the same gates as signed inputs.
 package sidecar
 
