@@ -3756,7 +3756,9 @@ A person without hosted storage receives mail on one computer and reads and send
 - With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
   Change the sent copy's segment from another device before delivery. The conflicting push commits neither
   the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
-  that effect key, including across a restart (QD-1885, QD-1886, QD-1897).
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897). Only a prover claiming work
+  sets the heartbeat. With both local and internet recipients, take the holder offline before the copy
+  commits. No recipient gets mail, the caller keeps the draft and retry is safe (QD-2010).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
