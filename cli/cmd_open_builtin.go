@@ -86,6 +86,8 @@ func (self *urFileEditor) builtin(ctx context.Context, text, choice string) erro
 			return err
 		}
 		switch action {
+		case "detach":
+			return errUrFileDetach
 		case "save":
 			return self.save(ctx, string(view.text), choice)
 		case "export":
@@ -109,7 +111,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, ou
 		if err != nil || columns < 12 || rows < 3 {
 			return "", errUrNoTty
 		}
-		if _, err := io.WriteString(self.tty, view.frame(columns, rows, self.opened.Path)); err != nil {
+		if _, err := io.WriteString(self.tty, view.frame(columns, rows, self.status(view))); err != nil {
 			return "", err
 		}
 		key, _, err := reader.ReadRune()
@@ -119,6 +121,9 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, ou
 		changed := false
 		switch key {
 		case 4:
+			if self.console {
+				return "detach", nil
+			}
 			return "leave", nil
 		case 5:
 			return "export", nil
@@ -142,7 +147,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, ou
 			sequence := urFileEscape(reader)
 			switch sequence {
 			case "":
-				if view.find {
+				if view.find && !self.console {
 					view.find = false
 					continue
 				}

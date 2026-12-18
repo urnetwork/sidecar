@@ -35,10 +35,11 @@ func init() {
 
 // UI state for one editor, never a reusable credential.
 type urFileEditor struct {
-	host   string
-	tty    urTty
-	call   func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
-	opened *sidecar.FileEditorResult
+	console bool
+	host    string
+	tty     urTty
+	call    func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
+	opened  *sidecar.FileEditorResult
 }
 
 // Only the controlling terminal, never redirected input, makes a selection.
@@ -359,6 +360,16 @@ func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
 	if answer.Editor.State != "conflict" {
 		fmt.Fprintf(self.tty, "%s  %s\n", urSearchSafe(answer.Editor.State), urSearchSafe(answer.Editor.Path))
 		return nil
+	}
+	if self.console {
+		decision, err := self.consoleConflict(ctx, answer.Editor)
+		if err != nil || decision == "" {
+			return err
+		}
+		if decision == "resolve" {
+			return self.builtin(ctx, answer.Editor.Text, decision)
+		}
+		return self.save(ctx, "", decision)
 	}
 	fmt.Fprintln(self.tty, "Changed while you edited", urSearchSafe(answer.Editor.Writer))
 	for _, row := range strings.Split(answer.Editor.Text, "\n") {
