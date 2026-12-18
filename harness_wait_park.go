@@ -176,15 +176,16 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
-	file     *fileHoldWait
-	tier     string
-	dialog   *HarnessUiRequest
-	answer   *harnessDialogAnswer
-	view     HarnessParkedCall
-	agent    *harnessAgent
-	spec     *HarnessToolSpec
-	tool     HarnessTool
-	toolCall *HarnessPiToolCall
+	enclaveLaunch *EnclaveToolPending
+	file          *fileHoldWait
+	tier          string
+	dialog        *HarnessUiRequest
+	answer        *harnessDialogAnswer
+	view          HarnessParkedCall
+	agent         *harnessAgent
+	spec          *HarnessToolSpec
+	tool          HarnessTool
+	toolCall      *HarnessPiToolCall
 }
 
 // Every agent's parked calls.
@@ -295,7 +296,8 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		expires = policy.expiresAt(now, expires)
 	}
 	entry := &harnessParkedCall{
-		file: parked.File,
+		enclaveLaunch: call.enclaveLaunch,
+		file:          parked.File,
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
@@ -470,6 +472,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
 	call.parkable = func() bool { return true }
 	call.resumingTier = entry.tier
+	call.enclaveLaunch = entry.enclaveLaunch
 	call.dialogAnswer = entry.answer
 	entry.answer = nil
 	if entry.view.ApprovalId != (Id{}) {

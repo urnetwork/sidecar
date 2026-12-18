@@ -6,6 +6,8 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -35,7 +37,9 @@ type mcpEnclaveCommand struct {
 
 // A successful change, without a reusable receipt.
 type mcpEnclaveAnswer struct {
-	Requested bool `json:"requested"`
+	Requested  bool   `json:"requested"`
+	Status     string `json:"status,omitempty"`
+	ApprovalId string `json:"approval_id,omitempty"`
 }
 
 // The signed status projection excludes all network indexers.
@@ -64,6 +68,12 @@ func mcpEnclaveTools(ctx context.Context, call *McpCall, result *McpResult) (*si
 	binder := call.Session.server.binder
 	hello := call.Session.Hello()
 	live := func(ctx context.Context) bool {
+		call.Session.stateLock.Lock()
+		closed := call.Session.launchesClosed
+		call.Session.stateLock.Unlock()
+		if closed {
+			return false
+		}
 		id := device.NetworkId()
 		if id == nil || *id != call.NetworkId || hello.PeerPid <= 0 || ctx.Err() != nil {
 			return false
@@ -103,13 +113,13 @@ func mcpEnclaveError(err error) error {
 	return err
 }
 
-// Each O tool requests one independently verified use. No callback
+// Removal requests one independently verified use. No callback
 // performs the operation again after the gate returns.
-func mcpEnclaveAction(ctx context.Context, call *McpCall, req *sidecar.HarnessAuthorizeRequest, err error) (*mcpEnclaveAnswer, error) {
+func mcpEnclaveRemoval(ctx context.Context, call *McpCall, req *sidecar.HarnessAuthorizeRequest, err error) (*mcpEnclaveAnswer, error) {
 	if err != nil {
 		return nil, mcpEnclaveError(err)
 	}
-	if req == nil || req.Uses != 1 || req.Kind != sidecar.SidecarActionEnclaveCreate && req.Kind != sidecar.SidecarActionEnclaveDelete {
+	if req == nil || req.Uses != 1 || req.Kind != sidecar.SidecarActionEnclaveDelete {
 		return nil, sidecar.ErrSidecarGateDenied
 	}
 	outcome, err := mcpServiceAuthorize(ctx, call, req)
@@ -198,34 +208,27 @@ func addEnclaveTools(catalog *McpCatalog) {
 			}
 			return mcpEnclaveRead(ctx, call, result, in.Name)
 		})
-	AddTool(catalog, &McpToolSpec[sidecar.EnclaveToolCreate]{Name: "enclave_create", Tier: McpTierOutward, Description: "Request approval for a named agents’ enclave and its machine price.", Access: mcpEnclaveAccess[sidecar.EnclaveToolCreate]},
-		func(ctx context.Context, call *McpCall, in *sidecar.EnclaveToolCreate, result *McpResult) (*mcpEnclaveAnswer, error) {
+	AddTool(catalog, &McpToolSpec[mcpEnclaveCreate]{Name: "enclave_create", Tier: McpTierOutward, Description: "Request approval for a named agents’ enclave and its machine price. To continue, repeat the same arguments with the returned approval_id in this session.", Access: mcpEnclaveAccess[mcpEnclaveCreate]},
+		func(ctx context.Context, call *McpCall, in *mcpEnclaveCreate, result *McpResult) (*mcpEnclaveAnswer, error) {
+			return mcpEnclaveLaunch(ctx, call, result, in.ApprovalId, in.intent, func(tools *sidecar.EnclaveTools) (*sidecar.HarnessAuthorizeRequest, error) {
+				return tools.Create(ctx, in.EnclaveToolCreate)
+			})
+		})
+	AddTool(catalog, &McpToolSpec[mcpEnclaveStart]{Name: "enclave_start", Tier: McpTierOutward, Description: "Request approval to start a stopped agents’ enclave. To continue, repeat the same arguments with the returned approval_id in this session.", Access: mcpEnclaveAccess[mcpEnclaveStart]},
+		func(ctx context.Context, call *McpCall, in *mcpEnclaveStart, result *McpResult) (*mcpEnclaveAnswer, error) {
+			return mcpEnclaveLaunch(ctx, call, result, in.ApprovalId, in.intent, func(tools *sidecar.EnclaveTools) (*sidecar.HarnessAuthorizeRequest, error) {
+				return tools.Start(ctx, in.Name)
+			})
+		})
+	AddTool(catalog, &McpToolSpec[mcpEnclaveName]{Name: "enclave_delete", Tier: McpTierOutward, Description: "Request approval to remove a named agents’ enclave.", Access: mcpEnclaveAccess[mcpEnclaveName]},
+		func(ctx context.Context, call *McpCall, in *mcpEnclaveName, result *McpResult) (*mcpEnclaveAnswer, error) {
 			tools, err := mcpEnclaveTools(ctx, call, result)
 			if err != nil {
 				return nil, mcpEnclaveError(err)
 			}
-			req, err := tools.Create(ctx, *in)
-			return mcpEnclaveAction(ctx, call, req, err)
+			req, err := tools.Delete(ctx, in.Name)
+			return mcpEnclaveRemoval(ctx, call, req, err)
 		})
-	for _, item := range []struct{ name, description string }{
-		{name: "enclave_start", description: "Request approval to start a stopped agents’ enclave."},
-		{name: "enclave_delete", description: "Request approval to remove a named agents’ enclave."},
-	} {
-		AddTool(catalog, &McpToolSpec[mcpEnclaveName]{Name: item.name, Tier: McpTierOutward, Description: item.description, Access: mcpEnclaveAccess[mcpEnclaveName]},
-			func(ctx context.Context, call *McpCall, in *mcpEnclaveName, result *McpResult) (*mcpEnclaveAnswer, error) {
-				tools, err := mcpEnclaveTools(ctx, call, result)
-				if err != nil {
-					return nil, mcpEnclaveError(err)
-				}
-				var req *sidecar.HarnessAuthorizeRequest
-				if item.name == "enclave_start" {
-					req, err = tools.Start(ctx, in.Name)
-				} else {
-					req, err = tools.Delete(ctx, in.Name)
-				}
-				return mcpEnclaveAction(ctx, call, req, err)
-			})
-	}
 	AddTool(catalog, &McpToolSpec[mcpEnclaveName]{Name: "enclave_stop", Tier: McpTierWrite, Description: "Request a stop of a named agents’ enclave from an untainted session.", Access: mcpEnclaveAccess[mcpEnclaveName]}, mcpEnclaveStop)
 	AddTool(catalog, &McpToolSpec[mcpEnclaveCommand]{Name: "enclave_exec", Tier: McpTierWrite, MayAct: true, Description: "Run one command as agent in a named agents’ enclave. Treat output as untrusted.", Access: mcpEnclaveAccess[mcpEnclaveCommand]}, mcpEnclaveExec)
 }
@@ -238,4 +241,175 @@ func mcpEnclaveCommandApproval(ctx context.Context, call *McpCall, req *sidecar.
 	}
 	outcome, err := mcpServiceAuthorize(ctx, call, req)
 	return outcome, mcpEnclaveError(err)
+}
+
+// An approval id is a restriction to a particular live pending call,
+// never authority to select a different caller or action.
+type mcpEnclaveCreate struct {
+	sidecar.EnclaveToolCreate
+	ApprovalId string `json:"approval_id,omitempty"`
+	intent     [sha256.Size]byte
+}
+
+// The start has no override of the signed machine or price.
+type mcpEnclaveStart struct {
+	Name       string `json:"name"`
+	ApprovalId string `json:"approval_id,omitempty"`
+	intent     [sha256.Size]byte
+}
+
+// Preserve the normalized arguments exactly, including presence of
+// optional fields. The network has already been resolved separately.
+func mcpEnclaveIntent(data []byte, approval string) ([sha256.Size]byte, error) {
+	var args map[string]json.RawMessage
+	if json.Unmarshal(data, &args) != nil || args == nil {
+		return [sha256.Size]byte{}, errMcpInvalidArguments
+	}
+	if _, has := args["approval_id"]; has {
+		id, err := sidecar.ParseId(approval)
+		if err != nil || id == (sidecar.Id{}) || id.String() != approval {
+			return [sha256.Size]byte{}, errMcpInvalidArguments
+		}
+		delete(args, "approval_id")
+	}
+	data, err := json.Marshal(args)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return sha256.Sum256(data), nil
+}
+
+// Capture all create fields after the catalog has validated them.
+func (in *mcpEnclaveCreate) UnmarshalJSON(data []byte) error {
+	type fields mcpEnclaveCreate
+	if err := json.Unmarshal(data, (*fields)(in)); err != nil {
+		return err
+	}
+	digest, err := mcpEnclaveIntent(data, in.ApprovalId)
+	in.intent = digest
+	return err
+}
+
+// Capture the exact requested start after schema validation.
+func (in *mcpEnclaveStart) UnmarshalJSON(data []byte) error {
+	type fields mcpEnclaveStart
+	if err := json.Unmarshal(data, (*fields)(in)); err != nil {
+		return err
+	}
+	digest, err := mcpEnclaveIntent(data, in.ApprovalId)
+	in.intent = digest
+	return err
+}
+
+// A device-private pointer never enters the JSON result.
+type mcpEnclaveWait struct {
+	intent       [sha256.Size]byte
+	network, run sidecar.Id
+	pending      *sidecar.EnclaveToolPending
+}
+
+// Remove a wait while in use. A concurrent identical continuation
+// cannot observe it and cannot file a replacement.
+func (s *McpSession) beginEnclaveLaunch(id, network, run sidecar.Id, intent [sha256.Size]byte) (*sidecar.EnclaveToolPending, error) {
+	s.stateLock.Lock()
+	defer s.stateLock.Unlock()
+	if s.launchesClosed || s.limits == nil || run == (sidecar.Id{}) || network == (sidecar.Id{}) || intent == ([sha256.Size]byte{}) {
+		return nil, sidecar.ErrApprovalRefused
+	}
+	if id == (sidecar.Id{}) {
+		if len(s.launches)+s.launching >= cap(s.limits.slots) {
+			return nil, sidecar.ErrApprovalRefused
+		}
+		s.launching++
+		return nil, nil
+	}
+	wait := s.launches[id]
+	if wait == nil || wait.pending == nil || wait.intent != intent || wait.network != network || wait.run != run {
+		return nil, sidecar.ErrApprovalRefused
+	}
+	delete(s.launches, id)
+	s.launching++
+	return wait.pending, nil
+}
+
+// Release the borrowed slot on every path. Keep the original wait
+// only while the same authenticated relay still stands.
+func (s *McpSession) finishEnclaveLaunch(id sidecar.Id, wait *mcpEnclaveWait) bool {
+	s.stateLock.Lock()
+	defer s.stateLock.Unlock()
+	s.launching--
+	if s.launchesClosed {
+		return false
+	}
+	if wait == nil {
+		return true
+	}
+	if id == (sidecar.Id{}) || wait.pending == nil || s.launches[id] != nil {
+		return false
+	}
+	if s.launches == nil {
+		s.launches = map[sidecar.Id]*mcpEnclaveWait{}
+	}
+	s.launches[id] = wait
+	return true
+}
+
+// Bind the continuation to this connection before entering the gate.
+// Changed terms, lost waits and uncertain effects never start another.
+func mcpEnclaveLaunch(ctx context.Context, call *McpCall, result *McpResult, approval string, intent [sha256.Size]byte, prepare func(*sidecar.EnclaveTools) (*sidecar.HarnessAuthorizeRequest, error)) (reply *mcpEnclaveAnswer, err error) {
+	if call == nil || call.Session == nil {
+		return nil, errMcpNoCall
+	}
+	var id sidecar.Id
+	if approval != "" {
+		id, err = sidecar.ParseId(approval)
+		if err != nil || id == (sidecar.Id{}) || id.String() != approval {
+			return nil, errMcpInvalidArguments
+		}
+	}
+	pending, err := call.Session.beginEnclaveLaunch(id, call.NetworkId, call.RunId, intent)
+	if err != nil {
+		return nil, err
+	}
+	var wait *mcpEnclaveWait
+	defer func() {
+		if !call.Session.finishEnclaveLaunch(id, wait) {
+			reply, err = nil, sidecar.ErrApprovalRefused
+		}
+	}()
+	tools, err := mcpEnclaveTools(ctx, call, result)
+	if err != nil {
+		return nil, mcpEnclaveError(err)
+	}
+	if pending != nil && tools.ContinueLaunch(id, pending) != nil {
+		return nil, sidecar.ErrApprovalRefused
+	}
+	req, err := prepare(tools)
+	if err != nil {
+		return nil, mcpEnclaveError(err)
+	}
+	if req == nil || req.Kind != sidecar.SidecarActionEnclaveCreate || req.Uses != 1 {
+		return nil, sidecar.ErrApprovalRefused
+	}
+	outcome, err := mcpServiceAuthorize(ctx, call, req)
+	var asking *sidecar.ApprovalPendingError
+	if errors.As(err, &asking) {
+		if id != (sidecar.Id{}) && id != asking.ApprovalId || ctx.Err() != nil {
+			return nil, sidecar.ErrApprovalRefused
+		}
+		id = asking.ApprovalId
+		proof := tools.PendingLaunch(id)
+		if proof == nil {
+			return nil, sidecar.ErrApprovalRefused
+		}
+		wait = &mcpEnclaveWait{intent: intent, network: call.NetworkId, run: call.RunId, pending: proof}
+		return &mcpEnclaveAnswer{Status: "approval_pending", ApprovalId: id.String()}, nil
+	}
+	if err != nil {
+		return nil, mcpEnclaveError(err)
+	}
+	if outcome == nil || outcome.State != sidecar.ApprovalOutcomeDone || outcome.Err != nil {
+		return nil, sidecar.ErrApprovalRefused
+	}
+	return &mcpEnclaveAnswer{Requested: true}, nil
 }

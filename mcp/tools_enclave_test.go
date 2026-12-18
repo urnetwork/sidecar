@@ -87,3 +87,65 @@ func TestMcpEnclaveExecKind24WhenEgressNotNone(t *testing.T) {
 		t.Fatal("tool declaration", err)
 	}
 }
+
+// One live connection, one pending id and one current argument set.
+// A missing, concurrent or disconnected wait never becomes a create.
+func TestMcpEnclavePendingLaunch(t *testing.T) {
+	start := func() *McpSession {
+		return &McpSession{limits: &mcpSessionLimits{slots: make(chan struct{}, 1)}}
+	}
+	id, network, run := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	s := start()
+	intent := sha256.Sum256([]byte("studio"))
+	proof := &sidecar.EnclaveToolPending{}
+	pending, err := s.beginEnclaveLaunch(sidecar.Id{}, network, run, intent)
+	if pending != nil || err != nil {
+		t.Fatal(err)
+	}
+	if !s.finishEnclaveLaunch(id, &mcpEnclaveWait{network: network, run: run, intent: intent, pending: proof}) {
+		t.Fatal("wait not installed")
+	}
+	refuse := func(session *McpSession, key, n, r sidecar.Id, hash [sha256.Size]byte) {
+		t.Helper()
+		if _, err := session.beginEnclaveLaunch(key, n, r, hash); !errors.Is(err, sidecar.ErrApprovalRefused) {
+			t.Fatal("used a different session or request", err)
+		}
+	}
+	refuse(start(), id, network, run, intent)
+	refuse(s, id, network, sidecar.NewId(), intent)
+	refuse(s, id, sidecar.NewId(), run, intent)
+	refuse(s, id, network, run, sha256.Sum256([]byte("other")))
+	refuse(s, sidecar.NewId(), network, run, intent)
+	refuse(s, sidecar.Id{}, network, run, intent)
+	pending, err = s.beginEnclaveLaunch(id, network, run, intent)
+	if pending != proof || err != nil {
+		t.Fatal("lost exact wait", err)
+	}
+	refuse(s, id, network, run, intent)
+	s.close()
+	if s.finishEnclaveLaunch(id, &mcpEnclaveWait{network: network, run: run, intent: intent, pending: proof}) {
+		t.Fatal("revived disconnected session")
+	}
+	refuse(s, id, network, run, intent)
+	refuse(s, sidecar.Id{}, network, run, intent)
+}
+
+// Addition of the exact restriction preserves the argument digest.
+// Missing restrictions are allowed on new calls only. A supplied
+// empty restriction or a different reserve choice cannot match.
+func TestMcpEnclavePendingArguments(t *testing.T) {
+	var create, resume, changed mcpEnclaveCreate
+	id := sidecar.NewId().String()
+	if json.Unmarshal([]byte(`{"name":"studio","shape":"cpu-1"}`), &create) != nil ||
+		json.Unmarshal([]byte(`{"shape":"cpu-1","approval_id":"`+id+`","name":"studio"}`), &resume) != nil ||
+		json.Unmarshal([]byte(`{"shape":"cpu-1","approval_id":"`+id+`","name":"studio","reserve_month":false}`), &changed) != nil ||
+		create.intent != resume.intent || create.intent == changed.intent || resume.ApprovalId != id || resume.Name != "studio" {
+		t.Fatal("lost invocation fields")
+	}
+	for _, bad := range []string{`""`, `"invalid"`, `null`} {
+		var in mcpEnclaveStart
+		if json.Unmarshal([]byte(`{"name":"studio","approval_id":`+bad+`}`), &in) == nil {
+			t.Fatal("accepted bad restriction", bad)
+		}
+	}
+}

@@ -67,6 +67,14 @@ func (self *harnessEnclaveTool) Outward(ctx context.Context, call *HarnessCall, 
 	if err != nil {
 		return nil, err
 	}
+	if self.name == "enclave_create" || self.name == "enclave_start" {
+		if call.enclaveLaunch != nil || len(call.announcedApprovals) != 0 {
+			if len(call.announcedApprovals) != 1 || tools.ContinueLaunch(call.announcedApprovals[0], call.enclaveLaunch) != nil {
+				return nil, ErrApprovalRefused
+			}
+		}
+		defer func() { call.enclaveLaunch = tools.pending }()
+	}
 	if self.name == "enclave_create" {
 		var in EnclaveToolCreate
 		if !sshControlFields(args, &in, "name", "shape", "provider", "egress", "reserve_month") {

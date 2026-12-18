@@ -7,6 +7,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -32,79 +34,15 @@ func (in EnclaveToolCreate) spec() EnclaveLaunchSpec {
 	return spec
 }
 
-// A parked call rebuilds its request, but resealing an unchanged
-// action would randomize it. Select only this actor's ledger rows.
-// Reopen the role outside the inbox lock using the local key.
-func (self *EnclaveTools) priorLaunch(ctx context.Context, spec EnclaveLaunchSpec, run *RunFile) ([]*StoredCanonicalAction, error) {
-	gate, err := self.core.ApprovalGate()
-	if err != nil || gate == nil || gate.inbox == nil {
-		return nil, ErrSidecarGateDenied
-	}
-	inbox := gate.inbox
-	if err := inbox.ensureLoaded(); err != nil {
-		return nil, err
-	}
-	var candidates []*StoredApprovalRequest
-	inbox.stateLock.Lock()
-	for _, indexed := range inbox.approvalIdRequests {
-		if indexed.runId != self.run || indexed.agentId != self.agent {
-			continue
-		}
-		request := indexed.request
-		a := request.Action.Action
-		if a.GetKind() != uint32(SidecarActionEnclaveCreate) || a.GetEnclave().GetRegion() != "" ||
-			!bytes.Equal(request.Request.GetRequesterSidecarId(), self.place.sidecarId.Bytes()) {
-			continue
-		}
-		if spec.StartId == (Id{}) && a.GetEnclave().GetIncarnation() != 1 ||
-			spec.StartId != (Id{}) && !bytes.Equal(a.GetEnclave().GetEnclaveId(), spec.StartId.Bytes()) {
-			continue
-		}
-		candidates = append(candidates, request)
-	}
-	inbox.stateLock.Unlock()
-	var prior []*StoredCanonicalAction
-	for _, r := range candidates {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		status, err := inbox.Status(r.ApprovalId())
-		if err != nil || status == nil {
-			return nil, ErrSidecarGateDenied
-		}
-		if status.State == ApprovalStatusExpired || status.State == ApprovalStatusSpent {
-			continue
-		}
-		detail, err := self.core.OpenActionDetail5(r.Action)
-		if err != nil || detail == nil {
-			return nil, ErrSidecarGateDenied
-		}
-		if detail.Name != spec.Name {
-			continue
-		}
-		uses, named := r.Uses()
-		if !named || uses != 1 || r.Action.Action.GetScope() || r.Request.GetTainted() != run.Tainted ||
-			status.UsedCount != 0 || status.State != ApprovalStatusPending && status.State != ApprovalStatusApproved ||
-			!proto.Equal(detail, &protocol.CanonicalActionDetail5{Name: spec.Name, Role: approvalComputeDetailRoleAgents}) {
-			return nil, ErrSidecarGateDenied
-		}
-		if len(prior) > 0 && !bytes.Equal(prior[0].Action.GetEnclave().GetEnclaveId(), r.Action.Action.GetEnclave().GetEnclaveId()) {
-			return nil, ErrEnclaveLaunchChanged
-		}
-		prior = append(prior, r.Action)
-	}
-	return prior, nil
-}
-
 // A stopped agent enclave also uses kind 19, even at unchanged price
 // and shape. There is no call to an unattended restart here.
-func (self *EnclaveLauncher) toolLaunch(ctx context.Context, spec EnclaveLaunchSpec, prior []*StoredCanonicalAction) (*HarnessAuthorizeRequest, error) {
+func (self *EnclaveLauncher) toolLaunch(ctx context.Context, spec EnclaveLaunchSpec, prior *StoredCanonicalAction) (*HarnessAuthorizeRequest, error) {
 	if self == nil || self.seal == nil || spec.Store || spec.Role != "" && spec.Role != "agents" {
 		return nil, ErrSidecarGateDenied
 	}
 	id := spec.StartId
-	if len(prior) != 0 {
-		previous, err := IdFromBytes(prior[0].Action.GetEnclave().GetEnclaveId())
+	if prior != nil {
+		previous, err := IdFromBytes(prior.Action.GetEnclave().GetEnclaveId())
 		if err != nil || previous == (Id{}) || id != (Id{}) && id != previous {
 			return nil, ErrEnclaveLaunchChanged
 		}
@@ -127,24 +65,17 @@ func (self *EnclaveLauncher) toolLaunch(ctx context.Context, spec EnclaveLaunchS
 	if err != nil {
 		return nil, err
 	}
-	var stored *StoredCanonicalAction
-	for _, candidate := range prior {
-		before, err := canonicalActionClearBytes(candidate.Action)
+	stored := prior
+	if stored != nil {
+		before, err := canonicalActionClearBytes(stored.Action)
 		if err != nil {
 			return nil, err
 		}
 		now, err := canonicalActionClearBytes(clear)
-		if err != nil {
-			return nil, err
+		if err != nil || !bytes.Equal(before, now) {
+			return nil, ErrEnclaveLaunchChanged
 		}
-		if bytes.Equal(before, now) {
-			if stored != nil {
-				return nil, ErrEnclaveLaunchChanged
-			}
-			stored = candidate
-		}
-	}
-	if stored == nil {
+	} else {
 		stored, err = self.seal(ctx, clear, detail)
 		if err != nil {
 			return nil, err
@@ -208,18 +139,47 @@ func (self *EnclaveTools) prepareLaunch(ctx context.Context, spec EnclaveLaunchS
 	if err != nil {
 		return nil, err
 	}
-	prior, err := self.priorLaunch(ctx, spec, file)
-	if err != nil {
-		return nil, err
+	gate, err := self.core.ApprovalGate()
+	if err != nil || gate == nil || gate.inbox == nil {
+		return nil, ErrSidecarGateDenied
+	}
+	var prior *StoredCanonicalAction
+	var pin *enclaveToolInvocation
+	if self.pending != nil {
+		pin = self.pending.launch
+		if pin == nil || !pin.lock.TryLock() {
+			return nil, ErrApprovalRefused
+		}
+		defer pin.lock.Unlock()
+		if pin.id == (Id{}) || !pin.matches(self, launch, gate, file, spec, read, version) {
+			return nil, ErrApprovalRefused
+		}
+		prior, err = ParseStoredCanonicalAction(bytes.Clone(pin.canonical))
+		if err != nil {
+			return nil, err
+		}
 	}
 	request, err := launch.toolLaunch(ctx, spec, prior)
 	if err != nil {
 		return nil, err
 	}
-	if self.current(ctx) == nil || read != nil && !self.sameTarget(ctx, read, version) {
-		return nil, ErrSidecarGateDenied
+	effect := request.Effect.(*enclaveLaunchEffect)
+	if pin == nil {
+		pin = &enclaveToolInvocation{
+			canonical: bytes.Clone(request.Action.Bytes), gate: gate, launch: launch, scope: self.scope,
+			run: self.run, agent: self.agent, vault: self.place.vaultId, tainted: file.Tainted, reasons: slices.Clone(file.TaintReasons),
+			spec: spec, review: effect.review, disclosure: version,
+		}
+		if read != nil {
+			pin.writer, pin.version = read.WriterSidecarId, read.Version
+		}
+		self.pending = &EnclaveToolPending{launch: pin}
 	}
-	request.Effect = &enclaveToolEffect{tools: self, launch: launch, read: read, disclosure: version, effect: request.Effect}
+	if !pin.matches(self, launch, gate, self.current(ctx), spec, read, version) || pin.review != effect.review ||
+		read != nil && !self.sameTarget(ctx, read, version) {
+		return nil, ErrEnclaveLaunchChanged
+	}
+	request.Effect = &enclaveToolLaunchEffect{enclaveToolEffect: &enclaveToolEffect{tools: self, launch: launch, read: read, disclosure: version, effect: effect}, pin: pin}
 	return request, nil
 }
 
@@ -253,4 +213,171 @@ func (self *EnclaveTools) Delete(ctx context.Context, name string) (*HarnessAuth
 	effect := &enclaveRemovalEffect{lifecycle: lifecycle, canonical: bytes.Clone(stored.Bytes), target: target}
 	return &HarnessAuthorizeRequest{Kind: SidecarActionEnclaveDelete, Action: stored, Uses: 1, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskNormal,
 		Effect: &enclaveToolEffect{tools: self, launch: launch, read: read, disclosure: v, effect: effect}}, nil
+}
+
+// Explicit and inferred reserve choices are distinct submissions,
+// even if both would quote the same monthly amount.
+func sameEnclaveToolSpec(a, b EnclaveLaunchSpec) bool {
+	if a.ReserveMonth != nil && b.ReserveMonth != nil {
+		if *a.ReserveMonth != *b.ReserveMonth {
+			return false
+		}
+		a.ReserveMonth, b.ReserveMonth = nil, nil
+	}
+	return a == b
+}
+
+// An unchanged request still needs the original active enrollment,
+// taint and signed stopped settings, including their exact writer.
+func (pin *enclaveToolInvocation) matches(tools *EnclaveTools, launch *EnclaveLauncher, gate *ApprovalGate, run *RunFile, spec EnclaveLaunchSpec, read *EnclaveSettingsRead, disclosure uint32) bool {
+	if pin.closed || launch != pin.launch || gate != pin.gate || run == nil ||
+		tools.run != pin.run || tools.agent != pin.agent || run.RunId != pin.run ||
+		pin.tainted != run.Tainted || !enclaveToolReasons(pin.reasons, run.TaintReasons) ||
+		tools.place.vaultId != pin.vault || pin.review.DeviceId != tools.place.sidecarId ||
+		pin.review.MemberId != tools.place.memberId || pin.review.Role != "agents" || pin.review.Store ||
+		!sameEnclaveToolSpec(pin.spec, spec) || !pin.scope.Current() || pin.disclosure != disclosure {
+		return false
+	}
+	if spec.StartId == (Id{}) {
+		return read == nil && pin.version == 0 && pin.writer == (Id{})
+	}
+	return read != nil && read.EnclaveId == spec.StartId && pin.review.EnclaveId == spec.StartId &&
+		pin.writer != (Id{}) && read.WriterSidecarId == pin.writer && pin.version != 0 && read.Version == pin.version && read.vaultId == pin.vault
+}
+
+// Only the private handle from this wait and its exact id can be
+// reattached. An absent handle never starts a replacement request.
+func (self *EnclaveTools) ContinueLaunch(id Id, pending *EnclaveToolPending) error {
+	if self == nil || self.pending != nil || pending == nil || !pending.matches(id) {
+		return ErrApprovalRefused
+	}
+	self.pending = pending
+	return nil
+}
+
+// A spent, ambiguous or currently presented handle cannot be borrowed.
+func (self *EnclaveToolPending) matches(id Id) bool {
+	pin := self.launch
+	if pin == nil || id == (Id{}) || !pin.lock.TryLock() {
+		return false
+	}
+	defer pin.lock.Unlock()
+	return !pin.closed && len(pin.request) > 0 && pin.id == id
+}
+
+// Expose no approval or operation bytes to the MCP adapter.
+func (self *EnclaveTools) PendingLaunch(id Id) *EnclaveToolPending {
+	if self != nil && self.pending != nil && self.pending.matches(id) {
+		return self.pending
+	}
+	return nil
+}
+
+// This private gate restriction is absent on removal and person starts.
+type enclaveToolLaunchEffect struct {
+	*enclaveToolEffect
+	pin *enclaveToolInvocation
+}
+
+// An admitted action must still be the exact one reviewed by the
+// originating session. Neither the approval id nor the tool id is
+// sufficient to select a request.
+func (self *enclaveToolLaunchEffect) current(ctx context.Context) bool {
+	gate, err := self.tools.core.ApprovalGate()
+	if err != nil {
+		return false
+	}
+	launch, err := self.tools.core.EnclaveLauncher()
+	return err == nil && self.pin.matches(self.tools, launch, gate, self.tools.current(ctx), self.pin.spec, self.read, self.disclosure) &&
+		(self.read == nil || self.tools.sameTarget(ctx, self.read, self.disclosure))
+}
+
+// File one fresh request on the first presentation. Subsequent
+// presentations resolve only that request. Reject changed private
+// bytes, offers or signed evidence before reserving a use.
+func (self *enclaveToolLaunchEffect) withLaunchReview(ctx context.Context, gate *ApprovalGate, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, spend func(Id) error) (err error) {
+	pin := self.pin
+	if pin == nil || !pin.lock.TryLock() {
+		return ErrApprovalRefused
+	}
+	defer pin.lock.Unlock()
+	defer func() {
+		var pending *ApprovalPendingError
+		if !errors.As(err, &pending) || pin.id == (Id{}) || pending.ApprovalId != pin.id {
+			pin.closed = true
+		}
+	}()
+	if pin.closed || pin.gate != gate || pin.tainted != tainted || action.RunId == nil || *action.RunId != pin.run ||
+		action.AgentId == nil || *action.AgentId != pin.agent || !bytes.Equal(stored.Bytes, pin.canonical) ||
+		!self.current(ctx) {
+		return ErrApprovalRefused
+	}
+	detail, err := self.tools.core.OpenActionDetail5(stored)
+	if err != nil || !proto.Equal(detail, &protocol.CanonicalActionDetail5{Name: pin.spec.Name, Role: approvalComputeDetailRoleAgents}) {
+		return ErrApprovalRefused
+	}
+	if err := self.launch.recheck(ctx, pin.spec, pin.review); err != nil {
+		return err
+	}
+	if !self.current(ctx) {
+		return ErrApprovalRefused
+	}
+	return pin.present(ctx, action, stored, func() bool { return self.current(ctx) }, spend)
+}
+
+// Caller holds the invocation across presentation and spend. No
+// lookup by name or previous tool id can select this ledger row.
+func (pin *enclaveToolInvocation) present(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, current func() bool, spend func(Id) error) error {
+	gate := pin.gate
+	if pin.id == (Id{}) {
+		filed, err := gate.router.findOrFile(ctx, action, stored, pin.tainted)
+		if err != nil {
+			return err
+		}
+		pin.id = filed.ApprovalId()
+		pin.request = bytes.Clone(filed.Bytes)
+	}
+	state, err := gate.args.Ledger.State(pin.id)
+	if err != nil || state == nil || !bytes.Equal(pin.request, state.Request) {
+		return ErrApprovalRefused
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || !pin.requestMatches(request) {
+		return ErrApprovalRefused
+	}
+	status := approvalStatusOf(state, request, gate.inbox.logCancelled(pin.id), gate.args.Clock.Now())
+	if status.UsedCount != 0 || status.ApprovalId != pin.id {
+		return ErrApprovalRefused
+	}
+	switch status.State {
+	case ApprovalStatusPending:
+		return &ApprovalPendingError{ApprovalId: pin.id}
+	case ApprovalStatusApproved:
+		if status.Uses != 1 || !current() {
+			return ErrApprovalRefused
+		}
+		return spend(pin.id)
+	default:
+		return ErrApprovalRefused
+	}
+}
+
+// The stored request binds every original byte and this one actor.
+func (pin *enclaveToolInvocation) requestMatches(request *StoredApprovalRequest) bool {
+	uses, named := request.Uses()
+	r := request.Request
+	return named && uses == 1 && request.ApprovalId() == pin.id && pin.id != (Id{}) &&
+		!request.Action.Action.GetScope() && bytes.Equal(request.Action.Bytes, pin.canonical) &&
+		bytes.Equal(request.Bytes, pin.request) && r.GetTainted() == pin.tainted && r.GetRisk() == uint32(SidecarRiskHigh) &&
+		bytes.Equal(r.GetRequesterSidecarId(), pin.review.DeviceId.Bytes()) &&
+		bytes.Equal(r.GetRunId(), pin.run.Bytes()) && bytes.Equal(r.GetAgentId(), pin.agent.Bytes())
+}
+
+// A change between spend and dispatch cannot reach a provider.
+func (self *enclaveToolLaunchEffect) Run(ctx context.Context, key []byte) ([]byte, error) {
+	spend, ok := ApprovalSpendFromContext(ctx)
+	if !ok || self.pin == nil || spend.ApprovalId != self.pin.id || !self.current(ctx) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	return self.enclaveToolEffect.Run(ctx, key)
 }

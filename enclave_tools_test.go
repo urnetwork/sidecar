@@ -30,7 +30,7 @@ func TestEnclaveToolStartIsKind19(t *testing.T) {
 		req.Action.Action.GetEnclave().GetIncarnation() != test.quote.StoppedIncarnation+1 || test.request != nil || test.done != nil {
 		t.Fatal("not the normal launch gate", err)
 	}
-	again, err := test.launch.toolLaunch(t.Context(), spec, []*StoredCanonicalAction{req.Action})
+	again, err := test.launch.toolLaunch(t.Context(), spec, req.Action)
 	if err != nil || !bytes.Equal(again.Action.Bytes, req.Action.Bytes) {
 		t.Fatal("changed sealed approval", err)
 	}
@@ -38,16 +38,13 @@ func TestEnclaveToolStartIsKind19(t *testing.T) {
 		t.Fatal("tool invoked a provider without a decision", err)
 	}
 	test.quote.HourNanoUsd++
-	again, err = test.launch.toolLaunch(t.Context(), spec, []*StoredCanonicalAction{req.Action})
-	if err != nil || bytes.Equal(again.Action.Bytes, req.Action.Bytes) {
-		t.Fatal("old decision reached a new price", err)
+	again, err = test.launch.toolLaunch(t.Context(), spec, req.Action)
+	if !errors.Is(err, ErrEnclaveLaunchChanged) || again != nil {
+		t.Fatal("new price received a replacement review", err)
 	}
-	same, err := test.launch.toolLaunch(t.Context(), spec, []*StoredCanonicalAction{again.Action, req.Action})
-	if err != nil || !bytes.Equal(same.Action.Bytes, again.Action.Bytes) {
-		t.Fatal("did not select the one exact approval", err)
-	}
-	if _, err := test.launch.toolLaunch(t.Context(), spec, []*StoredCanonicalAction{again.Action, again.Action}); !errors.Is(err, ErrEnclaveLaunchChanged) {
-		t.Fatal("ambiguous approval", err)
+	fresh, err := test.launch.toolLaunch(t.Context(), spec, nil)
+	if err != nil || bytes.Equal(fresh.Action.Bytes, req.Action.Bytes) {
+		t.Fatal("independent request had old terms", err)
 	}
 }
 
@@ -159,5 +156,116 @@ func TestEnclaveToolTaintedStopWaitsForPerson(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 	if applied.Load() != 1 {
 		t.Fatal("stale or duplicate stop", applied.Load())
+	}
+}
+
+// Identical input describes two separate operations. A stopped
+// machine has a fixed id too, so even an exact ciphertext collision
+// must not hand the first request to another invocation.
+func TestEnclaveToolPendingInvocation(t *testing.T) {
+	ctx := t.Context()
+	world := newTestApprovalWorld(t)
+	fixture := newTestEnclaveLaunch(t, false)
+	spec := EnclaveToolCreate{Name: "studio", Shape: "cpu-1"}.spec()
+	build := func() (*enclaveToolInvocation, *SidecarAction, *StoredCanonicalAction) {
+		req, err := fixture.launch.toolLaunch(ctx, spec, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := &enclaveToolInvocation{gate: world.gate, canonical: bytes.Clone(req.Action.Bytes), run: world.runId, agent: world.agentId,
+			review: EnclaveLaunchReview{DeviceId: world.args.SidecarId}}
+		action := world.action(req.Action)
+		action.Risk, action.Uses, action.Effect = SidecarRiskHigh, 1, &enclaveToolLaunchEffect{pin: pin}
+		return pin, action, req.Action
+	}
+	current := true
+	live := func() bool { return current }
+	var spent Id
+	spend := func(id Id) error { spent = id; return nil }
+	pin, action, stored := build()
+	request := world.pendingRequest(pin.present(ctx, action, stored, live, spend))
+	if !pin.requestMatches(request) || spent != (Id{}) {
+		t.Fatal("a fresh request must wait")
+	}
+	other, otherAction, otherStored := build()
+	otherRequest := world.pendingRequest(other.present(ctx, otherAction, otherStored, live, spend))
+	if request.ApprovalId() == otherRequest.ApprovalId() || pin.requestMatches(otherRequest) || spent != (Id{}) {
+		t.Fatal("aliased invocation")
+	}
+	if _, err := world.router.FindOrFile(ctx, action); !errors.Is(err, ErrApprovalRefused) {
+		t.Fatal("reused private ciphertext", err)
+	}
+	handle := &EnclaveToolPending{launch: pin}
+	if (&EnclaveTools{}).ContinueLaunch(other.id, handle) == nil || (&EnclaveTools{}).ContinueLaunch(pin.id, nil) == nil {
+		t.Fatal("wrong handle")
+	}
+	pin.lock.Lock()
+	if (&EnclaveTools{}).ContinueLaunch(pin.id, handle) == nil {
+		t.Fatal("duplicate use")
+	}
+	pin.lock.Unlock()
+	if err := (&EnclaveTools{}).ContinueLaunch(pin.id, handle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.inbox.Receive(ctx, world.approve(request)); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func() {
+		t.Helper()
+		if err := pin.present(ctx, action, stored, live, spend); !errors.Is(err, ErrApprovalRefused) || spent != (Id{}) {
+			t.Fatal("continued a changed or reserved request", err)
+		}
+	}
+	current = false
+	refuse()
+	current = true
+	pin.tainted = true
+	refuse()
+	pin.tainted = false
+	pin.request[0] ^= 1
+	refuse()
+	pin.request[0] ^= 1
+	pin.canonical[0] ^= 1
+	refuse()
+	pin.canonical[0] ^= 1
+	if err := pin.present(ctx, action, stored, live, spend); err != nil || spent != pin.id {
+		t.Fatal("exact use was refused", err)
+	}
+	spent = Id{}
+	world.reserveDirect(request, stored)
+	refuse()
+	pin.closed = true
+	if (&EnclaveTools{}).ContinueLaunch(pin.id, handle) == nil {
+		t.Fatal("reopened a terminal handle")
+	}
+	world.inbox.stateLock.Lock()
+	defer world.inbox.stateLock.Unlock()
+	if len(world.inbox.approvalIdRequests) != 2 {
+		t.Fatal("filed a replacement request")
+	}
+}
+
+// Neither a different reserve choice nor a change from an omitted to
+// an explicit matching default can update the waiting invocation.
+func TestEnclaveToolPendingReserve(t *testing.T) {
+	choice := true
+	in := EnclaveToolCreate{Name: "studio", Shape: "cpu-1", ReserveMonth: &choice}
+	first := in.spec()
+	if !sameEnclaveToolSpec(first, in.spec()) {
+		t.Fatal("changed original")
+	}
+	choice = false
+	if sameEnclaveToolSpec(first, in.spec()) {
+		t.Fatal("changed choice")
+	}
+	in.ReserveMonth = nil
+	if sameEnclaveToolSpec(first, in.spec()) {
+		t.Fatal("omitted choice")
+	}
+	in.ReserveMonth = &choice
+	choice = true
+	in.Provider = EnclaveProviderCathedral
+	if sameEnclaveToolSpec(first, in.spec()) {
+		t.Fatal("changed seller")
 	}
 }

@@ -14,6 +14,7 @@ import (
 // A session is bound by the native loop or authenticated process
 // adapter. It confers no person, admission or approval authority.
 type EnclaveTools struct {
+	pending    *EnclaveToolPending
 	core       *Sidecar
 	store      *EnclaveSettingsStore
 	place      *enclaveSettingsPlace

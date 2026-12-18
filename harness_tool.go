@@ -138,6 +138,8 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// Only this parked native call may resume its sealed machine review.
+	enclaveLaunch *EnclaveToolPending
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
 	parkedDialog *harnessParkedError
 	// A service or calendar batch can request an approval while preparing its one effect.

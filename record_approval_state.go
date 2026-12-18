@@ -981,6 +981,11 @@ func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarActio
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
 	if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			// The original sealed launch already has an invocation. Its
+			// continuation uses that id directly, never this filing path.
+			return nil, ErrApprovalRefused
+		}
 		if !waiting.filed {
 			self.fileToLog(waiting.request)
 		}

@@ -104,6 +104,9 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return nil, err
 	}
 	if plan.stale {
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			return nil, ErrApprovalRefused
+		}
 		// TS1: a decision on an untainted request spends nothing in a tainted run, so the run asks afresh, tainted, for
 		// the template the action asks in its place where it asks one (owner decision 613)
 		template, err := approvalActionTemplate(action, stored)
@@ -171,6 +174,10 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	kept, denied := approvalKeptDecisions(state)
 	existing := state.FindReserve(actionId[:])
 	if existing != nil {
+		// A lost launch result may only be reconciled by the device.
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			return nil, ErrApprovalRefused
+		}
 		plan.retry = true
 		plan.reserve = existing
 		plan.outcome = state.Outcome(actionId[:])
