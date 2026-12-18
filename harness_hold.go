@@ -64,15 +64,16 @@ func (self HarnessHoldPath) valid() bool {
 // A verified link between this push and the producing run. A subkey
 // signature can identify the agent but does not supply a run id.
 type HarnessHoldWriter struct {
-	RepoId     Id
-	PushId     Id
-	WriterId   Id
-	AgentId    Id
-	RunId      Id
-	SponsorId  Id
-	Container  bool
-	ReachesOut bool
-	Private    bool
+	TaintReasons []RunTaintReason
+	RepoId       Id
+	PushId       Id
+	WriterId     Id
+	AgentId      Id
+	RunId        Id
+	SponsorId    Id
+	Container    bool
+	ReachesOut   bool
+	Private      bool
 }
 
 // The enclave daemon's current authenticated view of its sponsor's file
@@ -97,6 +98,7 @@ type HarnessHold struct {
 
 // A held version listed to a person. Content and private settings are absent.
 type HarnessHeldVersion struct {
+	push Id
 	HarnessHoldVersion
 	Ref             string `json:"ref"`
 	WriterId        Id     `json:"writer_id"`
@@ -196,7 +198,7 @@ func (self *HarnessHold) judge(ctx context.Context, view *HarnessHoldView, path 
 	if known && !provenance.Tainted {
 		return nil
 	}
-	held := &HarnessHeldVersion{HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
+	held := &HarnessHeldVersion{push: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
 	if proof := self.writer(ctx, path.RepoId, version); proof != nil {
 		if proof.SponsorId == view.SponsorId && proof.Container && proof.ReachesOut && !proof.Private {
 			return nil

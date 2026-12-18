@@ -392,7 +392,7 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 			renderer.message(strings.TrimSuffix(approvalRenderSealedPrefix, "."), args.Detail.ProtoReflect())
 		}
 	}
-	renderer.kindChecks(args.Disclosures)
+	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
 	render.Meaning = renderer.meaning(args.Detail)
 	render.Unshown = 0 < len(render.Compute.Withheld)
@@ -401,7 +401,7 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 
 // What each kind's card needs beyond its fields: kind 19's disclosure line, kind 23's host held to its URL, and the
 // kinds whose card this render does not build.
-func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDisclosureLines) {
+func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, disclosures ApprovalComputeDisclosureLines) {
 	action := self.action
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionEnclaveCreate:
@@ -434,7 +434,7 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		send := action.GetSend()
 		if 0 < len(send.GetRefs()) && send.GetText() == "" && send.GetStdin() == "" {
 			// a release: its versions' writer, taint and whole text are what the card shows (§16.3)
-			self.withhold("a release's versions are shown with their writer, taint and whole text only where this device reads them")
+			self.release(request, disclosures)
 		}
 	case SidecarActionCalendarWrite:
 		// the calendar's card (approval_compute_calendar.go) replaces this where the approver's device builds it

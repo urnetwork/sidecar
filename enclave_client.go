@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -188,6 +189,7 @@ type EnclaveClient struct {
 	shapes   EnclaveShapeSource
 	formats  *EnclaveFormatSettings
 	settings *EnclaveClientSettings
+	release  atomic.Pointer[HarnessRelease]
 }
 
 // A client over args.
