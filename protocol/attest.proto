@@ -26,6 +26,10 @@ message AttestationResult {
   int64 verified_millis = 13;
   string verifier = 14;                // "ur 2027.1.3 / nras" | "ur … / local"
   string provider_model_id = 15;       // the id the policy pins for the model (Chutes: its chute_id)
+  string holder = 16;                  // "anonymous" | "custodian" (§4.3.1)
+  string custodian = 17;               // the custodian and the place its evidence gives; empty when anonymous
+  string region_claim = 18;            // the seller's own claim of where the instance is; never evidence
+  repeated string gpu_ids = 19;        // each GPU's identity, recorded beside the chip identity (5.12)
 }
 
 // sidecar/protocol/attest.proto (§5.4's freshness tickets, compute-plan-ticket-distribution, QD-1379): one ticket of

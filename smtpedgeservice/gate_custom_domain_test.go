@@ -1,5 +1,5 @@
-// §14.6's Team custom domains at the gate (SMTP-M9-34, D-SMTP-15): a verified domain sends From on the team tier and
-// an unverified one is DENIED, a domain past §20.7's 14 days off the team tier is withheld, a strict-mode domain's
+// Custom domains at the gate (SMTP-M9-34, D-SMTP-15, D-TIER-26). A verified domain sends From on every plan,
+// an unverified one is denied, a strict-mode domain's
 // envelope is b.<domain>, and each through the real engine and the sidecar's own sender, whose signature is under
 // the From's domain. Every name is synthetic.
 
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/smtpedgeservice"
@@ -86,31 +87,24 @@ func TestSmtpGateCustomDomainUnderTheRootIsNoCustomDomain(t *testing.T) {
 	}
 }
 
-// §20.7's custom domains row: off the team tier a domain's mail From is withheld 14 days after the downgrade, its
-// web hosts beside it, and a renewal sends again at the next preamble; the network's own zone sends throughout.
-func TestSmtpGateCustomDomainWithheldAfterTheDowngradesGrace(t *testing.T) {
+// A downshift keeps mail and the account verification requirement, with Community's own daily limit.
+func TestSmtpGateCustomDomainKeepsThePlansVerificationAndCaps(t *testing.T) {
 	g := newGateWorld(t)
-	// left team 13 days ago: the withholding is a day off
-	g.facts.CustomDomainWithholdTime = g.now.Add(24 * time.Hour)
+	g.facts.CustomDomainWithholdTime = g.now.Add(-time.Hour)
 	g.reload()
 	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, "")
-	// the 14 days are up
-	g.facts.CustomDomainWithholdTime = g.now
+	g.facts.Limits = communityLimits()
 	g.reload()
-	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "custom_domain_withheld")
-	g.expect("n1.root.example", 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, "")
-	// a network that left no tier, off the team tier, sends From none
-	g.facts.CustomDomainWithholdTime = time.Time{}
-	g.reload()
-	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "custom_domain_withheld")
-	// an unverified domain is refused as unverified first, whatever the tier
+	decision := g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, "")
+	if !decision.Community || decision.Limits.Limits[smtpedgeservice.SmtpLimitConnectionsPerDay] != 5 {
+		t.Fatalf("a custom domain bypassed Community caps %+v", decision)
+	}
 	g.expect(testUnprovenDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
-	// a renewal puts the tier back
-	g.facts.Limits = teamLimits()
-	g.reload()
-	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, "")
+	g.abuse.SetVerified(connect.Id(g.networkId), false)
+	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "unverified")
 }
 
+// An older feed's withholding time cannot disable a verified domain or enable an unknown plan.
 func TestSmtpCustomDomainSendable(t *testing.T) {
 	now := time.Date(2026, time.November, 20, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -121,10 +115,11 @@ func TestSmtpCustomDomainSendable(t *testing.T) {
 		{tier: "team", sendable: true},
 		{tier: "team", withholdTime: now.Add(-time.Hour), sendable: true},
 		{tier: "pro", withholdTime: now.Add(time.Nanosecond), sendable: true},
-		{tier: "pro", withholdTime: now, sendable: false},
-		{tier: "pro", sendable: false},
+		{tier: "pro", withholdTime: now, sendable: true},
+		{tier: "pro", sendable: true},
 		{tier: "free", withholdTime: now.Add(time.Hour), sendable: true},
-		{tier: "free", sendable: false},
+		{tier: "free", sendable: true},
+		{tier: "unknown", withholdTime: now.Add(time.Hour), sendable: false},
 		{tier: "", sendable: false},
 	}
 	for _, c := range cases {
@@ -153,10 +148,16 @@ func TestSmtpGateStrictCustomDomainTakesItsOwnEnvelope(t *testing.T) {
 	}
 	// strict names no domain into sending
 	g.expect(testUnprovenDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
-	// a withheld strict domain is withheld
-	g.facts.Limits = proLimits()
-	g.reload()
-	g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "custom_domain_withheld")
+	// The strict envelope stays attached to the verified domain through a downgrade, including an old feed.
+	g.facts.CustomDomainWithholdTime = g.now.Add(-time.Hour)
+	for _, limits := range []*sidecar.QuotaLimits{proLimits(), communityLimits()} {
+		g.facts.Limits = limits
+		g.reload()
+		if decision := g.expect(testCustomDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, ""); decision.EnvelopeDomain != "b."+testCustomDomain {
+			t.Fatalf("strict envelope on %s: %s", limits.Tier, decision.EnvelopeDomain)
+		}
+		g.expect(testUnprovenDomain, 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
+	}
 }
 
 // A burner lives under the network's zones alone: a burner's From under a custom domain is no burner of the network.
@@ -166,7 +167,7 @@ func TestSmtpGateBurnerUnderACustomDomainIsDenied(t *testing.T) {
 	g.expect(testCustomDomain, sidecar.SmtpFlagBurner, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
 }
 
-// The engine world's network on the team tier with testCustomDomain verified, strict as asked.
+// The engine world's network on the given plan with testCustomDomain verified, strict as asked.
 func newCustomDomainEngineWorld(t *testing.T, strict bool, limits *sidecar.QuotaLimits, withholdTime func(now time.Time) time.Time) *edgeWorld {
 	t.Helper()
 	return newTestEngineWorld(t, func(world *edgeWorld) {
@@ -211,7 +212,19 @@ func testDkimSelectorUnder(message []byte, domain string) string {
 // A verified domain sends through the engine on the team tier: the sidecar signs under a selector of the From's own
 // domain (Z5's d=), the preamble declares that selector, and MAIL FROM stays at the network's envelope.
 func TestSmtpSenderSendsFromATeamCustomDomainThroughTheEngine(t *testing.T) {
-	w := newCustomDomainEngineWorld(t, false, teamLimits(), nil)
+	testSmtpCustomDomainDelivery(t, teamLimits(), "t")
+}
+
+// A Community or Pro sender proves and signs the same domain to the MX. The recipient sees its real plan.
+func TestSmtpSenderPersonalCustomDomainThroughTheEngine(t *testing.T) {
+	testSmtpCustomDomainDelivery(t, communityLimits(), "c")
+	testSmtpCustomDomainDelivery(t, proLimits(), "p")
+}
+
+// Check the signed message, SMTP envelope and plan marker at the receiving end of a real engine send.
+func testSmtpCustomDomainDelivery(t *testing.T, limits *sidecar.QuotaLimits, marker string) {
+	t.Helper()
+	w := newCustomDomainEngineWorld(t, false, limits, nil)
 	dialer := &testEngineDialer{w: w}
 	sender, prover, senderLog := newTestEngineSender(t, w, dialer)
 	result, err := sender.Send(context.Background(), testCustomDomainMessage(w, 0x51, testCustomDomain, "b."+testLabel+"."+testRoot))
@@ -238,8 +251,7 @@ func TestSmtpSenderSendsFromATeamCustomDomainThroughTheEngine(t *testing.T) {
 	if preamble.HeaderFromDomain != testCustomDomain || preamble.DkimSelector != selector || preamble.EnvelopeDomain != "b."+testLabel+"."+testRoot {
 		t.Fatalf("the session's preamble %+v", preamble)
 	}
-	// Feedback-ID names the team tier
-	if !bytes.Contains(transactions[0].Message, []byte("Feedback-ID: n:t:")) {
+	if !bytes.Contains(transactions[0].Message, []byte("Feedback-ID: n:"+marker+":")) {
 		t.Errorf("the message as taken: %s", transactions[0].Message)
 	}
 }
@@ -268,8 +280,7 @@ func TestSmtpSenderStrictCustomDomainEnvelopeThroughTheEngine(t *testing.T) {
 	}
 }
 
-// An unverified domain and a withheld one are DENIED before any MX is dialed, and the sender fails the message with
-// a DSN rather than holding it.
+// An unverified domain is denied before any MX is dialed. The sender returns a DSN.
 func TestSmtpSenderCustomDomainRefusalsReachNoMx(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -279,7 +290,7 @@ func TestSmtpSenderCustomDomainRefusalsReachNoMx(t *testing.T) {
 		reason       string
 	}{
 		{name: "unverified", fromDomain: testUnprovenDomain, limits: teamLimits(), reason: "from_domain"},
-		{name: "withheld", fromDomain: testCustomDomain, limits: proLimits(), withholdTime: func(now time.Time) time.Time { return now.Add(-time.Minute) }, reason: "custom_domain_withheld"},
+		{name: "community", fromDomain: testUnprovenDomain, limits: communityLimits(), reason: "from_domain"},
 	}
 	for _, c := range cases {
 		w := newCustomDomainEngineWorld(t, false, c.limits, c.withholdTime)

@@ -45,6 +45,10 @@ type AttestationResult struct {
 	VerifiedMillis  int64                  `protobuf:"varint,13,opt,name=verified_millis,json=verifiedMillis,proto3" json:"verified_millis,omitempty"`
 	Verifier        string                 `protobuf:"bytes,14,opt,name=verifier,proto3" json:"verifier,omitempty"`                                        // "ur 2027.1.3 / nras" | "ur … / local"
 	ProviderModelId string                 `protobuf:"bytes,15,opt,name=provider_model_id,json=providerModelId,proto3" json:"provider_model_id,omitempty"` // the id the policy pins for the model (Chutes: its chute_id)
+	Holder          string                 `protobuf:"bytes,16,opt,name=holder,proto3" json:"holder,omitempty"`                                            // "anonymous" | "custodian" (§4.3.1)
+	Custodian       string                 `protobuf:"bytes,17,opt,name=custodian,proto3" json:"custodian,omitempty"`                                      // the custodian and the place its evidence gives; empty when anonymous
+	RegionClaim     string                 `protobuf:"bytes,18,opt,name=region_claim,json=regionClaim,proto3" json:"region_claim,omitempty"`               // the seller's own claim of where the instance is; never evidence
+	GpuIds          []string               `protobuf:"bytes,19,rep,name=gpu_ids,json=gpuIds,proto3" json:"gpu_ids,omitempty"`                              // each GPU's identity, recorded beside the chip identity (5.12)
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -182,6 +186,34 @@ func (x *AttestationResult) GetProviderModelId() string {
 		return x.ProviderModelId
 	}
 	return ""
+}
+
+func (x *AttestationResult) GetHolder() string {
+	if x != nil {
+		return x.Holder
+	}
+	return ""
+}
+
+func (x *AttestationResult) GetCustodian() string {
+	if x != nil {
+		return x.Custodian
+	}
+	return ""
+}
+
+func (x *AttestationResult) GetRegionClaim() string {
+	if x != nil {
+		return x.RegionClaim
+	}
+	return ""
+}
+
+func (x *AttestationResult) GetGpuIds() []string {
+	if x != nil {
+		return x.GpuIds
+	}
+	return nil
 }
 
 // sidecar/protocol/attest.proto (§5.4's freshness tickets, compute-plan-ticket-distribution, QD-1379): one ticket of
@@ -382,7 +414,7 @@ var File_protocol_attest_proto protoreflect.FileDescriptor
 
 const file_protocol_attest_proto_rawDesc = "" +
 	"\n" +
-	"\x15protocol/attest.proto\x12\x11urnetwork.sidecar\"\xdc\x03\n" +
+	"\x15protocol/attest.proto\x12\x11urnetwork.sidecar\"\xce\x04\n" +
 	"\x11AttestationResult\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
@@ -402,7 +434,11 @@ const file_protocol_attest_proto_rawDesc = "" +
 	"instanceId\x12'\n" +
 	"\x0fverified_millis\x18\r \x01(\x03R\x0everifiedMillis\x12\x1a\n" +
 	"\bverifier\x18\x0e \x01(\tR\bverifier\x12*\n" +
-	"\x11provider_model_id\x18\x0f \x01(\tR\x0fproviderModelId\"v\n" +
+	"\x11provider_model_id\x18\x0f \x01(\tR\x0fproviderModelId\x12\x16\n" +
+	"\x06holder\x18\x10 \x01(\tR\x06holder\x12\x1c\n" +
+	"\tcustodian\x18\x11 \x01(\tR\tcustodian\x12!\n" +
+	"\fregion_claim\x18\x12 \x01(\tR\vregionClaim\x12\x17\n" +
+	"\agpu_ids\x18\x13 \x03(\tR\x06gpuIds\"v\n" +
 	"\x18ComputePolicyTicketBatch\x12\x19\n" +
 	"\bbatch_id\x18\x01 \x01(\fR\abatchId\x12 \n" +
 	"\fsigned_at_ms\x18\x02 \x01(\x03R\n" +
