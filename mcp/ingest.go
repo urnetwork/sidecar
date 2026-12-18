@@ -305,10 +305,12 @@ type ingestRun struct {
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and
 // write the Coverage's range.
 type ingestRunState struct {
-	Version   int    `json:"version"`
-	Harness   string `json:"harness"`
-	SessionId string `json:"session_id"`
-	Cwd       string `json:"cwd"`
+	// Current proved files, sealed with the rest of the ingest state.
+	FileIds   map[string]sidecar.Id `json:"file_ids,omitempty"`
+	Version   int                   `json:"version"`
+	Harness   string                `json:"harness"`
+	SessionId string                `json:"session_id"`
+	Cwd       string                `json:"cwd"`
 	// The session's own recorded starting folder. A later tool's cwd cannot widen the scan.
 	ThreadFolder string `json:"thread_folder,omitempty"`
 	// the transcript and how far it was read: a byte offset and the next line's number, from 1
@@ -498,6 +500,7 @@ func (self *Ingest) appendEntryWithLock(ctx context.Context, run *ingestRun, ent
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 		return nil, false
 	}
+	self.linkEntryWithLock(run, entry.body)
 	runId := run.runId
 	refs, err := writer.Append(&sidecar.RecordDraft{
 		Kind:       entry.kind,
@@ -593,6 +596,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	if event.Kind == HookEventUserPrompt {
 		run.threadAssistant = ""
 	}
+	self.watchFolderWithLock(run)
 	self.captureContextWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventPostToolUse:
