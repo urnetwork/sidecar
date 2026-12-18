@@ -464,6 +464,7 @@ func aclComputeProviderSelector(text string) bool {
 	return aclComputeProviderSlug(text) || aclAttachedProvider(text)
 }
 
+// A named attached session is selected by its installed harness binary.
 func aclAttachedProvider(text string) bool {
 	switch text {
 	case "harness:claude", "harness:codex", "harness:agy", "harness:grok", "harness:gemini", "harness:copilot":

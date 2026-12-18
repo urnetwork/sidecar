@@ -19,6 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A model available to this login, with efforts ordered from low to high.
 type attachedModel struct {
 	Id      string   `json:"id"`
 	Name    string   `json:"name"`
@@ -26,6 +27,7 @@ type attachedModel struct {
 	By      string   `json:"by"`
 }
 
+// One open session as the device advertises it to the same member.
 type attachedSession struct {
 	Session     string           `json:"session"`
 	Harness     string           `json:"harness"`
@@ -39,6 +41,7 @@ type attachedSession struct {
 	Models      []*attachedModel `json:"models"`
 }
 
+// The entire versionless file replaced by the device at each refresh.
 type attachedOffersFile struct {
 	V        int                `json:"v"`
 	Device   string             `json:"device"`
@@ -46,6 +49,7 @@ type attachedOffersFile struct {
 	Sessions []*attachedSession `json:"sessions"`
 }
 
+// A session verified against its current agent card and device admission.
 type attachedOffer struct {
 	hostId  Id
 	agentId Id
@@ -55,10 +59,12 @@ type attachedOffer struct {
 	session *attachedSession
 }
 
+// The session selector carried by a run request.
 func (self *attachedOffer) name() string {
 	return agentCardIdText(self.hostId) + "/" + self.session.Session
 }
 
+// Check the complete session shape before publishing or using a model.
 func (self *attachedSession) valid(settings *SkillSettings) bool {
 	word := func(text string) bool {
 		return strings.TrimSpace(text) != "" && len(text) <= settings.CardFieldMaxByteCount && checkAgentMessageSubject(text, settings.CardFieldMaxByteCount) == nil
@@ -94,8 +100,10 @@ type attachedVault struct {
 	place  *agentsPlace
 	agents *AgentsClient
 	repo   AgentsRepoAccess
+	paths  *attachedPathManifest
 }
 
+// Open the vault belonging to the live member, or to an admitted agents’ enclave’s sponsor.
 func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	agents, err := self.AgentsClient()
 	if err != nil {
@@ -117,9 +125,14 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	if repo == nil {
 		return nil, ErrAgentsUnavailable
 	}
-	return &attachedVault{place: place, agents: agents, repo: repo}, nil
+	paths, err := parseAttachedPaths(attachedRelease)
+	if err != nil {
+		return nil, err
+	}
+	return &attachedVault{place: place, agents: agents, repo: repo, paths: paths}, nil
 }
 
+// The one vault path this daemon may replace.
 func attachedFilePath(hostId Id) string {
 	return "offers/" + agentCardIdText(hostId) + ".json"
 }
@@ -137,7 +150,7 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 	}
 	seenSessions := map[string]bool{}
 	for _, session := range sessions {
-		if !session.valid(settings) || seenSessions[session.Session] {
+		if !session.valid(settings) || seenSessions[session.Session] || self.paths == nil || !self.paths.enabled(session.Harness, session.Version, session.Path) {
 			return errAttachedSession
 		}
 		seenSessions[session.Session] = true
@@ -160,6 +173,7 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 	return err
 }
 
+// Read the standing files of admitted devices, omitting malformed or expired offers.
 func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error) {
 	listing, err := self.repo.List(ctx, &EvsReadArgs{Path: "offers", NoWait: true})
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -198,6 +212,7 @@ func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error)
 	return offers, nil
 }
 
+// Tie the signed push to its filename and validate the sessions independently of display text.
 func (self *attachedVault) readOffers(ctx context.Context, hostId Id, info *EvsFileInfo, data []byte) []*attachedOffer {
 	if info == nil || info.SignerSidecarId != hostId || info.Path != attachedFilePath(hostId) ||
 		info.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) || info.Provenance == nil ||
@@ -223,6 +238,9 @@ func (self *attachedVault) readOffers(ctx context.Context, hostId Id, info *EvsF
 			return nil
 		}
 		seenSessions[session.Session] = true
+		if self.paths == nil || !self.paths.enabled(session.Harness, session.Version, session.Path) {
+			continue
+		}
 		read, err := self.agents.readCard(ctx, self.place, session.Agent)
 		if err != nil || read == nil || read.Card == nil || read.Card.IsRetired() || read.Card.SidecarId != hostId || read.Card.Person() {
 			continue
