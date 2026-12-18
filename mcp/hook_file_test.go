@@ -1,0 +1,109 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// A real run binding, restore manifest and recorded tool link stand
+// between a prompt and a mounted file's save summary.
+package mcp
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// A watched file and the newest save, never a read of the host disk.
+type testFilePromptNetwork struct {
+	*fakeMcpToolNetwork
+	folder string
+	saved  sidecar.FilePromptSave
+}
+
+// Bind the restore manifest and daemon watch to a single id.
+func (self *testFilePromptNetwork) FileFolderIds(folder string) map[string]sidecar.Id {
+	if folder != self.folder {
+		return nil
+	}
+	return map[string]sidecar.Id{self.saved.Path: self.saved.FileId}
+}
+
+// An access supersedes earlier saves.
+func (self *testFilePromptNetwork) FilePromptSequence() uint64 { return self.saved.Sequence }
+
+// Deliberately offer duplicate and stale notices to the receiver.
+func (self *testFilePromptNetwork) FilePromptSaves(folder string, seen map[sidecar.Id]uint64) []sidecar.FilePromptSave {
+	if folder != self.folder {
+		return nil
+	}
+	return []sidecar.FilePromptSave{self.saved, self.saved}
+}
+
+// A missing peer, a drifted prompt, an old save or a second prompt
+// cannot spend or repeat the notice of a live bound session.
+func TestFileEditorHookPrompt(t *testing.T) {
+	restore := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restore.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.install()
+	network := &testFilePromptNetwork{fakeMcpToolNetwork: newFakeMcpToolNetwork(env.network), folder: env.cwd, saved: sidecar.FilePromptSave{FileId: sidecar.NewId(), Path: "committed.txt", Sequence: 1, Added: 2, Removed: 1, Hour: 14, Minute: 5}}
+	network.identity.NetworkId = env.networkId
+	var reply *HookFileReply
+	harness := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
+		reply = &HookFileReply{}
+		return env.server.handleHook(t.Context(), hello, env.networkId, network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}, reply)
+	})
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ToolCall("s1", false, "Read", map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	entries := env.writer.of(sidecar.RecordKindToolCall)
+	if len(entries) != 1 || len(entries[0].Body.(*protocol.ToolCallBody).Links) != 1 || len(reply.Saves) != 0 {
+		t.Fatal("the sealed read did not establish exactly one link")
+	}
+	prompt := harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next"})
+	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {
+		t.Fatalf("old save %v", err)
+	}
+	network.saved.Sequence++
+	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next", "unknown_field": 1})); err != nil || reply.Lines() != "" {
+		t.Fatalf("drift %v", err)
+	}
+	if err := harness.Hook(prompt); err != nil || len(reply.Saves) != 1 || !strings.Contains(reply.Lines(), "committed.txt at 14:05 (version 0): +2 −1 lines") {
+		t.Fatalf("bound prompt got %q, %v", reply.Lines(), err)
+	}
+	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {
+		t.Fatalf("repeated save %v", err)
+	}
+	network.saved.Sequence++
+	network.saved.FileId = sidecar.NewId()
+	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {
+		t.Fatalf("replaced file %v", err)
+	}
+}
+
+// The executable and birth time must match the live process. The
+// caller's own label alone cannot prove that it is an accepted adapter.
+func TestFileEditorHookCaller(t *testing.T) {
+	env := newHookTestEnv(t)
+	event := &HookEvent{SessionId: "s1", Harness: codexHookHarness, Kind: HookEventUserPrompt, HarnessEvent: "UserPromptSubmit"}
+	caller := env.table.Spawn(env.terminal.Identity.Pid, "codex").Identity
+	other := env.table.Spawn(env.terminal.Identity.Pid, "other").Identity
+	if !hookFileCaller(env.table, event, caller, caller) || hookFileCaller(env.table, event, other, other) || hookFileCaller(env.table, event, sidecar.ProcessIdentity{}, caller) {
+		t.Fatal("process identity check")
+	}
+	caller.StartMillis++
+	if hookFileCaller(env.table, event, caller, caller) {
+		t.Fatal("reused pid")
+	}
+	for _, name := range []string{"../other", "/absolute", "one\nnext", "C:\\host", strings.Repeat("x", sidecar.DefaultFileEditorSettings().NoticeByteCount)} {
+		reply := &HookFileReply{Saves: []sidecar.FilePromptSave{{Path: name}}}
+		if reply.Lines() != "" {
+			t.Fatal("invalid path entered the prompt")
+		}
+	}
+}

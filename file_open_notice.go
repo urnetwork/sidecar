@@ -87,6 +87,9 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 	if !ok {
 		return
 	}
+	if identity.scope.where == 3 {
+		self.noteFilePromptSave(identity, link.Path, link.Version, before, after)
+	}
 	harness, err := self.Harness()
 	if err != nil || harness == nil {
 		return

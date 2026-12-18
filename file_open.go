@@ -204,15 +204,17 @@ type FileFolderEventSource func(SidecarStore, string, string, *FileFindSettings,
 
 // An enrolled device's active editor handles.
 type fileEditors struct {
-	nativeFolder FileFolderEventSource
-	watchFolder  func(string, func(string)) (func(), error)
-	hosts        map[string]*fileSessionHost
-	draftClaims  fileDraftClaims
-	recoveryOnce sync.Once
-	recoveryWake func()
-	stateLock    sync.Mutex
-	sessions     map[string]*fileOpenSession
-	waiters      map[*fileEditWaiter]struct{}
+	nativeFolder   FileFolderEventSource
+	watchFolder    func(string, func(string)) (func(), error)
+	hosts          map[string]*fileSessionHost
+	draftClaims    fileDraftClaims
+	recoveryOnce   sync.Once
+	recoveryWake   func()
+	stateLock      sync.Mutex
+	sessions       map[string]*fileOpenSession
+	waiters        map[*fileEditWaiter]struct{}
+	promptSequence uint64
+	promptSaves    []FilePromptSave
 }
 
 // An owner operation never spends another person's session.
