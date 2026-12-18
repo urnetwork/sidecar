@@ -188,7 +188,13 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.Balance(ctx))
+				balance, err := client.Balance(ctx)
+				// A billing prompt belongs to a person's view, never a tool's balance read.
+				if balance != nil && (call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Agent != nil ||
+					call.Hello.Agent != "" || call.Hello.Harness != "") {
+					balance.StorageDeleteTime = nil
+				}
+				return answer(balance, err)
 			},
 		},
 		{

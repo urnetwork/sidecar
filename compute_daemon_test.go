@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A daemon hosting one network's Sidecar, the compute methods registered over a client on a scripted api.
@@ -26,6 +27,12 @@ type testComputeDaemonWorld struct {
 // The world, its api answering redeem with a lot, or code_redeemed for the code the test names refused, and the
 // auto-renew change with both modes.
 func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
+	t.Helper()
+	return newTestComputeDaemonWorldAt(t, RealClock{})
+}
+
+// The same daemon on a clock that a storage deadline test can pin.
+func newTestComputeDaemonWorldAt(t *testing.T, clock Clock) *testComputeDaemonWorld {
 	t.Helper()
 	lotId := NewId()
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
@@ -53,7 +60,7 @@ func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 		},
 	})
 	host := newTestComputeHost(t, transport)
-	client := newTestComputeClient(t, host, nil)
+	client := newTestStorageWarningClient(t, host, clock)
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	identity := sidecar.Identity()
 	daemon := newDispatchTestDaemon(t)
@@ -68,6 +75,34 @@ func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 		}
 	}
 	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport}
+}
+
+// A balance read never purchases credit. The human prompt stays off the
+// tool surfaces even when the daemon uses an Owner's device credential.
+func TestDaemonComputeStorageWarning(t *testing.T) {
+	clock := newTestComputeClock()
+	world := newTestComputeDaemonWorldAt(t, clock)
+	deadline := clock.Now().Add(24 * time.Hour)
+	wire := testStorageWarningWire(deadline)
+	world.transport.answer = testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, wire)
+		},
+	}).answer
+	for _, mode := range []string{DaemonModeControl, DaemonModeMcp, DaemonModeHook} {
+		reply := world.call(t, mode, DaemonMethodComputeBalance, &DaemonComputeParams{Network: world.networkId.String()}, false)
+		balance := &ComputeBalance{}
+		if reply.Error != nil || json.Unmarshal(reply.Result, balance) != nil || balance.State != ComputeAccountStateSuspended {
+			t.Fatalf("%s read returned %+v %s", mode, reply.Error, reply.Result)
+		}
+		got := balance.StorageDeleteTime
+		if (got != nil) != (mode == DaemonModeControl) || got != nil && !got.Equal(deadline) {
+			t.Errorf("unexpected deadline on %s: %v", mode, got)
+		}
+	}
+	if count := world.transport.requestCount(); count != 3 {
+		t.Errorf("three balance reads sent %d requests", count)
+	}
 }
 
 // One request line of method in mode, its params, confirmed as asked.

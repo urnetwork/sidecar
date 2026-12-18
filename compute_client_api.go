@@ -290,6 +290,8 @@ type ComputeBalance struct {
 	// When the free balance expires, a year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): T7's
 	// and `ur compute status`'s "Credits expire Dec 16, 2027". nil while the rule is not in force.
 	CreditExpireTime *time.Time `json:"credit_expire_time,omitempty"`
+	// The hosted content deadline, only on a suspended billing contact's device (§48.11).
+	StorageDeleteTime *time.Time `json:"storage_delete_time,omitempty"`
 }
 
 // §9.8's two modes, as the balance and auto-renew routes answer them.
@@ -620,6 +622,12 @@ type computeBalanceAnswer struct {
 	UpdateTimeMs     *int64                  `json:"update_time_ms"`
 	// Absent while the rule is not in force (§48.7).
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms"`
+	// Only the server may select a billing contact. Older answers omit the notice.
+	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms"`
+	StorageDeleteNotice bool   `json:"storage_delete_notice"`
+	StorageReserve      *struct {
+		HeldBytes int64 `json:"held_bytes"`
+	} `json:"storage_reserve"`
 }
 
 // The auto-renew routes' body, as the balance route nests it.
@@ -741,6 +749,9 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if answer.CreditExpireTimeMs != nil && *answer.CreditExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a credit expiry that is no time")
 	}
+	if answer.StorageDeleteTimeMs != nil && (*answer.StorageDeleteTimeMs <= 0 || 9999 < computeTimeOf(*answer.StorageDeleteTimeMs).Year()) {
+		return nil, computeReplyError(computeBalanceRoute, "invalid storage deletion time")
+	}
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
 	}
@@ -768,6 +779,11 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if answer.CreditExpireTimeMs != nil {
 		expire := computeTimeOf(*answer.CreditExpireTimeMs)
 		balance.CreditExpireTime = &expire
+	}
+	if answer.StorageDeleteNotice && answer.StorageDeleteTimeMs != nil && answer.StorageReserve != nil &&
+		0 < answer.StorageReserve.HeldBytes && balance.MayBuy && balance.State == ComputeAccountStateSuspended {
+		deadline := computeTimeOf(*answer.StorageDeleteTimeMs)
+		balance.StorageDeleteTime = &deadline
 	}
 	return balance, nil
 }
