@@ -28,6 +28,8 @@ type MailBlockCard struct {
 
 // Up to twelve cards in display order and the number still outside this batch.
 type MailBlockBatch struct {
+	// Identifies the exact ordered draft revisions shown at confirmation.
+	Review  string           `json:"review,omitempty"`
 	Cards   []*MailBlockCard `json:"cards"`
 	Left    int32            `json:"left"`
 	Resumed bool             `json:"resumed"`

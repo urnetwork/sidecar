@@ -8,6 +8,7 @@ import "context"
 
 // One confirmed operation shared by local and remote application calls.
 type MailBlockRequest struct {
+	Review    string `json:"review,omitempty"`
 	Network   string `json:"network,omitempty"`
 	Action    string `json:"action"`
 	Key       string `json:"key,omitempty"`
@@ -24,7 +25,7 @@ type MailBlockResult struct {
 
 // Rejects mixed or incomplete arguments before dispatching an owner operation.
 func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequest) (*MailBlockResult, error) {
-	if request == nil || (request.MessageId != nil) != (request.Action == "sender" || request.Action == "preview_sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") {
+	if request == nil || (request.Review != "") != (request.Action == "finish_reviewed") || (request.MessageId != nil) != (request.Action == "sender" || request.Action == "preview_sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") {
 		return nil, ErrMailBlockChoice
 	}
 	result := &MailBlockResult{}
@@ -42,6 +43,8 @@ func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequ
 		result.Batch, err = self.GetBlockBatch(ctx)
 	case "decide":
 		err = self.DecideBlock(ctx, request.Key, request.Choice)
+	case "finish_reviewed":
+		result.Batch, err = self.finishBlockBatch(ctx, request.Review)
 	case "finish":
 		result.Batch, err = self.FinishBlockBatch(ctx)
 	case "history":

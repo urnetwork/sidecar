@@ -632,4 +632,21 @@ func TestMailBlockPreviewAndSpamSelection(t *testing.T) {
 	if err != nil || !resumed.Resumed || len(resumed.Cards) != 1 || resumed.Cards[0].Key != batch.Cards[0].Key || list.dialCount() != 0 {
 		t.Fatal("Spam displaced an unfinished batch", err)
 	}
+	if resumed.Review == "" || resumed.Review != batch.Review {
+		t.Fatal("review changed on read")
+	}
+	if err := client.DecideBlock(ctx, batch.Cards[0].Key, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "finish_reviewed", Review: batch.Review}); !errors.Is(err, ErrMailBlockChoice) {
+		t.Fatal("stale summary committed", err)
+	}
+	current, err := client.GetBlockBatch(ctx)
+	if err != nil || !current.Resumed || current.Review == batch.Review {
+		t.Fatal("summary did not advance", err)
+	}
+	committed, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "finish_reviewed", Review: current.Review})
+	if err != nil || committed.Batch == nil || !committed.Batch.Done || committed.Batch.Review != "" || list.dialCount() != 0 {
+		t.Fatal("current summary failed", err)
+	}
 }

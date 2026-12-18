@@ -9,6 +9,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -222,9 +224,27 @@ func (self *mailBlockBook) open() []*mailBlockDecision {
 	return open
 }
 
+// Bind Done to the exact batch and revisions shown. A change on another device requires a new review.
+func mailBlockReview(records []*mailBlockDecision) string {
+	if len(records) == 0 {
+		return ""
+	}
+	hash := sha256.New()
+	for _, record := range records {
+		key := sha256.Sum256([]byte(record.Card.Key))
+		hash.Write(record.Batch[:])
+		hash.Write(key[:])
+		hash.Write(binary.BigEndian.AppendUint64(nil, record.version))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
 // A detached SDK view whose slices cannot alter durable choices.
 func mailBlockBatchOf(records []*mailBlockDecision, resumed, done bool) *MailBlockBatch {
 	answer := &MailBlockBatch{Cards: []*MailBlockCard{}, Resumed: resumed, Done: done}
+	if !done {
+		answer.Review = mailBlockReview(records)
+	}
 	for _, record := range records {
 		card := record.Card
 		card.Reasons = slices.Clone(card.Reasons)

@@ -259,9 +259,17 @@ func (self *MailClient) DecideBlock(ctx context.Context, key, choice string) err
 
 // Commits the choices together before publishing the receiver set and scheduling work.
 func (self *MailClient) FinishBlockBatch(ctx context.Context) (*MailBlockBatch, error) {
+	return self.finishBlockBatch(ctx, "")
+}
+
+// Compare the review against the same read whose versions will guard the conditional write.
+func (self *MailClient) finishBlockBatch(ctx context.Context, review string) (*MailBlockBatch, error) {
 	book, err := self.blockBook(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if review != "" && review != mailBlockReview(book.open()) {
+		return nil, ErrMailBlockChoice
 	}
 	batch, err := book.finish(ctx, self.clock.Now())
 	if err != nil {
