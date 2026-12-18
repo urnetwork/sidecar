@@ -12,9 +12,10 @@
 //  1. the body, from the policy's models map alone (§5.4): the provider's half (infer_provider.go) writes it with the
 //     provider's model id, zero-retention flag and upstreams the policy pins, never the unsigned catalog's (R1-14), the
 //     effort mapped by its table, 16 random bytes in the API's caller field so the hash confirms no guess, and the run's
-//     cache salt as the system text's first line (infer_cache_salt.go); its target must be one the policy's direct line
-//     lists, its size within DirectBodyMaxByteCount, and it is hashed as btauth/1 hashes it, SHA-256 (infer_direct_send.go
-//     sends it);
+//     cache salt as the system text's first line (infer_cache_salt.go), with the run's routing key derived from it where
+//     the catalog says the model takes prompt_cache_key (entry 25 §50.6); its target must be one the policy's direct
+//     line lists, its size within DirectBodyMaxByteCount, and it is hashed as btauth/1 hashes it, SHA-256
+//     (infer_direct_send.go sends it);
 //  2. the connection, TLS to the host the policy pins through the selected egress, opened before the ask and never reused, and
 //     the upload's bound: a body the measured rate cannot deliver within DirectUploadMaxDuration is not sent,
 //     context_length;
@@ -34,8 +35,8 @@
 // Errors map onto §6.6's: model_refused naming a floor's or list's rule, capacity and held with their retry times,
 // insufficient_quota with its reason, context_length for a body the window cannot carry; nothing moves to another
 // model, provider or label (R-INFER-3). The broker sees the header fields and the hash alone; the provider sees the
-// conversation, URnetwork's hotkey, an exit's address, a random caller value and the run's salt, and no field naming the
-// person, the device or the network (§2.8).
+// conversation, URnetwork's hotkey, an exit's address, a random caller value, the run's salt and the key derived from
+// it, and no field naming the person, the device or the network (§2.8).
 //
 // The halves, the egress (FETCH-M13-01's), the settlement keeper (INFER-M12-05, infer_direct_settle.go) and the reporter
 // (INFER-M12-06, infer_charge.go) are seams their owners fill: with none, a provider has no half and its calls are
@@ -368,14 +369,21 @@ func (self *InferDirectPath) plan(ctx context.Context, call *InferCall) (*inferD
 	if plan.requestId, err = IdFromBytes(requestIdBytes); err != nil {
 		return nil, newInferError(InferErrorEngineFailed, "no request id: %s", err)
 	}
+	// the run's routing key, where the model's provider takes one (§50.6): derived from the salt the call carries
+	routingKey, err := inferCacheRoutingKeyFor(call, saltLine)
+	if err != nil {
+		return nil, newInferError(InferErrorEngineFailed, "%s", err)
+	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
-		Call:            &saltedCall,
-		ProviderModelId: policyModel.ProviderModelId,
-		EffortParameter: effortParameter,
-		ZeroRetention:   policyModel.ZeroRetention,
-		Upstreams:       slices.Clone(policyModel.Upstreams),
-		CacheSaltLine:   saltLine,
-		CallerValue:     callerValue,
+		Call:             &saltedCall,
+		ProviderModelId:  policyModel.ProviderModelId,
+		EffortParameter:  effortParameter,
+		ZeroRetention:    policyModel.ZeroRetention,
+		Upstreams:        slices.Clone(policyModel.Upstreams),
+		CacheSaltLine:    saltLine,
+		CacheRoutingKey:  routingKey,
+		CacheWriteOptOut: self.settings.CacheForm.optOut(saltedRequest, policyModel.ProviderModelId, self.clock.Now()),
+		CallerValue:      callerValue,
 	})
 	if err != nil {
 		return nil, err

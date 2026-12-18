@@ -1,2 +1,12 @@
 # directory owns identifiers 9000–9999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  directory_refusal: {9010: absent, 9011: access, 9012: canceled, 9013: unavailable}
+
+fields:
+  - {name: directory_refusal, number: 9009, type: enum, enum: directory_refusal}
+
+codes:
+  - {code: refreshed, number: 9000, severity: info, fields: [count]}
+  - {code: refresh_refused, number: 9001, severity: degraded, fields: [directory_refusal]}
