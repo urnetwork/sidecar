@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // A schedule has no right to use a missing local credential merely
 // because its launching machine held one.

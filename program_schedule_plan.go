@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // A schedule's plan arm (§30.11). The host checks the signed agent
 // selection separately. A successful preflight never reserves money,
