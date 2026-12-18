@@ -7,6 +7,7 @@
 //	harness_agent      {agent?, name?, model?}: the open agent of that id, else the open one of that name, else a new
 //	                   agent of the local profile on model, the catalog's recommended model where none is named. A
 //	                   model given for an open agent is a SetModel. Answers the agent's view
+//	harness_remote {remote}: one closed person operation on a view owned by this Worker (QD-2095).
 //	harness_remote_list {}: this member's remote Harnesses from the verified local roster. Opens no link.
 //	harness_agents     {}: the open agents' views. One this page has neither started nor prompted since its Worker
 //	                   opened was reopened from the record after its page closed or was discarded (harness_reopen.go):
@@ -53,6 +54,7 @@ const (
 	HarnessPageOpAgent      = "harness_agent"
 	HarnessPageOpAgents     = "harness_agents"
 	HarnessPageOpRemoteList = "harness_remote_list"
+	HarnessPageOpRemote     = "harness_remote"
 	HarnessPageOpPrompt     = "harness_prompt"
 	HarnessPageOpRespondUi  = "harness_respond_ui"
 	HarnessPageOpClose      = "harness_close"
@@ -92,6 +94,12 @@ type HarnessPagePort interface {
 	Post(message []byte)
 }
 
+// One frame and its own remote views. Closing the host releases every view.
+type HarnessPageRemote interface {
+	Call(context.Context, json.RawMessage) (any, error)
+	Close()
+}
+
 // What a page host is made on.
 type HarnessPageHostArgs struct {
 	Harness *Harness
@@ -100,6 +108,7 @@ type HarnessPageHostArgs struct {
 	// at each harness_continue; nil answers harness_continue unavailable.
 	Continue func() (*SessionContinue, error)
 	// The current member and its roster are resolved in the Worker.
+	Remote     HarnessPageRemote
 	RemoteList func(context.Context) (*RemoteHarnessList, error)
 	// An invalidation carries no names. The page must read again.
 	WatchRemote func(func()) func()
@@ -111,6 +120,7 @@ type HarnessPageHost struct {
 	port       HarnessPagePort
 	settings   *HarnessSettings
 	continues  func() (*SessionContinue, error)
+	remote     HarnessPageRemote
 	remoteList func(context.Context) (*RemoteHarnessList, error)
 
 	stateLock sync.Mutex
@@ -136,6 +146,7 @@ func NewHarnessPageHost(args *HarnessPageHostArgs) (*HarnessPageHost, error) {
 		settings:   args.Harness.Settings(),
 		continues:  args.Continue,
 		remoteList: args.RemoteList,
+		remote:     args.Remote,
 		taken:      map[Id]bool{},
 		detaches:   map[Id]func(){},
 	}
@@ -149,6 +160,9 @@ func NewHarnessPageHost(args *HarnessPageHostArgs) (*HarnessPageHost, error) {
 		})
 	}
 	host.unsubscribe = func() {
+		if args.Remote != nil {
+			args.Remote.Close()
+		}
 		if unsubscribe != nil {
 			unsubscribe()
 		}
@@ -236,10 +250,36 @@ type harnessPageEventMessage struct {
 	Event json.RawMessage `json:"event"`
 }
 
+// This list reads local registration and cached observations without a new dial.
+type harnessPagePassiveRoster struct{}
+
+// Only the three exact keys are accepted. In particular the page cannot
+// append properties of a local request even with a zero or null value.
+func harnessPageRemoteEnvelope(raw []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	keys := map[string]bool{"id": true, "op": true, "remote": true}
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		var value json.RawMessage
+		if err != nil || !ok || !keys[name] || d.Decode(&value) != nil {
+			return false
+		}
+		delete(keys, name)
+	}
+	end, err := d.Token()
+	return err == nil && end == json.Delim('}') && len(keys) == 0 && json.Valid(raw)
+}
+
 // A request from the page. Every field is one an operation reads; any other is refused.
 type harnessPageRequest struct {
 	Id        string                 `json:"id"`
 	Operation string                 `json:"op"`
+	Remote    json.RawMessage        `json:"remote,omitempty"`
 	Agent     string                 `json:"agent,omitempty"`
 	Name      string                 `json:"name,omitempty"`
 	Model     string                 `json:"model,omitempty"`
@@ -289,7 +329,7 @@ type HarnessPagePromptView struct {
 // Whether op is one of the page host's.
 func HarnessPageOperation(op string) bool {
 	switch op {
-	case HarnessPageOpAgent, HarnessPageOpAgents, HarnessPageOpRemoteList, HarnessPageOpPrompt, HarnessPageOpRespondUi, HarnessPageOpClose,
+	case HarnessPageOpAgent, HarnessPageOpAgents, HarnessPageOpRemoteList, HarnessPageOpRemote, HarnessPageOpPrompt, HarnessPageOpRespondUi, HarnessPageOpClose,
 		HarnessPageOpContinue:
 		return true
 	}
@@ -323,6 +363,13 @@ func (self *HarnessPageHost) handle(ctx context.Context, requestJson []byte) *ha
 			id = partial.Id
 		}
 		return &harnessPageReply{Id: id, Code: harnessPageCodeInvalid}
+	}
+	if request.Operation == HarnessPageOpRemote {
+		if !harnessPageRemoteEnvelope(requestJson) {
+			return &harnessPageReply{Id: request.Id, Code: harnessPageCodeInvalid}
+		}
+	} else if request.Remote != nil {
+		return &harnessPageReply{Id: request.Id, Code: harnessPageCodeInvalid}
 	}
 	if !HarnessPageOperation(request.Operation) {
 		return &harnessPageReply{Id: request.Id, Code: harnessPageCodeUnknownOperation}
@@ -365,6 +412,18 @@ func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRe
 		return nil, ErrHarnessSpecInvalid
 	}
 	switch request.Operation {
+	case HarnessPageOpRemote:
+		if self.remote == nil {
+			return nil, ErrComputeComponentUnavailable
+		}
+		reply, err := self.remote.Call(ctx, request.Remote)
+		if err != nil {
+			return nil, err
+		}
+		if reply == nil || !self.Foreground() || ctx.Err() != nil {
+			return nil, ErrComputeComponentUnavailable
+		}
+		return reply, nil
 	case HarnessPageOpAgent:
 		if request.Text != "" || request.Mode != "" || request.Response != nil {
 			return nil, ErrHarnessSpecInvalid
@@ -379,7 +438,7 @@ func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRe
 			if self.remoteList == nil {
 				return nil, ErrComputeComponentUnavailable
 			}
-			list, err := self.remoteList(ctx)
+			list, err := self.remoteList(context.WithValue(ctx, harnessPagePassiveRoster{}, true))
 			if err != nil || list == nil || !self.Foreground() || ctx.Err() != nil {
 				return nil, ErrComputeComponentUnavailable
 			}

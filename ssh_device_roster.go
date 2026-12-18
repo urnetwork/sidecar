@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A local roster reads verified agent cards after an authenticated probe.
 // The probe signs the origin for this exchange, then closes before exec
@@ -47,7 +47,8 @@ type sshDeviceLiveList struct{}
 func sshDeviceListOrigin(ctx context.Context) (*HarnessOrigin, bool) {
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok {
-		return HarnessPersonOrigin(), true
+		passive, _ := ctx.Value(harnessPagePassiveRoster{}).(bool)
+		return HarnessPersonOrigin(), !passive
 	}
 	if call.ToolName() != HarnessToolList || call.Profile() != HarnessProfileLocal || call.Run() == nil ||
 		call.AgentId() != call.Run().AgentId() {

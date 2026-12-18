@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Session evidence is an independent challenge after the transport
 // authenticates both registered public keys and before opening a channel

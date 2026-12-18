@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Native sessions and their member-scoped list (§7.10 and §15.3).
 // Reading a roster uses local observations only. It performs no probe

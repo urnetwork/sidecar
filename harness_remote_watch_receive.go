@@ -1,0 +1,198 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+)
+
+// One verified session or sponsor link. Waiting on changed only tails
+// this connection's log, without creating an agent wait or work claim.
+type harnessWatchSender struct {
+	codec     *HarnessRpcCodec
+	harness   *Harness
+	selected  Id
+	authorize func(context.Context) bool
+	options   *HarnessWatchOptions
+	cancel    context.CancelFunc
+}
+
+// The selector carries no rights. Check the actual host, live person
+// link and current enrollment before each release of journal bytes.
+func (self *harnessWatchSender) allowed(ctx context.Context) bool {
+	return ctx.Err() == nil && self.codec.endedErr() == nil && sshAgentManagement(self.codec.link) &&
+		!sshRequestedManagement(self.codec.link) && self.authorize(ctx)
+}
+
+// Terminate any journal wait even if no further events are emitted.
+func (self *harnessWatchSender) close() {
+	if self.cancel != nil {
+		self.cancel()
+	}
+}
+
+// Pin the starting cursor before acknowledgement, so the first event
+// after the caller sees success cannot disappear between read and tail.
+func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCommand) error {
+	refuse := func() error {
+		return self.codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
+	}
+	opts, ok := harnessWatchOptions(cmd, self.selected)
+	if !ok || self.cancel != nil || !self.allowed(ctx) || self.harness.stamper == nil {
+		return refuse()
+	}
+	view := self.harness.viewLog()
+	rows, err := self.harness.manageListAgents()
+	if err != nil {
+		return refuse()
+	}
+	next := map[Id]uint64{}
+	for _, row := range rows.Agents {
+		name := row.Id.String()
+		if len(opts.Agents) > 0 && !slices.Contains(opts.Agents, name) {
+			continue
+		}
+		seq := self.harness.stamper.seqOf(row.Id)
+		view.open(row.Id, seq)
+		if after, specified := opts.From[name]; specified {
+			if after > seq || view.read(row.Id, after, 1, self.codec.settings.RpcLineByteCount).gap {
+				return refuse()
+			}
+			seq = after
+		}
+		next[row.Id] = seq
+	}
+	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
+		return refuse()
+	}
+	for name := range opts.From {
+		id, _ := harnessWatchId(name)
+		if _, open := next[id]; !open {
+			return refuse()
+		}
+	}
+	if !self.allowed(ctx) {
+		return refuse()
+	}
+	life, cancel := context.WithCancel(ctx)
+	self.cancel, self.options = cancel, opts
+	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, nil)
+	if err != nil {
+		return err
+	}
+	// Attach before acknowledging. A prompt sent immediately after
+	// success already has the person's listener on its run.
+	attached := map[Id]func(){}
+	if opts.Level != "status" && self.harness.ui != nil {
+		for _, row := range rows.Agents {
+			if _, selected := next[row.Id]; selected && attached[row.Run] == nil {
+				attached[row.Run] = self.harness.ui.AttachPerson(row.Run)
+			}
+		}
+	}
+	if !self.allowed(ctx) {
+		for _, detach := range attached {
+			detach()
+		}
+		return ErrHarnessRpcRefused
+	}
+	if err := self.codec.WriteResponse(reply); err != nil {
+		for _, detach := range attached {
+			detach()
+		}
+		return err
+	}
+	go self.tail(life, view, next, attached)
+	return nil
+}
+
+// A gap is a failed subscription, never silently resumed at newer data.
+// The journal wake is sampled before enumerating agents to include a
+// newly launched root even when the initial roster was empty.
+func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, attached map[Id]func()) {
+	defer self.codec.Close()
+	defer func() {
+		for _, detach := range attached {
+			detach()
+		}
+	}()
+	for self.allowed(ctx) {
+		view.stateLock.Lock()
+		changed := view.changed
+		view.stateLock.Unlock()
+		rows, err := self.harness.manageListAgents()
+		if err != nil {
+			return
+		}
+		active := map[Id]bool{}
+		for _, row := range rows.Agents {
+			if len(self.options.Agents) != 0 && !slices.Contains(self.options.Agents, row.Id.String()) {
+				continue
+			}
+			active[row.Run] = true
+			if self.options.Level != "status" && attached[row.Run] == nil && self.harness.ui != nil {
+				attached[row.Run] = self.harness.ui.AttachPerson(row.Run)
+			}
+			if _, known := next[row.Id]; !known {
+				next[row.Id] = 0
+			}
+		}
+		for run, detach := range attached {
+			if !active[run] {
+				detach()
+				delete(attached, run)
+			}
+		}
+		for id, after := range next {
+			read := view.read(id, after, max(1, self.codec.settings.DaemonViewReplyEventCount), self.codec.settings.DaemonViewReplyByteCount)
+			if read.gap {
+				return
+			}
+			for _, raw := range read.events {
+				var event HarnessEvent
+				if json.Unmarshal(raw, &event) != nil || event.Agent != id.String() || event.Seq <= after {
+					return
+				}
+				if event.Type == HarnessEventWorkUpdate {
+					if !self.workCurrent(ctx, id, &event) {
+						continue
+					}
+				}
+				send := harnessRemoteEvent(&event, self.options.Level == "status")
+				if send == nil {
+					continue
+				}
+				if !self.allowed(ctx) || self.codec.WriteEvent(send) != nil {
+					return
+				}
+			}
+			next[id] = read.next
+			if read.closed {
+				delete(next, id)
+			}
+			if len(read.events) > 0 {
+				changed = nil
+			}
+		}
+		if changed == nil {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+	}
+}
+
+// Check the same open agent and run before forwarding work state.
+func (self *harnessWatchSender) workCurrent(ctx context.Context, id Id, event *HarnessEvent) bool {
+	update := event.WorkUpdate()
+	if update == nil || !self.allowed(ctx) {
+		return false
+	}
+	_, err := self.harness.workAgent(id, update.RunId)
+	return err == nil
+}
