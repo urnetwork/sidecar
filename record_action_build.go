@@ -96,6 +96,13 @@ func newCanonicalAction(action *protocol.CanonicalAction, known func(version uin
 		return nil, fmt.Errorf("%w: version %d", ErrCanonicalActionVersionUnknown, version)
 	}
 	built.Version = version
+	if version == canonicalActionVersionCompute {
+		shape, err := approvalComputeSendShape(built, row)
+		if err != nil {
+			return nil, err
+		}
+		row = shape
+	}
 
 	message := built.ProtoReflect()
 	fields := message.Descriptor().Fields()
