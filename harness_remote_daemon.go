@@ -22,6 +22,7 @@ type harnessDaemonRemoteOwner struct {
 // Keep the view until this session's reader reports closure. A caller
 // with no connection lifetime can never open a view.
 type harnessDaemonRemote struct {
+	presence func(*Sidecar) SidecarPresenceCheck
 	lock     sync.Mutex
 	controls map[harnessDaemonRemoteOwner]*HarnessRemoteControl
 	person   func(context.Context, *DaemonCall) bool
@@ -57,6 +58,7 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	control := call.Sidecar.NewHarnessRemoteControl(ctx)
+	control.presence = self.presence
 	self.controls[key] = control
 	go func() {
 		<-key.done
@@ -94,7 +96,7 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 }
 
 // Use only the existing local, confirmed network control path.
-func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool) *DaemonMethod {
-	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person}
+func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck) *DaemonMethod {
+	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence}
 	return &DaemonMethod{Name: HarnessDaemonMethodRemote, Network: true, Confirm: true, Handler: server.handle}
 }

@@ -29,12 +29,13 @@ type HarnessRemoteParams struct {
 // Remote output contains a view reference, registered agents, their
 // events or an authorized roster. Never return credentials or the grant.
 type HarnessRemoteReply struct {
-	Reconnecting bool                 `json:"reconnecting,omitempty"`
-	View         string               `json:"view,omitempty"`
-	Agent        string               `json:"agent,omitempty"`
-	Agents       []HarnessManageAgent `json:"agents,omitempty"`
-	List         *RemoteHarnessList   `json:"list,omitempty"`
-	Events       []json.RawMessage    `json:"events,omitempty"`
+	Key          *HarnessRemoteKeyPreview `json:"key,omitempty"`
+	Reconnecting bool                     `json:"reconnecting,omitempty"`
+	View         string                   `json:"view,omitempty"`
+	Agent        string                   `json:"agent,omitempty"`
+	Agents       []HarnessManageAgent     `json:"agents,omitempty"`
+	List         *RemoteHarnessList       `json:"list,omitempty"`
+	Events       []json.RawMessage        `json:"events,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -57,8 +58,11 @@ type HarnessRemoteCommand struct {
 // One UI connection. The active operations and caller teardown share
 // no locks with the transport's event callback.
 type HarnessRemoteControl struct {
+	key      *sshKeyReview
+	presence func(*Sidecar) SidecarPresenceCheck
 	settings *HarnessSettings
 	owner    context.Context
+	end      context.CancelFunc
 	core     *Sidecar
 	lock     sync.Mutex
 	closed   bool
@@ -98,7 +102,8 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 	if self != nil && self.settings != nil && self.settings.Harness != nil {
 		settings = self.settings.Harness
 	}
-	result := &HarnessRemoteControl{settings: settings, core: self, owner: ctx, views: map[Id]*harnessRemoteControlView{}}
+	life, end := context.WithCancel(ctx)
+	result := &HarnessRemoteControl{settings: settings, core: self, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
 	context.AfterFunc(ctx, result.Close)
 	return result
 }
@@ -107,6 +112,10 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 func (self *HarnessRemoteControl) Close() {
 	self.lock.Lock()
 	self.closed = true
+	self.key = nil
+	if self.end != nil {
+		self.end()
+	}
 	entries := self.views
 	self.views = nil
 	self.lock.Unlock()
@@ -293,6 +302,8 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return nil, ErrHarnessRpcClosed
 	}
 	switch p.Operation {
+	case "register_key_preview", "register_key":
+		return self.deviceKey(ctx, p)
 	case "list":
 		var filter struct {
 			Enclave   string `json:"enclave,omitempty"`

@@ -117,6 +117,9 @@ func init() {
 
 // The daemon's harness methods, each over the network's Sidecar.
 func urHarnessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	if running, ok := target.(*urDaemonNetwork); ok && running.daemon != nil {
+		return running.daemon.HarnessMethods()
+	}
 	if hosted, ok := target.(interface {
 		hosted() []sidecar.DaemonNetwork
 	}); ok {

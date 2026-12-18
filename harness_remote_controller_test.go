@@ -40,7 +40,7 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	net.registerRemoteHarnessKey(desktop, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	net.registerRemoteHarnessKey(phone, "phone", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	id := NewEnclaveId()
-	opened, changes := 0, 0
+	opened, changes, observed := 0, 0, 0
 	var notify func()
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
 		Watch: func(changed func()) func() {
@@ -54,6 +54,7 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: id, Incarnation: 3, State: "running"}}, nil
 		},
 		Observe: func(ctx context.Context, target RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			observed++
 			if target.CallerId != net.sponsorDevice.sidecarId || target.MemberId != net.member || target.NetworkId != net.networkId {
 				return nil, ErrRemoteHarnessUnavailable
 			}
@@ -79,6 +80,15 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	stop()
 	if changes != 1 || notify != nil {
 		t.Fatal("listener lifetime", changes)
+	}
+	for _, member := range []Id{Id{}, NewId()} {
+		if got, err := core.RemoteHarnessListForMember(t.Context(), member); !errors.Is(err, ErrMemberTeamScopeRefused) || got != nil || observed != 0 {
+			t.Fatalf("wrong account triggered an observation: %v", err)
+		}
+	}
+	bound, err := core.RemoteHarnessListForMember(t.Context(), net.member)
+	if err != nil || len(bound.Harnesses) != 3 || len(bound.NotBuilt) != 0 || observed != 3 {
+		t.Fatalf("expected account: %v", err)
 	}
 	list, err := core.RemoteHarnessList(t.Context())
 	if err != nil || len(list.Harnesses) != 3 || len(list.NotBuilt) != 0 {
