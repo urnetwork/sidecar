@@ -104,3 +104,44 @@ func TestSupportSecretSourceRefusesComputeCredentials(t *testing.T) {
 		t.Fatal("a refused draft left the device")
 	}
 }
+
+// Attachment and status sequences suppress duplicate events. A reply on a
+// status change appears with its text on both an item read and a page.
+func TestSupportConversationProjectsOnlyMessagesAndReplies(t *testing.T) {
+	state := &supportState{}
+	now := newSupportLogTestClock().Now()
+	settings := DefaultSupportSettings()
+	events := []*SupportServiceEvent{
+		{Entry: "100171", Seq: 1, Type: "submitted", Tier: SupportTierHuman, Body: "Stopped.", Status: "received"},
+		{Entry: "100171", Seq: 2, Type: "attachment"},
+		{Entry: "100171", Seq: 3, Type: "status", Status: "in_progress", Note: "Reproduced."},
+		{Entry: "100171", Seq: 4, Type: "status", Status: "fixed", FixedIn: "next"},
+		{Entry: "100171", Seq: 5, Type: "fixed_in", Status: "fixed", FixedIn: "1.2.3", Note: "Please update.", Final: true},
+	}
+	for _, event := range events {
+		if _, fresh := state.apply(event, now, settings.ConversationMaxItemCount); !fresh {
+			t.Fatalf("lost event %d", event.Seq)
+		}
+		if _, fresh := state.apply(event, now, settings.ConversationMaxItemCount); fresh {
+			t.Fatalf("replayed event %d", event.Seq)
+		}
+	}
+	read := supportReadResultOf(state.item("100171"), 1)
+	if len(read.Messages) != 2 || read.Messages[0].Seq != 3 || read.Messages[0].Text != "Reproduced." ||
+		read.Messages[1].Seq != 5 || read.Messages[1].Text != "Please update." {
+		t.Fatal("read must include the two support replies after the opening message")
+	}
+	page, _, err := supportPageOf(state, nil, 1, "", settings)
+	if err != nil || len(page) != 1 || len(page[0].Messages) != 3 || page[0].Messages[0].Text != "Stopped." {
+		t.Fatalf("the conversation page lost the message or added a blank reply: %v", err)
+	}
+	if stub := page[0].Stub; stub.Replies != 2 || stub.UnreadReplies != 2 || !stub.Final || stub.FixedIn != "1.2.3" {
+		t.Fatal("wrong unread count or status after the fix")
+	}
+	for i, reply := range read.Messages {
+		message := page[0].Messages[i+1]
+		if !message.Unread || !message.Reply || message.From != "support" || *message.SupportReadMessage != *reply {
+			t.Fatalf("wrong reply on the page at sequence %d", reply.Seq)
+		}
+	}
+}
