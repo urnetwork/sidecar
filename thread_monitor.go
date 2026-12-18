@@ -108,6 +108,11 @@ func (self *ThreadMonitor) request(ctx context.Context, perform func(context.Con
 // Wait until the first pending idle check or the next foreground sweep.
 func (self *ThreadMonitor) run() {
 	defer close(self.done)
+	var asks <-chan struct{}
+	owner, ok := self.store.(*harnessSidecarThreads)
+	if ok {
+		asks = owner.redactionChanges()
+	}
 	if err := self.loadFolders(); err != nil {
 		self.log.Warningf("[harness]registered work folders could not be read")
 	}
@@ -131,6 +136,15 @@ func (self *ThreadMonitor) run() {
 				stop()
 			}
 			return
+		case <-asks:
+			if stop != nil {
+				stop()
+			}
+			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
+			if err := owner.reconcileRedactions(ctx); err != nil && self.ctx.Err() == nil {
+				self.log.Warningf("[harness]the redaction review could not refresh")
+			}
+			cancel()
 		case report := <-self.reports:
 			if stop != nil {
 				stop()

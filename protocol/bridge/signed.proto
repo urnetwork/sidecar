@@ -151,6 +151,9 @@ enum SignedType {
   SIGNED_ATTACH_ORIGIN = 0x1808;
   SIGNED_DISCLOSURE_ACK = 0x1809;
   SIGNED_ENCLAVE_SETUP = 0x180A;
+  // QD-2000, RECORD §5.1. One ephemeral local statement, purpose human-input.
+  // The withdrawn 0x180B remains unused.
+  SIGNED_HUMAN_INPUT = 0x180C;
 
   // 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
   // (purpose window-delegation).

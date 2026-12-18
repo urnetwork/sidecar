@@ -9,8 +9,8 @@ import (
 
 // Ignore files leave files out of a GNU search as they do for rg, so the description says so (DESIGN-COMPUTE §32.4's
 // risks: "the tool's description says so; rg --no-ignore searches them").
-const harnessGnuGrepDescription = "Search files in your workspace. Give pattern with the other Pi search fields, or give " +
-	"args alone: GNU grep's arguments as an array, without the program name. GNU grep requires an explicit workspace path. " +
+const harnessGnuGrepDescription = "Search workspace and readable ur:// paths. Give pattern with the other Pi search fields, or give " +
+	"args alone: GNU grep's arguments as an array, without the program name. GNU grep requires a path. " +
 	"Unlike GNU grep, it skips files that .gitignore, .ignore and .rgignore rules exclude; rg --no-ignore searches them."
 
 // The refusal of a Pi call with no pattern member, which Pi's declaration requires.
@@ -35,6 +35,7 @@ func HarnessGnuGrepToolSpec() *HarnessToolSpec {
 				return nil, errors.New("grep needs the Harness's settings")
 			}
 			return &harnessGnuGrepTool{
+				harness:         harness,
 				harnessGrepTool: harnessGrepTool{settings: harness.settings},
 				search:          defaultHarnessRgSettings(),
 				gnu:             defaultRgGnuSettings(),
@@ -45,6 +46,7 @@ func HarnessGnuGrepToolSpec() *HarnessToolSpec {
 
 // Pi's grep with GNU grep's command line beside it, on rg's walker and engine.
 type harnessGnuGrepTool struct {
+	harness *Harness
 	harnessGrepTool
 	search harnessRgSettings
 	gnu    rgGnuSettings
@@ -60,7 +62,12 @@ func (self *harnessGnuGrepTool) Schema() []byte { return []byte(harnessGnuGrepSc
 func (self *harnessGnuGrepTool) Execute(ctx context.Context, callId string, input []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	// Native dispatch uses the Pi codec's normalized arguments. The codec keeps the last value for duplicate keys.
 	if harnessGrepHasArgvMember(input) {
-		return harnessExecuteGnuGrep(ctx, input, self.settings, self.search, self.gnu)
+		tool := &harnessRgTool{harness: self.harness, settings: self.settings, search: self.search}
+		result, err := tool.grep(ctx, input, self.gnu)
+		if err != nil {
+			return nil, err
+		}
+		return tool.projectResult(ctx, result)
 	}
 	if harnessGrepLacksPattern(input) {
 		return nil, errors.New(harnessGnuGrepNoPattern)

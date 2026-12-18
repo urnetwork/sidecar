@@ -215,6 +215,7 @@ func (self *ServiceGateForTest) Authorize(ctx context.Context, action *SidecarAc
 
 // What a test's service world is built with.
 type ServiceWorldArgsForTest struct {
+	HumanInput *HumanInput
 	// Nil takes the defaults.
 	Settings *OauthSettings
 	// Nil matches what the device's client and store hold now, and Credentials.
@@ -301,6 +302,7 @@ func (self *ServiceWorldForTest) NewComponent(entries ServiceEffectEntries) *Ser
 		}
 	}
 	component, err := NewServiceComponent(&ServiceComponentArgs{
+		HumanInput:  self.args.HumanInput,
 		Settings:    self.args.Settings,
 		Store:       func() (*ConnectionStore, error) { return device.Store, nil },
 		Client:      func() (*ConnectionClient, error) { return device.Client, nil },

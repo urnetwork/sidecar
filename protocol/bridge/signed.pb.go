@@ -133,6 +133,9 @@ const (
 	SignedType_SIGNED_ATTACH_ORIGIN  SignedType = 6152
 	SignedType_SIGNED_DISCLOSURE_ACK SignedType = 6153
 	SignedType_SIGNED_ENCLAVE_SETUP  SignedType = 6154
+	// QD-2000, RECORD §5.1. One ephemeral local statement, purpose human-input.
+	// The withdrawn 0x180B remains unused.
+	SignedType_SIGNED_HUMAN_INPUT SignedType = 6156
 	// 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
 	// (purpose window-delegation).
 	SignedType_SIGNED_BRIDGE_BLOCK      SignedType = 6401
@@ -216,6 +219,7 @@ var (
 		6152: "SIGNED_ATTACH_ORIGIN",
 		6153: "SIGNED_DISCLOSURE_ACK",
 		6154: "SIGNED_ENCLAVE_SETUP",
+		6156: "SIGNED_HUMAN_INPUT",
 		6401: "SIGNED_BRIDGE_BLOCK",
 		6402: "SIGNED_BRIDGE_ADDRESS",
 		6403: "SIGNED_BRIDGE_ROUTE",
@@ -294,6 +298,7 @@ var (
 		"SIGNED_ATTACH_ORIGIN":       6152,
 		"SIGNED_DISCLOSURE_ACK":      6153,
 		"SIGNED_ENCLAVE_SETUP":       6154,
+		"SIGNED_HUMAN_INPUT":         6156,
 		"SIGNED_BRIDGE_BLOCK":        6401,
 		"SIGNED_BRIDGE_ADDRESS":      6402,
 		"SIGNED_BRIDGE_ROUTE":        6403,
@@ -545,7 +550,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\x86\x10\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\x9f\x10\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
@@ -614,7 +619,8 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x15SIGNED_DIRECTORY_REPO\x10\x860\x12\x19\n" +
 	"\x14SIGNED_ATTACH_ORIGIN\x10\x880\x12\x1a\n" +
 	"\x15SIGNED_DISCLOSURE_ACK\x10\x890\x12\x19\n" +
-	"\x14SIGNED_ENCLAVE_SETUP\x10\x8a0\x12\x18\n" +
+	"\x14SIGNED_ENCLAVE_SETUP\x10\x8a0\x12\x17\n" +
+	"\x12SIGNED_HUMAN_INPUT\x10\x8c0\x12\x18\n" +
 	"\x13SIGNED_BRIDGE_BLOCK\x10\x812\x12\x1a\n" +
 	"\x15SIGNED_BRIDGE_ADDRESS\x10\x822\x12\x18\n" +
 	"\x13SIGNED_BRIDGE_ROUTE\x10\x832\x12\x16\n" +

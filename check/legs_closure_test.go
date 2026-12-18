@@ -71,9 +71,9 @@ type closureSeam struct {
 	reason string
 }
 
-// The legs' deliberate seams, in the order they were reviewed (QD-1063, QD-1065, QD-1145). Each hook exists so that
-// the file setting it can stay off a leg, and none of these serves the forwarding role, which runs only IP and port
-// forwarding (owner decision 197). An entry joins in the commit that reviews its seam, never to quiet the closure.
+// The legs' deliberate seams, in the order they were reviewed (QD-1063, QD-1065, QD-1145, QD-1932). Each hook exists so
+// that the file setting it can stay off a leg, and none of these serves the forwarding role, which runs only IP and
+// port forwarding (owner decision 197). An entry joins in the commit that reviews its seam, never to quiet the closure.
 var iosExtensionLegSeams = []*closureSeam{
 	{
 		name:   "evs_read_provenance.go",
@@ -110,6 +110,10 @@ var iosExtensionLegSeams = []*closureSeam{
 	{
 		name:   "evs_read_offline.go",
 		reason: "init sets evs_read.go's evsReadCache and evsReadOffline (D-EVS-76): the legs reach no store another device holds, so there a read caches nothing and a holder's EVS_HOLDER_OFFLINE reaches its caller as it came, and the forwarding role links no cache",
+	},
+	{
+		name:   "program_team.go",
+		reason: "init registers programShareActionAllowed in sidecar_gate.go's sidecarGatePolicies (PROG-M13-14; DESIGN-DETAILS 4.2.3; QD-1932): the legs register no reading of programs.share, so there authorizePolicy refuses a program share with ErrSidecarActionPolicy, failing closed, and the forwarding role shares no program (owner decision 197)",
 	},
 }
 

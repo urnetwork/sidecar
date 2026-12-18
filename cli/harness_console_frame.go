@@ -16,14 +16,20 @@ import (
 
 // The available session and draft presentation. A cursor is a count of runes before it.
 type urHarnessConsoleFrame struct {
-	sessionName   string
-	contextShare  string
-	draft         string
-	draftCursor   int
-	hint          string
-	focusedPill   string
-	needsYouCount int
-	running       bool
+	review          *urHarnessPrivateReview
+	privateStart    int
+	privateText     string
+	privateMask     string
+	redactions      *sidecar.RedactionList
+	withholdHistory bool
+	sessionName     string
+	contextShare    string
+	draft           string
+	draftCursor     int
+	hint            string
+	focusedPill     string
+	needsYouCount   int
+	running         bool
 }
 
 // An update from the view or input owner for this viewport.
@@ -100,6 +106,10 @@ func runUrHarnessConsoleViewport(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if transcript.applyRedactions(frame) {
+			scrollback = urHarnessConsoleScrollback{}
+			pageDirection = 0
+		}
 		if size.columns > 0 && size.rows > 0 {
 			layout := frame.layoutViewport(size, string(transcript.data), &scrollback, pageDirection)
 			if err := terminal.write(layout.screen()); err != nil {
@@ -132,7 +142,7 @@ func runUrHarnessConsoleViewport(
 				renderer.Render(ctx, update.event)
 				scrollback.discardTextPrefix(transcript.discarded - discarded)
 			}
-			if update.paste != nil {
+			if update.paste != nil && frame.privateText == "" {
 				frame.insertPaste(*update.paste)
 			}
 			if intent := update.intent; intent.kind == urHarnessIntentScroll && (intent.direction == -1 || intent.direction == 1) {
@@ -149,6 +159,9 @@ func (self urHarnessConsoleFrame) layoutViewport(
 	scrollback *urHarnessConsoleScrollback,
 	direction int,
 ) urHarnessConsoleLayout {
+	if self.privateText != "" {
+		return self.layoutPrivate(size)
+	}
 	if !scrollback.reading && direction >= 0 {
 		return self.layout(size, transcript)
 	}
@@ -225,6 +238,10 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 	footerFirst = min(footerFirst, len(footer)-footerHeight)
 	footer = footer[footerFirst : footerFirst+footerHeight]
 
+	if command := strings.TrimLeft(self.draft, " \t"); strings.HasPrefix(command, "/redact ") || strings.HasPrefix(command, "/redact\t") {
+		self.draft = "/redact ••••"
+		self.draftCursor = utf8.RuneCountInString(self.draft)
+	}
 	draft := []rune(self.draft)
 	draftCursor := min(max(self.draftCursor, 0), len(draft))
 	promptColumns := size.columns

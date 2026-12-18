@@ -1,6 +1,9 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -89,6 +92,28 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 			name: "Ingest",
 			got:  *settings.Ingest,
 			want: SidecarIngestSettings{
+				// The private scrub list and decode bounds (§37.5 to §37.8).
+				Scrub: &ScrubSettings{
+					DecodeDepth:                5,
+					DecodeMinRunByteCount:      16,
+					DecodeByteMultiple:         8,
+					DecodePrintableFraction:    0.85,
+					LastCharacterCount:         4,
+					LastCharacterMinByteCount:  20,
+					AskSurroundingByteCount:    24,
+					SampleUnderByteCount:       8,
+					SamplePlaceCount:           100,
+					StandaloneUnderByteCount:   4,
+					PairLineCount:              5,
+					ExactMinByteCount:          8,
+					ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
+					KeepNewValuesUntilAnswered: false,
+					HistoryPageCount:           64,
+					ListEntryCount:             65536,
+					ListByteCount:              32 * 1024 * 1024,
+					SeenAgainCount:             16,
+					KindServiceHosts:           DefaultScrubSettings().KindServiceHosts,
+				},
 				PayloadByteCount:       1024 * 1024,
 				FileByteCount:          8 * 1024 * 1024,
 				RunHourByteCount:       256 * 1024 * 1024,
@@ -581,5 +606,14 @@ func TestDefaultProtocolBoundsAreConsistent(t *testing.T) {
 		if settings.MemoryBudgetByteCount < byteCount {
 			t.Errorf("a cap of %d is past the budget's %d", byteCount, settings.MemoryBudgetByteCount)
 		}
+	}
+}
+
+// Pin the exact host allowlist without copying live service endpoints
+// into fixtures. The dispatch tests use only synthetic destinations.
+func TestScrubDefaultServiceHosts(t *testing.T) {
+	hosts, err := json.Marshal(DefaultScrubSettings().KindServiceHosts)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(hosts)) != "2528d2159af46cf88ee0b178470747375e456c0c9fc4efce87bf30896c70d52a" {
+		t.Fatal("review the default destination allowlist for secret fills")
 	}
 }

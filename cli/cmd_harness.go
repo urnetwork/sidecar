@@ -289,6 +289,7 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 		eventsDone <- self.events(ctx, client)
 	}()
 	lines := make(chan urHarnessInputLine)
+	readNext := make(chan struct{}, 1)
 	inputDone := make(chan error, 1)
 	go func() {
 		for {
@@ -303,6 +304,16 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			case lines <- urHarnessInputLine{text: line, question: question}:
 			case <-ctx.Done():
 				return
+			}
+			// Only /redact borrows the terminal for a private read.
+			// Ordinary lines must begin the next read while the current
+			// question is still displayed, even if its reply is pending.
+			if _, private := urHarnessRedactCommand(line); private {
+				select {
+				case <-readNext:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()
@@ -334,6 +345,9 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 		case line := <-lines:
 			closeReply := &sidecar.HarnessCloseReply{}
 			action, err := self.line(ctx, line, closeReply)
+			if _, private := urHarnessRedactCommand(line.text); private {
+				readNext <- struct{}{}
+			}
 			if err != nil {
 				self.notice(err.Error())
 			}
@@ -523,10 +537,34 @@ const (
 	urHarnessDrainClose
 )
 
+// The same exact command reserves the terminal in the reader and the
+// dispatcher. Keep the leading separator to distinguish a typed argument.
+func urHarnessRedactCommand(line string) (string, bool) {
+	value, ok := strings.CutPrefix(strings.TrimLeft(line, " \t"), "/redact")
+	return value, ok && (value == "" || value[0] == ' ' || value[0] == '\t')
+}
+
 // Handles a dialog answer, a view command, or a prompt or steer.
 func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, closeReply *sidecar.HarnessCloseReply) (urHarnessLineAction, error) {
 	agentId := self.agent.Agent
 	line := input.text
+	// Never let a command be captured as a prompt or dialog answer.
+	if value, private := urHarnessRedactCommand(line); private {
+		if !self.person {
+			return urHarnessContinue, sidecar.ErrHarnessPersonOnly
+		}
+		if value != "" {
+			tty, err := self.cli.openTty()
+			if err != nil {
+				return urHarnessContinue, errUrNoTty
+			}
+			// Clear the line just echoed by the terminal, including any argument.
+			fmt.Fprint(tty, "\x1b[1A\r\x1b[2K/redact\n")
+			tty.Close()
+			value = value[1:]
+		}
+		return urHarnessContinue, urRedact(ctx, self.cli, self.network, value)
+	}
 	if handled, err := self.answerQuestionLine(ctx, input); handled {
 		return urHarnessContinue, err
 	}
@@ -551,11 +589,12 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	case trimmed == "/help":
 		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
 			"/abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
-			"/quit leaves it open"
+			"/redact asks privately for text to mask; /quit leaves it open"
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
 		}
 		if self.person {
+			help += "\n/redact reads a string with echo off and asks once before redacting it"
 			help += "\n/read marks the last mail summary's messages read"
 		}
 		self.notice(help)

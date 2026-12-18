@@ -120,6 +120,9 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 	return "", false
 }
 
+// The local domain for one authorization under verified presence.
+const humanInputPurpose = "human-input"
+
 // §6.9's Signed over body, as signedType under purpose, by this sidecar's identity key, signer_id its sidecar_id and
 // key_id empty: the double signature, Ed25519 and ML-DSA-65, 3,373 bytes, its ML-DSA half hedged, so two signings of
 // one body differ and each verifies (owner decision 821). Refuses, before reading any key, a pair the identity key
@@ -130,7 +133,16 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 // agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed provenance (SignProvenance), never a
 // statement, so the identity key signs whatever it names. body is copied.
 func (self *Sidecar) Sign(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+	return self.signIdentityStatement(purpose, signedType, body, agentId, false)
+}
+
+// A private confirmation is signable only after this device has verified
+// the live presence key over the same statement (QD-2000).
+func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.SignedType, body []byte, agentId *Id, presenceVerified bool) (*bridge.Signed, error) {
 	expectedPurpose, ok := sidecarIdentitySignedPurpose(signedType)
+	if presenceVerified && signedType == bridge.SignedType_SIGNED_HUMAN_INPUT {
+		expectedPurpose, ok = humanInputPurpose, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the identity key signs no type %#x", ErrSidecarSignRefused, int32(signedType))
 	}
