@@ -182,14 +182,14 @@ func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCal
 	if err != nil {
 		return nil, err
 	}
+	store.scheduleReader = record.writer.sidecarId
 	view, err := readProgramScheduleView(ctx, record, store)
 	if err != nil {
 		return nil, err
 	}
 	runner := record.writer.sidecarId
 	head := view.history.heads[origin.schedule]
-	if head == nil || head.body.GetLastOutcome() != ProgramScheduleRunning ||
-		!bytes.Equal(head.body.GetLastRunId(), origin.root[:]) || !bytes.Equal(head.body.GetRunnerSidecarId(), runner[:]) {
+	if !view.history.running(head, runner, origin.root) {
 		return nil, ErrProgramScheduleRefused
 	}
 	activation, err := view.history.activation(head)

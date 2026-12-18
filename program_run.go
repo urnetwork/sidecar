@@ -444,7 +444,19 @@ func (self *Sidecar) ProgramRun() (*ProgramRun, error) {
 		return nil, err
 	}
 	return NewProgramRun(&ProgramRunSources{
-		Program:    store.Get,
+		Program: func(ctx context.Context, id Id) (*ProgramVersion, error) {
+			origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+			if origin == nil {
+				return store.Get(ctx, id)
+			}
+			if origin.runner != self || origin.program != id {
+				return nil, ErrProgramScheduleRefused
+			}
+			// Only this invocation reads the verified runner's program.
+			view := *store
+			view.scheduleReader = store.record.writer.sidecarId
+			return view.Get(ctx, id)
+		},
 		Harness:    self.Harness,
 		Ceilings:   self.programCeilingsSource(),
 		SupportLog: self.settings.SupportLog,

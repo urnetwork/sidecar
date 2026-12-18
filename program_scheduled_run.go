@@ -77,6 +77,23 @@ type programScheduleView struct {
 	history *programScheduleHistory
 }
 
+// Only the installed daemon can arm a view on an agents' incarnation.
+// Supplying a public scheduling callback or a runner id is insufficient.
+func (self *ProgramScheduler) openRunner() (*SidecarRecord, *ProgramStore, error) {
+	record, store, err := self.Standing.open()
+	if err != nil {
+		return nil, nil, err
+	}
+	if self.runner != nil && self.review != nil {
+		identity := self.runner.Identity()
+		if identity == nil || identity.SidecarId != self.RunnerId || record.writer.sidecarId != self.RunnerId {
+			return nil, nil, ErrProgramScheduleRefused
+		}
+		store.scheduleReader = self.RunnerId
+	}
+	return record, store, nil
+}
+
 // Read the actual record of the designated runner. A caller-provided id
 // on its own is never enough to select another runner's schedules.
 func (self *ProgramScheduler) read(ctx context.Context, record *SidecarRecord, store *ProgramStore) (*programScheduleView, error) {
@@ -120,13 +137,24 @@ func (self *programScheduleView) write(ctx context.Context, head *programSchedul
 	if result.RunId != (Id{}) {
 		body.LastRunId = result.RunId.Bytes()
 	}
-	_, err := self.appendVersion(ctx, body)
+	runner := self.record.writer.sidecarId
+	_, ordinary := self.record.writer.auth().Member(runner)
+	if !ordinary && (self.store.scheduleReader != runner || !programRunnerTransition(runner, head, body)) {
+		return ErrProgramScheduleRefused
+	}
+	_, err := self.appendChecked(ctx, body, !ordinary)
 	return err
 }
 
 // A user's off version and a runner's claim obey the same writer checks.
 // The caller holds the program writer lock and supplies the prior entry.
 func (self *programScheduleView) appendVersion(ctx context.Context, body *protocol.ProgramScheduleBody) (Id, error) {
+	return self.appendChecked(ctx, body, false)
+}
+
+// A changed view refuses both a person's edit and an outcome. Only the
+// latter can request the separate verified incarnation route.
+func (self *programScheduleView) appendChecked(ctx context.Context, body *protocol.ProgramScheduleBody, runner bool) (Id, error) {
 	current := false
 	if err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
 		current = log != nil && log.complete && log.searchRevision == self.catalog.revision
@@ -142,9 +170,9 @@ func (self *programScheduleView) appendVersion(ctx context.Context, body *protoc
 	if err := ctx.Err(); err != nil {
 		return Id{}, err
 	}
-	refs, err := self.record.writer.appendDraft(&RecordDraft{
+	refs, err := self.record.writer.appendScopedDraft(&RecordDraft{
 		Kind: RecordKindProgramSchedule, Source: RecordSourceObserved, NoSession: true, Body: body, LogId: &self.vaultId,
-	}, &self.catalog.head, &self.vaultId)
+	}, &self.catalog.head, &self.vaultId, runner)
 	if err != nil {
 		return Id{}, err
 	}
@@ -161,7 +189,7 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
 		return Id{}, err
 	}
-	record, store, err := self.Standing.open()
+	record, store, err := self.openRunner()
 	if err != nil {
 		return Id{}, err
 	}
@@ -206,7 +234,7 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 // serialize this read and the signed claim with every program publication.
 // The returned body belongs to the immutable view, outside the lock.
 func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id) (*ProgramScheduleResult, *programScheduleVersion, error) {
-	record, store, err := self.Standing.open()
+	record, store, err := self.openRunner()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -282,7 +310,7 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 	if !bytes.Equal(actionId[:], activation.actionId) {
 		return nil, ErrProgramScheduleRefused
 	}
-	record, store, err := self.Standing.open()
+	record, store, err := self.openRunner()
 	if err != nil {
 		return nil, err
 	}
@@ -291,9 +319,7 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 		return nil, err
 	}
 	head := view.history.heads[scheduleId]
-	if head == nil || !bytes.Equal(head.body.GetLastRunId(), result.RunId.Bytes()) ||
-		!bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId.Bytes()) ||
-		head.body.GetState() != programScheduleStateActive || head.body.GetLastOutcome() != ProgramScheduleRunning {
+	if !view.history.running(head, self.RunnerId, result.RunId) {
 		return nil, ErrProgramScheduleRefused
 	}
 	current, err := view.history.activation(head)
@@ -324,7 +350,7 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 // A simultaneous skipped occurrence may have advanced the due time.
 // Preserve it while settling the original run, and never another run.
 func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result *ProgramScheduleResult) error {
-	record, store, err := self.Standing.open()
+	record, store, err := self.openRunner()
 	if err != nil {
 		return err
 	}

@@ -91,7 +91,7 @@ func (self *ProgramScheduler) watches(ctx context.Context, vault Id) (map[Id]*pr
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
 		return nil, err
 	}
-	record, store, err := self.Standing.open()
+	record, store, err := self.openRunner()
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +126,7 @@ func (self *ProgramScheduler) Watch(ctx context.Context, report func(ProgramSche
 	if self == nil || self.Standing == nil || self.Eligible == nil || self.Decision == nil || self.Run == nil || self.RunnerId == (Id{}) || report == nil {
 		return ErrProgramScheduleRefused
 	}
-	_, store, err := self.Standing.open()
+	_, store, err := self.openRunner()
 	if err != nil {
 		return err
 	}

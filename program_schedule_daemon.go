@@ -132,10 +132,10 @@ func (self *Daemon) WatchProgramSchedules(ctx context.Context, networkId Id, run
 		Standing: standing, Clock: local.settings.ClockOrReal(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
 		Eligible: func(ctx context.Context, id Id) error {
 			current, ok := self.SidecarForNetwork(networkId)
-			if !ok || current != local || id != device || listenersSidecarTagged(local) {
+			if !ok || current != local || id != device {
 				return ErrProgramScheduleRefused
 			}
-			devices, err := local.programPageDevices()
+			devices, err := local.programDevicesForRunner(device)
 			if err != nil {
 				return err
 			}

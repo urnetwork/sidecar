@@ -65,6 +65,7 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 		return nil, err
 	}
 	catalog := &programScheduleCatalog{head: journal.head, cached: cached}
+	auth := record.writer.auth()
 	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil {
 			return
@@ -81,7 +82,17 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 				catalog.complete = false
 				continue
 			}
+			author := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+			if _, merged := entry.SourceLogId(); merged {
+				// A merge has no verified runner stream at this vault's
+				// push pin. Do not infer that evidence from signed ids.
+				if _, ordinary := auth.Member(author); !ordinary {
+					catalog.complete = false
+					continue
+				}
+			}
 			version := &programScheduleVersion{
+				writer: author, enclaveWriter: entry.Header.programRunner,
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
@@ -231,7 +242,9 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		heads[schedule] = version
+		chain := []*programScheduleVersion{}
 		for {
+			chain = append(chain, version)
 			remaining--
 			prior := version.body.GetReplaces()
 			if len(prior) == 0 {
@@ -242,6 +255,9 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 				!bytes.Equal(version.body.GetProgramId(), heads[schedule].body.GetProgramId()) {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
+		}
+		if !programCheckRunnerWriters(chain) {
+			return nil, ErrProgramStandingHistoryUnproved
 		}
 	}
 	if remaining != 0 {

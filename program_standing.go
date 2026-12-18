@@ -855,6 +855,9 @@ const programScheduleStateActive uint32 = 1
 // One kind-59 version in the vault or the writer's journal: its signed header's action_id, and its body where the body
 // still reads.
 type programScheduleVersion struct {
+	// Writer identity and authority from the verified header, never the body.
+	writer        Id
+	enclaveWriter bool
 	// The signed entry time anchors the first interval and counts actual
 	// starts in their UTC day, independently of delayed due times.
 	writtenMillis int64
@@ -920,7 +923,16 @@ func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJ
 		if err != nil {
 			return nil, fmt.Errorf("%w: a schedule journal entry's body", ErrRecordChainCorrupt)
 		}
+		auth := writer.auth()
+		_, ordinary := auth.Member(writer.sidecarId)
+		if !ordinary {
+			_, runnerVault, ok := recordProgramRunnerVault(auth, writer.sidecarId)
+			if !ok || vaultId != runnerVault || !recordProgramRunnerHeader(header) {
+				return nil, ErrProgramStandingHistoryUnproved
+			}
+		}
 		versions = append(versions, &programScheduleVersion{
+			writer: writer.sidecarId, enclaveWriter: !ordinary,
 			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, writtenMillis: header.Header.GetTimeMillis(),
 			actionId: bytes.Clone(header.Header.GetActionId()),
 		})
@@ -1026,6 +1038,8 @@ func (self *ProgramStanding) checkStart(ctx context.Context, approvalId Id, cano
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)
 	}
+	// A matching activation alone may open this read-only program view.
+	store.scheduleReader = approval.Schedule.RunnerSidecarId
 	start, err := self.check(ctx, store, approvalId, approval)
 	if err != nil {
 		return nil, err

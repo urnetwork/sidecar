@@ -9,7 +9,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -50,13 +49,21 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 		return nil, err
 	}
 	approvals := record.Approvals()
-	log, entry, err := approvals.requestLog(ctx, id)
-	if err != nil {
+	auth := record.writer.auth()
+	device := record.writer.sidecarId
+	owner, ordinary := auth.Member(device)
+	log, ok := recordProgramVault(auth, device)
+	if !ordinary {
+		owner, log, ok = recordProgramRunnerVault(auth, device)
+	}
+	if !ok || !auth.Reads(log, device) {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	if err := approvals.reader.Sync(ctx, log); err != nil {
 		return nil, err
 	}
-	auth := record.writer.auth()
-	vault, ok := recordProgramVault(auth, record.writer.sidecarId)
-	if !ok || vault != log || entry == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
+	entry, _, ok := approvals.requestEntry(log, id)
+	if !ok || entry == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	request, err := ParseStoredApprovalRequest(entry.Body)
@@ -65,19 +72,26 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	}
 	requester := recordIdOf(request.Request.GetRequesterSidecarId())
 	member, memberOk := auth.Member(requester)
-	owner, ownerOk := auth.Member(record.writer.sidecarId)
-	if !memberOk || !ownerOk || member != owner || !bytes.Equal(entry.Header.Header.GetWriterSidecarId(), requester[:]) {
+	if !memberOk || member != owner || !bytes.Equal(entry.Header.Header.GetWriterSidecarId(), requester[:]) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	if _, err := ParseProgramScheduleAction(request.Action.Bytes, nil); err != nil {
+	terms, err := ParseProgramScheduleAction(request.Action.Bytes, nil)
+	if err != nil {
 		return nil, err
+	}
+	if !ordinary && terms.Schedule.RunnerSidecarId != device {
+		return nil, ErrProgramScheduleRefused
 	}
 	decision, err := approvals.decisionIn(log, id, entry)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := approvals.Cancel(ctx, id); !errors.Is(err, ErrRecordApprovalPending) {
-		return nil, ErrProgramScheduleRefused
+	// A later cancellation still counts. Look only in the same synced,
+	// verified vault that supplied the approval and the decision.
+	for _, answer := range approvals.reader.Entries(log) {
+		if answered, ok := recordAnswerApprovalId(answer); ok && answered == id && answer.Kind() == RecordKindApprovalCancel {
+			return nil, ErrProgramScheduleRefused
+		}
 	}
 	if protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
 		!decision.Binds(request) || !bytes.Equal(decision.Decision.GetRequesterSidecarId(), requester[:]) {

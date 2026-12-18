@@ -337,10 +337,17 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 
 // The member's devices in the current store, from this device's standing config, and its own id.
 func (self *Sidecar) programPageDevices() (*ProgramPageDevices, error) {
+	return self.programDevicesForRunner(Id{})
+}
+
+// Only the local daemon supplies its own runner id. The ordinary
+// page never asks for access through a tagged admission.
+func (self *Sidecar) programDevicesForRunner(runner Id) (*ProgramPageDevices, error) {
 	store, err := self.ProgramStore()
 	if err != nil {
 		return nil, err
 	}
+	store.scheduleReader = runner
 	vault, err := store.readableVaultScope()
 	if err != nil {
 		return nil, err

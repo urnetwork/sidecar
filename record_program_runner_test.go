@@ -3,8 +3,12 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"errors"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -40,6 +44,7 @@ func TestProgramScheduleRunnerNeedsSponsorVault(t *testing.T) {
 			t.Fatal(phase.name, "schedule did not follow actual rights", member, id, ok, allowed)
 		}
 		t.Log(phase.name, "runner has both sponsor vault rights", allowed)
+		testProgramRunnerHeader(t, auth, runner, net.sponsorDevice, vault, at, allowed)
 		expired := time.UnixMilli(phase.state.SidecarRow(runner.sidecarId).GetNotAfter())
 		if _, _, ok := recordProgramRunnerVault(newConfigRecordAuth(phase.state, expired), runner.sidecarId); ok {
 			t.Fatal(phase.name, "retained runner past its admission")
@@ -47,5 +52,55 @@ func TestProgramScheduleRunnerNeedsSponsorVault(t *testing.T) {
 		if _, _, ok := recordProgramRunnerVault(auth, net.sponsorDevice.sidecarId); ok {
 			t.Fatal(phase.name, "treated ordinary sponsor as an enclave")
 		}
+	}
+}
+
+// Submit synthetic signed headers against the actual policy pin. The
+// record reader and the local resolver must agree about the live writer.
+func testProgramRunnerHeader(t *testing.T, auth RecordAuthView, runner, sponsor testConfigDevice, vault Id, at time.Time, allowed bool) {
+	t.Helper()
+	pin := auth.Pin()
+	arrival := &RecordEntryArrival{StreamSidecarId: runner.sidecarId, PushPin: pin}
+	header := &protocol.RecordHeader{
+		EntryId: NewId().Bytes(), LogId: vault.Bytes(), WriterSidecarId: runner.sidecarId.Bytes(),
+		Seq: 1, PrevSha256: make([]byte, sha256.Size), TimeMillis: at.UnixMilli(), Kind: uint32(RecordKindProgramSchedule),
+		Source: uint32(RecordSourceObserved), BodyCommitment: make([]byte, sha256.Size), PolicyVersion: pin.GetVersion(),
+	}
+	verify := func(signer testConfigDevice, want bool) {
+		t.Helper()
+		encoded, err := proto.Marshal(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{
+			Type: uint32(bridge.SignedType_SIGNED_RECORD_HEADER), SignerId: signer.sidecarId.Bytes(), Body: encoded,
+			Signature: signer.signingKey().Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, encoded),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verified, err := VerifyRecordEntry(auth, vault, signed, arrival)
+		if want {
+			if err != nil || verified == nil || !verified.Header.programRunner {
+				t.Fatal("refused verified schedule outcome", err)
+			}
+		} else if !errors.Is(err, ErrRecordEntryRefused) {
+			t.Fatal("expected the reader to refuse the entry", header.GetKind(), err)
+		}
+	}
+	verify(runner, allowed)
+	verify(sponsor, false)
+	arrival.StreamSidecarId = sponsor.sidecarId
+	verify(runner, false)
+	arrival.StreamSidecarId = runner.sidecarId
+	header.Source = uint32(RecordSourceApprover)
+	verify(runner, false)
+	header.Source = uint32(RecordSourceObserved)
+	header.ActionId = make([]byte, sha256.Size)
+	verify(runner, false)
+	header.ActionId = nil
+	for _, kind := range []RecordKind{RecordKindProgram, RecordKindProgramShare} {
+		header.Kind = uint32(kind)
+		verify(runner, false)
 	}
 }
