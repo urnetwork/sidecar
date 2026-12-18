@@ -375,6 +375,21 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "and a dns action's name, type, value and ttl), a requested dial",
 		list:     "and a dns action's name, type, value and ttl, and for a TLS re-file its already-known predecessor grant id and opaque publication nonce as api-7 shows them, QD-1867), a requested dial",
 	},
+	{
+		question: "chutes-gamma-first-prepaid-units", // QD-2020
+		block:    "per call against a prepaid USDC account",
+		list:     "per call against a prepaid USDC or Chutes gamma account",
+	},
+	{
+		question: "chutes-gamma-first-prepaid-units", // QD-2020
+		block:    "prepaid USDC request rows",
+		list:     "prepaid USDC or Chutes gamma request rows",
+	},
+	{
+		question: "chutes-gamma-first-prepaid-units", // QD-2020
+		block:    "the prepaid USDC account's newest balance",
+		list:     "the prepaid USDC or Chutes gamma account's newest balance",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

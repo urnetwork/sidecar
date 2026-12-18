@@ -55,6 +55,7 @@ func SetComputeTeeFixture(deps *ComputeEngineDeps, args *ComputeTeeFixtureArgs) 
 	}
 	settings := DefaultComputeChutesProviderSettings()
 	settings.Tee.InvocationIdHeader = "X-Test-Invocation"
+	settings.UsdcFallback = true
 	policy := func() *sidecar.ComputePolicy { return args.Policy }
 	chutes, err := newChutesProvider(&ComputeProviderArgs{
 		Settings: DefaultComputeProviderSettings(), Policy: policy, Clock: args.Clock, HttpClient: &http.Client{Transport: args.Transport},

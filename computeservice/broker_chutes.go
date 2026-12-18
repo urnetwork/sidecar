@@ -4,7 +4,7 @@
 // signed policy pins, which the broker's admission compares with the policy at every step.
 //
 //	instances  GET https://<instance_list.host><instance_list.path>, the path's {model} already the chute_id the policy
-//	           pins, with URnetwork's API key as a Bearer token; the answer {"instances": [{"instance_id",
+//	           pins, with btauth/1 or the K-112 bearer token; the answer {"instances": [{"instance_id",
 //	           "e2e_pubkey", "nonces"}]} as chutes-e2ee-transport's discovery reads it, every member it reads required
 //	           at its type, the key in standard base64, read within InstanceListMaxByteCount; the nonces' lifetime
 //	           Chutes' documented client-side one, counted from before the request left, so no grant outlives it
@@ -19,8 +19,8 @@
 // names it. Nothing here binds the broker's recovery identity (an operation's lookup id) to Chutes' submission: the
 // billing authority's lookup (computeTeeAuthority) must supply that, and none is built. Chutes' provider adapter
 // (provider_chutes.go) builds this one for a signed route over its key, transport and clock, and refuses to build on
-// the defaults. No deployment installs it: the TEE routes install no broker (broker_tee_routes.go), and production
-// lists no Chutes line until K-112's USDC-account and technical gates both pass.
+// the defaults. A deployment must supply account and technical authorities for the selected payment.
+// G-PROV-chutes gates gamma. The K-112 USDC fallback requires a separate approval.
 //
 // Safe for concurrent use: an adapter holds only its immutable route, settings and dependencies.
 package computeservice
@@ -99,7 +99,8 @@ type computeChutesTeeArgs struct {
 	// The signed policy's route for one Chutes model, resolved to its chute_id.
 	route computeTeeRoute
 	// URnetwork's Chutes API key, read at each request from the deployment's vault.
-	apiKey func(ctx context.Context) (string, error)
+	apiKey    func(ctx context.Context) (string, error)
+	authorize func(context.Context, *http.Request, []byte) error
 	// The HTTPS transport to Chutes' API; the adapter's client follows no redirect over it.
 	transport http.RoundTripper
 	// The broker's clock.
@@ -108,11 +109,12 @@ type computeChutesTeeArgs struct {
 
 // Chutes' adapter for one signed route. See the file header.
 type computeChutesTeeAdapter struct {
-	settings ComputeChutesTeeSettings
-	pinned   computeTeeRoute
-	apiKey   func(ctx context.Context) (string, error)
-	client   *http.Client
-	now      func() time.Time
+	settings  ComputeChutesTeeSettings
+	pinned    computeTeeRoute
+	apiKey    func(ctx context.Context) (string, error)
+	authorize func(context.Context, *http.Request, []byte) error
+	client    *http.Client
+	now       func() time.Time
 }
 
 var _ computeTeeAdapter = (*computeChutesTeeAdapter)(nil)
@@ -131,9 +133,10 @@ func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAd
 		return nil, errors.New("chutes TEE adapter: the route is not whole")
 	}
 	return &computeChutesTeeAdapter{
-		settings: *args.settings,
-		pinned:   route,
-		apiKey:   args.apiKey,
+		settings:  *args.settings,
+		pinned:    route,
+		apiKey:    args.apiKey,
+		authorize: args.authorize,
 		client: &http.Client{
 			Transport: args.transport,
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -256,12 +259,8 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 	return &ComputeInvokeStream{Body: response.Body, RequestId: values[0]}, dispatch, nil
 }
 
-// A request to endpoint over HTTPS with URnetwork's API key, body sent as given.
+// Send exactly the policy route and body under btauth/1, or under the explicitly approved fallback's API key.
 func (self *computeChutesTeeAdapter) request(ctx context.Context, method string, endpoint sidecar.ComputePolicyTeeEndpoint, body []byte) (*http.Request, error) {
-	key, err := self.apiKey(ctx)
-	if err != nil || !computePrepareTokenValid(key, len(key)) || strings.Contains(key, " ") {
-		return nil, errors.New("chutes TEE adapter: no API key")
-	}
 	request, err := http.NewRequestWithContext(ctx, method, "https://"+endpoint.Host+endpoint.Path, bytes.NewReader(body))
 	if err != nil || request.URL.Host != endpoint.Host || request.URL.Path != endpoint.Path || request.URL.RawQuery != "" {
 		return nil, errors.New("chutes TEE adapter: the route does not make a request")
@@ -269,6 +268,16 @@ func (self *computeChutesTeeAdapter) request(ctx context.Context, method string,
 	if body == nil {
 		request.Body = http.NoBody
 		request.ContentLength = 0
+	}
+	if self.authorize != nil {
+		if err := self.authorize(ctx, request, body); err != nil {
+			return nil, err
+		}
+		return request, nil
+	}
+	key, err := self.apiKey(ctx)
+	if err != nil || !computePrepareTokenValid(key, len(key)) || strings.Contains(key, " ") {
+		return nil, errors.New("chutes TEE adapter: no API key")
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
 	return request, nil

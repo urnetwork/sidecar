@@ -169,6 +169,9 @@ func (self *ComputeProviderSettings) Validate() error {
 		if payment == nil {
 			return fmt.Errorf("compute providers: %s's payment has no known method", id)
 		}
+		if payment.Method == ComputeProviderPaymentDirect && id != ComputeProviderIdChutes {
+			return fmt.Errorf("compute providers: the K-112 fallback cannot pay %s", id)
+		}
 		if err := payment.Validate(); err != nil {
 			return fmt.Errorf("compute providers: %s's payment: %w", id, err)
 		}
