@@ -441,6 +441,7 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	tokens          harnessJobTokens
 	hosts           *HarnessHostPool
 	firstPassWake   func()
 	durations       harnessDurationHistory
@@ -769,5 +770,6 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.tokens.close()
 	self.subscribers.close()
 }

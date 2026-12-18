@@ -57,13 +57,28 @@ func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, synt
 		return nil, errors.New("no enclave bash tool available for this check")
 	}
 	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, Profile: self.profile, ToolName: harnessToolBash})
+	call.agent = self
 	call.commandSyntax = syntax
 	call.enclaveDir = self.enclaveDir
 	data, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		return nil, err
 	}
-	result, err := tool.Execute(harnessCallContext(ctx, call), "", data, nil)
+	var result *HarnessToolResult
+	if self.harness.hosts == nil {
+		result, err = tool.Execute(harnessCallContext(ctx, call), "", data, nil)
+	} else {
+		lease, err := self.localLease(ctx, harnessHostWork{kind: "enclave check", shell: true, threads: 1, rank: harnessHostCheck, on: HarnessWait{Holds: HarnessWaitHoldsAgent}})
+		if err != nil {
+			return nil, err
+		}
+		defer lease.completed(false)
+		var executeErr error
+		result, executeErr = tool.Execute(harnessCallContext(lease.ctx, call), "", data, nil)
+		if executeErr != nil {
+			return nil, executeErr
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
