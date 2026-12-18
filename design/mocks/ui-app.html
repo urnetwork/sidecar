@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3478,6 +3478,8 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
 .examples .ex-ops .ex-off{background:#282828;color:#a8a8a8}
 .examples .ex-ops a:hover{outline:1px solid var(--pink)}
 .examples .ex-view .ex-term{background:#0e1011;font-size:14px;border:0;padding:0;line-height:1.65}
+.examples .ex-carousel{display:flex;overflow:auto;gap:10px;scroll-snap-type:x proximity}
+.examples .ex-carousel .ex-chunk{flex:0 0 78%;scroll-snap-align:start}
 .examples .ex-view .ex-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:24px}
 .examples .ex-view .ex-track{display:flex;gap:3px;min-height:9px;margin:10px 0;border-radius:6px;overflow:hidden}
 .examples .ex-view .ex-track i{flex:1;background:var(--card-3)}
@@ -7786,6 +7788,859 @@ Install guardrails in acme/api? [y/N]</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T48 · CO-95 · CO-96 · COMPUTE §42</small><strong id="strength-member-title">A pair’s harnesses</strong>Illustrative assignment. Explain each member’s harness and its basis independently.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="imports">
+<header>
+<h2>Skills and imports</h2>
+<p>Choose a reviewed skill, inspect a link or compare the controls for an import that is already running. Prices, dates and short commit references in the drawings are examples. No setup or third-party code runs here.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Skills and imports">
+<a href="#imports-phone"><b>T54</b>Phone gallery</a>
+<a href="#imports-desktop"><b>T54</b>Desktop gallery</a>
+<a href="#imports-detail"><b>T55</b>Before Get</a>
+<a href="#imports-values"><b>T55</b>Values open</a>
+<a href="#imports-first"><b>T59</b>First-use disclosure</a>
+<a href="#imports-reading"><b>T56</b>Reading a source</a>
+<a href="#imports-review"><b>T56</b>An imported pack</a>
+<a href="#imports-near"><b>T56</b>Similar name, no licence</a>
+<a href="#imports-ready"><b>T57</b>Ready</a>
+<a href="#imports-starting"><b>T57</b>Starting</a>
+<a href="#imports-stopped"><b>T57</b>Stopped</a>
+<a href="#imports-setup"><b>T57</b>Setting up</a>
+<a href="#imports-failed"><b>T57</b>Setup failed</a>
+<a href="#imports-pulled"><b>T57</b>Running</a>
+<a href="#imports-update"><b>T58</b>A new site and hook</a>
+<a href="#imports-licence"><b>T58</b>Changed licence</a>
+<a href="#imports-t2"><b>T2</b>Imported harness</a>
+<a href="#imports-t13"><b>T13</b>Imported program</a>
+<a href="#imports-slash"><b>T1</b>Slash commands</a>
+<a href="#imports-permission"><b>T21</b>A harness asks permission</a>
+<a href="#imports-ask"><b>T32</b>An import asks a question</a>
+<a href="#imports-terminal"><b>CN20</b>Featured skills in the console</a>
+<a href="#imports-terminal-review"><b>CN20</b>Review a source in the terminal</a>
+<a href="#imports-checklist"><b>CN12</b>Two featured skills checked</a>
+<a href="#imports-approval"><b>CN12</b>One combined preview</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="imports-phone" aria-labelledby="imports-phone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Featured skills</h3>
+<p>Ready-made skills for your agents, each set up in its own enclave in one tap.</p>
+<div class="ex-row"><span>Search<small>Skill or category</small></span><b>⌕</b></div>
+<h4>Engineering</h4>
+<div class="ex-carousel" role="region" aria-label="Engineering" tabindex="0"><div class="ex-chunk">
+<h4>superpowers</h4>
+<p>Plan and check a change.</p>
+<small>Engineering</small>
+<div class="ex-ops"><a href="#imports-ready">Open</a></div>
+</div>
+<div class="ex-chunk">
+<h4>mattpocock-skills</h4>
+<p>Diagnose a bug or refine a plan.</p>
+<small>Engineering</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>addyosmani-skills</h4>
+<p>Use engineering checklists.</p>
+<small>Engineering</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>spec-kit</h4>
+<p>Turn a specification into tasks.</p>
+<small>Engineering</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<h4>Apps and media</h4>
+<div class="ex-carousel" role="region" aria-label="Apps and media" tabindex="0"><div class="ex-chunk">
+<h4>ui-ux-pro-max</h4>
+<p>Review interface patterns.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>agent-browser</h4>
+<p>Try a web task in a browser.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>expo-skills</h4>
+<p>Build a mobile app with Expo.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>hyperframes</h4>
+<p>Compose a video.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<h4>Documents and data</h4>
+<div class="ex-carousel" role="region" aria-label="Documents and data" tabindex="0"><div class="ex-chunk">
+<h4>document-skills</h4>
+<p>Work with common document formats.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>knowledge-work</h4>
+<p>Organize research and projects.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>scientific-skills</h4>
+<p>Explore scientific questions.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>obsidian-skills</h4>
+<p>Connect and maintain notes.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<h4>Business and writing</h4>
+<div class="ex-carousel" role="region" aria-label="Business and writing" tabindex="0"><div class="ex-chunk">
+<h4>marketing-skills</h4>
+<p>Plan a campaign.</p>
+<small>Business and writing</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>humanizer</h4>
+<p>Edit writing for tone.</p>
+<small>Business and writing</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>pm-skills</h4>
+<p>Compare product decisions.</p>
+<small>Business and writing</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<h4>Infrastructure and security</h4>
+<div class="ex-carousel" role="region" aria-label="Infrastructure and security" tabindex="0"><div class="ex-chunk">
+<h4>trailofbits-skills</h4>
+<p>Review code for security concerns.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>terraform-skills</h4>
+<p>Plan infrastructure changes.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>supabase-skills</h4>
+<p>Check database design.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>cloudflare-skills</h4>
+<p>Build on Cloudflare.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div>
+<div class="ex-chunk">
+<h4>stripe-skills</h4>
+<p>Review a payment integration.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div class="ex-row"><span>See all 20</span><b>›</b></div>
+<div class="ex-ops"><a class="ex-link" href="#imports-reading">Import from a link</a></div>
+<small>Chosen for this release, each pinned to a version we reviewed.</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T54 · UI-51 · CO-98 to CO-102</small><strong id="imports-phone-title">Phone gallery</strong>Group all twenty by the release’s five categories. A row scrolls sideways on the phone and wraps on a wide window. Open leads to the existing import.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="imports-desktop" aria-labelledby="imports-desktop-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Featured skills</h3>
+<p>Ready-made skills for your agents, each set up in its own enclave in one tap.</p>
+<div class="ex-row"><span>Search<small>Skill or category</small></span><b>⌕</b></div>
+<h4>Engineering</h4>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>superpowers</h4>
+<p>Plan and check a change.</p>
+<small>Engineering</small>
+<div class="ex-ops"><a href="#imports-ready">Open</a></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>mattpocock-skills</h4>
+<p>Diagnose a bug or refine a plan.</p>
+<small>Engineering</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>addyosmani-skills</h4>
+<p>Use engineering checklists.</p>
+<small>Engineering</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>spec-kit</h4>
+<p>Turn a specification into tasks.</p>
+<small>Engineering</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+</div>
+<h4>Apps and media</h4>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>ui-ux-pro-max</h4>
+<p>Review interface patterns.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>agent-browser</h4>
+<p>Try a web task in a browser.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>expo-skills</h4>
+<p>Build a mobile app with Expo.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>hyperframes</h4>
+<p>Compose a video.</p>
+<small>Apps and media</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+</div>
+<h4>Documents and data</h4>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>document-skills</h4>
+<p>Work with common document formats.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>knowledge-work</h4>
+<p>Organize research and projects.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>scientific-skills</h4>
+<p>Explore scientific questions.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>obsidian-skills</h4>
+<p>Connect and maintain notes.</p>
+<small>Documents and data</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+</div>
+<h4>Business and writing</h4>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>marketing-skills</h4>
+<p>Plan a campaign.</p>
+<small>Business and writing</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>humanizer</h4>
+<p>Edit writing for tone.</p>
+<small>Business and writing</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>pm-skills</h4>
+<p>Compare product decisions.</p>
+<small>Business and writing</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+</div>
+<h4>Infrastructure and security</h4>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>trailofbits-skills</h4>
+<p>Review code for security concerns.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>terraform-skills</h4>
+<p>Plan infrastructure changes.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>supabase-skills</h4>
+<p>Check database design.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>cloudflare-skills</h4>
+<p>Build on Cloudflare.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>stripe-skills</h4>
+<p>Review a payment integration.</p>
+<small>Infrastructure and security</small>
+<div class="ex-ops"><span>Get</span></div>
+</div></div>
+</div>
+<div class="ex-row"><span>See all 20</span><b>›</b></div>
+<div class="ex-ops"><a class="ex-link" href="#imports-reading">Import from a link</a></div>
+<small>Chosen for this release, each pinned to a version we reviewed.</small>
+</div>
+</div>
+<figcaption><small>T54 · UI-51 · CO-98 to CO-102</small><strong id="imports-desktop-title">Desktop gallery</strong>Group all twenty by the release’s five categories. A row scrolls sideways on the phone and wraps on a wide window. Open leads to the existing import.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-detail" aria-labelledby="imports-detail-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Featured skills</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<p>Plan and check a change. Turn a goal into a design and review it before writing code.</p>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>/writing-plans<small>Break the design into steps.</small></span></div>
+<div class="ex-chunk">
+<h4>Its own enclave · cpu-2</h4>
+<p>$0.04 per hour while running. Nothing while stopped. At most $20 a month.</p>
+<p>Claude Code · Qwen3.8 27B · TEE</p>
+<small>Not supported by Anthropic. sidecar tests it each release.</small>
+</div>
+<small>Asks which repo when you talk to it.</small>
+<p>An import runs someone else&#x27;s skills in an enclave of your own, with your network&#x27;s internet. In this version it can read your repos and history, and asks before it reads your mail, calendar, services or private files, and before it writes or sends.</p>
+<div class="ex-row"><span>Source<small>obra/superpowers · 4f2c9e1 · Dec 8</small></span><b>MIT</b></div>
+<div class="ex-row"><span>Your network’s internet<small>No setup sites</small></span><b>Change</b></div>
+<div class="ex-ops"><a class="ex-main" href="#imports-first">Get</a><a class="ex-link" href="#imports-values">Change</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T55 · UI-51 · CO-98 to CO-102</small><strong id="imports-detail-title">Before Get</strong>Preview before the first import. Show each enabled folder’s licence and any attribution. Get opens the first-use disclosure.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-values" aria-labelledby="imports-values-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Featured skill</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<div class="ex-chunk">
+<h4>Its own enclave · cpu-2</h4>
+<p>$0.04 per hour while running. Nothing while stopped. At most $20 a month.</p>
+<p>Claude Code · Qwen3.8 27B · TEE</p>
+<small>Not supported by Anthropic. sidecar tests it each release.</small>
+</div>
+<div class="ex-row"><span>Setup<small>No download hosts</small></span></div>
+<div class="ex-row"><span>Internet<small>Your network’s default</small></span></div>
+<code>DO_NOT_TRACK=1
+DISABLE_TELEMETRY=1</code>
+<div class="ex-row"><span>Repository<small>Ask each time</small></span></div>
+<div class="ex-row"><span>brainstorming<small>MIT</small></span><b>On</b></div>
+<div class="ex-row"><span>writing-plans<small>MIT</small></span><b>On</b></div>
+<div class="ex-row"><span>Hooks</span><b>Off</b></div>
+<div class="ex-row"><span>Connectors</span><b>Off</b></div>
+<div class="ex-row"><span>Idle stop</span><b>30 min</b></div>
+<div class="ex-row"><span>Monthly budget<small>Compute and tokens together</small></span><b>$20</b></div>
+<div class="ex-ops"><a class="ex-main" href="#imports-first">Get</a><a href="#imports-detail">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T55 · UI-51 · CO-98 to CO-102</small><strong id="imports-values-title">Values open</strong>Changing a value updates the review and price before approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-first" aria-labelledby="imports-first-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Get</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>What an import can reach</h3>
+<p>An import runs someone else&#x27;s skills in an enclave of your own, with your network&#x27;s internet. In this version it can read your repos and history, and asks before it reads your mail, calendar, services or private files, and before it writes or sends.</p>
+<h4>Could be exposed</h4>
+<p>The people who made the skills decide what they do. In this version their tools can read your repos and history, as your other enclaves&#x27; can, and your mail, calendar, connected services and private files each time you approve. The import has your network&#x27;s internet, so whatever it reads could leave. A pull request it makes reaches the repository&#x27;s host after your tap. The model&#x27;s provider receives what the import sends it, under the model&#x27;s label, as for any model.</p>
+<h4>Private</h4>
+<p>URnetwork&#x27;s servers never see the skills, their runs or what you ask them. Its code never runs on your devices. It holds no password or key of yours.</p>
+<small>Enclave provider · disclosure already acknowledged on this device.</small>
+<div class="ex-ops"><a class="ex-main" href="#imports-detail">Continue</a><span>Not now</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T59 · UI-51 · CO-98 to CO-102</small><strong id="imports-first-title">First-use disclosure</strong>Before the first Get, read both lists and any unacknowledged provider disclosure in full. Continue records the acknowledgement. The reviewed approval remains a separate act.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-reading" aria-labelledby="imports-reading-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Import from a link</h3>
+<div class="ex-chunk">
+<small>Paste a repo, a link or an archive</small>
+<p>https://code.example.test/team/guide-pack</p>
+</div>
+<h4>Reading the files at commit 4f2c9e1…</h4>
+<p>Nothing has run.</p>
+<div class="ex-ops"><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T56 · UI-51 · CO-98 to CO-102</small><strong id="imports-reading-title">Reading a source</strong>Show the entire source while reading. A private repository receives the message Only public repos for now.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-review" aria-labelledby="imports-review-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review guide-pack</h3>
+<code>https://code.example.test/team/guide-pack</code>
+<span class="ex-tag ex-warn">Untrusted</span>
+<p>A Claude Code plugin with 12 skills and its own setup.</p>
+<div class="ex-row"><span>/review<small>Checks the branch</small></span></div>
+<div class="ex-row"><span>/guide<small>Drafts a guide</small></span></div>
+<div class="ex-row"><span>Setup script<small>Turn it on to build the tools 4 of its skills use.</small></span><b>Off</b></div>
+<div class="ex-row"><span>Before-write hook</span><b>Off</b></div>
+<div class="ex-row"><span>MCP server</span><b>Off</b></div>
+<div class="ex-chunk">
+<h4>Codex won’t load</h4>
+<p>3 agents, 1 LSP server, 2 commands that take arguments.</p>
+<p>From another repository · import team/examples to use it.</p>
+<p>Two skills are named review. The first is on.</p>
+<div class="ex-ops"><span>Swap</span></div>
+</div>
+<div class="ex-row"><span>Skills · docs/ and review/<small>MIT</small></span></div>
+<div class="ex-row"><span>registry.npmjs.org<small>Packages its setup installs</small></span></div>
+<div class="ex-row"><span>Update check<small>No known way to turn this off</small></span></div>
+<code>DO_NOT_TRACK=1</code>
+<div class="ex-row"><span>Values<small>Codex · cpu-2 · $0.04/h · $20 monthly</small></span><b>Change</b></div>
+<p>An import runs someone else&#x27;s skills in an enclave of your own, with your network&#x27;s internet. In this version it can read your repos and history, and asks before it reads your mail, calendar, services or private files, and before it writes or sends.</p>
+<div class="ex-ops"><a class="ex-main" href="#imports-first">Import</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T56 · UI-51 · CO-98 to CO-102</small><strong id="imports-review-title">An imported pack</strong>Show exact source and unsupported parts before the person decides. Setup, hooks and connectors start off for a link.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-near" aria-labelledby="imports-near-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowerz</h3>
+<code>https://code.example.test/other/superpowerz</code>
+<div class="ex-chunk ex-warn">
+<h4>This isn’t the featured superpowers</h4>
+<p>The featured skill comes from obra/superpowers.</p>
+</div>
+<div class="ex-chunk ex-warn">
+<h4>No licence</h4>
+<p>The author hasn’t given others the right to use or copy this code. Import only if you have their permission.</p>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#imports-detail">Open the featured skill</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T56 · UI-51 · CO-98 to CO-102</small><strong id="imports-near-title">Similar name, no licence</strong>A similar name never inherits the reviewed mark. Preserve the full origin and explain the missing licence.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-ready" aria-labelledby="imports-ready-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<span class="ex-tag ex-ok">Ready</span>
+
+
+<div class="ex-ops"><span class="ex-main">Talk</span></div>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>Runs on<small>Claude Code · Qwen3.8 27B · TEE</small></span><b>cpu-2</b></div>
+<div class="ex-row"><span>This month<small>$0.04 per running hour</small></span><b>$1.48 / $20</b></div>
+<div class="ex-row"><span>Reach<small>Your network’s internet</small></span><b>Review</b></div>
+<div class="ex-row"><span>obra/superpowers<small>4f2c9e1 · Dec 8</small></span><b>Pinned</b></div>
+<div class="ex-chunk">
+<h4>ur/guide · Add example steps</h4>
+<div class="ex-ops"><span>Open pull request</span></div>
+</div>
+<div class="ex-row"><span>Update available</span><b>Review</b></div>
+<div class="ex-ops"><span>Change</span><span>Stop</span><span class="ex-delete">Remove</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T57 · UI-51 · CO-98 to CO-102</small><strong id="imports-ready-title">Ready</strong>Each proposal to open a pull request waits for the person. Talk opens the bot with this import selected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-starting" aria-labelledby="imports-starting-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<span class="ex-tag ex-warn">Starting, about 2 minutes</span>
+
+
+<div class="ex-ops"><span class="ex-off">Talk</span></div>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>Runs on<small>Claude Code · Qwen3.8 27B · TEE</small></span><b>cpu-2</b></div>
+<div class="ex-row"><span>This month<small>$0.04 per running hour</small></span><b>$1.48 / $20</b></div>
+<div class="ex-row"><span>Reach<small>Your network’s internet</small></span><b>Review</b></div>
+<div class="ex-row"><span>obra/superpowers<small>4f2c9e1 · Dec 8</small></span><b>Pinned</b></div>
+<div class="ex-chunk">
+<h4>ur/guide · Add example steps</h4>
+<div class="ex-ops"><span>Open pull request</span></div>
+</div>
+<div class="ex-row"><span>Update available</span><b>Review</b></div>
+<div class="ex-ops"><span>Change</span><span class="ex-link">Details</span><span class="ex-delete">Remove</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T57 · UI-51 · CO-98 to CO-102</small><strong id="imports-starting-title">Starting</strong>Each proposal to open a pull request waits for the person. Talk opens the bot with this import selected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-stopped" aria-labelledby="imports-stopped-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<span class="ex-tag ex-warn">Stopped after 30 idle minutes. Your next message wakes it.</span>
+
+
+<div class="ex-ops"><span class="ex-main">Talk</span></div>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>Runs on<small>Claude Code · Qwen3.8 27B · TEE</small></span><b>cpu-2</b></div>
+<div class="ex-row"><span>This month<small>$0.04 per running hour</small></span><b>$1.48 / $20</b></div>
+<div class="ex-row"><span>Reach<small>Your network’s internet</small></span><b>Review</b></div>
+<div class="ex-row"><span>obra/superpowers<small>4f2c9e1 · Dec 8</small></span><b>Pinned</b></div>
+<div class="ex-chunk">
+<h4>ur/guide · Add example steps</h4>
+<div class="ex-ops"><span>Open pull request</span></div>
+</div>
+<div class="ex-row"><span>Update available</span><b>Review</b></div>
+<div class="ex-ops"><span>Change</span><span class="ex-link">Details</span><span class="ex-delete">Remove</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T57 · UI-51 · CO-98 to CO-102</small><strong id="imports-stopped-title">Stopped</strong>Each proposal to open a pull request waits for the person. Talk opens the bot with this import selected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-setup" aria-labelledby="imports-setup-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<span class="ex-tag ex-warn">Setting up · running its setup</span>
+
+
+<div class="ex-ops"><span class="ex-off">Talk</span></div>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>Runs on<small>Claude Code · Qwen3.8 27B · TEE</small></span><b>cpu-2</b></div>
+<div class="ex-row"><span>This month<small>$0.04 per running hour</small></span><b>$1.48 / $20</b></div>
+<div class="ex-row"><span>Reach<small>Your network’s internet</small></span><b>Review</b></div>
+<div class="ex-row"><span>obra/superpowers<small>4f2c9e1 · Dec 8</small></span><b>Pinned</b></div>
+<div class="ex-chunk">
+<h4>ur/guide · Add example steps</h4>
+<div class="ex-ops"><span>Open pull request</span></div>
+</div>
+<div class="ex-row"><span>Update available</span><b>Review</b></div>
+<div class="ex-ops"><span>Change</span><span class="ex-link">Details</span><span class="ex-delete">Remove</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T57 · UI-51 · CO-98 to CO-102</small><strong id="imports-setup-title">Setting up</strong>Each proposal to open a pull request waits for the person. Talk opens the bot with this import selected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-failed" aria-labelledby="imports-failed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<span class="ex-tag ex-issue">Setup failed</span>
+<div class="ex-chunk ex-issue">
+<h4>Setup failed · preparing the workspace</h4>
+<code>Step 2 of 3 · workspace unavailable</code>
+<div class="ex-ops"><span class="ex-main">Retry</span></div>
+</div>
+
+<div class="ex-ops"><span class="ex-off">Talk</span></div>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>Runs on<small>Claude Code · Qwen3.8 27B · TEE</small></span><b>cpu-2</b></div>
+<div class="ex-row"><span>This month<small>$0.04 per running hour</small></span><b>$1.48 / $20</b></div>
+<div class="ex-row"><span>Reach<small>Your network’s internet</small></span><b>Review</b></div>
+<div class="ex-row"><span>obra/superpowers<small>4f2c9e1 · Dec 8</small></span><b>Pinned</b></div>
+<div class="ex-chunk">
+<h4>ur/guide · Add example steps</h4>
+<div class="ex-ops"><span>Open pull request</span></div>
+</div>
+<div class="ex-row"><span>Update available</span><b>Review</b></div>
+<div class="ex-ops"><span>Change</span><span class="ex-link">Details</span><span class="ex-delete">Remove</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T57 · UI-51 · CO-98 to CO-102</small><strong id="imports-failed-title">Setup failed</strong>Each proposal to open a pull request waits for the person. Talk opens the bot with this import selected.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-pulled" aria-labelledby="imports-pulled-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>superpowers</h3>
+<span class="ex-tag ex-warn">Running · removed from Featured skills</span>
+
+<div class="ex-chunk ex-warn">
+<h4>Pulled from Featured skills on Dec 9</h4>
+<p>A security problem in the version you have. The import keeps running until you decide.</p>
+<div class="ex-ops"><span class="ex-delete">Remove</span><a href="#imports-update">Update</a><span>Keep</span></div>
+</div>
+<div class="ex-ops"><span class="ex-main">Talk</span></div>
+<div class="ex-row"><span>/brainstorming<small>Clarify what to build.</small></span></div>
+<div class="ex-row"><span>Runs on<small>Claude Code · Qwen3.8 27B · TEE</small></span><b>cpu-2</b></div>
+<div class="ex-row"><span>This month<small>$0.04 per running hour</small></span><b>$1.48 / $20</b></div>
+<div class="ex-row"><span>Reach<small>Your network’s internet</small></span><b>Review</b></div>
+<div class="ex-row"><span>obra/superpowers<small>4f2c9e1 · Dec 8</small></span><b>Pinned</b></div>
+<div class="ex-chunk">
+<h4>ur/guide · Add example steps</h4>
+<div class="ex-ops"><span>Open pull request</span></div>
+</div>
+<div class="ex-row"><span>Update available</span><b>Review</b></div>
+
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T57 · UI-51 · CO-98 to CO-102</small><strong id="imports-pulled-title">Running</strong>Keep shows the reason again before dismissing the warning. Offer Update only for a reviewed replacement.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-update" aria-labelledby="imports-update-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Update guide-pack?</h3>
+<div class="ex-row"><span>Installed<small>4f2c9e1 · Dec 8</small></span></div>
+<div class="ex-row"><span>Proposed<small>8cf3d42 · Dec 12</small></span></div>
+<p>2 commits · add link checking and a pre-save hook.</p>
+<div class="ex-chunk ex-warn">
+<h4>New setup site</h4>
+<p>packages.example.test · fetches the checker</p>
+<div class="ex-row"><span>New pre-save hook<small>Runs before edits</small></span><b>Off</b></div>
+</div>
+<div class="ex-row"><span>Licence<small>MIT</small></span><b>Unchanged</b></div>
+<div class="ex-row"><span>While running<small>$0.04 an hour</small></span><b>Unchanged</b></div>
+<p>Setup runs again after approval.</p>
+<div class="ex-ops"><span class="ex-main">Update</span><span>Not now</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T58 · UI-51 · CO-98 to CO-102</small><strong id="imports-update-title">A new site and hook</strong>Keep the current pin when declined. A licence change stops the update until a separate review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-licence" aria-labelledby="imports-licence-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review required</h3>
+<div class="ex-chunk ex-warn">
+<h4>The licence changed · MIT to Apache-2.0</h4>
+<p>Review this change before updating.</p>
+<div class="ex-ops"><span>Review</span></div>
+</div>
+<div class="ex-ops"><span class="ex-off">Update</span><span>Not now</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T58 · UI-51 · CO-98 to CO-102</small><strong id="imports-licence-title">Changed licence</strong>A mismatch with the reviewed licence of a featured entry prevents installation. A licence change by itself is not a pulled-skill warning.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-t2" aria-labelledby="imports-t2-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Harnesses</h3>
+<div class="ex-row"><span>superpowers<small>Imported · ready · own enclave</small></span><b>Open</b></div>
+<div class="ex-row"><span>guide-pack<small>Imported · stopped</small></span><b>Open</b></div>
+<div class="ex-ops"><a href="#imports-phone">Add skills</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T2 · UI-51 · CO-98 to CO-102</small><strong id="imports-t2-title">Imported harness</strong>Keep imported work separate from local harnesses and programs. Open returns to the existing import.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-t13" aria-labelledby="imports-t13-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Programs</h3>
+<div class="ex-row"><span>superpowers<small>Imported · ready · own enclave</small></span><b>Open</b></div>
+<div class="ex-row"><span>guide-pack<small>Imported · stopped</small></span><b>Open</b></div>
+<div class="ex-ops"><a href="#imports-reading">Import from a link</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T13 · UI-51 · CO-98 to CO-102</small><strong id="imports-t13-title">Imported program</strong>Keep imported work separate from local harnesses and programs. Open returns to the existing import.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-slash" aria-labelledby="imports-slash-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Bot</h3>
+<span class="ex-tag ex-selected">gstack</span>
+<code>/</code>
+<div class="ex-row"><span>/office-hours<small>gstack</small></span></div>
+<div class="ex-row"><span>/review<small>gstack</small></span></div>
+<div class="ex-row"><span>/plan<small>Built in</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · UI-51 · CO-98 to CO-102</small><strong id="imports-slash-title">Slash commands</strong>Name the source beside each imported command. Built-in commands keep their own names.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-permission" aria-labelledby="imports-permission-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>gstack · Claude Code</h3>
+<p>Request from the import you’re talking to.</p>
+<code>Edit docs/release.md?</code>
+<div class="ex-ops"><span>Allow once</span><span>Deny</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · UI-51 · CO-98 to CO-102</small><strong id="imports-permission-title">A harness asks permission</strong>Relay the exact prompt to the current device. The answer applies only to this action.</figcaption>
+</figure>
+<figure class="ex-sheet" id="imports-ask" aria-labelledby="imports-ask-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>gstack asks</h3>
+<h4>Which guide should I review?</h4>
+<div class="ex-row"><span>Install guide</span><b>Recommended</b></div>
+<div class="ex-row"><span>Upgrade guide</span></div>
+<div class="ex-row"><span>Other<small>Type an answer…</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T32 · UI-51 · CO-98 to CO-102</small><strong id="imports-ask-title">An import asks a question</strong>This question carries the import’s name and no approval controls.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="imports-terminal" aria-labelledby="imports-terminal-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Featured skills</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">› /skills
+
+Engineering
+  superpowers · Plan and check a change.
+  mattpocock-skills · Diagnose a bug or refine a plan.
+  addyosmani-skills · Use engineering checklists.
+  spec-kit · Turn a specification into tasks.
+Apps and media
+  ui-ux-pro-max · Review interface patterns.
+  agent-browser · Try a web task in a browser.
+  expo-skills · Build a mobile app with Expo.
+  hyperframes · Compose a video.
+Documents and data
+  document-skills · Work with common document formats.
+  knowledge-work · Organize research and projects.
+  scientific-skills · Explore scientific questions.
+  obsidian-skills · Connect and maintain notes.
+Business and writing
+  marketing-skills · Plan a campaign.
+  humanizer · Edit writing for tone.
+  pm-skills · Compare product decisions.
+Infrastructure and security
+  trailofbits-skills · Review code for security concerns.
+  terraform-skills · Plan infrastructure changes.
+  supabase-skills · Check database design.
+  cloudflare-skills · Build on Cloudflare.
+  stripe-skills · Review a payment integration.
+
+↑ ↓ Highlight   Enter Preview   Esc Prompt</pre>
+</div>
+</div>
+<figcaption><small>CN20 · UI-51 · CO-98 to CO-102</small><strong id="imports-terminal-title">Featured skills in the console</strong>Enter opens the focused card and never imports on its own.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="imports-terminal-review" aria-labelledby="imports-terminal-review-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">ur import garrytan/gstack
+Source · garrytan/gstack at 4f2c9e1 · MIT
+/review reviews a branch   /office-hours asks questions
+Claude Code · Qwen3.8 27B · TEE · cpu-2 · $0.04/h · $20 monthly
+Setup, hooks and connectors off · network default · idle stop 30 min
+An import runs someone else&#x27;s skills in an enclave of your own, with your network&#x27;s internet. In this version it can read your repos and history, and asks before it reads your mail, calendar, services or private files, and before it writes or sends.
+
+Import gstack into its own enclave? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN20 · UI-51 · CO-98 to CO-102</small><strong id="imports-terminal-review-title">Review a source in the terminal</strong>Sample subsequent import on /dev/tty. On a first use show the complete disclosure before approval. Afterwards ur harness --enclave gstack opens the conversation.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="imports-checklist" aria-labelledby="imports-checklist-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">ur install · Featured skills, each in its own enclave
+
+Engineering
+[x] superpowers · Plan and check a change. · $0.04/h
+[ ] mattpocock-skills · Diagnose a bug or refine a plan. · $0.04/h
+[ ] addyosmani-skills · Use engineering checklists. · $0.04/h
+[x] spec-kit · Turn a specification into tasks. · $0.04/h
+Apps and media
+[ ] ui-ux-pro-max · Review interface patterns. · $0.04/h
+[ ] agent-browser · Try a web task in a browser. · $0.04/h
+[ ] expo-skills · Build a mobile app with Expo. · $0.04/h
+[ ] hyperframes · Compose a video. · $0.04/h
+Documents and data
+[ ] document-skills · Work with common document formats. · $0.04/h
+[ ] knowledge-work · Organize research and projects. · $0.04/h
+[ ] scientific-skills · Explore scientific questions. · $0.04/h
+[ ] obsidian-skills · Connect and maintain notes. · $0.04/h
+Business and writing
+[ ] marketing-skills · Plan a campaign. · $0.04/h
+[ ] humanizer · Edit writing for tone. · $0.04/h
+[ ] pm-skills · Compare product decisions. · $0.04/h
+Infrastructure and security
+[ ] trailofbits-skills · Review code for security concerns. · $0.04/h
+[ ] terraform-skills · Plan infrastructure changes. · $0.04/h
+[ ] supabase-skills · Check database design. · $0.04/h
+[ ] cloudflare-skills · Build on Cloudflare. · $0.04/h
+[ ] stripe-skills · Review a payment integration. · $0.04/h
+
+↑ ↓ Move   Space Check   Enter Preview   Esc Cancel</pre>
+</div>
+</div>
+<figcaption><small>CN12 · UI-51 · CO-98 to CO-102</small><strong id="imports-checklist-title">Two featured skills checked</strong>These two selections follow a person’s choices. The initial checklist selects no featured skill. Show each set of values and price in the combined preview.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="imports-approval" aria-labelledby="imports-approval-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Terminal</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">claude, codex, grok · reviewed file changes above
+superpowers · Claude Code · cpu-2 · $0.04/h · $20 monthly
+spec-kit · Claude Code · cpu-2 · $0.04/h · $20 monthly
+Both · network default, 30 min idle stop, repository chosen at first use
+
+Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN12 · UI-51 · CO-98 to CO-102</small><strong id="imports-approval-title">One combined preview</strong>Display the complete plan and disclosures before the single decision. An empty answer declines both.</figcaption>
 </figure>
 </div>
 </div>
