@@ -447,7 +447,7 @@ func (self *Engines) exchangeScopes(ctx context.Context, request *sidecartest.Fa
 		return nil, fmt.Errorf("%w: a client the state does not admit gets no token here", sidecartest.ErrFakeApiInvalidGrant)
 	}
 	sidecarId := *request.SidecarId
-	if !standing(sidecarId) {
+	if !standing(sidecarId) && !(aclAudience != 0 && snapshot.Acl.HoldsSponsorVault(sidecarId, now)) {
 		return nil, fmt.Errorf("%w: the client's sidecar is not admitted", sidecartest.ErrFakeApiInvalidGrant)
 	}
 
