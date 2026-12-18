@@ -20,6 +20,7 @@ const programManifestFormat = 1
 // The execution fields stored for a program agent and covered by its standing approval.
 type programAgentSpec struct {
 	Task                    string         `json:"task,omitempty"`
+	Hedge                   HarnessHedge   `json:"hedge,omitempty"`
 	SingleAttempt           bool           `json:"single_attempt,omitempty"`
 	PlanFirst               bool           `json:"plan_first,omitempty"`
 	Mentor                  string         `json:"mentor,omitempty"`
@@ -45,11 +46,16 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 	if spec.Task != "" && picker.Task(spec.Task).Label() == "" {
 		return programAgentSpec{}, fmt.Errorf("%w: invalid task", ErrProgramInvalid)
 	}
+	switch spec.Hedge {
+	case "", HarnessHedgeAuto, HarnessHedgeOn, HarnessHedgeOff:
+	default:
+		return programAgentSpec{}, fmt.Errorf("%w: invalid hedge choice", ErrProgramInvalid)
+	}
 	if spec.Parent != nil || spec.MaxTurnCount != 0 || spec.Program != nil {
 		return programAgentSpec{}, fmt.Errorf("%w: a program agent carries per-run settings", ErrProgramInvalid)
 	}
 	return programAgentSpec{
-		Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
+		Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
 		Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test, MentorLabelAcknowledged: spec.MentorLabelAcknowledged,
 		Budget: spec.Budget, Instructions: spec.Instructions,
 	}, nil

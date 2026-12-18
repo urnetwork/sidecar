@@ -420,8 +420,9 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
-	Picks   map[string]string `json:"picks,omitempty"`
-	Default string            `json:"default,omitempty"`
+	Picks      map[string]string   `json:"picks,omitempty"`
+	Default    string              `json:"default,omitempty"`
+	Alternates map[string][]string `json:"alternates,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
@@ -446,6 +447,7 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 	settings := &InferModelsSettings{
 		Picks:      maps.Clone(key.Picks),
 		Default:    key.Default,
+		Alternates: key.Alternates,
 		Allow:      key.Allow,
 		TeeOnly:    key.TeeOnly,
 		SignInMail: string(key.SignInMailMode()),
@@ -487,7 +489,9 @@ type InferModelsChange struct {
 	AcknowledgePair bool              `json:"acknowledge_pair,omitempty"`
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
-	TeeOnly *bool   `json:"tee_only,omitempty"`
+	// Replace a model's list of approved providers. An empty list removes that model's alternates.
+	Alternates map[string][]string `json:"alternates,omitempty"`
+	TeeOnly    *bool               `json:"tee_only,omitempty"`
 	// withhold or allow.
 	SignInMail *string `json:"sign_in_mail,omitempty"`
 	// Whether MCP sessions may read mail and calendars (QD-1658).
@@ -504,7 +508,7 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return len(self.Picks) == 0 && self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+	return len(self.Picks) == 0 && self.Default == nil && len(self.Alternates) == 0 && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
@@ -531,6 +535,19 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 			key.Egress = map[string]ModelEgress{}
 		}
 		key.Egress[egress.Provider] = egress.Choice
+	}
+	for name, alternates := range self.Alternates {
+		if alternates == nil {
+			return fmt.Errorf("%w: a model's alternates must be a list", ErrModelsKeyInvalid)
+		}
+		if len(alternates) == 0 {
+			delete(key.Alternates, name)
+			continue
+		}
+		if key.Alternates == nil {
+			key.Alternates = map[string][]string{}
+		}
+		key.Alternates[name] = slices.Clone(alternates)
 	}
 	if self.Default != nil {
 		key.Default = *self.Default
@@ -583,7 +600,15 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 	if err := self.validateModelPicks(ctx, change); err != nil {
 		return nil, err
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, change.Apply)
+	apply := change.Apply
+	if 0 < len(change.Alternates) {
+		checked, err := self.inferAlternateChange(ctx, change)
+		if err != nil {
+			return nil, err
+		}
+		apply = checked
+	}
+	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
 	if err != nil {
 		return nil, err
 	}

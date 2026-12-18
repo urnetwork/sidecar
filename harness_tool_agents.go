@@ -52,8 +52,7 @@ const (
 		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
 		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
-	harnessAgentWaitDescription = "Waits until an agent of this Harness settles and returns its last message, or, past timeout_ms, that it " +
-		"is still at work. An answer from a run that read untrusted content comes back marked untrusted."
+	harnessAgentWaitDescription = "Wait for agent or for agents with mode any or all. Return settled answers and those still working at timeout_ms (10 minutes by default). Answers from tainted runs remain untrusted."
 	harnessAgentStopDescription = "Stops an agent of this Harness: its turn is aborted and its run closed. Stopping one you did not " +
 		"launch, after reading untrusted content, waits for your person's confirmation."
 )
@@ -66,6 +65,10 @@ var (
 		`"instructions":{"type":"string","description":"What it is to do: its first prompt."},` +
 		`"answer_schema":{"type":"object","description":"Closed answer with booleans, bounded numbers, dates or string enums."},` +
 		`"tools":{"type":"array","items":{"type":"string"},"description":"Its tools; empty for its profile's set."},` +
+		`"intent":{"type":"object","properties":{` + agentWorkIntentSchema(DefaultAgentWorkSettings()) + `},"additionalProperties":false},` +
+		`"paths":{"type":"array","items":{"type":"string"}},` +
+		`"workspace":{"type":"string","enum":["branch","shared"]},` +
+		`"hedge":{"type":"string","enum":["auto","on","off"]},` +
 		`"where":{"type":"string","enum":["local"],"description":"local: in this Harness."},` +
 		`"budget":{"type":"object","properties":{"day":{"type":"number","minimum":0},"month":{"type":"number","minimum":0},` +
 		`"run":{"type":"number","minimum":0}},"additionalProperties":false,"description":"USD per day, month and run, out of yours."}},` +
@@ -77,8 +80,9 @@ var (
 		`"required":["agent","text"],"additionalProperties":false}`)
 	harnessAgentWaitSchema = []byte(`{"type":"object","properties":{` +
 		`"agent":{"type":"string","description":"The agent's id or name."},` +
-		`"timeout_ms":{"type":"integer","minimum":0}},` +
-		`"required":["agent"],"additionalProperties":false}`)
+		`"agents":{"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true},` +
+		`"mode":{"type":"string","enum":["any","all"]},` +
+		`"timeout_ms":{"type":"integer","minimum":0}},"additionalProperties":false}`)
 	harnessAgentStopSchema = []byte(`{"type":"object","properties":{` +
 		`"agent":{"type":"string","description":"The agent's id or name."}},` +
 		`"required":["agent"],"additionalProperties":false}`)
@@ -94,7 +98,7 @@ var (
 	errHarnessAgentTimeout   = errors.New("timeout_ms is past the longest agent_wait waits")
 )
 
-// Registers the four tools for both profiles.
+// Registers the agent and job tools for both profiles.
 func init() {
 	for _, tool := range []struct {
 		name        string
@@ -109,6 +113,12 @@ func init() {
 			tier: HarnessToolTierWrite, execute: harnessAgentPromptCall},
 		{name: HarnessToolAgentWait, description: harnessAgentWaitDescription, schema: harnessAgentWaitSchema,
 			tier: HarnessToolTierRead, execute: harnessAgentWaitCall},
+		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line.", schema: []byte(harnessJobReadSchema),
+			tier: HarnessToolTierRead, execute: harnessJobReadCall},
+		{name: HarnessToolJobWait, description: "Wait for any or all named jobs, returning completed results at the timeout.", schema: []byte(harnessJobWaitSchema),
+			tier: HarnessToolTierRead, execute: harnessJobWaitCall},
+		{name: HarnessToolJobStop, description: "Stop a named job and keep its output so far.", schema: []byte(harnessJobStopSchema),
+			tier: HarnessToolTierWrite, execute: harnessJobStopCall},
 		{name: HarnessToolAgentStop, description: harnessAgentStopDescription, schema: harnessAgentStopSchema,
 			tier: HarnessToolTierWrite, execute: harnessAgentStopCall},
 	} {
@@ -224,6 +234,10 @@ func harnessNanoUsdOf(usd float64) uint64 {
 // agent_launch's arguments.
 type harnessAgentLaunchIn struct {
 	AnswerSchema json.RawMessage `json:"answer_schema,omitempty"`
+	Intent       json.RawMessage `json:"intent,omitempty"`
+	Paths        []string        `json:"paths,omitempty"`
+	Workspace    string          `json:"workspace,omitempty"`
+	Hedge        HarnessHedge    `json:"hedge,omitempty"`
 	Name         string          `json:"name"`
 	Model        string          `json:"model"`
 	Instructions string          `json:"instructions"`
@@ -249,6 +263,7 @@ type harnessAgentOut struct {
 	Mode string `json:"mode,omitempty"`
 	// agent_wait's: the settled run's stop reason and its last message
 	StopReason string               `json:"stop_reason,omitempty"`
+	Branches   []harnessChildReport `json:"branches,omitempty"`
 	Message    string               `json:"message,omitempty"`
 	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
 }
@@ -259,7 +274,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessAgentArguments
 	}
-	spec := &HarnessLaunchSpec{AnswerSchema: in.AnswerSchema, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
+	spec := &HarnessLaunchSpec{AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}
@@ -328,8 +343,10 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 
 // agent_wait's arguments.
 type harnessAgentWaitIn struct {
-	Agent     string `json:"agent"`
-	TimeoutMs *int64 `json:"timeout_ms,omitempty"`
+	Agents    []string `json:"agents,omitempty"`
+	Mode      string   `json:"mode,omitempty"`
+	Agent     string   `json:"agent"`
+	TimeoutMs *int64   `json:"timeout_ms,omitempty"`
 }
 
 // agent_wait: the agent's last message once it settles, the caller tainted and marked first where the answer's run is.
@@ -341,26 +358,30 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	settings := tool.harness.settings
 	timeout := settings.AgentWaitTimeout
 	if in.TimeoutMs != nil {
-		timeout = time.Duration(*in.TimeoutMs) * time.Millisecond
-		if *in.TimeoutMs < 0 || settings.AgentWaitMaxTimeout < timeout {
+		if *in.TimeoutMs < 0 || settings.AgentWaitMaxTimeout.Milliseconds() < *in.TimeoutMs {
 			return nil, errHarnessAgentTimeout
 		}
+		timeout = time.Duration(*in.TimeoutMs) * time.Millisecond
+	}
+	if in.Agents != nil || in.Mode != "" {
+		return harnessAgentWaitSet(ctx, tool, call, caller, in, timeout)
+	}
+	if in.Agent == "" {
+		return nil, errHarnessAgentArguments
 	}
 	target, err := tool.target(caller, in.Agent)
 	if err != nil {
 		return nil, err
 	}
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := tool.harness.clock.AfterFunc(timeout, cancel)
-	defer stop()
+	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: caller.run.Id(), AgentId: caller.id,
+		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
-	wait := func() { settled = target.WaitForIdle(waitCtx) == nil }
-	if caller == nil {
-		wait()
-	} else {
-		caller.yieldWorkSlot(ctx, wait)
-	}
+	caller.yieldWorkSlot(ctx, func() {
+		target.stateLock.Lock()
+		idle := target.idle
+		target.stateLock.Unlock()
+		settled = tool.harness.Wait(ctx, wait, idle, nil) == nil
+	})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -368,51 +389,11 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if !settled {
 		return harnessAgentResult(out, HarnessToolTrusted)
 	}
-	out.Status = "settled"
-	message, stopReason := func() (*HarnessPiMessage, string) {
-		target.stateLock.Lock()
-		defer target.stateLock.Unlock()
-		out.LeftOpen = target.lastLeftOpen
-		return target.lastMessage, target.lastStopReason
-	}()
-	out.StopReason = stopReason
-	if message != nil {
-		out.Message = message.Text()
+	answer, trust, err := harnessWaitAnswer(ctx, caller, target)
+	if err != nil {
+		return nil, err
 	}
-	// marks follow the work: the answerer's join the caller's before its answer returns
-	if marks, err := target.run.Marks(); err != nil || marks != 0 {
-		if err != nil {
-			marks = harnessMarkAll
-		}
-		if err := call.Run().Mark(ctx, marks); err != nil {
-			return nil, err
-		}
-	}
-	trust := HarnessToolTrusted
-	if target.reader != nil && target.parent == caller {
-		if stopReason != HarnessStopEnded || message == nil {
-			return nil, errHarnessReaderAnswer
-		}
-		answer, err := target.readerAnswer(ctx, caller, out.Message)
-		if err != nil {
-			return nil, err
-		}
-		// A reader's only authorized response is the checked object. Its
-		// unfinished work stays on the reader's run for the person to inspect.
-		return harnessAgentResult(&harnessAgentOut{
-			Agent: out.Agent, Status: out.Status, StopReason: stopReason, Message: answer,
-		}, HarnessToolTrusted)
-	}
-	for _, thread := range out.LeftOpen {
-		if thread.Untrusted && thread.Kind != "problem" {
-			trust = HarnessToolUntrusted
-		}
-	}
-	if target.run.Tainted() {
-		// a tainted run's answer taints its reader: harnessRunToolCall taints the caller, write-ahead, before it returns
-		trust = HarnessToolUntrusted
-	}
-	return harnessAgentResult(out, trust)
+	return harnessAgentResult(answer, trust)
 }
 
 // agent_stop's arguments.
@@ -433,7 +414,7 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if call.Run().Tainted() && (caller == nil || !target.launchedBy(caller)) {
 		// another's agent from a tainted run: only the person's confirmation stops it
 		response, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Stop an agent?",
-			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s, which it did not launch.", target.name)})
+			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s (%s), which it did not launch.", target.name, target.id)})
 		if err != nil || response == nil || response.Confirmed == nil || !*response.Confirmed {
 			return nil, errHarnessAgentStopNo
 		}

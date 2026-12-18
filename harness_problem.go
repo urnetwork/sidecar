@@ -12,9 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"unicode/utf8"
 )
 
 // The same protocol tool is available in both profiles, even on unattended runs.
@@ -80,9 +78,18 @@ func (self *harnessProblemTool) Execute(ctx context.Context, callId string, args
 		Blocks json.RawMessage `json:"blocks"`
 	}
 	settings := threads.store.Settings()
-	decoder := json.NewDecoder(bytes.NewReader(args))
-	decoder.DisallowUnknownFields()
-	if !utf8.Valid(args) || decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF ||
+	// Do not let a duplicate or a differently cased key silently change a report.
+	canonical, err := CanonicalJson(args)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(canonical, &fields) != nil {
+		return nil, ErrThreadInvalid
+	}
+	for key := range fields {
+		if key != "what" && key != "why" && key != "blocks" {
+			return nil, ErrThreadInvalid
+		}
+	}
+	if json.Unmarshal(canonical, &request) != nil ||
 		strings.TrimSpace(request.What) == "" || strings.TrimSpace(request.Why) == "" ||
 		!threadTextValid(request.What, settings.TitleMaxCharCount) || !threadTextValid(request.Why, settings.WhyMaxCharCount) {
 		return nil, ErrThreadInvalid

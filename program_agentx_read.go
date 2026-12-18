@@ -533,6 +533,7 @@ type agentxGraph struct {
 // The spec file carries the definition fields other than name and instructions.
 type agentxAgentSpec struct {
 	Task          string         `json:"task,omitempty"`
+	Hedge         HarnessHedge   `json:"hedge,omitempty"`
 	SingleAttempt bool           `json:"single_attempt,omitempty"`
 	PlanFirst     bool           `json:"plan_first,omitempty"`
 	Mentor        string         `json:"mentor,omitempty"`
@@ -696,7 +697,7 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 			return nil, err
 		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
-			Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
+			Hedge: spec.Hedge, Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
 			Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
 			Budget: spec.Budget, Instructions: instructions,
 		}, Role: spec.Role})

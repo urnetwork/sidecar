@@ -80,10 +80,11 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Task          string `json:"task,omitempty"`
-	SingleAttempt bool   `json:"single_attempt,omitempty"`
-	PlanFirst     bool   `json:"plan_first,omitempty"`
-	Network       string `json:"network,omitempty"`
+	Task          string       `json:"task,omitempty"`
+	Hedge         HarnessHedge `json:"hedge,omitempty"`
+	SingleAttempt bool         `json:"single_attempt,omitempty"`
+	PlanFirst     bool         `json:"plan_first,omitempty"`
+	Network       string       `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
@@ -473,12 +474,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
 					if agent != nil {
-						return nil, fmt.Errorf("%w: pairing is set when opening a new agent", ErrHarnessSpecInvalid)
+						return nil, fmt.Errorf("%w: these settings apply only when opening a new agent", ErrHarnessSpecInvalid)
 					}
 				}
 				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
@@ -511,7 +512,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Task: params.Task, Model: model, Profile: HarnessProfileLocal,
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
 					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err

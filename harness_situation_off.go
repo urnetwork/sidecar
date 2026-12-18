@@ -7,8 +7,18 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 )
 
 // Delivers nothing on these legs.
 func (self *harnessAgent) deliverSituationNote(ctx context.Context, person *HarnessPiMessage, untrusted bool, sender string, newMessages *[]*HarnessPiMessage) {
+}
+
+// Hosts without a tokenizer use the Harness estimate.
+func (self *Harness) hedgePromptTokens(ctx context.Context, entry *InferCatalogEntry, request *InferRequest) int64 {
+	data, err := json.Marshal(request)
+	if err != nil {
+		return 0
+	}
+	return harnessEstimateTokens(self.settings, len(data))
 }

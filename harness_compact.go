@@ -121,13 +121,37 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 		return nil
 	}
 	threshold, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
-	if self.contextTokens() <= threshold {
-		return nil
+	tokens := self.contextTokens()
+	if threshold > 0 {
+		if tokens < threshold-threshold/5 {
+			self.cancelAhead()
+			return nil
+		}
+		if saved, clear := self.planOlderResults(threshold); clear != nil {
+			if tokens <= threshold {
+				// At the early line, meaningful savings buy another turn.
+				if saved > 0 {
+					self.cancelAhead()
+					return nil
+				}
+			} else {
+				if err := clear(ctx); err != nil {
+					return err
+				}
+				tokens = self.contextTokens()
+				if tokens <= threshold {
+					self.cancelAhead()
+					return nil
+				}
+			}
+		}
+		if resolution.Entry.Amplifiers.Compaction == "clear" {
+			self.cancelAhead()
+			return nil
+		}
+		return self.compactAhead(ctx, resolution, threshold, false)
 	}
-	if err := self.clearOlderResults(ctx, threshold); err != nil {
-		return err
-	}
-	if self.contextTokens() <= threshold || resolution.Entry.Amplifiers.Compaction == "clear" {
+	if tokens <= threshold {
 		return nil
 	}
 	err = self.compactWithSelection(ctx, HarnessCompactionThreshold, "", resolution)
@@ -171,6 +195,13 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
+	if reason == HarnessCompactionOverflow && self.ahead != nil {
+		threshold, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
+		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, errHarnessNothingToCompact) {
+			return err
+		}
+	}
+	self.cancelAhead()
 	if err := self.compactWithSelection(ctx, reason, instructions, resolution); err != nil {
 		return err
 	}
@@ -205,6 +236,13 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		return err
 	}
 	summary += self.boundedIntentSections(threshold)
+	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
+}
+
+// Commit on the owning turn after appending the current bounded intent.
+func (self *harnessAgent) installSummary(ctx context.Context, reason string, nodes []*harnessContextNode, lead *harnessCompactionLead,
+	cut int, summary string, leaf string, system string, branchable bool, tokensBefore int64) error {
+	var err error
 	firstKept := ""
 	if branchable {
 		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
@@ -278,12 +316,17 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 // A detached, journaled call on the run budget. A mentor gets no tool
 // declarations and a conversation of its own under the run's root.
 func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode) (string, error) {
-	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
 	leaf, systemNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
+	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId)
+}
+
+// Keep the summary on its original journal fork even as the foreground advances.
+func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string) (string, error) {
+	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
 	if mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
 		leaf = systemNodeId
 	}
@@ -342,7 +385,7 @@ func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, 
 	var failure *InferError
 	var usage *InferUsage
 	started := false
-	err = self.inferWithWork(ctx, rendered, selection, activity, func(event *InferEvent) {
+	err = self.inferWithObservedWork(ctx, rendered, selection, activity, "K-25", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -354,7 +397,7 @@ func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	})
+	}, nil)
 	if err != nil {
 		hold.release()
 	} else {
@@ -392,15 +435,15 @@ func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, 
 // Clear a batch only when enough old, ordinary, retained results can be
 // replaced by record pointers. Journal evidence protects approval and human
 // responses. Never clear the last exchange or an already substituted result.
-func (self *harnessAgent) clearOlderResults(ctx context.Context, threshold int64) error {
+func (self *harnessAgent) planOlderResults(threshold int64) (int64, func(context.Context) error) {
 	journal, ok := self.harness.journal.(harnessContextEditJournal)
 	if !ok {
-		return nil
+		return 0, nil
 	}
 	point := self.turnPoint()
 	nodes, err := journal.branchPath(self.run.Id(), point.leaf)
 	if err != nil {
-		return nil
+		return 0, nil
 	}
 	path, byId := self.contextEditPath(nodes)
 	settings := self.harness.settings
@@ -443,8 +486,19 @@ func (self *harnessAgent) clearOlderResults(ctx context.Context, threshold int64
 		args.Ids = append(args.Ids, node.entry.Id())
 	}
 	if len(args.Ids) == 0 || float64(saved) < float64(threshold)*settings.ClearingMinimumFraction {
-		return nil
+		return 0, nil
 	}
 	pending := &harnessContextEditPending{turnId: current, args: args}
-	return self.commitContextEdit(ctx, journal, pending, path, byId, point.leaf, point.system)
+	return saved, func(ctx context.Context) error {
+		return self.commitContextEdit(ctx, journal, pending, path, byId, point.leaf, point.system)
+	}
+}
+
+// Predict and apply from one checked set of candidates on the same branch.
+func (self *harnessAgent) clearOlderResults(ctx context.Context, threshold int64) error {
+	_, clear := self.planOlderResults(threshold)
+	if clear == nil {
+		return nil
+	}
+	return clear(ctx)
 }

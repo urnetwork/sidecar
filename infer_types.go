@@ -130,6 +130,9 @@ type InferBudgetRef struct {
 
 // One call to a model (§6.4).
 type InferRequest struct {
+	// An approved route for this exact request, private to native dispatch.
+	alternate  *inferAlternate
+	turnCharge *inferTurnCharge
 	// A canonical name, <provider>-<model>-<effort>, or an alias without the effort (§6.3).
 	Model string `json:"model"`
 	// The conversation, in order.
