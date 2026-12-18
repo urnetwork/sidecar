@@ -55,6 +55,7 @@ const (
 
 // Public clock and delivery counts. No unverified goal, paths or model text.
 type HarnessDeadline struct {
+	Run              Id        `json:"run"`
 	Revision         uint64    `json:"revision"`
 	Requested        time.Time `json:"requested"`
 	Due              time.Time `json:"due,omitzero"`
@@ -75,12 +76,32 @@ type HarnessDeadline struct {
 	BehindMinutes    int       `json:"behind_minutes,omitempty"`
 }
 
+// A card binds each action to the clock the person actually saw.
+type HarnessDeadlineParams struct {
+	Network string                 `json:"network,omitempty"`
+	Agent   string                 `json:"agent"`
+	Run     Id                     `json:"run,omitzero"`
+	Change  *HarnessDeadlineChange `json:"change,omitempty"`
+}
+
+// A reused name or an old revision must never apply a change to a newer run.
+func (self *Harness) DeadlineAction(ctx context.Context, agent HarnessAgent, params *HarnessDeadlineParams) (*HarnessDeadline, error) {
+	if params.Change == nil {
+		return self.Deadline(agent.Id(), agent.Run().Id())
+	}
+	if params.Run != agent.Run().Id() || params.Change.Revision == 0 {
+		return nil, errors.New("read the current deadline first")
+	}
+	return self.ChangeDeadline(ctx, agent.Id(), params.Run, *params.Change)
+}
+
 // Exactly one change. Removal is explicit so an omitted or zero time cannot end a clock.
 type HarnessDeadlineChange struct {
-	Due    time.Time     `json:"due,omitzero"`
-	Extend time.Duration `json:"extend,omitempty"`
-	Remove bool          `json:"remove,omitempty"`
-	Stop   bool          `json:"stop,omitempty"`
+	Revision uint64        `json:"revision,omitempty"`
+	Due      time.Time     `json:"due,omitzero"`
+	Extend   time.Duration `json:"extend,omitempty"`
+	Remove   bool          `json:"remove,omitempty"`
+	Stop     bool          `json:"stop,omitempty"`
 }
 
 // Writes can arrive while a response streams. Serialize deadline entries
@@ -193,6 +214,9 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.Time) {
 	settings := self.harness.settings.Deadline
 	state := &self.deadline
+	if self.run != nil {
+		reading.Run = self.run.Id()
+	}
 	reading.Revision = state.current.Revision + 1
 	reading.WrapAt, reading.FinalizeAt = time.Time{}, time.Time{}
 	if !reading.Due.IsZero() {
@@ -302,6 +326,9 @@ func (self *harnessAgent) changeDeadline(now time.Time, change HarnessDeadlineCh
 		if present {
 			count++
 		}
+	}
+	if change.Revision != 0 && change.Revision != reading.Revision {
+		return nil, errors.New("the deadline changed, reload the card")
 	}
 	if reading.Revision == 0 || count != 1 || change.Extend < 0 || change.Extend > 0 && reading.Due.IsZero() {
 		return nil, errors.New("choose one deadline change")
