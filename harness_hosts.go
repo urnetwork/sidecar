@@ -90,8 +90,8 @@ type HarnessHostSample struct {
 	OnBattery      bool                     `json:"on_battery"`
 	Battery        float64                  `json:"battery"`
 	Thermal        string                   `json:"thermal"`
-	Screen         bool                     `json:"screen"`
-	LastInput      time.Time                `json:"last_input,omitzero"`
+	Screen         bool                     `json:"-"`
+	LastInput      time.Time                `json:"-"`
 	Foreground     bool                     `json:"foreground"`
 	FirstToken     time.Duration            `json:"first_token,omitempty"`
 	SoloFirstToken time.Duration            `json:"solo_first_token,omitempty"`
@@ -269,6 +269,10 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 			sample = &fresh
 		}
 		host.sample = sample.clone()
+		if previous.LastInput.After(host.sample.LastInput) {
+			host.sample.LastInput = previous.LastInput
+		}
+		stop = host.yieldOnReturnWithLock(previous, now, self.settings.PersonIdle)
 		if host.sample.FirstToken == 0 {
 			host.sample.FirstToken = previous.FirstToken
 		}
@@ -281,7 +285,7 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		// A racing notification already interrupted its youngest job.
 		// Act again only if a new observation still reports pressure.
 		fresh := !source.Local || version == self.pressureVersion
-		stop = host.brakeWithLock(fresh && host.sample.Pressure && (!previous.Pressure || sample.At.After(previous.At)))
+		stop = append(stop, host.brakeWithLock(fresh && host.sample.Pressure && (!previous.Pressure || sample.At.After(previous.At)))...)
 	}
 	self.changedWithLock()
 	self.stateLock.Unlock()

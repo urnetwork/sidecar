@@ -6,6 +6,7 @@ package sidecar
 import (
 	"golang.org/x/sys/windows"
 	"runtime"
+	"time"
 	"unsafe"
 )
 
@@ -39,6 +40,13 @@ func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) e
 		if power.charge <= 100 {
 			sample.Battery = float64(power.charge) / 100
 		}
+	}
+	// LASTINPUTINFO returns a wrapping tick count, never a key code.
+	input := struct{ size, tick uint32 }{size: 8}
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	if ok, _, _ := user32.NewProc("GetLastInputInfo").Call(uintptr(unsafe.Pointer(&input))); ok != 0 {
+		now, _, _ := kernel.NewProc("GetTickCount").Call()
+		sample.LastInput = sample.At.Add(-time.Duration(uint32(now)-input.tick) * time.Millisecond)
 	}
 	path, err := windows.UTF16PtrFromString(parent)
 	if err != nil {

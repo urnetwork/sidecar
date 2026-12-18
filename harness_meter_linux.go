@@ -113,6 +113,7 @@ func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) e
 	sample.Load = load
 	sample.Total, sample.Available = harnessLinuxMemory(harnessLinuxMetric("/proc/meminfo"))
 	sample.Pressure = harnessLinuxPressure(harnessLinuxMetric("/proc/pressure/memory"))
+	harnessLinuxDisplayAndHeat(sample)
 	devices, _ := filepath.Glob("/sys/class/power_supply/*")
 	for _, device := range devices {
 		if harnessLinuxMetric(device+"/type") != "Battery" {
@@ -136,4 +137,47 @@ func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) e
 	}
 	sample.Volumes = []HarnessHostVolume{volume}
 	return nil
+}
+
+// Use each thermal zone's own kernel trip points. An unreadable
+// temperature must not be interpreted as a nominal reading.
+func harnessLinuxDisplayAndHeat(sample *HarnessHostSample) {
+	displays, _ := filepath.Glob("/sys/class/drm/card*-*/enabled")
+	for _, path := range displays {
+		if harnessLinuxMetric(path) == "enabled" {
+			sample.Screen = true
+			break
+		}
+	}
+	zones, _ := filepath.Glob("/sys/class/thermal/thermal_zone*")
+	states := []string{"nominal", "fair", "serious", "critical"}
+	level := -1
+	for _, zone := range zones {
+		current, err := strconv.ParseInt(harnessLinuxMetric(zone+"/temp"), 10, 64)
+		if err != nil {
+			continue
+		}
+		points, _ := filepath.Glob(zone + "/trip_point_*_temp")
+		for _, point := range points {
+			limit, err := strconv.ParseInt(harnessLinuxMetric(point), 10, 64)
+			if err != nil || limit <= 0 {
+				continue
+			}
+			level = max(level, 0)
+			if current < limit {
+				continue
+			}
+			switch harnessLinuxMetric(strings.TrimSuffix(point, "_temp") + "_type") {
+			case "active", "passive":
+				level = max(level, 1)
+			case "hot":
+				level = max(level, 2)
+			case "critical":
+				level = 3
+			}
+		}
+	}
+	if level >= 0 {
+		sample.Thermal = states[level]
+	}
 }

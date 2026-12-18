@@ -159,7 +159,12 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 			}
 			observed, done := harnessObserveToolWork(execution, self)
 			defer done()
-			return tool.Execute(harnessCallContext(observed, self), self.toolCallId, args, update)
+			var result *HarnessToolResult
+			var err error
+			harnessPriorityWorker(lease.priority(), func() {
+				result, err = tool.Execute(harnessCallContext(observed, self), self.toolCallId, args, update)
+			})
+			return result, err
 		}()
 		if lease != nil && lease.interrupted() && ctx.Err() == nil && errors.Is(err, context.Canceled) {
 			continue
@@ -215,7 +220,8 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 		return err
 	}
 	self.workspaceRef.storage = lease
-	if err := self.copyParentBranches(ctx, parent); err != nil {
+	harnessPriorityWorker(lease.priority(), func() { err = self.copyParentBranches(ctx, parent) })
+	if err != nil {
 		return err
 	}
 	actual, err := self.workspace.Usage()

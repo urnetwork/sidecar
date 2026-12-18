@@ -75,6 +75,7 @@ func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) e
 	if pressure, err := unix.SysctlUint32("kern.memorystatus_vm_pressure_level"); err == nil {
 		sample.Pressure = pressure > 1
 	}
+	harnessDarwinReadings().sample(sample)
 	capabilities, err := inferEngineDeviceCapabilities()
 	if err == nil && capabilities.UnifiedMemory {
 		sample.Accelerators = []HarnessHostAccelerator{{Kind: "gpu", Model: sample.Model, Memory: sample.Total}}

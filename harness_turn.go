@@ -1002,7 +1002,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			self.noteHedge(stream.actualUsage, false)
 		}
 	} else {
-		callErr = self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", receive, observed)
+		harnessPriorityWorker(engine.priority(), func() {
+			callErr = self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", receive, observed)
+		})
 	}
 	engine.completed(false)
 	if stream.responseEnd != nil {
