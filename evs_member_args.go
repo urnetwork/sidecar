@@ -42,6 +42,7 @@ func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 	}
 	endpoint := handle.Evs()
 	args := &EvsClientArgs{
+		SupportLog:         self.settings.SupportLog,
 		NetworkId:          *networkId,
 		EvsUrl:             endpoint.Url,
 		Transport:          endpoint.Transport,
