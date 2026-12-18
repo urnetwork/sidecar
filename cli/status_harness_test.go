@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
+// Name only supported fail-closed installs and count a misplaced receipt as unreadable.
 func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 	directory := shortTestDirectory(t)
 	cli, stdout, _ := newTestUrCli(filepath.Join(directory, "s"))
@@ -58,6 +59,18 @@ func TestStatusNamesFailClosedHarnesses(t *testing.T) {
 	}
 	if strings.Contains(out, "harness:    grok") || strings.Contains(out, "harness:    claude-code") {
 		t.Errorf("the status reported protection from a fail-open or obsolete receipt: %q", out)
+	}
+
+	sealDirectory := filepath.Join(state, "harness")
+	if err := os.Rename(filepath.Join(sealDirectory, "codex.json"), filepath.Join(sealDirectory, "other.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	printUrStatusHarnesses(t.Context(), cli)
+	out = stdout.String()
+	if strings.Contains(out, "harness:    codex") || !strings.Contains(out, "claude in your own files: fail-closed") ||
+		!strings.Contains(out, "harnesses:  1 seals do not read: run ur install again\n") {
+		t.Errorf("status after the Codex receipt moved: %q", out)
 	}
 }
 
@@ -139,9 +152,12 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 		t.Fatalf("status exited %d: %s", code, stderr.String())
 	}
 	out := stdout.String()
+	// the project's install wrote only the core, as an install that takes no set does; the release's set lacks the rest
+	lacking := testUrSkillNames(sidecar.SkillSet(urHarnessSkillSettings()))[1:]
 	for _, line := range []string{
 		"skills:     shared skills in your own files, 2 installed (sidecar, sidecar-support)\n",
-		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar), lacks this release's (sidecar-git)\n",
+		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar), lacks this release's (" +
+			strings.Join(lacking, ", ") + ")\n",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("status missing %q: %s", line, out)

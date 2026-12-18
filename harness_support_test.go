@@ -128,9 +128,10 @@ func TestHarnessSupportUpdateCarriesEnumeratedValuesOnly(t *testing.T) {
 	}
 }
 
-// The tools and their skill come only with the release's support switch: a Harness with no support client lists none;
-// with one, all three serve both profiles, and an agent holding them reads the support skill after the sidecar skill;
-// an agent the tool budget cuts to the small set holds neither.
+// The tools come only with the release's support switch: a Harness with no support client lists none; with one, all
+// three serve both profiles. The support skill's body is no section of its own: an agent holding the tools and not
+// skill_read gets no word of it (skill_read lists it, TestHarnessSystemMessageListsSkills); an agent the tool budget
+// cuts to the small set holds no support tool.
 func TestHarnessSupportToolsAndSkillOnlyWhileTheSwitchIsOn(t *testing.T) {
 	off := newHarnessTestWorld(t, nil, harnessSupportTestSpecs(), nil)
 	for _, profile := range []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave} {
@@ -153,10 +154,9 @@ func TestHarnessSupportToolsAndSkillOnlyWhileTheSwitchIsOn(t *testing.T) {
 	request := world.router.made()[0]
 	// after the run's cache salt, its first line
 	_, system := InferCacheSaltCut(request.Messages[0].Text())
-	core := strings.Index(system, world.skill.text)
-	support := strings.Index(system, SupportSkillText())
-	if core != 0 || support <= core || strings.Count(system, SupportSkillText()) != 1 {
-		t.Fatalf("the system message holds the sidecar skill at %d and support at %d", core, support)
+	if strings.Index(system, world.skill.text) != 0 || strings.Contains(system, SupportSkillText()) ||
+		strings.Contains(system, SupportSkillName) {
+		t.Fatalf("the system message holds support's skill as a section of its own: %q", system)
 	}
 	if len(request.Tools) != 3 {
 		t.Fatalf("the request declares %d tools", len(request.Tools))

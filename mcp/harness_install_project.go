@@ -301,21 +301,47 @@ func (self *harnessInstallProject) writeFile(path string, content []byte, mode o
 	if err := self.check(); err != nil {
 		return err
 	}
-	parent, err := self.directoryForWrite(filepath.Dir(relative))
+	destination := relative
+	if link := self.files[relative]; link != nil {
+		// Resolve inside the pinned root. A dangling link cannot establish an approved file identity.
+		if link.info == nil {
+			return harnessConfigError("a project file link has no target")
+		}
+		base, err := filepath.EvalSymlinks(self.path)
+		if err != nil {
+			return err
+		}
+		final, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		destination, err = harnessRelativePath(base, final)
+		if err != nil {
+			return err
+		}
+		info, err := self.root.Lstat(destination)
+		if err != nil || !os.SameFile(info, link.info) {
+			return harnessConfigError("a project file's target changed during install")
+		}
+		if err := self.rememberDirectories(filepath.Dir(destination)); err != nil {
+			return err
+		}
+	}
+	parent, err := self.directoryForWrite(filepath.Dir(destination))
 	if err != nil {
 		return err
 	}
 	if err := self.check(); err != nil {
 		return err
 	}
-	if err := harnessWriteFileIn(parent, filepath.Base(relative), content, mode, private, self.check); err != nil {
+	if err := harnessWriteFileIn(parent, filepath.Base(destination), content, mode, private, self.check); err != nil {
 		return err
 	}
 	if link := self.files[relative]; link != nil {
 		if link.file != nil {
 			link.file.Close()
 		}
-		self.files[relative] = nil
+		return self.rememberFile(relative)
 	}
 	return nil
 }
