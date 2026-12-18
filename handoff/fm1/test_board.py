@@ -339,6 +339,23 @@ class BoardTest(unittest.TestCase):
         git("revert", "--no-edit", "HEAD")
         self.assertFalse(json.loads(self.dispatch("--json", "--implementation"))["implementation"]["evidence"])
 
+    def test_fold_receipt_is_not_the_fold(self):
+        """Attribute a design fold to the source change even when a newer receipt exists."""
+        git, rev = self.project("child", "DESIGN-SECOND-PASS.md", "recorded\n")
+        record(self.status, "child", "waiting", "notes only", "sample@" + rev)
+        view = json.loads(self.dispatch("--json", "--implementation"))
+        self.assertNotIn("child", view["implementation"]["evidence"])
+        self.assertEqual(view["lanes"]["02-active"][1]["implementationWaitFor"], ["child"])
+        (self.root / "sample/DESIGN.md").write_text("new behavior\n")
+        git("add", "DESIGN.md")
+        git("commit", "-qm", "apply the fold")
+        source = git("rev-parse", "HEAD")
+        (self.root / "sample/DESIGN-SECOND-PASS.md").write_text("folded\n")
+        git("commit", "-qam", "record the fold")
+        result = json.loads(self.dispatch("--json", "--implementation"))
+        self.assertEqual(result["implementation"]["evidence"]["child"]["commit"], source)
+        self.assertEqual(result["lanes"]["02-active"][1]["implementationWaitFor"], [])
+
     def test_worktree_and_attributed_artifacts(self):
         """Only material source edits and exact reviewed artifacts count as provisional work."""
         import hashlib

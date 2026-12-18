@@ -64,7 +64,7 @@ def sources(paths):
         if any(map(excluded, file.parts)):
             continue
         if file.suffix[1:] in extensions or file.name in {"PARITY.md", "RECORD.md"} or re.fullmatch(
-                r"DESIGN(?:-COMPUTE(?:-AMENDMENTS)?|-UI|-SECOND-PASS|-DETAILS|-DEFER)?\.md", file.name):
+                r"DESIGN(?:-COMPUTE(?:-AMENDMENTS)?|-UI|-DETAILS|-DEFER)?\.md", file.name):
             yield path
 
 
