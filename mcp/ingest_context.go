@@ -163,7 +163,7 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 		loaded = self.loadedInstructionFile(redactor, payload)
 	}
 	files, truncations := self.instructionFiles(redactor, event.Cwd, loaded)
-	self.appendWithLock(ctx, run, &ingestEntry{
+	sealed, _ := self.appendEntryWithLock(ctx, run, &ingestEntry{
 		kind:   sidecar.RecordKindContext,
 		source: sidecar.RecordSourceHook,
 		body: &protocol.ContextBody{
@@ -183,6 +183,16 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 		},
 		coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
+	// A harness without SessionStart (including Codex) opens its session with its first
+	// event. Never take a later tool's working directory as the session's own.
+	adapter := mcpHarnesses[event.Harness].hook
+	if event.Kind == HookEventSessionStart || stage == 1 && adapter != nil && !adapter.ReportsSessionStart() {
+		state.ThreadFolder = ""
+		run.threadAssistant = ""
+		if sealed != nil && !event.Unknown && !event.Drifted {
+			state.ThreadFolder = event.Cwd
+		}
+	}
 }
 
 // Sets the run's title once: its first line, ContextTitleByteCount (120 B) after redaction.
