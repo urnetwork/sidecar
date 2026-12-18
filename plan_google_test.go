@@ -324,3 +324,26 @@ func TestGooglePlanQueuedTurnWithdrawn(t *testing.T) {
 		t.Fatal("active process after completion")
 	}
 }
+
+// Equal display labels and model names still represent independent hosts.
+// A non-plan or a malformed machine identity cannot mint a destination.
+func TestGooglePlanPickerMachines(t *testing.T) {
+	first := NewId()
+	second := NewId()
+	row := &InferModelsEntry{Kind: InferCatalogKindPlan, Provider: PlanIdGoogle, Name: "google-example-high", ManagedMachineId: first.String(), ManagedHost: "laptop"}
+	id, label := row.managedPlanDestination()
+	row.ManagedMachineId = second.String()
+	id2, label2 := row.managedPlanDestination()
+	if id != first.String() || id2 != second.String() || id == id2 || label != "laptop" || label != label2 {
+		t.Fatal("lost one of two managed destinations")
+	}
+	row.ManagedMachineId = "laptop"
+	if machine, _ := row.managedPlanDestination(); machine != "" {
+		t.Fatal("used a display label as a machine id")
+	}
+	row.ManagedMachineId = first.String()
+	row.Provider = PlanIdGrok
+	if machine, _ := row.managedPlanDestination(); machine != "" {
+		t.Fatal("converted an inference entry into a managed destination")
+	}
+}

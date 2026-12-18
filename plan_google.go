@@ -319,6 +319,23 @@ func googlePlanAllows(key *HarnessModelsKeyRead, network *ComputeNetworkModels, 
 	return nil
 }
 
+// Separate two offers for the same task model by the authenticated
+// machine id. The human label stays display-only and cannot route a run.
+func (self *InferModelsEntry) managedPlanDestination() (string, string) {
+	if self == nil || self.Kind != InferCatalogKindPlan || self.Provider != PlanIdGoogle {
+		return "", ""
+	}
+	machine, err := ParseId(self.ManagedMachineId)
+	if err != nil || machine == (Id{}) || machine.String() != self.ManagedMachineId {
+		return "", ""
+	}
+	host := strings.TrimSpace(HarnessSanitizeLine(self.ManagedHost))
+	if host == "" {
+		return "", ""
+	}
+	return machine.String(), host
+}
+
 // Managed choices enter the display list after inference resolves its own
 // catalog. They cannot reach ordinary calls, pairs or the local gateway.
 func (self *Sidecar) appendGooglePlanModels(ctx context.Context, filter *InferModelsFilter, listing *InferModelsListing) {
