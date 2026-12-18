@@ -28,18 +28,68 @@ type templateTestCase struct {
 	Skipped *struct{} `xml:"skipped"`
 }
 
+// A single test report or test suite. A counters-only report or a truncated set
+// of cases cannot stand in for the tests which actually ran.
+type templateTestSuite struct {
+	XMLName  xml.Name
+	Cases    []templateTestCase  `xml:"testcase"`
+	Suites   []templateTestSuite `xml:"testsuite"`
+	Count    *int                `xml:"tests,attr"`
+	Failures int                 `xml:"failures,attr"`
+	Errors   int                 `xml:"errors,attr"`
+	Skipped  int                 `xml:"skipped,attr"`
+}
+
+// Match all declared suite counts against the observed individual outcomes.
+func (self *templateTestSuite) results() ([]templateTestCase, error) {
+	cases := self.Cases
+	for _, child := range self.Suites {
+		nested, err := child.results()
+		if err != nil {
+			return nil, err
+		}
+		cases = append(cases, nested...)
+	}
+	if self.Count != nil && *self.Count != len(cases) {
+		return nil, errTemplateReport
+	}
+	failures, errors, skips := 0, 0, 0
+	for _, c := range cases {
+		if c.Failure != nil {
+			failures++
+		}
+		if c.Error != nil {
+			errors++
+		}
+		if c.Skipped != nil {
+			skips++
+		}
+	}
+	if self.Failures < 0 || self.Errors < 0 || self.Skipped < 0 || self.Failures > failures || self.Errors > errors || self.Skipped > skips {
+		return nil, errTemplateReport
+	}
+	return cases, nil
+}
+
 // Counts a flaky pass as failure even on a clean exit. A testless run cannot establish a gate.
 func templateTestReport(reader string, output []byte) ([]string, error) {
 	var findings []string
 	collected := map[string]bool{}
 	switch reader {
 	case "test2json":
+		running := map[string]bool{}
 		for line := range bytes.Lines(output) {
 			var event struct{ Action, Package, Test string }
 			if json.Unmarshal(line, &event) != nil || event.Action == "" {
 				return nil, errTemplateReport
 			}
 			name := event.Package + "/" + event.Test
+			if event.Action == "run" && event.Test != "" {
+				running[name] = true
+			}
+			if event.Action == "fail" || event.Action == "pass" || event.Action == "skip" {
+				delete(running, name)
+			}
 			switch event.Action {
 			case "fail", "skip", "build-fail":
 				findings = append(findings, name)
@@ -49,22 +99,31 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 				}
 			}
 		}
+		if len(running) != 0 {
+			return nil, errTemplateReport
+		}
 	case "junit":
 		decoder := xml.NewDecoder(bytes.NewReader(output))
+		var report templateTestSuite
+		if decoder.Decode(&report) != nil || report.XMLName.Local != "testsuite" && report.XMLName.Local != "testsuites" {
+			return nil, errTemplateReport
+		}
 		for {
 			token, err := decoder.Token()
-			if err != nil {
-				if err == io.EOF {
-					break
-				}
+			if err == io.EOF {
+				break
+			}
+			text, ok := token.(xml.CharData)
+			if err != nil || !ok || len(bytes.TrimSpace(text)) != 0 {
 				return nil, errTemplateReport
 			}
-			start, ok := token.(xml.StartElement)
-			if !ok || start.Name.Local != "testcase" {
-				continue
-			}
-			var test templateTestCase
-			if decoder.DecodeElement(&test, &start) != nil || test.Name == "" {
+		}
+		cases, err := report.results()
+		if err != nil {
+			return nil, err
+		}
+		for _, test := range cases {
+			if test.Name == "" {
 				return nil, errTemplateReport
 			}
 			name := test.Class + "/" + test.Name
@@ -105,6 +164,11 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 
 // Reads only the expected structure for each tool. The service never interprets messages as instructions.
 func templateReadCheck(reader string, output []byte, exit int) ([]string, error) {
+	// Exit one can denote findings. No larger code or killed process proves
+	// the scan ran to completion, even when the partial output decodes.
+	if exit < 0 || exit > 1 {
+		return nil, errTemplateReport
+	}
 	var findings []string
 	switch reader {
 	case "test2json", "junit", "vitest":

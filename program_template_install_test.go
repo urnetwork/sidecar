@@ -21,15 +21,22 @@ import (
 
 // The fixture owns the only place a tool can run or a proposal can be delivered.
 type templateFixture struct {
-	snapshot sidecar.ProgramTemplateRepository
-	files    map[string]string
-	opens    int
-	checks   int
-	tamper   bool
-	repin    bool
-	broken   bool
-	extra    bool
-	delivery *sidecar.ProgramTemplateDelivery
+	gate         *testStandingGate
+	entry        sidecar.Id
+	receipts     map[sidecar.Id]sidecar.ProgramTemplateResult
+	deliveries   int
+	revoked      bool
+	loseDelivery bool
+	snapshot     sidecar.ProgramTemplateRepository
+	files        map[string]string
+	onChanges    func()
+	opens        int
+	checks       int
+	tamper       bool
+	repin        bool
+	broken       bool
+	extra        bool
+	delivery     *sidecar.ProgramTemplateDelivery
 }
 
 // Returns the member's immutable tree.
@@ -45,8 +52,25 @@ func (self *templateFixture) TemplateWorkspace(ctx context.Context, runner sidec
 	if runner != self.snapshot.RunnerId || base != self.snapshot.Base || entry == (sidecar.Id{}) {
 		return nil, sidecar.ErrProgramInvalid
 	}
+	self.entry = entry
 	self.opens++
 	return self, nil
+}
+
+// The runner reads only the current, already approved action for this fixture.
+func (self *templateFixture) TemplateDecision(ctx context.Context, runner, entry, approval sidecar.Id) ([]byte, error) {
+	if self.revoked || runner != self.snapshot.RunnerId || entry == (sidecar.Id{}) || self.gate == nil || !self.gate.approved || approval != self.gate.approvalId || len(self.gate.presented) == 0 {
+		return nil, sidecar.ErrProgramStandingNotCovered
+	}
+	return bytes.Clone(self.gate.presented[len(self.gate.presented)-1]), nil
+}
+
+// A lost answer recovers the stored receipt without running another check.
+func (self *templateFixture) Receipt(ctx context.Context) (*sidecar.ProgramTemplateResult, error) {
+	if result, ok := self.receipts[self.entry]; ok {
+		return &result, nil
+	}
+	return nil, nil
 }
 
 // One independent release hash and a fixture artifact, optionally tampered.
@@ -107,6 +131,9 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 
 // A check may have touched a file the member did not see.
 func (self *templateFixture) Changes(ctx context.Context) (map[string]string, error) {
+	if self.onChanges != nil {
+		self.onChanges()
+	}
 	if self.extra {
 		self.files["outside.txt"] = "extra"
 	}
@@ -115,7 +142,15 @@ func (self *templateFixture) Changes(ctx context.Context) (map[string]string, er
 
 // Keeps the exact effects for assertions.
 func (self *templateFixture) Deliver(ctx context.Context, delivery *sidecar.ProgramTemplateDelivery) error {
+	if _, ok := self.receipts[self.entry]; ok {
+		return sidecar.ErrProgramVersionConflict
+	}
 	self.delivery = delivery
+	self.deliveries++
+	self.receipts[self.entry] = delivery.Result
+	if self.loseDelivery {
+		return errTestStandingAnswerLost
+	}
 	return nil
 }
 
@@ -126,7 +161,7 @@ func (self *templateFixture) Close() error { return nil }
 func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
 	t.Helper()
 	world := newTestStandingWorld(t)
-	host := &templateFixture{snapshot: sidecar.ProgramTemplateRepository{
+	host := &templateFixture{gate: world.gate, receipts: map[sidecar.Id]sidecar.ProgramTemplateResult{}, snapshot: sidecar.ProgramTemplateRepository{
 		ReleaseTool: func(tool, version string) (sidecar.ProgramSha256, bool) {
 			return sha256.Sum256([]byte(tool + " " + version)), true
 		},
@@ -309,7 +344,7 @@ func TestProgramTemplateUpdateRetry(t *testing.T) {
 	}
 	world.gate.approved = true
 	updated, err := standing.InstallTemplate(ctx, request, true)
-	if err != nil || updated.Branch != "ur/guardrails/update" || !strings.HasPrefix(host.delivery.Title, "Changes checks:") || updated.Schedule != initial.Schedule || host.opens != 2 {
+	if err != nil || updated.Branch != "ur/guardrails/update" || !strings.HasPrefix(host.delivery.Title, "Changes checks:") || updated.Schedule != initial.Schedule || host.opens != 2 || !updated.Parked || host.delivery.Draft {
 		t.Fatalf("updated %+v %v", updated, err)
 	}
 	if len(world.gate.presented) != 3 || !bytes.Equal(world.gate.presented[1], world.gate.presented[2]) {
@@ -379,5 +414,122 @@ func TestProgramTemplateMissingReleasePins(t *testing.T) {
 	request.PreviewSha256 = preview.PreviewSha256
 	if _, err := standing.InstallTemplate(t.Context(), request, true); !errors.Is(err, sidecar.ErrProgramTemplateUnavailable) || len(world.gate.presented) != 0 || host.opens != 0 {
 		t.Fatal(err)
+	}
+}
+
+// The release's pins and the exact selected base must still be available before delivery.
+// Losing trust or changing the active schedule after a check cannot authorize a push.
+func TestProgramTemplateAuthorityAtDelivery(t *testing.T) {
+	for _, scenario := range []string{"base", "host policy", "trust", "pins", "cancellation", "runner", "grant", "decision"} {
+		t.Run(scenario, func(t *testing.T) {
+			world, standing, host, request := templateService(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			preview, err := standing.PreviewTemplate(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.PreviewSha256 = preview.PreviewSha256
+			world.gate.approved = true
+			host.onChanges = func() {
+				switch scenario {
+				case "runner":
+					host.snapshot.RunnerId = sidecar.NewId()
+				case "grant":
+					host.revoked = true
+				case "decision":
+					world.gate.presented[0][0] ^= 1
+				case "base":
+					host.snapshot.Base = "new-head"
+				case "host policy":
+					host.snapshot.Hosted = false
+				case "trust":
+					card, err := sidecar.ParseProgramScheduleAction(world.gate.presented[0], nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					version, err := world.store.Get(ctx, card.Schedule.ProgramId)
+					if err != nil {
+						t.Fatal(err)
+					}
+					version.Program.Trusted = false
+					world.put(version.Program, &version.EntryId, sidecar.RecordSourceApprover)
+				case "pins":
+					host.snapshot.ReleaseTool = nil
+				case "cancellation":
+					cancel()
+				}
+			}
+			if _, err := standing.InstallTemplate(ctx, request, true); err == nil || host.delivery != nil || host.checks == 0 {
+				t.Fatalf("first run delivered after %s changed, err %v", scenario, err)
+			}
+		})
+	}
+}
+
+// Existing files which would be replaced without a diff need a fresh proposal, even
+// for generated baselines. A different case must not address the same checkout file.
+func TestProgramTemplateUnreviewedPaths(t *testing.T) {
+	for _, name := range []string{".ur/guardrails/baseline.json", ".UR/guardrails/Baseline.json", ".GOLANGCI.YML"} {
+		_, standing, host, request := templateService(t)
+		host.snapshot.Files = map[string]string{"go.mod": "", name: "personal file"}
+		preview, err := standing.PreviewTemplate(t.Context(), request)
+		if err == nil && preview.CanInstall {
+			t.Errorf("would overwrite %s without review", name)
+		}
+	}
+}
+
+// Unknown hosts keep the exact proposal in EVS. No network push or CI job is permitted.
+func TestProgramTemplateNoHost(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	host.snapshot.Hosted = false
+	world.gate.approved = true
+	preview, err := standing.PreviewTemplate(t.Context(), request)
+	if err != nil || !preview.CanInstall || preview.Hosted || preview.Actions {
+		t.Fatalf("preview %+v err %v", preview, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	result, err := standing.InstallTemplate(t.Context(), request, true)
+	if err != nil || result.Draft || result.Parked || host.delivery == nil || host.delivery.Draft || host.delivery.Parked {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+	for name := range host.delivery.Files {
+		if strings.HasPrefix(name, ".github/") {
+			t.Fatalf("CI job without a verified host %s", name)
+		}
+	}
+}
+
+// Recover an uncertain delivery using the original signed activation after reopening
+// the record. An arbitrary id or a revoked decision may never recover the receipt.
+func TestProgramTemplateResumeOnce(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	host.loseDelivery = true
+	if _, err := standing.InstallTemplate(ctx, request, true); !errors.Is(err, errTestStandingAnswerLost) || host.deliveries != 1 {
+		t.Fatalf("lost answer %v deliveries %d", err, host.deliveries)
+	}
+	expected := host.delivery.Result
+	checks := host.checks
+	entry := host.entry
+	host.loseDelivery = false
+	world.open()
+	if _, err := standing.ResumeTemplate(ctx, expected.Schedule, sidecar.NewId()); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+		t.Fatalf("wrong entry %v", err)
+	}
+	recovered, err := standing.ResumeTemplate(ctx, expected.Schedule, entry)
+	if err != nil || recovered == nil || *recovered != expected || host.checks != checks || host.deliveries != 1 {
+		t.Fatalf("recovered %+v err %v checks %d deliveries %d", recovered, err, host.checks, host.deliveries)
+	}
+	host.revoked = true
+	if _, err := standing.ResumeTemplate(ctx, expected.Schedule, entry); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || host.deliveries != 1 {
+		t.Fatalf("replayed after revocation %v", err)
 	}
 }

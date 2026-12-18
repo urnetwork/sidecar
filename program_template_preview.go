@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"path"
 	"slices"
@@ -100,6 +101,10 @@ var ErrProgramTemplateUnavailable = errors.New("template repository or agents' e
 // The reader resolves the selected repository, its signed host policy and the task picker's model.
 // The runner opens only the person's enclave. No method takes a model-supplied command.
 type ProgramTemplateHost interface {
+	// Reads the exact live approved action from an admitted agents' runner and
+	// verifies the sponsor's vault, runner identity, grants and entry. A caller
+	// can ask for an entry but cannot submit the decision or any credential.
+	TemplateDecision(ctx context.Context, runner, entry, approval Id) ([]byte, error)
 	TemplateRepository(ctx context.Context, repository, task string) (*ProgramTemplateRepository, error)
 	TemplateWorkspace(ctx context.Context, runner Id, repository, base string, entry Id) (ProgramTemplateWorkspace, error)
 }
@@ -134,12 +139,16 @@ func templateChanges(before, after *Program) []ProgramTemplateChange {
 // string sets. An incompatible existing shape is a proposal beside the original.
 func templateMergeConfig(before, after string) (string, bool) {
 	var oldConfig, newConfig yaml.Node
-	if yaml.Unmarshal([]byte(before), &oldConfig) != nil || yaml.Unmarshal([]byte(after), &newConfig) != nil || len(oldConfig.Content) != 1 || len(newConfig.Content) != 1 {
+	read := func(input string, config *yaml.Node) bool {
+		parser := yaml.NewDecoder(strings.NewReader(input))
+		return parser.Decode(config) == nil && len(config.Content) == 1 && config.Content[0].Kind == yaml.MappingNode && parser.Decode(&yaml.Node{}) == io.EOF
+	}
+	if !read(before, &oldConfig) || !read(after, &newConfig) {
 		return "", false
 	}
 	var merge func(*yaml.Node, *yaml.Node) bool
 	merge = func(dst, src *yaml.Node) bool {
-		if src.Kind != dst.Kind {
+		if src.Kind != dst.Kind || src.Tag != dst.Tag {
 			return false
 		}
 		switch src.Kind {
@@ -162,7 +171,12 @@ func templateMergeConfig(before, after string) (string, bool) {
 			}
 		case yaml.SequenceNode:
 			for _, value := range src.Content {
-				if !slices.ContainsFunc(dst.Content, func(existing *yaml.Node) bool { return existing.Kind == value.Kind && existing.Value == value.Value }) {
+				if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+					return false
+				}
+				if !slices.ContainsFunc(dst.Content, func(existing *yaml.Node) bool {
+					return existing.Kind == value.Kind && existing.Tag == value.Tag && existing.Value == value.Value
+				}) {
 					dst.Content = append(dst.Content, value)
 				}
 			}
@@ -418,6 +432,31 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 			}
 			preview.Files = append(preview.Files, change)
 		}
+	}
+	// Never overwrite an unreviewed baseline or an alias on a case-insensitive checkout.
+	// An update needs a separate pull request and shows the old baseline hash.
+	paths := map[string]string{}
+	for name := range snapshot.Files {
+		key := strings.ToLower(name)
+		if paths[key] != "" {
+			return nil, ErrProgramInvalid
+		}
+		paths[key] = name
+	}
+	for _, file := range preview.Files {
+		if existing := paths[strings.ToLower(file.Path)]; existing != "" && existing != file.Path {
+			return nil, ErrProgramInvalid
+		}
+	}
+	if existing := paths[strings.ToLower(preview.Baseline)]; existing != "" {
+		if existing != preview.Baseline || previous == nil {
+			return nil, ErrProgramInvalid
+		}
+		before := snapshot.Files[existing]
+		if len(before) > self.program.TemplateMaxByteCount {
+			return nil, ErrProgramInvalid
+		}
+		preview.Changes = append(preview.Changes, ProgramTemplateChange{Path: existing, Action: "baseline", Before: fmt.Sprintf("%x", sha256.Sum256([]byte(before))), After: "Regenerate from reviewed checks"})
 	}
 	locks := map[string]string{}
 	for _, name := range []string{"go.sum", "package-lock.json"} {

@@ -171,3 +171,35 @@ func TestProgramTemplateLockAdditions(t *testing.T) {
 		}
 	}
 }
+
+// A failed invocation may emit a partial report before a command or configuration
+// error. Such output cannot become a successful baseline even if a finding parses.
+func TestProgramTemplateBrokenInvocation(t *testing.T) {
+	for _, row := range []struct {
+		reader string
+		output string
+		exit   int
+	}{
+		{reader: "golangci", output: `{"Issues":[{"Text":"synthetic"}]}`, exit: 3},
+		{reader: "eslint", output: `[{"filePath":"x","messages":[{}]}]`, exit: 2},
+		{reader: "json", output: `[{}]`, exit: -1},
+		{reader: "junit", output: `<unrelated><testcase name="one"/></unrelated>`, exit: 0},
+		{reader: "junit", output: `<testsuite tests="2"><testcase name="one"/></testsuite>`, exit: 0},
+		{reader: "junit", output: `<testsuite><testcase name="one"/></testsuite><testsuite/>`, exit: 0},
+		{reader: "test2json", output: `{"Action":"pass","Test":"one"}
+{"Action":"run","Test":"two"}`, exit: 0},
+	} {
+		if _, err := templateReadCheck(row.reader, []byte(row.output), row.exit); err == nil {
+			t.Errorf("accepted incomplete %s report %q with exit %d", row.reader, row.output, row.exit)
+		}
+	}
+}
+
+// An install never drops a second YAML document, or replaces an existing scalar of a different type.
+func TestProgramTemplateMergePreservesConfig(t *testing.T) {
+	for _, text := range []string{"version: \"2\"\n---\ncustom: true\n", "version: 2\n"} {
+		if merged, ok := templateMergeConfig(text, "version: \"2\"\n"); ok {
+			t.Errorf("unsafe merge %q into %q", text, merged)
+		}
+	}
+}

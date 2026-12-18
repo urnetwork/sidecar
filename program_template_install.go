@@ -23,6 +23,9 @@ import (
 // Deliver commits only the supplied exact files at the selected base, once per entry.
 // A parked proposal and an unhosted branch stay in the member's vault.
 type ProgramTemplateWorkspace interface {
+	// The original receipt for this entry, or nil before delivery. Deliver must
+	// commit the receipt and the branch once, even after a lost response.
+	Receipt(ctx context.Context) (*ProgramTemplateResult, error)
 	Tool(ctx context.Context, tool, version string) (io.ReadCloser, ProgramSha256, error)
 	Prepare(ctx context.Context, files map[string]string) error
 	Check(ctx context.Context, check ProgramTemplateCheck, verified ProgramSha256, environment map[string]string) (output []byte, exit int, err error)
@@ -33,6 +36,7 @@ type ProgramTemplateWorkspace interface {
 
 // The only permitted first-run effects. A parked delivery cannot leave the member's workspace.
 type ProgramTemplateDelivery struct {
+	Result ProgramTemplateResult
 	Branch string
 	Title  string
 	Files  map[string]string
@@ -168,23 +172,12 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		}
 		return nil, err
 	}
-	workspace, err := self.program.TemplateHost.TemplateWorkspace(ctx, preview.RunnerId, preview.Repository, preview.Base, filed.ScheduleEntryId)
-	if err != nil {
-		return nil, err
-	}
-	if workspace == nil {
-		return nil, ErrProgramTemplateUnavailable
-	}
-	defer workspace.Close()
-	if err := self.program.firstTemplateRun(ctx, workspace, preview, result); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return self.ResumeTemplate(ctx, filed.ScheduleId, filed.ScheduleEntryId)
 }
 
 // The checks run in the enclave only, with all binaries verified before any invocation.
 // The host receives precisely the preview, plus baselines written from the readers below.
-func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace ProgramTemplateWorkspace, preview *ProgramTemplatePreview, result *ProgramTemplateResult) error {
+func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace ProgramTemplateWorkspace, preview *ProgramTemplatePreview, result *ProgramTemplateResult, recheck func() error) error {
 	verified := map[string]ProgramSha256{}
 	for _, check := range preview.Checks {
 		key := check.Tool + "@" + check.Version
@@ -211,6 +204,9 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		if change.Action != "adopt" {
 			planned[change.Path] = change.After
 		}
+	}
+	if err := recheck(); err != nil {
+		return err
 	}
 	if err := workspace.Prepare(ctx, maps.Clone(planned)); err != nil {
 		return err
@@ -259,7 +255,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 			planned[name] = after
 		}
 	}
-	result.Parked = !maps.Equal(actual, planned)
+	result.Parked = !maps.Equal(actual, planned) || preview.Hosted && preview.Previous != ""
 	if _, exists := actual[preview.Baseline]; exists {
 		return fmt.Errorf("%w: baseline changed outside reader", ErrProgramInvalid)
 	}
@@ -269,15 +265,18 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	}
 	actual[preview.Baseline] = string(data) + "\n"
 	title := "Install " + preview.Name + " " + preview.Version
-	result.Branch = preview.Prefix + "install"
+	result.Branch = preview.branch()
 	if preview.Previous != "" {
 		title = "Changes checks: " + preview.Name + " " + preview.Version
-		result.Branch = preview.Prefix + "update"
+
 	}
 	result.Draft = preview.Hosted && !result.Parked
-	delivery := &ProgramTemplateDelivery{Branch: result.Branch, Title: title, Files: actual, Draft: result.Draft, Parked: result.Parked}
+	delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: title, Files: actual, Draft: result.Draft, Parked: result.Parked}
 	if strings.Contains(result.Branch, "..") {
 		return ErrProgramInvalid
+	}
+	if err := recheck(); err != nil {
+		return err
 	}
 	return workspace.Deliver(ctx, delivery)
 }
