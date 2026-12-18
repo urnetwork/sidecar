@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
-// The connected services' area skill (DESIGN-COMPUTE §20.9's sidecar-connections row, §25): selected only where the
-// settings carry it and a tier allows it, listed in the core's inventory only then, its text byte for byte its golden,
-// and its words the design's rules for §25.9's three tools and §25.10's approvals.
+// The connected services' area skill (DESIGN-COMPUTE §20.9's sidecar-connections row, §25): selected by default and
+// where the settings carry it, while a tier allows it, listed in the core's inventory only then, its text byte for byte
+// its golden, and its words the design's rules for §25.9's three tools and §25.10's approvals.
 
 package sidecar
 
@@ -16,7 +16,8 @@ import (
 // The line the core's inventory carries for the area.
 const testSkillConnectionsInventoryLine = "- Read `sidecar-connections` for connected service accounts, features, and approvals.\n"
 
-// The release carries the area only where the settings name it, and a network's tiers can withhold it.
+// The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
+// withhold it.
 func TestSkillConnectionsSelection(t *testing.T) {
 	legacy := DefaultSidecarSettings()
 	legacy.Skill.Installed, legacy.Skill.Tiers = nil, nil
@@ -37,9 +38,9 @@ func TestSkillConnectionsSelection(t *testing.T) {
 		settings *SidecarSettings
 		selected bool
 	}{
-		{name: "no settings"},
-		{name: "default settings", settings: DefaultSidecarSettings()},
-		{name: "settings predating the set", settings: legacy},
+		{name: "no settings", selected: true},
+		{name: "default settings", settings: DefaultSidecarSettings(), selected: true},
+		{name: "settings predating the set", settings: legacy, selected: true},
 		{name: "explicit selection", settings: selected, selected: true},
 		{name: "a tier that withholds it", settings: withheld},
 		{name: "no known tier and a tier rule", settings: unknownTiers},

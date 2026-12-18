@@ -59,7 +59,7 @@ func sessionMessagesItems(request map[string]any) (*sessionGatewayItems, error) 
 				}
 				system[member] = stripped
 			}
-		case sessionMessagesMessages:
+		case sessionMessagesMessages, sessionMessagesCacheControl:
 		default:
 			items.params[member] = value
 		}

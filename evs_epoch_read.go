@@ -410,11 +410,14 @@ func (self *EvsRepo) readHeadSummary(ctx context.Context, refId Id, fresh bool) 
 
 // Both forms have the same in-flight pin, stale-read retries and reseed handling.
 func (self *EvsRepo) readHeadWith(ctx context.Context, refId Id, fresh bool, retain evsWalkRetention) (*EvsVerifiedHead, error) {
+	support := vaultSupport{log: self.client.args.SupportLog}
+	support.evsStarted()
 	done := self.client.pins.beginRead(self.repoId, refId)
 	defer done()
 	for staleCount := 0; ; staleCount += 1 {
 		head, err := self.readHeadAloneFromPin(ctx, refId, fresh, true, retain)
 		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			support.evsResult(err, head != nil && head.Version < self.client.hintedVersion(self.repoId, refId))
 			return head, err
 		}
 		fresh = true
