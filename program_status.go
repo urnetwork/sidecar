@@ -12,8 +12,8 @@
 //	            reachable (ProjectAgentWorkRun). This device's agents are its Harness's own measure; another device's
 //	            are its status, where offline, or working, waiting or blocked and older than StatusStaleAfter, reads as
 //	            unreachable. A retired agent is settled, so idle
-//	needs_you   the run's waits on the person this device's Harness measures, and a paused schedule's; another
-//	            device's status carries no waits yet, so its agents add none
+//	needs_you   this run's measured waits, each remote agent's latest sealed summary, and a paused schedule.
+//	            Losing reachability changes busy independently of a person's unanswered requests.
 //	progress    the run's entry agent's plan: this device's Harness's live projection, else the entry's status's work,
 //	            checked as a status reader checks it; kind none, its running agents as open, where neither holds one
 //	text        the goal, step titles and item names are the program's plain text, and activity is cleaned and cut as
@@ -303,7 +303,9 @@ func (self *ProgramList) runProjection(read *programListRead, program Id, run *p
 	if run.entry != nil {
 		entryId = run.entry.agentId
 	}
-	return ProjectAgentWorkRun(run.runId, entryId, members, attention)
+	projection := ProjectAgentWorkRun(run.runId, entryId, members, attention)
+	run.addRemoteWaits(&projection)
+	return projection
 }
 
 // The program's status over one read's agents.
@@ -431,6 +433,7 @@ func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, pr
 		projection := self.runProjection(read, program, runs[index])
 		progress := programStatusProgressOf(projection.Progress)
 		pageRun.Busy, pageRun.NeedsYou, pageRun.Progress = projection.Busy, projection.NeedsYou, &progress
+		pageRun.Oldest = programStatusOldest(&projection)
 		if pageRun.Busy == AgentStateBlocked {
 			pageRun.Busy = AgentStateWaiting
 		}

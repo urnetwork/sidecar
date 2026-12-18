@@ -153,6 +153,8 @@ type ProgramListAgent struct {
 	// The status's line of what the agent does, and its plan, nil for none (§20.6; UI-27).
 	Activity string
 	Work     *AgentWorkSnapshot
+	// A sealed wait on this member when the agent has not reported a plan.
+	WorkWaits *AgentStatusWaits
 }
 
 // One of this device's Harness agents, the ones Stop reaches.
@@ -318,6 +320,7 @@ type ProgramPageRun struct {
 	// were not read or the run names no run id.
 	Busy     AgentState             `json:"busy,omitempty"`
 	NeedsYou int                    `json:"needs_you,omitempty"`
+	Oldest   *AgentStatusWait       `json:"oldest,omitempty"`
 	Progress *ProgramStatusProgress `json:"progress,omitempty"`
 }
 
@@ -489,6 +492,7 @@ type programLiveAgent struct {
 	activity   string
 	statusTime time.Time
 	work       *AgentWorkSnapshot
+	workWaits  *AgentStatusWaits
 	measured   *AgentWorkMember
 	local      *ProgramLocalAgent
 }
@@ -505,7 +509,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
-			activity: card.Activity, statusTime: card.StatusTime, work: card.Work,
+			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -1061,6 +1065,7 @@ func (self *Sidecar) programListAgents(ctx context.Context) ([]*ProgramListAgent
 		if status := agent.Status; status != nil && status.Status != nil {
 			row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
 			row.Activity, row.Work = status.Status.Activity, status.Status.Work
+			row.WorkWaits = status.Status.WorkWaits.copy()
 		}
 		agents = append(agents, row)
 	}
