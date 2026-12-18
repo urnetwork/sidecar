@@ -104,7 +104,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 			result.text = err.Error()
 			return result
 		}
-		count, err := self.checkMergedFiles(ctx, dir, *head, details)
+		count, err := self.checkMergedFiles(ctx, dir, *head, settings, details)
 		result.untrusted = self.run.Tainted()
 		switch {
 		case err != nil:
@@ -121,14 +121,13 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 
 // A merge carries its precise diff. For a later conflict resolution, compare
 // the committed result with its first parent. Neither path reads live files.
-func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head EvsGitOid, details *GitMergeDetails) (int, error) {
+func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head EvsGitOid, settings *GitSettings, details *GitMergeDetails) (int, error) {
 	root, err := self.workspace.root.OpenRoot(gitOsName(dir))
 	if err != nil {
 		return 0, err
 	}
 	defer root.Close()
 	source := &gitOsFileSystem{root: root}
-	settings := DefaultGitSettings()
 	store := newGitObjectStore(source, settings)
 	if details == nil {
 		commit, err := store.ReadCommit(ctx, head)
@@ -138,7 +137,13 @@ func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head
 		if len(commit.ParentOids) == 0 {
 			return 0, nil
 		}
-		repo := &GitRepository{fileSystem: source, settings: settings, objects: store, refs: newGitRefs(source, settings), state: &gitRepositoryState{}}
+		// Read only the two trees. Opening the repository normally rewrites
+		// its config and attaches a promisor while another call can be running.
+		repo := &GitRepository{
+			fileSystem: source, settings: settings, objects: store,
+			refs: newGitRefs(source, settings), state: &gitRepositoryState{},
+			worktree: newGitWorktree(source, settings, store, &GitWorktreeHabits{}),
+		}
 		diff, err := repo.Diff(ctx, &GitDiffArgs{From: commit.ParentOids[0].String(), To: head.String(), Context: 0})
 		if err != nil {
 			return 0, err

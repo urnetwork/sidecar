@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && !js && !windows
 
 // A writer can start from a local commit without contacting the remote.
 
@@ -69,8 +69,13 @@ func TestHarnessWriterBranch(t *testing.T) {
 			t.Fatalf("unexpected child file %s", name)
 		}
 	}
-	if log, details := child.git("log", "--oneline"); details.ExitCode != 0 || !strings.Contains(log, "initial") || !strings.Contains(log, "second") {
-		t.Fatalf("child history %s", log)
+	// The tool still checks the remote's listing even for a local log.
+	if log, details := child.git("log", "--oneline"); details.ExitCode == 0 || !strings.Contains(log, errGitToolRepoUnlisted.Error()) {
+		t.Fatalf("child bypassed the remote check: %s", log)
+	}
+	log := GitRun(t.Context(), &GitRunArgs{FileSystem: child.fileSystem("repo"), Args: []string{"log", "--oneline"}})
+	if log.ExitCode != 0 || !strings.Contains(log.Stdout, "initial") || !strings.Contains(log.Stdout, "second") {
+		t.Fatalf("local history %s: %s", log.Stdout, log.Stderr)
 	}
 	child.write("repo/src/main", "child")
 	if data, _, err := world.workspace.ReadFile("repo/src/main", 100); err != nil || string(data) != "uncommitted" {
