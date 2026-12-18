@@ -45,6 +45,9 @@ func TestEnclaveStartPaused(t *testing.T) {
 	}
 	changed := *request
 	changed.PricePerHourNanoUsd++
+	authorization := *request.Authorization
+	changed.Authorization = &authorization
+	testPrepareEnclaveApproval(t, &changed)
 	if record, err := orchestrator.Create(t.Context(), &changed); record != nil || err != ErrEnclavePaused {
 		t.Fatal("a new request received a different launch's answer", err)
 	}
@@ -55,6 +58,7 @@ func TestEnclaveStartPaused(t *testing.T) {
 	next := initial.Ref
 	next.Incarnation++
 	request.Authorization = nil
+	request.ApprovedAction = nil
 	request.Spec = testEnclaveLaunchSpec(t, next, request.SidecarId, request.Role, orchestrator.settings.Enclave.Formats)
 	record, err := orchestrator.Start(t.Context(), request)
 	if err != ErrEnclavePaused || record != nil || store.record.Ref != initial.Ref || provider.createCount != 1 || holds.holds != 1 {
@@ -90,6 +94,48 @@ func TestEnclaveCreatePausedAfterWait(t *testing.T) {
 		}
 		if afterHold && provider.createCount != 0 || !afterHold && provider.createCount != 1 {
 			t.Fatal("replay dispatched the wrong number of rooms", afterHold, provider.createCount)
+		}
+	}
+}
+
+// Pause immediately after the provisional month is held, while both
+// ledger operations can still be withdrawn without any provider effect.
+type testEnclavePausedMonth struct {
+	testEnclaveMonthReserve
+	stop *testEnclaveChainStop
+}
+
+// The stop may change independently of the person's earlier approval.
+func (self *testEnclavePausedMonth) Reserve(ctx context.Context, record *EnclaveRecord) error {
+	err := self.testEnclaveMonthReserve.Reserve(ctx, record)
+	self.stop.stopped = true
+	return err
+}
+
+// Pausing at either ledger boundary closes both reservation keys.
+// Neither replay nor cleanup may create a room after this refusal.
+func TestEnclaveCreatePausedWithMonth(t *testing.T) {
+	for _, afterFirstHold := range []bool{false, true} {
+		orchestrator, store, provider, holds, _, request := newTestEnclaveLifecycle(t)
+		stop := &testEnclaveChainStop{}
+		orchestrator.chainStop = stop
+		calls := []string{}
+		month := &testEnclavePausedMonth{testEnclaveMonthReserve: testEnclaveMonthReserve{calls: &calls}, stop: stop}
+		orchestrator.monthly = month
+		if afterFirstHold {
+			orchestrator.monthly = &month.testEnclaveMonthReserve
+			store.afterCreating = func(*enclaveLease) { stop.stopped = true }
+		}
+		request.ReserveMonth = new(true)
+		testPrepareEnclaveApproval(t, request)
+		failed, err := orchestrator.Create(t.Context(), request)
+		if !errors.Is(err, ErrEnclavePaused) || failed == nil || !failed.VmGone || failed.State != enclaveFailed ||
+			failed.StateCause != EnclaveCauseProvisioningRefused || provider.createCount != 0 || provider.deleteCount != 0 ||
+			(holds.holds == 1) != afterFirstHold || holds.releases != 1 || len(month.ended) != 1 || month.ended[0].Ref != failed.Ref {
+			t.Fatalf("month cleanup %+v, %v, %v, holds %+v", failed, err, calls, holds)
+		}
+		if _, err := orchestrator.Create(t.Context(), request); err != nil || provider.createCount != 0 || len(month.ended) != 1 {
+			t.Fatal("replayed a stopped launch", err)
 		}
 	}
 }
