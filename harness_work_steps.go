@@ -150,6 +150,17 @@ func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
 			ready = append(ready, step)
 		}
 	}
+	slices.SortStableFunc(ready, func(left, right AgentWorkStep) int {
+		a, b := slices.Contains(graph.CriticalPath, left.Id), slices.Contains(graph.CriticalPath, right.Id)
+		switch {
+		case a == b:
+			return 0
+		case a:
+			return -1
+		default:
+			return 1
+		}
+	})
 	return self.current.revision, ready
 }
 

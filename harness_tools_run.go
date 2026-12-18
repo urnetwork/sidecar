@@ -123,6 +123,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
 	if self.laterCall(tool, args) {
+		if job != nil {
+			job.later = true
+		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()

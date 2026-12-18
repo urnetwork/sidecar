@@ -14,6 +14,7 @@ import (
 // One invocation keeps its original pass and prompt across rechecks of the
 // action's keys or its approval. The agent's deadline lock guards the fields.
 type harnessTimedAction struct {
+	first    bool
 	agent    *harnessAgent
 	due      time.Time
 	finished bool
@@ -23,10 +24,16 @@ type harnessTimedAction struct {
 
 // Bind the clock early enough to cover a tool's preflight and its job queue.
 func (self *harnessAgent) watchLater(cancel func()) *harnessTimedAction {
+	return self.watchRunLimit(false, cancel)
+}
+
+// First-pass waits get the same grace decision as the next turn boundary.
+// A queued wait and an invocation use this one absolute, re-armable limit.
+func (self *harnessAgent) watchRunLimit(first bool, cancel func()) *harnessTimedAction {
 	state := &self.deadline
 	state.lock.Lock()
 	defer state.lock.Unlock()
-	action := &harnessTimedAction{agent: self, cancel: cancel}
+	action := &harnessTimedAction{agent: self, cancel: cancel, first: first}
 	if state.actions == nil {
 		state.actions = map[*harnessTimedAction]bool{}
 	}
@@ -47,6 +54,9 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 		self.stop = nil
 	}
 	self.due = clock.Due
+	if self.first && clock.FirstReady.IsZero() && !clock.GraceEnd.IsZero() {
+		self.due = clock.GraceEnd
+	}
 	if clock.Stopped {
 		self.due = now
 	}
@@ -62,6 +72,27 @@ func (self *harnessTimedAction) expire() {
 	if self.finished || self.due.IsZero() || self.agent.harness.clock.Now().Before(self.due) {
 		state.lock.Unlock()
 		return
+	}
+	if self.first && state.actions[self] {
+		reading := state.current
+		state.lock.Unlock()
+		grace := self.agent.deadlineGrace(reading)
+		state.lock.Lock()
+		now := self.agent.harness.clock.Now()
+		if self.finished || self.due.IsZero() || now.Before(self.due) {
+			state.lock.Unlock()
+			return
+		}
+		if state.actions[self] && state.current.Revision == reading.Revision && now.Before(grace) {
+			reading.GraceEnd = grace
+			self.agent.setDeadlineWithLock(reading, now)
+		}
+		if state.actions[self] && !state.current.Stopped && state.current.FirstReady.IsZero() && now.Before(state.current.GraceEnd) {
+			self.due = state.current.GraceEnd
+			self.stop = ClockAfterFuncAtAsync(self.agent.harness.clock, self.due, self.expire)
+			state.lock.Unlock()
+			return
+		}
 	}
 	self.finished = true
 	delete(state.actions, self)
@@ -229,4 +260,28 @@ func (self *harnessParkedCalls) withdrawLater(entry *harnessParkedCall) {
 		entry.agent.run.emitResolved(view.ApprovalId)
 	}
 	self.emit(view.AgentId, newHarnessParkedEvent(HarnessEventCallResumed, &view))
+}
+
+// A parked request has its own absolute expiry. A later parked action
+// also has its withdrawal timer, which covers rechecking keys and jobs.
+type harnessParkedDeadlineKey struct{}
+
+// Apply the run limit to cancellable waits. A parked approval can extend
+// its call alone. Streams already decoding finish before the next boundary.
+// Journal writes must finish their durable append or return their own error.
+func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait) (<-chan struct{}, *harnessTimedAction) {
+	if ctx.Value(harnessParkedDeadlineKey{}) != nil || wait.Cause == HarnessWaitApproval {
+		return nil, nil
+	}
+	switch wait.Row {
+	case "K-5", "K-6", "K-26", "K-27":
+		return nil, nil
+	}
+	reading := self.deadlineSnapshot(self.harness.clock.Now())
+	if reading.Revision == 0 {
+		return nil, nil
+	}
+	first := reading.FirstReady.IsZero() && (self.spec == nil || !self.spec.laterStep)
+	fired := make(chan struct{})
+	return fired, self.watchRunLimit(first, func() { close(fired) })
 }

@@ -489,6 +489,8 @@ type Harness struct {
 	workSlots chan struct{}
 	// Closed on a slot release, protected by stateLock.
 	workSlotChanged chan struct{}
+	// Eligible prompts by shared capacity, protected by stateLock.
+	workQueue map[chan struct{}][]*harnessWorkRank
 
 	// held across the support listener's add and removal, never with stateLock
 	supportLock sync.Mutex

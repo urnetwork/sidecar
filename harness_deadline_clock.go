@@ -131,6 +131,9 @@ func (self *harnessAgent) deadlineGrace(reading HarnessDeadline) time.Time {
 // when the last response requests tools. Only a newly qualified grace
 // allows the next first-pass step.
 func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
+	if err := self.pauseLaterWork(ctx); err != nil {
+		return self.slotEnd(ctx, err)
+	}
 	now := self.harness.clock.Now()
 	reading := self.deadlineSnapshot(now)
 	if reading.Revision == 0 {

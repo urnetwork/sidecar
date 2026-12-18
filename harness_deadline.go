@@ -204,15 +204,18 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 			reading.Due, reading.Source = due, HarnessDeadlineProgram
 		}
 	}
-	if input.origin != nil && input.origin.Kind == HarnessOriginPerson {
+	if reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
 		if due := harnessRequestDeadline(input.text, requested, settings.Zone); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}
 	}
 	var limit time.Time
 	if self.parent != nil {
-		limit = self.parent.deadlineSnapshot(requested).WrapAt
-		if !limit.IsZero() && (self.spec.Deadline.IsZero() || !self.spec.Deadline.Before(limit)) {
+		self.parent.deadline.lock.Lock()
+		defer self.parent.deadline.lock.Unlock()
+		parent := self.parent.deadline.current
+		limit, reading.Stopped = parent.WrapAt, parent.Stopped
+		if !limit.IsZero() && (self.spec.Deadline.IsZero() || !reading.Due.Before(limit)) {
 			reading.Due, reading.Source = limit, HarnessDeadlineParent
 		}
 	}
@@ -336,11 +339,17 @@ func (self *Harness) ChangeDeadline(ctx context.Context, agentId, runId Id, chan
 	if err != nil {
 		return nil, err
 	}
+	children := agent.boundDescendants(now)
 	if change.Stop {
 		agent.Abort()
 	}
 	if err := agent.journalDeadlines(ctx); err != nil {
 		return nil, err
+	}
+	for _, child := range children {
+		if err := child.journalDeadlines(ctx); err != nil && !child.isClosed() {
+			return nil, err
+		}
 	}
 	return reading, nil
 }

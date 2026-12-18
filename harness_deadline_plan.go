@@ -185,6 +185,12 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	pathEstimate := self.correctedPath(remaining)
 	minutes := harnessDueMinutes(pathEstimate)
 	settings := self.harness.settings.Deadline
+	recheckChildren := false
+	defer func() {
+		if recheckChildren {
+			self.boundDescendants(now)
+		}
+	}()
 	state := &self.deadline
 	state.lock.Lock()
 	defer state.lock.Unlock()
@@ -224,6 +230,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 			}
 			reading.Due = reading.Requested.Add(window)
 			reading.Source = HarnessDeadlineProposal
+			recheckChildren = true
 		}
 	}
 	if reading != state.current {

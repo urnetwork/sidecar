@@ -378,12 +378,15 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		CallId: checked.CallId, Started: started}
 	// Keep this exact entry through close, even if its agent is retired.
 	var activity *agentWorkActivity
+	var limit <-chan struct{}
+	var timer *harnessTimedAction
 	// Standalone gate and dialog callers have a clock but no agent subscriber.
 	if self.waits != nil {
 		self.waits.open(record, self.settings.WaitRunCount)
 		if agent, ok := self.agentOf(checked.AgentId); ok && agent.run.Id() == checked.RunId {
 			activity = &agent.workEntryAgent().workActivity
 			activity.openParallelWait(record)
+			limit, timer = agent.waitLimit(ctx, checked)
 		}
 		self.emitWait(checked.AgentId, record)
 	}
@@ -403,8 +406,11 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		ended, answer = HarnessWaitCanceled, ctx.Err()
 	case <-deadline:
 		ended = HarnessWaitDeadline
+	case <-limit:
+		ended, answer = HarnessWaitDeadline, ErrHarnessWaitDeadline
 	}
 	stop()
+	timer.close()
 
 	end := *record
 	end.Phase = HarnessWaitPhaseEnd
@@ -419,6 +425,9 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		self.emitWait(checked.AgentId, &end)
 	}
 	if ended == HarnessWaitDeadline {
+		if answer != nil {
+			return answer
+		}
 		if atDeadline == nil {
 			return fmt.Errorf("%w: %s", ErrHarnessWaitDeadline, checked.On)
 		}
