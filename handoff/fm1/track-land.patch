@@ -1,0 +1,47 @@
+--- track-land
++++ track-land
+@@ -56,7 +56,27 @@
+   echo $$ > "$LOCKS/$repo/pid"
+   held+=("$repo")
+ }
+-for repo in "${sorted[@]}"; do acquire "$repo"; done
++# Ordered candidates lock their own companions too. Read the lock set before
++# acquiring any locks, then validate the same digest under all repository locks.
++claim=$ROOT/.stack/scratch/lanes/fm1/landq-batch-claim
++lock_set=("${sorted[@]}")
++guarded=0
++if [[ "$track" = land-batch-* ]] && { [ -e "$ROOT/.stack/state/fm1/landq/batches" ] || [ -n "${FM1_QUALIFIED:-}" ]; }; then
++  required=$("$claim" --lock-list "$track") || exit 3
++  if [ -n "$required" ]; then
++    [ "$merge" -eq 1 ] || { echo "ordered batches require --merge" >&2; exit 3; }
++    guarded=1
++    read -r -a lock_set <<< "$required"
++    IFS=$'\n' lock_set=($(printf '%s\n' "${lock_set[@]}" | sort)); unset IFS
++  fi
++fi
++for repo in "${lock_set[@]}"; do acquire "$repo"; done
++if [ "$guarded" -eq 1 ]; then
++  targets=$("$claim" --guard "$track" --targets "$$") || exit 3
++  [ "$(printf '%s\n' "$targets" | cut -d' ' -f1 | sort)" = "$(printf '%s\n' "${sorted[@]}" | sort)" ] || exit 3
++  # A tested candidate already contains each receiving base. Never merge new inputs.
++  merge=0
++fi
+
+ # compiles a merged worktree: every package, and in the sidecar repo the test files too,
+ # because two tracks adding one test helper merge cleanly and break everyone's tests
+@@ -109,6 +129,14 @@
+
+ for repo in "${sorted[@]}"; do
+   before=$(git -C "$ROOT/$repo" log -1 --format=%h)
+-  git -C "$ROOT/$repo" merge -q --ff-only "sc/$track" || { echo "fast-forward failed in $repo" >&2; exit 3; }
++  target="sc/$track"
++  if [ "$guarded" -eq 1 ]; then
++    target=$(printf '%s\n' "$targets" | awk -v repo="$repo" '$1 == repo {print $2}') || exit 3
++    [[ "$target" =~ ^[a-f0-9]{40}$ ]] || exit 3
++  fi
++  git -C "$ROOT/$repo" merge -q --ff-only "$target" || { echo "fast-forward failed in $repo" >&2; exit 3; }
+   echo "$repo: sidecar $before -> $(git -C "$ROOT/$repo" log -1 --format=%h)"
+ done
++if [ "$guarded" -eq 1 ]; then
++  "$claim" --guard "$track" --landed "$$" || exit 3
++fi

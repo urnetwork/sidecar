@@ -2,6 +2,8 @@
 
 Use the [shared brief](BRIEF.md) and [delivery checks](LANES.md) with [FINALIZE2](../../FINALIZE2.md). The repository preserves the reusable tools and prompts. Board data, questions, receipts and machine state stay local.
 
+The sole lander may use [ordered batches](ORDERED-BATCHES.md) to prepare a later candidate while a frozen parent runs its full checks. Install and test the guarded landing patch first.
+
 Run from the canonical sidecar checkout.
 
 ```sh
@@ -59,6 +61,7 @@ The December 18 review covered these sources for FINAL-MERGE1.
 ```sh
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
+FM1_TEST_TOOLS=../.stack/tools python3 -I handoff/fm1/test_chain.py
 python3 -I handoff/fm1/test_item.py
 python3 -I handoff/fm1/test_answers.py
 python3 -I handoff/fm1/test_decisions.py
@@ -91,7 +94,7 @@ The heavy job wrapper gives each pool its own admission queue. New callers reser
 
 For an older installation, copy the current heavy-slot into a scratch directory and apply heavy-order.patch there using `patch -p0`. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for test_heavy.py. Keep a backup of the current wrapper. Install heavy-order.py beside it in .stack/tools and replace the wrapper by atomic rename. Preserve the wrapper’s executable mode. The test runs on private slot files. It verifies order, cancellation, competing jobs, separate pools, command status and pressure handling.
 
-To update the active tools, back up the live files under a new scratch directory. Stage and verify the [installation manifest](check_workflows.py), check that the original files remain unchanged and replace each changed file atomically. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, check-run, done, land-enqueue, landq-batch-claim, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match on the same snapshot. Run check_workflows.py with the installed .stack directory. It checks all 19 active files, aliases and command modes.
+To update the active tools, back up the live files under a new scratch directory. Stage and verify the [installation manifest](check_workflows.py), check that the original files remain unchanged and replace each changed file atomically. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, check-run, done, land-enqueue, landq-batch-claim, claim_chain.py, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match on the same snapshot. Run check_workflows.py with the installed .stack directory. It checks all 20 active files, aliases and command modes.
 
 ## Long compiler waits
 
