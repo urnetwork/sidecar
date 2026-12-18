@@ -498,7 +498,7 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("enclave.shape", "none"), approvalComputeUsd(enclave.GetPricePerHour()),
 			self.named("egress_mode", "unset"))
 		if fields := detail.GetImport(); fields != nil {
-			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s", approvalComputeUsd(fields.BudgetMonth), importReach(fields.Egress))
+			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s", approvalComputeUsd(fields.BudgetMonth), strings.TrimSuffix(importReach(fields.Egress), "."))
 		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
