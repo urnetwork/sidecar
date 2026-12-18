@@ -530,7 +530,8 @@ func (self *DeviceSealKeeper) readAsks(ctx context.Context, repoId Id) ([]*devic
 // that does not answer leaves the asks for the next sync and keeps the rest of the step, its error returned after.
 func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*DeviceSealRepoSync, error) {
 	result := &DeviceSealRepoSync{}
-	me, ownerId, err := self.sealer.member(repoId)
+	sealer := servicePageSealer(self.sealer)
+	me, ownerId, err := sealer.member(repoId)
 	if err != nil {
 		return result, err
 	}
@@ -548,6 +549,12 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	record, err := kind.Parse(file.Content)
 	if err != nil {
 		return result, fmt.Errorf("%w: %s does not parse", errDeviceSealFormat, kind.FileName)
+	}
+	if me.Platform == DeviceSealPlatformPage {
+		connection, ok := record.(*Connection)
+		if !ok || !pageCanAsk(connection) || connection.Kind != ConnectionKindService {
+			return result, nil
+		}
 	}
 	secrets := slices.DeleteFunc(slices.Clone(record.SealedSecrets()), func(secret *DeviceSealedSecret) bool { return secret == nil })
 	for _, secret := range secrets {
@@ -574,8 +581,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, err
 	}
 
-	now := self.sealer.clock.Now()
-	keys, ownKey, err := self.sealer.ownKeys(now)
+	now := sealer.clock.Now()
+	keys, ownKey, err := sealer.ownKeys(now)
 	if err != nil {
 		return result, err
 	}
@@ -588,7 +595,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		if held, found := consentedIds[device]; found {
 			return held, nil
 		}
-		held, err := self.sealer.host.consented(device, ownerId)
+		held, err := sealer.host.consented(device, ownerId)
 		if err != nil {
 			return false, err
 		}
@@ -628,6 +635,9 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			ownAsk = read
 			continue
 		}
+		if read.ask.Platform == DeviceSealPlatformPage && !pageCanAsk(record) {
+			continue
+		}
 		if !read.own() {
 			// another device's push in this one's name: removed below, never answered
 			continue
@@ -649,7 +659,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	recipients := map[Id]*GkmReaderKey{}
 	var recipientsErr error
 	if 0 < len(askerIds) {
-		recipients, recipientsErr = self.sealer.recipientKeys(ctx, repoId, ownerId, askerIds, now)
+		recipients, recipientsErr = sealer.recipientKeys(ctx, repoId, ownerId, askerIds, now)
 		if recipientsErr != nil {
 			recipients = map[Id]*GkmReaderKey{}
 		}
@@ -674,7 +684,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			continue
 		}
 		err := func() error {
-			value, err := self.sealer.openEntry(repoId, secret.Purpose, own)
+			value, err := sealer.openEntry(repoId, secret.Purpose, own)
 			if errors.Is(err, ErrDeviceSealNoEntry) {
 				// an entry that does not open is no entry: it goes, and this device asks
 				if secret.dropEntry(me.SidecarId) {
@@ -687,7 +697,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			}
 			defer clear(value)
 			if stale {
-				resealed, err := self.sealer.sealOwn(repoId, secret.Purpose, me, ownKey, value)
+				resealed, err := sealer.sealOwn(repoId, secret.Purpose, me, ownKey, value)
 				if err != nil {
 					return err
 				}
@@ -697,7 +707,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			}
 			for _, askerId := range toSeal {
 				readerKey := recipients[askerId]
-				entry, err := self.sealer.sealEntry(repoId, secret.Purpose, askerId, readerKey.PublicKey, readerKey.KeySha256, readerKey.Body.GetNotAfter(), value)
+				entry, err := sealer.sealEntry(repoId, secret.Purpose, askerId, readerKey.PublicKey, readerKey.KeySha256, readerKey.Body.GetNotAfter(), value)
 				if err != nil {
 					return err
 				}

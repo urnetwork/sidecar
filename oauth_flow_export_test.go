@@ -285,6 +285,9 @@ func (self *ConnectWorldForTest) Device(args *ConnectDeviceArgsForTest) *Connect
 	}
 	member := self.Member
 	device := self.world.device(&testDeviceSealDeviceArgs{member: &member, consented: !args.Tagged, platform: args.Platform, readOnly: args.ReadOnly})
+	if args.Platform == DeviceSealPlatformPage {
+		device.sealer.pagePurpose = servicePagePurpose
+	}
 	repos := &connectReposForTest{
 		testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device, versionless: true},
 		world:               self,
