@@ -131,7 +131,11 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		}
 		launch.lifecycle = lifecycle
 	}
-	if controls, ok := host.(EnclaveEgressHost); ok {
+	controls, hasEgress := host.(EnclaveEgressHost)
+	if p, ok := host.(*EnclaveProvisioner); ok {
+		controls, hasEgress = p.EnclaveProvisionSource.(EnclaveEgressHost)
+	}
+	if hasEgress {
 		egress := controls.DeviceEgress()
 		if egress == nil || egress.args == nil || egress.args.Gate != self || egress.args.Settings != store {
 			return nil, ErrEnclaveSettingsUnavailable
@@ -144,6 +148,9 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
+	if client.closed {
+		return nil, ErrEnclaveNoProvider
+	}
 	if client.launch != nil {
 		return nil, errors.New("the enclave launch host is already installed")
 	}
@@ -195,9 +202,12 @@ func (self *Sidecar) EnclaveLauncher() (*EnclaveLauncher, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := client.provisionHost(self); err != nil {
+		return nil, err
+	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
-	if client.launch == nil {
+	if client.closed || client.launch == nil {
 		return nil, &EnclaveNoProviderError{Gates: slices.Clone(enclaveProviderGates)}
 	}
 	return client.launch, nil

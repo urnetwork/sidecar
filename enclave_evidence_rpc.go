@@ -25,6 +25,7 @@ type EnclaveReadiness struct {
 
 // What binds the EVIDENCE server to one boot and its quote and authorization sources.
 type EnclaveEvidenceServerArgs struct {
+	room      bool
 	Bootstrap []byte
 	// Formats defaults to DefaultEnclaveFormatSettings.
 	Formats *EnclaveFormatSettings
@@ -38,6 +39,7 @@ type EnclaveEvidenceServerArgs struct {
 
 // Attaches the same incarnation's EVIDENCE handler to successive client generations.
 type EnclaveEvidenceServer struct {
+	room      bool
 	bootstrap []byte
 	role      protocol.EnclaveRole
 	formats   EnclaveFormatSettings
@@ -61,6 +63,7 @@ func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidence
 		return nil, err
 	}
 	return &EnclaveEvidenceServer{
+		room:      args.room && bootstrap.GetCloud() == "",
 		bootstrap: bytes.Clone(args.Bootstrap), role: bootstrap.GetRole(), formats: *formats,
 		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness,
 	}, nil
@@ -117,7 +120,11 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 		return nil, err
 	}
 	result := &protocol.EnclaveEvidenceResult{Answer: answer, Bootstrap: self.bootstrap}
-	if _, err := CheckEnclaveEvidenceResult(result, &self.formats); err != nil {
+	if self.room {
+		if !enclaveRoomAnswer(answer, false) {
+			return nil, ErrEnclaveEvidenceInvalid
+		}
+	} else if _, err := CheckEnclaveEvidenceResult(result, &self.formats); err != nil {
 		return nil, err
 	}
 	if self.readiness != nil {

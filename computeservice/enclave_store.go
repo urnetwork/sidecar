@@ -738,3 +738,49 @@ func enclaveInsertEvent(ctx context.Context, tx operator.DbTx, record *EnclaveRe
 		record.stateSequence, int16(record.State), int16(record.StateCause), record.StateTime)
 	return err
 }
+
+// The latest incarnation in one network. Use the primary so a read
+// immediately following a stop or replacement sees its committed row.
+func (self *EnclaveStore) latestEnclave(ctx context.Context, network, id sidecar.Id) (*EnclaveRecord, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var row *EnclaveRecord
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		var err error
+		row, err = enclaveRecordQuery(ctx, conn, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+ WHERE network_id=$1 AND enclave_id=$2 ORDER BY incarnation DESC LIMIT 1`, network, id)
+		return err
+	}, operator.DbRetryNone)
+	if err == nil && row == nil {
+		return nil, ErrEnclaveNotFound
+	}
+	return row, err
+}
+
+// Only the opaque ids cross this cursor. Authorization and current row
+// retrieval occur after releasing the connection.
+func (self *EnclaveStore) enclaveIds(ctx context.Context, network sidecar.Id) ([]sidecar.Id, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var ids []sidecar.Id
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		rows, err := conn.Query(ctx, `SELECT DISTINCT enclave_id FROM compute_enclave WHERE network_id=$1 ORDER BY enclave_id`, network)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id sidecar.Id
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}, operator.DbRetryNone)
+	return ids, err
+}

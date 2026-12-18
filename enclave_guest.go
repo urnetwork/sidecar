@@ -394,6 +394,7 @@ type enclaveGuestKeys struct {
 	provisioningSeed []byte
 	sshHostSeed      []byte
 	identitySeed     []byte
+	identityPublic   []byte
 	clientKeySeed    []byte
 	readerKeySeed    []byte
 	public           *protocol.EnclavePublicKeys
@@ -434,7 +435,8 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 		keys.erase()
 		return nil, err
 	}
-	identityKeySha256 := bridge.SigningKeyHash(identityKey.PublicKey())
+	keys.identityPublic = identityKey.PublicKey()
+	identityKeySha256 := bridge.SigningKeyHash(keys.identityPublic)
 	provisioningPublic, err := xWingPublic(keys.provisioningSeed)
 	if err != nil {
 		keys.erase()
@@ -475,6 +477,8 @@ func (self *enclaveGuestKeys) erase() {
 
 // What the boot hands its caller's join, all of it in memory.
 type EnclaveGuestJoined struct {
+	// Only a deliberately selected room quoter admits a key-only health response.
+	room bool
 	// B's bytes as read, and B parsed.
 	BootstrapBytes []byte
 	Bootstrap      *protocol.EnclaveBootstrap
@@ -668,7 +672,12 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	if self.args.Join == nil {
 		return fmt.Errorf("%w: nothing joins the network after enrollment (ENC-M14-15's enclave mode)", ErrEnclaveBootFailed)
 	}
+	_, room := self.args.Quoter.(EnclaveGuestUnattested)
+	if _, ok := self.args.Quoter.(*EnclaveGuestUnattested); ok {
+		room = true
+	}
 	joined := &EnclaveGuestJoined{
+		room:            room && bootstrap.GetCloud() == "",
 		BootstrapBytes:  bytes.Clone(bootstrapBytes),
 		Bootstrap:       proto.Clone(bootstrap).(*protocol.EnclaveBootstrap),
 		SidecarId:       sidecarId,
@@ -777,6 +786,16 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 				// a nonce this guest does not answer gets no answer; the device that put it times out
 				self.log.Warningf("[enclave]a nonce went unanswered: %v", err)
 				continue
+			}
+			// Send the full public identity only on this brokered provisioning
+			// path. H and the quote still use the fixed hash in Keys (QD-2075).
+			self.stateLock.Lock()
+			if self.keys != nil {
+				answer.IdentityPublicKey = bytes.Clone(self.keys.identityPublic)
+			}
+			self.stateLock.Unlock()
+			if !enclaveProvisionIdentity(answer) {
+				return nil, ErrEnclaveBootFailed
 			}
 			// the broker relays the answer's bytes and decodes none of them
 			answerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(answer)
