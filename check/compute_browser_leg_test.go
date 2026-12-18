@@ -38,18 +38,30 @@ import (
 // and a leg without it refuses to export one. Neither is a compute surface.
 var computeBrowserLegRecordFiles = []string{"session_format.go", "session_export_pii.go"}
 
-// §15.3's sdk surface: its types, and Sidecar's accessors that make or reach them.
+// §15.3's controllers, listener and host interfaces. A binding split into its own file
+// must stay off sdk.wasm even when its controller lives in another, correctly tagged file.
 var computeSdkSurfaceTypes = []string{
-	"SidecarHarness", "SidecarHarnessListener", "SidecarRemoteHarnesses", "SidecarCompute", "SidecarModels",
-	"SidecarEnclaves", "SidecarSshSession", "SidecarSshListener", "SidecarAgents", "SidecarCalendar", "SidecarConnections",
-	"SidecarConnectHost", "SidecarListeners", "SidecarLocalInferenceHost", "SidecarAutoApprovals", "SidecarSupport",
-	"SidecarSafetyClassifierHost",
+	"SidecarPrograms", "SidecarProgramsListener", "SidecarProgramStatusListener",
+	"SidecarHarness", "SidecarHarnessListener", "SidecarHarnessWorkListener", "SidecarHarnessRuns",
+	"SidecarRemoteHarnesses", "SidecarRemoteHarnessesListener",
+	"SidecarCompute", "SidecarComputeListener", "SidecarPlans", "SidecarPlansListener",
+	"SidecarModels", "SidecarModelsListener", "SidecarModelsPullListener",
+	"SidecarEnclaves", "SidecarSshSession", "SidecarSshListener",
+	"SidecarAgents", "SidecarAgentsListener", "SidecarCalendar", "SidecarCalendarListener",
+	"SidecarConnections", "SidecarConnectHost", "SidecarConnectListener",
+	"SidecarListeners", "SidecarListenersListener", "SidecarDisclosuresListener",
+	"SidecarLocalInferenceHost", "SidecarLocalInferenceListener", "SidecarAutoApprovals",
+	"SidecarSupport", "SidecarSupportListener", "SidecarSupportStateListener", "SidecarSupportNotificationListener",
+	"SidecarThreads", "SidecarRedactions", "SidecarHumanInputs", "SidecarHumanInputListener",
+	"SidecarFiles", "SidecarFileHost", "SidecarFilesListener", "SidecarSafetyClassifierHost",
 }
 
+// Sidecar itself is shared. Restrict only the entry points to the compute surface.
 var computeSdkSurfaceAccessors = []string{
-	"NewHarness", "RemoteHarnesses", "Compute", "Models", "Enclaves", "OpenSsh", "Agents", "Calendar", "Connections",
-	"SetConnectHost", "Listeners", "Disclosures", "AckDisclosure", "AckNetworkDisclosure", "SetLocalInferenceHost",
-	"AutoApprovals", "Support", "SetSafetyClassifierHost",
+	"Programs", "NewHarness", "RemoteHarnesses", "Compute", "Plans", "ModelEgresses", "Models", "HarnessRuns",
+	"Enclaves", "OpenSsh", "Agents", "Calendar", "Connections", "SetConnectHost", "Listeners",
+	"Disclosures", "AckDisclosure", "AckNetworkDisclosure", "SetLocalInferenceHost", "AutoApprovals",
+	"Support", "Threads", "Redactions", "HumanInputs", "Files", "SetFileHost", "SetSafetyClassifierHost",
 }
 
 // sdk.wasm's build: sdk/js's Makefile, CGO_ENABLED=0 GOOS=js GOARCH=wasm with no tag.
@@ -301,4 +313,25 @@ func TestComputeBrowserLegFailsOnAnSdkComputeShellOnTheJsLeg(t *testing.T) {
 	wantFindings(t, fixture.open().computeBrowserLegFindings(t),
 		"sdk.wasm compiles sdk/sidecar_harness.go, which declares §15.3's SidecarHarness and must carry !js",
 		"sdk.wasm compiles sdk/sidecar_planted.go, which declares §15.3's Sidecar.Support and must carry !js")
+}
+
+// The app's program controller, each listener and the files adding methods must stay off sdk.wasm
+// independently. A different receiver's Programs method and a native-only method are harmless.
+func TestComputeBrowserLegFindsProgramBindingsOnTheJsLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.writeSibling("sdk/accessor.go", "package sdk\n\ntype Sidecar struct{}\n\nfunc (self *Sidecar) Programs() *SidecarPrograms { return nil }\n")
+	fixture.writeSibling("sdk/controller.go", "package sdk\n\ntype SidecarPrograms struct{}\n")
+	fixture.writeSibling("sdk/listener.go", "package sdk\n\ntype SidecarProgramsListener interface { OnChange(changeJson string) }\n")
+	fixture.writeSibling("sdk/method.go", "package sdk\n\nfunc (self *SidecarPrograms) ReviewImport() {}\n")
+	fixture.writeSibling("sdk/native.go", "//go:build !js\n\npackage sdk\n\nfunc (self *SidecarPrograms) Import() {}\n")
+	fixture.writeSibling("sdk/other.go", "package sdk\n\ntype Other struct{}\n\nfunc (self Other) Programs() {}\n")
+	fixture.writeSibling("sdk/status.go", "package sdk\n\ntype SidecarProgramStatusListener interface { OnStatus(statusJson string) }\n")
+	fixture.writeSibling("sdk/value.go", "package sdk\n\nfunc (self SidecarPrograms) List() {}\n")
+	wantFindings(t, fixture.open().sdkWasmComputeFindings(),
+		"sdk/accessor.go, which declares §15.3's Sidecar.Programs",
+		"sdk/controller.go, which declares §15.3's SidecarPrograms",
+		"sdk/listener.go, which declares §15.3's SidecarProgramsListener",
+		"sdk/method.go, which declares §15.3's SidecarPrograms.ReviewImport",
+		"sdk/status.go, which declares §15.3's SidecarProgramStatusListener",
+		"sdk/value.go, which declares §15.3's SidecarPrograms.List")
 }

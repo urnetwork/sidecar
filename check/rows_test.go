@@ -234,6 +234,7 @@ var failsOnRows = []failsOnRow{
 		checkoutTest: "TestComputeStaysOffTheSidecarHttpLeg",
 		plantedTests: []string{
 			"TestComputeBrowserLegFailsOnAComputeFileWithoutTheTag", "TestComputeBrowserLegFailsOnAnSdkComputeShellOnTheJsLeg",
+			"TestComputeBrowserLegFindsProgramBindingsOnTheJsLeg",
 		},
 	},
 	{
