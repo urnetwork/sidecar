@@ -463,6 +463,8 @@ type Harness struct {
 	observer        func(agentId Id, event *HarnessEvent)
 	ui              *HarnessUiBroker
 	questions       *harnessQuestions
+	waits           *harnessWaitMeter
+	parked          *harnessParkedCalls
 	stamper         *harnessEventStamper
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
@@ -485,6 +487,8 @@ type Harness struct {
 	reopenLock sync.Mutex
 	// §7.9's agents at work: a token for each running prompt, at most AgentConcurrentCount (harness_launch.go)
 	workSlots chan struct{}
+	// Closed on a slot release, protected by stateLock.
+	workSlotChanged chan struct{}
 
 	// held across the support listener's add and removal, never with stateLock
 	supportLock sync.Mutex
@@ -549,12 +553,14 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		programs:        args.Programs,
 		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
+		waits:           newHarnessWaitMeter(),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
 	}
-	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
+	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.parked = newHarnessParkedCalls(harness)
 	harness.threads = newHarnessThreads(harness, args.Threads)
 	specs := args.Tools
 	if specs == nil {
@@ -618,9 +624,15 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 	return true
 }
 
+// The harness alone owns questions, wait records and the state of a parked action.
+func harnessOwnsRunEvent(event *HarnessEvent) bool {
+	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventWait ||
+		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
+}
+
 // Checks the emitter's authority against the same snapshot that can be published. Only the observer's copy carries a
 // local model call's evidence.
-func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, allowQuestion bool, localModelCall bool) (uint64, error) {
+func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, allowRunEvent bool, localModelCall bool) (uint64, error) {
 	if event != nil && event.localModelCall {
 		event = event.Clone()
 	}
@@ -634,9 +646,9 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	if !harnessEventMembersValid(published) {
 		return 0, fmt.Errorf("%w: invalid event members", ErrHarnessEventInvalid)
 	}
-	protectedQuestion := harnessOwnsQuestionEvent(published)
-	if protectedQuestion && !allowQuestion {
-		return 0, fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
+	protected := harnessOwnsRunEvent(published)
+	if protected && !allowRunEvent {
+		return 0, fmt.Errorf("%w: question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {
@@ -654,7 +666,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	seq := published.Seq
 	event.Agent, event.Seq = published.Agent, seq
 	if self.observer != nil {
-		if calendarNotice || protectedQuestion {
+		if calendarNotice || protected {
 			observed := published.Clone()
 			observed.localModelCall = localModelCall
 			self.observer(agentId, observed)
@@ -674,7 +686,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 			}
 			edited := observed.Clone()
 			if harnessEventMembersValid(edited) && edited.Type != harnessEventCalendarProposal &&
-				!harnessOwnsQuestionEvent(edited) && HarnessEventTypeRegistered(edited.Type) {
+				!harnessOwnsRunEvent(edited) && HarnessEventTypeRegistered(edited.Type) {
 				edited.turnReceiptHandled = edited.turnReceiptHandled || published.turnReceiptHandled
 				published = edited
 			}
