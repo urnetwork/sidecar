@@ -614,7 +614,11 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 		return nil, ErrHarnessEventInvalid
 	}
 	if event.Type == HarnessEventCallParked {
-		return []string{fmt.Sprintf("Parked %s (%s): waiting on %s", call.ToolName, call.CallId, call.WaitingOn)}, nil
+		label := "Parked"
+		if call.ChangedFrom != nil {
+			label = "Changed · Parked"
+		}
+		return []string{fmt.Sprintf("%s %s (%s): waiting on %s", label, call.ToolName, call.CallId, call.WaitingOn)}, nil
 	}
 	return []string{fmt.Sprintf("Parked %s (%s): %s", call.ToolName, call.CallId, call.Outcome)}, nil
 }

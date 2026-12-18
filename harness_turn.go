@@ -187,6 +187,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		}
 	}
 	ended := NewHarnessAgentEndEvent(newMessages, false)
+	if self.parent == nil {
+		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
+			ended.SetField("longWaits", waits)
+		}
+	}
 	if decisions := harnessQuestionDecisions(newMessages); len(decisions) != 0 {
 		ended.fields.set(harnessQuestionDecisionsMember, decisions)
 		self.harness.questions.emit(self.id, ended)

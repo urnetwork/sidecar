@@ -139,7 +139,8 @@ type HarnessEventsParams struct {
 
 // harness.events' reply.
 type HarnessEventsReply struct {
-	Events []json.RawMessage `json:"events"`
+	RunActivity *HarnessRunActivity `json:"run_activity,omitempty"`
+	Events      []json.RawMessage   `json:"events"`
 	// The seq to send as after next.
 	Next   uint64 `json:"next"`
 	Gap    bool   `json:"gap,omitempty"`
@@ -354,11 +355,11 @@ func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) (*AgentWork
 	run.work.stateLock.Lock()
 	reported, hasPlan := run.work.revision != 0, run.work.current != nil
 	run.work.stateLock.Unlock()
-	activity, err := harness.WorkActivity(agent.Id(), run.Id())
+	activity, err := harness.RunActivity(agent.Id(), run.Id())
 	if err != nil {
 		return nil, false
 	}
-	if !reported && (activity.Oldest == nil || activity.Oldest.Kind != AgentWorkAttentionQuestion) &&
+	if !reported && activity.NeedsYou == 0 && len(activity.Waits) == 0 && activity.RunningCount < 2 &&
 		len(harness.PendingQuestions(agent.Id(), run.Id())) == 0 {
 		return nil, false
 	}
@@ -587,6 +588,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
 								reply.Activity = activity
+								reply.RunActivity, _ = harness.RunActivityState(agent.Id(), agent.Run().Id())
 								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {
