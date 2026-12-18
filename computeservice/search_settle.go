@@ -97,6 +97,9 @@ func (self *ComputeSearchAdmission) release(ctx context.Context, record *compute
 // Answers one report (see the file header): the answer the broker gives, kept by its ticket with no network. An error
 // answers nothing, and the report comes again.
 func (self *ComputeSearchAdmission) AnswerReport(ctx context.Context, report *protocol.SearchSignerReport) (protocol.SearchReportAnswer, error) {
+	if self.reportRecoveryHeld(ctx) {
+		return 0, errComputeSearchRecovery
+	}
 	ticket := report.GetTicket()
 	if len(ticket) != self.settings.TicketByteCount {
 		return 0, errComputeSearchReport
@@ -120,6 +123,9 @@ func (self *ComputeSearchAdmission) AnswerReport(ctx context.Context, report *pr
 		barrierKey = sidecar.EvsKeyId(standing.opKey)
 	}
 	testHookBarrier(BarrierComputeSearchAnswerBefore, barrierKey)
+	if self.reportRecoveryHeld(ctx) {
+		return 0, errComputeSearchRecovery
+	}
 	answer := protocol.SearchReportAnswer_SEARCH_REPORT_ANSWER_UNKNOWN
 	switch {
 	case standing == nil:

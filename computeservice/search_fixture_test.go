@@ -693,6 +693,7 @@ func newComputeSearchFixture(t testing.TB, options *computeSearchFixtureOptions)
 			}
 			deps.SearchSigner = self.signer
 			deps.SearchLedger = self.ledger
+			deps.SearchRecoveryHeld = func(context.Context) bool { return false }
 			if !options.noPersistenceReader {
 				deps.AdmissionsPersistence = func(ctx context.Context) (*ComputeRedisPersistence, error) {
 					self.stateLock.Lock()
