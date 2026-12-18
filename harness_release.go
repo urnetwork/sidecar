@@ -191,7 +191,7 @@ func (self *HarnessHeldVersion) CanReview() bool {
 		self.WriterId != (Id{}) && self.AgentId != (Id{}) && self.RunId != (Id{})
 }
 
-// Select only distinct refs in the displayed inventory from a single
+// Accept only distinct refs in the displayed inventory from a single
 // authenticated writer, agent and run. Never expand an empty selection.
 func (self *HarnessReleaseList) Select(refs []string) ([]*HarnessHeldVersion, error) {
 	if self == nil || !self.Matches(self.Name, self.EnclaveId) || len(refs) == 0 || len(refs) > DefaultApprovalComputeRenderSettings().ListMaxCount {
