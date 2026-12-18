@@ -213,6 +213,7 @@ type InferSearchEndpoint struct {
 
 // The exact signed selection behind a joined remote entry. Immutable and shared by the entry's copies.
 type inferCatalogPolicyModel struct {
+	family          string
 	policy          *ComputePolicy
 	provider        string
 	model           string
@@ -225,6 +226,9 @@ type inferCatalogPolicyModel struct {
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
 type InferCatalogEntry struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
+
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
 	Provider string `json:"provider"`
 	// The model part of its names; empty for a search endpoint.
@@ -292,7 +296,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	signed := self.policyModel
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
-		self.HarnessMode == signed.harnessMode && slices.Equal(self.BenchCache, signed.benchCache)
+		self.Family == signed.family && self.HarnessMode == signed.harnessMode && slices.Equal(self.BenchCache, signed.benchCache)
 }
 
 // Whether a remote entry's pin and mode must be resolved again under the current policy.
@@ -361,7 +365,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessMode != "" {
+		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.Family != "" || self.HarnessMode != "" {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -375,6 +379,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	}
 	if !inferValidProvider(self.Provider) {
 		return "an entry whose provider is not a slug"
+	}
+	if self.Family != "" && (inferModelPartFault(self.Family) != "" || len(self.Family) > settings.NameMaxByteCount) {
+		return "invalid model family"
 	}
 	if fault := inferModelPartFault(self.Model); fault != "" {
 		return "an entry with " + fault
@@ -520,6 +527,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 		entry.HarnessMode = entry.HarnessMode.effective()
 		if entry.remote() && !entry.matchesPolicyModel() {
 			entry.HarnessMode = HarnessModeGuided
+			entry.Family = ""
 			entry.BenchCache = nil
 			entry.policyModel = nil
 		}
@@ -610,6 +618,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		entries = append(entries, &InferCatalogEntry{
 			Provider:         computeLocalProvider,
 			Model:            model.Model,
+			Family:           model.Family,
 			Kind:             InferCatalogKindLocal,
 			Label:            ComputeLabelLocal,
 			Efforts:          model.Efforts,

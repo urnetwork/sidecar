@@ -182,6 +182,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	entry.HarnessMode = HarnessModeGuided
 	entry.policyModel = nil
 	entry.BenchCache = nil
+	entry.Family = ""
 	model := answerEntry.Model
 	unusable := func(reason string) *InferCatalogEntry {
 		entry.Unavailable = reason
@@ -193,6 +194,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	if policy == nil {
 		return unusable("no verified compute policy is current, so no remote model is usable")
 	}
+	var family string
 	var measuredMode HarnessMode
 	var measuredCache []InferBenchCache
 	switch entry.Kind {
@@ -218,6 +220,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Label = provider.Label
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
+		family = policyModel.Family
 		measuredMode = policyModel.HarnessMode
 		measuredCache = policyModel.BenchCache
 	case InferCatalogKindDirect:
@@ -246,6 +249,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		}
 		entry.Label = ComputeLabelNone
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
+		family = policyModel.Family
 		measuredMode = policyModel.HarnessMode
 		measuredCache = policyModel.BenchCache
 		entry.Remote.Profiles = nil
@@ -253,10 +257,12 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	}
 	// Only the verifier attaches a signature to a parsed policy.
 	if entry.remote() && 0 < len(policy.signature) {
+		entry.Family = family
 		entry.HarnessMode = measuredMode.effective()
 		entry.BenchCache = slices.Clone(measuredCache)
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
+			family:          family,
 			provider:        entry.Provider,
 			model:           entry.Model,
 			kind:            entry.Kind,

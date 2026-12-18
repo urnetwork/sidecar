@@ -267,6 +267,8 @@ type ComputePolicyProviderRoot struct {
 type ComputePolicyModel struct {
 	// The model part of its canonical names, <provider>-<model>-<effort> (§6.3).
 	Model string `json:"model"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
@@ -365,6 +367,8 @@ type ComputePolicyDirectTarget struct {
 type ComputePolicyDirectModel struct {
 	// The model part of its canonical names.
 	Model string `json:"model"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
 	// The id the provider knows it by.
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
@@ -992,6 +996,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
+				return computePolicyFormatError("invalid model family")
+			}
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
 			}
@@ -1156,6 +1163,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
+				return computePolicyFormatError("invalid model family")
+			}
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
 			}

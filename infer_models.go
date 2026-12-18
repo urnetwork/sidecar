@@ -49,6 +49,9 @@ type InferModelsLocal struct {
 
 // One model, as the person's lists show it.
 type InferModelsEntry struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
+
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
@@ -169,6 +172,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			ContextWindow:    entry.ContextWindow,
 			MaxOutput:        entry.MaxOutput,
 			Tools:            entry.Tools,
+			Family:           entry.Family,
 			HarnessMode:      entry.HarnessMode,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
@@ -181,6 +185,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		if entry.policyChanged(policy) {
 			listed.HarnessMode = HarnessModeGuided
+			listed.Family = ""
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}

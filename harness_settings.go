@@ -22,6 +22,18 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// The largest closed verdict read from a delivery reviewer, in bytes.
+	ReviewVerdictByteCount int
+	// The number of yes-or-no criteria the reviewer can return (§49.7).
+	ReviewCriteriaCount int
+	// The number of evidenced reasons a verdict can return (§49.7).
+	ReviewReasonCount int
+	// The maximum length of one criterion, in Unicode code points.
+	ReviewCriterionRuneCount int
+	// The maximum length of a finding, in Unicode code points.
+	ReviewFindingRuneCount int
+	// How long an unattended failed delivery may await the person's decision.
+	DeliveryReviewTimeout time.Duration
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
@@ -256,11 +268,17 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:     100,
-		LeanMaxTurnCount: 1000,
-		RetryCount:       3,
-		RetryBase:        2 * time.Second,
-		HeldRetryCount:   3,
+		ReviewVerdictByteCount:   128 * 1024,
+		ReviewCriteriaCount:      12,
+		ReviewReasonCount:        10,
+		ReviewCriterionRuneCount: 200,
+		ReviewFindingRuneCount:   500,
+		DeliveryReviewTimeout:    7 * 24 * time.Hour,
+		MaxTurnCount:             100,
+		LeanMaxTurnCount:         1000,
+		RetryCount:               3,
+		RetryBase:                2 * time.Second,
+		HeldRetryCount:           3,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,

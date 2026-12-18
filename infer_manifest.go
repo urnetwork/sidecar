@@ -171,6 +171,9 @@ type InferDecodeRate struct {
 
 // One local model the release offers, named local-<model>-<effort> (§6.3), its catalog fields beside its files.
 type InferManifestModel struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
+
 	// The model part: [a-z0-9.-], such as gemma-4-e4b.
 	Model string `json:"model"`
 	// The efforts it takes, off alone if it has no reasoning (§6.3).
@@ -208,6 +211,9 @@ func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for name := range members {
+		if name != "family" && strings.EqualFold(name, "family") {
+			return inferManifestFault("the model family member must be named family")
+		}
 		if name != "harness_mode" && strings.EqualFold(name, "harness_mode") {
 			return inferManifestFault("the model's harness mode member must be named harness_mode")
 		}
@@ -391,6 +397,9 @@ func (self *InferManifestFile) fault(settings *InferSettings) string {
 
 // Nil when the model entry is whole.
 func (self *InferManifestModel) validate(settings *InferSettings) error {
+	if self.Family != "" && (inferModelPartFault(self.Family) != "" || len(self.Family) > settings.NameMaxByteCount) {
+		return inferManifestFault("invalid model family")
+	}
 	if fault := inferModelPartFault(self.Model); fault != "" {
 		return inferManifestFault("a model with %s", fault)
 	}
