@@ -160,7 +160,7 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	vm := &cloudEnclaveStackVm{adapter: self.adapter, deleter: deleter, stack: record.Resources, maxByteCount: wizard.settings.ConsoleReadMaxByteCount}
 	stored, err := ParseStoredCanonicalAction(record.EnclaveAction)
 	if err != nil {
-		return "", err
+		return err
 	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
 		Approved:  stored.Action.GetEnclave(),
