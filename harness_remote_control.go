@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -149,6 +150,23 @@ func harnessRemoteBody(body json.RawMessage, dst any) bool {
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return false
+	}
+	// A second spelling must not overwrite a scope or decision. The typed
+	// decoder below additionally rejects fields not in the operation.
+	keys := json.NewDecoder(bytes.NewReader(body))
+	if _, err := keys.Token(); err != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for keys.More() {
+		field, err := keys.Token()
+		name, ok := field.(string)
+		canonical := strings.ToLower(name)
+		var raw json.RawMessage
+		if err != nil || !ok || seen[canonical] || keys.Decode(&raw) != nil {
+			return false
+		}
+		seen[canonical] = true
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -305,6 +323,27 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 	case "register_key_preview", "register_key":
 		return self.deviceKey(ctx, p)
 	case "list":
+		var fields map[string]json.RawMessage
+		if harnessRemoteBody(p.Body, &fields) && fields["expected_member_id"] != nil {
+			// Only the paired account check. Keep the separate live,
+			// enclave-filtered and run-origin operations unchanged.
+			if len(fields) != 1 || p.Harness != "" || p.View != "" {
+				return nil, ErrHarnessRpcRefused
+			}
+			var text string
+			if json.Unmarshal(fields["expected_member_id"], &text) != nil {
+				return nil, ErrHarnessRpcRefused
+			}
+			member, ok := harnessWatchId(text)
+			if !ok || member.String() != text {
+				return nil, ErrHarnessRpcRefused
+			}
+			list, err := self.core.RemoteHarnessListForMember(ctx, member)
+			if err != nil || self.owner.Err() != nil || ctx.Err() != nil {
+				return nil, ErrHarnessRpcRefused
+			}
+			return &HarnessRemoteReply{List: list}, nil
+		}
 		var filter struct {
 			Enclave   string `json:"enclave,omitempty"`
 			Live      bool   `json:"live,omitempty"`

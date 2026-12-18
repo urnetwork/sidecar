@@ -234,3 +234,24 @@ func TestRemoteHarnessesLiveListOneEnclave(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The paired app's member is an additional restriction. It grants no
+// power to open a live session or select another account.
+func TestRemoteHarnessesPairedMember(t *testing.T) {
+	core, team := testRemoteHarnessController(t)
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	request := func(body string) (*HarnessRemoteReply, error) {
+		return control.Call(t.Context(), &HarnessRemoteParams{Operation: "list", Body: []byte(body)})
+	}
+	expected := team.member.String()
+	body := `{"expected_member_id":"` + expected + `"}`
+	if reply, err := request(body); err != nil || reply.List == nil {
+		t.Fatalf("expected member: %v", err)
+	}
+	for _, bad := range []string{`{"expected_member_id":"other","expected_member_id":"` + expected + `"}`, `{"expected_member_id":null}`, `{"expected_member_id":""}`, `{"expected_member_id":"` + NewId().String() + `"}`, `{"expected_member_id":"` + expected + `","live":true}`} {
+		if reply, err := request(bad); err == nil || reply != nil {
+			t.Fatal("broadened paired control")
+		}
+	}
+}
