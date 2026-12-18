@@ -9,6 +9,7 @@ import (
 	"testing"
 )
 
+// Every required field matters. Empty foreign fields do too.
 func TestAttachedRunMessageGrammar(t *testing.T) {
 	settings := DefaultSkillSettings()
 	base := readTestAgentMessageVectors(t).Messages[0].Bytes

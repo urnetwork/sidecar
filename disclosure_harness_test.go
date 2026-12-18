@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// Each binary requires its own personal receipt, independent of network grants.
 func TestAttachedHarnessDisclosure(t *testing.T) {
 	world := newTestDisclosureAckWorld(t)
 	for _, binary := range []string{"claude", "codex", "grok", "agy", "gemini", "copilot"} {

@@ -47,6 +47,7 @@ type AgentAttachedRun struct {
 	Reason     string             `json:"reason,omitempty"`
 }
 
+// The operation’s own members, including the common op field.
 func (self *AgentAttachedRun) accepts(field string) bool {
 	if field == "op" {
 		return true
@@ -75,6 +76,7 @@ func (self *AgentAttachedRun) accepts(field string) bool {
 	}
 }
 
+// Apply the field grammar and settings after decoding.
 func (self *AgentAttachedRun) valid(settings *SkillSettings) bool {
 	word := func(value string) bool {
 		return strings.TrimSpace(value) != "" && len(value) <= settings.CardFieldMaxByteCount && checkAgentMessageSubject(value, settings.CardFieldMaxByteCount) == nil
@@ -126,6 +128,7 @@ func (self *AgentAttachedRun) valid(settings *SkillSettings) bool {
 	}
 }
 
+// A bounded path and nonzero repo id for a request-local citation.
 func validAgentMessageRef(ref *agentMessageRef, settings *SkillSettings) bool {
 	if ref == nil || ref.Path == "" || len(ref.Path) > settings.MessageRefPathByteCount || strings.ContainsRune(ref.Path, 0) {
 		return false
