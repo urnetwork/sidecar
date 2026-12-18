@@ -30,22 +30,31 @@ var harnessFileClaim = regexp.MustCompile("(?i)\\b(?:wrote|created|saved|updated
 // A definite report of test success, checked only against an actual test.
 var harnessTestClaim = regexp.MustCompile("(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b")
 
-// Remember successful fetches and commands. The native workspace tools
-// report their completed mutations separately when the result is journaled.
-func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*HarnessPiMessage) {
-	for index, call := range message.ToolCalls() {
-		if index >= len(results) || results[index].IsError() {
-			continue
+// The owning turn observes the native result after journaling the direct
+// response or a completed job's notice. A queued job has no result yet.
+func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
+	if result == nil || result.isError {
+		return
+	}
+	self.amplifier.readback.add(result.readback)
+	if result.writtenPath != "" {
+		if self.amplifier.files == nil {
+			self.amplifier.files = map[string]bool{}
 		}
+		self.amplifier.files[result.writtenPath] = true
+	}
+	if call := result.executed; call != nil {
 		switch call.Name {
 		case "web_fetch":
-			self.keepPage(call.Arguments, results[index].Text())
-		case "bash":
+			self.keepPage(call.Arguments, result.text)
+		case harnessToolBash:
 			var in harnessBashArgs
 			if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
+				if self.amplifier.commands == nil {
+					self.amplifier.commands = map[[sha256.Size]byte]bool{}
+				}
 				self.amplifier.commands[sha256.Sum256([]byte(*in.Command))] = true
 			}
-
 		}
 	}
 }

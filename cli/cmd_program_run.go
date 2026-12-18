@@ -65,6 +65,9 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		inputs[name] = value
 	}
 	enclave := urOptionString(options, "--enclave")
+	if enclave != "" && !deadline.IsZero() {
+		return fmt.Errorf("%w: --deadline cannot be sent to an enclave", sidecar.ErrProgramInvalid)
+	}
 	if enclave == "" {
 		// the inputs the program asks for, from its page; a run in an enclave is refused before any is read
 		page := &sidecar.ProgramPage{}

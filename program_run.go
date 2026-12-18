@@ -195,6 +195,11 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if !args.Confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
+	// The enclave entry binds the signed program window. It has no
+	// field for a separate personal override on this launch.
+	if args.Enclave != "" && !args.Deadline.IsZero() {
+		return nil, fmt.Errorf("%w: a manual deadline cannot be sent to an enclave", ErrProgramInvalid)
+	}
 	if args.Enclave != "" {
 		return nil, ErrProgramRunNotBuilt
 	}
