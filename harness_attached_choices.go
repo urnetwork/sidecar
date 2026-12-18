@@ -228,3 +228,16 @@ func (self *attachedStart) match(choices []*AttachedModelChoice) ([]*AttachedMod
 	}
 	return matches, nil
 }
+
+// Filter an offer directory by the spoken name and optional selectors.
+// A read carries neither the task nor any disclosure acknowledgment.
+type attachedSearch struct {
+	Model  string `json:"model"`
+	Effort string `json:"effort,omitempty"`
+	On     string `json:"on,omitempty"`
+}
+
+// Shared exact matching for terminal and daemon callers.
+func (self *attachedSearch) find(choices []*AttachedModelChoice) ([]*AttachedModelChoice, error) {
+	return (&attachedStart{Model: self.Model, Effort: self.Effort, On: self.On}).match(choices)
+}

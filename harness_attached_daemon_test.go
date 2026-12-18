@@ -63,3 +63,23 @@ func TestAttachedDaemonAdmission(t *testing.T) {
 		t.Fatalf("untrusted reads %d", tainted)
 	}
 }
+
+// No principal or service restriction may disappear between a daemon
+// command, its approval and the matching outward effect.
+func TestAttachedDaemonBinding(t *testing.T) {
+	one, two := testConfigId("first run"), testConfigId("second run")
+	initial := &AgentsAncestorRun{Bound: true, Runs: []Id{one, two}, Tainted: true, RunId: one}
+	clean := func(Id) bool { return false }
+	if !attachedDaemonBinding(initial, initial, clean) {
+		t.Fatal("same live runs")
+	}
+	if attachedDaemonBinding(initial, initial, func(id Id) bool { return id == two }) {
+		t.Fatal("limited ancestor ignored")
+	}
+	for _, current := range []*AgentsAncestorRun{nil, {}, {Bound: true, Runs: []Id{one}, RunId: one, Tainted: true},
+		{Bound: true, Runs: initial.Runs, RunId: two, Tainted: true}, {Bound: true, Runs: initial.Runs}} {
+		if attachedDaemonBinding(initial, current, clean) {
+			t.Fatal(current)
+		}
+	}
+}

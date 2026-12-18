@@ -194,6 +194,7 @@ type McpServer struct {
 	processes sidecar.ProcessTable
 	binder    *RunBinder
 	hooks     mcpHooks
+	attached  mcpAttachedBindings
 
 	stateLock sync.Mutex
 	// one go-sdk Server per instructions text
@@ -485,6 +486,13 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "no session"}
 		}
 		ctx = context.WithValue(ctx, mcpSessionContextKey{}, session)
+		if method == "initialize" || method == "server/discover" {
+			answer, err := next(ctx, method, request)
+			if err == nil {
+				self.attachHandshake(ctx, session, method, request)
+			}
+			return answer, err
+		}
 		if method != mcpMethodToolsCall && method != mcpMethodResourcesRead {
 			return next(ctx, method, request)
 		}

@@ -93,6 +93,8 @@ type AgentTaintedSend struct {
 	client   *AgentsClient
 	prepared *agentPreparedSend
 	request  *HarnessAuthorizeRequest
+	// The attached session’s exact binding is checked again at the point of use.
+	recheck func(ctx context.Context) error
 
 	stateLock sync.Mutex
 	result    *AgentSendResult
@@ -251,6 +253,11 @@ func (self *AgentTaintedSend) Run(ctx context.Context, effectKey []byte) ([]byte
 	if len(effectKey) == 0 || settings.MessageEffectByteCount < len(effectKey) {
 		// a kind-24 use always spends a key, and one a message cannot carry sends nothing
 		return nil, errors.Join(ErrSidecarEffectNotDone, fmt.Errorf("%w: effect", ErrAgentMessageInvalid))
+	}
+	if self.recheck != nil {
+		if err := self.recheck(ctx); err != nil {
+			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		}
 	}
 	id := AgentMessageIdForEffect(effectKey)
 	prepared := self.prepared
@@ -449,7 +456,7 @@ func AgentMessageEffectLookup(client func() (*AgentsClient, error)) SidecarEffec
 func init() {
 	registerComputeComponent(agentsEffectComponentName, func(sidecar *Sidecar) (*agentsEffectLookupComponent, error) {
 		return &agentsEffectLookupComponent{
-			unregister: sidecar.RegisterTaintedSendLookup(agentTaintedSendTools(), AgentMessageEffectLookup(sidecar.AgentsClient)),
+			unregister: sidecar.RegisterTaintedSendLookup(append(agentTaintedSendTools(), "harness_run", "harness_run_steer", "ur run", "ur run steer"), AgentMessageEffectLookup(sidecar.AgentsClient)),
 		}, nil
 	}, func(component *agentsEffectLookupComponent) {
 		component.unregister()

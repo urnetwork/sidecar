@@ -155,6 +155,6 @@ func (self *Sidecar) switchAttached(ctx context.Context, vault *attachedVault, c
 	if !replacement.valid(current.agents.settings) {
 		return errAttachedInput
 	}
-	_, err = current.postPerson(ctx, choice.offer.session.Agent, nil, &replacement)
+	_, err = self.postReviewedPerson(ctx, current, choice, nil, &replacement)
 	return err
 }

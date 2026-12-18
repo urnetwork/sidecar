@@ -2,7 +2,7 @@
 // pulls and the person's models key from the terminal, over the daemon's model methods (the root's infer_daemon.go,
 // registered here with every other control method), each on the call's network:
 //
-//	ur models [--local | --tee | --provider=<p>] [--json]
+//	ur models [--local | --tee | --provider=<p> | --harness] [--json]
 //	    the catalog for this device and policy by canonical name: each model's label, efforts, whether this device may
 //	    use it and why not, a local model's file and whether it is pulled, and its provider's disclosure line from the
 //	    newest verified policy, none where the policy has none; the local model §6.5's defaults recommend
@@ -50,7 +50,7 @@ import (
 )
 
 // ur models's forms.
-const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [--network=<net>]\n" +
+const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness] [--json] [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
@@ -258,6 +258,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrModelsSet(ctx, cli, network, options, cli.callDaemon)
 	}
 	params := &sidecar.DaemonModelsListParams{Network: network}
+	params.Harness = urOptionBool(options, "--attached-sessions")
 	params.Local = urOptionBool(options, "--local")
 	params.Tee = urOptionBool(options, "--tee")
 	params.Provider, _ = options.String("--provider")
@@ -313,6 +314,13 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			urModelsName(entry.Name, entry.Signed),
 			urModelsName(string(entry.Label), entry.Signed),
 			strings.Join(efforts, "|"),
+		}
+		if choice := entry.Attached; choice != nil {
+			state := "open"
+			if choice.Closed {
+				state = "closed"
+			}
+			parts = []string{urModelsName(choice.Display(), false), urModelsName(strings.Join(efforts, "|"), false), urModelsName(choice.Path, false), state}
 		}
 		if entry.Remote != nil && entry.Remote.ServingCodeUnmeasured {
 			// AP's limit (§4.3, §4.5): the TEE's evidence covers the provider's base image, not the serving code

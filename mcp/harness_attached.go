@@ -1,0 +1,199 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// An external session is an offer only after both sides of the binding
+// arrive. Hook payloads never supply a relay, and clientInfo alone never
+// opens a session. Ambiguous process or network bindings are unusable.
+
+package mcp
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/urnetwork/sidecar"
+)
+
+// A PID alone does not identify the same process after a restart.
+type mcpAttachedKey struct {
+	network sidecar.Id
+	process sidecar.ProcessIdentity
+	binary  string
+}
+
+// Only the daemon holds these bindings. A relay can end before its hooks
+// do and SessionStart can precede initialization of its MCP client.
+type mcpAttachedBindings struct {
+	stateLock sync.Mutex
+	hosts     map[sidecar.Id]*sidecar.AttachedHarnessHost
+	relays    map[*McpSession]*sidecar.AttachedHarnessRelay
+	starts    map[mcpAttachedKey]*sidecar.AttachedHarnessHook
+}
+
+// The two MCP handshake revisions represent clientInfo in different places.
+func attachedClientInfo(method string, request gomcp.Request) (string, string) {
+	if !gomcp.HasParams(request) {
+		return "", ""
+	}
+	if method == "initialize" {
+		init, ok := request.GetParams().(*gomcp.InitializeParams)
+		if !ok || init == nil || init.ClientInfo == nil {
+			return "", ""
+		}
+		return init.ClientInfo.Name, init.ClientInfo.Version
+	}
+	meta := request.GetParams().GetMeta()
+	client, _ := meta[gomcp.MetaKeyClientInfo].(map[string]any)
+	name, _ := client["name"].(string)
+	version, _ := client["version"].(string)
+	return name, version
+}
+
+// Pin the ordinary MCP handshake to the caller read from the peer. A
+// missing word on an old installation preserves its ordinary tools only.
+func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession, method string, request gomcp.Request) {
+	hello := &session.hello
+	if hello.Harness == "" || hello.Agent == "" || session.agentErr != nil || session.agent == nil || session.agent.Label != hello.Agent ||
+		!session.caller.harness.Known() || session.caller.harness.StartMillis <= 0 {
+		return
+	}
+	name, version := attachedClientInfo(method, request)
+	if !sidecar.AttachedHarnessClient(hello.Harness, name) || version == "" {
+		self.attached.closeSession(ctx, session)
+		return
+	}
+	networkId, err := self.daemon.ResolveNetwork(hello, "")
+	if err != nil {
+		return
+	}
+	key := mcpAttachedKey{network: networkId, process: session.caller.harness, binary: hello.Harness}
+	bindings := &self.attached
+	bindings.stateLock.Lock()
+	defer bindings.stateLock.Unlock()
+	if session.attachedClosed {
+		return
+	}
+	if old := bindings.relays[session]; old != nil {
+		if old.Client != name || old.Version != version || old.NetworkId != networkId {
+			bindings.remove(ctx, session)
+		}
+		return
+	}
+	network, ok := self.daemon.Network(networkId)
+	if !ok {
+		return
+	}
+	source, ok := network.(interface {
+		NewAttachedHarnessHost() (*sidecar.AttachedHarnessHost, error)
+	})
+	if !ok {
+		return
+	}
+	host := bindings.hosts[networkId]
+	if host == nil {
+		host, err = source.NewAttachedHarnessHost()
+		if err != nil {
+			return
+		}
+		if bindings.hosts == nil {
+			bindings.hosts = map[sidecar.Id]*sidecar.AttachedHarnessHost{}
+		}
+		bindings.hosts[networkId] = host
+	}
+	if bindings.relays == nil {
+		bindings.relays = map[*McpSession]*sidecar.AttachedHarnessRelay{}
+	}
+	for other, relay := range bindings.relays {
+		if relay.Process == key.process && relay.Binary == key.binary {
+			bindings.remove(ctx, other)
+			session.attachedClosed = true
+			delete(bindings.starts, key)
+			return
+		}
+	}
+	relay := &sidecar.AttachedHarnessRelay{NetworkId: networkId, Binary: key.binary, Agent: hello.Agent,
+		Client: name, Version: version, Process: key.process}
+	bindings.relays[session] = relay
+	if event := bindings.starts[key]; event != nil {
+		delete(bindings.starts, key)
+		host.Observe(ctx, relay, event)
+	}
+}
+
+// Drop the relay before a later hook can publish it again.
+func (self *mcpAttachedBindings) remove(ctx context.Context, session *McpSession) {
+	session.attachedClosed = true
+	relay := self.relays[session]
+	if relay != nil {
+		delete(self.relays, session)
+		self.hosts[relay.NetworkId].CloseRelay(ctx, relay)
+	}
+}
+
+// Both a contradictory handshake and the end of stdio withdraw this pipe.
+func (self *mcpAttachedBindings) closeSession(ctx context.Context, session *McpSession) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.remove(ctx, session)
+}
+
+// A hook and its relay must resolve independently to the same network. Do
+// not use the most recent MCP tool's network or a network from the payload.
+func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte) {
+	if event.SessionId == "" || event.Harness != hello.Harness || !caller.harness.Known() || caller.harness.StartMillis <= 0 {
+		return
+	}
+	key := mcpAttachedKey{network: networkId, process: caller.harness, binary: event.Harness}
+	hook := &sidecar.AttachedHarnessHook{NetworkId: networkId, Process: key.process, Binary: event.Harness, Session: event.SessionId,
+		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
+		Start: event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
+		Idle:  event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
+	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
+		hook.RecordStart = event.attached.start
+	} else if !hook.End {
+		// A locked, drifted or unbound event cannot establish or renew
+		// a task route. Withdraw any preceding offer on that binding.
+		hook.Start = false
+		hook.End = true
+	}
+	if field := mcpHarnesses[event.Harness].versionField; field != "" {
+		hook.Version = ingestPayloadString(payload, field)
+	}
+	if event.Cwd != "" {
+		hook.Project = filepath.Base(event.Cwd)
+	}
+	if hook.Start {
+		hook.Paths = []string{"hook"}
+	}
+	bindings := &self.attached
+	bindings.stateLock.Lock()
+	defer bindings.stateLock.Unlock()
+	for _, relay := range bindings.relays {
+		if relay.Process == key.process && relay.Binary == key.binary && relay.NetworkId == networkId {
+			bindings.hosts[networkId].Observe(ctx, relay, hook)
+			return
+		}
+	}
+	if hook.End {
+		delete(bindings.starts, key)
+	}
+	if !hook.Start {
+		return
+	}
+	if bindings.starts == nil {
+		bindings.starts = map[mcpAttachedKey]*sidecar.AttachedHarnessHook{}
+	}
+	bindings.starts[key] = hook
+	settings := sidecar.DefaultAttachedHarnessSettings()
+	if self.settings.Skill != nil {
+		settings = &self.settings.Skill.Attached
+	}
+	self.clock.AfterFunc(settings.WatchTimeout, func() {
+		bindings.stateLock.Lock()
+		defer bindings.stateLock.Unlock()
+		if bindings.starts[key] == hook {
+			delete(bindings.starts, key)
+		}
+	})
+}

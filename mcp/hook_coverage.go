@@ -116,6 +116,11 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 		// after the ack's preconditions: its own failures are the capture's gaps, never the hook's
 		if err := capture(ctx, &HookCaptured{Network: network, NetworkId: networkId, RunId: runId, Event: event, Payload: payload}); err != nil {
 			self.server.log.Warningf("[mcp]a hook event was not captured: %s", err)
+			event.attached = nil
+		} else if event.attached != nil {
+			event.attached.taint = func(ctx context.Context) error {
+				return self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData)
+			}
 		}
 	}
 	return nil
