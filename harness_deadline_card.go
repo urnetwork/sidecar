@@ -156,12 +156,16 @@ func (self *HarnessHostPool) cardHosts(ctx context.Context) []HarnessHostSample 
 		return nil
 	}
 	var reports []HarnessHostSample
-	for id, source := range self.sources {
+	for _, source := range self.sourceSnapshot() {
 		if !source.Allowed(ctx) {
 			continue
 		}
 		self.stateLock.Lock()
-		host := self.hosts[id]
+		host := self.activeHostWithLock(source)
+		if host == nil {
+			self.stateLock.Unlock()
+			continue
+		}
 		sample := host.sample.clone()
 		ok := host.reachable && self.clock.Now().Sub(sample.At) <= self.settings.MaximumAge
 		self.stateLock.Unlock()
