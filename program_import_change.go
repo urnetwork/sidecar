@@ -53,6 +53,7 @@ type ProgramImportLicenceChange struct {
 // The review's digest covers the previous incarnation, all values, the new
 // commit and every public change, including unselected scripts and hooks.
 type ProgramImportUpdate struct {
+	EntryId            string                       `json:"entry_id,omitempty"`
 	Before             *ProgramImportReference      `json:"before"`
 	After              *ProgramPackReview           `json:"after"`
 	Commits            []ProgramImportCommit        `json:"commits"`
@@ -334,7 +335,19 @@ func (self *ProgramSettings) ReviewPackUpdate(ctx context.Context, name string, 
 	if entries[0].Phase != "ready" {
 		return nil, ErrProgramImportChanged
 	}
-	return self.reviewImportUpdate(ctx, host, entries[0].Reference, keep)
+	version, err := self.importVersion(ctx, entries[0].Reference)
+	if err != nil {
+		return nil, err
+	}
+	update, err := self.reviewImportUpdate(ctx, host, entries[0].Reference, keep)
+	if err != nil {
+		return nil, err
+	}
+	if version != nil {
+		update.EntryId = version.EntryId.String()
+		update.Digest, err = update.digest()
+	}
+	return update, err
 }
 
 // A person must review the licence again on this exact diff. A success
@@ -367,8 +380,24 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 			return nil, ErrProgramImportChanged
 		}
 		called = true
-		state, err = self.getProgramImport(ctx, host, host, update.After.Reference, update.Before)
-		return state, err
+		version, lookupErr := self.importVersion(ctx, update.Before)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if version != nil && version.EntryId.String() != update.EntryId {
+			return nil, ErrProgramImportChanged
+		}
+		fresh, createErr := self.getProgramImport(ctx, host, host, update.After.Reference, update.Before)
+		if createErr != nil {
+			return nil, createErr
+		}
+		if version != nil {
+			if err := self.importStore.replaceImport(ctx, version, fresh); err != nil {
+				return nil, err
+			}
+		}
+		state = fresh
+		return fresh, nil
 	})
 	if err != nil {
 		return nil, err

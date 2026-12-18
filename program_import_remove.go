@@ -24,8 +24,8 @@ type ProgramRemoveTarget struct {
 
 // Resolve and consume a single kind 22 approval for this subject. The host
 // must check that the version and incarnation are still current before use.
-// DeleteImport must delete that snapshot too and publish the supplied removed
-// reference only after both operations have succeeded, retaining the history.
+// DeleteImport must delete that snapshot too and retain the supplied removed
+// reference pending the signed write. Recover the receipt on a failed write.
 type ProgramImportRemovalHost interface {
 	ImportTarget(ctx context.Context, ref *ProgramImportReference) (*ProgramRemoveTarget, error)
 	ApproveImportRemoval(ctx context.Context, entryId Id, action *StoredCanonicalAction, use func(*StoredCanonicalAction) error) error
@@ -58,12 +58,16 @@ func (self *ProgramSettings) removal(ctx context.Context, name string) (*Program
 	if ref == nil || ref.Task != "build" || ref.Removed || ref.Snapshot == "" || CheckCanonicalActionDetail5(nil, ref.detail()) != nil {
 		return nil, nil, nil, Id{}, ErrProgramImportChanged
 	}
+	version, err := self.importVersion(ctx, ref)
+	if err != nil {
+		return nil, nil, nil, Id{}, err
+	}
 	target, err := host.ImportTarget(ctx, ref)
 	if err != nil {
 		return nil, nil, nil, Id{}, err
 	}
 	id, err := ParseId(ref.Enclave)
-	if err != nil || id == (Id{}) || id.String() != ref.Enclave || target == nil || target.EntryId == (Id{}) || target.Subject == (Id{}) ||
+	if err != nil || id == (Id{}) || id.String() != ref.Enclave || target == nil || target.EntryId == (Id{}) || version != nil && version.EntryId != target.EntryId || target.Subject == (Id{}) ||
 		target.Enclave.GetIncarnation() == 0 || !bytes.Equal(target.Enclave.GetEnclaveId(), id.Bytes()) {
 		return nil, nil, nil, Id{}, ErrProgramImportChanged
 	}
@@ -116,6 +120,13 @@ func (self *ProgramSettings) RemovePack(ctx context.Context, name string, review
 		if err != nil || !proto.Equal(verified.Action, approved.Action) {
 			return ErrProgramImportChanged
 		}
+		version, err := self.importVersion(ctx, ref)
+		if err != nil {
+			return err
+		}
+		if version != nil && version.EntryId != entryId {
+			return ErrProgramImportChanged
+		}
 		removed := *ref
 		removed.Fields = proto.Clone(ref.Fields).(*protocol.ImportFields)
 		removed.Enclave = ""
@@ -123,6 +134,11 @@ func (self *ProgramSettings) RemovePack(ctx context.Context, name string, review
 		removed.Removed = true
 		if err := host.DeleteImport(ctx, entryId, ref, &removed, verified); err != nil {
 			return err
+		}
+		if version != nil {
+			if err := self.importStore.replaceImport(ctx, version, &ProgramImportProgress{Phase: "removed", Reference: &removed}); err != nil {
+				return err
+			}
 		}
 		deleted = true
 		return nil
