@@ -46,8 +46,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // What a refused policy or ticket wraps: a signature, certificate, namespace, root or format this build does not take.
@@ -154,7 +152,7 @@ type ComputePolicy struct {
 	// to the newest policy's host whatever that policy's not_after (ComputePolicyStore.SupportLine).
 	Support json.RawMessage `json:"support,omitempty"`
 	// The cumulative signed bench counts used with this release's own prices.
-	Tags *picker.Results `json:"tags,omitempty"`
+	Tags *PickerResults `json:"tags,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.

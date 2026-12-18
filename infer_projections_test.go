@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Use signed synthetic files to exercise release pins and cumulative results.
 package sidecar
 
 import (
@@ -9,8 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // Verify both the publisher's test key and the release pin, including a correctly
@@ -18,12 +17,12 @@ import (
 func TestPickerSignedProjections(t *testing.T) {
 	keys := newTestAttestKeys(t)
 	verifier := keys.verifier(false)
-	price := picker.Classes{Fresh: 100, Output: 500}
-	release := picker.Release{Version: "fixture", Analysis: "v3.1", Baseline: "reference", BaselineName: "Opus 5.5",
-		BaselineSetup: picker.Setup{Provider: "test", Serving: "one", Quantization: "fixture", Effort: "high", Strength: "strong"},
-		PriceDate:     "2026-12-17", PriceSource: "fixture", Rates: picker.ReferenceRates(price, 100_000_000),
-		Models:      []picker.Model{{Id: "reference", Provider: "test", Serving: "one", Route: "direct", Price: picker.Price{NanoUsd: price}}},
-		Projections: []picker.Projection{}}
+	price := PickerClasses{Fresh: 100, Output: 500}
+	release := PickerRelease{Version: "fixture", Analysis: "v3.1", Baseline: "reference", BaselineName: "Opus 5.5",
+		BaselineSetup: PickerSetup{Provider: "test", Serving: "one", Quantization: "fixture", Effort: "high", Strength: "strong"},
+		PriceDate:     "2026-12-17", PriceSource: "fixture", Rates: PickerReferenceRates(price, 100_000_000),
+		Models:      []PickerModel{{Id: "reference", Provider: "test", Serving: "one", Route: "direct", Price: PickerPrice{NanoUsd: price}}},
+		Projections: []PickerProjection{}}
 	document, err := json.Marshal(release)
 	if err != nil {
 		t.Fatal(err)
@@ -56,21 +55,21 @@ func TestPickerSignedProjections(t *testing.T) {
 func TestPickerPolicyMeasurements(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	first := testAttestBuildFirst(t, builder)
-	tags := &picker.Results{Bench: "fixture"}
-	for _, task := range picker.Tasks() {
-		for i := range picker.TaskCount {
-			tags.Commitments = append(tags.Commitments, picker.Commitment{Task: task, Id: fmt.Sprintf("%s-%d", task, i), Digest: fmt.Sprintf("%064x", len(tags.Commitments)+1)})
+	tags := &PickerResults{Bench: "fixture"}
+	for _, task := range PickerTasks() {
+		for i := range DefaultPickerSettings().TaskCount {
+			tags.Commitments = append(tags.Commitments, PickerCommitment{Task: task, Id: fmt.Sprintf("%s-%d", task, i), Digest: fmt.Sprintf("%064x", len(tags.Commitments)+1)})
 		}
 	}
-	cell := picker.Measurement{Task: picker.Files, Combination: "worker", Date: "2026-12-17", Bench: "fixture",
-		Worker: picker.Setup{Provider: "test", Serving: "one", Quantization: "recorded", Effort: "high", Strength: "strong"}}
-	for round := range picker.RoundCount {
-		for i := range picker.TaskCount {
-			cell.Trials = append(cell.Trials, picker.Trial{TaskId: fmt.Sprintf("files-%d", i), Round: int64(round + 1), BudgetNanoUsd: 1_000_000_000,
-				Counts: picker.Counts{Worker: picker.Usage{Tokens: picker.Classes{Fresh: 150}}, ElapsedMs: 100}})
+	cell := PickerMeasurement{Task: PickerFiles, Combination: "worker", Date: "2026-12-17", Bench: "fixture",
+		Worker: PickerSetup{Provider: "test", Serving: "one", Quantization: "recorded", Effort: "high", Strength: "strong"}}
+	for round := range DefaultPickerSettings().RoundCount {
+		for i := range DefaultPickerSettings().TaskCount {
+			cell.Trials = append(cell.Trials, PickerTrial{TaskId: fmt.Sprintf("files-%d", i), Round: int64(round + 1), BudgetNanoUsd: 1_000_000_000,
+				Counts: PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: 150}}, ElapsedMs: 100}})
 		}
 	}
-	tags.Cells = []picker.Measurement{cell}
+	tags.Cells = []PickerMeasurement{cell}
 	document, err := json.Marshal(tags)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +92,19 @@ func TestPickerPolicyMeasurements(t *testing.T) {
 	if err != nil || !bytes.Equal(roundtrip, document) {
 		t.Fatalf("changed counts, %v", err)
 	}
-	checked.Cells = []picker.Measurement{}
+	original := checked.Commitments[0].Digest
+	checked.Commitments[0].Digest = fmt.Sprintf("%064x", 1000)
+	if err := checked.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: policy, Changes: &ComputePolicyChangeSet{Tags: checked}}); err == nil {
+		t.Fatal("replaced the published task under an unchanged benchmark release")
+	}
+	checked.Commitments[0].Digest = original
+	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: policy, Changes: &ComputePolicyChangeSet{Tags: checked}}); err != nil {
+		t.Fatalf("unchanged task set was not accepted: %v", err)
+	}
+	checked.Cells = []PickerMeasurement{}
 	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: policy, Changes: &ComputePolicyChangeSet{Tags: checked}}); err == nil {
 		t.Fatal("lost a measurement")
 	}
