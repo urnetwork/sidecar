@@ -1,2 +1,15 @@
 # evs owns identifiers 5000–5999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  evs_refusal: {5010: canceled, 5011: access, 5012: integrity, 5013: unavailable}
+
+fields:
+  - {name: evs_refusal, number: 5009, type: enum, enum: evs_refusal}
+
+codes:
+  - {code: sync_started, number: 5000, severity: info, fields: [count]}
+  - {code: caught_up, number: 5001, severity: info, fields: [count]}
+  - {code: behind, number: 5002, severity: degraded, fields: [count]}
+  - {code: sync_refused, number: 5003, severity: failed, fields: [evs_refusal]}
+  - {code: conflict_retried, number: 5004, severity: degraded, fields: [count]}

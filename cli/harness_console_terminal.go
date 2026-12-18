@@ -38,6 +38,9 @@ type urHarnessConsole struct {
 // Tries the full-screen view only after both streams and the registered entry qualify.
 func (self *urCli) tryHarnessConsole(ctx context.Context, args urHarnessConsoleArgs) (bool, error) {
 	console := self.harnessConsole
+	if console == nil {
+		console = self.liveHarnessConsole()
+	}
 	if console == nil || (console.local == nil && (console.acquire == nil || console.run == nil)) ||
 		!self.stdinIsTerminal() || !self.stdoutIsTerminal() {
 		return false, nil

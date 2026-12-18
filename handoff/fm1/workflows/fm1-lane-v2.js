@@ -31,17 +31,34 @@ const reported = new Map()
 const settings = {emptyLimit: args.emptyLimit ?? 3, waitMinutes: args.waitMinutes ?? 9}
 let empty = 0
 
-// A lost reply may follow a successful queue write. Inspect the board before resuming.
+// A missing write reply needs a fresh receipt. A missing read can be repeated.
+function usable(result, schema) {
+  if (!result) return false
+  if (schema === snapshot) {
+    return typeof result.id === 'string' && Number.isSafeInteger(result.count) &&
+      Array.isArray(result.items) && result.items.every(item =>
+        Array.isArray(item?.tracks) && item.tracks.length && Array.isArray(item.waitFor))
+  }
+  return typeof result.status === 'string' &&
+    (schema !== proof || (typeof result.evidence === 'string' && result.evidence.trim()))
+}
+
 async function ask(prompt, options) {
   while (empty < settings.emptyLimit) {
     const resume = empty ? '\nRecover the interrupted call from its actual status, handoff and working tree. Preserve its evidence.' : ''
-    const result = await agent(prompt + resume, {...options, label: options.label + (empty ? ' recovery ' + empty : '')})
-    if (result) {
+    let result
+    try {
+      result = await agent(prompt + resume, {...options, label: options.label + (empty ? ' recovery ' + empty : '')})
+    } catch (error) {
+      if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
+    }
+    if (usable(result, options.schema)) {
       empty = 0
       return result
     }
     empty++
     log(options.label + ' returned no result')
+    if (options.schema === outcome) return {status: 'interrupted'}
   }
   return null
 }
@@ -119,7 +136,7 @@ ${prior}`, {...worker, phase: 'Deliver', label, schema: outcome})
           break
         }
         seen.add(key)
-        prior = 'Correct the remaining problems using a different approach. Previous result: ' + JSON.stringify({report, receipt})
+        prior = 'Resume from the actual worktree and correct the remaining problems. Preserve completed writes. Previous result: ' + JSON.stringify({report, receipt})
       }
       if (empty >= settings.emptyLimit) break
     }

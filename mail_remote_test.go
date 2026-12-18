@@ -179,7 +179,7 @@ func (self *mailRemoteTestPair) receiverAliases() []string {
 
 // E reads R's mail through R: the page, the message with its text, trust and label, one address's messages, the
 // aliases, R's status and the inbox calls; an alias made through R under E's own gate, R's gate asked nothing and a
-// retry making nothing twice; a flag set at R; and an internet send refused on E before anything leaves.
+// retry making nothing twice; a flag set at R; and an internet send neither end proves refused before anything leaves.
 func TestMailRemoteReadsThroughThePairedReceiver(t *testing.T) {
 	ctx := context.Background()
 	pair := newMailRemoteTestPair(t)
@@ -252,10 +252,13 @@ func TestMailRemoteReadsThroughThePairedReceiver(t *testing.T) {
 		t.Fatalf("E's read after the flag %+v: %v", reread, err)
 	}
 
-	calls := len(pair.link.calls)
+	// neither R nor E proves here: E asks R's send mode alone, and the send fails closed with no use reserved
+	// (mail_remote_prover_test.go has the routes that go)
+	calls, uses := len(pair.link.calls), len(pair.paired.gate.actions)
 	_, err = device.Send(ctx, &MailSendArgs{From: testMailIngestRecipient, To: []string{"someone@example.com"}, Subject: "hi", Text: "hello"})
-	if !errors.Is(err, ErrMailRemoteSendInternet) || len(pair.link.calls) != calls {
-		t.Fatalf("an internet send from E: %v, %d calls", err, len(pair.link.calls)-calls)
+	if !errors.Is(err, ErrMailRemoteSendInternet) || !slices.Equal(pair.link.calls[calls:], []string{MailRemoteCallSendMode}) ||
+		len(pair.paired.gate.actions) != uses {
+		t.Fatalf("an internet send from E: %v, calls %v, %d uses", err, pair.link.calls[calls:], len(pair.paired.gate.actions)-uses)
 	}
 }
 
