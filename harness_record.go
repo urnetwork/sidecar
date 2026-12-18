@@ -913,10 +913,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
 	toolCallId := message.ToolCallId()
 	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: self.args.Clock.Now().UnixMilli()}
-	if link := self.fileActivity(node, toolCallId, self.args.Clock.Now()); link != nil {
-		body.Links = []*protocol.FileLink{link}
-		body.Paths = []string{link.Path}
-	}
+	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, self.args.Clock.Now())
 	if started, ok := run.toolStarted[toolCallId]; ok {
 		body.StartedMillis = started.UnixMilli()
 		delete(run.toolStarted, toolCallId)

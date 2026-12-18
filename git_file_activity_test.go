@@ -115,3 +115,97 @@ func TestFileLinkGitRefusals(t *testing.T) {
 		t.Fatal("unavailable redactor exposed a path")
 	}
 }
+
+// Directory moves keep each file's own identity and the recorder orders
+// the operands by path. A later change of device invalidates the result.
+func TestFileLinkGitDirectory(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	world.workspace.names.setDevice(NewId())
+	world.git("-C", "repo", "init")
+	world.write("repo/src/b.md", "b")
+	world.write("repo/src/a.md", "a")
+	world.git("add", "-A")
+	world.git("commit", "-m", "directory")
+	original := world.workspace.names.snapshot()
+	if _, result := world.git("mv", "src", "dst"); result.ExitCode != 0 {
+		t.Fatal(result)
+	}
+	body := world.recordFiles("c", nil)
+	if len(body.Links) != 2 || len(body.Paths) != 2 {
+		t.Fatal("directory move omitted files")
+	}
+	for i, name := range []string{"a.md", "b.md"} {
+		old := original.paths["repo/src/"+name].file.FileId
+		if link := body.Links[i]; link.Kind != 5 || !bytes.Equal(link.FileId, old[:]) || link.Written != "repo/src/"+name || body.Paths[i] != "repo/dst/"+name {
+			t.Fatalf("move %s attributed to %v", name, link)
+		}
+	}
+	activity := &gitFileActivity{workspace: world.workspace, links: body.Links}
+	activity.publish("pending")
+	world.workspace.names.setDevice(NewId())
+	if len(world.recordFiles("pending", nil).Links) != 0 {
+		t.Fatal("switched device inherited pending activity")
+	}
+	activity.publish("another")
+	if len(world.recordFiles("another", nil).Links) != 0 {
+		t.Fatal("switched device inherited activity")
+	}
+}
+
+// Simultaneous writes to the same path produce one creation and a write,
+// each with its own bytes even when the results are journaled later.
+func TestFileLinkLocalMutation(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	world.workspace.names.setDevice(NewId())
+	tools := harnessTestFileTools(t)
+	call := func(t *testing.T, id, name, args string) {
+		t.Helper()
+		held := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: id, ToolName: name, Workspace: world.workspace})
+		if _, err := tools[name].Execute(harnessCallContext(t.Context(), held), id, []byte(args), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("writers", func(t *testing.T) {
+		for _, text := range []string{"first", "second"} {
+			t.Run(text, func(t *testing.T) {
+				t.Parallel()
+				call(t, text, "write", `{"path":"same.md","content":"`+text+`"}`)
+			})
+		}
+	})
+	created := 0
+	var file Id
+	var latest string
+	for _, text := range []string{"first", "second"} {
+		links := world.workspace.names.takeActivity(text)
+		sum := sha256.Sum256([]byte(text))
+		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) {
+			t.Fatalf("incorrect writer digest for %s", text)
+		}
+		if file != (Id{}) && file != Id(links[0].FileId) {
+			t.Fatal("successive writes replaced file identity")
+		}
+		file = Id(links[0].FileId)
+		switch links[0].Kind {
+		case 4:
+			created++
+		case 3:
+			latest = text
+		default:
+			t.Fatal("wrong mutation kind")
+		}
+	}
+	if created != 1 || latest == "" {
+		t.Fatal("expected one created file and one overwrite")
+	}
+	call(t, "read", "read", `{"path":"same.md"}`)
+	call(t, "edit", "edit", `{"path":"same.md","edits":[{"oldText":"`+latest+`","newText":"edited"}]}`)
+	call(t, "overwrite", "write", `{"path":"same.md","content":"next"}`)
+	for id, content := range map[string]string{"read": latest, "edit": "edited", "overwrite": "next"} {
+		links := world.workspace.names.takeActivity(id)
+		sum := sha256.Sum256([]byte(content))
+		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) || Id(links[0].FileId) != file {
+			t.Fatalf("%s inherited another call's version", id)
+		}
+	}
+}

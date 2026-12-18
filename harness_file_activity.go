@@ -13,25 +13,32 @@ import (
 )
 
 // One successful tool call, consumed by the recorder under its own id.
-func (self *workspaceNames) activity(callId string, link *protocol.FileLink) {
-	if callId == "" || link == nil {
+func (self *workspaceNames) activity(callId string, links ...*protocol.FileLink) {
+	if callId == "" || len(links) == 0 {
 		return
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.calls == nil {
-		self.calls = map[string]*protocol.FileLink{}
+		self.calls = map[string][]*protocol.FileLink{}
 	}
-	self.calls[callId] = link
+	self.calls[callId] = links
 }
 
 // Never attribute one call's file to another by arrival time.
-func (self *workspaceNames) takeActivity(callId string) *protocol.FileLink {
+func (self *workspaceNames) takeActivity(callId string) []*protocol.FileLink {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	link := self.calls[callId]
+	links := self.calls[callId]
 	delete(self.calls, callId)
-	return link
+	var held []*protocol.FileLink
+	for _, link := range links {
+		if link == nil || link.Where == 2 && (len(link.SidecarId) != len(Id{}) || self.deviceId == (Id{}) || Id(link.SidecarId) != self.deviceId) {
+			continue
+		}
+		held = append(held, link)
+	}
+	return held
 }
 
 // Direct workspace activity names a path, even without an extension.
@@ -111,16 +118,30 @@ func harnessEvsActivity(ctx context.Context, call *HarnessCall, network harnessD
 
 // Local turns can use the new activity immediately, even before a
 // companion push. A failed redaction drops the activity entirely.
-func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, callId string, now time.Time) *protocol.FileLink {
+func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, agentId Id, callId string, now time.Time) ([]*protocol.FileLink, []string) {
 	if node.names == nil {
-		return nil
+		return nil, nil
 	}
-	link := node.names.takeActivity(callId)
-	if link == nil || self.redact(link.Path) != link.Path || self.redact(link.Written) != link.Written || !recordFileLinkValid(link, DefaultRecordBodySettings()) {
-		return nil
+	var links []*protocol.FileLink
+	var paths []string
+	settings := DefaultRecordBodySettings()
+	for _, link := range node.names.takeActivity(callId) {
+		if !recordFileLinkValid(link, settings) || link.Who != 2 || agentId == (Id{}) || Id(link.AgentId) != agentId {
+			continue
+		}
+		if self.redact(link.Path) != link.Path || self.redact(link.Written) != link.Written {
+			continue
+		}
+		links = append(links, link)
+		paths = append(paths, link.Path)
+		if len(links) == min(settings.ToolPathCount, settings.FileLinkCount) {
+			break
+		}
 	}
-	node.names.remember([]fileWords{{paths: []string{link.Path}}}, []*protocol.FileLink{link}, now, node.Tainted, node.Marks != 0)
-	return link
+	if len(links) != 0 {
+		node.names.remember([]fileWords{{paths: paths}}, links, now, node.Tainted, node.Marks != 0)
+	}
+	return links, paths
 }
 
 // A canonical uri is a distinct exact spelling. The basename participates
