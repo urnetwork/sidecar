@@ -227,12 +227,12 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 
 // Reports a failed revocation or the deletion of a login on all devices.
 func (self *planEnder) report(planId string, revokeErr error) {
-	field := SupportLogFieldPlan(planSupportLogPlan(planId))
+	plan := planSupportLogPlan(planId)
 	if revokeErr != nil {
-		self.store.supportLog.Event(SupportLogCodePlansRevokeFailed, field)
+		self.store.supportLog.Event(SupportLogCodePlansRevokeFailed, SupportLogFieldPlan(plan))
 		return
 	}
-	self.store.supportLog.Event(SupportLogCodePlansDisconnected, field)
+	self.store.supportLog.Event(SupportLogCodePlansDisconnected, SupportLogFieldPlan(plan))
 }
 
 // What builds a PlanEnd, each read at use.

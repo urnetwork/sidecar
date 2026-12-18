@@ -665,12 +665,12 @@ func (self *planSigninCore) write(ctx context.Context, repoId Id, got *planSigni
 
 // Reports only the result of saving a sign-in, never a credential or an account.
 func (self *planSigninCore) report(err error) {
-	field := SupportLogFieldPlan(planSupportLogPlan(self.start.definition.Id))
+	plan := planSupportLogPlan(self.start.definition.Id)
 	if err != nil {
-		self.signin.store.supportLog.Event(SupportLogCodePlansSignInRefused, field)
+		self.signin.store.supportLog.Event(SupportLogCodePlansSignInRefused, SupportLogFieldPlan(plan))
 		return
 	}
-	self.signin.store.supportLog.Event(SupportLogCodePlansSignedIn, field)
+	self.signin.store.supportLog.Event(SupportLogCodePlansSignedIn, SupportLogFieldPlan(plan))
 }
 
 // Transfer an answer to the flow only if still open. A failed transfer
