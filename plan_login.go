@@ -63,6 +63,9 @@ type PlanLogin struct {
 	Egress ModelEgress `json:"egress"`
 	// While limited, when the company said the limit ends, in Unix milliseconds; zero otherwise.
 	LimitedUntilMs int64 `json:"limited_until_ms,omitempty"`
+	// Last usable model list in the person's sealed login. An empty list can be current.
+	ModelsAtMs int64             `json:"models_at_ms,omitempty"`
+	Models     []planListedModel `json:"models,omitempty"`
 }
 
 // One device's host id.
