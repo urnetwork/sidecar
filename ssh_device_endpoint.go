@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// A daemon's attach-only endpoint. The bridge delivers an already
+// A daemon’s private endpoint. The bridge delivers an already
 // accepted overlay connection. No host listener or process starts here.
 
 package sidecar
@@ -27,14 +27,15 @@ type SshDeviceFlow func(context.Context, net.Conn) (Id, AclSubject, error)
 // One endpoint shares limits across all connections to a device.
 type SshDeviceEndpoint struct {
 	// Set together by the agents daemon only. Devices never issue evidence.
-	enclave *sshEnclaveInstance
-	quote   func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
-	local   *sshDeviceIdentity
-	flow    SshDeviceFlow
-	target  *Harness
-	editor  remoteHarnessFileReceiver
-	writer  RecordWriter
-	clock   Clock
+	enclave  *sshEnclaveInstance
+	commands sshCommandHost
+	quote    func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
+	local    *sshDeviceIdentity
+	flow     SshDeviceFlow
+	target   *Harness
+	editor   remoteHarnessFileReceiver
+	writer   RecordWriter
+	clock    Clock
 
 	stateLock sync.Mutex
 	total     int
@@ -131,13 +132,19 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		},
 		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
 			peer, live := self.local.registry.Sidecar(key)
-			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" {
+			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
 				return nil, ErrSshDeviceKeyRefused
 			}
 			candidate := &sshDeviceGrant{
 				local: self.local, source: AclSidecarSubject(peer), sourceKey: key,
 				target: self.local.device, targetKey: self.local.signer.PublicKey(),
 				enclave: self.enclave,
+			}
+			if meta.User() == "root" {
+				candidate.login = "root"
+			} else if self.enclave != nil && self.commands != nil && candidate.verify() != nil {
+				// A user-specific policy on this role can admit a command only.
+				candidate.login = "agent"
 			}
 			if err := self.checkFlow(ctx, conn, candidate); err != nil {
 				return nil, err
@@ -184,8 +191,8 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
 }
 
-// The request order is fixed. Refuse every subsystem, PTY, environment,
-// shell or unrelated exec without ever evaluating its text.
+// The request order is fixed. Dispatch an independent command only on
+// the measured guest after authentication. Everything else is RPC only.
 func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDeviceLink, grant *sshDeviceGrant, exchange []byte, requests <-chan *ssh.Request) (result error) {
 	request, ok := <-requests
 	if !ok {
@@ -217,10 +224,19 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	if !ok {
 		// Probes have no purpose proof. A tainted parent may only
 		// continue through its independently signed launch.
-		if !sshDeviceOriginAllowed(header.Origin, Id{}) {
+		if grant.login != "" || !sshDeviceOriginAllowed(header.Origin, Id{}) {
 			return ErrHarnessAttachOriginRefused
 		}
 		return nil
+	}
+	if request.Type == sshEffectRequest {
+		return self.serveCommand(ctx, link, grant, expect, request, requests)
+	}
+	if grant.login != "" {
+		if request.WantReply {
+			request.Reply(false, nil)
+		}
+		return ErrSshCommandRefused
 	}
 	if request.Type == sshLaunchRequest {
 		if !request.WantReply || !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) || self.checkFlow(ctx, link.conn, grant) != nil {
@@ -285,11 +301,15 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 // Log opening before dispatch and closure with separate direction counts.
 // Neither command text nor a workspace path belongs in the receipt.
 func (self *SshDeviceEndpoint) receipt(grant *sshDeviceGrant, action [sha256.Size]byte, opened int64, closed int64, link *sshDeviceLink) error {
+	user := grant.login
+	if user == "" {
+		user = "agent"
+	}
 	_, err := self.writer.Append(&RecordDraft{
 		Kind: RecordKindReach, ActionId: action[:], Source: RecordSourceObserved, NoSession: true,
 		Body: &protocol.ReachReceipt{
 			Kind: uint32(RecordReachKindSsh), Owner: grant.target.Bytes(), Peers: [][]byte{grant.source.Id.Bytes()},
-			SshUser: "agent", OpenedMillis: opened, ClosedMillis: closed,
+			SshUser: user, OpenedMillis: opened, ClosedMillis: closed,
 			ClientByteCount: link.read.Load(), ServerByteCount: link.written.Load(),
 		},
 	})

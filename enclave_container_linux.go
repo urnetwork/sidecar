@@ -363,6 +363,12 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 	cmd.Stdout = command.Stdout
 	cmd.Stderr = command.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if command.terminal {
+		if _, ok := command.Stdin.(*os.File); !ok || !command.CgroupLeaf || command.CgroupPath == "" {
+			return nil, ErrEnclaveContainerRefused
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Pdeathsig: syscall.SIGKILL}
+	}
 	process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: command.CgroupPath}
 	if command.CgroupLeaf && command.CgroupPath != "" {
 		leaf := func() string {

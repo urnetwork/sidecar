@@ -28,6 +28,9 @@ func sshLaunchRun(origin *HarnessOrigin) bool {
 
 // Refuse a change to a roster, session or person from a launch request.
 func sshLaunchAllowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
+	if command, ok := ctx.Value(sshCommandDialKey{}).(*sshCommandDial); ok {
+		return command.allowed(ctx, target, session, origin, probe)
+	}
 	if _, launch := ctx.Value(sshLaunchTarget{}).(Id); launch {
 		return !probe && session == (Id{}) && sshSameLaunchRun(origin, sshLaunchOrigin(ctx, target))
 	}
