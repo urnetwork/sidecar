@@ -300,6 +300,9 @@ func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host Progra
 	if CheckCanonicalActionDetail5(nil, review.Reference.detail()) != nil {
 		return nil, ErrProgramImportChanged
 	}
+	if err := review.quote(ctx, host); err != nil {
+		return nil, err
+	}
 	update := &ProgramImportUpdate{
 		Before: &ProgramImportReference{Name: prior.Name, Task: prior.Task, Fields: proto.Clone(fields).(*protocol.ImportFields), Enclave: prior.Enclave, Snapshot: prior.Snapshot},
 		After:  review, Files: importChanges(old, checkout.tree),
@@ -399,7 +402,11 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 		if version != nil && version.EntryId.String() != update.EntryId {
 			return nil, ErrProgramImportChanged
 		}
-		fresh, createErr := self.getProgramImport(ctx, host, host, update.After.Reference, update.Before)
+		if update.After.Offer == nil {
+			return ErrProgramImportChanged
+		}
+		gate := &reviewedImportGate{ProgramImportGate: host, shown: *update.After.Offer}
+		fresh, createErr := self.getProgramImport(ctx, gate, host, update.After.Reference, update.Before)
 		if createErr != nil {
 			return nil, createErr
 		}

@@ -18,6 +18,11 @@ func TestUrImportChanges(t *testing.T) {
 	after := strings.Repeat("b", 40)
 	applied := []string{}
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodComputeDisclosureList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{{Id: "import:enclave", Version: 1, Asks: true, Covered: true}, {Id: "enclave:hippius", Version: 1, Asks: true, Covered: true}}}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
 		for _, name := range []string{sidecar.DaemonMethodPackFeatured, sidecar.DaemonMethodPackChanges, sidecar.DaemonMethodPackUpdate,
 			sidecar.DaemonMethodPackRemoval, sidecar.DaemonMethodPackRemove, sidecar.DaemonMethodPackWarning, sidecar.DaemonMethodPackKeep} {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -52,7 +57,7 @@ func TestUrImportChanges(t *testing.T) {
 				switch name {
 				case sidecar.DaemonMethodPackChanges:
 					return &sidecar.ProgramImportUpdate{Before: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Commit: before}},
-						After:    &sidecar.ProgramPackReview{Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Commit: after, UpdateOf: before}}},
+						After:    &sidecar.ProgramPackReview{Offer: &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}, Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Commit: after, UpdateOf: before}}},
 						Commits:  []sidecar.ProgramImportCommit{{Commit: after, Author: "A developer", Message: "note\u202e"}},
 						Licences: []sidecar.ProgramImportLicenceChange{{Folder: ".", Before: "MIT", After: "Apache-2.0"}}, NeedsLicenceReview: true, Digest: digest}, nil
 				case sidecar.DaemonMethodPackRemoval:

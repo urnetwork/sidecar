@@ -77,6 +77,9 @@ func runUrPackUpdate(ctx context.Context, cli *urCli, options docopt.Opts, reque
 		cli.printf("%s", text)
 		return nil
 	}
+	if err := urImportNotices(ctx, cli, request.Network, review.After.Offer); err != nil {
+		return err
+	}
 	question := "Update " + review.Before.Name + " in a new enclave?"
 	if review.NeedsLicenceReview {
 		if len(review.Licences) == 0 {
