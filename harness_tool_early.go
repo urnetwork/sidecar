@@ -38,7 +38,7 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 		self.nextRead++
 		call := NewHarnessPiToolCallBlock(block.toolCall).ToolCall()
 		tool, _, ok := agent.toolSet.tool(call.Name)
-		if !ok || harnessToolTurnWide(tool) || agent.modelToolRefusal(ctx, admission, call) != nil || !agent.foreground() {
+		if !ok || call.Name == harnessToolUr || harnessToolTurnWide(tool) || agent.modelToolRefusal(ctx, admission, call) != nil || !agent.foreground() {
 			self.prefixClosed = true
 			return
 		}

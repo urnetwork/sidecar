@@ -613,10 +613,10 @@ func TestCheckCatalogListsRefusedModelsUnavailable(t *testing.T) {
 }
 
 // A router with one measured direct model and a policy switch at the next broker-catalog join.
-func testInferHarnessModeCheck(t *testing.T) (*testInferCheckWorld, *ComputePolicy, func(policy *ComputePolicy, err error)) {
+func testInferHarnessStrengthCheck(t *testing.T) (*testInferCheckWorld, *ComputePolicy, func(policy *ComputePolicy, err error)) {
 	t.Helper()
 	const pin = `"provider_model_id": "test/model-35b"`
-	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness": "weak", "measured": true`)
 	policy, err := testAttestVerifyDocument(t, document)
 	if err != nil {
 		t.Fatal(err)
@@ -656,7 +656,7 @@ func testInferHarnessModeCheck(t *testing.T) (*testInferCheckWorld, *ComputePoli
 }
 
 // A newer policy with a new direct pin and a different TEE label, for the same canonical names.
-func testInferHarnessModeReplacement(t *testing.T) *ComputePolicy {
+func testInferHarnessStrengthReplacement(t *testing.T) *ComputePolicy {
 	t.Helper()
 	document := bytes.Replace(testAttestPolicyVersion(t, 4), []byte(`"provider_model_id": "test/model-35b"`),
 		[]byte(`"provider_model_id": "test/repinned-model"`), 1)
@@ -669,7 +669,7 @@ func testInferHarnessModeReplacement(t *testing.T) *ComputePolicy {
 }
 
 // Resolves through the listed catalog a Harness uses to build context.
-func testInferHarnessModeResolution(t *testing.T, world *testInferCheckWorld, name string) *InferCatalogResolution {
+func testInferHarnessStrengthResolution(t *testing.T, world *testInferCheckWorld, name string) *InferCatalogResolution {
 	t.Helper()
 	catalog, err := world.router.Catalog(t.Context())
 	if err != nil {
@@ -683,9 +683,9 @@ func testInferHarnessModeResolution(t *testing.T, world *testInferCheckWorld, na
 }
 
 // Admission accepts a separately verified copy of the same policy. A policy that repins the model during admission
-// requires another resolution before the path can receive the new pin and its own mode.
-func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
-	world, measured, changeAfterJoin := testInferHarnessModeCheck(t)
+// requires another resolution before the path can receive the new pin and its own strength.
+func TestCheckHarnessStrengthRefusesPolicyTurnover(t *testing.T) {
+	world, measured, changeAfterJoin := testInferHarnessStrengthCheck(t)
 	request := testInferRequest("directtest-test-model-35b-high", "")
 	equivalent, err := testAttestVerifyDocument(t, measured.Document())
 	if err != nil || equivalent == measured {
@@ -693,12 +693,12 @@ func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
 	}
 	changeAfterJoin(equivalent, nil)
 	call, err := world.router.prepare(t.Context(), request, nil)
-	if err != nil || call.Policy != equivalent || call.Entry.HarnessMode != HarnessModeLean ||
+	if err != nil || call.Policy != equivalent || call.Entry.HarnessStrength != HarnessStrengthWeak ||
 		call.Entry.Remote.ProviderModelId != "test/model-35b" {
-		t.Fatalf("an equivalent verified policy did not preserve the lean model: %+v, %v", call, err)
+		t.Fatalf("an equivalent verified policy did not preserve the weak model: %+v, %v", call, err)
 	}
 
-	repinned := testInferHarnessModeReplacement(t)
+	repinned := testInferHarnessStrengthReplacement(t)
 	changeAfterJoin(repinned, nil)
 	events, err := world.router.Infer(t.Context(), request)
 	refused := testInferErrorOf(t, err, InferErrorModelRefused)
@@ -709,19 +709,19 @@ func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := world.direct.called()
-	if len(calls) != 1 || calls[0].Policy != repinned || calls[0].Entry.HarnessMode != HarnessModeGuided ||
+	if len(calls) != 1 || calls[0].Policy != repinned || calls[0].Entry.HarnessStrength != HarnessStrengthStrong ||
 		calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
-		t.Fatalf("the retried call did not use the new guided selection: %+v", calls)
+		t.Fatalf("the retried call did not use the new strong selection: %+v", calls)
 	}
 }
 
-// A Harness request needs a fresh selection when the same name gains a new pin and mode.
+// A Harness request needs a fresh selection when the same name gains a new pin and strength.
 func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
-	world, measured, _ := testInferHarnessModeCheck(t)
+	world, measured, _ := testInferHarnessStrengthCheck(t)
 	const name = "directtest-test-model-35b-high"
 	request := testInferRequest(name, "")
-	selected := testInferHarnessModeResolution(t, world, name)
-	if selected.Entry.HarnessMode != HarnessModeLean || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
+	selected := testInferHarnessStrengthResolution(t, world, name)
+	if selected.Entry.HarnessStrength != HarnessStrengthWeak || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
 		t.Fatalf("original selection = %+v", selected.Entry)
 	}
 
@@ -735,7 +735,7 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 	}
 	budgetChecks, remoteGates := world.budgets.asked, len(world.policy.operations)
 
-	repinned := testInferHarnessModeReplacement(t)
+	repinned := testInferHarnessStrengthReplacement(t)
 	// The replacement is current even before the router joins its own catalog.
 	world.policy.setPolicy(repinned, nil)
 	events, err := world.router.infer(t.Context(), request, selected)
@@ -746,7 +746,7 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 			events != nil, refused.Reason, world.dispatched(), world.budgets.asked-budgetChecks, len(world.policy.operations)-remoteGates)
 	}
 
-	events, err = world.router.infer(t.Context(), testInferRequest(name, ""), testInferHarnessModeResolution(t, world, name))
+	events, err = world.router.infer(t.Context(), testInferRequest(name, ""), testInferHarnessStrengthResolution(t, world, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,8 +756,8 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 	}
 	calls := world.direct.called()
 	if len(calls) != 1 || world.dispatched() != 1 || calls[0].Name != name || calls[0].Policy != repinned ||
-		calls[0].Entry.HarnessMode != HarnessModeGuided || calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
-		t.Fatalf("the new selection did not dispatch on the replacement pin and mode: %+v", calls)
+		calls[0].Entry.HarnessStrength != HarnessStrengthStrong || calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
+		t.Fatalf("the new selection did not dispatch on the replacement pin and strength: %+v", calls)
 	}
 }
 
@@ -780,10 +780,10 @@ func TestRouterBindsHarnessSelectionThroughPolicyRefresh(t *testing.T) {
 		{stage: "remote work lapsed", reason: InferRefusedRulePolicy, remoteGates: 1},
 	} {
 		t.Logf("checking bound admission at %s", c.stage)
-		world, _, changeAfterJoin := testInferHarnessModeCheck(t)
-		selected := testInferHarnessModeResolution(t, world, name)
+		world, _, changeAfterJoin := testInferHarnessStrengthCheck(t)
+		selected := testInferHarnessStrengthResolution(t, world, name)
 		request := testInferRunRequest(name, NewId())
-		repinned := testInferHarnessModeReplacement(t)
+		repinned := testInferHarnessStrengthReplacement(t)
 		switch c.stage {
 		case "catalog join":
 			changeAfterJoin(repinned, nil)
@@ -928,11 +928,11 @@ func TestRouterRefusesBoundModelAccessWithdrawal(t *testing.T) {
 		},
 	} {
 		t.Logf("withdrawing %s at disclosure", c.stage)
-		world, measured, _ := testInferHarnessModeCheck(t)
-		selected := testInferHarnessModeResolution(t, world, name)
+		world, measured, _ := testInferHarnessStrengthCheck(t)
+		selected := testInferHarnessStrengthResolution(t, world, name)
 		if selected.Name != name || !selected.Entry.matchesPolicyModel() || selected.Entry.policyModel.policy != measured ||
-			selected.Entry.HarnessMode != HarnessModeLean || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
-			t.Fatalf("the disclosure did not begin with the signed lean selection: %+v", selected)
+			selected.Entry.HarnessStrength != HarnessStrengthWeak || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
+			t.Fatalf("the disclosure did not begin with the signed weak selection: %+v", selected)
 		}
 		request := testInferBoundDisclosureRequest(t, world, name, func() { c.withdraw(world) })
 		events, err := world.router.infer(t.Context(), request, selected)
@@ -968,8 +968,8 @@ func TestRouterRefusesBoundPolicyOrCancellationAtModelRecheck(t *testing.T) {
 		{stage: "canceled in replacement policy read", code: InferErrorCanceled, modelReads: 2, policyReads: 1},
 	} {
 		t.Logf("checking %s", c.stage)
-		world, measured, _ := testInferHarnessModeCheck(t)
-		selected := testInferHarnessModeResolution(t, world, name)
+		world, measured, _ := testInferHarnessStrengthCheck(t)
+		selected := testInferHarnessStrengthResolution(t, world, name)
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		request := testInferBoundDisclosureRequest(t, world, name, func() {
@@ -984,7 +984,7 @@ func TestRouterRefusesBoundPolicyOrCancellationAtModelRecheck(t *testing.T) {
 				case "policy lost in model read":
 					world.policy.setPolicy(nil, ErrComputePolicyNotCurrent)
 				case "policy replaced in model read", "canceled in replacement policy read":
-					world.policy.setPolicy(testInferHarnessModeReplacement(t), nil)
+					world.policy.setPolicy(testInferHarnessStrengthReplacement(t), nil)
 				case "canceled in model read":
 					cancel()
 				case "canceled in equivalent policy read":
@@ -1034,9 +1034,9 @@ func TestRouterKeepsBoundAssuranceFloor(t *testing.T) {
 		{initial: ComputeLabelAp, current: ComputeLabelNone},
 	} {
 		t.Logf("changing the network floor from %s to %s", c.initial, c.current)
-		world, measured, _ := testInferHarnessModeCheck(t)
+		world, measured, _ := testInferHarnessStrengthCheck(t)
 		world.block.network = &ComputeNetworkModels{Floor: c.initial, Providers: []string{"*"}}
-		selected := testInferHarnessModeResolution(t, world, name)
+		selected := testInferHarnessStrengthResolution(t, world, name)
 		if !selected.Entry.matchesPolicyModel() || selected.Entry.Label != ComputeLabelAp ||
 			selected.Entry.Remote.ProviderModelId != "chute-test-0001" || !selected.Entry.Label.Meets(c.current) {
 			t.Fatalf("the signed TEE model does not independently meet the observed floor: %+v", selected)
@@ -1075,10 +1075,11 @@ func TestRouterKeepsBoundAssuranceFloor(t *testing.T) {
 }
 
 // Losing the policy during the catalog check or SDK listing hides the remote measurement. Earlier catalogs retain
-// the modes they resolved, and the local model retains its mode from the release.
-func TestCheckCatalogHarnessModeDoesNotSurvivePolicyLoss(t *testing.T) {
-	world, measured, changeAfterJoin := testInferHarnessModeCheck(t)
-	world.router.manifest.Models[0].HarnessMode = HarnessModeLean
+// the strengths they resolved, and the local model retains its strength from the release.
+func TestCheckCatalogHarnessStrengthDoesNotSurvivePolicyLoss(t *testing.T) {
+	world, measured, changeAfterJoin := testInferHarnessStrengthCheck(t)
+	world.router.manifest.Models[0].Measured = true
+	world.router.manifest.Models[0].HarnessStrength = HarnessStrengthWeak
 	before, err := world.router.Catalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -1089,17 +1090,17 @@ func TestCheckCatalogHarnessModeDoesNotSurvivePolicyLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	if entry := testInferJoinedEntry(after.Entries(), "directtest", "test-model-35b"); entry == nil ||
-		entry.HarnessMode != HarnessModeGuided || entry.Unavailable == "" {
+		entry.HarnessStrength != HarnessStrengthStrong || entry.Unavailable == "" {
 		t.Fatalf("the catalog still uses a remote measurement after policy loss: %+v", entry)
 	}
 	if _, err := after.Resolve("directtest-test-model-35b-high", ""); !errors.Is(err, ErrInferModelUnavailable) {
 		t.Fatalf("the catalog still resolves a remote model after policy loss: %v", err)
 	}
-	if entry, err := before.Resolve("directtest-test-model-35b-high", ""); err != nil || entry.Entry.HarnessMode != HarnessModeLean {
+	if entry, err := before.Resolve("directtest-test-model-35b-high", ""); err != nil || entry.Entry.HarnessStrength != HarnessStrengthWeak {
 		t.Fatalf("an existing catalog snapshot changed: %+v, %v", entry, err)
 	}
 
-	checkProjection := func(catalog *InferCatalog, policy *ComputePolicy, mode HarnessMode, available bool, label ComputeLabel, pin string) {
+	checkProjection := func(catalog *InferCatalog, policy *ComputePolicy, strength HarnessStrength, available bool, label ComputeLabel, pin string) {
 		t.Helper()
 		data, err := json.Marshal(InferModelsListingOf(catalog, nil, policy, nil))
 		if err != nil {
@@ -1112,23 +1113,23 @@ func TestCheckCatalogHarnessModeDoesNotSurvivePolicyLoss(t *testing.T) {
 		remote := slices.IndexFunc(listed.Entries, func(entry *InferModelsEntry) bool { return entry.Provider == "directtest" })
 		tee := slices.IndexFunc(listed.Entries, func(entry *InferModelsEntry) bool { return entry.Provider == "teetest" })
 		local := slices.IndexFunc(listed.Entries, func(entry *InferModelsEntry) bool { return entry.Name == "local-gemma-4-e2b-off" })
-		if remote < 0 || listed.Entries[remote].HarnessMode != mode || (listed.Entries[remote].Unavailable == "") != available ||
+		if remote < 0 || listed.Entries[remote].HarnessStrength != strength || (listed.Entries[remote].Unavailable == "") != available ||
 			listed.Entries[remote].Signed != available || listed.Entries[remote].Remote.ProviderModelId != pin {
-			t.Errorf("direct listing did not report mode %s and pin %s with availability and signature %t: %s", mode, pin, available, data)
+			t.Errorf("direct listing did not report strength %s and pin %s with availability and signature %t: %s", strength, pin, available, data)
 		}
 		if tee < 0 || listed.Entries[tee].Label != label || listed.Entries[tee].Signed != available ||
 			(listed.Entries[tee].Unavailable == "") != available {
 			t.Errorf("TEE listing did not report label %s with availability and signature %t: %s", label, available, data)
 		}
-		if local < 0 || listed.Entries[local].HarnessMode != HarnessModeLean || listed.Entries[local].Unavailable != "" {
-			t.Errorf("local listing lost its release mode: %s", data)
+		if local < 0 || listed.Entries[local].HarnessStrength != HarnessStrengthWeak || listed.Entries[local].Unavailable != "" {
+			t.Errorf("local listing lost its release strength: %s", data)
 		}
 	}
-	repinned := testInferHarnessModeReplacement(t)
-	checkProjection(before, measured, HarnessModeLean, true, ComputeLabelAp, "test/model-35b")
-	checkProjection(before, repinned, HarnessModeGuided, false, ComputeLabelAp, "test/model-35b")
-	checkProjection(before, nil, HarnessModeGuided, false, ComputeLabelAp, "test/model-35b")
-	checkProjection(after, nil, HarnessModeGuided, false, ComputeLabelAp, "test/model-35b")
+	repinned := testInferHarnessStrengthReplacement(t)
+	checkProjection(before, measured, HarnessStrengthWeak, true, ComputeLabelAp, "test/model-35b")
+	checkProjection(before, repinned, HarnessStrengthStrong, false, ComputeLabelAp, "test/model-35b")
+	checkProjection(before, nil, HarnessStrengthStrong, false, ComputeLabelAp, "test/model-35b")
+	checkProjection(after, nil, HarnessStrengthStrong, false, ComputeLabelAp, "test/model-35b")
 
 	world.policy.stateLock.Lock()
 	world.policy.policy, world.policy.policyErr = repinned, nil
@@ -1137,5 +1138,5 @@ func TestCheckCatalogHarnessModeDoesNotSurvivePolicyLoss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkProjection(current, repinned, HarnessModeGuided, true, ComputeLabelA1, "test/repinned-model")
+	checkProjection(current, repinned, HarnessStrengthStrong, true, ComputeLabelA1, "test/repinned-model")
 }

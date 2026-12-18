@@ -142,7 +142,7 @@ func TestHarnessTurnReceiptTakesAWholeOutputPart(t *testing.T) {
 }
 
 // A run's signed rows, session_blob pieces skipped: each header verified and chained, each body opened.
-func testHarnessReceiptPartsRows(t *testing.T, store SidecarStore, world *testRecordBodyWorld, logId Id) []testHarnessGuidedRow {
+func testHarnessReceiptPartsRows(t *testing.T, store SidecarStore, world *testRecordBodyWorld, logId Id) []testHarnessStrongRow {
 	t.Helper()
 	pending, err := NewRecordChainStore(store, world.writerId).Pending(logId)
 	if err != nil {
@@ -154,7 +154,7 @@ func testHarnessReceiptPartsRows(t *testing.T, store SidecarStore, world *testRe
 		}
 	}()
 	var previous [32]byte
-	rows := []testHarnessGuidedRow{}
+	rows := []testHarnessStrongRow{}
 	for i, entry := range pending {
 		stored, signed, err := recordSignedHeader(entry.Signed)
 		if err != nil {
@@ -185,7 +185,7 @@ func testHarnessReceiptPartsRows(t *testing.T, store SidecarStore, world *testRe
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows = append(rows, testHarnessGuidedRow{header: header, body: body})
+		rows = append(rows, testHarnessStrongRow{header: header, body: body})
 	}
 	return rows
 }
@@ -247,19 +247,19 @@ func testHarnessReceiptMissedEvents(t *testing.T, runs *RunStore, runId Id) int 
 
 // Calls whose context or output holds a large part are recorded through the Prompt path, and an omitted output part
 // leaves its call a gap.
-func TestHarnessGuidedReceiptRecordsCallsWithParts(t *testing.T) {
+func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
 	for _, scenario := range []string{"whole parts", "omitted output part"} {
-		testHarnessGuidedParts(t, scenario)
+		testHarnessStrongParts(t, scenario)
 	}
 }
 
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
-func testHarnessGuidedParts(t *testing.T, scenario string) {
+func testHarnessStrongParts(t *testing.T, scenario string) {
 	t.Helper()
 	t.Log(scenario)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	infer, _, _ := testInferHarnessModeCheck(t)
+	infer, _, _ := testInferHarnessStrengthCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil

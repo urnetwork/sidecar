@@ -14,6 +14,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -23,6 +24,9 @@ import (
 
 	"github.com/urnetwork/sidecar"
 )
+
+// The same explanation accompanies the model list and the run's recorded strength (§42.5).
+const urHarnessStrengthExplanation = "More structure for smaller models, less for strong ones."
 
 // The control method ur harness show calls.
 const urMethodHarnessShow = "harness.show"
@@ -95,10 +99,12 @@ type urHarnessShowPathRow struct {
 
 // What ur harness show answers.
 type urHarnessShowReply struct {
-	RunId     string               `json:"run_id"`
-	CallCount int                  `json:"call_count"`
-	Nodes     []*urHarnessShowNode `json:"nodes,omitempty"`
-	Call      *urHarnessShowCall   `json:"call,omitempty"`
+	Settings  *sidecar.HarnessModelSettings `json:"harness_settings,omitempty"`
+	Strength  sidecar.HarnessStrength       `json:"harness,omitempty"`
+	RunId     string                        `json:"run_id"`
+	CallCount int                           `json:"call_count"`
+	Nodes     []*urHarnessShowNode          `json:"nodes,omitempty"`
+	Call      *urHarnessShowCall            `json:"call,omitempty"`
 	// The text was withheld: the caller prints to no terminal.
 	Stubbed bool `json:"stubbed,omitempty"`
 }
@@ -186,6 +192,35 @@ func (self *urDaemonNetwork) harnessShow(ctx context.Context, params *urHarnessS
 // The reply for view, the call's rebuild where one was asked, its text only where the caller prints to a terminal.
 func urHarnessShowReplyOf(view *sidecar.SessionRunView, params *urHarnessShowParams, rebuilt *sidecar.SessionRebuilt) *urHarnessShowReply {
 	reply := &urHarnessShowReply{RunId: view.RunId.String(), CallCount: len(view.Calls), Stubbed: !params.Terminal}
+	for _, node := range view.Nodes {
+		if node.Invalid != nil || node.Untrusted || node.Body == nil || sidecar.SessionNodeType(node.Body.GetType()) != sidecar.SessionNodeModelChange {
+			continue
+		}
+		var change struct {
+			Settings *sidecar.HarnessModelSettings `json:"harnessSettings"`
+			Strength sidecar.HarnessStrength       `json:"harnessStrength"`
+			Legacy   string                        `json:"harnessMode"`
+		}
+		if err := json.Unmarshal(node.Body.GetItem(), &change); err != nil || (change.Strength != "" && change.Legacy != "") {
+			continue
+		}
+		if change.Strength != "" {
+			if change.Strength != sidecar.HarnessStrengthStrong && change.Strength != sidecar.HarnessStrengthWeak {
+				continue
+			}
+			if reply.Settings == nil {
+				reply.Settings = change.Settings
+			}
+			reply.Strength = change.Strength
+		} else {
+			switch change.Legacy {
+			case "", "guided":
+				reply.Strength = sidecar.HarnessStrengthStrong
+			case "lean":
+				reply.Strength = sidecar.HarnessStrengthWeak
+			}
+		}
+	}
 	if rebuilt == nil {
 		for _, node := range view.Nodes {
 			row := &urHarnessShowNode{State: string(node.State), Untrusted: node.Untrusted, Type: "unread"}
@@ -298,6 +333,15 @@ func runUrHarnessShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 
 // The reply as a person reads it: on a terminal, each node or message with its text; off one, each as a stub.
 func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
+	switch reply.Strength {
+	case sidecar.HarnessStrengthStrong:
+		cli.printf("Strong harness\n%s\n", urHarnessStrengthExplanation)
+	case sidecar.HarnessStrengthWeak:
+		cli.printf("Weak harness\n%s\n", urHarnessStrengthExplanation)
+	}
+	if line := urHarnessSettingsLine(reply.Settings); line != "" {
+		cli.printf("%s\n", line)
+	}
 	if reply.Call == nil {
 		cli.printf("run %s: %d nodes, %d model calls\n", reply.RunId, len(reply.Nodes), reply.CallCount)
 		for _, node := range reply.Nodes {

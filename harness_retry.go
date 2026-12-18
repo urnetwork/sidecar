@@ -59,7 +59,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 	retries := 0
 	heldRetries := 0
 	compacted := false
-	// one rebuild where the selection changed before admission, on the same model (harness_mode_dispatch.go)
+	// one rebuild where the selection changed before admission, on the same model (harness_strength_dispatch.go)
 	reselected := false
 	keepModel := false
 	for {

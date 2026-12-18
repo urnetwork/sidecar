@@ -1669,11 +1669,11 @@ func testHarnessQuestionDocumentJson(t *testing.T, document *harnessQuestionProm
 	return string(encoded)
 }
 
-// A prompt holds as many of the largest calls §33.5 allows as the larger mode cap admits, in the device's sealed
-// store and in memory, and reads every one back, with the default caps and with a lean cap the bench raised.
+// A prompt holds as many of the largest calls §33.5 allows as the larger strength cap admits, in the device's sealed
+// store and in memory, and reads every one back, with the default caps and with a weak cap the bench raised.
 func TestHarnessAskPersonLargestPromptReadsBack(t *testing.T) {
 	benchSettings := DefaultHarnessSettings()
-	benchSettings.QuestionLeanCallCount = 7
+	benchSettings.QuestionWeakCallCount = 7
 	for _, settings := range []*HarnessSettings{DefaultHarnessSettings(), benchSettings} {
 		for _, journal := range []*harnessQuestionJournal{newHarnessQuestionJournal(nil, settings), testHarnessQuestionStoreJournal(t, settings)} {
 			names := make([]string, journal.recordCount())
@@ -1698,7 +1698,7 @@ func TestHarnessAskPersonLargestPromptReadsBack(t *testing.T) {
 	}
 }
 
-// The journal refuses, before writing, a document it could not read back: one call past the larger mode cap, or
+// The journal refuses, before writing, a document it could not read back: one call past the larger strength cap, or
 // calls past their bytes. The document it had stays. A stored document past the bound reads as invalid.
 func TestHarnessAskPersonJournalRefusesWhatItCouldNotReadBack(t *testing.T) {
 	settings := DefaultHarnessSettings()

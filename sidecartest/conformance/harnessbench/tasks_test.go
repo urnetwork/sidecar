@@ -212,14 +212,14 @@ func TestStageTasksRefusesUnknownInputs(t *testing.T) {
 	}
 }
 
-// Passing runs of every staged scored task in each mode and round, each under its staged profile and limit.
+// Passing runs of every staged scored task in each strength and round, each under its staged profile and limit.
 func testStagedRounds(t *testing.T, provenance Provenance, stage *Stage) []Round {
 	t.Helper()
 	var rounds []Round
 	var runNumber uint64
 	for roundNumber := 1; roundNumber <= 3; roundNumber += 1 {
-		for _, mode := range []Mode{ModeGuided, ModeLean} {
-			round := Round{Number: roundNumber, Mode: mode, Provenance: provenance}
+		for _, strength := range []Strength{StrengthStrong, StrengthWeak} {
+			round := Round{Number: roundNumber, Strength: strength, Provenance: provenance}
 			for _, task := range stage.Tasks {
 				runNumber += 1
 				var runId RunId
@@ -257,7 +257,7 @@ func TestScorePreflightScoresThePartialStage(t *testing.T) {
 				}
 			}
 		}
-		guided, lean, err := ScorePreflight(provenance, rounds)
+		strong, weak, err := ScorePreflight(provenance, rounds)
 		if err != nil {
 			t.Fatalf("%s preflight: %v", billing, err)
 		}
@@ -265,15 +265,15 @@ func TestScorePreflightScoresThePartialStage(t *testing.T) {
 		if chargeMeasured {
 			wantTotalChargeNanoUsd = 63 * 1_000
 		}
-		wantGuided := Score{RunCount: 63, PassedRunCount: 63, TotalChargeNanoUsd: wantTotalChargeNanoUsd, ChargeMeasured: chargeMeasured}
-		wantLean := Score{RunCount: 63, PassedRunCount: 61, TotalChargeNanoUsd: wantTotalChargeNanoUsd, ChargeMeasured: chargeMeasured}
-		if guided != wantGuided || lean != wantLean {
-			t.Errorf("%s preflight scores %+v and %+v, want %+v and %+v", billing, guided, lean, wantGuided, wantLean)
+		wantStrong := Score{RunCount: 63, PassedRunCount: 63, TotalChargeNanoUsd: wantTotalChargeNanoUsd, ChargeMeasured: chargeMeasured}
+		wantWeak := Score{RunCount: 63, PassedRunCount: 61, TotalChargeNanoUsd: wantTotalChargeNanoUsd, ChargeMeasured: chargeMeasured}
+		if strong != wantStrong || weak != wantWeak {
+			t.Errorf("%s preflight scores %+v and %+v, want %+v and %+v", billing, strong, weak, wantStrong, wantWeak)
 		}
 		comparison, err := Compare(provenance, rounds)
-		if _, ok := comparison.Measurement(); err == nil || ok || comparison.Mode() != ModeGuided ||
+		if _, ok := comparison.Measurement(); err == nil || ok || comparison.Strength() != StrengthStrong ||
 			!strings.Contains(err.Error(), "covers 21 tasks, need 32") {
-			t.Errorf("%s: the full comparison took a partial stage: mode %s, error %v", billing, comparison.Mode(), err)
+			t.Errorf("%s: the full comparison took a partial stage: strength %s, error %v", billing, comparison.Strength(), err)
 		}
 	}
 }
@@ -308,20 +308,20 @@ func TestScorePreflightRejectsUnstagedEvidence(t *testing.T) {
 			taskOf(t, &rounds[0], "HB-1").Elapsed = &elapsed
 		}, "exceeded its duration limit"},
 		{"missing task", func(rounds []Round) { rounds[0].Tasks = rounds[0].Tasks[1:] }, "covers 20 tasks, need 21"},
-		{"guided round in lean's place", func(rounds []Round) { rounds[5] = rounds[4] }, "duplicate round"},
+		{"strong round in weak's place", func(rounds []Round) { rounds[5] = rounds[4] }, "duplicate round"},
 		{"other fixtures", func(rounds []Round) { rounds[2].Provenance.FixtureVersion = "fixtures-r2" }, "provenance differs"},
 		{"reused run", func(rounds []Round) { rounds[1].Tasks[0].RunId = rounds[0].Tasks[0].RunId }, "duplicate run id"},
 	}
 	for _, c := range cases {
 		rounds := testStagedRounds(t, provenance, stage)
 		c.mutate(rounds)
-		if guided, lean, err := ScorePreflight(provenance, rounds); err == nil || !strings.Contains(err.Error(), c.wantError) ||
-			(guided != Score{}) || (lean != Score{}) {
-			t.Errorf("%s: got %+v and %+v, error %v, want error containing %q", c.name, guided, lean, err, c.wantError)
+		if strong, weak, err := ScorePreflight(provenance, rounds); err == nil || !strings.Contains(err.Error(), c.wantError) ||
+			(strong != Score{}) || (weak != Score{}) {
+			t.Errorf("%s: got %+v and %+v, error %v, want error containing %q", c.name, strong, weak, err, c.wantError)
 		}
 	}
 	if _, _, err := ScorePreflight(provenance, testStagedRounds(t, provenance, stage)[:5]); err == nil ||
-		!strings.Contains(err.Error(), "got 5 mode rounds, need 6") {
+		!strings.Contains(err.Error(), "got 5 strength rounds, need 6") {
 		t.Errorf("five rounds scored: %v", err)
 	}
 	full, err := StageTasks(StageArgs{Milestone: MilestoneM11, Billing: BillingLocal, EnclaveProfile: true})

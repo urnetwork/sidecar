@@ -174,10 +174,6 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 
 // Threshold compaction keeps the selection that supplied its window through admission of the summary.
 func (self *harnessAgent) compactWithSelection(ctx context.Context, reason string, instructions string, resolution *InferCatalogResolution) error {
-	// the summary's call is admitted under this selection, so the context takes its mode first (harness_mode_dispatch.go)
-	if err := self.alignSelection(ctx, resolution); err != nil {
-		return err
-	}
 	threshold, keep := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
 	if reason == HarnessCompactionManual {
 		keep = 0

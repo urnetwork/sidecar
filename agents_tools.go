@@ -1640,7 +1640,7 @@ func (self *harnessAgentsTool) Tier() string {
 func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsToolCaller {
 	run := call.Run()
 	caller := &AgentsToolCaller{
-		Agent: call.AgentName(), NameFixed: true, Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
+		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
 		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.TaintReasons,
 		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}

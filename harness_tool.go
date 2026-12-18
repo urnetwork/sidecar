@@ -120,6 +120,9 @@ type HarnessCall struct {
 	workspace  *harnessWorkspace
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
+	// Frozen from this run's strength and per-model measurements before the call.
+	parseGates    bool
+	commandSyntax bool
 	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
 	parkable func() bool
 	// The native caller whose lifetime owns pending questions and approvals.

@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Plans a lean context_edit as a new Pi branch. No original node is changed.
+// Plans a weak context_edit as a new Pi branch. No original node is changed.
 // The branch starts with a custom entry naming the leaf it leaves and its own
 // last entry, then copies the path from the first edited turn on, edited, with
 // fresh IDs. The loop publishes it (harness_context_edit.go) only with the
@@ -432,7 +432,7 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		seen[id], parentId = true, id
 	}
 	// A copied entry that names another entry of the suffix by ID (a
-	// tools_load patch's or a mode change's last system entry, an earlier
+	// tools_load patch's or a change in strength's last system entry, an earlier
 	// edit's tail) names its copy, so its own completeness reads the same.
 	for _, node := range branch.entries[1:] {
 		if node.entry.Type() != HarnessPiEntryCustom {
