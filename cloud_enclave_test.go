@@ -218,7 +218,8 @@ func (self *testCloudEnclaveWorld) frame(t *testing.T, encoded []byte) []byte {
 // What the device verifies the world's incarnation under, its VM vm.
 func (self *testCloudEnclaveWorld) args(vm CloudEnclaveVm) *CloudEnclaveVerifyArgs {
 	return &CloudEnclaveVerifyArgs{
-		Approved:  &protocol.EnclaveFields{EnclaveId: self.enclaveId.Bytes(), Provider: EnclaveProviderGcp},
+		Approved:  &protocol.EnclaveFields{EnclaveId: self.enclaveId.Bytes(), Provider: EnclaveProviderGcp, Region: "us-central1"},
+		Region:    "us-central1",
 		Bootstrap: self.bootstrap,
 		Nonce:     slices.Clone(self.verify.nonce),
 		Enrolled:  self.enrolled,
@@ -413,6 +414,8 @@ func TestCloudEnclaveRefusesOtherVmEvidence(t *testing.T) {
 		edit func(args *CloudEnclaveVerifyArgs)
 	}{
 		{name: "a broker's B", edit: func(args *CloudEnclaveVerifyArgs) { args.Bootstrap = broker }},
+		{name: "unsigned region", edit: func(args *CloudEnclaveVerifyArgs) { args.Approved.Region = "" }},
+		{name: "moved VM", edit: func(args *CloudEnclaveVerifyArgs) { args.Region = "europe-west4" }},
 		{name: "another provider", edit: func(args *CloudEnclaveVerifyArgs) { args.Approved.Provider = EnclaveProviderAws }},
 		{name: "no approval", edit: func(args *CloudEnclaveVerifyArgs) { args.Approved = nil }},
 		{name: "B that does not read", edit: func(args *CloudEnclaveVerifyArgs) { args.Bootstrap = append(slices.Clone(args.Bootstrap), 0) }},

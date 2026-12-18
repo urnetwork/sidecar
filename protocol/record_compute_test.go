@@ -155,7 +155,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 
 	testComputeMessageFields(t, testRecordProtoPath, "EnclaveFields", 1, protowire.MaxValidNumber, []string{
 		"1 enclave_id bytes", "2 name string", "3 shape string", "4 provider string", "5 label string",
-		"6 price_per_hour uint64", "7 incarnation uint64", "8 reserve_month uint32", "9 reserve_nano_usd uint64",
+		"6 price_per_hour uint64", "7 incarnation uint64", "8 reserve_month uint32", "9 reserve_nano_usd uint64", "10 region string",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "BudgetFields", 1, protowire.MaxValidNumber, []string{
 		"1 agent_id bytes", "2 period uint32", "3 amount uint64", "4 current uint64",
