@@ -211,7 +211,7 @@ func planHarnessCompactionBranch(path []*harnessContextEditNode, systemId string
 		next := *original
 		if message := original.entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
 			// a result's retention is its original admission's, which only its native form carries (as context_edit's)
-			if original.tool == nil || original.tool.Name != message.ToolName() || sessionMailTool(original.tool.Name) ||
+			if !harnessContextResultMatches(original.tool, message) || sessionMailTool(original.tool.Name) ||
 				(original.tool.Name == WebSearchToolName && original.tool.KeepFalse && len(original.tool.SearchStub) == 0) {
 				return errHarnessCompactionNoBranch
 			}
