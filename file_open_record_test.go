@@ -88,3 +88,30 @@ func TestFileEditorJournalAndReplay(t *testing.T) {
 		t.Fatal("custom message was misclassified")
 	}
 }
+
+// Opening a session file is a person action with that run's scope.
+// Reject a mismatched run and keep standalone opens outside every run.
+func TestFileEditorOpenedLinkScope(t *testing.T) {
+	agentId, runId := NewId(), NewId()
+	link := &protocol.FileLink{Kind: 7, Who: 1, Where: 2, FileId: NewId().Bytes(), SidecarId: NewId().Bytes(), Path: "notes.md"}
+	workspace := &fileWorkspaceTarget{agent: &harnessAgent{id: agentId, run: &HarnessRun{agentId: agentId, runId: runId}}}
+	draft, err := fileOpenedDraft(workspace, link, 123)
+	if err != nil || draft.NoSession || draft.RunId == nil || *draft.RunId != runId || draft.AgentId == nil || *draft.AgentId != agentId || draft.Source != RecordSourceApprover {
+		t.Fatal("lost session scope", err)
+	}
+	if err := RecordBodyValidate(draft.Kind, draft.Body); err != nil {
+		t.Fatal(err)
+	}
+	body := draft.Body.(*protocol.ToolCallBody)
+	if len(body.Links) != 1 || body.Links[0].Who != 1 || len(body.Links[0].AgentId) > 0 {
+		t.Fatal("person attributed to agent")
+	}
+	workspace.agent.id = NewId()
+	if _, err := fileOpenedDraft(workspace, link, 123); err == nil {
+		t.Fatal("mismatched run accepted")
+	}
+	standalone, err := fileOpenedDraft(&fileEvsTarget{}, link, 123)
+	if err != nil || !standalone.NoSession || standalone.AgentId != nil || standalone.RunId != nil {
+		t.Fatal("standalone file attributed to a run")
+	}
+}
