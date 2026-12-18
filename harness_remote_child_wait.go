@@ -11,6 +11,9 @@ import (
 
 // Look up a child only within this parent. A reused name is ambiguous.
 func (self *harnessAgent) linkedChild(name string) (harnessRemoteReference, error) {
+	if self == nil {
+		return nil, nil
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	var result harnessRemoteReference
