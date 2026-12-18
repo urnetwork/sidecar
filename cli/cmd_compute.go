@@ -791,6 +791,18 @@ func urComputeDaysSum(days []*sidecar.ComputeSpendFigures) int64 {
 	return sum
 }
 
+// A personal subscription has counts only. Show the singular for one.
+func urPlanUsageText(count sidecar.PlanUsageCount) string {
+	calls, tokens := "calls", "tokens"
+	if count.Calls == 1 {
+		calls = "call"
+	}
+	if count.Tokens == 1 {
+		tokens = "token"
+	}
+	return fmt.Sprintf("%d %s, %d %s", count.Calls, calls, count.Tokens, tokens)
+}
+
 // A figure with its refunds beside, as §9.13 shows them.
 func urComputeFigureText(figures *sidecar.ComputeSpendFigures) string {
 	if figures == nil {
@@ -827,6 +839,15 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			}
 			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
 				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
+		}
+	}
+	if len(view.Plans) > 0 {
+		cli.printf("Personal plans, included in your subscription\n")
+		for _, usage := range view.Plans {
+			if usage == nil {
+				continue
+			}
+			cli.printf("  %s  %s  last 7 days %s  all time %s\n", sidecar.HarnessSanitizeLine(usage.Plan), sidecar.HarnessSanitizeLine(usage.Model), urPlanUsageText(usage.SevenDays), urPlanUsageText(usage.AllTime))
 		}
 	}
 	for _, service := range view.WithoutCharge {

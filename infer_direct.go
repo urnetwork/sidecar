@@ -494,6 +494,7 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 	charge := self.keep(ctx, call, plan, result, usage, startedAt)
 	if usage != nil {
 		shown := *usage
+		shown.modelExit = call.Egress
 		if charge != nil && charge.Usage != nil {
 			shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
 			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd

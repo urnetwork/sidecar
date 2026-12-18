@@ -799,12 +799,13 @@ message ModelCallBody {                     // model_call (M6)
   uint64 reported_micro_usd = 8;            // the harness's own amount, else 0
   int64 started_millis = 9; uint32 duration_millis = 10;
   AttestationResult attestation = 11;       // remote TEE calls only (DESIGN-COMPUTE §6.8)
-  string route = 12;                        // "local" | "tee" | "direct"; empty on a hook's or a harness's own call
+  string route = 12;                        // "local" | "tee" | "direct" | "plan"; empty on a hook's or a harness's own call
   uint64 catalog_version = 13;              // the broker's catalog version a remote call named
   ModelField platform = 14;                 // evidence 4: the policy profile verified; the model stays evidence 2
   CallContext context = 15;                 // the call's place in the run's session tree (DESIGN-COMPUTE §24.5)
   string tier = 16;                         // "interactive" | "batch" (§6.6.1)
   string seller_choice = 17;                // "picked" | "any_verified" (§6.6.1)
+  string exit = 18;                         // device, auto, auto:<country>, exit:<name> or enclave:<name> (§30.8)
 }
 
 // DESIGN-COMPUTE.md §24.5: a run's session tree, one node an entry, its large parts as blobs, and a model call's place

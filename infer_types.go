@@ -288,7 +288,7 @@ type InferToolCall struct {
 type InferUsage struct {
 	// Recorded by the native Harness only, outside all usage and gateway JSON.
 	planReasoning *planReasoning
-	planExit      ModelEgress
+	modelExit     ModelEgress
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
 	// InferMessagesUsage read each API's): reads, writes and fresh input together.
 	InputTokens  uint64 `json:"input_tokens"`

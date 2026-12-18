@@ -207,7 +207,7 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 	if details.InputDetails.Cached > details.Input || details.OutputDetails.Reasoning > details.Output {
 		return errPlanStream
 	}
-	usage := &InferUsage{InputTokens: details.Input, OutputTokens: details.Output, CachedTokens: details.InputDetails.Cached, ReasoningTokens: details.OutputDetails.Reasoning, planExit: call.Egress}
+	usage := &InferUsage{InputTokens: details.Input, OutputTokens: details.Output, CachedTokens: details.InputDetails.Cached, ReasoningTokens: details.OutputDetails.Reasoning, modelExit: call.Egress}
 	tools := []*InferToolCall{}
 	ids := map[string]bool{}
 	var completed strings.Builder

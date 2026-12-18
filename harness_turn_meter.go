@@ -260,7 +260,6 @@ func harnessMeterBilling(entry *InferCatalogEntry) string {
 // message keeps them before tools start, independently of the batch's outcome.
 type harnessResponseUsage struct {
 	Plan          string      `json:"plan,omitempty"`
-	Exit          ModelEgress `json:"exit,omitempty"`
 	Hedges        uint64      `json:"hedges,omitempty"`
 	HedgeNanoUsd  uint64      `json:"hedgeNanoUsd,omitempty"`
 	ProviderMove  string      `json:"providerMove,omitempty"`

@@ -2560,9 +2560,9 @@ Each call, from the Harness or the gateway, is a `model_call` entry in its run (
 
 ```proto
 message ModelCallBody {                     // RECORD.md section 12, extended
-  // fields 1-10 as RECORD.md
+  // fields 1-10 and 18 as RECORD.md
   AttestationResult attestation = 11;       // remote calls only
-  string route = 12;                        // "local" | "tee" | "direct"
+  string route = 12;                        // "local" | "tee" | "direct" | "plan"
   uint64 catalog_version = 13;
   ModelField platform = 14;                 // evidence 4: the policy profile verified; the model stays evidence 2
   CallContext context = 15;                 // the call's place in the run's session tree (§24.5)
@@ -11059,7 +11059,8 @@ way        offering the other choices; it never leaves by a way the person did n
            change the choice
 policy     a Team's compute.egress may be "any" (the default), "exits", "auto" or "device" and limits what its
            members may choose for every remote model; the picker shows what is refused and why
-record     each call's record names the kind of exit it left by, and for an exit or enclave its name
+record     ModelCallBody.exit = 18 records the chosen exit on each plan and direct call, including its name
+           for an exit or enclave (C-26, QD-1947). Local calls and a harness's own calls leave it empty.
 ```
 
 **ur.io.** A page opens no connection of its own: the key origin's CSP lets it reach URnetwork's hosts alone, and its calls travel over C4 (§7.5, Q-HARN-13). So on ur.io "this device" is not offered, a plan's calls leave by `auto` there unless the person picks an exit, and the picker says so.
@@ -22853,7 +22854,7 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 - **QD-1943 · Filename index (§39.5 and DESIGN §11.14).** Use format 1 kind 5 only in sealed, padded `n/` shards, with an unbucketed manifest at `n/m`. Retain the path locator, entry time and size. Register field 6 for the lowercase hex file ID, 7 for `file`, `folder` or `link`, 8 for space-separated flags in `hidden ignored binary` order and 9 for the lowercase hex writer sidecar ID. Reject mixed kinds and malformed metadata. A truncated locator cannot satisfy an exact lookup. Keep document search separate.
 - **QD-1944 · Templates and imports (§§29.13, 41.5 and 43.5).** Extend ProgramBody with kind 4 for templates and kind 5 for imports. Kind 2 retains its existing meaning. Require exactly the corresponding canonical RFC 8785 bytes field, `template_json` at 16 or `import_json` at 17, and bind it into the execution manifest. Preserve existing program bytes. Inventory `install/` files by digest and include template metadata in `agentx.json`. Keep imports untrusted and verify provenance against the release. Bind the path, branch, repository, version and hash in the optional template member of the kind 29 schedule body.
 - **QD-1946 · Human-only service input (§§25.8, 25.9 and 37.14).** At launch permit stand-ins only in JSON body string values. Reject agent-supplied headers before asking for input. The daemon owns all headers including authorization, cookies, routing and framing. Exclude query parameters, field names, paths and labels. Any future header support requires an explicit service allowlist.
-- **QD-1947 · Selected exit (§6.8 and RECORD §12).** Keep ModelCallBody fields 16 and 17 for `tier` and `seller_choice`. Assign field 18 to `exit` when C-26 declares it. Until then store the selection on the usage entry. A replay must never interpret an existing tier as an exit.
+- **QD-1947 · Selected exit (§6.8 and RECORD §12).** Keep ModelCallBody fields 16 and 17 for `tier` and `seller_choice`. C-26 assigns field 18 to `exit` on the receipt. Older usage entries retain their original selection. A replay must never interpret an existing tier as an exit.
 - **QD-1948 · Pay-as-you-go accounting (§§48.9, 48.10 and 48.17).** Keep private provider evidence under compute-6 on MG-C1 in `compute_paygo_setup` for setup and `compute_paygo_usage` for individual blocks. Clear both as dependents of `compute_paygo`. Create the block and its usage record atomically. Send each block under its stable reference and stop for review if uncertainty outlasts provider deduplication. Match the exact metered compute count to the oldest unassigned usage in that subscription and invoice period. Suspend on failure and reverse only those blocks on final failure. Preserve paid blocks on stale events, other purchases and seats. Use a separate sum meter for Team compute.
 - **QD-1949 · Wait register (Appendix K).** K-120 remains unassigned between K-119 and K-121. Preserve every published number and reject unknown rows at runtime. Add a row only when the design supplies its scope, cause, deadline and default.
 - **QD-1950 · Import details (§§16.3, 43.5 and 43.13).** Preserve field numbers and repeated fields. Use bytes for both SHA-256 digests, uint32 for minutes, uint64 for nano-USD and strings for textual values, including size and the nested environment, licence and featured reference fields. Compute the tree digest over an RFC 8785 JSON array sorted by path, with `path`, Git mode string `100644` or `100755`, and lowercase hex `sha256` for each file. Reject aliases, unsafe or duplicate paths, links, special files and unknown or missing required data. Keep the Go `ProgramImportReference` sealed as in QD-1944. Sharing, preview and setup must agree on the digest.

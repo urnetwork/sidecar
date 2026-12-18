@@ -66,6 +66,8 @@ var testWireLockMessages = []protoreflect.FullName{
 	"urnetwork.sidecar.PollResponse",
 	"urnetwork.sidecar.Signed",
 	"urnetwork.sidecar.WebAuthnEvidence",
+	// C-26 freezes the receipt including placement fields 16 and 17 and exit 18.
+	"urnetwork.sidecar.ModelCallBody",
 }
 
 // The registries and codes whose numbers are permanent once released (§6.11).

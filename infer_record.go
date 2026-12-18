@@ -90,6 +90,19 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		RequestId: args.RequestId,
 		Route:     route,
 	}
+	if route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan {
+		choice := call.Egress
+		if args.Usage != nil && args.Usage.modelExit != "" {
+			choice = args.Usage.modelExit
+		}
+		if choice == "" {
+			choice = ModelEgressAuto
+			if route == RecordModelCallRoutePlan {
+				choice = ModelEgressDevice
+			}
+		}
+		body.Exit = string(choice)
+	}
 	if !args.StartedAt.IsZero() {
 		body.StartedMillis = args.StartedAt.UnixMilli()
 	}

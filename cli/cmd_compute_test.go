@@ -582,3 +582,19 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 		t.Error("a target with no Sidecars serves the compute methods")
 	}
 }
+
+// The ordinary charge line keeps its amount. Personal usage is separate.
+func TestSpendViewShowsPlanRowsUnpriced(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.ComputeSpendView{By: sidecar.ComputeSpendByModel,
+		AllTotal: &sidecar.ComputeSpendFigures{AmountNanoUsd: urComputeNanoUsdPerUsd},
+		Plans:    []*sidecar.PlanUsage{{Plan: "grok", Model: "grok-x", SevenDays: sidecar.PlanUsageCount{Calls: 1, Tokens: 11}, AllTime: sidecar.PlanUsageCount{Calls: 3, Tokens: 39}}}}}
+	cli, out := testUrComputeCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
+		t.Fatalf("%d %s", code, out.stderr)
+	}
+	charges, plans, ok := strings.Cut(out.stdout.String(), "Personal plans")
+	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 7 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
+		t.Fatalf("spend %q", out.stdout)
+	}
+}
