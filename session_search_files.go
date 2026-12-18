@@ -30,6 +30,9 @@ type sessionSearchWorkspace struct {
 // Failure to load redaction policy withholds links, including from the
 // matcher. It never grants access to another device's file system.
 func (self *Sidecar) sessionFileAccess() *sessionSearchAccess {
+	if self.settings == nil || self.settings.Mcp == nil {
+		return nil
+	}
 	secret, err := (&harnessSidecarNetwork{sidecar: self}).SecretMatcher()
 	if err != nil || secret == nil {
 		return nil

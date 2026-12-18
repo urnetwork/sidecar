@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Session file links require both a current identity and an available secret matcher.
 package sidecar
 
 import (
@@ -52,5 +53,28 @@ func TestSessionSearchFilesBounded(t *testing.T) {
 	access.repos[scope] = map[Id]string{one: "ur://n/private/now"}
 	if add() != "ur://n/private/now" {
 		t.Fatal("current repo spelling missing")
+	}
+}
+
+// An unavailable matcher excludes names while signed text searches continue.
+// With the real matcher, a current file resolves only within its own agent.
+func TestSessionSearchFilesRequirePolicy(t *testing.T) {
+	core, workspace, agent := testFileEditorHost(t)
+	snapshot := workspace.names.snapshot()
+	row := snapshot.paths["notes.md"]
+	link := &protocol.FileLink{Where: 2, Kind: 1, Who: 1, SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Path: "old.md"}
+	noPolicy := &Sidecar{settings: &SidecarSettings{}}
+	files := &sessionSearchFiles{limit: 1, agent: &agent, access: noPolicy.sessionFileAccess()}
+	if files.add(t.Context(), link) != "" || len(files.paths) != 0 {
+		t.Fatal("a name escaped without the credential filter")
+	}
+	files.access = core.sessionFileAccess()
+	if got := files.add(t.Context(), link); got != "notes.md" {
+		t.Fatalf("held name %q", got)
+	}
+	other := NewId()
+	files.agent = &other
+	if files.add(t.Context(), link) != "" {
+		t.Fatal("another agent inherited the path")
 	}
 }
