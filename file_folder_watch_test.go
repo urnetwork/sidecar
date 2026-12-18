@@ -231,3 +231,60 @@ func TestFileFindFolderReplacement(t *testing.T) {
 		t.Fatal("new directory redirected active watch")
 	}
 }
+
+// Simulate a parent retargeted between MCP's check and the very first
+// watch. Neither a matching name alone nor a matching inode is enough.
+func TestFileFindFolderAdmissionPin(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := filepath.Join(home, "first", "work"), filepath.Join(home, "second", "work")
+	for _, work := range []string{first, second} {
+		if err := os.MkdirAll(work, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	via := filepath.Join(home, "via")
+	if err := os.Symlink(filepath.Dir(first), via); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(via, "work")
+	expected, err := os.Lstat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(second), via+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(via+"-new", via); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestRemoteHarnessRoster(t)
+	if core.ctx == nil {
+		core.ctx = t.Context()
+	}
+	registry := core.folderSet()
+	root := filepath.ToSlash(second)
+	registry.folders[root] = &fileFolder{deviceId: core.Identity().SidecarId, root: root, anchor: current}
+	for _, refused := range []struct {
+		path string
+		info os.FileInfo
+	}{
+		{path: first, info: expected},
+		{path: first, info: current},
+		{path: second, info: expected},
+		{path: second},
+	} {
+		if err := core.WatchCheckedFilePaths(source, home, refused.path, refused.info, nil); err == nil || registry.registered(source) != nil {
+			t.Fatal("unverified directory acquired a watch")
+		}
+	}
+	if err := core.WatchCheckedFilePaths(source, home, second, current, nil); err != nil || registry.registered(source) != registry.folders[root] {
+		t.Fatalf("verified spelling did not share the existing watch: %v", err)
+	}
+}

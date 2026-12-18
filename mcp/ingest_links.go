@@ -123,7 +123,7 @@ func (self *Ingest) watchFolderWithLock(run *ingestRun) {
 		return
 	}
 	host, ok := run.network.(interface {
-		WatchFilePaths(string, string, func(string, func(string)) (func(), error)) error
+		WatchCheckedFilePaths(string, string, string, os.FileInfo, func(string, func(string)) (func(), error)) error
 	})
 	if !ok {
 		return
@@ -150,7 +150,7 @@ func (self *Ingest) watchFolderWithLock(run *ingestRun) {
 	}
 	// The host pins its resolved root and the original spelling used
 	// by FileFolderIds. Resolving that spelling here would lose the key.
-	_ = host.WatchFilePaths(point.cwd, self.home, func(root string, changed func(string)) (func(), error) {
+	_ = host.WatchCheckedFilePaths(point.cwd, self.home, cwd, info, func(root string, changed func(string)) (func(), error) {
 		return self.fileWatch(root, self.settings.FileEventDirectoryCount, &IngestFileWatchSink{Change: func(change *IngestFileChange) { changed(change.Path) }, Lost: func() { changed("") }})
 	})
 }

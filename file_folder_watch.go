@@ -106,9 +106,27 @@ func (self *Sidecar) WatchFileFolder(folder, home string, watch func(string, fun
 // The daemon can report the specific relative path that changed. An
 // empty path means an overflow, and restarts the scan at the root.
 func (self *Sidecar) WatchFilePaths(folder, home string, watch func(string, func(string)) (func(), error)) error {
+	return self.watchFilePaths(folder, home, "", nil, watch)
+}
+
+// Bind a restore point's checked containment to the same real leaf at
+// registration. A parent may have moved after the containment check.
+func (self *Sidecar) WatchCheckedFilePaths(folder, home, canonical string, expected fs.FileInfo, watch func(string, func(string)) (func(), error)) error {
+	if expected == nil || !expected.IsDir() || !filepath.IsAbs(canonical) {
+		return errHarnessDesignNotAllowed
+	}
+	return self.watchFilePaths(folder, home, filepath.ToSlash(canonical), expected, watch)
+}
+
+// Registration is shared with a person's explicit selection. Only the
+// already checked restore path additionally carries an expected identity.
+func (self *Sidecar) watchFilePaths(folder, home, canonical string, expected fs.FileInfo, watch func(string, func(string)) (func(), error)) error {
 	root, anchor, err := fileFolderAnchor(folder, home)
 	if err != nil {
 		return err
+	}
+	if expected != nil && (canonical != root || !os.SameFile(expected, anchor)) {
+		return errHarnessDesignNotAllowed
 	}
 	identity := self.Identity()
 	if identity == nil || self.ctx == nil {

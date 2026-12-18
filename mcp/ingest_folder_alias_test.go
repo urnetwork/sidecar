@@ -20,7 +20,11 @@ type testIngestFolderWatch struct {
 }
 
 // Remember the argument, independently of what the host later resolves.
-func (self *testIngestFolderWatch) WatchFilePaths(folder, home string, watch func(string, func(string)) (func(), error)) error {
+func (self *testIngestFolderWatch) WatchCheckedFilePaths(folder, home, canonical string, expected os.FileInfo, watch func(string, func(string)) (func(), error)) error {
+	resolved, err := os.Lstat(canonical)
+	if err != nil || !os.SameFile(expected, resolved) {
+		return os.ErrPermission
+	}
 	self.watched = folder
 	return nil
 }
