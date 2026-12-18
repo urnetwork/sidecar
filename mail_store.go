@@ -53,11 +53,10 @@
 //	holder   readAtHolder, writeAtHolder and listAtHolder (mailStoreAtHolder) read, write and list at the holder alone,
 //	         never the cache or the queue: what or/'s hand-off commits through (mail_smtp_mailbox.go's
 //	         WriteOutcomesAtHolder), and what o/ and or/ list, so no prover host judges an entry from the cache; and
-//	         what the sent copy's writers list through (mailStoreListedAtHolder), so no copy is planned from the cache's
-//	         listing and a send away from the holder fails closed at the copy (question
-//	         storage-mail-outbox-away-list-sent-copy-conflict)
+//	         what a copy followed by a separate deposit uses. A copy sharing one push with o/ and or/ may plan from
+//	         the cache. Its watcher retries at the holder after a conflict (QD-1897, QD-2010)
 //	queued   queuedPaths names the paths a waiting change of this repo and ref writes: what o/ lists while the holder
-//	         is away (SmtpHolderMailbox.ListQueuedOutbox)
+//	         is away (SmtpHolderMailbox.ListQueuedOutbox), except entries still waiting on their copy
 //
 // Every other store writes online and reads waiting as above, and on a hosted store, an island and the holder's own
 // nothing queues. A write that may have reached the holder before it went away and then queued again is held to the
@@ -270,11 +269,28 @@ func (self *mailStoreHeldHere) queuedPaths(ctx context.Context, directory string
 	return nil, nil
 }
 
-// A store whose listings are the holder's alone (mailStoreAtHolder.listAtHolder), its reads and writes the store's own:
-// what the sent copy's writers list through (mail_send.go's keepSentCopy), so no copy is planned from the cache's
-// listing while the holder is away.
+// The holder's copy writer. A separate deposit requires a committed copy. A conflict retry also needs the
+// holder's current segments and must never make a second waiting change.
 type mailStoreListedAtHolder struct {
 	mailStore
+}
+
+// The holder's current segment, including any appends since the conflict.
+func (self *mailStoreListedAtHolder) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	return mailStoreHolderOf(self.mailStore).readAtHolder(ctx, path, maxByteCount)
+}
+
+// Only a committed copy can release a separate deposit on resumption.
+func (self *mailStoreListedAtHolder) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	if store, ok := self.mailStore.(*mailEvsStore); ok {
+		return store.readBlob(ctx, path, maxByteCount, true)
+	}
+	return self.mailStore.ReadBlob(ctx, path, maxByteCount)
+}
+
+// A holder leaving between the listing and the write must leave the copy unqueued.
+func (self *mailStoreListedAtHolder) Write(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
+	return mailStoreHolderOf(self.mailStore).writeAtHolder(ctx, writes)
 }
 
 // See mailStoreAtHolder.listAtHolder.
@@ -332,6 +348,8 @@ type mailEvsStore struct {
 	settings *MailStoreSettings
 	// The outbox's store (mailOutboxStore): the file header's write and read rows.
 	outbox bool
+	// On one send's private copy only, seal its conflict retry before publishing the waiting change.
+	beforeQueue func(queueId Id, source evsCacheStoreRef) error
 }
 
 // The store over repo's ref named refName, main when nil; nil settings are the default.
@@ -396,7 +414,12 @@ func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount in
 // ReadHead's verified newest version, held to maxByteCount, into a blob of its own budget in the client's sealed
 // store: nothing reaches the blob before the version is whole and checked (evs_read.go).
 func (self *mailEvsStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
-	if self.outbox {
+	return self.readBlob(ctx, path, maxByteCount, false)
+}
+
+// A fresh read bypasses both the queued change and the head cache.
+func (self *mailEvsStore) readBlob(ctx context.Context, path string, maxByteCount int64, fresh bool) (*Blob, uint64, error) {
+	if self.outbox && !fresh {
 		content, version, queued, err := self.readQueued(path, maxByteCount)
 		if queued {
 			return content, version, err
@@ -407,7 +430,7 @@ func (self *mailEvsStore) ReadBlob(ctx context.Context, path string, maxByteCoun
 	content, err := writeBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), func(writer *BlobWriter) error {
 		writer.SetLimit(max(maxByteCount, 0))
 		var err error
-		info, err = self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, NoWait: self.outbox}, writer, segment)
+		info, err = self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, NoWait: self.outbox, Fresh: fresh}, writer, segment)
 		return err
 	})
 	if errors.Is(err, ErrBlobTooLarge) {
@@ -437,7 +460,7 @@ func (self *mailEvsStore) List(ctx context.Context, directory string) ([]string,
 // See mailStoreAtHolder: List's answer where the holder gave it, and the holder's absence where the cache did. The
 // cache's answer carries no dial error, so the absence's Err is nil.
 func (self *mailEvsStore) listAtHolder(ctx context.Context, directory string) ([]string, error) {
-	listing, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Path: directory})
+	listing, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Path: directory, Fresh: true, NoWait: true})
 	if err != nil {
 		return nil, err
 	}
@@ -679,6 +702,11 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 			State: EvsQueueWaiting, Source: &source,
 		}
 		queue.noteHolderWithLock(record, offline)
+		if self.beforeQueue != nil {
+			if err := self.beforeQueue(queueId, source); err != nil {
+				return nil, err
+			}
+		}
 		return queue.stageWithLock(store, record, nil, func() error {
 			for i, write := range writes {
 				if write.Remove {
@@ -756,6 +784,12 @@ func (self *mailEvsStore) queuedPaths(ctx context.Context, directory string) ([]
 		if entry.Kind != EvsQueueKindFile || entry.RepoId != self.repo.repoId || !bytes.Equal(evsQueueRefName(entry.RefName), refName) {
 			continue
 		}
+		if directory == mailOutboxFamily && slices.ContainsFunc(entry.Paths, func(path string) bool {
+			return strings.HasPrefix(path, mailMessageFamily+"/")
+		}) {
+			// An offline prover cannot release this entry. A conflict on i/ or f/ may still refuse its copy.
+			continue
+		}
 		for _, path := range entry.Paths {
 			if strings.HasPrefix(path, directory+"/") && !slices.Contains(paths, path) {
 				paths = append(paths, path)
@@ -782,7 +816,7 @@ func (self *mailEvsStore) writeOnline(ctx context.Context, writes []*mailStoreWr
 		}
 	}
 	for attempt := 0; ; attempt += 1 {
-		result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: pathWrites})
+		result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: pathWrites, singlePush: true})
 		if err == nil {
 			return result.PathVersions, nil
 		}

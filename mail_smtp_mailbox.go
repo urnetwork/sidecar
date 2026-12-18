@@ -26,7 +26,8 @@
 //	         the outbox's (mail_store.go's write, read and holder rows): its writes wait in the write queue while the
 //	         holder is away, and WriteOutcomesAtHolder reads or/ at the holder and writes it there, held to that read,
 //	         or answers ErrSmtpMailboxHolderAway, or ErrSmtpMailboxNotTaken where take refuses the holder's record or
-//	         another host's write moved it first. ListQueuedOutbox names the o/ entries the device's queue holds. An or/
+//	         another host's write moved it first. ListQueuedOutbox names only queued o/ entries that do not depend
+//	         on a copy in the same change (QD-1897). An or/
 //	         read the holder cannot answer, for an entry whose o/ only the device's queue holds, reads as no record: none
 //	         but this device's own can stand for it. WriteOutcomes joins that record to the entry's o/ change while the
 //	         change waits (mail_store.go's join row), so the holder takes the entry and the record in one push (QD-1885)

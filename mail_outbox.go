@@ -197,11 +197,11 @@ func mailOutboxStandingAllows(status *AbuseStatus) bool {
 // network that may send no internet mail; any other error leaves the entry unwritten or, where the write's answer was
 // lost, maybe written, which a Queue under the same key settles.
 func (self *MailOutbox) Queue(ctx context.Context, args *MailOutboxQueueArgs) (*MailOutboxQueued, error) {
-	return self.queue(ctx, args, false)
+	return self.queue(ctx, args, false, nil)
 }
 
 // The queue commit. A reserved send calls it while it owns the device's checkpoint.
-func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, composing bool) (*MailOutboxQueued, error) {
+func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, composing bool, sent *mailSendCopy) (*MailOutboxQueued, error) {
 	if args == nil {
 		return nil, ErrMailOutboxInvalid
 	}
@@ -248,6 +248,20 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	} else if queued != nil {
 		return queued, nil
 	}
+	if sent != nil {
+		// A reserved caller may resume after EVS refused a stale segment but before the watcher could
+		// replay it. Keep that sealed envelope under its original signature and deadline.
+		pending, err := self.client.pendingSentResult(ctx, self.mailbox, sent.sendId)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, err)
+		}
+		if pending != nil {
+			if !bytes.Equal(args.EffectKey, pending.EffectKey) {
+				return nil, ErrMailSendUncertain
+			}
+			return &MailOutboxQueued{EffectKey: pending.EffectKey, SendId: sent.sendId}, nil
+		}
+	}
 	if busy {
 		return nil, ErrMailSendUncertain
 	}
@@ -279,7 +293,11 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 		return nil, fmt.Errorf("%w: a message past the outbox's bound", ErrMailOutboxInvalid)
 	}
 	testHookBarrier("mail.outbox.queue.before", "")
-	_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
+	if sent != nil {
+		err = self.writeSentCopy(ctx, sent, args, signed)
+	} else {
+		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
+	}
 	testHookBarrier("mail.outbox.queue.after", "")
 	if err == nil {
 		sendId, _ := mailOutboxSendIdOfSource(message)

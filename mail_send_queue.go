@@ -186,6 +186,22 @@ func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (m
 type mailSendOutboxQueue struct {
 	outbox *MailOutbox
 	sender string
+	sent   *mailSendCopy
+}
+
+// Pins the choice of store through the write, including a holder leaving after an online listing.
+func (self *mailSendOutboxQueue) withSentCopy(ctx context.Context, sent *mailSendCopy) (context.Context, bool) {
+	store, ok := self.outbox.store.(*mailEvsStore)
+	if !ok || !store.outbox {
+		return ctx, false
+	}
+	client := store.repo.client
+	ctx, endpoint := client.http.withQueueEndpoint(ctx)
+	if _, remote := client.cacheHolderOf(endpoint); !remote {
+		return ctx, false
+	}
+	self.sent = sent
+	return ctx, true
 }
 
 // See mailSendQueue.
@@ -197,11 +213,11 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 		Source:           args.message,
 		Flags:            args.flags,
 		ApprovalNotAfter: args.notAfter,
-	}, true)
+	}, true, self.sent)
 	switch {
 	case err == nil:
 		return queued, MailSendQueued, nil
-	case errors.Is(err, ErrMailSendUncertain):
+	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
 		return nil, "", err
 	case errors.Is(err, ErrMailOutboxStanding):
 		return nil, MailSendInternetRefused, nil
