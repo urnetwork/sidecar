@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // A native turn through the Harness loop and the local approval gate.
-// The router, test journal, model logits and effects stay in memory.
+// The router, test journal, model logits and effects are local fixtures.
 package sidecar
 
 import (
@@ -146,4 +146,63 @@ func TestSafetyWorkflowTurn(t *testing.T) {
 		harnessTextCall("Checked."),
 	)
 	CheckSafetyWorkflowTurn(t, router, harnessTestModel)
+}
+
+// Two callers can present one approval while its effect is running.
+// They observe the same effect but only the first announces a decision.
+func TestSafetyWorkflowImmediateNoteOnce(t *testing.T) {
+	world := newTestSafetyDecisionWorld(t)
+	stored := world.fetchAction("https://docs.example/a?q=1")
+	first, joined := world.action(stored), world.action(stored)
+	world.effect.running = make(chan struct{})
+	world.effect.release = make(chan struct{})
+	release := world.effect.release
+	defer func() {
+		if release != nil {
+			close(release)
+		}
+	}()
+	same := make(chan struct{}, 1)
+	world.gate.flights.onJoin = func(key string) { same <- struct{}{} }
+	ctx, cancel := context.WithTimeout(t.Context(), testSafetyWait)
+	defer cancel()
+	done := make(chan error, 2)
+	go func() { done <- world.gate.Authorize(ctx, first, nil) }()
+	select {
+	case <-world.effect.running:
+	case err := <-done:
+		t.Fatal("no first use", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	go func() { done <- world.gate.Authorize(ctx, joined, nil) }()
+	select {
+	case <-same:
+	case err := <-done:
+		t.Fatal("second use did not join the first", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(release)
+	release = nil
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if first.Outcome == nil || first.Outcome.automatic == nil || first.Outcome.automatic.approvalId != world.onlyAuto().request.ApprovalId() ||
+		joined.Outcome == nil || joined.Outcome.automatic != nil {
+		t.Fatal("expected exactly one note for the original approval")
+	}
+	world.effect.running, world.effect.release = nil, nil
+	retry := world.action(stored)
+	testGateExpectOutcome(t, "a later use", world.gate.Authorize(ctx, retry, nil), retry, ApprovalOutcomeDone)
+	if runs, effects := world.effect.counts(); retry.Outcome.automatic != nil || runs != 1 || effects != 1 {
+		t.Fatal("replayed the note or its effect", runs, effects)
+	}
 }

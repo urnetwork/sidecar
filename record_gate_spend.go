@@ -56,6 +56,8 @@ type approvalSpendPlan struct {
 	// the decisions the use spends on, each its Signed as stored, and their earliest not_after
 	decisions      [][]byte
 	notAfterMillis int64
+	// Only the sole decision on the first use can supply a run note.
+	automatic *approvalAutoReceipt
 	// step 3's stale: the run is tainted and the request was not
 	stale bool
 }
@@ -249,6 +251,12 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	}
 	plan.reserve = reserve
 	plan.retry = !created
+	if created && len(decisions) == 1 {
+		decision := decisions[0].Decision
+		if verdict := decision.GetAutoVerdict(); decision.GetChannel() == uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO) && decision.GetAuto() && verdict != nil {
+			plan.automatic = &approvalAutoReceipt{approvalId: approvalId, reason: verdict.GetReason(), score: verdict.GetScore()}
+		}
+	}
 	return plan, nil
 }
 
@@ -262,6 +270,7 @@ func (self *ApprovalGate) runEffect(ctx context.Context, action *SidecarAction, 
 	if err := self.recordOutcome(approvalId, plan.reserve, outcome, action.RunId); err != nil {
 		return nil, err
 	}
+	outcome.automatic = plan.automatic
 	return outcome, nil
 }
 
@@ -399,6 +408,9 @@ func (self *approvalFlights) do(ctx context.Context, key string, run func() (*Si
 		return nil, flight.err
 	}
 	outcome := *flight.outcome
+	if !leader {
+		outcome.automatic = nil
+	}
 	outcome.EffectRef = bytes.Clone(flight.outcome.EffectRef)
 	return &outcome, flight.err
 }
