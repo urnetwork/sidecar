@@ -64,10 +64,11 @@ func (self *testUrModelsStand) methods() []*sidecar.DaemonMethod {
 		sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsPull, sidecar.DaemonMethodModelsRemove,
 		sidecar.DaemonMethodModelsSettings, sidecar.DaemonMethodModelsSet, sidecar.DaemonMethodModelsEgresses,
 		sidecar.DaemonMethodInferRun,
+		"runs.list", "runs.offers", "runs.start", "runs.steer", "runs.stop", "runs.answer",
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name:    name,
-			Confirm: name == sidecar.DaemonMethodModelsSet,
+			Confirm: name == sidecar.DaemonMethodModelsSet || name == "runs.answer",
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				reply, notifications := func() (any, []any) {
 					self.stateLock.Lock()

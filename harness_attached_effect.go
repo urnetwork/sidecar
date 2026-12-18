@@ -101,7 +101,9 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		if err != nil {
 			return nil, nil, err
 		}
-		matches, err := request.start().match(choices)
+		start := request.start()
+		start.Offer = caller.attachedOffer
+		matches, err := start.match(choices)
 		if err != nil {
 			return nil, nil, err
 		}

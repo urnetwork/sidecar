@@ -181,6 +181,8 @@ type AgentsToolCaller struct {
 	// Reads the calling run’s live service mark. An attached model outside
 	// the gateway cannot receive a limited-use request.
 	LimitedUse func() bool
+	// The one session chosen from a daemon listing. Only a local control command sets this.
+	attachedOffer string
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string
