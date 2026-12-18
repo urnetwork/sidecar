@@ -43,13 +43,17 @@ func (self *ProgramImportNoticeScope) notice(ref *ProgramImportReference, warnin
 		warning == nil || ref.Name != ref.Fields.Featured.Name || featuredWithdrawal([]ProgramFeaturedDelisting{*warning}, ref.Name, ref.Fields.Commit) == nil {
 		return nil, nil, ErrProgramImportChanged
 	}
+	identity, err := ref.reviewIdentity()
+	if err != nil {
+		return nil, nil, err
+	}
 	binding := struct {
 		Member    Id                        `json:"member"`
 		Device    Id                        `json:"device"`
 		Version   Id                        `json:"version"`
-		Reference *ProgramImportReference   `json:"reference"`
+		Reference ProgramSha256             `json:"reference"`
 		Warning   *ProgramFeaturedDelisting `json:"warning"`
-	}{self.MemberId, self.DeviceId, self.EntryId, ref, warning}
+	}{self.MemberId, self.DeviceId, self.EntryId, identity, warning}
 	raw, err := programCanonicalJson(binding)
 	if err != nil {
 		return nil, nil, err

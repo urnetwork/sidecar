@@ -196,7 +196,19 @@ func (self *ProgramImportUpdate) digest() (ProgramSha256, error) {
 	}
 	value := *self
 	value.Digest = ProgramSha256{}
-	data, err := json.Marshal(&value)
+	before, err := self.Before.reviewIdentity()
+	if err != nil {
+		return ProgramSha256{}, err
+	}
+	after, err := self.After.Reference.reviewIdentity()
+	if err != nil {
+		return ProgramSha256{}, err
+	}
+	data, err := json.Marshal(struct {
+		Before  ProgramSha256        `json:"before"`
+		After   ProgramSha256        `json:"after"`
+		Display *ProgramImportUpdate `json:"display"`
+	}{before, after, &value})
 	if err != nil {
 		return ProgramSha256{}, ErrProgramImportChanged
 	}

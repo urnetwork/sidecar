@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -82,4 +83,28 @@ func (self *ProgramStore) replaceImport(ctx context.Context, previous *ProgramVe
 	}
 	state.programId = next.Id
 	return nil
+}
+
+// Compare deterministic field bytes, never protobuf's internal cache or a
+// JSON number rounded by transport. The approved detail includes the name
+// and entire settings message. The remaining coordinates stay local.
+func (self *ProgramImportReference) reviewIdentity() (ProgramSha256, error) {
+	if self == nil || self.Fields == nil {
+		return ProgramSha256{}, ErrProgramImportChanged
+	}
+	detail, err := (proto.MarshalOptions{Deterministic: true}).Marshal(self.detail())
+	if err != nil {
+		return ProgramSha256{}, ErrProgramImportChanged
+	}
+	raw, err := programCanonicalJson(struct {
+		Detail   []byte `json:"detail"`
+		Task     string `json:"task"`
+		Enclave  string `json:"enclave"`
+		Snapshot string `json:"snapshot"`
+		Removed  bool   `json:"removed"`
+	}{detail, self.Task, self.Enclave, self.Snapshot, self.Removed})
+	if err != nil {
+		return ProgramSha256{}, err
+	}
+	return sha256.Sum256(raw), nil
 }

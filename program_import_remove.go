@@ -76,11 +76,15 @@ func (self *ProgramSettings) removal(ctx context.Context, name string) (*Program
 	if err != nil {
 		return nil, nil, nil, Id{}, err
 	}
+	identity, err := ref.reviewIdentity()
+	if err != nil {
+		return nil, nil, nil, Id{}, err
+	}
 	raw, err := programCanonicalJson(struct {
-		Version   Id                      `json:"version"`
-		Reference *ProgramImportReference `json:"reference"`
-		Action    []byte                  `json:"action"`
-	}{target.EntryId, ref, action.Bytes})
+		Version   Id            `json:"version"`
+		Reference ProgramSha256 `json:"reference"`
+		Action    []byte        `json:"action"`
+	}{target.EntryId, identity, action.Bytes})
 	if err != nil {
 		return nil, nil, nil, Id{}, err
 	}
