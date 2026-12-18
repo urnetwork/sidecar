@@ -927,7 +927,9 @@ type CanonicalAction struct {
 	// kinds 19 to 29, and for kind
 	// 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
 	// (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
-	// (QD-1867); approvers that do not know a version refuse it
+	// (QD-1867). Version 8 is kind 15's requested Harness grant
+	// alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+	// Approvers that do not know a version refuse it.
 	Scope         bool   `protobuf:"varint,13,opt,name=scope,proto3" json:"scope,omitempty"` // a multi-use template (16.6)
 	RepoId        []byte `protobuf:"bytes,14,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
 	Path          string `protobuf:"bytes,15,opt,name=path,proto3" json:"path,omitempty"`

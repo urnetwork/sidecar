@@ -666,12 +666,12 @@ func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 			},
 			err: ErrRecordStoredInvalid,
 		},
-		"action version 8": {
+		"action version 9": {
 			change: func(request *protocol.ApprovalRequest) {
 				// 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01), 6 with §13.17's v1 (QD-1510) and 7
-				// with BR5 (QD-1867), so 8 stands for a version this build does not know
+				// with BR5 (QD-1867). Version 8 is the requested Harness grant, so 9 remains unknown.
 				action := testRecordDnsAction()
-				action.Version = 8
+				action.Version = 9
 				request.CanonicalAction = testRecordStored(t, action)
 				payloadSha256 := ApprovalPayloadSha256(request.CanonicalAction)
 				actionId := ApprovalActionId(Id(request.ApprovalId), request.CanonicalAction)

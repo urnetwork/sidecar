@@ -242,7 +242,7 @@ func (self *ConfigSpendState) Govern(action *StoredCanonicalAction, spender Id, 
 		request:          match.Rule,
 		ask:              ask,
 		now:              now,
-		approvers:        self.acl.ResolveApprovers(match.Rule.GetApproverAtoms(), AclSidecarSubject(spender), ask.Dst, now),
+		approvers:        self.acl.grantApprovers(match.Rule, ask, now),
 		count:            max(1, int(match.Rule.GetApprovers())),
 		adminOnly:        adminOnly,
 		touchedMemberIds: touchedMemberIds,
@@ -295,6 +295,10 @@ func (self *configSpendRule) ClauseAdmin(memberId Id) bool {
 // At least one admin among the approvers wherever the grant needs one, or the destinations' one owner approving as
 // autogroup:dst-owner for reach to its own devices (owner decision 180).
 func (self *configSpendRule) AdminClauseMet(memberIds []Id) bool {
+	if self.ask.harnessRequest() {
+		owner := self.acl.harnessRequestOwner(self.request, self.ask, self.now)
+		return owner != (Id{}) && slices.Contains(memberIds, owner)
+	}
 	if !self.adminNeeded() {
 		return true
 	}

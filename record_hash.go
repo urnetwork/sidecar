@@ -308,6 +308,12 @@ func parseStoredCanonicalAction(stored []byte, known func(version uint32) bool) 
 	if err := canonicalActionCheck(action, known); err != nil {
 		return nil, err
 	}
+	if action.GetVersion() == canonicalActionVersionHarnessGrant {
+		canonical, err := proto.MarshalOptions{Deterministic: true}.Marshal(action)
+		if err != nil || !bytes.Equal(canonical, stored) {
+			return nil, fmt.Errorf("%w: noncanonical Harness grant", ErrRecordStoredInvalid)
+		}
+	}
 	if action.GetVersion() == canonicalActionVersionCompute {
 		// what only the stored bytes say: a kind-24 send's hash over field 46 as stored (DESIGN-COMPUTE §16.3)
 		if err := approvalComputeStoredCheck(action, stored); err != nil {
@@ -408,6 +414,9 @@ func parseStoredApprovalRequest(stored []byte, known func(version uint32) bool) 
 	}
 	if err := approvalRequestDetailCheck(request, action); err != nil {
 		return nil, err
+	}
+	if action.Action.GetVersion() == canonicalActionVersionHarnessGrant && !bytes.Equal(action.Action.GetSubject(), request.GetRequesterSidecarId()) {
+		return nil, fmt.Errorf("%w: another Harness requester", ErrRecordStoredInvalid)
 	}
 	if err := approvalRequestUsesCheck(request, action); err != nil {
 		return nil, err
