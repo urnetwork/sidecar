@@ -65,6 +65,8 @@ type PlanLogin struct {
 	WaitAtLimit bool `json:"wait_at_limit,omitempty"`
 	// While limited, the reset time in Unix milliseconds. Zero otherwise.
 	LimitedUntilMs int64 `json:"limited_until_ms,omitempty"`
+	// Advisory reports from other desktops. Only local sealed grants confer access.
+	Reports []PlanGatewayReport `json:"reports,omitempty"`
 	// Last usable model list in the person's sealed login. An empty list can be current.
 	ModelsAtMs int64             `json:"models_at_ms,omitempty"`
 	Models     []planListedModel `json:"models,omitempty"`
@@ -150,6 +152,19 @@ func (self *Connection) checkPlan(settings *OauthSettings) error {
 		}
 		if err := login.AccessToken.check(settings.Seal); err != nil {
 			return refuse("an access token that does not hold to the seal's format")
+		}
+	}
+	if len(login.Reports) > settings.DefinitionListMaxCount {
+		return refuse("too many desktop reports")
+	}
+	for index, report := range login.Reports {
+		if report.DeviceId == (Id{}) || slices.ContainsFunc(login.Reports[:index], func(other PlanGatewayReport) bool { return other.DeviceId == report.DeviceId }) {
+			return refuse("a desktop report without its own device")
+		}
+		for i, harness := range report.Harnesses {
+			if harness != HarnessModelsCodex && harness != HarnessModelsClaudeCode || slices.Contains(report.Harnesses[:i], harness) {
+				return refuse("an unrecognized or repeated harness in a desktop report")
+			}
 		}
 	}
 	for index, host := range login.Hosts {
