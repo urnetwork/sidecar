@@ -39,12 +39,18 @@ func TestProgramScheduleRunnerNeedsSponsorVault(t *testing.T) {
 			t.Fatal(phase.name, "runner could edit programs")
 		}
 		member, id, ok := recordProgramRunnerVault(auth, runner.sidecarId)
-		allowed := auth.Reads(vault, runner.sidecarId) && auth.Writes(vault, runner.sidecarId)
-		if ok != allowed || ok && (member != net.member || id != vault) {
-			t.Fatal(phase.name, "schedule did not follow actual rights", member, id, ok, allowed)
+		if !auth.Reads(vault, runner.sidecarId) || !auth.Writes(vault, runner.sidecarId) ||
+			!ok || member != net.member || id != vault {
+			t.Fatal(phase.name, "eligible signed runner missing its sponsor's vault", member, id, ok)
 		}
-		t.Log(phase.name, "runner has both sponsor vault rights", allowed)
-		testProgramRunnerHeader(t, auth, runner, net.sponsorDevice, vault, at, allowed)
+		testProgramRunnerHeader(t, auth, runner, net.sponsorDevice, vault, at, true)
+		for _, missing := range []string{"read", "write"} {
+			denied := &testProgramRunnerAuth{RecordAuthView: auth, missing: missing}
+			if _, _, ok := recordProgramRunnerVault(denied, runner.sidecarId); ok {
+				t.Fatal(phase.name, "runner without", missing)
+			}
+			testProgramRunnerHeader(t, denied, runner, net.sponsorDevice, vault, at, false)
+		}
 		expired := time.UnixMilli(phase.state.SidecarRow(runner.sidecarId).GetNotAfter())
 		if _, _, ok := recordProgramRunnerVault(newConfigRecordAuth(phase.state, expired), runner.sidecarId); ok {
 			t.Fatal(phase.name, "retained runner past its admission")
@@ -103,4 +109,26 @@ func testProgramRunnerHeader(t *testing.T, auth RecordAuthView, runner, sponsor 
 		header.Kind = uint32(kind)
 		verify(runner, false)
 	}
+}
+
+// Remove one right at a time without changing the signed admission or the
+// record's policy pin. A read-only or deposit-only proof cannot claim a run.
+type testProgramRunnerAuth struct {
+	RecordAuthView
+	missing string
+}
+
+// Preserve the original historical role for these negative cases.
+func (self *testProgramRunnerAuth) programRunnerVault(runner Id) (Id, Id, bool) {
+	return self.RecordAuthView.(*configRecordAuth).programRunnerVault(runner)
+}
+
+// A missing read is distinct from a missing write.
+func (self *testProgramRunnerAuth) Reads(repoId Id, sidecarId Id) bool {
+	return self.missing != "read" && self.RecordAuthView.Reads(repoId, sidecarId)
+}
+
+// An independently withdrawn write cannot be inferred from membership.
+func (self *testProgramRunnerAuth) Writes(repoId Id, sidecarId Id) bool {
+	return self.missing != "write" && self.RecordAuthView.Writes(repoId, sidecarId)
 }

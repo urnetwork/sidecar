@@ -148,10 +148,10 @@ func TestSafetyEnclaveLocalAdmission(t *testing.T) {
 		allowed := auth.Reads(vault, actor.sidecarId) && auth.Writes(vault, actor.sidecarId)
 		role := approvalEnclaveFor(states, actor.sidecarId, request, at)
 		expected := &approvalEnclaveActor{state: phase.state, daemon: actor.sidecarId, member: net.member, vault: vault}
-		if (role != nil) != allowed || role != nil && *role != *expected {
+		if !allowed || role == nil || *role != *expected {
 			t.Fatal(phase.name, "classification failed to respect the actual vault rights", allowed)
 		}
-		if approvalEnclaveSpendable(states, actor.sidecarId, request, kept, at, kept[0].stored) != allowed ||
+		if !approvalEnclaveSpendable(states, actor.sidecarId, request, kept, at, kept[0].stored) ||
 			approvalEnclaveSpendable(states, actor.sidecarId, request, kept, at, nil) ||
 			approvalEnclaveSpendable(states, actor.sidecarId, request, kept, at, []byte("different decision")) {
 			t.Fatal(phase.name, "decision must match the current signed authority and the rechecked bytes")
