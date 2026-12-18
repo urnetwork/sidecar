@@ -2948,7 +2948,9 @@ seams                 the closure's reviewed registration seams, each with its r
                         DESIGN.md §4.4 (owner decision 596): evs_read_provenance.go, six directory_,
                         identity_ and record_ files, and evs_read_erased.go, whose init gives a read its
                         judge of keys gone from their slots, so on the leg a key gone from its slot still
-                        alarms tamper (owner decision 665, QD-1145)
+                        alarms tamper (owner decision 665, QD-1145), and program_team.go, whose init registers
+                        the Team's programs.share reading in sidecar_gate.go's policy table, so on the leg a
+                        program share is refused ErrSidecarActionPolicy, failing closed (QD-1932)
 ```
 
 **Why a computed list.** The file closure was found by building the leg with every root and `protocol` file outside a growing set replaced by an empty one, adding the file that declares each undefined name until it compiles (ten rounds). It is 269 files because the root's files are not layered: 31 `record_`, 25 `rpc_`, 18 `identity_` and 11 `directory_` files are in it for a type or constant each. The linker then drops what nothing reaches, so the list's length does not set the size: of the 269, 118 hold any linked code. What the tags buy is the code and tables that a package-level variable or `init` roots, which no dead-code pass removes: `mox/publicsuffix` (335 KB), the `x/text` encodings (about 700 KB), `html`, `x/text/language`. Measured, the same entry points cost 2,004,152 B more unstripped without the tags, 1,885,888 B stripped. Cutting the list further (an `ios_extension` seam so the leg's files stop naming `record_` and `rpc_` types) is review-phase work the ratchet invites; it would shorten the list and barely move the size.
