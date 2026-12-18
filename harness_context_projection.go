@@ -169,6 +169,20 @@ func harnessContextFinishedTurn(path []*harnessContextEditNode, first int, end i
 	return harnessContextEditTurn{first: first, last: last}, true
 }
 
+// The journal keeps the admitted built-in for retention. A command's Pi result
+// stays paired with its ur call, and its commandTool records that same built-in.
+// Neither a message field by itself nor a different command can authorize a copy.
+func harnessContextResultMatches(tool *HarnessJournalTool, message *HarnessPiMessage) bool {
+	if tool == nil || tool.Name == "" {
+		return false
+	}
+	if len(message.Field("commandTool")) == 0 {
+		return tool.Name == message.ToolName()
+	}
+	return tool.BuiltIn && tool.Name != harnessToolUr && message.ToolName() == harnessToolUr &&
+		tool.Name == message.object.str("commandTool")
+}
+
 // Selects each named result once. A call ID repeated on the path is ambiguous
 // even when only one of its results is in an editable turn.
 func harnessContextEditResults(path []*harnessContextEditNode, args *harnessContextEditArgs, eligible map[int]bool) (map[int]*harnessContextEditNode, error) {
@@ -194,7 +208,8 @@ func harnessContextEditResults(path []*harnessContextEditNode, args *harnessCont
 		}
 		original := path[selected]
 		message := original.entry.Message()
-		if !harnessContextEditResultNamePattern.MatchString(message.ToolName()) || len(message.Blocks()) == 0 {
+		if !harnessContextResultMatches(original.tool, message) ||
+			!harnessContextEditResultNamePattern.MatchString(original.tool.Name) || len(message.Blocks()) == 0 {
 			return nil, errHarnessContextEditRefused
 		}
 		for _, block := range message.Blocks() {
@@ -203,9 +218,9 @@ func harnessContextEditResults(path []*harnessContextEditNode, args *harnessCont
 			}
 		}
 		text := message.Text()
-		replacement := fmt.Sprintf("[%s result, %d bytes dropped]", message.ToolName(), len(text))
+		replacement := fmt.Sprintf("[%s result, %d bytes dropped]", original.tool.Name, len(text))
 		if args.clearing {
-			replacement = fmt.Sprintf("[%s result, %d bytes. Use result_read with id %q]", message.ToolName(), len(text), original.entry.Id())
+			replacement = fmt.Sprintf("[%s result, %d bytes. Use result_read with id %q]", original.tool.Name, len(text), original.entry.Id())
 		}
 		if args.Op == "shorten" {
 			lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
@@ -235,7 +250,7 @@ func harnessContextEditSummary(path []*harnessContextEditNode, args *harnessCont
 	// Do not synthesize a durable summary from a path with withheld data.
 	for _, node := range path {
 		if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult &&
-			(node.tool == nil || node.tool.Name != message.ToolName() || node.tool.KeepFalse || sessionMailTool(node.tool.Name)) {
+			(!harnessContextResultMatches(node.tool, message) || node.tool.KeepFalse || sessionMailTool(node.tool.Name)) {
 			return nil, errHarnessContextEditRefused
 		}
 	}
@@ -407,7 +422,7 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
 			// Retention belongs to the original result's admission, not the
 			// message body. Without its native form we cannot copy live text.
-			if node.tool == nil || node.tool.Name != message.ToolName() || sessionMailTool(node.tool.Name) ||
+			if !harnessContextResultMatches(node.tool, message) || sessionMailTool(node.tool.Name) ||
 				(node.tool.Name == WebSearchToolName && node.tool.KeepFalse && len(node.tool.SearchStub) == 0) {
 				return nil, errHarnessContextEditRefused
 			}
