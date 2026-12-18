@@ -488,6 +488,7 @@ func (self *gkmGroupManager) claimed(draft *gkmRotateDraft) (*EvsRepoKey, error)
 	if err := client.args.Secrets.Delete(gkmRepoRecordName(self.repoId, "draft")); err != nil {
 		return nil, err
 	}
+	vaultSupport{log: self.client.args.SupportLog}.rekeyed()
 	return draft.key, nil
 }
 
@@ -703,6 +704,7 @@ type gkmRefusedDelivery struct {
 func (self *gkmGroupManager) alarmRefusedDeliveries(groupId Id, generation *GkmGeneration, refusedDeliveries []*gkmRefusedDelivery) {
 	client := self.client
 	for _, refused := range refusedDeliveries {
+		vaultSupport{log: client.args.SupportLog}.deliveryRefused()
 		client.alarm(&GkmAlarm{
 			Kind: GkmAlarmRefused, RepoId: self.repoId, GroupId: groupId, Generation: generation.Rotate.GetGeneration(),
 			SidecarId: refused.delivery.SignerId, Reason: refused.verdict.Reason, Detail: refused.verdict.Detail,

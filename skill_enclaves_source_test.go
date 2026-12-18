@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
-// The enclaves' area skill (DESIGN-COMPUTE §20.9's sidecar-enclaves row, §11, owner decision 817): selected only where
-// the settings carry it and a tier allows it, listed in the core's inventory only then, its rendering its SKILL.md and
-// golden for every profile, and its words §11's rules, naming no enclave control the release does not register.
+// The enclaves' area skill (DESIGN-COMPUTE §20.9's sidecar-enclaves row, §11, owner decision 817): selected by default
+// and where the settings carry it, while a tier allows it, listed in the core's inventory only then, its rendering its
+// SKILL.md and golden for every profile, and its words §11's rules, naming no enclave control the release does not
+// register.
 
 package sidecar
 
@@ -16,7 +17,8 @@ import (
 // The line the core's inventory carries for the area.
 const testSkillEnclavesInventoryLine = "- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.\n"
 
-// The release carries the area only where the settings name it, and a network's tiers can withhold it.
+// The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
+// withhold it.
 func TestSkillEnclavesSelection(t *testing.T) {
 	legacy := DefaultSidecarSettings()
 	legacy.Skill.Installed, legacy.Skill.Tiers = nil, nil
@@ -42,9 +44,9 @@ func TestSkillEnclavesSelection(t *testing.T) {
 		settings *SidecarSettings
 		selected bool
 	}{
-		{name: "no settings"},
-		{name: "default settings", settings: DefaultSidecarSettings()},
-		{name: "settings predating the set", settings: legacy},
+		{name: "no settings", selected: true},
+		{name: "default settings", settings: DefaultSidecarSettings(), selected: true},
+		{name: "settings predating the set", settings: legacy, selected: true},
 		{name: "explicit selection", settings: selected, selected: true},
 		{name: "explicit selection with no known tier", settings: everyTier, selected: true},
 		{name: "a tier that withholds it", settings: withheld},
