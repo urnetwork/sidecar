@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -459,6 +460,58 @@ func TestComputePriceListSettingsAndRefusals(t *testing.T) {
 		if _, err := ComputePriceListOf(args); !errors.Is(err, ErrComputePriceList) {
 			t.Errorf("%s: %v", label, err)
 		}
+	}
+}
+
+// D-CACHE-25 on the list (CACHE-20's list holds): a model whose cached price the seller's bill confirmed shows the
+// catalog's billed price, its blended input drawn from it and its row marked with the month whose bill did; every other
+// row stays unmarked at the price the seller's catalog lists, and nothing on the list names a tenth of input.
+func TestComputePriceListMarksACachedPriceTheBillConfirmed(t *testing.T) {
+	rows := testPriceListTable()
+	catalog := testPriceListCatalog(rows)
+	january := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	for _, catalogModel := range catalog.Models {
+		if catalogModel.GetModel() == "qwen3.5-27b-tee" {
+			// billed at half of input: $1.08 per 10 million, the listed $0.54 kept in the check
+			catalogModel.CachedInputNanoUsdPerMillion = 108_000_000
+			catalogModel.CachedPriceCheck = &protocol.InferCatalogCachedPriceCheck{MonthMs: january.UnixMilli(), ListedNanoUsdPerMillion: 54_000_000}
+		}
+	}
+	list, err := ComputePriceListOf(&ComputePriceListArgs{Catalog: catalog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := 0
+	for i, model := range list.Models {
+		if 0 < i && model.BlendedInputNanoUsd < list.Models[i-1].BlendedInputNanoUsd {
+			t.Errorf("row %d is out of blended order", i)
+		}
+		if model.CachedBilled {
+			marked += 1
+		}
+		if model.Model != "qwen3.5-27b-tee" {
+			if model.CachedBilled || model.CachedBilledMonthMs != 0 {
+				t.Errorf("%s is marked billed", model.Model)
+			}
+			continue
+		}
+		// 0.1 × 2.16 + 0.9 × 1.08 = 1.188, up to 1.19
+		if !model.CachedBilled || model.CachedBilledMonthMs != january.UnixMilli() || model.CachedNanoUsd != testPriceListUsd(1.08) ||
+			model.BlendedInputNanoUsd != testPriceListUsd(1.19) || model.InputNanoUsd != testPriceListUsd(2.16) {
+			t.Errorf("Qwen3.5 27B: %+v", model)
+		}
+	}
+	if marked != 1 {
+		t.Errorf("%d rows marked billed, want 1", marked)
+	}
+	encoded, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Check the word in the copy. The frontier card's multiple_tenths is a unit for ratios.
+	if !strings.Contains(string(encoded), `"cached_billed":true,"cached_billed_month_ms":1767225600000`) ||
+		regexp.MustCompile(`(?i)\btenth\b`).Match(encoded) {
+		t.Errorf("the list's JSON: %s", encoded)
 	}
 }
 

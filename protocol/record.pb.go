@@ -7141,6 +7141,8 @@ type ModelCallBody struct {
 	CatalogVersion   uint64                 `protobuf:"varint,13,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"` // the broker's catalog version a remote call named
 	Platform         *ModelField            `protobuf:"bytes,14,opt,name=platform,proto3" json:"platform,omitempty"`                                    // evidence 4: the policy profile verified; the model stays evidence 2
 	Context          *CallContext           `protobuf:"bytes,15,opt,name=context,proto3" json:"context,omitempty"`                                      // the call's place in the run's session tree (DESIGN-COMPUTE §24.5)
+	Tier             string                 `protobuf:"bytes,16,opt,name=tier,proto3" json:"tier,omitempty"`                                            // "interactive" | "batch" (§6.6.1)
+	SellerChoice     string                 `protobuf:"bytes,17,opt,name=seller_choice,json=sellerChoice,proto3" json:"seller_choice,omitempty"`        // "picked" | "any_verified" (§6.6.1)
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -7278,6 +7280,20 @@ func (x *ModelCallBody) GetContext() *CallContext {
 		return x.Context
 	}
 	return nil
+}
+
+func (x *ModelCallBody) GetTier() string {
+	if x != nil {
+		return x.Tier
+	}
+	return ""
+}
+
+func (x *ModelCallBody) GetSellerChoice() string {
+	if x != nil {
+		return x.SellerChoice
+	}
+	return ""
 }
 
 // DESIGN-COMPUTE.md §24.5: a run's session tree, one node an entry, its large parts as blobs, and a model call's place
@@ -8507,6 +8523,491 @@ func (x *SupportMessageBody) GetDisclosureVersion() uint32 {
 	return 0
 }
 
+// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (Appendix D), sealed in the person's vault and written only by
+// the daemon or sdk of their own devices: one version a change, naming the version it replaces, the newest holding.
+// §36.5 writes the fields as a list without numbers, so they take the order written, as QD-451 numbers every such
+// list and QD-1516 numbered kinds 58 to 60 (question thr-thread-record-end-check-thread-body). Nothing here reaches a
+// server but as the vault's ciphertext (D-THR-14), so no field has a §2.8 row.
+type ThreadBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ThreadId      []byte                 `protobuf:"bytes,1,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"` // 16 bytes, the same in every version
+	Replaces      []byte                 `protobuf:"bytes,2,opt,name=replaces,proto3" json:"replaces,omitempty"`                 // the entry id of the version this one replaces, empty on the first
+	Kind          uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`                        // 1 question, 2 work (including editor drafts), 3 problem, 4 reserved (QD-1960)
+	What          uint32                 `protobuf:"varint,4,opt,name=what,proto3" json:"what,omitempty"`                        // what it is (thread.go's ThreadWhat), 26 an editor draft of kind 2
+	Source        *ThreadSource          `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"`
+	Title         string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"` // at most 120 characters
+	Why           string                 `protobuf:"bytes,7,opt,name=why,proto3" json:"why,omitempty"`     // at most 300, the agent's
+	Next          string                 `protobuf:"bytes,8,opt,name=next,proto3" json:"next,omitempty"`   // the next step, in a few words
+	Where         *ThreadWhere           `protobuf:"bytes,9,opt,name=where,proto3" json:"where,omitempty"`
+	OpenedMs      int64                  `protobuf:"varint,10,opt,name=opened_ms,json=openedMs,proto3" json:"opened_ms,omitempty"`
+	ActivityMs    int64                  `protobuf:"varint,11,opt,name=activity_ms,json=activityMs,proto3" json:"activity_ms,omitempty"`         // its last activity, from which its age counts
+	SeenMs        int64                  `protobuf:"varint,12,opt,name=seen_ms,json=seenMs,proto3" json:"seen_ms,omitempty"`                     // when a scan or an event last saw it
+	State         uint32                 `protobuf:"varint,13,opt,name=state,proto3" json:"state,omitempty"`                                     // 1 open, 2 finishing, 3 finished, 4 dropped, 5 gone unmerged
+	Close         *ThreadClose           `protobuf:"bytes,14,opt,name=close,proto3" json:"close,omitempty"`                                      // at its close
+	WaitsOn       uint32                 `protobuf:"varint,15,opt,name=waits_on,json=waitsOn,proto3" json:"waits_on,omitempty"`                  // 1 the person, 2 a reviewer, 3 CI, 4 upstream
+	DefaultChoice string                 `protobuf:"bytes,16,opt,name=default_choice,json=defaultChoice,proto3" json:"default_choice,omitempty"` // for a question, the choice the agent takes meanwhile (§7.5)
+	Found         bool                   `protobuf:"varint,17,opt,name=found,proto3" json:"found,omitempty"`                                     // the end check found it and the agent did not file it (§36.10)
+	Unverified    bool                   `protobuf:"varint,18,opt,name=unverified,proto3" json:"unverified,omitempty"`                           // the check could not decide it (§36.10)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThreadBody) Reset() {
+	*x = ThreadBody{}
+	mi := &file_protocol_record_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThreadBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThreadBody) ProtoMessage() {}
+
+func (x *ThreadBody) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThreadBody.ProtoReflect.Descriptor instead.
+func (*ThreadBody) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ThreadBody) GetThreadId() []byte {
+	if x != nil {
+		return x.ThreadId
+	}
+	return nil
+}
+
+func (x *ThreadBody) GetReplaces() []byte {
+	if x != nil {
+		return x.Replaces
+	}
+	return nil
+}
+
+func (x *ThreadBody) GetKind() uint32 {
+	if x != nil {
+		return x.Kind
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetWhat() uint32 {
+	if x != nil {
+		return x.What
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetSource() *ThreadSource {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *ThreadBody) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ThreadBody) GetWhy() string {
+	if x != nil {
+		return x.Why
+	}
+	return ""
+}
+
+func (x *ThreadBody) GetNext() string {
+	if x != nil {
+		return x.Next
+	}
+	return ""
+}
+
+func (x *ThreadBody) GetWhere() *ThreadWhere {
+	if x != nil {
+		return x.Where
+	}
+	return nil
+}
+
+func (x *ThreadBody) GetOpenedMs() int64 {
+	if x != nil {
+		return x.OpenedMs
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetActivityMs() int64 {
+	if x != nil {
+		return x.ActivityMs
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetSeenMs() int64 {
+	if x != nil {
+		return x.SeenMs
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetState() uint32 {
+	if x != nil {
+		return x.State
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetClose() *ThreadClose {
+	if x != nil {
+		return x.Close
+	}
+	return nil
+}
+
+func (x *ThreadBody) GetWaitsOn() uint32 {
+	if x != nil {
+		return x.WaitsOn
+	}
+	return 0
+}
+
+func (x *ThreadBody) GetDefaultChoice() string {
+	if x != nil {
+		return x.DefaultChoice
+	}
+	return ""
+}
+
+func (x *ThreadBody) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *ThreadBody) GetUnverified() bool {
+	if x != nil {
+		return x.Unverified
+	}
+	return false
+}
+
+type ThreadSource struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"` // 1 a run, 2 an attached session, 3 a folder the person added
+	RunId         []byte                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Session       string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	Folder        string                 `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
+	SidecarId     []byte                 `protobuf:"bytes,5,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // the device
+	Harness       string                 `protobuf:"bytes,6,opt,name=harness,proto3" json:"harness,omitempty"`
+	Model         string                 `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
+	AgentId       []byte                 `protobuf:"bytes,8,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThreadSource) Reset() {
+	*x = ThreadSource{}
+	mi := &file_protocol_record_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThreadSource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThreadSource) ProtoMessage() {}
+
+func (x *ThreadSource) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThreadSource.ProtoReflect.Descriptor instead.
+func (*ThreadSource) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *ThreadSource) GetKind() uint32 {
+	if x != nil {
+		return x.Kind
+	}
+	return 0
+}
+
+func (x *ThreadSource) GetRunId() []byte {
+	if x != nil {
+		return x.RunId
+	}
+	return nil
+}
+
+func (x *ThreadSource) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *ThreadSource) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *ThreadSource) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
+	}
+	return nil
+}
+
+func (x *ThreadSource) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *ThreadSource) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ThreadSource) GetAgentId() []byte {
+	if x != nil {
+		return x.AgentId
+	}
+	return nil
+}
+
+type ThreadWhere struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repository    string                 `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"` // its folder, or its ur:// path
+	Branch        string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	Paths         []string               `protobuf:"bytes,3,rep,name=paths,proto3" json:"paths,omitempty"` // names only, never a file's contents
+	PullRequest   string                 `protobuf:"bytes,4,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	Message       string                 `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"` // a question's call or message id
+	Oid           []byte                 `protobuf:"bytes,6,opt,name=oid,proto3" json:"oid,omitempty"`         // the tip, stash or HEAD it names
+	Count         uint32                 `protobuf:"varint,7,opt,name=count,proto3" json:"count,omitempty"`    // commits or changed files
+	Worktree      string                 `protobuf:"bytes,8,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	AtRisk        bool                   `protobuf:"varint,9,opt,name=at_risk,json=atRisk,proto3" json:"at_risk,omitempty"`                // a worktree under a temporary folder
+	RefsReadMs    int64                  `protobuf:"varint,10,opt,name=refs_read_ms,json=refsReadMs,proto3" json:"refs_read_ms,omitempty"` // the remote-tracking refs' age where the host was not read; 0 where it was
+	Fingerprint   []byte                 `protobuf:"bytes,11,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`                    // SHA-256 of the uncommitted state it names (§36.9's again)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThreadWhere) Reset() {
+	*x = ThreadWhere{}
+	mi := &file_protocol_record_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThreadWhere) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThreadWhere) ProtoMessage() {}
+
+func (x *ThreadWhere) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThreadWhere.ProtoReflect.Descriptor instead.
+func (*ThreadWhere) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *ThreadWhere) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *ThreadWhere) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *ThreadWhere) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *ThreadWhere) GetPullRequest() string {
+	if x != nil {
+		return x.PullRequest
+	}
+	return ""
+}
+
+func (x *ThreadWhere) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ThreadWhere) GetOid() []byte {
+	if x != nil {
+		return x.Oid
+	}
+	return nil
+}
+
+func (x *ThreadWhere) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ThreadWhere) GetWorktree() string {
+	if x != nil {
+		return x.Worktree
+	}
+	return ""
+}
+
+func (x *ThreadWhere) GetAtRisk() bool {
+	if x != nil {
+		return x.AtRisk
+	}
+	return false
+}
+
+func (x *ThreadWhere) GetRefsReadMs() int64 {
+	if x != nil {
+		return x.RefsReadMs
+	}
+	return 0
+}
+
+func (x *ThreadWhere) GetFingerprint() []byte {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return nil
+}
+
+type ThreadClose struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	By            uint32                 `protobuf:"varint,1,opt,name=by,proto3" json:"by,omitempty"` // 1 the person, 2 the agent, 3 evidence, 4 someone else, 5 a bot, 6 unknown
+	AtMs          int64                  `protobuf:"varint,2,opt,name=at_ms,json=atMs,proto3" json:"at_ms,omitempty"`
+	Evidence      uint32                 `protobuf:"varint,3,opt,name=evidence,proto3" json:"evidence,omitempty"` // thread.go's ThreadEvidence
+	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`          // "merged as 4f2a9c1 into main", "your answer: B"
+	Who           string                 `protobuf:"bytes,5,opt,name=who,proto3" json:"who,omitempty"`            // the host's name for who closed it, else empty
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThreadClose) Reset() {
+	*x = ThreadClose{}
+	mi := &file_protocol_record_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThreadClose) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThreadClose) ProtoMessage() {}
+
+func (x *ThreadClose) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThreadClose.ProtoReflect.Descriptor instead.
+func (*ThreadClose) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *ThreadClose) GetBy() uint32 {
+	if x != nil {
+		return x.By
+	}
+	return 0
+}
+
+func (x *ThreadClose) GetAtMs() int64 {
+	if x != nil {
+		return x.AtMs
+	}
+	return 0
+}
+
+func (x *ThreadClose) GetEvidence() uint32 {
+	if x != nil {
+		return x.Evidence
+	}
+	return 0
+}
+
+func (x *ThreadClose) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *ThreadClose) GetWho() string {
+	if x != nil {
+		return x.Who
+	}
+	return ""
+}
+
 var File_protocol_record_proto protoreflect.FileDescriptor
 
 const file_protocol_record_proto_rawDesc = "" +
@@ -9175,7 +9676,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"ModelField\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x1a\n" +
-	"\bevidence\x18\x02 \x01(\rR\bevidence\"\xfc\x04\n" +
+	"\bevidence\x18\x02 \x01(\rR\bevidence\"\xb5\x05\n" +
 	"\rModelCallBody\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x1d\n" +
@@ -9193,7 +9694,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x05route\x18\f \x01(\tR\x05route\x12'\n" +
 	"\x0fcatalog_version\x18\r \x01(\x04R\x0ecatalogVersion\x129\n" +
 	"\bplatform\x18\x0e \x01(\v2\x1d.urnetwork.sidecar.ModelFieldR\bplatform\x128\n" +
-	"\acontext\x18\x0f \x01(\v2\x1e.urnetwork.sidecar.CallContextR\acontext\"\xbc\x03\n" +
+	"\acontext\x18\x0f \x01(\v2\x1e.urnetwork.sidecar.CallContextR\acontext\x12\x12\n" +
+	"\x04tier\x18\x10 \x01(\tR\x04tier\x12#\n" +
+	"\rseller_choice\x18\x11 \x01(\tR\fsellerChoice\"\xbc\x03\n" +
 	"\x10SessionEntryBody\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\fR\x06nodeId\x12$\n" +
 	"\x0eparent_node_id\x18\x02 \x01(\fR\fparentNodeId\x12\"\n" +
@@ -9331,7 +9834,63 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bfixed_in\x18\x0f \x01(\tR\afixedIn\x12\x1f\n" +
 	"\vapproval_id\x18\x10 \x01(\fR\n" +
 	"approvalId\x12-\n" +
-	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion*\xb8\t\n" +
+	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion\"\xb3\x04\n" +
+	"\n" +
+	"ThreadBody\x12\x1b\n" +
+	"\tthread_id\x18\x01 \x01(\fR\bthreadId\x12\x1a\n" +
+	"\breplaces\x18\x02 \x01(\fR\breplaces\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\rR\x04kind\x12\x12\n" +
+	"\x04what\x18\x04 \x01(\rR\x04what\x127\n" +
+	"\x06source\x18\x05 \x01(\v2\x1f.urnetwork.sidecar.ThreadSourceR\x06source\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05title\x12\x10\n" +
+	"\x03why\x18\a \x01(\tR\x03why\x12\x12\n" +
+	"\x04next\x18\b \x01(\tR\x04next\x124\n" +
+	"\x05where\x18\t \x01(\v2\x1e.urnetwork.sidecar.ThreadWhereR\x05where\x12\x1b\n" +
+	"\topened_ms\x18\n" +
+	" \x01(\x03R\bopenedMs\x12\x1f\n" +
+	"\vactivity_ms\x18\v \x01(\x03R\n" +
+	"activityMs\x12\x17\n" +
+	"\aseen_ms\x18\f \x01(\x03R\x06seenMs\x12\x14\n" +
+	"\x05state\x18\r \x01(\rR\x05state\x124\n" +
+	"\x05close\x18\x0e \x01(\v2\x1e.urnetwork.sidecar.ThreadCloseR\x05close\x12\x19\n" +
+	"\bwaits_on\x18\x0f \x01(\rR\awaitsOn\x12%\n" +
+	"\x0edefault_choice\x18\x10 \x01(\tR\rdefaultChoice\x12\x14\n" +
+	"\x05found\x18\x11 \x01(\bR\x05found\x12\x1e\n" +
+	"\n" +
+	"unverified\x18\x12 \x01(\bR\n" +
+	"unverified\"\xd5\x01\n" +
+	"\fThreadSource\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\fR\x05runId\x12\x18\n" +
+	"\asession\x18\x03 \x01(\tR\asession\x12\x16\n" +
+	"\x06folder\x18\x04 \x01(\tR\x06folder\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\x05 \x01(\fR\tsidecarId\x12\x18\n" +
+	"\aharness\x18\x06 \x01(\tR\aharness\x12\x14\n" +
+	"\x05model\x18\a \x01(\tR\x05model\x12\x19\n" +
+	"\bagent_id\x18\b \x01(\fR\aagentId\"\xb9\x02\n" +
+	"\vThreadWhere\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\tR\n" +
+	"repository\x12\x16\n" +
+	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x14\n" +
+	"\x05paths\x18\x03 \x03(\tR\x05paths\x12!\n" +
+	"\fpull_request\x18\x04 \x01(\tR\vpullRequest\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\x12\x10\n" +
+	"\x03oid\x18\x06 \x01(\fR\x03oid\x12\x14\n" +
+	"\x05count\x18\a \x01(\rR\x05count\x12\x1a\n" +
+	"\bworktree\x18\b \x01(\tR\bworktree\x12\x17\n" +
+	"\aat_risk\x18\t \x01(\bR\x06atRisk\x12 \n" +
+	"\frefs_read_ms\x18\n" +
+	" \x01(\x03R\n" +
+	"refsReadMs\x12 \n" +
+	"\vfingerprint\x18\v \x01(\fR\vfingerprint\"t\n" +
+	"\vThreadClose\x12\x0e\n" +
+	"\x02by\x18\x01 \x01(\rR\x02by\x12\x13\n" +
+	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x1a\n" +
+	"\bevidence\x18\x03 \x01(\rR\bevidence\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x10\n" +
+	"\x03who\x18\x05 \x01(\tR\x03who*\xb8\t\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -9425,7 +9984,7 @@ func file_protocol_record_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_record_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 80)
+var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 84)
 var file_protocol_record_proto_goTypes = []any{
 	(SidecarActionKind)(0),         // 0: urnetwork.sidecar.SidecarActionKind
 	(SidecarRisk)(0),               // 1: urnetwork.sidecar.SidecarRisk
@@ -9513,14 +10072,18 @@ var file_protocol_record_proto_goTypes = []any{
 	(*RunCostBody)(nil),            // 83: urnetwork.sidecar.RunCostBody
 	(*ModelUsage)(nil),             // 84: urnetwork.sidecar.ModelUsage
 	(*SupportMessageBody)(nil),     // 85: urnetwork.sidecar.SupportMessageBody
-	(*bridge.Signed)(nil),          // 86: urnetwork.sidecar.Signed
-	(*DeviceActionFields)(nil),     // 87: urnetwork.sidecar.DeviceActionFields
-	(*bridge.AuthPin)(nil),         // 88: urnetwork.sidecar.AuthPin
-	(*AttestationResult)(nil),      // 89: urnetwork.sidecar.AttestationResult
+	(*ThreadBody)(nil),             // 86: urnetwork.sidecar.ThreadBody
+	(*ThreadSource)(nil),           // 87: urnetwork.sidecar.ThreadSource
+	(*ThreadWhere)(nil),            // 88: urnetwork.sidecar.ThreadWhere
+	(*ThreadClose)(nil),            // 89: urnetwork.sidecar.ThreadClose
+	(*bridge.Signed)(nil),          // 90: urnetwork.sidecar.Signed
+	(*DeviceActionFields)(nil),     // 91: urnetwork.sidecar.DeviceActionFields
+	(*bridge.AuthPin)(nil),         // 92: urnetwork.sidecar.AuthPin
+	(*AttestationResult)(nil),      // 93: urnetwork.sidecar.AttestationResult
 }
 var file_protocol_record_proto_depIdxs = []int32{
 	7,  // 0: urnetwork.sidecar.RecordHeader.content:type_name -> urnetwork.sidecar.ContentRef
-	86, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
+	90, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
 	10, // 2: urnetwork.sidecar.CanonicalAction.enclave:type_name -> urnetwork.sidecar.EnclaveFields
 	11, // 3: urnetwork.sidecar.CanonicalAction.budget:type_name -> urnetwork.sidecar.BudgetFields
 	12, // 4: urnetwork.sidecar.CanonicalAction.send:type_name -> urnetwork.sidecar.SendFields
@@ -9529,14 +10092,14 @@ var file_protocol_record_proto_depIdxs = []int32{
 	17, // 7: urnetwork.sidecar.CanonicalAction.service_call:type_name -> urnetwork.sidecar.ServiceCallFields
 	18, // 8: urnetwork.sidecar.CanonicalAction.auto:type_name -> urnetwork.sidecar.AutoFields
 	19, // 9: urnetwork.sidecar.CanonicalAction.support:type_name -> urnetwork.sidecar.SupportFields
-	87, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
+	91, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
 	13, // 11: urnetwork.sidecar.SendFields.refs:type_name -> urnetwork.sidecar.RefFields
 	11, // 12: urnetwork.sidecar.SendFields.budget:type_name -> urnetwork.sidecar.BudgetFields
 	16, // 13: urnetwork.sidecar.CalendarEventAction.before:type_name -> urnetwork.sidecar.CalendarEventFields
 	20, // 14: urnetwork.sidecar.SupportFields.bundle:type_name -> urnetwork.sidecar.BundleManifest
 	22, // 15: urnetwork.sidecar.SupportFields.files:type_name -> urnetwork.sidecar.FileFields
 	21, // 16: urnetwork.sidecar.BundleManifest.codes:type_name -> urnetwork.sidecar.BundleCodeCount
-	88, // 17: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
+	92, // 17: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
 	28, // 18: urnetwork.sidecar.ApprovalDecision.auto_verdict:type_name -> urnetwork.sidecar.AutoVerdict
 	27, // 19: urnetwork.sidecar.ApprovalDecision.basis:type_name -> urnetwork.sidecar.StandingBasis
 	32, // 20: urnetwork.sidecar.Coverage.bodies_dropped:type_name -> urnetwork.sidecar.SeqRange
@@ -9558,21 +10121,24 @@ var file_protocol_record_proto_depIdxs = []int32{
 	73, // 36: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
 	73, // 37: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
 	73, // 38: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
-	89, // 39: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	93, // 39: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
 	73, // 40: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
 	78, // 41: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
 	76, // 42: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
 	81, // 43: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
 	81, // 44: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
-	89, // 45: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	93, // 45: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
 	84, // 46: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
 	20, // 47: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
 	22, // 48: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
-	49, // [49:49] is the sub-list for method output_type
-	49, // [49:49] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	87, // 49: urnetwork.sidecar.ThreadBody.source:type_name -> urnetwork.sidecar.ThreadSource
+	88, // 50: urnetwork.sidecar.ThreadBody.where:type_name -> urnetwork.sidecar.ThreadWhere
+	89, // 51: urnetwork.sidecar.ThreadBody.close:type_name -> urnetwork.sidecar.ThreadClose
+	52, // [52:52] is the sub-list for method output_type
+	52, // [52:52] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }
@@ -9588,7 +10154,7 @@ func file_protocol_record_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_record_proto_rawDesc), len(file_protocol_record_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   80,
+			NumMessages:   84,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
