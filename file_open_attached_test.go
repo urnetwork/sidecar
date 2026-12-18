@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -55,7 +56,7 @@ func testFileEditorHost(t *testing.T) (*Sidecar, *harnessWorkspace, Id) {
 		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: core.Identity().Generation}) {
 		t.Fatal("could not unlock the fixture enrollment")
 	}
-	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024 * 1024})
+	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{Clock: fixedClock{at: time.Unix(978307200, 0)}, CapByteCount: 1024 * 1024})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +118,9 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	saved, err := target.save(ctx, start, []byte("after"))
 	if err != nil || saved.token == start.token || !bytes.Equal(start.link.FileId, saved.link.FileId) {
 		t.Fatalf("save %v, %v", saved, err)
+	}
+	if row := workspace.names.snapshot().paths[name]; row == nil || row.file.ChangedSeconds != workspace.clock.Now().Unix() || saved.changedSeconds != row.file.ChangedSeconds {
+		t.Fatal("the editor published a different timestamp from the harness clock")
 	}
 	key, _ := fileLinkIdentity(saved.link)
 	notice := harness.agents[agentId].fileNotices[key]

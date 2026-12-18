@@ -191,7 +191,7 @@ func (self *fileWorkspaceTarget) write(ctx context.Context, base *fileEditorVers
 	if err != nil || !info.Mode().IsRegular() {
 		return ErrFileVersionChanged
 	}
-	workspace.names.publishFile(base.path, data, info.ModTime(), info)
+	workspace.names.publishFile(base.path, data, workspace.clock.Now(), info)
 	return nil
 }
 
