@@ -13,10 +13,14 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
 
@@ -572,5 +576,151 @@ func TestStoragePeerTravelsInTheContextAsACopy(t *testing.T) {
 	}
 	if WithStoragePeer(context.Background(), nil) != context.Background() {
 		t.Fatal("a nil peer went into the context")
+	}
+}
+
+// An unpaired client has exactly the reach of a new pairing candidate. Its old rights never return.
+func TestStoragePeerUnpairedOnlyReopensPairing(t *testing.T) {
+	net := newStorageAuthTestNet(t)
+	device := net.admitPaired("unpaired phone")
+	revoke := func(reason bridge.SidecarRevokeReason) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, reason))
+		net.sync(t)
+	}
+	revoke(bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+	peer := net.peer(device)
+	classified, err := net.classifier.Classify(peer)
+	if err != nil || classified.Class != StoragePeerMemberDevice || !StorageRoutePairing.allows(classified.Class) {
+		t.Fatalf("fresh pairing candidate: %v %v", classified, err)
+	}
+	for _, access := range []StorageRouteAccess{StorageRouteScoped, StorageRouteDriver, StorageRoutePairedMail, StorageRoutePreAdmission} {
+		if access.allows(classified.Class) {
+			t.Errorf("the unpaired client reached %v", access)
+		}
+	}
+	refuse := func(peer *StoragePeer) {
+		t.Helper()
+		if _, err := net.classifier.Classify(peer); !errors.Is(err, ErrStoragePeerRefused) {
+			t.Fatalf("classified a refused unpaired peer: %v", err)
+		}
+	}
+	changed := peer.clone()
+	changed.IdentityPublicKey = net.phone.publicKey()
+	refuse(changed)
+	changed.InProcess, changed.IdentityPublicKey = true, nil
+	refuse(changed)
+	changed = peer.clone()
+	changed.Tagged = true
+	refuse(changed)
+	net.networkStore = true
+	refuse(peer)
+	net.networkStore = false
+	revoke(bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)
+	refuse(peer)
+}
+
+// Only the designated network store takes a standing same-key pair to the log's join check.
+func TestStoragePeerPairedJoinIsBoundToTheCurrentDesignation(t *testing.T) {
+	net := newStorageAuthTestNet(t)
+	device := net.admitPaired("joining phone")
+	peer := net.peer(device)
+	holder := net.device("network holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.sync(t)
+	net.networkStore = true
+	refuse := func(peer *StoragePeer) {
+		t.Helper()
+		if _, err := net.classifier.Classify(peer); !errors.Is(err, ErrStoragePeerRefused) {
+			t.Fatalf("joining peer should be refused: %v", err)
+		}
+	}
+	refuse(peer)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	net.sync(t)
+	net.networkStore = false
+	refuse(peer)
+	net.networkStore = true
+	changed := peer.clone()
+	changed.IdentityPublicKey = net.phone.publicKey()
+	refuse(changed)
+	changed = peer.clone()
+	changed.Tagged = true
+	refuse(changed)
+	classified, err := net.classifier.Classify(peer)
+	if err != nil || classified.Class != StoragePeerJoining || !StorageRoutePreAdmission.allows(classified.Class) || classified.joinAt == nil {
+		t.Fatalf("paired join: %v %v", classified, err)
+	}
+	for _, access := range []StorageRouteAccess{StorageRouteScoped, StorageRouteDriver, StorageRoutePairedMail, StorageRoutePairing} {
+		if access.allows(classified.Class) {
+			t.Errorf("the joiner reached %v", access)
+		}
+	}
+	for _, audience := range []string{"evs", "gkm"} {
+		if _, err := net.authenticate(peer, audience); !errors.Is(err, ErrAuthenticationRefused) {
+			t.Fatalf("joining peer at %s: %v", audience, err)
+		}
+	}
+	routes := NewConfigLogRoutes(NewConfigSequencer(nil, &ConfigSequencerSettings{Clock: net.clock}, nil), net.networkId, nil)
+	refuseRequest := func(method, path string) {
+		t.Helper()
+		request := httptest.NewRequest(method, path, nil)
+		recorder := httptest.NewRecorder()
+		routes.ServeHTTP(recorder, request.WithContext(WithStoragePeer(request.Context(), classified)))
+		if recorder.Code != http.StatusForbidden {
+			t.Errorf("%s %s returned %d", method, path, recorder.Code)
+		}
+	}
+	refuseRequest(http.MethodGet, "/network/config/projection")
+	routes.verifyPairedJoin = func(context.Context, *StoragePeer) bool { return false }
+	refuseRequest(http.MethodPost, "/network/config/delta")
+	routes.verifyPairedJoin = func(context.Context, *StoragePeer) bool { return true }
+	refuseRequest(http.MethodPost, "/network/config/projection")
+	refuseRequest(http.MethodPost, "/network/config/reseed")
+	refuseRequest(http.MethodGet, "/network/config/delta")
+	caller := ConfigLogCaller{SidecarId: device.sidecarId, IdentityPublicKey: device.publicKey(), joinAt: classified.joinAt}
+	state := net.log.State()
+	if admitted, err := routes.admitted(state, caller); err != nil || admitted {
+		t.Fatalf("verified join granted general admission or refused the projection: %t %v", admitted, err)
+	}
+	for _, absent := range []*ConfigState{nil, net.statesAt[net.n-1]} {
+		if _, err := routes.admitted(absent, caller); err == nil {
+			t.Fatal("a missing or stale designation allowed a join")
+		}
+	}
+	statement := func(admit *protocol.SidecarAdmit) *bridge.Signed {
+		raw := net.sign(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(raw, signed); err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	full := net.admission(device, nil, false, 0, 0)
+	if err := storagePairedJoinDelta(state, caller, statement(full)); err != nil {
+		t.Fatal(err)
+	}
+	recovery := statement(full)
+	recovery.KeyId = make([]byte, 32)
+	swap := net.admission(device, nil, false, 0, 0)
+	swap.IdentityPublicKey = holder.publicKey()
+	for _, refused := range []*bridge.Signed{
+		recovery,
+		{Type: uint32(bridge.SignedType_SIGNED_MEMBER_ADMIT)},
+		statement(swap),
+		statement(net.admission(holder, nil, false, 0, 0)),
+		statement(net.admission(device, nil, false, 0, configCapabilityPaired)),
+		statement(net.admission(device, []Id{testConfigId("tag")}, false, net.timeMs+3600000, 0)),
+	} {
+		if err := storagePairedJoinDelta(state, caller, refused); err == nil {
+			t.Fatal("a join allowed a different statement")
+		}
+	}
+	net.mustPost(holder, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), SidecarId: holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	net.sync(t)
+	refuse(peer)
+	if _, err := routes.admitted(net.log.State(), caller); err == nil {
+		t.Fatal("the retired designation still allowed a join")
 	}
 }

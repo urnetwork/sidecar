@@ -349,14 +349,15 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		}
 	}()
 	service, err := OpenStorageService(&StorageServiceArgs{
-		NetworkId:      networkId,
-		Fs:             self.fs,
-		StateDirectory: stateDirectory,
-		Engines:        engines,
-		Settings:       &settings,
-		AppHost:        self.appHost,
-		Clock:          self.sidecar.clock,
-		Limits:         self.sidecar,
+		NetworkId:        networkId,
+		Fs:               self.fs,
+		StateDirectory:   stateDirectory,
+		Engines:          engines,
+		Settings:         &settings,
+		AppHost:          self.appHost,
+		Clock:            self.sidecar.clock,
+		Limits:           self.sidecar,
+		verifyPairedJoin: self.sidecar.verifyStoragePairedJoin,
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},

@@ -251,6 +251,8 @@ type islandPairingAdmission struct {
 	standing bool
 	// a revoked row, whatever its capabilities
 	revoked bool
+	// An explicit unpairing of this identity. Only a fresh two-sided pairing may lift it.
+	unpaired bool
 	// a standing admission that is not bit 5's: one of this island's own sidecars
 	other bool
 	// the hash of the identity key the row names
@@ -616,19 +618,26 @@ func (self *islandPairingEngine) checkUntagged(ctx context.Context, clientId Id)
 	return nil
 }
 
-// Whether this island may pair with a peer its config holds as admission: never one it revoked, whose lift by a
-// later pairing the verifier holds, nor one of its own sidecars, nor one admitted under another key. A nil peerKey
-// leaves the key unchecked.
+// A nil key at the initial offer defers the match until the peer's verified Hello. An unpaired
+// tombstone never counts as standing and the new pairing still requires both confirmations.
 func islandPairingAdmissionCheck(admission islandPairingAdmission, peerKey []byte) error {
 	switch {
-	case admission.revoked:
-		return islandPairingErr(ErrIslandPairingRefused, "this island revoked that device before, and a revocation's lift by a later pairing is not built", nil)
+	case admission.revoked && !admission.unpaired:
+		return islandPairingErr(ErrIslandPairingRefused, "this island revoked that device", nil)
 	case admission.other:
 		return islandPairingErr(ErrIslandPairingRefused, "that device is one of this island's own", nil)
-	case admission.standing && peerKey != nil && !admission.matchesKey(peerKey):
+	case (admission.standing || admission.unpaired) && peerKey != nil && !admission.matchesKey(peerKey):
 		return islandPairingErr(ErrIslandPairingRefused, "this island admits that device under another key", nil)
 	}
 	return nil
+}
+
+// A new comparison cannot take over a pending unpairing. A receipt or local refusal survives
+// through the durable hand-off and the verified local revoke.
+func (self *islandPairingEngine) pairingBlockedWithLock(peerId Id, admission islandPairingAdmission) bool {
+	entry := self.entries[peerId]
+	return self.unpairing[peerId] || self.handingOff[peerId] || (self.refused[peerId] && !admission.unpaired) ||
+		(entry != nil && (entry.unpair != nil || entry.unpairedByPeer != nil))
 }
 
 // Offers a pairing to peerId, or accepts the one it offered, while pairing is open here.
@@ -655,6 +664,12 @@ func (self *islandPairingEngine) start(ctx context.Context, peerId Id, origin Si
 	admission := self.admission(peerId)
 	if err := islandPairingAdmissionCheck(admission, nil); err != nil {
 		return nil, err
+	}
+	self.stateLock.Lock()
+	blocked := self.pairingBlockedWithLock(peerId, admission)
+	self.stateLock.Unlock()
+	if blocked {
+		return nil, ErrIslandPairingRefused
 	}
 	candidate, err := self.candidate(ctx, peerId)
 	if err != nil {
@@ -691,6 +706,10 @@ func (self *islandPairingEngine) start(ctx context.Context, peerId Id, origin Si
 	if !self.openWithLock(now) {
 		self.stateLock.Unlock()
 		return refuse(ErrIslandPairingClosed)
+	}
+	if self.pairingBlockedWithLock(peerId, admission) {
+		self.stateLock.Unlock()
+		return refuse(ErrIslandPairingRefused)
 	}
 	entry := self.entries[peerId]
 	if entry == nil || entry.state == IslandPairingEnded || entry.state == IslandPairingPaired || !bytes.Equal(entry.peerKey, posted.identityPublicKey) {
@@ -911,7 +930,10 @@ func (self *islandPairingEngine) fileEntry(ctx context.Context, entry *islandPai
 		}
 	}
 	self.stateLock.Lock()
-	if entry.state != IslandPairingEnded {
+	if entry.state != IslandPairingEnded && self.entries[entry.peerId] == entry {
+		if held != nil && entry.unpair == nil && entry.unpairedByPeer == nil {
+			delete(self.refused, entry.peerId)
+		}
 		entry.state = IslandPairingPaired
 		entry.number = ""
 		entry.since = self.deps.clock.Now()
@@ -1338,6 +1360,10 @@ func (self *islandPairingEngine) serveOffer(peer *islandPairingPeer, admission i
 	if !self.openWithLock(now) {
 		self.stateLock.Unlock()
 		return &IslandPairingAnswer{Refusal: IslandPairingRefusalClosed}
+	}
+	if self.pairingBlockedWithLock(peer.sidecarId, admission) {
+		self.stateLock.Unlock()
+		return &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}
 	}
 	entry := self.entries[peer.sidecarId]
 	if entry == nil || entry.state == IslandPairingEnded || !bytes.Equal(entry.peerKey, peer.identityPublicKey) {
@@ -1784,6 +1810,7 @@ func (self *Sidecar) islandPairingAdmission(peerId Id) islandPairingAdmission {
 	switch {
 	case row.Row.GetRevokedAt() != 0:
 		admission.revoked = true
+		admission.unpaired = configUnpairedAdmission(row.Row, peerId) && row.Row.GetRevokedAt() <= authority.Pin().GetVersion()
 	case row.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED):
 		admission.standing = true
 	default:

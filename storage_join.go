@@ -52,9 +52,8 @@
 //
 // Not here, each its own track's: the admission request's delivery to the store's device and its first config key
 // (§10.5's late delivery; the migration wizard), the island's move into the store and the island's close at the move's end rather
-// than the join's (storage-moves; the storage component closes a store it no longer holds), a paired device's full
-// admission in place of its bit-5 one (QD-1570's
-// verifier rule, which config_admit.go holds closed, and the store's log route refuses a paired caller's reads), and
+// than the join's (storage-moves; the storage component closes a store it no longer holds), the same-key join
+// (config_admit.go and storage_log_routes.go, QD-1570 and QD-2028), and
 // the screens and control methods that show a join and take the person's comparison (storage-sdk, the apps).
 //
 // Nothing here signs, admits or moves content. Nothing logs an id, a digest or a number (I-13). Safe for concurrent

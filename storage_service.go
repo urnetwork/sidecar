@@ -81,8 +81,10 @@ const (
 // Whether a peer of class reaches a route of this access.
 func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	switch self {
-	case StorageRouteScoped, StorageRoutePreAdmission:
+	case StorageRouteScoped:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted
+	case StorageRoutePreAdmission:
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining
 	case StorageRoutePairing:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
 	case StorageRoutePairedMail:
@@ -171,6 +173,8 @@ type StorageServiceArgs struct {
 	States AclContractStateSource
 	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
 	NetworkStore func(state *ConfigState) bool
+	// The holder's own current designation and api's word on this joining client. Missing refuses.
+	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Where the tasks log a failed run; nil is the leg's default.
@@ -437,6 +441,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
 	}
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
 		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},

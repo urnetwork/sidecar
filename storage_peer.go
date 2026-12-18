@@ -26,10 +26,9 @@
 //
 // The classifier refuses a peer every route, with ErrStoragePeerRefused, when it names another network or no client,
 // when the store admits its sidecar under another identity key, and when that admission no longer stands: a revoked,
-// parked, suspended or expired sidecar loses even the pre-admission routes (§6.4's local stores rule). Until the rows
-// carry a revocation's reason (storage-plan-paired-row-reason, SidecarRow.revoke_reason), an unpaired device's
-// revoked bit-5 admission refuses it as any revocation does, closed, rather than reading it as a member device that may
-// pair again. A state the gate has not loaded is no answer: ErrStoragePeerUnknown, which the stream server answers
+// parked, suspended or expired sidecar loses even the pre-admission routes (§6.4's local stores rule).
+// Only a same-key, explicitly unpaired island device may start a fresh pairing. After designation the network
+// store may instead take a standing bit-5 peer to its join check alone (QD-2028). A state the gate has not loaded is no answer: ErrStoragePeerUnknown, which the stream server answers
 // unavailable.
 //
 // Which classes reach which routes is the service's route table (StorageRouteAccess); this file only sorts. Nothing
@@ -59,6 +58,8 @@ const (
 	// A device an island admits by pairing (bit 5): the pairing route's unpair and reach, and remote mail on the
 	// receiver's island.
 	StoragePeerPaired
+	// A retired island pairing at the designated network store, pending its full admission.
+	StoragePeerJoining
 )
 
 // The class's name in a trace.
@@ -72,6 +73,8 @@ func (self StoragePeerClass) String() string {
 		return "member_device"
 	case StoragePeerPaired:
 		return "paired"
+	case StoragePeerJoining:
+		return "joining"
 	}
 	return fmt.Sprintf("StoragePeerClass(%d)", int(self))
 }
@@ -92,6 +95,8 @@ type StoragePeer struct {
 	Class StoragePeerClass
 	// The store's log position n its class was judged at.
 	Position uint64
+	// The exact chain position checked again on the log route for a joining peer.
+	joinAt *bridge.AuthPin
 	// The holder's own sidecar, calling its service in process (§11.13.1's socket row): no stream, no Hello.
 	InProcess bool
 	// api's word on the peer's client, which the stream server asks before the store judges it (GET
@@ -183,6 +188,10 @@ func (self *StoragePeerClassifier) Classify(peer *StoragePeer) (*StoragePeer, er
 	classified := peer.clone()
 	classified.Class = class
 	classified.Position = snapshot.Pin.GetVersion()
+	classified.joinAt = nil
+	if class == StoragePeerJoining {
+		classified.joinAt = snapshot.Config.Pin()
+	}
 	return classified, nil
 }
 
@@ -202,6 +211,28 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 		if !(peer.InProcess && len(peer.IdentityPublicKey) == 0) && !state.IdentityKeyMatches(peer.SidecarId, peer.IdentityPublicKey) {
 			return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
 		}
+		if configRowPaired(row) {
+			id := peer.SidecarId
+			network := self.deps.NetworkStore != nil && self.deps.NetworkStore(state)
+			if network || row.GetRevokedAt() != 0 {
+				member, ok := configRowMember(row)
+				if !ok || state.members[member] == nil || snapshot.Acl.Suspended(member) || snapshot.Acl.Suspended(id) ||
+					peer.Tagged || peer.InProcess || !configIdentityKeyValid(peer.IdentityPublicKey) ||
+					state.n != snapshot.Pin.GetVersion() || !state.OnChain(snapshot.Pin) {
+					return 0, ErrStoragePeerRefused
+				}
+				if network && storagePairedJoinStands(state, id, peer.IdentityPublicKey, now) {
+					return StoragePeerJoining, nil
+				}
+				if _, designated := state.StoreIndexer(); !network && !designated && configUnpairedAdmission(row, id) && row.GetRevokedAt() <= state.n {
+					return StoragePeerMemberDevice, nil
+				}
+				return 0, ErrStoragePeerRefused
+			}
+			if _, designated := state.StoreIndexer(); designated {
+				return 0, ErrStoragePeerRefused
+			}
+		}
 		if !storageSidecarStanding(state, snapshot.Acl, peer.SidecarId, now) {
 			return 0, fmt.Errorf("%w: an admission that no longer stands", ErrStoragePeerRefused)
 		}
@@ -218,6 +249,25 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 		return StoragePeerUnadmitted, nil
 	}
 	return StoragePeerMemberDevice, nil
+}
+
+// The route independently checks the serving holder's verified designation and api's client
+// binding against this same tip.
+func storagePairedJoinStands(state *ConfigState, id Id, key []byte, now time.Time) bool {
+	if state == nil || state.base == nil || !configIdentityKeyValid(key) || !state.IdentityKeyMatches(id, key) {
+		return false
+	}
+	row, standing := state.standingSidecar(id, now.UnixMilli())
+	if !standing || !configPairedAdmissionRow(row, id) || row.GetRevokeReason() != 0 || row.GetAdmittedAt() > state.n {
+		return false
+	}
+	memberId, _ := configRowMember(row)
+	acl, err := state.Acl()
+	if err != nil || acl.Suspended(id) || acl.Suspended(memberId) {
+		return false
+	}
+	indexer, designated := state.communityStoreIndexerAt(now.UnixMilli())
+	return designated && indexer.At <= state.n
 }
 
 // Whether the state lets an admitted sidecar act at now, as §7.8's exchange judges it (server's

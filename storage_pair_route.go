@@ -102,10 +102,34 @@ type islandPairingIdentityReply struct {
 // Whether api lists clientId as tagged. An api that cannot be asked, or that answers without the field, is an error,
 // which the engine takes as a refusal.
 func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool, error) {
+	reply, err := self.storagePairingIdentity(ctx, clientId)
+	if err != nil {
+		return false, err
+	}
+	return *reply.Tagged, nil
+}
+
+// API may narrow a verified stream's eligibility. It cannot establish a store designation or a key.
+func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StoragePeer) bool {
+	reply, err := self.storagePairingIdentity(ctx, peer.ClientId)
+	if err != nil || *reply.Tagged || *reply.SidecarId != peer.SidecarId {
+		return false
+	}
+	mode, holder, _ := self.storageModeAndHolder()
+	if mode != StorageModeNetwork || holder == nil {
+		return false
+	}
+	proof, err := self.EvsStoreDesignation()
+	return err == nil && proof.NetworkId == peer.NetworkId && proof.ReaderSidecarId == *holder &&
+		proof.Candidate != nil && proof.Candidate.SidecarId == *holder && peer.joinAt != nil &&
+		proto.Equal(proof.VerifiedAt, peer.joinAt)
+}
+
+func (self *Sidecar) storagePairingIdentity(ctx context.Context, clientId Id) (*islandPairingIdentityReply, error) {
 	route := "GET /sidecar/identity?client_id=<client_id>"
 	api := self.sidecarApi
 	if api == nil || clientId == (Id{}) {
-		return false, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
 	reply := &islandPairingIdentityReply{}
 	err := api.sendJson(ctx, &sidecarApiRequest{
@@ -116,12 +140,12 @@ func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool
 		bearer:    true,
 	}, nil, reply)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if reply.SidecarId == nil || *reply.SidecarId == (Id{}) || reply.Tagged == nil {
-		return false, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
-	return *reply.Tagged, nil
+	return reply, nil
 }
 
 // Files this already authorized unpairing at the held island. A retry can return a previous, stronger revoke's
